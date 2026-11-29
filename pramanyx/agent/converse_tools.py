@@ -1211,8 +1211,8 @@ def _looked_up(question: str, shape: Optional[str], *, run: Callable, emit: Opti
     if not isinstance(got, dict) or got.get("outcome") != "answered":
         return None
     if emit is not None:
-        for kind, payload in held:
-            emit(kind, payload)
+        for _frame_type, payload in held:    # a relay: each frame was made by a literal emit in the pipeline
+            emit(_frame_type, payload)
     return got
 
 
