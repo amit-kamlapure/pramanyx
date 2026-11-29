@@ -507,3 +507,17 @@ def test_a_count_belongs_to_its_nearest_label_and_a_ratio_to_none(text, bad):
 def test_a_titled_headline_writes_its_figures_with_separators():
     from pramanyx.routers.investigations import written_figures
     assert written_figures("Mytheresa led at 2850890.61 EUR in 2025") == "Mytheresa led at 2,850,890.61 EUR in 2025"
+
+
+@pytest.mark.parametrize("head,kept", [
+    ("NET-A-PORTER has the highest return rate at 41.1%; platform differences are descriptive, not causal",
+     "NET-A-PORTER has the highest return rate at 41.1%"),
+    ("FY2025 GMV fell 5.43%; fewer orders and platform changes describe the decline, not its cause", "FY2025 GMV fell 5.43%"),
+    ("More orders accounted for $71,187.85 of October's $81,841.61 revenue increase",
+     "More orders accounted for $71,187.85 of October's $81,841.61 revenue increase"),
+])
+def test_a_headline_keeps_its_finding_and_its_disclaimer_becomes_a_caveat(head, kept):
+    from pramanyx.agent.investigate import _hedges_to_caveats
+    rep = {"headline": head, "executive_summary": "", "data_gaps": []}
+    _hedges_to_caveats(rep)
+    assert rep["headline"] == kept and (rep["data_gaps"] == [] if head == kept else len(rep["data_gaps"]) == 1)

@@ -9627,6 +9627,11 @@ _HEDGE_RE = re.compile(
 
 
 _CAUSE_RE = re.compile(r"\b(?:cause|caused|why|reason|driver|drove|explain)", re.I)
+#: A headline's closing clause that disclaims a cause rather than stating a finding ("…; platform differences are
+#: descriptive, not causal", "…describe the decline, not its cause" — LuxExperience, 2026-11-27).
+_HEADLINE_HEDGE_RE = re.compile(
+    r"(?:[;,]|\s[-—–])\s*[^;,—–]*\b(?:descriptive,? not causal|not (?:its|the|a) cause|not evidence of|not proof of|"
+    r"do(?:es)? not (?:establish|explain|identify)|describe[sd]? (?:the|this) \w+,? not)\b[^;]*$", re.I)
 
 
 def _hedges_to_caveats(report: dict) -> None:
@@ -9634,6 +9639,13 @@ def _hedges_to_caveats(report: dict) -> None:
     what the data shows. Every answer of 2026-11-27's proof carried one or more — "the evidence does not establish what
     caused the increase", "No segment result was provided" — where the plain model beside it stated findings; the rule
     in the prompt did not hold, so it is held here. A sentence that also carries a figure stays: it says something."""
+    head = str(report.get("headline") or "")
+    m = _HEADLINE_HEDGE_RE.search(head)
+    if m and head[:m.start()].strip() and re.search(r"\d", head[:m.start()]):
+        # the headline keeps its finding, and the disclaimer joins the caveats like the body's
+        report["headline"] = head[:m.start()].rstrip(" ,;—–-")
+        clause = head[m.start():].strip(" ,;—–-")
+        report["data_gaps"] = [*(report.get("data_gaps") or []), clause[:1].upper() + clause[1:] + "."]
     body = str(report.get("executive_summary") or "")
     if not body.strip():
         return
