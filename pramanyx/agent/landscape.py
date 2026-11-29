@@ -389,6 +389,11 @@ def shape(conn_id: str, schema: Optional[str], checks: list, by_name: dict, run_
 #: The tables no approved metric reads that an open question also reads, largest first.
 BEYOND_TABLES = 4
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+#: A person's own fields: never grouped by, never quoted.
+_PERSONAL = re.compile(r"name|email|phone|address|street|postal|zip|ssn|birth|dob|passport|ip_?addr|card", re.I)
+#: The columns a business is usually cut by, preferred when the profile does not know how many values they hold.
+_SEGMENT_WORD = re.compile(r"country|region|gender|segment|tier|category|type|channel|source|department|platform|state",
+                           re.I)
 
 
 def beyond(conn_id: str, schema: Optional[str], metrics: list, run_sql: Callable, dialect: str) -> list[dict]:
@@ -413,13 +418,21 @@ def beyond(conn_id: str, schema: Optional[str], metrics: list, run_sql: Callable
         bare = mt.bare_name(table).lower()
         if not bare or bare in read or _n <= 0:
             continue
+        # A distinct count of 0 is unknown, not one value (theLook's users profiled with none, 2026-11-29); a person's
+        # own fields — name, email, address — are never a segment, whatever the profile calls them.
         options = [c for c in col_list if isinstance(c, dict) and mt.bare_name(str(c.get("table") or "")).lower() == bare
                    and c.get("is_low_cardinality") and is_business(c.get("column"))
-                   and c.get("semantic_type") not in ("key", "timestamp", "date")
-                   and 2 <= int(c.get("distinct_count") or 0) <= 40]
+                   and not _PERSONAL.search(str(c.get("column") or ""))
+                   and c.get("semantic_type") not in ("key", "timestamp", "date", "measure", "unknown")
+                   and (int(c.get("distinct_count") or 0) == 0 or 2 <= int(c.get("distinct_count") or 0) <= 40)]
         if not options:
             continue
-        col = sorted(options, key=lambda c: abs(int(c.get("distinct_count") or 0) - 8))[0]["column"]
+
+        def fit(c: dict) -> tuple:
+            n = int(c.get("distinct_count") or 0)
+            known = n > 0
+            return (0 if known else 1, abs(n - 8) if known else (0 if _SEGMENT_WORD.search(str(c["column"])) else 1))
+        col = sorted(options, key=fit)[0]["column"]
         if not all(_IDENT.match(x) for x in (str(col), bare, *( [schema] if schema else []))):
             continue                         # read from the profile: anything but a plain name is not pasted into SQL
         qualified = f"{schema}.{bare}" if schema else bare

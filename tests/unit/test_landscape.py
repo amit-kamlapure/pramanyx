@@ -467,3 +467,15 @@ def test_a_change_is_split_into_volume_value_and_segment_by_code():
     assert "status NOT IN ('Cancelled')" in total and by_dim.startswith("SELECT category AS segment")
     assert _change_sqls(dict(intake, metric_is_ratio=True), ["category"]) == []
     assert _change_sqls(dict(intake, comparison_start=""), ["category"]) == []
+
+
+def test_the_rest_of_the_data_is_never_cut_by_a_persons_own_fields(monkeypatch):
+    from pramanyx.semantic import metric_time as mt
+    monkeypatch.setattr(mt, "tables_touched", lambda m: set())
+    monkeypatch.setattr("pramanyx.tools.profile_cache.merged_profile_entry", lambda c: {
+        "tables": [{"table": "users", "row_count": 100}],
+        "columns": [{"table": "users", "column": c, "is_low_cardinality": True, "semantic_type": "dimension",
+                     "distinct_count": 0} for c in ("first_name", "email", "street_address", "city", "country")]})
+    ran: list = []
+    L.beyond("c", "thelook", [], lambda sql: (ran.append(sql), (["n"], [[1]], None))[1], "bigquery")
+    assert ran and ran[0].startswith("SELECT country AS segment"), "an unknown count is read; a name never"
