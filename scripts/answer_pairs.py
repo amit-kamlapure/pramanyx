@@ -1,11 +1,12 @@
 """Build the Answer Pairs page from two kinds-eval runs, read over HTTP from a running API.
 
-    python scripts/answer_pairs.py <theLook run> <LuxExperience run> <out.html> [commit] [verdicts.json]
+    python scripts/answer_pairs.py <theLook run> <LuxExperience run> <out.html> [commit] [verdicts.json] [recheck.json]
 
 Every door's answer to each question beside the plain model's, with the table the app draws under each platform answer
 (a figure is never repeated in the prose under it, so a text-only comparison would read the platform short). An
 optional verdicts file — {"<connection>": {"<question index>": ["platform"|"plain"|"even", "why"]}} — is shown per
-question and summed per connection. Reads only.
+question and summed per connection. An optional re-check file (written by `scripts/recheck_losses.py`) shows each loss
+asked again, live, after its fix. Reads only.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ KIND = {"open": "Open", "why": "Why", "figure": "Figure", "breakdown": "Breakdow
         "definition": "Definition", "follow_up": "Follow-up"}
 ENGINE = {"analyst": "analyst", "converse": "conversation", "quick core": "quick answer"}
 VERDICT = {"platform": "Platform better", "plain": "Plain model better", "even": "Even"}
+STEP = {"held": "held", "with_data": "moved with the data", "moved": "moved"}
 
 
 def get(run: str) -> dict:
@@ -85,16 +87,36 @@ def over_time_block(name: str) -> str:
             if d.get("held") is None:
                 continue
             vals = [f'{v["value"]:,.2f}'.rstrip("0").rstrip(".") for v in d["values"]]
-            said = "held" if d["held"] else "moved"
-            lines.append(f'<tr><td>{html.escape(r["question"][:80])}</td><td>{door}</td><td class="{said}">{said}</td>'
-                         f'<td>{" → ".join(vals)}</td></tr>')
+            steps = d.get("steps") or []
+            said = ("held" if all(s == "held" for s in steps) else "moved with the data" if d["held"] else "moved")
+            lines.append(f'<tr><td>{html.escape(r["question"][:80])}</td><td>{door}</td>'
+                         f'<td class="{"moved" if said == "moved" else "held"}">{said}</td>'
+                         f'<td>{" → ".join(vals)}<div class="more">{" · ".join(STEP.get(s, s) for s in steps)}</div></td></tr>')
     if not lines:
         return ""
-    return ('<h3>Asked again: did the leading figure hold?</h3><table class="gt"><thead><tr><th>Question</th><th>Door'
+    return ('<h3>Asked again: did the figure hold?</h3><p class="lede">The quick questions only: an open or why answer '
+            'opens on whichever figure its story starts on. A step held when the two answers say the same figure; moved '
+            'with the data when the plain model\'s figure moved between the same runs too.</p><table class="gt"><thead><tr><th>Question</th><th>Door'
             '</th><th></th><th>Figures, run by run</th></tr></thead><tbody>' + "".join(lines) + "</tbody></table>")
 
 
-def section(name: str, data: dict, verdicts: dict) -> str:
+def recheck_block(name: str, recheck: list) -> str:
+    """The losses asked again, live, after their fixes: each door's headline as it now reads."""
+    mine = [r for r in recheck if name.lower().startswith(str(r.get("label", "")).split(" ")[0].lower())]
+    lines = []
+    for r in mine:
+        for a in r.get("answers") or []:
+            lines.append(f'<tr><td>{html.escape(str(r.get("label", "")))}</td><td>{html.escape(str(r.get("door", "")))}</td>'
+                         f'<td>{html.escape(str(a.get("question", ""))[:90])}</td><td>{html.escape(str(a.get("headline", "")))}'
+                         f'{f"""<div class="more">{html.escape(str(r["note"]))}</div>""" if r.get("note") else ""}</td>'
+                         f'<td>{a.get("seconds", "")} s</td></tr>')
+    if not lines:
+        return ""
+    return ('<h3>Each loss asked again, live, after its fix</h3><table class="gt"><thead><tr><th>Loss</th><th>Door</th>'
+            '<th>Question</th><th>Headline now</th><th>Took</th></tr></thead><tbody>' + "".join(lines) + "</tbody></table>")
+
+
+def section(name: str, data: dict, verdicts: dict, recheck: list | None = None) -> str:
     rows, tally = [], {"platform": 0, "plain": 0, "even": 0}
     for i, q in enumerate(data.get("questions") or []):
         ans = dict(q.get("answers") or {})
@@ -119,7 +141,8 @@ def section(name: str, data: dict, verdicts: dict) -> str:
              f'even {tally["even"]}.</p>') if verdicts else ""
     return (f'<section class="conn"><h2>{html.escape(name)}</h2><p class="lede">Run {html.escape(str(run.get("id", "")))}, '
             f'{html.escape(str(run.get("started_at", ""))[:16].replace("T", " "))} UTC. Every door asked the same question; '
-            f'the plain model is the same model given only the schema and a read-only SQL tool.</p>{score}{over_time_block(name)}'
+            f'the plain model is the same model given only the schema and a read-only SQL tool.</p>{score}'
+            f'{recheck_block(name, recheck or [])}{over_time_block(name)}'
             f'{"".join(rows)}</section>')
 
 
@@ -157,6 +180,7 @@ def main() -> None:
     look, lux, out = sys.argv[1], sys.argv[2], sys.argv[3]
     commit = sys.argv[4] if len(sys.argv) > 4 else ""
     verdicts = json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}
+    recheck = json.load(open(sys.argv[6])) if len(sys.argv) > 6 else []
     data = {"theLook": get(look), "LuxExperience": get(lux)}
     page = (f'<title>Answer Pairs</title>\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
             f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600'
@@ -164,7 +188,7 @@ def main() -> None:
             f'<p class="lede">The same questions asked at three of the platform\'s doors and of a plain model, live'
             f'{f", on commit {html.escape(commit)}" if commit else ""}. The doors: the Ask panel, the coworker\'s tool, and '
             f'an agent\'s door (Teams, HTTP, webhook). Under each platform answer is the table the app draws with it.</p>'
-            + "".join(section(n, d, verdicts.get(n) or {}) for n, d in data.items()) + "</div>")
+            + "".join(section(n, d, verdicts.get(n) or {}, recheck) for n, d in data.items()) + "</div>")
     open(out, "w").write(page)
     print("wrote", out, len(page))
 

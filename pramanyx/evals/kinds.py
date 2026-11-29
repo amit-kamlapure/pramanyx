@@ -603,11 +603,36 @@ OVER_TIME_RUNS = 6
 REPEAT_KINDS = {"figure", "breakdown", "check", "definition"}
 
 
+def _figures_said(a: Optional[dict]) -> list[float]:
+    """Every figure an answer states, headline and body."""
+    a = a or {}
+    return [n.value for n in _numerals(f"{a.get('headline') or ''} {a.get('body') or ''}")]
+
+
+def _same_answer(old: Optional[dict], new: Optional[dict]) -> bool:
+    """Two answers to one question say the same figure: the newer's leading figure is one the older stated, or the
+    older's is one the newer stated — so an answer that opens on a different figure (a count, then a share) is not
+    taken for one that moved."""
+    lo, ln = (old or {}).get("leading_figure"), (new or {}).get("leading_figure")
+    if not lo or not ln:
+        return False
+    return (any(same_figure(ln["value"], v) for v in _figures_said(old))
+            or any(same_figure(lo["value"], v) for v in _figures_said(new)))
+
+
+#: The kinds whose figure is followed run to run: those that answer with one. An open or why answer leads with whichever
+#: figure its story starts on, so its first number is no measure of whether it held — the owner reads those.
+OVER_TIME_KINDS = {"figure", "breakdown", "check", "definition", "follow_up"}
+
+
 def over_time(conn: str, *, runs: int = OVER_TIME_RUNS) -> list[dict]:
-    """Each question's leading figure at each door across the newest finished runs, oldest first, and whether it held:
-    ``{"question", "kind", "doors": {door: {"values": [{"run", "at", "value"}], "held": bool | None}}}`` — ``held``
-    None where a door gave a figure in fewer than two runs. A figure that moved may be the data moving (theLook
-    redraws its recent days); it is said, never judged. Reads only."""
+    """Each quick question's leading figure at each door across the newest finished runs, oldest first, and whether it
+    held: ``{"question", "kind", "doors": {door: {"values": [{"run", "at", "value"}], "steps": [...], "held"}}}``.
+
+    Each step from one run to the next is ``held`` (the two answers say the same figure), ``with_data`` (it moved, and
+    the plain model's figure moved too between the same runs: the data moved — theLook redraws its recent days), or
+    ``moved`` (it moved while the plain model's held, or with no plain model to tell). ``held`` on the door is True when
+    no step ``moved``, None where a door gave a figure in fewer than two runs. Reads only."""
     from pramanyx.evals import store
     suite = find_suite(conn)
     if suite is None:
@@ -618,24 +643,40 @@ def over_time(conn: str, *, runs: int = OVER_TIME_RUNS) -> list[dict]:
     for r in done:
         got = pairs(r["id"]) or {}
         for q in got.get("questions") or []:
+            if q.get("kind") not in OVER_TIME_KINDS:
+                continue
             row = out.setdefault(q.get("question", ""), {"question": q.get("question", ""), "kind": q.get("kind", ""),
                                                          "doors": {}})
+            base = q.get("baseline") if (q.get("baseline") or {}).get("leading_figure") else None
             for door, a in (q.get("answers") or {}).items():
                 lead = (a or {}).get("leading_figure") if (a or {}).get("ran") else None
                 if lead:
-                    row["doors"].setdefault(door, {"values": []})["values"].append(
+                    row["doors"].setdefault(door, {"values": [], "_seen": []})
+                    row["doors"][door]["values"].append(
                         {"run": r["id"], "at": str(r.get("started_at") or "")[:16], "value": lead["value"]})
+                    row["doors"][door]["_seen"].append((a, base))
     for row in out.values():
         for d in row["doors"].values():
-            vals = [v["value"] for v in d["values"]]
-            d["held"] = all(same_figure(vals[0], v) for v in vals[1:]) if len(vals) >= 2 else None
-    return list(out.values())
+            seen = d.pop("_seen")
+            steps = []
+            for (old, old_base), (new, new_base) in zip(seen, seen[1:]):
+                if _same_answer(old, new):
+                    said = "held"
+                elif old_base and new_base and not _same_answer(old_base, new_base):
+                    said = "with_data"
+                else:
+                    said = "moved"
+                steps.append(said)
+            d["steps"] = steps
+            d["held"] = all(s != "moved" for s in steps) if steps else None
+    return [row for row in out.values() if row["doors"]]
 
 
 def run_nightly() -> int:
     """The quick kinds asked again once a day at the Ask panel's door, where the organisation allows model work nobody
     asked for (`scheduled_model_work`) — so a figure that moves from one day to the next is seen (`over_time`), not
-    found by a person. The count of connections started."""
+    found by a person — and of the plain model, so a figure that moved because the data did is told from one that moved
+    on its own. The count of connections started."""
     from pramanyx.orgsettings.allows import allows
     if not allows("scheduled_model_work"):
         return 0
@@ -646,6 +687,6 @@ def run_nightly() -> int:
         return 0
     started = 0
     for conn in CASES:
-        if find_suite(conn) is not None and start(conn, doors=["web"], baseline=False, kinds=REPEAT_KINDS):
+        if find_suite(conn) is not None and start(conn, doors=["web"], baseline=True, kinds=REPEAT_KINDS):
             started += 1
     return started

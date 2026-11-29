@@ -362,7 +362,36 @@ def test_a_question_asked_again_says_whether_its_figure_held(stood_in):
     [row] = [r for r in K.over_time(conn) if r["question"] == "How many orders were placed?"]
     web = row["doors"]["web"]
     assert [v["value"] for v in web["values"]] == [1200.0, 1200.0, 1350.0] and web["held"] is False
+    assert web["steps"] == ["held", "moved"], "no plain model to tell the data moved: said as moved"
     assert K.latest(conn)["over_time"] == K.over_time(conn)
+
+
+def test_a_figure_that_moved_with_the_plain_models_is_the_data_and_one_that_opened_differently_held(stood_in):
+    """theLook redraws its days: 9,715 then 10,060 orders, and the plain model's count moved with it — no inconsistency.
+    And an answer that opens on a share where it opened on the count still says the same count."""
+    conn, asked, drain, _ = stood_in
+    K.generate(conn)
+    mine = iter([_seen(1200.0), _seen(1350.0), {**_seen(1350.0), "envelope": {
+        **_seen(1350.0)["envelope"], "headline": "Complete is 30.02% of orders.", "body": "There were 1,350 orders."}}])
+    theirs = iter([1200, 1350, 1350])
+
+    def baseline_of(c, question, *, schema=None, earlier=None):
+        n = next(theirs)
+        return {"door": "baseline", "question": question, "ran": True, "error": "", "headline": f"{n:,} orders.",
+                "body": "", "sql": [], "path": {}, "fields": {}, **K.facts_of(f"{n:,} orders.", "", [[n]])}
+    for _ in range(3):
+        K.run(conn, doors=["web"], baseline=True, drain=lambda req: next(mine), tokens=lambda t: None,
+              kinds={"figure"}, baseline_of=baseline_of)
+    [row] = [r for r in K.over_time(conn) if r["question"] == "How many orders were placed?"]
+    assert row["doors"]["web"]["steps"] == ["with_data", "held"] and row["doors"]["web"]["held"] is True
+
+
+def test_an_open_answers_first_number_is_not_followed_run_to_run(stood_in, monkeypatch):
+    conn, asked, drain, baseline_of = stood_in
+    monkeypatch.setitem(K.CASES, conn, [{"kind": "open", "question": "What stands out?"}])
+    K.generate(conn)
+    K.run(conn, doors=["web"], baseline=False, drain=drain, tokens=lambda t: None)
+    assert K.over_time(conn) == []
 
 
 def test_the_daily_repeat_asks_the_quick_kinds_only_where_scheduled_model_work_is_allowed(stood_in, monkeypatch):
@@ -375,4 +404,5 @@ def test_the_daily_repeat_asks_the_quick_kinds_only_where_scheduled_model_work_i
     assert K.run_nightly() == 0 and started == []
     monkeypatch.setattr("pramanyx.orgsettings.allows.allows", lambda s: s == "scheduled_model_work")
     K.run_nightly()
-    assert (conn, {"doors": ["web"], "baseline": False, "kinds": K.REPEAT_KINDS}) in started
+    assert (conn, {"doors": ["web"], "baseline": True, "kinds": K.REPEAT_KINDS}) in started, \
+        "the plain model is asked too: it tells a figure the data moved from one that moved on its own"

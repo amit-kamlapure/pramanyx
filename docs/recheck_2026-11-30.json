@@ -1,0 +1,341 @@
+[
+ {
+  "label": "theLook #0 open",
+  "door": "coworker",
+  "answers": [
+   {
+    "question": "Show me interesting trends and facts in the data set",
+    "seconds": 318.2,
+    "headline": "Revenue grew 8.3x to $1.98M by 2025, on volume, not price",
+    "body": "The business has scaled almost entirely by selling to more people, not by charging more. Revenue ran $238,977 in 2020 and $1,977,763 in 2025 \u2014 +727.6% across the span, peaking in 2025, with the last whole year +45.0% on the one before. Underneath it, orders went from 3,273 (2020) to 26,908 (2025) and 47,612 in 2026 to date, while Average Order Value is flat (86.49 in 2020, 86.47 in 2025) and Gross Margin Percentage is flat too (52.06 \u2192 51.91). The lever is customer count and frequency: orders per buyer rose from 1.04 in 2019 to 1.32 in 2026, and the buyer base widened from 974 to 36,057. That ",
+    "grid": {
+     "columns": [
+      "traffic_source",
+      "events",
+      "pct_of_events"
+     ],
+     "rows": [
+      [
+       "Email",
+       "1093001",
+       "45.03"
+      ],
+      [
+       "Adwords",
+       "728851",
+       "30.03"
+      ],
+      [
+       "Facebook",
+       "242655",
+       "10.0"
+      ],
+      [
+       "YouTube",
+       "241586",
+       "9.95"
+      ],
+      [
+       "Organic",
+       "121292",
+       "5.0"
+      ]
+     ],
+     "caption": ""
+    },
+    "caveats": [
+     "This analysis did not test why order frequency is rising (assortment, retention programme or channel mix), and the cancel-event stream is flat at ~15.8k a year with every user_id null, so it cannot be tied to customers or orders here.",
+     "The last month in these rows, November 2026, is still in progress: it runs to 2026-11-30 and today is 2026-11-29. Say its figures are so far, and never compare it with a whole month as a fall or a rise."
+    ]
+   }
+  ],
+  "note": "on 76f86396"
+ },
+ {
+  "label": "theLook #0 open",
+  "door": "agent",
+  "answers": [
+   {
+    "question": "Show me interesting trends and facts in the data set",
+    "seconds": 312.1,
+    "headline": "Revenue grew 727.6% from 2020 to $1.98M in 2025, on volume, not price",
+    "body": "The business has grown almost entirely by selling more, not by selling dearer. Revenue ran from $238,977 in 2020 to $1,977,763 in 2025 \u2014 up 727.6%, with 2025 the peak year and a further +45.0% on 2024 \u2014 while Average Order Value barely moved across the whole span, $86.49 in 2020 against $86.47 in 2025, and Gross Margin Percentage held at 52.06 \u2192 51.91. The volume behind that is visible in the order book: 3,273 orders in 2020, 26,908 in 2025, and 47,612 already in 2026. Return rate (10.2% in 2020, 10.2% in 2025) and order fulfilment (0.65 placed-to-shipped in both 2020 and 2025) are equally fla",
+    "grid": {
+     "columns": [
+      "traffic_source",
+      "users",
+      "never_ordered",
+      "never_ordered_pct"
+     ],
+     "rows": [
+      [
+       "Search",
+       "70211",
+       "14116",
+       "20.1"
+      ],
+      [
+       "Organic",
+       "14956",
+       "2973",
+       "19.9"
+      ],
+      [
+       "Facebook",
+       "5900",
+       "1195",
+       "20.3"
+      ],
+      [
+       "Email",
+       "5003",
+       "973",
+       "19.4"
+      ],
+      [
+       "Display",
+       "3930",
+       "755",
+       "19.2"
+      ]
+     ],
+     "caption": ""
+    },
+    "caveats": [
+     "This analysis did not test why the order trend stepped up in 2026 \u2014 no promotion, pricing or channel-spend split was examined \u2014 and the last 29 days of revenue, units and conversion remain provisional, so their movement against the prior period is not read as a change.",
+     "The last month in these rows, November 2026, is still in progress: it runs to 2026-11-30 and today is 2026-11-29. Say its figures are so far, and never compare it with a whole month as a fall or a rise."
+    ]
+   }
+  ],
+  "note": "on 76f86396"
+ },
+ {
+  "label": "theLook #4 figure",
+  "door": "web",
+  "answers": [
+   {
+    "question": "How many orders were placed in the last 30 days?",
+    "seconds": 76.6,
+    "headline": "9,938 orders were placed in the last 30 days (2026-10-30 to 2026-11-28), counted once per order.",
+    "body": "That count is provisional: this source rewrites its recent history at each refresh, and every day from 2026-11-01 onward in that window is still unsettled, so the figure can move as those days are revised. The window also includes 2026-10-30 and 2026-10-31, which fall inside the 29-day revision zone.\n\nOne note on how it was counted: the orders table carries more than one row per order, so the count is of distinct order ids rather than raw rows \u2014 counting rows would have overstated it.",
+    "grid": {
+     "columns": [
+      "order_count"
+     ],
+     "rows": [
+      [
+       "9938"
+      ]
+     ],
+     "caption": ""
+    },
+    "caveats": []
+   }
+  ],
+  "note": "on 76f86396"
+ },
+ {
+  "label": "theLook #5 figure",
+  "door": "web",
+  "answers": [
+   {
+    "question": "What is the average order value of completed orders?",
+    "seconds": 78.8,
+    "headline": "Completed orders average 87.23 in order value.",
+    "body": "",
+    "grid": {
+     "columns": [
+      "average_order_value_aov"
+     ],
+     "rows": [
+      [
+       "87.23"
+      ]
+     ],
+     "caption": ""
+    },
+    "caveats": []
+   }
+  ],
+  "note": "on 76f86396 \u2014 still no sign; led to 6092b6cd (a bare money figure takes its column's currency)"
+ },
+ {
+  "label": "theLook #9 follow-up",
+  "door": "coworker",
+  "answers": [
+   {
+    "question": "How many orders are there in each order status?",
+    "seconds": 28.1,
+    "headline": "Shipped is the most common order status with 37,574 orders.",
+    "body": "Complete follows at **31,019** and Processing at **25,105**, so the three active statuses carry the bulk of all orders. The two negative outcomes sit clearly below them \u2014 Cancelled at **18,811** and Returned at **12,656**, the smallest bucket. The decline across the ranking is smooth with no break in the pattern, so confidence in the ordering is high.",
+    "grid": {
+     "columns": [
+      "status",
+      "order_count"
+     ],
+     "rows": [
+      [
+       "Shipped",
+       "37574"
+      ],
+      [
+       "Complete",
+       "31019"
+      ],
+      [
+       "Processing",
+       "25105"
+      ],
+      [
+       "Cancelled",
+       "18811"
+      ],
+      [
+       "Returned",
+       "12656"
+      ]
+     ],
+     "caption": ""
+    },
+    "caveats": []
+   },
+   {
+    "question": "Which of those statuses has the most orders, and what share of all orders is it?",
+    "seconds": 16.9,
+    "headline": "Shipped has the most orders of any status, at 37574, or 30.02% of all orders.",
+    "body": "That leading status holds just under a third of total volume, with **30.02%** share against **37,574** orders \u2014 the remaining statuses together account for roughly the other **70%**, so no single status dominates outright. One caveat on reading the figure: an early draft of this number did not match the result cells, so it was corrected and the value shown here has been checked against the rows it came from. Confidence is high, as this is a single unambiguous row.",
+    "grid": {
+     "columns": [
+      "status",
+      "order_count",
+      "share_pct"
+     ],
+     "rows": [
+      [
+       "Shipped",
+       "37574",
+       "30.02"
+      ]
+     ],
+     "caption": ""
+    },
+    "caveats": []
+   }
+  ],
+  "note": "on 76f86396 \u2014 the share is right; '37574' had no separator, which led to the next fix"
+ },
+ {
+  "label": "Lux #6 breakdown",
+  "door": "web",
+  "answers": [
+   {
+    "question": "What was GMV by platform in fiscal year 2025?",
+    "seconds": 32.5,
+    "headline": "Mytheresa led fiscal year 2025 platform GMV at 2,850,890.61 EUR, ahead of NET-A-PORTER's 2,643,155.28 EUR.",
+    "body": "YOOX (**1,394,182.90** EUR) and MR PORTER (**1,136,421.85** EUR) form a middle tier, while THE OUTNET (**705,514.24** EUR) is the only platform below one million \u2014 a clear drop from the rest. The ranking is consistent across five platforms; confidence is high given the complete result set.",
+    "grid": {
+     "columns": [
+      "platform",
+      "gmv"
+     ],
+     "rows": [
+      [
+       "Mytheresa",
+       "2850890.61"
+      ],
+      [
+       "NET-A-PORTER",
+       "2643155.28"
+      ],
+      [
+       "YOOX",
+       "1394182.90"
+      ],
+      [
+       "MR PORTER",
+       "1136421.85"
+      ],
+      [
+       "THE OUTNET",
+       "705514.24"
+      ]
+     ],
+     "caption": ""
+    },
+    "caveats": []
+   }
+  ],
+  "note": "on 76f86396"
+ },
+ {
+  "label": "Lux #6 breakdown",
+  "door": "coworker",
+  "answers": [
+   {
+    "question": "What was GMV by platform in fiscal year 2025?",
+    "seconds": 18.1,
+    "headline": "Mytheresa led FY2025 platform GMV at 2,850,890.61 EUR.",
+    "body": "NET-A-PORTER followed at **2,643,155.28**, while YOOX (**1,394,182.90**) and MR PORTER (**1,136,421.85**) were roughly half that level. THE OUTNET was the clear laggard at **705,514.24**, making the platform distribution uneven across the five rows.",
+    "grid": {
+     "columns": [
+      "fiscal_year",
+      "platform",
+      "gmv"
+     ],
+     "rows": [
+      [
+       "2025",
+       "Mytheresa",
+       "2850890.61"
+      ],
+      [
+       "2025",
+       "NET-A-PORTER",
+       "2643155.28"
+      ],
+      [
+       "2025",
+       "YOOX",
+       "1394182.90"
+      ],
+      [
+       "2025",
+       "MR PORTER",
+       "1136421.85"
+      ],
+      [
+       "2025",
+       "THE OUTNET",
+       "705514.24"
+      ]
+     ],
+     "caption": ""
+    },
+    "caveats": []
+   }
+  ],
+  "note": "on 76f86396"
+ },
+ {
+  "label": "theLook #5 figure",
+  "door": "web",
+  "note": "on 6092b6cd \u2014 the sign is there",
+  "answers": [
+   {
+    "question": "What is the average order value of completed orders?",
+    "seconds": 57.6,
+    "headline": "Completed orders average $87.23 in order value.",
+    "grid": {
+     "columns": [
+      "average_order_value_aov"
+     ],
+     "rows": [
+      [
+       "87.23"
+      ]
+     ]
+    }
+   }
+  ]
+ }
+]
