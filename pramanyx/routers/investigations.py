@@ -2073,7 +2073,10 @@ def _answer_core(
         rules_block = dialect_rules_block()
 
         from pramanyx.agent.followup import is_followup
-        history_section = build_history_section(history, followup=is_followup(question))
+        # the person's own words decide too: the conversation hands this core its rewording, which reads as a fresh
+        # question ("share of FY2025 GMV from the largest region") where the person asked about "those regions"
+        history_section = build_history_section(history, followup=is_followup(question) or (
+            bool(history) and is_followup(_persist_q)))
         # CI-1b — cross-session recall. Appended to the same block so it reaches the
         # prompt without a new parameter through the core's already-long signature; the
         # section states its own register, so the two never read as one conversation.
@@ -4281,7 +4284,7 @@ async def _stream_converse(
                               session_id=session_id, canvas_id=canvas_id, agent=_agent_rec,
                               trace_id=_decision_trace, schema_scope=schema_scope, shape=shape,
                               sheet=sheet, dashboard=dashboard, person=person,
-                              agent_call=agent_call and not asked_again)
+                              agent_call=agent_call and not asked_again, history=history)
         except _CoreCancelled:
             raise
         except Exception as _exc:

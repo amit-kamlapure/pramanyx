@@ -505,7 +505,7 @@ def metric_kept(question: str, person_said: str, connection_id: str) -> str:
     return question if theirs & kept else said
 
 
-def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
+def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = None, history: Optional[list] = None,
                     session_id: str = "", canvas_id: Optional[str] = None,
                     user_question: str = "", schema_scope: Optional[str] = None) -> dict:
     """Run the WHOLE quick-answer pipeline for one natural-language question.
@@ -531,8 +531,8 @@ def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = No
 
     The headline is the answer, so rows deliberately do not ride along — ``columns``
     and ``row_count`` preview the result's shape without spending the context window
-    the rest of the conversation needs. ``history`` is empty on purpose: the converse
-    loop's own transcript is the conversation; the pipeline gets each question fresh.
+    the rest of the conversation needs. ``history`` reaches the pipeline only for a follow-up
+    (the person's own words read as one): a fresh question is answered fresh, as before.
     An infrastructure failure inside the core RAISES (that is its documented
     contract), and the tool loop already reports a raising tool body to the model as a
     failed step — a deliberate outcome such as ``query_failed`` comes back as a value
@@ -544,8 +544,15 @@ def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = No
     if not question:
         return {"error": "no question supplied"}
     question = metric_kept(question, user_question, connection_id)
+    # A follow-up is answered with the conversation's last turns: their SQL, filters and rows. The conversation's own
+    # rewording lost them — "What share of fiscal year 2025 GMV came from the largest of those regions?" after "How
+    # many VIP customers are there in each customer region?" dropped the VIP filter and re-ranked the regions by GMV at
+    # every door (LuxExperience, 2026-11-27). The pipeline's follow-up mode keeps the last query's filters and resolves
+    # "those" against its rows; a fresh question still gets none, as before.
+    from pramanyx.agent.followup import is_followup
+    turns = list(history or []) if (history and is_followup(user_question or question)) else []
 
-    result = answer_core(question, connection_id, [], emit=emit or _noop_emit,
+    result = answer_core(question, connection_id, turns, emit=emit or _noop_emit,
                          session_id=session_id, canvas_id=canvas_id, schema_scope=schema_scope,
                          persist_question=user_question or question)
     out = {
@@ -772,7 +779,7 @@ def converse_tools(connection_id: str, *, emit: Optional[Emit] = None,
                    user_question: str = "", agent: Any = None,
                    schema_scope: Optional[str] = None, sheet: str = "",
                    dashboard: Optional[tuple[str, ...]] = None, person: str = "",
-                   agent_call: bool = False) -> list[ToolSpec]:
+                   agent_call: bool = False, history: Optional[list] = None) -> list[ToolSpec]:
     """The tool set for one connection.
 
     Bound to the connection by closure rather than taking it as a model-supplied
@@ -830,7 +837,7 @@ def converse_tools(connection_id: str, *, emit: Optional[Emit] = None,
                 "you want executed."
             ),
             parameters=_QUESTION_PARAMS,
-            run=lambda a: answer_question(connection_id, a, emit=emit,
+            run=lambda a: answer_question(connection_id, a, emit=emit, history=history,
                                           session_id=session_id, canvas_id=canvas_id,
                                           user_question=user_question, schema_scope=schema_scope),
         ),
@@ -1083,7 +1090,7 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
              session_id: str = "", canvas_id: Optional[str] = None, agent: Any = None,
              trace_id: str = "", schema_scope: Optional[str] = None,
              shape: Optional[str] = None, sheet: str = "", dashboard: Optional[tuple[str, ...]] = None,
-             person: str = "", agent_call: bool = False):
+             person: str = "", agent_call: bool = False, history: Optional[list] = None):
     """Answer one question as a conversation rather than a compiled query spec.
 
     The whole body in one place: state-not-instructions prompt, the connection's tools,
@@ -1134,7 +1141,7 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
         converse_tools(connection_id, emit=tool_emit, session_id=session_id,
                        canvas_id=canvas_id, user_question=question, agent=agent,
                        schema_scope=schema_scope, sheet=sheet, dashboard=dashboard, person=person,
-                       agent_call=agent_call),
+                       agent_call=agent_call, history=history),
         max_steps=max_steps,
         on_step=on_step,
         conn_id=connection_id or "",

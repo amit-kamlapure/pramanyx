@@ -522,3 +522,24 @@ def test_the_conversation_reads_what_the_person_asked_to_be_remembered(monkeypat
     assert "WHAT THE PERSON ASKING ASKED YOU TO REMEMBER" in prompt and "- Figures in EUR, please" in prompt
     monkeypatch.setattr(ledger, "memories_of", lambda person, **k: [])
     assert "ASKED YOU TO REMEMBER" not in converse_system_prompt("c1")
+
+
+def test_a_follow_up_is_answered_with_the_conversations_last_turns(monkeypatch):
+    """LuxExperience, 2026-11-27: "What share of fiscal year 2025 GMV came from the largest of those regions?" after a
+    count of VIP customers by region dropped the VIP filter and re-ranked the regions, at every door — the pipeline was
+    handed the conversation's rewording and no history. A follow-up gets the last turns; a fresh question none."""
+    from pramanyx.routers import investigations as inv
+    seen: list = []
+
+    def fake_core(question, connection_id, history, *, emit, **kw):
+        seen.append(list(history))
+        return inv._AnswerCoreResult(outcome="answered", headline="h", sql="SELECT 1", columns=["n"], rows=[[1]],
+                                     row_count=1, guard_receipts=[], caveats=[])
+
+    monkeypatch.setattr(inv, "answer_core", fake_core)
+    turns = [{"question": "How many VIP customers are there in each customer region?",
+              "sql": "SELECT region, COUNT(*) FROM customers WHERE tier IN ('VIP') GROUP BY region"}]
+    ct.answer_question("c1", {"question": "share of FY2025 GMV from the largest region"}, history=turns,
+                       user_question="What share of fiscal year 2025 GMV came from the largest of those regions?")
+    ct.answer_question("c1", {"question": "What is GMV?"}, history=turns, user_question="What is GMV?")
+    assert seen == [turns, []]
