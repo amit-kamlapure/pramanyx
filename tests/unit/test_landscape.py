@@ -530,3 +530,16 @@ def test_a_precise_difference_of_two_evidence_values_far_down_the_evidence_is_de
     assert check_grounding("Revenue increased by $54,294.70 in October.", ev) == []
     assert check_grounding("Revenue increased by $54,394.70 in October.", ev), "a difference the values do not make"
     assert check_grounding("Revenue increased by 1,207 in October.", ev), "four digits: no deep search, still untraced"
+
+
+def test_an_answer_that_trickles_past_its_deadline_is_a_read_timeout(monkeypatch):
+    import httpx
+
+    from pramanyx.llm import chatgpt_plan as P
+    clock = iter([0.0, 10.0, 500.0])
+    monkeypatch.setattr(P.time, "monotonic", lambda: next(clock))
+    lines = iter(['data: {"type": "response.output_text.delta", "delta": "a"}'] * 3)
+    events = P._sse_events(lines, deadline=100.0)
+    next(events, None)
+    with pytest.raises(httpx.ReadTimeout):
+        list(events)

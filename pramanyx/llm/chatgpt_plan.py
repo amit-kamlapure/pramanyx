@@ -509,8 +509,16 @@ def _event(data: str) -> Optional[dict]:
     return ev if isinstance(ev, dict) else None
 
 
-def _sse_events(lines: Iterator[str]) -> Iterator[dict]:
+#: The longest one answer may take, start to finish. The read timeout bounds a silence between chunks, not a stream that
+#: keeps trickling: one call stalled 920 s inside an agent door's open answer (LuxExperience, 2026-11-30), where a call
+#: takes under 40 s. Past this it is a read timeout, which the retry ladder and the fallback chain already handle.
+CALL_DEADLINE_S = 180.0
+
+
+def _sse_events(lines: Iterator[str], deadline: Optional[float] = None) -> Iterator[dict]:
     for line in lines:
+        if deadline is not None and time.monotonic() > deadline:
+            raise httpx.ReadTimeout(f"the ChatGPT plan's answer ran past {CALL_DEADLINE_S:.0f} s")
         if not line.startswith("data:"):
             continue
         data = line[5:].strip()
@@ -692,7 +700,7 @@ class PlanTransport(httpx.BaseTransport):
             up.close()
             return self._json(up.status_code, self._refusal(up.status_code, raw), request, rid)
         asm = _Assembly(str(body.get("model") or ""))
-        events = _sse_events(up.iter_lines())
+        events = _sse_events(up.iter_lines(), deadline=time.monotonic() + CALL_DEADLINE_S)
         if not wants_stream:
             try:
                 for ev in events:
