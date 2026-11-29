@@ -549,17 +549,29 @@ def test_a_direct_lookup_is_answered_by_the_pipeline_before_the_conversation_loo
     """LuxExperience, 2026-11-29: "How many orders were cancelled in fiscal year 2025?" spent two model calls on
     list_areas and get_table_health before the conversation called answer_question; it is looked up by code first."""
     sent: list = []
-    steps: list = []
     answered = lambda emit: (emit("headline", {"headline": "801"}), {"outcome": "answered", "headline": "801"})[1]
-    said = ct._looked_up("How many orders were cancelled in FY2025?", "describe", steps.append, run=answered,
-                         emit=lambda k, p: sent.append(k))
-    assert "Looked up for you by code" in said and sent == ["headline"] and steps[0].tool == "answer_question"
+    got = ct._looked_up("How many orders were cancelled in FY2025?", "describe", run=answered,
+                        emit=lambda k, p: sent.append(k))
+    assert got["headline"] == "801" and sent == ["headline"] and "Looked up for you" in ct._lookup_preface(got)
 
     sent.clear()
     abstained = lambda emit: (emit("headline", {"headline": "not present"}), {"outcome": "abstained"})[1]
-    assert ct._looked_up("How many flights?", "describe", None, run=abstained, emit=lambda k, p: sent.append(k)) == ""
+    assert ct._looked_up("How many flights?", "describe", run=abstained, emit=lambda k, p: sent.append(k)) is None
     assert sent == [], "an abstention streams nothing: the conversation goes on as before"
 
     never = lambda emit: (_ for _ in ()).throw(AssertionError("no lookup for a definition"))
-    assert ct._looked_up("What is GMV?", "describe", None, run=never) == ""
-    assert ct._looked_up("Why did GMV fall?", "diagnose", None, run=never) == ""
+    assert ct._looked_up("What is GMV?", "describe", run=never) is None
+    assert ct._looked_up("Why did GMV fall?", "diagnose", run=never) is None
+
+
+def test_a_single_direct_lookup_the_pipeline_answered_is_the_turns_answer(monkeypatch):
+    from pramanyx.routers import investigations as inv
+    monkeypatch.setattr(inv, "answer_core", lambda *a, **k: inv._AnswerCoreResult(
+        outcome="answered", headline="801 orders were cancelled.", sql="SELECT 801", columns=["n"], rows=[[801]],
+        row_count=1, guard_receipts=[], caveats=[]))
+    monkeypatch.setattr("pramanyx.llm.provider.get_provider", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("no model call for a looked-up answer")))
+    steps: list = []
+    out = ct.converse("c1", "How many orders were cancelled in fiscal year 2025?", shape="describe",
+                      on_step=steps.append, provider=object())
+    assert out.answer == "801 orders were cancelled." and [s.tool for s in steps] == ["answer_question"]

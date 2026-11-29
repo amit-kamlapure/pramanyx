@@ -1133,6 +1133,22 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
         from pramanyx.agent.orchestrate import steps_for
         max_steps = steps_for(question, provider)
 
+    # A single direct lookup the pipeline answered IS the turn's answer: given the result in hand, the conversation
+    # still called answer_question again, or listed tables and re-ran the query (LuxExperience, 2026-11-29: 44 s and 33 s
+    # where the pipeline alone took 17). A request of several parts still goes to the conversation, which plans them.
+    from pramanyx.agent.orchestrate import parts_of
+    from pramanyx.agent.tool_loop import LoopResult, LoopStep
+    looked = _looked_up(question, shape, sheet=sheet, dashboard=dashboard, emit=tool_emit,
+                        run=lambda emit: answer_question(connection_id, {"question": question}, emit=emit,
+                                                         history=history, session_id=session_id,
+                                                         canvas_id=canvas_id, user_question=question,
+                                                         schema_scope=schema_scope))
+    if looked is not None and not parts_of(question):
+        step = LoopStep(tool="answer_question", arguments={"question": question}, ok=True,
+                        detail="answered by the pipeline; the conversation added nothing to a direct lookup")
+        if on_step is not None:
+            on_step(step)
+        return LoopResult(answer=str(looked.get("headline") or ""), steps=[step], stop_reason="answered")
     tools = converse_tools(connection_id, emit=tool_emit, session_id=session_id,
                            canvas_id=canvas_id, user_question=question, agent=agent,
                            schema_scope=schema_scope, sheet=sheet, dashboard=dashboard, person=person,
@@ -1143,11 +1159,7 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
                                canvas_id=canvas_id, schema_scope=schema_scope, session_id=session_id),
         question,
         tools,
-        preface=_looked_up(question, shape, on_step, sheet=sheet, dashboard=dashboard, emit=tool_emit,
-                           run=lambda emit: answer_question(connection_id, {"question": question}, emit=emit,
-                                                            history=history, session_id=session_id,
-                                                            canvas_id=canvas_id, user_question=question,
-                                                            schema_scope=schema_scope)),
+        preface=_lookup_preface(looked),
         max_steps=max_steps,
         on_step=on_step,
         conn_id=connection_id or "",
@@ -1175,41 +1187,42 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
     )
 
 
-def _looked_up(question: str, shape: Optional[str], on_step, *, run: Callable, emit: Optional[Emit] = None,
-               sheet: str = "", dashboard: Optional[tuple] = None) -> str:
+def _looked_up(question: str, shape: Optional[str], *, run: Callable, emit: Optional[Emit] = None,
+               sheet: str = "", dashboard: Optional[tuple] = None) -> Optional[dict]:
     """A direct lookup — a figure, a breakdown, a list: the door read it as ``describe`` — answered by the pipeline BY
-    CODE before the conversation's first call, and handed to it as a result in hand. The conversation reached the same
-    pipeline anyway, after looking around first: "How many orders were cancelled in fiscal year 2025?" spent two model
-    calls on list_areas and get_table_health before calling answer_question (LuxExperience, 2026-11-29, 32 s against
-    the plain model's 5). Not for a question asking what a word means (no SQL answers it), nor on a sheet or a
-    dashboard, whose turns have tools of their own.
+    CODE before the conversation's first call. The conversation reached the same pipeline anyway, after looking around
+    first: "How many orders were cancelled in fiscal year 2025?" spent two model calls on list_areas and
+    get_table_health before calling answer_question (LuxExperience, 2026-11-29, 32 s against the plain model's 5). Not
+    for a question asking what a word means (no SQL answers it), nor on a sheet or a dashboard, whose turns have tools
+    of their own.
 
     The pipeline's frames are held until it answers: one that did not (it abstained, its query failed) streams nothing
-    to the person — the conversation goes on as before, told what came back. "" when nothing was looked up."""
-    import json as _json
-
+    to the person, and the conversation goes on as before. The pipeline's result, or None."""
     from pramanyx.agent.question_shape import asks_what_a_term_means
     if shape != "describe" or sheet or dashboard or asks_what_a_term_means(question):
-        return ""
+        return None
     held: list = []
     try:
         got = run(lambda kind, payload: held.append((kind, payload)))
     except Exception as exc:  # noqa: BLE001 — the conversation then looks it up itself, as before
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "a direct lookup by code failed; the conversation answers as before", counter="converse.looked_up")
-        return ""
+        return None
     if not isinstance(got, dict) or got.get("outcome") != "answered":
-        return ""
+        return None
     if emit is not None:
         for kind, payload in held:
             emit(kind, payload)
-    if on_step is not None:
-        from pramanyx.agent.tool_loop import LoopStep
-        on_step(LoopStep(tool="answer_question", arguments={"question": question}, ok=True,
-                         detail="looked up by code before the first call"))
+    return got
+
+
+def _lookup_preface(looked: Optional[dict]) -> str:
+    """The pipeline's answer to a request of several parts, handed to the conversation as a result in hand."""
+    if not looked:
+        return ""
+    import json as _json
     return ("Looked up for you by code before your first call — answer_question, the full guarded pipeline, on the "
-            "question as asked:\n" + _json.dumps(got, default=str)[:6000] + "\nWrite the answer from this result. "
-            "Call another tool only for something it does not answer.")
+            "question as asked:\n" + _json.dumps(looked, default=str)[:6000] + "\nAnswer the parts it does not.")
 
 
 def _engine_and_clock(connection_id: str) -> str:
