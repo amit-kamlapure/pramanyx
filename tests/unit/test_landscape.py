@@ -477,5 +477,5 @@ def test_the_rest_of_the_data_is_never_cut_by_a_persons_own_fields(monkeypatch):
         "columns": [{"table": "users", "column": c, "is_low_cardinality": True, "semantic_type": "dimension",
                      "distinct_count": 0} for c in ("first_name", "email", "street_address", "city", "country")]})
     ran: list = []
-    L.beyond("c", "thelook", [], lambda sql: (ran.append(sql), (["n"], [[1]], None))[1], "bigquery")
+    L.beyond("c", "thelook", [], lambda sql: (ran.append(sql), (["segment", "n"], [["UK", 1]], None))[1], "bigquery")
     assert ran and ran[0].startswith("SELECT country AS segment"), "an unknown count is read; a name never"
