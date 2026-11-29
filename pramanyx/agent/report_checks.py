@@ -355,6 +355,29 @@ def _row_pair_sums(evidence: str) -> list[float]:
     return sums
 
 
+#: How many evidence values a PRECISE figure's difference is sought among (`_precise_difference`).
+_DEEP_CAP = 400
+
+
+def _precise_difference(f: float, written: str, vals: list[float]) -> bool:
+    """Whether a figure written to five or more significant digits is exactly — to the precision written — the
+    difference of two evidence values. "Revenue increased by $54,294.70" is 412,790.28 − 358,495.58, both in the cited
+    result, which sat past the first values the derivation reads (theLook, 2026-11-27: withheld as untraced). At that
+    precision a chance match among a few hundred values is negligible, which a percentage at 1% could never claim."""
+    digits = len(re.sub(r"\D", "", written).lstrip("0"))
+    if digits < 5:
+        return False
+    tol = _written_tolerance(written)
+    ordered = sorted(set(vals))
+    import bisect
+    for a in ordered:
+        for target in (a + abs(f), a - abs(f)):
+            i = bisect.bisect_left(ordered, target - tol)
+            if i < len(ordered) and abs(ordered[i] - target) <= tol and ordered[i] != a:
+                return True
+    return False
+
+
 def _bare_num(f: float) -> str:
     text = f"{f:.6f}".rstrip("0").rstrip(".")
     return text or "0"
@@ -385,6 +408,7 @@ def check_grounding(prose: str, evidence: str) -> list[str]:
         return []
     have = _evidence_number_set(evidence)
     vals = _evidence_values(evidence)
+    deep_vals = _evidence_values(evidence, cap=_DEEP_CAP)
     row_sums = _row_pair_sums(evidence)
     bad_figs: list[str] = []
     contexts: list[str] = []
@@ -424,6 +448,8 @@ def check_grounding(prose: str, evidence: str) -> list[str]:
                 continue
             if any(abs(f - s) <= _written_tolerance(clean) for s in row_sums):
                 continue                    # two values of one row added, to the precision written
+            if _precise_difference(f, clean, deep_vals):
+                continue                    # a precise figure that is exactly two evidence values apart
             if clean not in bad_figs:
                 bad_figs.append(n.strip("+-"))
             ctx = segment.strip()

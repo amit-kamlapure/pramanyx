@@ -521,3 +521,12 @@ def test_a_headline_keeps_its_finding_and_its_disclaimer_becomes_a_caveat(head, 
     rep = {"headline": head, "executive_summary": "", "data_gaps": []}
     _hedges_to_caveats(rep)
     assert rep["headline"] == kept and (rep["data_gaps"] == [] if head == kept else len(rep["data_gaps"]) == 1)
+
+
+def test_a_precise_difference_of_two_evidence_values_far_down_the_evidence_is_derived():
+    from pramanyx.agent.report_checks import check_grounding
+    filler = "\n".join(f"row | {1000 + i * 7}.25" for i in range(120))
+    ev = filler + "\nmonth | revenue\nSeptember | 358495.58\nOctober | 412790.28"
+    assert check_grounding("Revenue increased by $54,294.70 in October.", ev) == []
+    assert check_grounding("Revenue increased by $54,394.70 in October.", ev), "a difference the values do not make"
+    assert check_grounding("Revenue increased by 1,207 in October.", ev), "four digits: no deep search, still untraced"
