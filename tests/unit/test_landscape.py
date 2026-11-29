@@ -429,3 +429,28 @@ def test_a_figure_rounded_to_its_written_digits_matches_its_row():
     rows = [["2025", "Mytheresa", "2850890.61"], ["2025", "THE OUTNET", "705514.24"]]
     assert ungrounded_label_values("Mytheresa led with €2.85 million; THE OUTNET was lowest at €0.71 million.", rows) == []
     assert ungrounded_label_values("THE OUTNET was lowest at €0.69 million.", rows) == ["the outnet=690000"]
+
+
+def test_an_open_question_also_reads_the_tables_no_metric_reads(monkeypatch):
+    from pramanyx.semantic import metric_time as mt
+    monkeypatch.setattr(mt, "tables_touched", lambda m: {"orders"})
+    monkeypatch.setattr("pramanyx.tools.profile_cache.merged_profile_entry", lambda c: {
+        "tables": [{"table": "orders", "row_count": 900}, {"table": "users", "row_count": 100},
+                   {"table": "odd-name", "row_count": 50}],
+        "columns": [{"table": "users", "column": "country", "is_low_cardinality": True, "semantic_type": "category",
+                     "distinct_count": 6},
+                    {"table": "users", "column": "user_id", "is_low_cardinality": False, "semantic_type": "key",
+                     "distinct_count": 100},
+                    {"table": "odd-name", "column": "kind", "is_low_cardinality": True, "distinct_count": 3}]})
+    ran: list = []
+
+    def run(sql):
+        ran.append(sql)
+        return (["n"], [[100]], None) if sql.startswith("SELECT COUNT(*)") else \
+            (["segment", "n"], [["China", 34], ["US", 22]], None)
+    rest = L.beyond("c", "thelook", [NS(name="revenue")], run, "bigquery")
+    assert [r["table"] for r in rest] == ["users"], "orders has a metric; a name that is not plain is not queried"
+    assert rest[0]["column"] == "country" and rest[0]["rows"] == 100 and rest[0]["segments"][0]["share"] == 34.0
+    assert ran[0].startswith("SELECT country AS segment, COUNT(*) AS n FROM thelook.users")
+    lines = L._shape_lines({"series": [], "rest": rest})
+    assert "users (no approved metric reads it): 100 rows; by country: China 34.0%, US 22.0%" in lines[0]

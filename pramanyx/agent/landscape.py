@@ -186,7 +186,9 @@ def measure(conn_id: str, question: str, *, schema: Optional[str] = None,
     if not checks:
         return {"figures": [], "movers": [], "period": {}, "not_read": [],
                 "why": "this dataset has no approved metric with a date to measure a period by"}
-    checks = topical(question, checks, {m.name: m for m in metrics})
+    scoped = topical(question, checks, {m.name: m for m in metrics})
+    whole_data = scoped is checks            # an open question that names no topic: the rest of the data is read too
+    checks = scoped
     first, last, named = _period(question)
     spec, why = ranges.resolve_for(conn_id, "custom", start=first, end=last, schema=schema)
     if spec is None:
@@ -229,6 +231,14 @@ def measure(conn_id: str, question: str, *, schema: Optional[str] = None,
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "the data's whole span could not be read; the period's figures stand", counter="landscape.shape")
             shaped = {"grain": "", "series": [], "composition": [], "why": f"it could not be read ({type(exc).__name__})"}
+        rest: list = []
+        if whole_data:
+            try:
+                rest = beyond(conn_id, schema, metrics, run_sql, dialect)
+            except Exception as exc:  # noqa: BLE001 — the governed reading stands without it
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "the tables no metric reads could not be read; the metrics stand", counter="landscape.beyond")
+        shaped["rest"] = rest
     _start = getattr(spec, "start", None)
     _end = getattr(spec, "end", None)
     p_first = _start.isoformat() if hasattr(_start, "isoformat") else first.isoformat()
@@ -376,6 +386,66 @@ def shape(conn_id: str, schema: Optional[str], checks: list, by_name: dict, run_
             "skipped": skipped}
 
 
+#: The tables no approved metric reads that an open question also reads, largest first.
+BEYOND_TABLES = 4
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def beyond(conn_id: str, schema: Optional[str], metrics: list, run_sql: Callable, dialect: str) -> list[dict]:
+    """The rest of the data: tables no approved metric reads, each counted by its most telling business column — one
+    statement per table, measured now. The profile only CHOOSES them (its counts are as old as the profile).
+
+    The plain model beside the platform found brand collaborations and customer regions in LuxExperience's open
+    question, and users by age and country in theLook's, while the platform read only its metrics (2026-11-27)."""
+    from pramanyx.semantic import metric_time as mt
+    from pramanyx.tools.profile_cache import merged_profile_entry
+    read = {t.lower() for m in metrics for t in mt.tables_touched(m)}
+    entry = merged_profile_entry(conn_id) or {}
+    tables = entry.get("tables") or {}
+    rows_of = {str(n): int((v or {}).get("row_count") or 0) for n, v in tables.items()} if isinstance(tables, dict) else \
+        {str(t.get("table")): int(t.get("row_count") or 0) for t in tables if isinstance(t, dict)}
+    cols = entry.get("columns") or {}
+    col_list = list(cols.values()) if isinstance(cols, dict) else list(cols)
+    out: list[dict] = []
+    for table, _n in sorted(rows_of.items(), key=lambda kv: -kv[1]):
+        if len(out) >= BEYOND_TABLES:
+            break
+        bare = mt.bare_name(table).lower()
+        if not bare or bare in read or _n <= 0:
+            continue
+        options = [c for c in col_list if isinstance(c, dict) and mt.bare_name(str(c.get("table") or "")).lower() == bare
+                   and c.get("is_low_cardinality") and _is_business(c.get("column"))
+                   and c.get("semantic_type") not in ("key", "timestamp", "date")
+                   and 2 <= int(c.get("distinct_count") or 0) <= 40]
+        if not options:
+            continue
+        col = sorted(options, key=lambda c: abs(int(c.get("distinct_count") or 0) - 8))[0]["column"]
+        if not all(_IDENT.match(x) for x in (str(col), bare, *( [schema] if schema else []))):
+            continue                         # read from the profile: anything but a plain name is not pasted into SQL
+        qualified = f"{schema}.{bare}" if schema else bare
+        sql = (f"SELECT {col} AS segment, COUNT(*) AS n FROM {qualified} GROUP BY {col} "
+               f"ORDER BY n DESC LIMIT {MAX_SEGMENTS + 2}")
+        try:
+            _cols, rows, error = run_sql(sql)
+        except Exception as exc:  # noqa: BLE001 — a table that cannot be read costs only itself
+            rows, error = [], type(exc).__name__
+        if error or not rows:
+            continue
+        got = [(r[0] if not isinstance(r, dict) else list(r.values())[0],
+                int((r[1] if not isinstance(r, dict) else list(r.values())[1]) or 0)) for r in rows]
+        total_sql = f"SELECT COUNT(*) AS n FROM {qualified}"
+        try:
+            _c, trows, terr = run_sql(total_sql)
+            total = int((trows[0][0] if not isinstance(trows[0], dict) else list(trows[0].values())[0]) or 0) \
+                if trows and not terr else sum(n for _g, n in got)
+        except Exception:  # noqa: BLE001
+            total = sum(n for _g, n in got)
+        out.append({"table": bare, "column": str(col), "rows": total, "sql": f"{sql};\n\n{total_sql}",
+                    "segments": [{"segment": "" if g is None else str(g), "n": n,
+                                  "share": round(n / total * 100, 1) if total else None} for g, n in got]})
+    return out
+
+
 def _num(v: Any, places: int = 4) -> Any:
     return None if v is None else round(float(v), places)
 
@@ -467,6 +537,11 @@ def _shape_phases(sh: dict) -> list[dict]:
                                  f"{c.get('last_period') or 'the last whole period'}", c.get("sql") or "",
                                  ["dimension", "segment", "whole span", "share %", f"share in {c.get('last_period')} %"],
                                  rows))
+    for k, r in enumerate(sh.get("rest") or [], start=len(findings) + 1):
+        findings.append(_finding(f"shape_{k}", f"{r['table']}: {r['rows']:,} rows, by {r['column']}", r.get("sql") or "",
+                                 ["table", "rows", r["column"], "count", "share %"],
+                                 [[r["table"], r["rows"], sg["segment"], sg["n"], sg.get("share")]
+                                  for sg in r["segments"]]))
     return [{"phase_id": "shape", "phase_name": f"The data across its span, by {g}", "phase_icon": "🧭",
              "status": "complete", "summary": "", "skipped_reason": None, "by_code": True, "findings": findings}]
 
@@ -491,6 +566,9 @@ def _shape_lines(sh: dict) -> list[str]:
         lb = "" if sr.get("last_vs_before") is None else f"; its last whole {sh.get('grain')} {sr['last_vs_before']:+.1f}% on the one before"
         out.append(f"  - {sr['label']}: {_said(sr['first']['value'], rate)} in {sr['first']['period']} → "
                    f"{_said(sr['last']['value'], rate)} in {sr['last']['period']}{ch}; peak {sr['peak']['period']}{lb}")
+    for r in sh.get("rest") or []:
+        segs = ", ".join(f"{sg['segment']} {sg['share']}%" for sg in r["segments"][:4] if sg.get("share") is not None)
+        out.append(f"  - {r['table']} (no approved metric reads it): {r['rows']:,} rows; by {r['column']}: {segs}")
     for c in sh.get("composition") or []:
         segs = ", ".join(f"{sg['segment']} {sg['share']}%" + (f" (now {sg['share_last']}%)" if sg.get("share_last") is not None else "")
                          for sg in c["segments"][:4] if sg.get("share") is not None)
@@ -531,7 +609,8 @@ def prompt_section(measured: dict) -> str:
         "This is an open question about the person's data. Answer it the way a senior analyst briefs a new executive: "
         "lead with the two or three facts that matter most — the long-run trend of the business's main measures "
         "(how much they grew or fell across the span and where they peaked), what the business is made of (which "
-        "segments carry it, and how that mix has shifted), and any recent move that is both comparable and unusual. "
+        "segments carry it, and how that mix has shifted), and any recent move that is both comparable and unusual; "
+        "then, in a sentence or two, what else the data holds that no metric measures, where it is listed. "
         "These figures are the metrics' governed definitions: quote them, and never re-measure a metric listed here "
         "with SQL of your own — a second definition gives a second number (revenue with cancelled items counted, "
         "beside revenue without). Use run_sql only for what is not here: a cause one fact needs, or a cut the "
