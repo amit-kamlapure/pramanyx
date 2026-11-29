@@ -502,3 +502,8 @@ def test_a_count_belongs_to_its_nearest_label_and_a_ratio_to_none(text, bad):
     from pramanyx.explorer.grounding import ungrounded_label_values
     rows = [["Shipped", "37574"], ["Complete", "31019"], ["Returned", "12656"]]
     assert ungrounded_label_values(text, rows) == bad
+
+
+def test_a_titled_headline_writes_its_figures_with_separators():
+    from pramanyx.routers.investigations import written_figures
+    assert written_figures("Mytheresa led at 2850890.61 EUR in 2025") == "Mytheresa led at 2,850,890.61 EUR in 2025"

@@ -3725,6 +3725,7 @@ def _answer_core(
             if _titled:
                 # as each guard appends its caution: the sentence without its full stop, then the tail
                 _tail = _caution_tail(_grounded_headline)
+                _titled = written_figures(_titled)    # "2850890.61 EUR" → "2,850,890.61 EUR" (LuxExperience, 2026-11-30)
                 _grounded_headline = _apply_currency(_titled.rstrip(". ") if _tail else _titled, _cur_sym, _cur_codes) + _tail
                 emit("headline", {"headline": _grounded_headline})
                 logger.info("[chat] the narrator's title replaced the coder's headline")
@@ -7085,7 +7086,12 @@ def narrative_below(narrative: str, headline: str) -> str:
         if len(figs) >= 2 and figs <= said:      # a list of the headline's figures said again — one figure with a
             continue                             # point of its own ("57% … B trails far behind") stays
         kept.append(sent)
-    return _BARE_BIG.sub(lambda m: f"{int(m.group(1)):,}{m.group(2)}", " ".join(kept).strip())
+    return written_figures(" ".join(kept).strip())
+
+
+def written_figures(text: str) -> str:
+    """Bare figures of five digits or more given their thousands separators, as every figure in an answer is written."""
+    return _BARE_BIG.sub(lambda m: f"{int(m.group(1)):,}{m.group(2)}", text or "")
 
 
 def _turn_to_ui_messages(t: dict) -> list[dict]:
