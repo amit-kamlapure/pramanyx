@@ -3128,6 +3128,10 @@ def _answer_core(
         from pramanyx.sql.grain_intent import result_finer_than_asked as _finer_than_asked
         _shape = None if result.error else _finer_than_asked(question, result.columns or [], result.rows or [])
         _shape_fix_hint = _shape.diagnosis if _shape else ""
+        if not _shape_fix_hint and not result.error:
+            # a share of the whole taken over only the row a rank kept reads 100% (theLook, 2026-11-30)
+            from pramanyx.sql.grain_intent import share_after_filter as _share_after_filter
+            _shape_fix_hint = _share_after_filter(final_sql or "", result.columns or [], result.rows or []) or ""
         if not result.error:
             _checked.append("result-shape")
 

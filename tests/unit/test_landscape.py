@@ -568,3 +568,13 @@ def test_a_tool_call_written_as_markup_is_read_as_the_call():
     plain = '<invoke name="run_sql"><parameter name="sql">SELECT 1</parameter></invoke>'
     assert _markup_tool_call(plain).arguments == {"sql": "SELECT 1"}
     assert _markup_tool_call("Revenue grew; we should invoke the plan.") is None
+
+
+def test_a_share_of_the_whole_taken_after_the_filter_is_caught():
+    from pramanyx.sql.grain_intent import share_after_filter
+    bad = ("WITH ranked AS (SELECT status, COUNT(*) AS c, RANK() OVER (ORDER BY COUNT(*) DESC) AS rnk FROM orders "
+           "GROUP BY status) SELECT status, c, ROUND(c * 100.0 / SUM(c) OVER (), 2) AS share_pct FROM ranked WHERE rnk = 1")
+    assert share_after_filter(bad, ["status", "c", "share_pct"], [["Shipped", 37574, "100.0"]])
+    good = bad.replace("WHERE rnk = 1", "")
+    assert share_after_filter(good, ["status", "c", "share_pct"], [["Shipped", 37574, "30.02"]]) is None
+    assert share_after_filter(bad, ["status", "c", "share_pct"], [["Shipped", 37574, "30.02"]]) is None
