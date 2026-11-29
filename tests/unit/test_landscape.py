@@ -491,3 +491,14 @@ def test_a_bare_name_is_personal_only_on_a_table_of_people(monkeypatch):
     ran: list = []
     L.beyond("c", "thelook", [], lambda sql: (ran.append(sql), (["segment", "n"], [["LA", 1]], None))[1], "bigquery")
     assert [q.split(" FROM ")[1].split()[0] for q in ran if q.startswith("SELECT name")] == ["thelook.distribution_centers"]
+
+
+@pytest.mark.parametrize("text,bad", [
+    ("Shipped leads with 37,574 orders, or 3.75 times Returned", []),
+    ("Shipped leads with 37,574 orders; Returned trails at 12,656.", []),
+    ("Returned had 37,574 orders.", ["returned=37574"]),
+])
+def test_a_count_belongs_to_its_nearest_label_and_a_ratio_to_none(text, bad):
+    from pramanyx.explorer.grounding import ungrounded_label_values
+    rows = [["Shipped", "37574"], ["Complete", "31019"], ["Returned", "12656"]]
+    assert ungrounded_label_values(text, rows) == bad

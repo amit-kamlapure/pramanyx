@@ -311,8 +311,8 @@ def _counts_at(window: str) -> list[tuple[str, int, int]]:
     out = []
     for m in _PAIR_NUM_RE.finditer(window):
         tok, end = m.group(0), m.end()
-        if re.match(r"\s*%", window[end:]):
-            continue
+        if re.match(r"\s*%", window[end:]) or re.match(r"\s*(?:x\b|×|times\b|-?fold\b)", window[end:], re.I):
+            continue                   # a share or a ratio, never a row's count
         if re.fullmatch(r"(19|20)\d\d", tok) or window[end:end + 1] in ("-", "/") or window[max(0, m.start() - 1):m.start()] in ("-", "/"):
             continue
         scale = _SCALE_RE.match(window[end:])
@@ -327,6 +327,14 @@ def _counts_at(window: str) -> list[tuple[str, int, int]]:
 def _another_label_between(span: str, label: str, facts: dict) -> bool:
     """Whether another row's label sits in ``span`` — the text between a label and a number."""
     return any(other != label and re.search(r"(?<!\w)" + re.escape(other) + r"(?!\w)", span) for other in facts)
+
+
+def _closer_label_before(text: str, start: int, end: int, label_at: int, label: str, facts: dict) -> bool:
+    """Whether another label precedes the number closer than this label follows it — "Shipped leads with 37,574 …
+    Returned": the count is Shipped's (theLook, 2026-11-29: a right answer was withheld as "returned=37574")."""
+    mine = label_at - end
+    head = text[max(0, start - mine - 1):start]
+    return any(other != label and re.search(r"(?<!\w)" + re.escape(other) + r"(?!\w)", head) for other in facts)
 
 
 def _closer_label_after(window: str, at: int, size: int, label: str, facts: dict) -> bool:
@@ -410,8 +418,10 @@ def ungrounded_label_values(text: str, rows) -> list[str]:
             after = [t for t, at, size in _counts_at(after_w)
                      if not _another_label_between(after_w[:at], label, facts)
                      and not _closer_label_after(low, m.end() + at, size, label, facts)][:_PAIR_LOOKAHEAD]
+            b0 = max(0, m.start() - _PAIR_WINDOW)
             before = [t for t, at, size in _counts_at(before_w)
-                      if not _another_label_between(before_w[at + size:], label, facts)][-_PAIR_LOOKAHEAD:]
+                      if not _another_label_between(before_w[at + size:], label, facts)
+                      and not _closer_label_before(low, b0 + at, b0 + at + size, m.start(), label, facts)][-_PAIR_LOOKAHEAD:]
             nums: list[float] = []
             for tok in list(after) + list(before):
                 try:
