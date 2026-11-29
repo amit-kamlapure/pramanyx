@@ -552,3 +552,19 @@ def test_the_label_window_never_cuts_a_number_in_two():
     assert ungrounded_label_values("Mytheresa led fiscal year 2025 GMV by platform at 2,850,890.61.", rows) == []
     assert ungrounded_label_values("Mytheresa led fiscal year 2025 GMV by platform at 2,950,890.61.", rows)
     assert ungrounded_label_values("2,850,890.61 was the figure, a long way before this, for Mytheresa", rows) == []
+
+
+def test_a_tool_call_written_as_markup_is_read_as_the_call():
+    # theLook, 2026-11-30: two doors of three answered with the markup itself, read as prose
+    from pramanyx.llm.provider import _markup_tool_call
+    text = ('<｜DSML｜ calls>\n<｜DSML｜ invoke name="conclude">\n'
+            '<｜DSML｜ parameter name="answer" string="true">Revenue grew 727.6%.</｜DSML｜ parameter>\n'
+            '<｜DSML｜ parameter name="headline" string="true">Revenue grew 727.6% since 2020</｜DSML｜ parameter>\n'
+            '<｜DSML｜ parameter name="exhibits" string="false">[{"result": "shape_1", "claim": "grew"}]</｜DSML｜ parameter>\n'
+            '</｜DSML｜ invoke>\n</｜DSML｜ calls>')
+    call = _markup_tool_call(text)
+    assert call.name == "conclude" and call.arguments["headline"] == "Revenue grew 727.6% since 2020"
+    assert call.arguments["exhibits"] == [{"result": "shape_1", "claim": "grew"}]
+    plain = '<invoke name="run_sql"><parameter name="sql">SELECT 1</parameter></invoke>'
+    assert _markup_tool_call(plain).arguments == {"sql": "SELECT 1"}
+    assert _markup_tool_call("Revenue grew; we should invoke the plan.") is None
