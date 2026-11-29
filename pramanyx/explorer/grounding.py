@@ -329,6 +329,24 @@ def _another_label_between(span: str, label: str, facts: dict) -> bool:
     return any(other != label and re.search(r"(?<!\w)" + re.escape(other) + r"(?!\w)", span) for other in facts)
 
 
+def _whole_number_end(text: str, end: int) -> int:
+    """``end`` moved past the rest of a number it would cut."""
+    while 0 < end < len(text) and (text[end].isdigit() or (text[end] in ",." and end + 1 < len(text)
+                                                            and text[end + 1].isdigit())) and text[end - 1].isdigit():
+        end += 1
+    return min(end, len(text))
+
+
+def _whole_number_start(text: str, start: int) -> int:
+    """``start`` moved back to the beginning of a number it would cut."""
+    if not (0 < start < len(text) and (text[start].isdigit() or text[start] in ",.")):
+        return start
+    while start > 0 and (text[start - 1].isdigit()
+                         or (text[start - 1] in ",." and start >= 2 and text[start - 2].isdigit())):
+        start -= 1
+    return start
+
+
 def _closer_label_before(text: str, start: int, end: int, label_at: int, label: str, facts: dict) -> bool:
     """Whether another label precedes the number closer than this label follows it — "Shipped leads with 37,574 …
     Returned": the count is Shipped's (theLook, 2026-11-29: a right answer was withheld as "returned=37574")."""
@@ -413,12 +431,16 @@ def ungrounded_label_values(text: str, rows) -> list[str]:
             # with no claim attached and waves the fabrication through.
             # A number belongs to the NEAREST label (2026-11-15): "only a cancelled order is not completed. So it
             # counts the 12,145 shipped" was read as cancelled = 12,145 — the number is shipped's, the label after it.
-            after_w = low[m.end():m.end() + _PAIR_WINDOW]
-            before_w = low[max(0, m.start() - _PAIR_WINDOW):m.start()]
+            # the window never cuts a number in two: "…by platform at 2,850,890.61" ran past the 48 characters and read
+            # as 28,508, and a right answer was withheld at two doors (LuxExperience, 2026-11-30)
+            a_end = _whole_number_end(low, m.end() + _PAIR_WINDOW)
+            b_start = _whole_number_start(low, max(0, m.start() - _PAIR_WINDOW))
+            after_w = low[m.end():a_end]
+            before_w = low[b_start:m.start()]
             after = [t for t, at, size in _counts_at(after_w)
                      if not _another_label_between(after_w[:at], label, facts)
                      and not _closer_label_after(low, m.end() + at, size, label, facts)][:_PAIR_LOOKAHEAD]
-            b0 = max(0, m.start() - _PAIR_WINDOW)
+            b0 = b_start
             before = [t for t, at, size in _counts_at(before_w)
                       if not _another_label_between(before_w[at + size:], label, facts)
                       and not _closer_label_before(low, b0 + at, b0 + at + size, m.start(), label, facts)][-_PAIR_LOOKAHEAD:]

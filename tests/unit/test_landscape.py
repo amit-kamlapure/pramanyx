@@ -543,3 +543,12 @@ def test_an_answer_that_trickles_past_its_deadline_is_a_read_timeout(monkeypatch
     next(events, None)
     with pytest.raises(httpx.ReadTimeout):
         list(events)
+
+
+def test_the_label_window_never_cuts_a_number_in_two():
+    # LuxExperience, 2026-11-30: "…by platform at 2,850,890.61" ran past the window and read as 28,508 — withheld twice
+    from pramanyx.explorer.grounding import ungrounded_label_values
+    rows = [["2025", "Mytheresa", "2850890.61"], ["2025", "THE OUTNET", "705514.24"]]
+    assert ungrounded_label_values("Mytheresa led fiscal year 2025 GMV by platform at 2,850,890.61.", rows) == []
+    assert ungrounded_label_values("Mytheresa led fiscal year 2025 GMV by platform at 2,950,890.61.", rows)
+    assert ungrounded_label_values("2,850,890.61 was the figure, a long way before this, for Mytheresa", rows) == []
