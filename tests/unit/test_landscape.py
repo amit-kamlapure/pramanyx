@@ -481,7 +481,7 @@ def test_the_rest_of_the_data_is_never_cut_by_a_persons_own_fields(monkeypatch):
     assert ran and ran[0].startswith("SELECT country AS segment"), "an unknown count is read; a name never"
 
 
-def test_a_bare_name_is_personal_only_on_a_table_of_people(monkeypatch):
+def test_a_bare_name_is_private_only_on_a_table_of_people(monkeypatch):
     from pramanyx.semantic import metric_time as mt
     monkeypatch.setattr(mt, "tables_touched", lambda m: set())
     monkeypatch.setattr("pramanyx.tools.profile_cache.merged_profile_entry", lambda c: {

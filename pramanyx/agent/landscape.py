@@ -395,7 +395,7 @@ def shape(conn_id: str, schema: Optional[str], checks: list, by_name: dict, run_
 BEYOND_TABLES = 4
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: A person's own fields: never grouped by, never quoted.
-_PERSONAL = re.compile(r"first_?name|last_?name|full_?name|surname|email|phone|address|street|postal|zip|ssn|birth"
+_PRIVATE_FIELD = re.compile(r"first_?name|last_?name|full_?name|surname|email|phone|address|street|postal|zip|ssn|birth"
                        r"|dob|passport|ip_?addr|card_?num", re.I)
 #: Tables of people, on which a bare "name" is a person's (a centre's, a brand's or a platform's is not).
 _PEOPLE = re.compile(r"user|customer|person|people|employee|contact|member|patient|client", re.I)
@@ -430,7 +430,7 @@ def beyond(conn_id: str, schema: Optional[str], metrics: list, run_sql: Callable
         # own fields — name, email, address — are never a segment, whatever the profile calls them.
         options = [c for c in col_list if isinstance(c, dict) and mt.bare_name(str(c.get("table") or "")).lower() == bare
                    and c.get("is_low_cardinality") and is_business(c.get("column"))
-                   and not _PERSONAL.search(str(c.get("column") or ""))
+                   and not _PRIVATE_FIELD.search(str(c.get("column") or ""))
                    and not (str(c.get("column") or "").lower() == "name" and _PEOPLE.search(bare))
                    and c.get("semantic_type") not in ("key", "timestamp", "date", "measure", "unknown")
                    and (int(c.get("distinct_count") or 0) == 0 or 2 <= int(c.get("distinct_count") or 0) <= 40)]
