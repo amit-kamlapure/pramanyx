@@ -239,6 +239,11 @@ def measure(conn_id: str, question: str, *, schema: Optional[str] = None,
                 from pramanyx.kernel.errors import tolerate
                 tolerate(exc, "the tables no metric reads could not be read; the metrics stand", counter="landscape.beyond")
         shaped["rest"] = rest
+    import logging as _logging
+    _logging.getLogger(__name__).info(
+        "landscape %s: %d figures, %d metrics across the span, %d compositions, %d other tables (%s)", conn_id,
+        len(figures), len(shaped.get("series") or []), len(shaped.get("composition") or []), len(rest),
+        ", ".join(r["table"] for r in rest) or "none")
     _start = getattr(spec, "start", None)
     _end = getattr(spec, "end", None)
     p_first = _start.isoformat() if hasattr(_start, "isoformat") else first.isoformat()
