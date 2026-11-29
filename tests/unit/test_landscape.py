@@ -454,3 +454,16 @@ def test_an_open_question_also_reads_the_tables_no_metric_reads(monkeypatch):
     assert ran[0].startswith("SELECT country AS segment, COUNT(*) AS n FROM thelook.users")
     lines = L._shape_lines({"series": [], "rest": rest})
     assert "users (no approved metric reads it): 100 rows; by country: China 34.0%, US 22.0%" in lines[0]
+
+
+def test_a_change_is_split_into_volume_value_and_segment_by_code():
+    from pramanyx.agent.analyst import _change_sqls
+    intake = {"metric_table": "thelook.order_items", "metric_sql": "SUM(sale_price)", "date_column": "created_at",
+              "observation_start": "2026-10-01", "observation_end": "2026-10-31", "comparison_start": "2026-09-01",
+              "comparison_end": "2026-09-30", "metric_filters": ["status NOT IN ('Cancelled')"]}
+    total, by_dim = _change_sqls(intake, ["category"])
+    assert "COUNT(*) AS rows_counted" in total and "SUM(sale_price) / NULLIF(COUNT(*), 0) AS value_per_row" in total
+    assert "created_at < '2026-11-01'" in total and "created_at < '2026-10-01'" in total, "the end days are whole"
+    assert "status NOT IN ('Cancelled')" in total and by_dim.startswith("SELECT category AS segment")
+    assert _change_sqls(dict(intake, metric_is_ratio=True), ["category"]) == []
+    assert _change_sqls(dict(intake, comparison_start=""), ["category"]) == []

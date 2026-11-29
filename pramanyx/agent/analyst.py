@@ -1825,6 +1825,62 @@ def _measure_declared(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], 
             turn.measured_by_code.append((sql, json.dumps(result, default=str)))
 
 
+#: The segments of a change measured by code before the loop: dimensions read, rows per dimension.
+CHANGE_DIMENSIONS = 2
+
+
+def _change_sqls(intake: dict, dims: list[str]) -> list[str]:
+    """The statements that split a change between two periods by code: the total as how many rows and the value per
+    row in each period (a total IS count × average — an accounting split, not a claim), then the measure by each
+    dimension in each period. [] when the intake did not resolve the measure, its table, its date or both periods, or
+    the measure is a ratio (count × average does not compose it)."""
+    table, formula, day = (str(intake.get(k) or "").strip() for k in ("metric_table", "metric_sql", "date_column"))
+    o1, o2 = str(intake.get("observation_start") or "")[:10], str(intake.get("observation_end") or "")[:10]
+    c1, c2 = str(intake.get("comparison_start") or "")[:10], str(intake.get("comparison_end") or "")[:10]
+    if not (table and formula and day and o1 and o2 and c1 and c2) or intake.get("metric_is_ratio"):
+        return []
+    try:
+        o2x = (date.fromisoformat(o2) + timedelta(days=1)).isoformat()
+        c2x = (date.fromisoformat(c2) + timedelta(days=1)).isoformat()
+    except ValueError:
+        return []
+    period = (f"CASE WHEN {day} >= '{o1}' AND {day} < '{o2x}' THEN 'current' "
+              f"WHEN {day} >= '{c1}' AND {day} < '{c2x}' THEN 'before' END")
+    conds = [f"(({day} >= '{o1}' AND {day} < '{o2x}') OR ({day} >= '{c1}' AND {day} < '{c2x}'))",
+             *[str(f).strip() for f in intake.get("metric_filters") or [] if str(f).strip()]]
+    where = " AND ".join(conds)
+    out = [f"SELECT {period} AS period, {formula} AS total, COUNT(*) AS rows_counted, "
+           f"{formula} / NULLIF(COUNT(*), 0) AS value_per_row FROM {table} WHERE {where} GROUP BY 1 ORDER BY 1"]
+    for dim in dims[:CHANGE_DIMENSIONS]:
+        out.append(f"SELECT {dim} AS segment, {period} AS period, {formula} AS total FROM {table} WHERE {where} "
+                   f"GROUP BY 1, 2 ORDER BY 1, 2")
+    return out
+
+
+def _measure_change(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], shape: str, conn_id: str) -> None:
+    """Split a change asked about BY CODE before the analyst's first call, through the run_sql tool's own body (guards,
+    frames, evidence): volume and value, then the measure table's leading business dimensions. The results are the
+    turn's first results and are handed to the model with the question (`_measured_preface`)."""
+    if shape != "diagnose":
+        return
+    intake = turn.intake or {}
+    import re as _re
+
+    from pramanyx.agent.landscape import _is_business
+    from pramanyx.briefing.compose.write import breakdown_columns
+    table = str(intake.get("metric_table") or "").strip()
+    named = [str(d) for d in intake.get("named_dimensions") or []]
+    have = breakdown_columns(conn_id, table) if conn_id and table else []
+    dims = [d for d in [*named, *have] if _is_business(d) and _re.match(r"^[A-Za-z_][A-Za-z0-9_.]*$", d)]
+    dims = list(dict.fromkeys(d for d in dims if not have or d in have or d in named))
+    for sql in _change_sqls(intake, dims):
+        before = len(turn.state.get("investigation_phases") or [])
+        result = run_sql_tool({"sql": sql})
+        rows = result.get("rows") if isinstance(result, dict) else None
+        if rows and len(turn.state.get("investigation_phases") or []) > before:
+            turn.measured_by_code.append((sql, json.dumps(result, default=str)))
+
+
 def _measured_preface(turn: "AnalystTurn") -> str:
     """What code measured before the first call, as results the model reads with the question.
 
@@ -1988,7 +2044,9 @@ def analyst_system_prompt(connection_id: str, intake: dict, budget: int,
             f"You have at most {budget} tool calls for this investigation. A total's change is first "
             "split into how many and how much each — orders and the value per order, customers and "
             "spend per customer — with one query or the approved metrics that measure them; then into "
-            "the segment that carries it. STOPPING RULE: stop the moment the cause is named WITH ITS "
+            "the segment that carries it. Where code measured these splits before your first call (the results "
+            "above), start from them: call baseline or decompose only for a cut those results do not hold. "
+            "STOPPING RULE: stop the moment the cause is named WITH ITS "
             "SIZE (volume or value, which segment, how much of the change each carries) — or, if the "
             "data cannot answer, stop and say plainly what it cannot tell. Do not spend remaining "
             "budget re-confirming what the evidence already shows.",
@@ -2389,6 +2447,15 @@ def _run_analyst(
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "a declared further measure is measured by code best-effort; the analyst "
                           "measures it otherwise", counter="analyst.declared_measure")
+        # A change asked about is split by code before the first call — volume and value, then the leading segment
+        # (`_measure_change`): each phase tool plans its SQL with the model, and a why spent 3 to 7 minutes in them
+        # (theLook, 2026-11-27: 17 model calls, 244 s, inside baseline and decompose alone).
+        try:
+            _measure_change(turn, next(t.run for t in tools if t.name == "run_sql"), shape, eff_conn_id or "")
+        except Exception as exc:                  # noqa: BLE001 — the analyst then splits it itself
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "a change is split by code best-effort; the analyst splits it otherwise",
+                     counter="analyst.measure_change")
         from pramanyx.agent.sql_context import learned_settle_days, sql_context as _sql_context
         result: LoopResult = run_tool_loop(
             provider or get_provider("coder"),
