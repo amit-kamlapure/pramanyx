@@ -109,7 +109,7 @@ def topical(question: str, checks: list, by_name: dict) -> list:
 #: much is still in flight, not what the business is made of (theLook, 2026-11-27: "Revenue by status").
 _LIFECYCLE = frozenset({"status", "state", "stage", "order_status", "item_status", "payment_status", "is_deleted"})
 
-def _is_business(col: Any) -> bool:
+def is_business(col: Any) -> bool:
     """Whether a column names a part of the business — not where a row is in its life, not a date, not a key."""
     c = str(col or "").split(".")[-1].lower()
     return bool(c) and c not in _LIFECYCLE and c != "id" and not c.endswith(("_id", "_at", "_date", "_time", "_ts")) \
@@ -130,7 +130,7 @@ def _dims_for(conn_id: str, check: Any, m: Any, curated: Optional[dict] = None) 
     from pramanyx.briefing import edition as E
     from pramanyx.briefing.compose.write import breakdown_columns
     def business(cols: list) -> list:
-        return [c for c in cols if _is_business(c)]
+        return [c for c in cols if is_business(c)]
     sources = [list((curated or {}).get(str(getattr(check, "id", ""))) or []), list(getattr(m, "dimensions", None) or []),
                list(breakdown_columns(conn_id, E._dated_table(m)))]
     # the first source naming a business dimension wins; a lifecycle column only when no source names anything else
@@ -356,7 +356,7 @@ def shape(conn_id: str, schema: Optional[str], checks: list, by_name: dict, run_
     for label, check, m in candidates:
         if len(composition) >= SHAPE_COMPOSED:
             break
-        dims = [d for d in _dims_for(conn_id, check, m, curated) if _is_business(d)][:1]
+        dims = [d for d in _dims_for(conn_id, check, m, curated) if is_business(d)][:1]
         if not dims:
             continue
         sr = {"label": label}
@@ -414,7 +414,7 @@ def beyond(conn_id: str, schema: Optional[str], metrics: list, run_sql: Callable
         if not bare or bare in read or _n <= 0:
             continue
         options = [c for c in col_list if isinstance(c, dict) and mt.bare_name(str(c.get("table") or "")).lower() == bare
-                   and c.get("is_low_cardinality") and _is_business(c.get("column"))
+                   and c.get("is_low_cardinality") and is_business(c.get("column"))
                    and c.get("semantic_type") not in ("key", "timestamp", "date")
                    and 2 <= int(c.get("distinct_count") or 0) <= 40]
         if not options:

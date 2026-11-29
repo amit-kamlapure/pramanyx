@@ -1866,12 +1866,12 @@ def _measure_change(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], sh
     intake = turn.intake or {}
     import re as _re
 
-    from pramanyx.agent.landscape import _is_business
+    from pramanyx.agent.landscape import is_business
     from pramanyx.briefing.compose.write import breakdown_columns
     table = str(intake.get("metric_table") or "").strip()
     named = [str(d) for d in intake.get("named_dimensions") or []]
     have = breakdown_columns(conn_id, table) if conn_id and table else []
-    dims = [d for d in [*named, *have] if _is_business(d) and _re.match(r"^[A-Za-z_][A-Za-z0-9_.]*$", d)]
+    dims = [d for d in [*named, *have] if is_business(d) and _re.match(r"^[A-Za-z_][A-Za-z0-9_.]*$", d)]
     dims = list(dict.fromkeys(d for d in dims if not have or d in have or d in named))
     for sql in _change_sqls(intake, dims):
         before = len(turn.state.get("investigation_phases") or [])
