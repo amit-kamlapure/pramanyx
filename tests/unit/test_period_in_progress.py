@@ -14,6 +14,7 @@ def test_a_month_still_running_is_said_and_a_finished_one_is_not():
     rows = [["2026-10", "Mytheresa", 262743.28], ["2026-11", "Mytheresa", 139823.70]]
     said = partial(["month", "platform", "gmv"], rows, TODAY)
     assert "November 2026, is still in progress" in said and "so far" in said
+    assert not any(w in said for w in ("Say ", "never compare")), "it reaches the reader: a fact, never an instruction"
     assert partial(["month", "gmv"], [["2026-09", 1], ["2026-10", 2]], TODAY) is None
 
 

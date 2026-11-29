@@ -509,6 +509,15 @@ def test_a_titled_headline_writes_its_figures_with_separators():
     assert written_figures("Mytheresa led at 2850890.61 EUR in 2025") == "Mytheresa led at 2,850,890.61 EUR in 2025"
 
 
+def test_a_conversations_figure_gets_separators_but_an_identifier_or_code_does_not():
+    from pramanyx.routers.investigations import written_figures
+    said = "Shipped has the most orders of any status, at 37574, or 30.02% of all orders."
+    assert written_figures(said) == "Shipped has the most orders of any status, at 37,574, or 30.02% of all orders."
+    assert written_figures("Order #48213 and user id 10442 came in 2025") == "Order #48213 and user id 10442 came in 2025"
+    assert written_figures("Run `LIMIT 10000` for 12345 rows") == "Run `LIMIT 10000` for 12,345 rows"
+    assert written_figures("```sql\nSELECT 99999\n```\n55555 rows") == "```sql\nSELECT 99999\n```\n55,555 rows"
+
+
 @pytest.mark.parametrize("head,kept", [
     ("NET-A-PORTER has the highest return rate at 41.1%; platform differences are descriptive, not causal",
      "NET-A-PORTER has the highest return rate at 41.1%"),

@@ -3426,7 +3426,7 @@ def _answer_core(
         # `doors` rides the frame that says the statement ran (GM-3); the web reads `columns` alone from it.
         emit("columns", {"columns": result.columns, "doors": list(result.doors or [])})
         emit("rows", {"rows": result.rows[:10000]})
-        _grounded_headline = sign_money(_apply_currency(_grounded_headline, _cur_sym, _cur_codes),
+        _grounded_headline = sign_money(_apply_currency(written_figures(_grounded_headline), _cur_sym, _cur_codes),
                                         result.columns or [], result.rows or [], _units)
         emit("headline", {"headline": _grounded_headline})
         if _not_as_asked is not None:
@@ -4378,6 +4378,8 @@ async def _stream_converse(
             # No SQL this turn ⇒ the same shape the core's own no-SQL paths use, so a
             # text-only converse answer renders exactly like a definitional one does.
             emit("mode", {"query_mode": "final_text"})
+        # every figure written as an answer writes it: "at 37574" → "at 37,574" (theLook's follow-up, 2026-11-30)
+        answer = written_figures(answer)
         emit("headline", {"headline": answer})
         # The next questions under the answer (2026-11-23: the Ask panel's and a Data Canvas's answers offered none,
         # the coworker's did — the conversation dropped every tool's `followups`). The tool's own when the turn read
@@ -7074,7 +7076,7 @@ def _staged_proposal_parts(trace_id: str) -> list[dict]:
             for p in proposals_for_trace(trace_id)]
 
 
-_BARE_BIG = re.compile(r"(?<![\d.,])(\d{5,})((?:\.\d+)?)(?![\d,])")
+_BARE_BIG = re.compile(r"(?<![\d.,])(\d{5,})((?:\.\d+)?)(?!\d|,\d)")   # a comma that ends the clause is no digit group
 _FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
@@ -7128,9 +7130,27 @@ def sign_money(text: str, columns: list, rows: list, units: Optional[dict]) -> s
     return _BARE_FIGURE.sub(put, text)
 
 
+_NAMES_A_NUMBER = re.compile(r"(?:\bids?|#|\bno\.?|\bnumber|\bcode|\bzip|\bpostal|\bsku|\bref)\s*[:=]?\s*$", re.I)
+_CODE_SPAN = re.compile(r"```.*?```|`[^`\n]*`", re.S)
+
+
 def written_figures(text: str) -> str:
-    """Bare figures of five digits or more given their thousands separators, as every figure in an answer is written."""
-    return _BARE_BIG.sub(lambda m: f"{int(m.group(1)):,}{m.group(2)}", text or "")
+    """Bare figures of five digits or more given their thousands separators, as every figure in an answer is written —
+    not an identifier ("order #48213", "user id 10442") nor anything inside code, which are names, not amounts."""
+    def put(m: "re.Match", seg: str) -> str:
+        if _NAMES_A_NUMBER.search(seg[max(0, m.start() - 16):m.start()]):
+            return m.group(0)
+        return f"{int(m.group(1)):,}{m.group(2)}"
+    out, last = [], 0
+    text = text or ""
+    for c in _CODE_SPAN.finditer(text):
+        seg = text[last:c.start()]
+        out.append(_BARE_BIG.sub(lambda m, seg=seg: put(m, seg), seg))
+        out.append(c.group(0))
+        last = c.end()
+    seg = text[last:]
+    out.append(_BARE_BIG.sub(lambda m, seg=seg: put(m, seg), seg))
+    return "".join(out)
 
 
 def _turn_to_ui_messages(t: dict) -> list[dict]:
