@@ -1143,7 +1143,7 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
                                                          history=history, session_id=session_id,
                                                          canvas_id=canvas_id, user_question=question,
                                                          schema_scope=schema_scope))
-    if looked is not None and not parts_of(question):
+    if looked is not None and not parts_of(question) and _says_something(str(looked.get("headline") or "")):
         step = LoopStep(tool="answer_question", arguments={"question": question}, ok=True,
                         detail="answered by the pipeline; the conversation added nothing to a direct lookup")
         if on_step is not None:
@@ -1214,6 +1214,17 @@ def _looked_up(question: str, shape: Optional[str], *, run: Callable, emit: Opti
         for _frame_type, payload in held:    # a relay: each frame was made by a literal emit in the pipeline
             emit(_frame_type, payload)
     return got
+
+
+#: A headline that states something: a verb or a comparison. "Order Count: 9,938" is a caption, and stood alone as the
+#: answer it read as one (theLook, 2026-11-30); the conversation writes the sentence from the result in hand instead.
+_SAYS = re.compile(r"\b(?:is|are|was|were|has|have|had|led|leads|lead|rose|fell|grew|declined|increased|decreased|"
+                   r"totaled|totalled|reached|came|accounted|made|placed|recorded|returned|cancelled|averag\w+|"
+                   r"than|versus|vs|ahead|behind|up|down)\b", re.I)
+
+
+def _says_something(headline: str) -> bool:
+    return bool(_SAYS.search(headline or ""))
 
 
 def _lookup_preface(looked: Optional[dict]) -> str:

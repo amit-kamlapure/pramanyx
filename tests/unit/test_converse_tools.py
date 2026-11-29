@@ -575,3 +575,9 @@ def test_a_single_direct_lookup_the_pipeline_answered_is_the_turns_answer(monkey
     out = ct.converse("c1", "How many orders were cancelled in fiscal year 2025?", shape="describe",
                       on_step=steps.append, provider=object())
     assert out.answer == "801 orders were cancelled." and [s.tool for s in steps] == ["answer_question"]
+
+
+def test_a_caption_is_not_an_answer_on_its_own():
+    assert not ct._says_something("Order Count: 9,938")
+    assert ct._says_something("9,938 orders were placed in the last 30 days.")
+    assert ct._says_something("Mytheresa led fiscal year 2025 GMV at 2,850,890.61 EUR.")
