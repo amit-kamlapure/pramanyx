@@ -1,0 +1,26 @@
+{
+  "theLook": {
+    "0": ["plain", "The Ask panel's answer is the best on the page (grown eightfold on volume, not price), but the coworker and agent doors wrote their conclude call as markup text and were headlined from a table's rows ('Email has the highest events…'). Fixed after this run: markup is read as the call, and a ranking never heads an open answer."],
+    "1": ["even", "Both find the year's sales roughly doubled; the platform names the October peak and the volume lead, the plain model the trailing-year comparison."],
+    "2": ["platform", "The platform splits October's +$81,842 into 857 more orders (87% volume effect) and the Search channel; the plain model answered for January vs February 2023."],
+    "3": ["even", "Both conclude the ~10% return rate is flat and structural, not driven by any segment."],
+    "4": ["plain", "Same count within a day's window, but the platform's headline was a caption ('Order Count: 9,938'). Fixed after this run: a caption goes to the conversation to be said as a sentence."],
+    "5": ["plain", "Same $87.23, but the platform printed it without a currency because theLook's currency was never confirmed. Fixed after this run: USD confirmed for theLook."],
+    "6": ["even", "Identical figures; the platform leads with the top category and draws the full table beneath."],
+    "7": ["even", "Both: every order item joins; no orphans."],
+    "8": ["platform", "The platform names the declared rule on Order and counts the orders it admits."],
+    "9": ["plain", "The status counts match, but on the follow-up two doors said Shipped is '100.0% of all orders' (true: 30.02%) — a share taken after the filter. Fixed after this run: that SQL is caught and repaired."]
+  },
+  "LuxExperience": {
+    "0": ["even", "Both find the business traded volume for value; the platform adds the platform mix and the operational slowdown."],
+    "1": ["platform", "The platform finds returns down 38% while each costs 48% more — a trend the plain model's totals do not show."],
+    "2": ["even", "Both now say it plainly: 20.4% fewer orders, a higher value per order; the platform adds that off-price carried 78% of the fall."],
+    "3": ["even", "They disagree on substance (a platform property vs price and mix) and neither proves its case."],
+    "4": ["platform", "The platform applies the declared YNAP rule to governed order GMV; the plain model summed the reported financial summary, a different measure."],
+    "5": ["plain", "Same 801; the plain model adds that it is about 4% of the year's orders."],
+    "6": ["plain", "Two doors withheld a right answer as ungrounded: the check's window cut '2,850,890.61' in two. Fixed after this run."],
+    "7": ["even", "Both: every payment joins an order."],
+    "8": ["even", "Both define GMV from the approved metric; the platform adds how the organisation words it."],
+    "9": ["platform", "The platform applies the declared VIP rule (VIP or Top Customer); the follow-up agrees at every door."]
+  }
+}
