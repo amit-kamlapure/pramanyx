@@ -1133,15 +1133,21 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
         from pramanyx.agent.orchestrate import steps_for
         max_steps = steps_for(question, provider)
 
+    tools = converse_tools(connection_id, emit=tool_emit, session_id=session_id,
+                           canvas_id=canvas_id, user_question=question, agent=agent,
+                           schema_scope=schema_scope, sheet=sheet, dashboard=dashboard, person=person,
+                           agent_call=agent_call, history=history)
     return run_tool_loop(
         provider,
         converse_system_prompt(connection_id, extra_context, question=question, agent=agent, shape=shape,
                                canvas_id=canvas_id, schema_scope=schema_scope, session_id=session_id),
         question,
-        converse_tools(connection_id, emit=tool_emit, session_id=session_id,
-                       canvas_id=canvas_id, user_question=question, agent=agent,
-                       schema_scope=schema_scope, sheet=sheet, dashboard=dashboard, person=person,
-                       agent_call=agent_call, history=history),
+        tools,
+        preface=_looked_up(question, shape, on_step, sheet=sheet, dashboard=dashboard, emit=tool_emit,
+                           run=lambda emit: answer_question(connection_id, {"question": question}, emit=emit,
+                                                            history=history, session_id=session_id,
+                                                            canvas_id=canvas_id, user_question=question,
+                                                            schema_scope=schema_scope)),
         max_steps=max_steps,
         on_step=on_step,
         conn_id=connection_id or "",
@@ -1167,6 +1173,43 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
             "agent_id": str(getattr(agent, "id", "") or ""),
         },
     )
+
+
+def _looked_up(question: str, shape: Optional[str], on_step, *, run: Callable, emit: Optional[Emit] = None,
+               sheet: str = "", dashboard: Optional[tuple] = None) -> str:
+    """A direct lookup — a figure, a breakdown, a list: the door read it as ``describe`` — answered by the pipeline BY
+    CODE before the conversation's first call, and handed to it as a result in hand. The conversation reached the same
+    pipeline anyway, after looking around first: "How many orders were cancelled in fiscal year 2025?" spent two model
+    calls on list_areas and get_table_health before calling answer_question (LuxExperience, 2026-11-29, 32 s against
+    the plain model's 5). Not for a question asking what a word means (no SQL answers it), nor on a sheet or a
+    dashboard, whose turns have tools of their own.
+
+    The pipeline's frames are held until it answers: one that did not (it abstained, its query failed) streams nothing
+    to the person — the conversation goes on as before, told what came back. "" when nothing was looked up."""
+    import json as _json
+
+    from pramanyx.agent.question_shape import asks_what_a_term_means
+    if shape != "describe" or sheet or dashboard or asks_what_a_term_means(question):
+        return ""
+    held: list = []
+    try:
+        got = run(lambda kind, payload: held.append((kind, payload)))
+    except Exception as exc:  # noqa: BLE001 — the conversation then looks it up itself, as before
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a direct lookup by code failed; the conversation answers as before", counter="converse.looked_up")
+        return ""
+    if not isinstance(got, dict) or got.get("outcome") != "answered":
+        return ""
+    if emit is not None:
+        for kind, payload in held:
+            emit(kind, payload)
+    if on_step is not None:
+        from pramanyx.agent.tool_loop import LoopStep
+        on_step(LoopStep(tool="answer_question", arguments={"question": question}, ok=True,
+                         detail="looked up by code before the first call"))
+    return ("Looked up for you by code before your first call — answer_question, the full guarded pipeline, on the "
+            "question as asked:\n" + _json.dumps(got, default=str)[:6000] + "\nWrite the answer from this result. "
+            "Call another tool only for something it does not answer.")
 
 
 def _engine_and_clock(connection_id: str) -> str:

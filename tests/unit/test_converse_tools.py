@@ -543,3 +543,23 @@ def test_a_follow_up_is_answered_with_the_conversations_last_turns(monkeypatch):
                        user_question="What share of fiscal year 2025 GMV came from the largest of those regions?")
     ct.answer_question("c1", {"question": "What is GMV?"}, history=turns, user_question="What is GMV?")
     assert seen == [turns, []]
+
+
+def test_a_direct_lookup_is_answered_by_the_pipeline_before_the_conversation_looks_around():
+    """LuxExperience, 2026-11-29: "How many orders were cancelled in fiscal year 2025?" spent two model calls on
+    list_areas and get_table_health before the conversation called answer_question; it is looked up by code first."""
+    sent: list = []
+    steps: list = []
+    answered = lambda emit: (emit("headline", {"headline": "801"}), {"outcome": "answered", "headline": "801"})[1]
+    said = ct._looked_up("How many orders were cancelled in FY2025?", "describe", steps.append, run=answered,
+                         emit=lambda k, p: sent.append(k))
+    assert "Looked up for you by code" in said and sent == ["headline"] and steps[0].tool == "answer_question"
+
+    sent.clear()
+    abstained = lambda emit: (emit("headline", {"headline": "not present"}), {"outcome": "abstained"})[1]
+    assert ct._looked_up("How many flights?", "describe", None, run=abstained, emit=lambda k, p: sent.append(k)) == ""
+    assert sent == [], "an abstention streams nothing: the conversation goes on as before"
+
+    never = lambda emit: (_ for _ in ()).throw(AssertionError("no lookup for a definition"))
+    assert ct._looked_up("What is GMV?", "describe", None, run=never) == ""
+    assert ct._looked_up("Why did GMV fall?", "diagnose", None, run=never) == ""
