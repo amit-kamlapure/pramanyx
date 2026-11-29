@@ -69,6 +69,31 @@ def cell(a: dict | None, door: str) -> str:
             + f'<div class="meta">{meta}</div></div>')
 
 
+CONN_IDS = {"theLook": "8233e4fd", "LuxExperience": "dcc63d83"}
+
+
+def over_time_block(name: str) -> str:
+    """Each question's leading figure across the newest runs, at each door: held, or moved from what to what."""
+    try:
+        rows = json.load(urllib.request.urlopen(f"{API}/evals/kinds?connection_id={CONN_IDS[name]}", timeout=60)).get(
+            "over_time") or []
+    except Exception:  # noqa: BLE001 — the page stands without it
+        return ""
+    lines = []
+    for r in rows:
+        for door, d in (r.get("doors") or {}).items():
+            if d.get("held") is None:
+                continue
+            vals = [f'{v["value"]:,.2f}'.rstrip("0").rstrip(".") for v in d["values"]]
+            said = "held" if d["held"] else "moved"
+            lines.append(f'<tr><td>{html.escape(r["question"][:80])}</td><td>{door}</td><td class="{said}">{said}</td>'
+                         f'<td>{" → ".join(vals)}</td></tr>')
+    if not lines:
+        return ""
+    return ('<h3>Asked again: did the leading figure hold?</h3><table class="gt"><thead><tr><th>Question</th><th>Door'
+            '</th><th></th><th>Figures, run by run</th></tr></thead><tbody>' + "".join(lines) + "</tbody></table>")
+
+
 def section(name: str, data: dict, verdicts: dict) -> str:
     rows, tally = [], {"platform": 0, "plain": 0, "even": 0}
     for i, q in enumerate(data.get("questions") or []):
@@ -94,7 +119,8 @@ def section(name: str, data: dict, verdicts: dict) -> str:
              f'even {tally["even"]}.</p>') if verdicts else ""
     return (f'<section class="conn"><h2>{html.escape(name)}</h2><p class="lede">Run {html.escape(str(run.get("id", "")))}, '
             f'{html.escape(str(run.get("started_at", ""))[:16].replace("T", " "))} UTC. Every door asked the same question; '
-            f'the plain model is the same model given only the schema and a read-only SQL tool.</p>{score}{"".join(rows)}</section>')
+            f'the plain model is the same model given only the schema and a read-only SQL tool.</p>{score}{over_time_block(name)}'
+            f'{"".join(rows)}</section>')
 
 
 STYLE = """
@@ -122,6 +148,7 @@ h1{font-size:30px;margin:0;font-weight:600} h2{font-size:22px;margin:0;font-weig
 .gt{border-collapse:collapse;font-size:12px;margin-top:6px;width:100%;font-variant-numeric:tabular-nums}
 .gt th{text-align:left;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line);padding:2px 6px 2px 0}
 .gt td{border-bottom:1px solid var(--line);padding:2px 6px 2px 0;overflow-wrap:anywhere} .more{font-size:11px;color:var(--faint)}
+.held{color:var(--ok)} .moved{color:var(--bad)}
 .err{color:var(--bad);font-size:12px} .fq{color:var(--muted);font-size:13px;padding-top:4px}
 """
 
