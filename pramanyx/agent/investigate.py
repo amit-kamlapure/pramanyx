@@ -9717,7 +9717,9 @@ def _conclusion_as_answer(state, intake_data: dict, question: str):
         # The body is what the headline left — nothing when the headline is the whole answer. Q1's
         # one sentence (2026-10-03) was both, and the page printed it twice.
         headline, body = _lead_sentence(conclusion, question, _result_values(state))
-        headline = headline or _ranked_headline(state, conclusion)
+        # a ranking of some table's rows never heads an open answer ("Email has the highest events, 1,093,001, and
+        # Organic the lowest of the 5" — theLook, 2026-11-30): its own first sentence does
+        headline = headline or (_ranked_headline(state, conclusion) if shape != "survey" else "")
         if not headline:
             # no short headline could be cut and nothing ranks: the first sentence leads, however long — an answer is
             # never shown headless (2026-11-27, live: an open question answered in prose arrived with no headline)
