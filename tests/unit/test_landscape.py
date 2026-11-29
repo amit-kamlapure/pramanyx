@@ -479,3 +479,15 @@ def test_the_rest_of_the_data_is_never_cut_by_a_persons_own_fields(monkeypatch):
     ran: list = []
     L.beyond("c", "thelook", [], lambda sql: (ran.append(sql), (["segment", "n"], [["UK", 1]], None))[1], "bigquery")
     assert ran and ran[0].startswith("SELECT country AS segment"), "an unknown count is read; a name never"
+
+
+def test_a_bare_name_is_personal_only_on_a_table_of_people(monkeypatch):
+    from pramanyx.semantic import metric_time as mt
+    monkeypatch.setattr(mt, "tables_touched", lambda m: set())
+    monkeypatch.setattr("pramanyx.tools.profile_cache.merged_profile_entry", lambda c: {
+        "tables": [{"table": "customers", "row_count": 100}, {"table": "distribution_centers", "row_count": 10}],
+        "columns": [{"table": t, "column": "name", "is_low_cardinality": True, "semantic_type": "dimension",
+                     "distinct_count": 0} for t in ("customers", "distribution_centers")]})
+    ran: list = []
+    L.beyond("c", "thelook", [], lambda sql: (ran.append(sql), (["segment", "n"], [["LA", 1]], None))[1], "bigquery")
+    assert [q.split(" FROM ")[1].split()[0] for q in ran if q.startswith("SELECT name")] == ["thelook.distribution_centers"]
