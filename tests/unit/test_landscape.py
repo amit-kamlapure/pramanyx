@@ -578,3 +578,14 @@ def test_a_share_of_the_whole_taken_after_the_filter_is_caught():
     good = bad.replace("WHERE rnk = 1", "")
     assert share_after_filter(good, ["status", "c", "share_pct"], [["Shipped", 37574, "30.02"]]) is None
     assert share_after_filter(bad, ["status", "c", "share_pct"], [["Shipped", 37574, "30.02"]]) is None
+
+
+def test_a_bare_money_figure_in_the_headline_takes_its_columns_sign():
+    from pramanyx.routers.investigations import sign_money
+    units = {"average_order_value_aov": "currency:USD"}
+    said = sign_money("Completed orders average 87.23 in order value.", ["average_order_value_aov"], [["87.23"]], units)
+    assert said == "Completed orders average $87.23 in order value."
+    assert sign_money("31,019 orders averaged 87.23.", ["n", "average_order_value_aov"], [["31019", "87.23"]],
+                      units) == "31,019 orders averaged $87.23.", "a count is no money cell"
+    assert sign_money("It was $87.23.", ["average_order_value_aov"], [["87.23"]], units) == "It was $87.23."
+    assert sign_money("87.23 EUR", ["a"], [["87.23"]], {"a": "currency:EUR"}) == "87.23 EUR"

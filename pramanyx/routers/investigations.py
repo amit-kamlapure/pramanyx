@@ -3426,7 +3426,8 @@ def _answer_core(
         # `doors` rides the frame that says the statement ran (GM-3); the web reads `columns` alone from it.
         emit("columns", {"columns": result.columns, "doors": list(result.doors or [])})
         emit("rows", {"rows": result.rows[:10000]})
-        _grounded_headline = _apply_currency(_grounded_headline, _cur_sym, _cur_codes)
+        _grounded_headline = sign_money(_apply_currency(_grounded_headline, _cur_sym, _cur_codes),
+                                        result.columns or [], result.rows or [], _units)
         emit("headline", {"headline": _grounded_headline})
         if _not_as_asked is not None:
             # The frame an answer already carries its doubts on, shown under the headline; `kind` says this one is
@@ -3730,6 +3731,7 @@ def _answer_core(
                 # as each guard appends its caution: the sentence without its full stop, then the tail
                 _tail = _caution_tail(_grounded_headline)
                 _titled = written_figures(_titled)    # "2850890.61 EUR" → "2,850,890.61 EUR" (LuxExperience, 2026-11-30)
+                _titled = sign_money(_titled, result.columns or [], result.rows or [], _units)
                 _grounded_headline = _apply_currency(_titled.rstrip(". ") if _tail else _titled, _cur_sym, _cur_codes) + _tail
                 emit("headline", {"headline": _grounded_headline})
                 logger.info("[chat] the narrator's title replaced the coder's headline")
@@ -7091,6 +7093,39 @@ def narrative_below(narrative: str, headline: str) -> str:
             continue                             # point of its own ("57% … B trails far behind") stays
         kept.append(sent)
     return written_figures(" ".join(kept).strip())
+
+
+_BARE_FIGURE = re.compile(r"(?<![\w$€£¥.,])(\d[\d,]*(?:\.\d+)?)(?![\d,.]*\s*(?:%|USD|EUR|GBP|JPY|CHF|INR|AUD|CAD)\b)")
+
+
+def sign_money(text: str, columns: list, rows: list, units: Optional[dict]) -> str:
+    """A bare figure in an answer's sentence that IS a cell of one of its money columns, written with that column's
+    currency sign: "Completed orders average 87.23 in order value" over a USD column reads "$87.23" (theLook,
+    2026-11-30 — the table said dollars, the headline said nothing). Only where the money columns share one currency,
+    and only for a figure the column actually holds."""
+    from pramanyx.knowledge.triage import currency_symbol
+    money = {str(c): str(u).split(":", 1)[1] for c, u in (units or {}).items() if str(u).startswith("currency:")}
+    if not text or not money or len(set(money.values())) != 1:
+        return text
+    sym = currency_symbol(next(iter(money.values())))
+    if not sym:
+        return text
+    idx = [i for i, c in enumerate(columns or []) if str(c) in money]
+    cells: set = set()
+    for r in (rows or [])[:200]:
+        for i in idx:
+            try:
+                cells.add(round(float(str(list(r)[i]).replace(",", "")), 2))
+            except (TypeError, ValueError, IndexError):
+                pass
+
+    def put(m: "re.Match") -> str:
+        try:
+            v = round(float(m.group(1).replace(",", "")), 2)
+        except ValueError:
+            return m.group(0)
+        return f"{sym}{m.group(1)}" if v in cells else m.group(0)
+    return _BARE_FIGURE.sub(put, text)
 
 
 def written_figures(text: str) -> str:
