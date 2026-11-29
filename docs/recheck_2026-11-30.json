@@ -337,5 +337,17 @@
     }
    }
   ]
+ },
+ {
+  "label": "theLook #9 follow-up",
+  "door": "coworker",
+  "note": "on c351396f (36892bbd) \u2014 the separator is written",
+  "answers": [
+   {
+    "question": "Which of those statuses has the most orders, and what share of all orders is it?",
+    "seconds": 21.1,
+    "headline": "Shipped is the most common order status, with 37,574 orders making up 30.02% of all orders."
+   }
+  ]
  }
 ]
