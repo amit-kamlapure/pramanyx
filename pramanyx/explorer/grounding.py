@@ -427,8 +427,18 @@ def ungrounded_label_values(text: str, rows) -> list[str]:
 
 
 def _pair_matches(cited: float, cell: float) -> bool:
-    """Exact, or within the rounding a writer would do (0.5%)."""
+    """Exact, within the rounding a writer would do (0.5%), or the cell rounded to the significant digits the figure is
+    written with — "€0.71 million" is THE OUTNET's 705,514.24 (0.64% off), and the answer that said so was withheld
+    whole (LuxExperience, 2026-11-27). Only for a figure of 1,000 or more written to two or more significant digits, so
+    a round "100" never excuses a 140."""
     if cited == cell:
         return True
     denom = abs(cell) or 1.0
-    return abs(cited - cell) / denom <= 0.005
+    if abs(cited - cell) / denom <= 0.005:
+        return True
+    digits = len(f"{abs(cited):.0f}".rstrip("0"))
+    if abs(cited) >= 1000 and digits >= 2 and float(cited).is_integer():
+        from math import floor, log10
+        scale = 10 ** (floor(log10(abs(cell))) - digits + 1) if cell else 1
+        return round(cell / scale) * scale == cited
+    return False

@@ -422,3 +422,10 @@ def test_one_caveat_says_the_cause_is_not_revealed():
     _hedges_to_caveats(rep)
     assert rep["data_gaps"] == ["The evidence does not explain why order count fell.",
                                 "Customer-type data is unavailable, so new versus returning customers are not shown."]
+
+
+def test_a_figure_rounded_to_its_written_digits_matches_its_row():
+    from pramanyx.explorer.grounding import ungrounded_label_values
+    rows = [["2025", "Mytheresa", "2850890.61"], ["2025", "THE OUTNET", "705514.24"]]
+    assert ungrounded_label_values("Mytheresa led with €2.85 million; THE OUTNET was lowest at €0.71 million.", rows) == []
+    assert ungrounded_label_values("THE OUTNET was lowest at €0.69 million.", rows) == ["the outnet=690000"]
