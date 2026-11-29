@@ -347,3 +347,32 @@ def test_the_routes(stood_in, monkeypatch):
     latest = client.get("/evals/kinds", params={"connection_id": conn}).json()
     assert latest["latest"]["run"]["id"] == done["run_id"] and [c["kind"] for c in latest["cases"]] == ["figure",
                                                                                                         "follow_up"]
+
+
+def test_a_question_asked_again_says_whether_its_figure_held(stood_in):
+    """The plan of record's phase 5: a repeated question gives the same figure — followed run to run, said, not judged."""
+    conn, asked, drain, baseline_of = stood_in
+    K.generate(conn)
+    figures = iter([1200.0, 1200.0, 1350.0])
+
+    def drain_once(req):
+        return _seen(next(figures))
+    for _ in range(3):
+        K.run(conn, doors=["web"], baseline=False, drain=drain_once, tokens=lambda t: None, kinds={"figure"})
+    [row] = [r for r in K.over_time(conn) if r["question"] == "How many orders were placed?"]
+    web = row["doors"]["web"]
+    assert [v["value"] for v in web["values"]] == [1200.0, 1200.0, 1350.0] and web["held"] is False
+    assert K.latest(conn)["over_time"] == K.over_time(conn)
+
+
+def test_the_daily_repeat_asks_the_quick_kinds_only_where_scheduled_model_work_is_allowed(stood_in, monkeypatch):
+    conn, *_ = stood_in
+    K.generate(conn)
+    started: list = []
+    monkeypatch.setattr(K, "start", lambda c, **kw: started.append((c, kw)) or "run-1")
+    monkeypatch.setattr("pramanyx.kernel.once_a_day.first_today", lambda *a: True)
+    monkeypatch.setattr("pramanyx.orgsettings.allows.allows", lambda s: False)
+    assert K.run_nightly() == 0 and started == []
+    monkeypatch.setattr("pramanyx.orgsettings.allows.allows", lambda s: s == "scheduled_model_work")
+    K.run_nightly()
+    assert (conn, {"doors": ["web"], "baseline": False, "kinds": K.REPEAT_KINDS}) in started
