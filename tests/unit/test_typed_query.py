@@ -109,3 +109,14 @@ def test_a_reply_that_is_not_json_is_asked_again(conn):
 def test_a_question_naming_nothing_is_not_asked(conn):
     model = _Model()
     assert TQ.ask("How is the weather?", conn, provider=model) is None and model.asked == []
+
+
+def test_the_definitions_a_question_names_reach_every_request():
+    """theLook's context evals, 2026-12-01: "How did 'Repeat buyer' change …" failed — "the answer was not given it": the
+    old request carried the connection's glossary matched to the question, and the requests that replaced it did not."""
+    import inspect
+
+    from pramanyx.routers import investigations as inv
+    src = inspect.getsource(inv._answer_core)
+    assert '_qctx.text("glossary")' in src and "glossary" in inv._ANSWER_CONTEXT
+    assert "(_steering, history_section)" in src and "                _steering,\n" in src

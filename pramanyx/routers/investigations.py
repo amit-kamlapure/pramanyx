@@ -1760,11 +1760,13 @@ def resolve_prior_answers(question: str, connection_id: str, session_id: str):
 
 
 #: The context blocks the quick answer's requests carry: what people wrote or declared for answers (an agent's brief, a
-#: pack, the organisation's instructions, the person's remembered notes, business synonyms, the question framed against
+#: pack, the organisation's instructions, the person's remembered notes, business synonyms, the definitions the question
+#: names (the connection's glossary, matched to it — theLook's "Repeat buyer" went unread without it, 2026-12-01), the
+#: question framed against
 #: the declared ontology, the conversation notes, the Briefing beside the question), the verified queries and
 #: corrections that match, the earlier answers to the same question and the playbook items surfaced beside it.
-_ANSWER_CONTEXT = ("agent_brief", "pack", "instructions", "person_memory", "synonyms", "question_frame", "hub_notes",
-                   "briefing", "trusted", "corrections", "prior_answers", "playbook")
+_ANSWER_CONTEXT = ("agent_brief", "pack", "instructions", "person_memory", "synonyms", "glossary", "question_frame",
+                   "hub_notes", "briefing", "trusted", "corrections", "prior_answers", "playbook")
 
 
 class _SqlOnly:
@@ -2516,7 +2518,8 @@ def _answer_core(
         _surf = " ".join(str(surface or "").split())[:48]
         _steering = "\n\n".join(x.strip() for x in (
             _qctx.text("agent_brief"), _qctx.text("pack"), _qctx.text("instructions"), _qctx.text("person_memory"),
-            _qctx.text("synonyms"), _qctx.text("question_frame"), _qctx.text("hub_notes"), _qctx.text("briefing"),
+            _qctx.text("synonyms"), _qctx.text("glossary"), _qctx.text("question_frame"), _qctx.text("hub_notes"),
+            _qctx.text("briefing"),
             (f"ASKED FROM — the user summoned this question from the '{_surf}' screen of the product." if _surf else ""))
             if (x or "").strip())
         # the question framed against the DECLARED ontology, as data, for the business-rule check before the statement
