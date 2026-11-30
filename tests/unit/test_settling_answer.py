@@ -460,3 +460,13 @@ def test_a_moved_floor_is_not_called_a_settling_lag():
     sig = settling_signal(MOVING, {**MOVING, "days": 29})
     assert "how far behind this source is read moved from 15 to 29 days" in sig["text"] and "settling lag" not in sig["text"]
     assert "the settling lag moved from 3 to 7 days" in settling_signal(SETTLES, {**SETTLES, "days": 7})["text"]
+
+
+def test_an_agent_is_told_the_date_a_lag_applies_from_and_that_an_earlier_period_is_settled():
+    """theLook, 2026-11-30: told "treat totals for the last 29 days as provisional", the coworker's agent said "these
+    figures are provisional" of October, settled since the day it ended."""
+    from datetime import date
+    told = answer_from({**SETTLES, "lag_days": 29}).for_agents(today=date(2026, 11, 30)) if "lag_days" in SETTLES else \
+        answer_from(SETTLES).for_agents(today=date(2026, 11, 30))
+    assert "Figures for days from 2026-11-" in told and "A period that ended before 2026-11-" in told
+    assert "say nothing about provisional figures for it" in told
