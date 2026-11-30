@@ -18,7 +18,8 @@ export function turnToTraceState(turn: ChatTurn, running: boolean): Investigatio
     question: turn.question,
     investigationId: turn.investigationId,
     hypotheses: [],
-    queriesExecuted: 0,
+    // a query that has answered is one executed: its columns arrive with its rows
+    queriesExecuted: turn.columns?.length ? 1 : 0,
     currentIteration: 0,
     log: [],
     report: null,
@@ -28,7 +29,11 @@ export function turnToTraceState(turn: ChatTurn, running: boolean): Investigatio
     fromCache: turn.fromCache,
     cachedQuestion: turn.cachedQuestion,
     humanFeedback: null,
-    queryMode: turn.queryMode as InvestigationState["queryMode"],
+    // The route frame decides the body in the turn's first second; a conversation turn's own `mode` comes only at its
+    // end, so a quick answer on a slow model read "Classifying question…" for two minutes while it wrote and ran its
+    // query (the Data Canvas, 2026-11-30).
+    queryMode: (turn.queryMode ?? (turn.route ? (turn.route.depth === "deep" ? "investigate" : "direct") : null)) as
+      InvestigationState["queryMode"],
     routeReasoning: shapeReading(turn.route?.shape || turn.deepReport?.question_shape),
     routeConfidence: null,
     subQuestions: [],

@@ -33,4 +33,14 @@ describe("the route step's reading of a question's shape", () => {
       .toBe("Measured what was asked");
     expect(turnToTraceState(base, false).routeReasoning).toBeNull();
   });
+
+  it("leaves \"Classifying question…\" when the route is decided, not when the turn ends (the canvas, 2026-11-30)", () => {
+    const base = { phases: [], route: null, deepReport: null, queryMode: null, columns: [] } as unknown as ChatTurn;
+    expect(turnToTraceState(base, true).queryMode).toBeNull();
+    const routed = { ...base, route: { depth: "quick", mode: "direct", shape: "describe" } } as unknown as ChatTurn;
+    expect(turnToTraceState(routed, true).queryMode).toBe("direct");
+    expect(turnToTraceState(routed, true).queriesExecuted).toBe(0);
+    expect(turnToTraceState({ ...routed, columns: ["n"] } as unknown as ChatTurn, true).queriesExecuted).toBe(1);
+    expect(turnToTraceState({ ...base, route: { depth: "deep" } } as unknown as ChatTurn, true).queryMode).toBe("investigate");
+  });
 });
