@@ -167,3 +167,13 @@ def test_healthy_seeds_pass_the_gate():
     assert _degenerate_seed_verdict(
         SimpleNamespace(execute=_boom), "a.b", ["c.d.e"], "GMV") is None, \
         "fail-open: a gate error must never eat a real question"
+
+
+def test_a_period_in_the_question_is_no_claim_the_report_must_engage():
+    """LuxExperience, 2026-11-30: "Why did GMV change in fiscal year 2025 compared with fiscal year 2024?" failed #36 at
+    every door ("the question makes a specific numeric claim (2025, 2024)") and cost each a retry."""
+    from pramanyx.agent import report_checks as rc
+    for q in ("Why did GMV change in fiscal year 2025 compared with fiscal year 2024?",
+              "How many orders were placed in the last 30 days?", "Why did Q3 slip?", "Which are the top 10 products?"):
+        assert rc._question_numbers(q) == [], q
+    assert rc._question_numbers("Total revenue is $14 in fiscal year 2025, right?") == ["14"]
