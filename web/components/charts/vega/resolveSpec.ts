@@ -394,7 +394,9 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
     const unit = String(columnUnits?.[col] ?? "").trim();
     if (unit.toLowerCase().startsWith("currency:")) {
       const code = unit.slice("currency:".length).trim();
-      return code ? `${currencySymbol(code) || code} ` : "";
+      // the symbol as the app writes it — "$48.3K", "CHF 34.7M" (the table spaces a letter code itself); a space after
+      // every sign drew "$ 48.3K" on the coworker's charts, which pass units, beside "$50.0K" here (2026-11-30)
+      return code ? (currencySymbol(code) || `${code} `) : "";
     }
     /**
      * A DECLARED unit that is not a currency settles it: this column is not money,
