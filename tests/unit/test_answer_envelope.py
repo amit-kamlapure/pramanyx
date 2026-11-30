@@ -782,3 +782,25 @@ def test_the_envelope_carries_the_parts_the_conversation_presented():
     env = b.finish()
     assert env.parts == [{"kind": "fact_set", "title": "October 2026",
                           "facts": [{"label": "Outerwear & Coats", "value": "$48,281.45"}]}]
+
+
+def test_a_conversation_says_the_turn_it_has_under_way_to_the_person_who_asked_it(monkeypatch):
+    """The user, 2026-11-30: a refresh while an answer was running lost the question. The bridge notes the turn under
+    way by its conversation; a page that comes back reads its question until the turn is filed."""
+    import pytest
+    from fastapi import HTTPException
+    import pramanyx.routers.investigations as inv
+    monkeypatch.setattr(inv, "_single_person", lambda: False)
+    monkeypatch.setattr("pramanyx.db.history.person_now", lambda: "asha")
+    monkeypatch.setattr("pramanyx.org.context.current_org_id", lambda: "default")
+    inv._RUNNING_TURNS["s-run"] = {"question": "How many users signed up last month?", "kind": "answer",
+                                   "person": "asha", "org": "default"}
+    try:
+        assert inv.get_chat_session_running("s-run") == {"question": "How many users signed up last month?", "kind": "answer"}
+        monkeypatch.setattr("pramanyx.db.history.person_now", lambda: "ravi")
+        with pytest.raises(HTTPException):
+            inv.get_chat_session_running("s-run")                   # not to anyone else
+        with pytest.raises(HTTPException):
+            inv.get_chat_session_running("s-none")
+    finally:
+        inv._RUNNING_TURNS.pop("s-run", None)

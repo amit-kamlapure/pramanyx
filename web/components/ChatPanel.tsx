@@ -665,6 +665,19 @@ function EscalateBar({ turn, onEscalate }: { turn: ChatTurn; onEscalate: () => v
 // the conversation the user just dismissed. A page load happens once; a reset can happen
 // all afternoon. Module scope is exactly that lifetime.
 let _urlSessionUnclaimed = true;
+// …except that the panel the address opened may be mounted again while the page is still loading — a canvas mounts its
+// conversation, the shell settles, and it mounts it again — and that second mount found the address already claimed: it
+// started a fresh conversation and dropped `?chat=`. A reload while an answer was running lost the conversation it was
+// running in (the user, 2026-11-30). Until the person first clicks or types, a mount of the SAME panel while the address
+// still names the same conversation adopts it again; after that the address is adopted once, as before, so "New
+// conversation" — a click — starts afresh.
+let _claimed: { address: string; session: string } | null = null;
+let _touched = false;
+if (typeof window !== "undefined") {
+  const touched = () => { _touched = true; };
+  window.addEventListener("pointerdown", touched, { capture: true, once: true });
+  window.addEventListener("keydown", touched, { capture: true, once: true });
+}
 
 /** Whether the page's address opens the screen this panel lives on, so its `?chat=` is this panel's conversation.
  *  `main` is the Ask screen's own conversation: every address but a canvas's. `canvas:<id>` is that canvas's chat. A panel
@@ -679,9 +692,15 @@ export function addressIsMine(params: URLSearchParams, address?: string): boolea
 /** The `?chat=` this panel adopts, at most once per page load and only by the panel whose screen the address opens: the
  *  Ask screen's panel stays mounted behind a canvas and, mounted first, took a canvas's conversation on every reload. */
 export function claimChatAddress(params: URLSearchParams, address?: string): string | null {
-  if (!_urlSessionUnclaimed || !addressIsMine(params, address)) return null;
-  _urlSessionUnclaimed = false;
-  return params.get("chat");
+  if (!addressIsMine(params, address)) return null;
+  const session = params.get("chat");
+  if (_urlSessionUnclaimed) {
+    _urlSessionUnclaimed = false;
+    if (session) _claimed = { address: address ?? "", session };
+    return session;
+  }
+  if (!_touched && session && _claimed && _claimed.address === (address ?? "") && _claimed.session === session) return session;
+  return null;
 }
 
 
@@ -1022,13 +1041,34 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
     // accumulates — so restoring a thread IS `setMessages`. The 40-field manual
     // turn literal this used to build is gone; `projectTurn` derives the turn
     // from the same parts either way.
-    const attempt = (tries: number) => {
+    // A turn still under way (2026-11-30: a reload mid-answer lost the question): the server says which, and its question
+    // goes on screen while the reattached stream finishes the answer; the thread is read again until the turn is filed —
+    // every 3 s, for as long as the server says it is running (bounded at 15 minutes).
+    let running = false;
+    let afterEnd = 3;
+    const showRunning = () =>
+      fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(resumeId)}/running`)
+        .then(r => (r.ok ? r.json() : null))
+        .then((got: { question?: string } | null) => {
+          running = !!got?.question;
+          if (cancelled || !got?.question) return;
+          const asked: PramanyxUIMessage = { id: `asked-${resumeId}`, role: "user", parts: [{ type: "text", text: got.question }] } as PramanyxUIMessage;
+          setMessages(prev => (prev.some(m => m.role === "user") ? prev : [asked, ...prev]));
+        })
+        .catch(() => { running = false; });
+    const attempt = (tries: number, waited = 0) => {
       fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(resumeId)}/messages`)
         .then(r => (r.ok ? r.json() : []))
-        .then((msgs: PramanyxUIMessage[]) => {
+        .then(async (msgs: PramanyxUIMessage[]) => {
           if (cancelled) return;
           if (!Array.isArray(msgs) || !msgs.length) {
-            if (tries > 0) setTimeout(() => { if (!cancelled) attempt(tries - 1); }, 1500);
+            if (waited === 0) await showRunning();
+            if (cancelled) return;
+            if (tries > 0) setTimeout(() => { if (!cancelled) attempt(tries - 1, waited + 1500); }, 1500);
+            else if ((running || afterEnd-- > 0) && waited < 15 * 60_000) {
+              // a few more reads once it ends: the thread is filed a beat after the server stops calling it running
+              setTimeout(() => { if (!cancelled) { void showRunning(); attempt(0, waited + 3000); } }, 3000);
+            }
             return;
           }
           setMessages(msgs);

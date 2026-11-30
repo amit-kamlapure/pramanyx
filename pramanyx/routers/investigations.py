@@ -5067,6 +5067,13 @@ def _open_resume_run(session_id: str):
 
 
 
+#: The turn a conversation has under way, by its session: the question and who asked it, while the job runs. A page that
+#: comes back to the conversation before the turn is filed reads it here (`GET /chat-sessions/{id}/running`), so the
+#: question it asked is on screen while the reattached stream finishes the answer (the user, 2026-11-30: a refresh while
+#: an answer was running lost the question).
+_RUNNING_TURNS: dict[str, dict] = {}
+
+
 async def _job_streamed_body(
     body_factory: Callable[[], AsyncGenerator[str, None]],
     *,
@@ -5102,6 +5109,14 @@ async def _job_streamed_body(
         raise
 
     drove: list = []                       # `_drive` ran: the run ends its own row, stream and claim
+    if session_id and isinstance(payload, dict) and payload.get("question"):
+        try:
+            from pramanyx.db.history import person_now
+            from pramanyx.org.context import current_org_id
+            _RUNNING_TURNS[session_id] = {"question": str(payload.get("question") or ""), "kind": kind,
+                                          "person": person_now(), "org": current_org_id() or ""}
+        except Exception:  # noqa: BLE001 — a convenience for a page that comes back; the run does not need it
+            logger.debug("could not note the running turn for %s", session_id, exc_info=True)
 
     async def _drive() -> None:
         drove.append(True)
@@ -5224,6 +5239,7 @@ async def _job_streamed_body(
                     logger.debug("bridge could not file the run's answer envelope", exc_info=True)
             if resume_run is not None:
                 resume_run.close(error=err)
+            _RUNNING_TURNS.pop(session_id, None)      # filed (or ended): the conversation's own read says it now
             # Always release the client drainer, even on cancellation/error.
             queue.put_nowait(_STREAM_END)
 
@@ -5269,6 +5285,7 @@ async def _job_streamed_body(
         if resume_run is not None:
             resume_run.publish(told)
             resume_run.close(error=why)
+        _RUNNING_TURNS.pop(session_id, None)
         queue.put_nowait(_STREAM_END)
     try:
         job_id = await kernel().submit(
@@ -6067,7 +6084,7 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
         async for sse in _job_streamed_body(
             lambda: _metered_stream(_body, budget=_quick_budget),
             session_id=req.session_id, conn_id=conn_id, canvas_id=req.canvas_id,
-            payload={"question": req.question[:200], "body": "converse" if _use_converse else "quick",
+            payload={"question": req.question[:2000], "body": "converse" if _use_converse else "quick",
                      **({"purpose": req.purpose} if req.purpose else {})},
             kind="answer",
         ):
@@ -7381,6 +7398,20 @@ def get_chat_session_messages(session_id: str):
     if not turns:
         raise HTTPException(status_code=404, detail="Session not found")
     return [m for t in turns for m in _turn_to_ui_messages(t)]
+
+
+@router.get("/chat-sessions/{session_id}/running")
+def get_chat_session_running(session_id: str):
+    """The turn this conversation has under way, ``{question, kind}``, or 404 when none is — for a page that comes back
+    to the conversation before the turn is filed: it shows the question while the reattached stream finishes the answer.
+    Only to the person who asked it (on an install without sign-in, the one person)."""
+    from pramanyx.db.history import person_now
+    from pramanyx.org.context import current_org_id
+    running = _RUNNING_TURNS.get(session_id)
+    if (running is None or running.get("org", "") != (current_org_id() or "")
+            or (not _single_person() and running.get("person") != person_now())):
+        raise HTTPException(status_code=404, detail="No turn under way")
+    return {"question": running["question"], "kind": running.get("kind", "")}
 
 
 @router.get("/investigations/{inv_id}/messages")
