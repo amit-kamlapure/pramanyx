@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 #: Words that ask for a figure broken down by something.
-_GROUPING = re.compile(r"\b(by|per|each|every|across|for\s+all|breakdown|broken\s+down|split)\b", re.I)
+_GROUPING = re.compile(r"\b(by|per|each|every|across|for\s+all|breakdown|broken\s+down|split|which)\b", re.I)
 _GRAIN = {"day": r"daily|per\s+day|by\s+day|each\s+day", "week": r"weekly|per\s+week|by\s+week|each\s+week",
           "month": r"monthly|per\s+month|by\s+month|each\s+month|month\s+by\s+month|over\s+time|trend",
           "quarter": r"quarterly|per\s+quarter|by\s+quarter", "year": r"yearly|annual|per\s+year|by\s+year"}

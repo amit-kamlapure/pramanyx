@@ -188,3 +188,21 @@ def test_a_question_read_completely_is_served_by_the_core(monkeypatch):
         r = client.post("/ask", json={"question": "How many orders are there in each status?", "connection_id": "c",
                                       "depth": "quick", "session_id": "s", "skip_clarify": True})
         assert r.status_code == 200 and served["body"] == want, (complete, r.text[:400])
+
+
+def test_a_reference_rounded_to_a_whole_float_keeps_its_place_and_a_count_does_not():
+    """theLook, 2026-11-30: ROUND(AVG(age), 1) = 41.0 normalised to "41", and a right 41.01 scored wrong."""
+    from pramanyx.custom_agents.quality import results_match
+    assert results_match([["M", 41.0], ["F", 41.0]], [["M", 41.000740592474045], ["F", 41.01079136690637]])
+    assert not results_match([["M", 41], ["F", 41]], [["M", 41.04], ["F", 41.01]]), "an integer may be a count"
+    assert not results_match([["M", 41.0]], [["M", 41.2]])
+
+
+def test_a_partial_requests_tables_include_the_one_holding_a_column_its_words_name():
+    from types import SimpleNamespace as NS
+
+    from pramanyx.routers.investigations import _reading_tables
+    schema = ("TABLE: shop.order_items [id INT, product_id INT, sale_price FLOAT]\n"
+              "TABLE: shop.products [id INT, brand STRING, department STRING]\nTABLE: shop.events [id INT, uri STRING]")
+    r = NS(sql="SELECT SUM(sale_price) FROM shop.order_items AS t0", leftover=["brand", "five", "which"])
+    assert _reading_tables(r, schema) == ["shop.order_items", "shop.products"]

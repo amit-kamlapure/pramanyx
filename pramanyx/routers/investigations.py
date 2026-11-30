@@ -1697,7 +1697,8 @@ def _reading_tables(reading, full_schema: str) -> list[str]:
     words name ("brands" → a brand table) — never the rest of the warehouse."""
     from pramanyx.agent.structured_reading import words as _words
     from pramanyx.tools.schema import parse_schema_tables
-    known = list(parse_schema_tables(full_schema or "").keys())
+    tables = parse_schema_tables(full_schema or "")
+    known = list(tables.keys())
     read = {m.group(1).strip("`\"").rsplit(".", 1)[-1].lower()
             for m in re.finditer(r"\b(?:FROM|JOIN)\s+([`\"\w.]+)", reading.sql or "", re.I)}
     left = set(reading.leftover or [])
@@ -1706,6 +1707,14 @@ def _reading_tables(reading, full_schema: str) -> list[str]:
         bare = name.rsplit(".", 1)[-1].lower()
         if bare in read or (left and set(_words(bare)) <= left | set(_words(" ".join(read)))
                             and set(_words(bare)) & left):
+            out.append(name)
+    # and the ones holding a column those words name — "which five brands": brand is a column of products, which the
+    # statement does not read (theLook, 2026-11-30: the request had no table to group by brand from)
+    for name in known:
+        if name in out or not left:
+            continue
+        cols = {w for c in (tables.get(name) or []) for w in _words(str(c)) if len(w) > 2 and w not in ("id",)}
+        if cols & left and len(out) < 4:
             out.append(name)
     return out
 

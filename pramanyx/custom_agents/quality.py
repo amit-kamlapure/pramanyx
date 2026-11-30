@@ -172,11 +172,16 @@ def results_match(ref_rows: list, gen_rows: list) -> bool:
     # answer scored wrong on the ×100). Only cells in (0, 1] get the variant, so an
     # ordinary count or amount can never match a hundredfold neighbour.
     gen_sets = [set(r) for r in gen_n]
+    # a float the reference rounded to a whole value — ROUND(AVG(age), 1) = 41.0 — normalises to "41" and lost its place
+    # (theLook, 2026-11-30: 41.01 against 41.0 scored wrong); a count, an integer, keeps no such place
+    whole_floats = {_num(float(v)) for r in ref_rows for v in (r.values() if isinstance(r, dict) else (r or []))
+                    if isinstance(v, float) and v.is_integer()}
     used: set[int] = set()
     for ref_row in ref_n:
         need = set(ref_row)
         hit = next((i for i, g in enumerate(gen_sets)
-                    if i not in used and all(_variants(c) & g or _coarser(c, g) for c in need)), None)
+                    if i not in used and all(_variants(c) & g or _coarser(c + ".0" if c in whole_floats else c, g)
+                                             for c in need)), None)
         if hit is None:
             break
         used.add(hit)
