@@ -40,10 +40,15 @@ def test_grammar_prompt_drops_combo_and_keeps_everything_else():
     # The one-measure rule replaces the combo instructions…
     assert "Return ONE measure per chart" in g
     assert "Never pick a dual-axis presentation yourself" in g
-    # …and every other section survives intact.
-    for anchor in ("CHART SELECTION RULES", "HARD RULES", "SQL CORRECTNESS RULES",
-                   "ANSWER SHAPE", "COMPOSITION (how parts make up a whole)"):
+    # …and every SQL section survives intact.
+    for anchor in ("SQL CORRECTNESS RULES", "ANSWER SHAPE", "TEMPORAL REFINEMENT", "BREAKDOWN GRAIN",
+                   "PERIOD-OVER-PERIOD"):
         assert anchor in g
+    # The legacy guide to choosing a FORM is not: this prompt names the data's job and the renderer picks the form
+    # (2026-11-30, the user: "the prompt must be lean" — it offered pie, multi_line and the banned pareto besides).
+    for legacy in ("CHART SELECTION RULES", "HARD RULES", "COMPOSITION (how parts make up a whole)", "'pareto'",
+                   "'pie'"):
+        assert legacy not in g
 
 
 # ── shared fixtures ──────────────────────────────────────────────────────────

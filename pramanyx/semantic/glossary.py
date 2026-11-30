@@ -794,10 +794,10 @@ def restates_the_name(description: str, table: str, column: str) -> bool:
     """Whether a column's note only says its name back — "products.id: Unique identifier for the product.",
     "products.name: Display name of the product." Sent beside a schema that already names the column, such a note is
     filler (2026-11-30: most of a 5,500-character COLUMN NOTES block for a revenue question). A note with any word
-    beyond the column's, its table's and the generic ones is kept."""
-    said = _note_words(description) - _GENERIC_NOTE_WORDS - _note_words(column.replace("_", " ")) \
+    beyond the column's, its table's and the generic ones is kept — "Where the order is" says where."""
+    said = _note_words(description) - _note_words(" ".join(_GENERIC_NOTE_WORDS)) - _note_words(column.replace("_", " ")) \
         - _note_words(table.replace("_", " "))
-    return len(said) <= 1
+    return not said
 
 
 def column_notes(tables: list[str], connection_id: str | None = None, schema: str | None = None,
@@ -819,8 +819,8 @@ def column_notes(tables: list[str], connection_id: str | None = None, schema: st
             lines.append(f"- {bare}: {' — '.join(head)}")
         for col, cm in sorted((meta.get("columns") or {}).items()):
             desc = cm.get("description")
-            if desc and not cm.get("values") and not cm.get("caveats") and restates_the_name(str(desc), bare, col):
-                continue
+            if desc and restates_the_name(str(desc), bare, col):
+                desc = ""                       # its values and caveats still say something; the name said back does not
             parts = [x for x in (desc, f"values: {cm['values']}" if cm.get("values") else "",
                                  f"⚠ {cm['caveats']}" if cm.get("caveats") else "") if x]
             if parts:

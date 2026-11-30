@@ -135,10 +135,26 @@ def test_a_note_that_only_says_the_columns_name_is_left_out():
     assert restates_the_name("Unique identifier for the product.", "products", "id")
     assert restates_the_name("Display name of the product.", "products", "name")
     assert restates_the_name("Product category classification.", "products", "category")
-    assert restates_the_name("Timestamp when the order item was created or placed.", "order_items", "created_at")
+    assert restates_the_name("Timestamp when the order item was created.", "order_items", "created_at")
+    assert restates_the_name("Brand of the product associated with this inventory item.", "inventory_items",
+                             "product_brand")
+    assert not restates_the_name("Where the order is", "orders", "status")
     assert not restates_the_name("Identifier of the parent order; multiple order items can share the same order_id.",
                                  "order_items", "order_id")
     assert not restates_the_name("Gross amount in euros before refunds.", "orders", "amount")
+
+
+def test_a_caveat_stays_without_the_name_said_back(tmp_path, monkeypatch):
+    import pramanyx.semantic.glossary as g
+    monkeypatch.setattr(g, "load_merged_glossary", lambda path=None, connection_id=None: {"tables": {"products": {
+        "columns": {"id": {"description": "Unique identifier for the product."},
+                    "brand": {"description": "Brand of the product.", "caveats": "Denormalized; repeated per item."},
+                    "cost": {"description": "Cost to acquire or produce the product."}}}}})
+    monkeypatch.setattr(g, "lookup_table", lambda meta, table, schema=None: meta.get(table, {}))
+    notes = g.column_notes(["products"])
+    assert "products.id" not in notes
+    assert "- products.brand: ⚠ Denormalized; repeated per item." in notes
+    assert "- products.cost: Cost to acquire or produce the product." in notes
 
 
 def test_one_earlier_answer_is_one_baseline():

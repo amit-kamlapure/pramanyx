@@ -147,6 +147,12 @@ _CSS_MID = (
     "Also return approach — a list of 3-6 concise plain-English steps (max 15 words each) describing how the answer is calculated. "
     "Steps describe the logic, not the SQL syntax. Example step: 'Calculate total revenue per state per month by summing price and freight.' "
     ""
+)
+
+# The legacy prompt's own chart guide: it has the model choose the FORM (bar, pie, multi_line, pareto…). The grammar
+# prompt has it name the data's JOB and the renderer choose the form, so it never carries this — until 2026-11-30 it
+# carried both, ~4,000 characters a quick answer of forms its vocabulary does not offer (pareto among them, banned by §6).
+_CHART_SELECTION_LEGACY = (
     "CHART SELECTION RULES — choose based on data shape and intent, not keyword matching: "
     ""
     "COMPARISON (how categories compare to each other): "
@@ -186,7 +192,7 @@ _CHART_MULTI_GRAMMAR = (
 ""
 )
 
-_CSS_TAIL = (
+_CHART_TAIL_LEGACY = (
     "COMPOSITION (how parts make up a whole): "
     "  'pie' — 1 categorical + 1 numeric, STRICTLY ≤ 6 categories summing to a meaningful whole. Use for share/proportion questions. "
     "  'treemap' — 1 categorical + 1 numeric, > 6 categories. Proportional area tiles — better than pie when there are many slices. "
@@ -215,6 +221,16 @@ _CSS_TAIL = (
     ""
     "Default to 'auto' only when none of the above rules clearly apply. "
     ""
+)
+
+# What the legacy chart guide said about the SQL itself, which holds whatever draws the result.
+_PERIOD_CHANGE_SQL = (
+    "PERIOD-OVER-PERIOD (MoM, YoY, WoW, % change): compute the change as a PERCENTAGE — "
+    "ROUND((current - prev) * 100.0 / NULLIF(prev, 0), 2) AS xxx_change_pct — never an absolute delta. "
+    ""
+)
+
+_CSS_TAIL = (
     "SQL CORRECTNESS RULES: "
     "  NULL-SAFE FILTERS: col NOT IN (...) silently passes NULL rows — always add AND col IS NOT NULL alongside every NOT IN filter. "
     "  TEXT TIMESTAMPS: when a timestamp column is stored as TEXT and you filter with != '', also add AND col IS NOT NULL to exclude NULLs. "
@@ -257,8 +273,9 @@ def chat_sql_system(exhibit_grammar: bool = False) -> str:
     always passes True; False composes the exact legacy prompt byte-for-byte
     (`CHAT_SQL_SYSTEM`), which the benchmark and custom-agent quality paths still use."""
     if exhibit_grammar:
-        return _CSS_HEAD + _chart_vocab_grammar() + _CSS_MID + _CHART_MULTI_GRAMMAR + _CSS_TAIL
-    return _CSS_HEAD + _CHART_VOCAB_LEGACY + _CSS_MID + _CHART_MULTI_LEGACY + _CSS_TAIL
+        return _CSS_HEAD + _chart_vocab_grammar() + _CSS_MID + _CHART_MULTI_GRAMMAR + _PERIOD_CHANGE_SQL + _CSS_TAIL
+    return (_CSS_HEAD + _CHART_VOCAB_LEGACY + _CSS_MID + _CHART_SELECTION_LEGACY + _CHART_MULTI_LEGACY
+            + _CHART_TAIL_LEGACY + _CSS_TAIL)
 
 
 CHAT_SQL_SYSTEM = chat_sql_system(False)

@@ -167,5 +167,5 @@ def test_the_quick_sql_request_says_only_what_its_system_prompt_does_not():
     from pramanyx.agent.prompts import CHAT_PROMPT, chat_sql_system
     system = chat_sql_system(True)
     assert "CHART TYPE" not in CHAT_PROMPT and "TEMPORAL NARROWING" not in CHAT_PROMPT and "COMPOSITION" not in CHAT_PROMPT
-    assert "CHART SELECTION RULES" in system and "TEMPORAL REFINEMENT" in system and "ROUND(" in system   # said once, there
+    assert "Also return chart_type" in system and "TEMPORAL REFINEMENT" in system and "ROUND(" in system   # said once, there
     assert len(CHAT_PROMPT) < 1500
