@@ -1692,6 +1692,24 @@ def resolve_prior_answers(question: str, connection_id: str, session_id: str):
         return []
 
 
+def _reading_tables(reading, full_schema: str) -> list[str]:
+    """The tables a partial reading's request shows: the ones its statement reads, and the ones the question's other
+    words name ("brands" → a brand table) — never the rest of the warehouse."""
+    from pramanyx.agent.structured_reading import words as _words
+    from pramanyx.tools.schema import parse_schema_tables
+    known = list(parse_schema_tables(full_schema or "").keys())
+    read = {m.group(1).strip("`\"").rsplit(".", 1)[-1].lower()
+            for m in re.finditer(r"\b(?:FROM|JOIN)\s+([`\"\w.]+)", reading.sql or "", re.I)}
+    left = set(reading.leftover or [])
+    out = []
+    for name in known:
+        bare = name.rsplit(".", 1)[-1].lower()
+        if bare in read or (left and set(_words(bare)) <= left | set(_words(" ".join(read)))
+                            and set(_words(bare)) & left):
+            out.append(name)
+    return out
+
+
 #: How many of the question's ranked tables carry their column notes into the SQL writer's prompt.
 _NOTED_TABLES = 3
 
@@ -2614,24 +2632,32 @@ def _answer_core(
         # The metric engine where answers are made (2026-11-26, `agent/governed_metric`): a question naming a governed
         # metric written as parts starts from that metric compiled for it — by what it names, over the period it names —
         # where the bar is met. Topmost of the reference queries: it says it takes precedence.
+        # Structure first (2026-11-30, the user: "one big dinosaur of a prompt which technically says forget everything
+        # that you have built"): the question read into a governed metric or an object query (`agent/structured_reading`)
+        # before any model writes SQL. Complete — every word of the question accounted for — the platform runs it and no
+        # SQL is written; partial, a model is handed that statement and the words it does not cover, not the warehouse.
+        # Not on a follow-up: its words lean on the turn before, which this reading does not see.
         _governed = None
+        _reading = None
         try:
-            from pramanyx.agent.governed_metric import reference as _governed_reference
-            # named in the PERSON's words first: the conversation's rewording may call it something else ("average
-            # dispatch lag" for theLook's "placed to shipped", a share), and no governed metric was found (2026-11-26)
-            _governed = None
-            for _q in dict.fromkeys([_persist_q, question]):
-                _governed = _governed_reference(_q, connection_id, schema_scope=canvas_scope_eff_schema,
-                                                dialect=db.dialect)
-                if _governed is not None:
-                    break
-            if _governed is not None:
-                prompt = _governed.prompt() + prompt
+            from pramanyx.agent.followup import is_followup as _is_followup
+            if not (_is_followup(question) or (bool(history) and _is_followup(_persist_q))):
+                from pramanyx.agent.structured_reading import read as _read_structure
+                # named in the PERSON's words first: the conversation's rewording may call it something else ("average
+                # dispatch lag" for theLook's "placed to shipped", a share), and no governed metric was found (2026-11-26)
+                for _q in dict.fromkeys([_persist_q, question]):
+                    _reading = _read_structure(_q, connection_id, schema_scope=canvas_scope_eff_schema,
+                                               dialect=db.dialect)
+                    if _reading is not None:
+                        break
+            if _reading is not None:
+                _governed = _reading.reference
+                emit("structured", _reading.event())
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
-            tolerate(exc, "the governed metric reference could not be made; the answer writes its own",
-                     counter="answer.governed_metric", conn_id=connection_id)
-            _governed = None
+            tolerate(exc, "the question could not be read into the platform's structure; the answer writes its own",
+                     counter="answer.structured_reading", conn_id=connection_id)
+            _governed, _reading = None, None
         # Semantic Compiler (backlog #11): for an ad-hoc aggregate no governed metric covers — scalar, timeseries,
         # breakdown, ranking over one table — a reference query assembled from the verified ontology. A governed metric is
         # computed one way, by the metric engine (the plan of record, 2026-11-27): so it runs only when the governed
@@ -2640,7 +2666,7 @@ def _answer_core(
         _checkpoint()   # before the compiler round-trip
         _compiled_sql = None
         _compiled_intent = None
-        if _governed is None:
+        if _reading is None:
             try:
                 from pramanyx.semantic.compiler import compile_question
                 # The schema already fetched (_full_schema), so metric resolution does not re-introspect (~16 s), and
@@ -2694,6 +2720,19 @@ def _answer_core(
         # paths, which were never gated by this and keep `CHAT_SQL_SYSTEM`.
         from pramanyx.agent.prompts import chat_sql_system as _chat_sql_system
         _chat_system = _chat_sql_system(exhibit_grammar=True)
+        _sql_system, _sql_request = _chat_system, prompt
+        if _reading is not None and not _reading.complete:
+            # partial: the platform's statement, the words it does not cover, the tables it reads and the ones those
+            # words name — with the clock and the dialect. Not the warehouse.
+            from pramanyx.agent.prompts import completing_sql_system as _completing_system
+            from pramanyx.tools.schema import get_schema_for_tables as _tables_schema
+            _read_tables = _reading_tables(_reading, _full_schema)
+            _sql_system = _completing_system()
+            _sql_request = "\n\n".join(x for x in (
+                _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
+                _reading.request(question, schema_tables=_tables_schema(_full_schema, _read_tables)
+                                 if _read_tables else ""),
+                history_section.strip()) if x)
         import queue as _hq_mod
         import threading as _hthreading
         import time as _htime
@@ -2704,10 +2743,18 @@ def _answer_core(
             # complete_streaming falls back to blocking complete() on any streaming failure,
             # so "exc" only means BOTH paths failed — re-raised below, exactly as today.
             try:
-                _hl_result["ans"] = get_provider("coder").complete_streaming(
-                    system=_chat_system, user=prompt, response_model=_ChatAnswer,
-                    text_field="headline", on_text=_hl_q.put,
-                )
+                if _reading is not None and _reading.complete:
+                    # complete: the platform's statement IS the query; no SQL is written. The narrator writes the
+                    # sentence once the rows are in.
+                    _hl_result["ans"] = _ChatAnswer(sql=_reading.sql, headline=_reading.caption,
+                                                    chart_type=_reading.chart_type,
+                                                    intent=f"You want to see {_reading.caption}.",
+                                                    approach=list(_reading.steps))
+                else:
+                    _hl_result["ans"] = get_provider("coder").complete_streaming(
+                        system=_sql_system, user=_sql_request, response_model=_ChatAnswer,
+                        text_field="headline", on_text=_hl_q.put,
+                    )
             except Exception as worker_exc:
                 _hl_result["exc"] = worker_exc
             finally:
@@ -2791,7 +2838,13 @@ def _answer_core(
         # whatever the model wrote; the model only says what it found (2026-11-26, the user: a governed definition was
         # "only a hint" — "the basis of grounding that we claim"). A question that cuts or conditions it stays the model's,
         # started from the definition, and the receipt says whether it kept it.
-        _platform_ran = False
+        _platform_ran = bool(_reading is not None and _reading.complete)
+        if _reading is not None:
+            _receipt({"guard": "structured_reading", "action": "compiled" if _reading.complete else "completed_by_model",
+                      "detail": (f"{_reading.caption}: compiled by the platform from its "
+                                 f"{'metric engine' if _reading.source == 'metric' else 'objects'}"
+                                 + ("" if _reading.complete else
+                                    "; the model added: " + ", ".join(_reading.leftover)))})
         if _governed is not None:
             if _governed.plain and not _governed.adopted_by(final_sql):
                 final_sql, _platform_ran = _governed.sql, True
@@ -3212,7 +3265,9 @@ def _answer_core(
         _other_fired = bool(result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint
                             or _scope_fix_hint or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint
                             or _ratio_fix_hint or _chasm_fix_hint)
-        if final_sql and not _other_fired and (result.rows or []):
+        # Not on a statement the platform compiled for every word of the question: it is the organisation's own
+        # definitions, and a model second-guessing them is the doubt the user refused ("This may not be right").
+        if final_sql and not _other_fired and (result.rows or []) and not _platform_ran:
             try:
                 from pramanyx.sql.inspect import inspect as _inspect_sql
                 # the schema the writer was given (the question's slice), not the whole warehouse (2026-11-30, lean prompts)

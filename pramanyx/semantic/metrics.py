@@ -681,6 +681,16 @@ def list_metrics(path: Path | None = None,
     return [MetricDefinition(**m) for m in _scoped_rows(rows, connection_id, schema_name)]
 
 
+#: Units a label names in parentheses — "GMV (EUR)", "Lead time (days)" — which name no metric.
+_UNIT_WORDS = frozenset("eur usd gbp inr jpy chf cny aud cad sek dkk nok pct percent days day hours hrs mins units".split())
+
+
+def _is_acronym(s: str) -> bool:
+    """A parenthesised short name a metric goes by ("AOV", "CLV"), not a unit ("EUR", "days")."""
+    s = s.strip()
+    return bool(re.fullmatch(r"[A-Z][A-Z0-9&]{1,7}", s)) and s.lower() not in _UNIT_WORDS
+
+
 def metrics_named_in(question: str, connection_id: str,
                      schema_name: Optional[str] = None) -> list[MetricDefinition]:
     """The metrics of ``connection_id`` that ``question`` names, by name, by label or by a word people call it
@@ -699,7 +709,11 @@ def metrics_named_in(question: str, connection_id: str,
         tolerate(exc, "metrics named in a question: the synonyms could not be read", counter="metrics.named_in")
         known_as = {}
     for m in list_metrics(connection_id=connection_id, schema_name=schema_name):
-        for spelling in (m.name, m.label, *known_as.get(m.name, [])):
+        # "Average Order Value (AOV)" is named by "average order value" and by "AOV" alike (2026-11-30: "the average
+        # order value of completed orders" named no metric, and the answer re-derived it)
+        label = str(m.label or "")
+        short = [s for s in re.findall(r"\(([^)]+)\)", label) if _is_acronym(s)]
+        for spelling in (m.name, label, re.sub(r"\s*\([^)]*\)", "", label), *short, *known_as.get(m.name, [])):
             words = _normal(spelling).replace("_", " ")
             if words and f" {words} " in said:
                 named.append(m)

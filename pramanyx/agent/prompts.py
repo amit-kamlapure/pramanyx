@@ -280,6 +280,23 @@ def chat_sql_system(exhibit_grammar: bool = False) -> str:
 
 CHAT_SQL_SYSTEM = chat_sql_system(False)
 
+
+def completing_sql_system() -> str:
+    """The system prompt when the platform has already compiled most of the answer (`agent/structured_reading`): the
+    model changes the platform's statement to cover the words it does not, and says what it did. A few hundred words —
+    the statement carries the definitions, its tables the schema, and the request the clock (2026-11-30, the user: "the
+    prompt must be lean — just enough to give a direction")."""
+    return (
+        "You are a concise data analyst. The platform compiled a SQL statement from this organisation's own definitions; "
+        "it answers most of the question. Return that statement changed ONLY to cover the words of the question it does "
+        "not cover yet — a further filter, a join to one of the tables listed, a grouping, an order, a limit, a second "
+        "measure. Keep its measure, its filters, its joins and the date its period is counted by. Use only the tables and "
+        "columns shown. Write for the dialect named. "
+        "Return: sql; headline — one sentence, at most 14 words, naming the subject and the measure, no figures; "
+        + _chart_vocab_grammar()
+        + "intent — one sentence starting 'You want to see'; approach — 3 to 5 plain steps, at most 15 words each."
+    )
+
 #: The quick path's SQL request: the context, the question, and only what its system prompt (`chat_sql_system`) does not
 #: already say. Until 2026-11-30 it repeated that prompt's chart guide, its period rules and its number formatting — ~6,000
 #: characters on every quick answer (the user: "the prompt must be lean — just enough to give a direction"); the rules for
