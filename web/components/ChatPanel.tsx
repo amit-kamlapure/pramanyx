@@ -541,11 +541,11 @@ function DepthBanner({ turn, onRerun }: { turn: ChatTurn; onRerun: (depth: "quic
   // decided already chose its depth, and asking again at the other would reach the same conversation
   const change = turn.stagedProposals.length > 0;
   const rerun = done && !overview && !change && !r.conversationDecided;
-  const why = change ? "" : r.why;
-  if (!why && !r.subject && !r.downgradedFrom && !rerun) return null;
+  // Why the router chose this depth ("answering directly, as you asked") is the receipt's, under the answer's source —
+  // never a line over the turn (the user, 2026-12-01, of the same words under the answer: "unnecessary & stupid").
+  if (!r.subject && !r.downgradedFrom && !rerun) return null;
   return (
     <div className="aug-fs-xs" data-testid="turn-depth" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 6, color: "var(--t3)" }}>
-      {why && <span data-testid="turn-why">{why}</span>}
       {r.subject && (
         <span data-testid="turn-subject" style={{ color: "var(--t2)" }}>
           {r.subject.said}{r.subject.carried ? "" : " · this answer did not read them"}

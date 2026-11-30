@@ -79,5 +79,6 @@ describe("one product: one conversation, one composer, one answer view", () => {
     // the user, 2026-12-01, of "How it was answered · A figure · answered by the conversation · quick — answering
     // directly, as you asked": "unnecessary & stupid"
     expect(doing(/data-testid="answer-path"/)).toEqual([]);
+    expect(doing(/data-testid="turn-why"/)).toEqual([]);          // nor the router's reason over the turn
   });
 });
