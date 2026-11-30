@@ -75,12 +75,31 @@ def test_the_check_reads_a_relative_period_as_the_platform_resolves_it_and_speak
     monkeypatch.setattr(I, "get_provider", lambda role: _P())
     I.inspect("What was revenue by product category last month?", "SELECT 1", ["a"], [[1]])
     assert "literal dates for it are the CORRECT reading" in seen["user"]
-    assert "Never an instruction to whoever writes the SQL" in seen["user"]
+    assert "never an instruction to whoever writes the SQL" in seen["user"] and 'Never a doubt ("may")' in seen["user"]
 
 
-def test_the_writers_fix_never_reaches_the_reader():
-    """The inspect warning carries the issues to the person; its fix is the SQL writer's (logged, not emitted)."""
+def test_the_check_judges_against_what_the_organisation_declared(monkeypatch):
+    """2026-11-30, the user: "if the 'intelligent' itself is not sure, then what is the whole point?" — the check flagged
+    "revenue includes returned items" whatever the approved metric counts. What was declared is handed to it as the
+    authority, and a choice it makes is not flagged."""
+    import pramanyx.sql.inspect as I
+    seen = {}
+
+    class _P:
+        def complete(self, system, user, response_model):
+            seen["user"] = user
+            return I._InspectAnswer(valid=True, issues=[], suggested_fix="")
+    monkeypatch.setattr(I, "get_provider", lambda role: _P())
+    I.inspect("Revenue last month?", "SELECT 1", ["a"], [[1]], declared="APPROVED METRIC revenue: SUM(sale_price), returns kept")
+    assert "WHAT THIS ORGANISATION DECLARED" in seen["user"] and "returns kept" in seen["user"]
+    assert "a choice the approved\nmetric, a definition or a correction makes is CORRECT" in seen["user"]
+
+
+def test_a_check_finding_is_repaired_before_the_answer_never_shown_as_a_doubt():
+    """The check runs on the result before the answer is written and feeds the repair; nothing emits its doubt to the
+    reader (only the result gate's checked verdict rides `inspect_warning`)."""
     import inspect as _py_inspect
     import pramanyx.routers.investigations as inv
     src = _py_inspect.getsource(inv)
-    assert '"suggested_fix": _ir.suggested_fix' not in src
+    assert '"suggested_fix": _ir.suggested_fix' not in src and '"issues":        _ir.issues' not in src
+    assert "_inspect_fix_hint" in src and "_inspect_settles(" in src

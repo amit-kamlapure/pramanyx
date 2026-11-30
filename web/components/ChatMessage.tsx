@@ -1552,32 +1552,19 @@ function turnAnswer(turn: ChatTurn, o: {
     // beside one object the answer is its words and the steps it took: no path line under it
     provenance: o.lean ? { ...told.provenance, path: {} } : told.provenance,
   };
-  const ridesRows = !!turn.sql?.trim() && turn.columns.length > 0;
-  // what the model wrote from the rows, said once: the headline, and the words under it when they are the model's
-  const headlineSaid = !!turn.headline && !streaming && !o.lean && ridesRows && !o.withheld;
-  const narratedBody = !streaming && !!answer.body && !computed && !!narrative && ridesRows && !o.lean;
   const inspect = turn.inspectWarning;
   const alert = (
     <>
       {inspect && inspect.issues.length > 0 && (
         <CautionLine>
-          {/* a verdict the platform checked on the rows is said as one; a model's suspicion stays a "may" — in the
-              coworker's words, and never the SQL writer's fix (2026-11-30) */}
-          {inspect.kind === "not_what_was_asked" ? inspect.issues.join(" ")
-            : <>This may not be right: {inspect.issues.join("; ")}</>}
+          {/* what the platform found, said as what it found — never a doubt over the answer: "this may not be right" was
+              the platform unsure of itself (the user, 2026-11-30). Its check now repairs before answering; an answer
+              filed before that still carries the note, said plainly. */}
+          {inspect.issues.join(inspect.kind === "not_what_was_asked" ? " " : "; ")}
         </CautionLine>
       )}
-      {/* What the headline is: model-written, from the rows the query returned (its figures are re-checked against them
-          — `_ground_headline`). Said once, so a reader never takes narration for a computation (the study, §12.4). Only a
-          headline that rides a query's result: an abstention, a definition from the knowledge base, a text-only answer
-          and a withheld one are other writers' words. */}
-      {headlineSaid && (
-        <div className="aug-fs-xs" data-testid="answer-narrative-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
-          <AnswerLabel>Narrative</AnswerLabel>
-          <span>{narratedBody ? "the headline and the words below, written by the model from the rows the query returned"
-            : "written by the model from the rows the query returned"}</span>
-        </div>
-      )}
+      {/* No "Narrative" label over the answer (the user, 2026-11-30: "Who needs to read this when the whole point is an
+          investigation? Who is going to check? An English teacher?"): who wrote what is on the receipt, not on the page. */}
       {fromCache}
     </>
   );
@@ -1587,12 +1574,6 @@ function turnAnswer(turn: ChatTurn, o: {
     : computed ? (
       <div className="aug-fs-xs" data-testid="answer-explanation-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
         <AnswerLabel>Computed</AnswerLabel><span>summarised from the rows by the platform — the model wrote no explanation</span>
-      </div>
-    // said once (2026-11-30): a second "Narrative" after the words sat above the chart and read as the chart's label —
-    // the headline's label covers the words below it whenever it is shown
-    ) : narratedBody && !headlineSaid ? (
-      <div className="aug-fs-xs" data-testid="answer-explanation-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
-        <AnswerLabel>Narrative</AnswerLabel><span>written by the model from the rows</span>
       </div>
     ) : undefined;
   return { answer, alert, bodyNote, how };

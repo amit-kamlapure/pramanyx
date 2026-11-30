@@ -1666,7 +1666,9 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
   const checked = answer.warning?.kind === "not_what_was_asked";
   // What the platform itself says is wrong with this answer — what it cautioned, and what its check found — said under
   // the headline where a finding would be, and never as part of it; a caveat it says there is not said again below.
-  const cautions = [...lead.cautions, wrong.length ? (checked ? wrong.join(" ") : `This may not be right: ${wrong.join("; ")}`) : ""];
+  // what the platform found, said as what it found — never a doubt over the answer (the user, 2026-11-30); the platform's
+  // check now repairs before it answers, and an answer filed before that still carries its note, said plainly
+  const cautions = [...lead.cautions, wrong.length ? wrong.join(checked ? " " : "; ") : ""];
   const S = env ? sectionsOf(env, { said: cautions, extra: { column_units: unitsOf(answer), ...(stored ? { investigation_id: stored } : {}) } }) : null;
   // The rows the answer itself drew: the envelope's grid; else — no envelope, or a query that found no rows, which the
   // envelope carries no grid for — the tool's own, so an empty result still says "0 rows" in its box.
@@ -1725,10 +1727,8 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
                     style: { display: "flex", flexDirection: "column", gap: 14, margin: "10px 0 6px", fontSize: 14, lineHeight: 1.6 } },
     lead.head ? h("div", { role: "heading", "aria-level": 3, style: { fontSize: 18, fontWeight: 600, lineHeight: 1.35 } }, rich(lead.head)) : null,
     h(Caution, { said: cautions }),
-    // what the model wrote from the rows, said once, before the words it covers — as the platform's answer says it
-    !deep && lead.head && sql ? h(Provenance, { kind: "Narrative", words: (S ? S.body : words)
-      ? "the headline and the words below, written by the model from the rows the query returned"
-      : "written by the model from the rows the query returned" }) : null,
+    // no "Narrative" label over the answer, as the platform's answer has none (the user, 2026-11-30: "Who needs to read
+    // this when the whole point is an investigation?") — who wrote what is on the receipt
     lead.rest ? prose(lead.rest) : null,
     S
       ? (S.body || stoodOn.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },

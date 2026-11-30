@@ -57,7 +57,7 @@ QUESTION:
 
 SQL WRITTEN TO ANSWER IT:
 {sql}
-{schema_block}
+{schema_block}{declared_block}
 FIRST FEW RESULT COLUMNS AND ROWS (sample):
 {result_sample}
 
@@ -72,9 +72,13 @@ A relative period in the question ("last month", "yesterday", "this year", "last
 to calendar dates in the asker's own clock BEFORE the SQL is written: literal dates for it are the CORRECT reading. Never
 flag them, and never suggest anchoring the period to the data's latest date instead.
 
-Each issue is read by the PERSON who asked, under their answer: say in plain words what the answer may get wrong for
-their question ("it counts every order, not only completed ones"). Never an instruction to whoever writes the SQL, never
-SQL, never a column or function name the person did not use.
+What this organisation DECLARED (above, when given) is the authority on what its words mean: a choice the approved
+metric, a definition or a correction makes is CORRECT — never flag it, whatever you would have chosen. Flag only what
+makes the result answer a different question than the one asked, as the organisation defines it.
+
+Each issue is a FACT about what this result counts, in plain words a person reads ("It counts returned items as
+revenue."): it is used to repair the query, and said to the person only if it cannot be repaired. Never a doubt ("may"),
+never an instruction to whoever writes the SQL, never SQL, never a column or function name the person did not use.
 
 CRITICAL: when the schema is given above, any column you name in suggested_fix MUST appear
 in it verbatim — never invent a plausible-sounding column (e.g. do not say "use fiscal_month"
@@ -100,6 +104,7 @@ def inspect(
     max_rows: int = 5,
     schema: str = "",
     skip_grain: bool = False,
+    declared: str = "",
 ) -> InspectResult:
     """Run semantic inspection.  Never raises — returns valid=True on any error.
 
@@ -119,10 +124,13 @@ def inspect(
             result_sample = "(no rows)"
 
         schema_block = f"\nSCHEMA (the only columns that exist):\n{schema}\n" if schema else ""
+        declared_block = (f"\nWHAT THIS ORGANISATION DECLARED (the authority on what its words mean):\n{declared}\n"
+                          if declared.strip() else "")
         prompt = _INSPECT_PROMPT.format(
             question=question,
             sql=sql,
             schema_block=schema_block,
+            declared_block=declared_block,
             grain_rule=_GRAIN_RULE if skip_grain else "",
             result_sample=result_sample,
         )

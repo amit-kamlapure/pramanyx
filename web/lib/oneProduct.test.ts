@@ -65,4 +65,11 @@ describe("one product: one conversation, one composer, one answer view", () => {
     // 2026-11-30: drawn above the answer's headline in the web, and nowhere in the coworker's card
     expect(doing(/<AnswerParts\b/)).toEqual(["components/answer/AnswerView.tsx"]);
   });
+
+  it("puts no \"Narrative\" label over an answer: who wrote what is on the receipt, not the page", () => {
+    // the user, 2026-11-30: "Who needs to read this when the whole point is an investigation? … An English teacher?"
+    expect(doing(/>\s*Narrative\s*</)).toEqual([]);
+    expect(doing(/word="Narrative"/)).toEqual([]);
+    expect(doing(/This may not be right/)).toEqual([]);                    // the hedge, in any client
+  });
 });

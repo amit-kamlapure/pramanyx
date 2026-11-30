@@ -289,7 +289,7 @@ describe("a run in the inspector", () => {
     expect(revenue).toHaveAttribute("aria-selected", "true");
     const overview = await screen.findByTestId("run-overview");
     await vi.waitFor(() => expect(within(overview).getByTestId("run-figures")).toHaveTextContent("Revenue, Julyvs $210K in June$231.5K"));
-    expect(within(overview).getByTestId("run-narrative-label")).toHaveTextContent("Narrative");
+    expect(within(overview).queryByText("Narrative")).toBeNull();      // no "Narrative" label over an answer (2026-11-30)
     for (const said of ["Revenue rose on Shipped orders.", "a person", "theLook · thelook", "July 2026", "medium — the report’s own grade", "3 times"]) {
       expect(overview).toHaveTextContent(said);
     }

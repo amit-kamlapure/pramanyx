@@ -120,6 +120,39 @@ def _caution_tail(headline: str) -> str:
     return (headline or "")[m.start():] if m else ""
 
 
+def _declared_for_check(question: str, connection_id: str, governed, eff_schema: Optional[str]) -> str:
+    """What this organisation declared that bears on the question — the approved metric it names, its definitions, the
+    glossary, the corrections people made — for the semantic check, which judges the statement against it rather than
+    against its own idea of what "revenue" should count. "" when nothing was declared."""
+    parts: list[str] = []
+    if governed is not None:
+        try:
+            parts.append(governed.prompt())
+        except Exception:  # noqa: BLE001 — the rest of what was declared still stands
+            pass
+    try:
+        from pramanyx.agent.grounding import build_grounding_context
+        ctx = build_grounding_context(question, connection_id, eff_schema=eff_schema,
+                                      keys=("question_frame", "glossary", "corrections", "instructions"))
+        said = ctx.prompt()
+        if said.strip():
+            parts.append(said)
+    except Exception as exc:  # noqa: BLE001
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the declared context for the semantic check is best-effort", counter="chat.inspect_declared")
+    return "\n\n".join(p.strip() for p in parts if p and p.strip())[:6000]
+
+
+def _inspect_settles(question: str, sql: str, result, schema: str, governed, connection_id: str,
+                     eff_schema: Optional[str]) -> bool:
+    """Whether the semantic check passes the repaired statement: a repair made for its finding is adopted only when
+    the check no longer finds it — the rule every check's repair is held to (PENDING item 18)."""
+    from pramanyx.sql.inspect import inspect as _inspect_sql
+    again = _inspect_sql(question, sql, result.columns, result.rows, schema=schema,
+                         declared=_declared_for_check(question, connection_id, governed, eff_schema))
+    return bool(again.valid or not again.issues)
+
+
 def _narrated_title(title: str, columns, rows, sql: str = "") -> str:
     """The narrator's title for a quick answer when it holds, else "": one sentence stating a figure, every figure of
     it in the rows or their totals (`verify_finding`), none beside a label whose row says otherwise
@@ -3152,9 +3185,35 @@ def _answer_core(
         if not result.error:
             _checked.append("result-shape")
 
+        # The semantic check — does this statement, with these rows, answer the question as this organisation defines
+        # it? — runs on the result BEFORE the answer is written, and what it finds is repaired like every other check's
+        # finding (the user, 2026-11-30: "if the 'intelligent' itself is not sure, then what is the whole point?"). It
+        # ran beside the narrator and its doubt was shown to the reader as "This may not be right: …". Grounded on what
+        # the organisation declared (the approved metric, its definitions): a choice those make is no problem.
+        _inspect_fix_hint = ""
+        _inspect_issues: list[str] = []
+        _other_fired = bool(result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint
+                            or _scope_fix_hint or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint
+                            or _ratio_fix_hint or _chasm_fix_hint)
+        if final_sql and not _other_fired and (result.rows or []):
+            try:
+                from pramanyx.sql.inspect import inspect as _inspect_sql
+                _ir = _inspect_sql(question, final_sql, result.columns, result.rows, schema=_full_schema,
+                                   declared=_declared_for_check(question, connection_id, _governed,
+                                                                canvas_scope_eff_schema))
+                _checked.append("inspect")
+                if not _ir.valid and _ir.issues:
+                    _inspect_issues = list(_ir.issues)
+                    _inspect_fix_hint = "; ".join(_ir.issues) + (f" — to fix: {_ir.suggested_fix}" if _ir.suggested_fix
+                                                                 else "")
+            except Exception as exc:
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "the semantic check is best-effort; the answer stands on the guards", counter="chat.inspect")
+
         # Also trigger a rewrite when semantic column warnings exist, even if
         # the SQL executed successfully (wrong columns produce wrong results silently).
-        if result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint or _chasm_fix_hint:
+        _inspect_settled = False
+        if result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint or _chasm_fix_hint or _inspect_fix_hint:
             _writer2 = SqlWriter(db, schema_str=schema)
             _fix_error = (
                 result.error or
@@ -3166,9 +3225,10 @@ def _answer_core(
                 (_ratio_fix_hint if _ratio_fix_hint else None) or
                 (_semantic_fix_hint if _semantic_fix_hint else None) or
                 (_fanout_fix_hint if _fanout_fix_hint else None) or
+                (f"The query does not answer the question as asked: {_inspect_fix_hint}" if _inspect_fix_hint else None) or
                 "Query returned 0 rows — the SQL logic is likely wrong."
             )
-            _combined_hint = " | ".join(filter(None, [_chat_zero_diag or "", _scope_fix_hint, _filter_fix_hint, _grain_fix_hint, _shape_fix_hint, _idmath_fix_hint, _ratio_fix_hint, _semantic_fix_hint, _fanout_fix_hint, _chasm_fix_hint]))
+            _combined_hint = " | ".join(filter(None, [_chat_zero_diag or "", _scope_fix_hint, _filter_fix_hint, _grain_fix_hint, _shape_fix_hint, _idmath_fix_hint, _ratio_fix_hint, _semantic_fix_hint, _fanout_fix_hint, _chasm_fix_hint, _inspect_fix_hint]))
             # THE ONE PLACE USAGE IS REFERRED TO. The first attempt was inconclusive — it failed, returned nothing, or
             # was not what was asked — so the repair is told how people query this data themselves, mined from the
             # warehouse's own history: a pointer, said as unconfirmed, never ground. An answer that came out
@@ -3235,7 +3295,16 @@ def _answer_core(
                                 f"the repair trips {', '.join(_broke)}, which the original did not" if _broke else "",
                             ])) + ", so it was not adopted and the original query stands"),
                             "before": final_sql[:2000], "after": fix.sql[:2000]})
-                    elif not retry.error and (retry.row_count > 0 or not _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint):
+                    elif _inspect_fix_hint and not _other_fired and (retry.error or not (retry.rows or [])
+                                                                     or not _inspect_settles(question, fix.sql, retry,
+                                                                                             _full_schema, _governed,
+                                                                                             connection_id,
+                                                                                             canvas_scope_eff_schema)):
+                        # the check's finding was not settled by the repair: the original stands, said below as a fact
+                        _receipt({"guard": "repair_recheck", "action": "kept_original",
+                                  "detail": "the semantic check still found the repair wrong, so the original stands",
+                                  "before": final_sql[:2000], "after": fix.sql[:2000]})
+                    elif not retry.error and (retry.row_count > 0 or not _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint or _inspect_fix_hint):
                         # The adopted repair is said too (PENDING item 23): the query shown changed with no
                         # word of why, and the pair — a query that failed or tripped a check, and the one that
                         # ran clean — was kept nowhere.
@@ -3243,7 +3312,8 @@ def _answer_core(
                                                     ("grain", _grain_fix_hint), ("result shape", _shape_fix_hint),
                                                     ("id arithmetic", _idmath_fix_hint),
                                                     ("ratio", _ratio_fix_hint), ("columns", _semantic_fix_hint),
-                                                    ("fan-out", _fanout_fix_hint), ("chasm", _chasm_fix_hint)) if _h]
+                                                    ("fan-out", _fanout_fix_hint), ("chasm", _chasm_fix_hint),
+                                                    ("semantic check", _inspect_fix_hint)) if _h]
                         _receipt({
                             "guard": "sql_repair", "action": "repaired_sql",
                             "detail": (f"the query failed: {str(result.error)[:300]}" if result.error
@@ -3253,6 +3323,7 @@ def _answer_core(
                         final_sql = fix.sql
                         result = retry
                         _checked.append("repaired")
+                        _inspect_settled = bool(_inspect_fix_hint)
                         if _frun_fix is not None:
                             _frun = _frun_fix          # the filter run over the statement that now answers
                         emit("sql", {"sql": final_sql})
@@ -3268,6 +3339,10 @@ def _answer_core(
                             for _c in _checked])
         if _governed is not None and _governed.quality:
             _unchecked_caveats.extend(f"{_governed.label}: {q}" for q in _governed.quality)
+        # A finding the repair could not settle is said as what the answer counts — a fact beside the figures, never a
+        # doubt ("This may not be right") over them.
+        if _inspect_issues and not _inspect_settled:
+            _unchecked_caveats.extend(_inspect_issues)
         if _unchecked_caveats:
             result.caveats = list(dict.fromkeys([*(result.caveats or []), *_unchecked_caveats]))
         # A filter finding still on the statement that answers — one no repair cleared, or a novel literal, which
@@ -3581,25 +3656,6 @@ def _answer_core(
         # we ask only for follow-ups and skip the narrative — same single call.
         _narrative_dict = None
         _narrative_worth_it = len(result.rows) >= 2 or (len(result.rows) == 1 and len(result.columns) >= 3)
-        # The semantic inspect (below) reads only the question, the statement and its rows, all known now: it runs
-        # beside the narrator rather than after it (2026-11-30: a 2 s call added to every quick answer's end). Its word
-        # is still said where it was, after the narrative, so the order of what a reader sees is unchanged.
-        _inspect_box: dict = {}
-        _inspect_thread = None
-        if _not_as_asked is None:
-            import contextvars as _cv
-            import threading as _th
-
-            def _inspect_work() -> None:
-                try:
-                    from pramanyx.sql.inspect import inspect as _inspect_sql
-                    _inspect_box["ir"] = _inspect_sql(question, final_sql, result.columns, result.rows,
-                                                      schema=_full_schema)
-                except Exception as exc:  # noqa: BLE001 — said where it is read, below
-                    _inspect_box["exc"] = exc
-            _inspect_thread = _th.Thread(target=_cv.copy_context().run, args=(_inspect_work,), daemon=True,
-                                         name="chat-inspect")
-            _inspect_thread.start()
         try:
             # Bounded sample: up to 20 rows × 8 columns. For a time series, weight toward the
             # most recent periods so the narrative leads with current state, not year-one.
@@ -3841,34 +3897,6 @@ def _answer_core(
             tolerate(exc, "post-answer narrative/follow-up enrichment is best-effort; the answer is already done",
                      counter="chat.post_answer")
 
-        # Semantic inspect — the model-based judge: does this statement, with these rows, answer the question?
-        # From Phase 3 of the ground-first redesign until 2026-11-14 it was SKIPPED whenever the resolution ran, on
-        # the premise that the resolution's verdict had already settled entity, grain, measure and scope. The receipt
-        # of 2026-11-14 falsified that for grain (a per-order result under a headline about statuses, resolution
-        # run, nothing said), and the resolution judges the question BEFORE the SQL is written or repaired, so it
-        # cannot see what a repair did. The judge reads the statement that answers, so it runs on every answer the
-        # result gate did not already rule on: one narrator call. It is grounded on the schema slice so it cannot
-        # invent columns, and its word is a suspicion ("may"), where the gate's is a verdict.
-        if _inspect_thread is not None:
-            try:
-                _inspect_thread.join()
-                if "exc" in _inspect_box:
-                    raise _inspect_box["exc"]
-                _ir = _inspect_box["ir"]
-                if not _ir.valid and _ir.issues:
-                    # the issues are said to the person; the fix is the SQL writer's and is not (item 5 of the
-                    # 11-30 list: "Replace the hardcoded date filter with … DATE_SUB(…)" reached a reader). The key
-                    # stays on the wire, empty, for the clients that read it.
-                    if _ir.suggested_fix:
-                        logger.info("[chat] inspect's fix, for the writer: %s", _ir.suggested_fix[:300])
-                    emit("inspect_warning", {
-                        "issues":        _ir.issues,
-                        "suggested_fix": "",
-                    })
-            except Exception as exc:
-                from pramanyx.kernel.errors import tolerate
-                tolerate(exc, "post-answer semantic inspect is best-effort validation; skipping the warning",
-                         counter="chat.inspect")
 
         return _AnswerCoreResult(
             outcome="answered",

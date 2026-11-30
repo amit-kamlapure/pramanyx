@@ -109,17 +109,15 @@ test("a quick answer keeps what its result says beside the envelope, and its sou
                    row_count: 2, narrative: { narrative: "Shipped leads with **40**.", anomalies: ["Returns are low."] },
                    warning: { issues: ["Counts items, not orders."], kind: "" }, investigation_id: "t1", has_receipt: false };
   const { sections } = await draw("mcp__pramanyx__ask", result, ["1 source"]);
-  for (const s of ["Most orders are shipped", "!This may not be right: Counts items, not orders.", "Shipped leads with 40.", "2 rows",
+  for (const s of ["Most orders are shipped", "!Counts items, not orders.", "Shipped leads with 40.", "2 rows",
                    "What stands outReturns are low.", "CaveatsOctober is partial.", "How it was answered: A figure · the quick answer · quick"]) {
     assert.ok(sections.some((x) => x.includes(s)), `${s} is drawn: ${JSON.stringify(sections)}`);
   }
   assert.ok(sections.at(-1).includes("SELECT status, COUNT(*) FROM orders GROUP BY 1"), "its source shows the SQL");
-  // who wrote what, said as the platform's answer says it (one product, 2026-11-30): the model's words, once, before
-  // them; the figures the query computed, under the result
-  const narrated = at(sections, "Narrativethe headline and the words below, written by the model from the rows the query returned");
-  const computed = at(sections, "Computedfrom the executed query · 2 rows");
-  assert.ok(narrated > 0 && computed > narrated, `said in the platform's places: ${JSON.stringify(sections)}`);
-  assert.equal(sections.filter((x) => x.startsWith("Narrative")).length, 1, "said once");
+  // no "Narrative" label over the answer, as the platform's has none (the user, 2026-11-30); the figures the query
+  // computed are said under the result
+  assert.equal(sections.filter((x) => x.startsWith("Narrative")).length, 0, "no Narrative label");
+  assert.ok(at(sections, "Computedfrom the executed query · 2 rows") > 0, `said under the result: ${JSON.stringify(sections)}`);
   // and the same result from a platform before the envelope is drawn as it was
   const { sections: before, card } = await draw("mcp__pramanyx__ask", { ...result, envelope: undefined });
   assert.ok(!card.hasAttribute("data-pramanyx-envelope"));
