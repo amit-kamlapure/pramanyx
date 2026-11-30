@@ -78,7 +78,7 @@ describe("the arrow at each column's head", () => {
       expect(a.className).toContain("rt-variant-soft");
       expect(a.querySelector(".tabler-icon-chevron-down")).not.toBeNull();
       expect(a).not.toHaveAttribute("data-filtered");
-      expect(a.parentElement?.className).toContain("hidden group-hover:inline-flex");
+      expect(a.parentElement?.className).toContain("hidden group-hover/head:inline-flex");
       expect(a.parentElement?.nextElementSibling).toBeNull();          // nothing after it: the head's right edge
     }
   });
@@ -91,7 +91,7 @@ describe("the arrow at each column's head", () => {
     const [region, units] = arrows();
     expect(region).toHaveAttribute("data-filtered", "true");
     expect(region.parentElement?.className).not.toContain("hidden");
-    expect(units.parentElement?.className).toContain("hidden group-hover:inline-flex");
+    expect(units.parentElement?.className).toContain("hidden group-hover/head:inline-flex");
     expect(region.querySelector(".tabler-icon-filter")).not.toBeNull();
     expect(region.style.color).toBe("var(--accent)");
     expect(units).not.toHaveAttribute("data-filtered");
@@ -116,7 +116,7 @@ describe("the arrow at each column's head", () => {
     const [, units] = arrows();
     const holder = units.parentElement as HTMLElement;
     expect(holder.style.position).toBe("");                              // in the head's row, in both copies
-    expect(holder.className).toContain("invisible group-hover:visible");
+    expect(holder.className).toContain("invisible group-hover/head:visible");
     expect(holder.className).not.toContain("hidden");
   });
 
@@ -385,3 +385,11 @@ describe("the ▾ menu's own column actions (2026-11-09: one menu, as in the SQL
   });
 });
 
+describe("a year column is a label, not an amount", () => {
+  it("writes a `yr` column's years without separators (theLook's deep answer, 2026-11-30: \"2,019\")", () => {
+    render(<SqlResultTable columns={["yr", "department", "sale_total"]} name="by year"
+      rows={[[2019, "Men", 44948.15], [2020, "Women", 139709.48]]} />);
+    const cells = Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[0]?.textContent?.trim());
+    expect(cells).toEqual(["2019", "2020"]);
+  });
+});

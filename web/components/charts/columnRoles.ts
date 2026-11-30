@@ -49,7 +49,7 @@ export function isPriorPeriodCol(col: string): boolean {
 }
 
 /** Ordinal / identifier columns — never abbreviate or treat as a measure. */
-export const ORDINAL_COL = /(year|month|day|week|rank|_id$|^id$)/i;
+export const ORDINAL_COL = /(year|(?<![a-z])(?:yr|yyyy|fy)(?![a-z])|month|day|week|rank|_id$|^id$)/i;
 
 /** A numeric-VALUED column whose NAME is a fiscal/calendar grain that `DATE_NAME`'s
  *  anchored words miss — `fiscal_year`, `order_month`, `fy`, `qtr`. These are the

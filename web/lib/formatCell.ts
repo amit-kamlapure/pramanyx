@@ -10,7 +10,7 @@
  */
 
 export const SHARE_COL_PATTERN = /share|pct|percent|rate|ratio|proportion/i;
-export const ORDINAL_COL_PATTERN = /year|month|day|week|rank|_id$|^id$/i;
+export const ORDINAL_COL_PATTERN = /year|(?<![a-z])(?:yr|yyyy|fy)(?![a-z])|month|day|week|rank|_id$|^id$/i;
 
 /** Returns true if the column should be rendered as XX.XX% */
 export function isShareColumn(colName: string, colValues: unknown[]): boolean {

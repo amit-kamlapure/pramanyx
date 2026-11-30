@@ -119,8 +119,8 @@ const ORDINAL_COL = /\bid\b|_id$|^id$|id$|Id$|ID$/i;
 const SHARE_COL   = /pct|percent|share|rate|ratio|proportion/i;
 // Temporal/grouping KEY columns (departure_month=6, departure_quarter=2, year=2024). These are
 // labels, not measures: summing them is meaningless and metric-formatting turns a year into
-// "2.02K". Treat as identifiers — render the raw value and exclude from the Σ totals.
-const DIMENSION_KEY_COL = /(?<![a-z])(?:year|quarter|qtr|month|week|weekday|dow|day_of_week|hour|fiscal_period|period_no)(?![a-z])/i;
+// "2.02K" (and a `yr` column read "2,019", theLook's deep answer, 2026-11-30). Treat as identifiers — render the raw value and exclude from the Σ totals.
+const DIMENSION_KEY_COL = /(?<![a-z])(?:year|yr|yyyy|fy|quarter|qtr|month|week|weekday|dow|day_of_week|hour|fiscal_period|period_no)(?![a-z])/i;
 
 /** A present cell's words as the table shows them, and whether they are a figure (set in tabular numerals). The cells
  *  and the checklist of a column's values in its ▾ menu read the same words. */
@@ -301,11 +301,11 @@ export function SqlResultTable({
         onOpen={anchor => setMenu(m => (m?.col === idx ? null : { col: idx, anchor }))} />
     ) : null;
     const sortColour = { color: sortInForce ? "var(--blue4)" : "var(--t3)" };
-    const reveal = "invisible group-hover:visible group-focus-within:visible";
+    const reveal = "invisible group-hover/head:visible group-focus-within/head:visible";
     return {
       key: dataKey,
       fixed: pinned.includes(idx) ? ("left" as const) : undefined,
-      onHeaderCell: () => ({ className: "group" }),
+      onHeaderCell: () => ({ className: "group/head" }),
       title: (
         <span style={{ display: "flex", alignItems: "center", gap: 4, position: "relative" }}>
           <span title={cleanLabel(col)} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0,
@@ -323,7 +323,7 @@ export function SqlResultTable({
               )}
             </>
           ) : (
-            <span data-testid="head-controls" className="hidden group-hover:inline-flex group-focus-within:inline-flex"
+            <span data-testid="head-controls" className="hidden group-hover/head:inline-flex group-focus-within/head:inline-flex"
               style={{ position: "absolute", right: 0, top: "50%", transform: "translateY(-50%)", alignItems: "center", gap: 4,
                        paddingLeft: 12, background: "linear-gradient(to right, transparent, var(--bg-4) 12px)" }}>
               <span aria-hidden style={{ display: "inline-flex", ...sortColour }}>{sortMark}</span>
