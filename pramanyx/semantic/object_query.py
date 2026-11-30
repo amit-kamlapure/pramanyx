@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Literal, Optional
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from pramanyx.ontology.backing import object_from
 from pramanyx.ontology.bindings import binding_from, binding_problem, column_of, property_binding
@@ -165,9 +165,7 @@ class ObjectMeasure(MeasureTerm):
 
 class ObjectQuery(BaseModel):
     """`objects(object_type).filter(segment, filters).measure(measures).by(by).over(grain)`."""
-    #: also read as ``entity``, the glossary's word for a kind of business thing (docs/GLOSSARY.md)
-    model_config = ConfigDict(populate_by_name=True)
-    object_type: str = Field(validation_alias=AliasChoices("entity"))
+    object_type: str
     segment: str = ""
     filters: list[ObjectFilter] = Field(default_factory=list)
     measures: list[ObjectMeasure] = Field(min_length=1)

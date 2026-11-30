@@ -3955,6 +3955,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat-sessions/{session_id}/running": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chat Session Running
+         * @description The turn this conversation has under way, ``{question, kind}``, or 404 when none is — for a page that comes back
+         *     to the conversation before the turn is filed: it shows the question while the reattached stream finishes the answer.
+         *     Only to the person who asked it (on an install without sign-in, the one person).
+         */
+        get: operations["get_chat_session_running_chat_sessions__session_id__running_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat-sessions/{session_id}/turns": {
         parameters: {
             query?: never;
@@ -7171,9 +7193,9 @@ export interface paths {
         };
         /**
          * Get Metric Bar
-         * @description The metric engine's bar on a connection (the metric-views plan's M5): its golden metric-by-dimension questions,
-         *     the last verdict — the answers right without the metric tool and with it, each question's own — whether the answer
-         *     path is offered the tool now, and whether a run is under way.
+         * @description The metric engine's measurement on a connection: its golden metric-by-dimension questions, the last measurement —
+         *     how many were answered right and each question's own — and whether a run is under way. The engine itself is always
+         *     on (2026-11-30); nothing here switches it.
          */
         get: operations["get_metric_bar_evals_metric_bar_get"];
         put?: never;
@@ -7195,7 +7217,7 @@ export interface paths {
         put?: never;
         /**
          * Run Metric Bar
-         * @description Measure the bar: each golden question answered twice through the real answer path — model calls, a person's
+         * @description Measure the engine: each golden question answered once through the real answer path — model calls, a person's
          *     click — in the background. 409 when the connection has no golden metric questions or a run is under way.
          */
         post: operations["run_metric_bar_evals_metric_bar__conn_id__run_post"];
@@ -36235,6 +36257,37 @@ export interface operations {
         };
     };
     thread_people_route_chat_sessions__session_id__people_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chat_session_running_chat_sessions__session_id__running_get: {
         parameters: {
             query?: never;
             header?: never;
