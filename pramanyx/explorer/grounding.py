@@ -360,9 +360,15 @@ def _closer_label_before(text: str, start: int, end: int, label_at: int, label: 
 
 
 def _closer_label_after(window: str, at: int, size: int, label: str, facts: dict) -> bool:
-    """Whether another label follows the number closer than this label precedes it — "the 12,145 shipped"."""
+    """Whether another label follows the number closer than this label precedes it — "the 12,145 shipped". Not across a
+    comma, a semicolon or a closing bracket: those end a pair, so in "US: 894, UK: 473" and "Safari (36322), Firefox
+    (35968)" the label after them is the next pair's (2026-11-30: both right answers were withheld as "uk=894" and
+    "firefox=36322")."""
+    if re.search(r"[,;)]\s*$", window[at:at + size]):      # the number's own token ends its pair ("894,")
+        return False
     tail = window[at + size:at + size + 16]
-    return any(other != label and re.match(r"\W{0,3}" + re.escape(other) + r"(?!\w)", tail.lstrip("`* ")) for other in facts)
+    return any(other != label and re.match(r"[^\w,;)]{0,3}" + re.escape(other) + r"(?!\w)", tail.lstrip("`* "))
+               for other in facts)
 
 
 def figures_found(text: str, rows, limit: int = 2000) -> int:

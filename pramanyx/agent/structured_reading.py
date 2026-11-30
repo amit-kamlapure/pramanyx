@@ -237,8 +237,8 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
              else (f"Count {ent.display_name or ent.id} objects" if measure.get("agg", "").startswith("count")
                    else f"Take the {measure['agg']} of {mprop.replace('_', ' ')} over {ent.display_name or ent.id}")]
 
-    # 2. a segment it names
-    for sname, seg in sorted((ent.segments or {}).items(), key=lambda kv: -len(kv[0])):
+    # 2. a segment it names — the ones the compiler accepts: verified on the entity, or derived by a declared rule
+    for sname in sorted(_segments(graph, ent), key=len, reverse=True):
         sw = [w for w in words(sname) if all(w not in ph for ph in names[ent.id])]
         alt = {"completed": "complete", "complete": "completed"}
         if sw and all(w in seq or alt.get(w) in seq for w in sw) and not _negated(q, sw):
@@ -397,6 +397,19 @@ def _names(e) -> list[list[str]]:
     for t in e.source_tables or []:
         out.add(tuple(words(str(t).rsplit(".", 1)[-1])))
     return [list(x) for x in out if x]
+
+
+def _segments(graph, ent) -> list[str]:
+    """The segment names `compile_object_query` accepts for ``ent`` (the catalog's own list, `object_catalog`): a
+    verified one with its filter, and one a declared process or rule derives ("vip_customers" on LuxExperience)."""
+    names = [k for k, s in (ent.segments or {}).items() if s.verified and (s.filter_sql or "").strip()]
+    try:
+        from pramanyx.semantic.object_query import derived_for
+        names += [d.name for d in derived_for(graph, ent).segments if d.usable]
+    except Exception as exc:  # noqa: BLE001 — the entity's own segments still read
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "structured reading: derived segments", counter="structured_reading.segments")
+    return list(dict.fromkeys(names))
 
 
 def _time_of(ent) -> str:
