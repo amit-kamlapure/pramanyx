@@ -92,7 +92,7 @@ def test_every_store_is_isolated_from_live_data():
     from pramanyx.workspace import store as workspace_store
     from pramanyx.security import audit
     from pramanyx.canvas import store as canvas_store
-    from pramanyx.evidence import store as evidence_store
+    from pramanyx.record import evidence_fold
     from pramanyx.monitors import store as monitors_store
     from pramanyx.org import store as org_store
     from pramanyx.savedquery import store as savedquery_store
@@ -110,7 +110,7 @@ def test_every_store_is_isolated_from_live_data():
         "audit": audit._DB_PATH,
         "canvas": canvas_store._DB_PATH,
         "artifacts": canvas_store._ARTIFACT_DB_PATH,
-        "evidence": evidence_store._DB_PATH,
+        "evidence": evidence_fold.source_path(),       # retired; read once by the fold into the Record
         "monitors": monitors_store._DB_PATH,
         "orgs": org_store._DB_PATH,
         "savedquery": savedquery_store._DB_PATH,

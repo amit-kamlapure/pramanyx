@@ -1,4 +1,8 @@
-"""EvidenceClaim — a single verifiable claim produced by an investigation."""
+"""EvidenceClaim — a single verifiable claim produced by an investigation.
+
+Not stored as itself since 2026-11-30: it is the shape a deep analysis's synthesis extracts its findings in
+(`evidence/linker`), which its report's receipt books into the Record (`record/writers.book_deep_findings`), and the
+shape the Evidence routes return those claims in (`record/deep_findings.as_evidence`)."""
 from __future__ import annotations
 
 from typing import Literal, Optional
@@ -17,7 +21,8 @@ class EvidenceClaim(BaseModel):
     """A single verifiable finding produced during an investigation.
 
     Every claim carries the SQL that produced it, the metric it references and how fresh the
-    underlying data was. Claims can be validated or disputed by humans after the fact.
+    underlying data was. Claims can be validated or disputed by humans after the fact — each review a
+    new version of the claim in the Record, naming the person (`record/deep_findings.review`).
 
     ``confidence`` is None since phase 1 of the 2027 study (ROADMAP §3.53): the ledger stored 0.8
     or 0.5 by whether a phase called itself significant — a self-reported number wearing a badge.
@@ -39,6 +44,6 @@ class EvidenceClaim(BaseModel):
     owner_feedback: Optional[Literal["validated", "disputed", "needs_context"]] = None
     feedback_note: Optional[str] = None
 
-    # Downstream linkage
+    # Downstream linkage — no writer; kept so the wire shape the web reads is unchanged
     downstream_recommendations: list[str] = Field(default_factory=list)
     outcome_status: Optional[Literal["acted_on", "superseded", "archived"]] = None

@@ -444,6 +444,9 @@ class AgentState(TypedDict):
     _ada_intake: Optional[dict]      # intake spec passed between deep-analysis phase nodes
     _intake_failed: Optional[str]    # why intake produced no spec; set ⇒ the run ends at intake
     declared_rules: Optional[list]   # Arc OC-3 — rules the intake declared for every statement (a keyed metric taken)
+    #: The findings synthesis extracted from the phases (`evidence/linker`, each an EvidenceClaim's dict), handed to
+    #: the deep report's receipt, which books them into the Record — never staged in a store of their own.
+    deep_findings: NotRequired[list[dict]]
     # ON-10 — the frame the investigation door resolved before the graph started (a dumped
     # `pramanyx.ontology.framing.Frame`); the intake completes it with a model's choice when ambiguous.
     ontology_frame: Optional[dict]

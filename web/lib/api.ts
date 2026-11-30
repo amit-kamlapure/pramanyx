@@ -5774,6 +5774,18 @@ export interface EvidenceClaim {
   feedback_note: string | null;
   downstream_recommendations: string[];
   outcome_status: "acted_on" | "superseded" | "archived" | null;
+  /** What the Record holds it as (since 2026-11-30): a `finding` a query measured, or a `hypothesis` stated without
+   *  one — which is disputed with why it is false rather than corrected, and is never validated by a click. */
+  claim_kind?: "finding" | "hypothesis";
+  /** Its tier in the Record: `measured`, `said`, or a person's — `approved` (validated), `declared` (corrected). */
+  tier?: string;
+}
+
+/** What a review says besides its mark. Disputing a finding takes `corrected` — what is true instead — and a
+ *  hypothesis `note`, why it is false; either may carry a `note`. */
+export interface ClaimReviewWords {
+  note?: string;
+  corrected?: string;
 }
 
 export async function getEvidenceClaims(invId: string): Promise<EvidenceClaim[]> {
@@ -5796,16 +5808,19 @@ export async function getRecentEvidenceClaims(
   return res.json();
 }
 
+/** A person's review of a claim — booked in the Record as a new version naming them. Returns the claim as it now
+ *  stands; a refused review throws with the reason (a hypothesis is not validated; a disputed finding needs the
+ *  corrected wording). */
 export async function submitClaimFeedback(
   invId: string,
   claimId: string,
   feedback: "validated" | "disputed" | "needs_context",
-  note?: string,
+  words?: ClaimReviewWords,
 ): Promise<EvidenceClaim> {
   const res = await fetch(`${getApiBase()}/investigations/${invId}/evidence/${claimId}/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ feedback, note }),
+    body: JSON.stringify({ feedback, note: words?.note, corrected: words?.corrected }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

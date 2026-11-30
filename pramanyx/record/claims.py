@@ -190,15 +190,24 @@ def _from_artifact(art: dict) -> Claim:
     return claim
 
 
+def from_artifact(art: dict) -> Claim:
+    """A ledger row already read (`Ledger.artifacts_by_key_prefix`, `artifacts_of_kind`) as the claim it holds."""
+    return _from_artifact(art)
+
+
 def _ledger():
     from pramanyx.kernel.ledger import Ledger
     return Ledger.default()
 
 
 def book(claim: Claim, *, key: str, conn_id: Optional[str] = None,
-         created_by_job: Optional[str] = None, lineage: Optional[list] = None) -> str:
+         created_by_job: Optional[str] = None, lineage: Optional[list] = None, quiet: bool = False) -> str:
     """Book a claim under ``key``. A key already booked is RESTATED (a new version; the old one
-    superseded and kept). Returns the artifact id. Refuses what the three laws refuse."""
+    superseded and kept). Returns the artifact id. Refuses what the three laws refuse.
+
+    ``quiet`` — a version that only annotates what is held (a review, a note carried over from an
+    earlier store) and states nothing new: no ``claim.restated`` goes out for it, since nothing a
+    subscriber relied on changed."""
     _check(claim)
     if not key.startswith("claim:"):
         raise ClaimRefused("a claim's key starts with 'claim:' — use claim_key(...)")
@@ -213,7 +222,7 @@ def book(claim: Claim, *, key: str, conn_id: Optional[str] = None,
     conn = conn_id or (claim.about.key if claim.about.kind == "connection" else None)
     aid = _ledger().artifact_write(KIND, key, _payload(claim, supersedes=supersedes), conn_id=conn,
                                    created_by_job=created_by_job, lineage=edges)
-    _events_out(claim, aid, key, supersedes, conn or "")
+    _events_out(claim, aid, key, "" if quiet else supersedes, conn or "")
     return aid
 
 
@@ -467,3 +476,30 @@ def mark_wrong(claim_id: str, *, by: str, corrected: str = "", why: str = "") ->
             tolerate(exc, "the hypothesis is refuted; its inquiry's proposed run could not be re-read",
                      counter="inquiry.repropose_on_refute")
     return {"claim_id": new_id, "superseded": prior.id, **consequences}
+
+
+def needs_context(claim_id: str, *, by: str, note: str = "") -> dict:
+    """A person says a claim needs context before it can be relied on — neither right nor wrong as it
+    stands. Restated under its own key, its words, tier and warrants kept, with an attestation naming
+    the person and ``extra.review = "needs_context"`` (``reviewed_by``, ``review_note``). Quiet: a
+    review states nothing new, so no ``claim.restated`` goes out. Returns the new version's id."""
+    who = (by or "").strip()
+    if not is_persons_word(who):
+        raise ClaimRefused("a person reviews a claim — say who")
+    asked = get(claim_id)
+    if asked is None:
+        raise ClaimRefused(f"no claim {claim_id!r}")
+    prior = latest(asked.key) or asked
+    if prior.kind == "prediction":
+        raise ClaimRefused("a prediction is scored when its day comes, by code; it is not reviewed")
+    note = (note or "").strip()
+    today = _dt.datetime.now(_dt.timezone.utc).date().isoformat()
+    new = prior.model_copy(deep=True)
+    new.confidence = None
+    new.warrants = [*prior.warrants, Warrant(kind="attestation", ref=who,
+                                             detail=(note or f"needs context, said {who} on {today}")[:400])]
+    new.extra = {**prior.extra, "review": "needs_context", "reviewed_by": who, "reviewed_on": today,
+                 "review_note": note[:1000], "cause": "needs_context"}
+    conn = prior.about.key if prior.about.kind == "connection" else None
+    new_id = book(new, key=prior.key, conn_id=conn, quiet=True)
+    return {"claim_id": new_id, "superseded": prior.id}

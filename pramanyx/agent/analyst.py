@@ -2557,7 +2557,8 @@ def _run_analyst(
                                        query_history=[], question=question,
                                        connection_id=eff_conn_id)
                 _write_report_receipt(report, inv_id=inv_id, connection_id=eff_conn_id, question=question,
-                                      canvas_id=canvas_id or "", emit=emit)
+                                      canvas_id=canvas_id or "", emit=emit,
+                                      findings=state.get("deep_findings") or [])
             elif answer:
                 # The loop concluded in prose without a synthesized report (it may
                 # have answered from run_sql evidence alone). The row records what
@@ -2588,11 +2589,12 @@ def _run_analyst(
 
 
 def _write_report_receipt(report: dict, *, inv_id: str, connection_id: str, question: str, canvas_id: str,
-                          emit: Optional[Emit]) -> Optional[str]:
+                          emit: Optional[Emit], findings: Optional[list[dict]] = None) -> Optional[str]:
     """The deep report's Trust Receipt, as the graph path writes one — what books the report's headline and findings
     as claims in the Record and lands them on the run's inquiry (the decision-framework run, 2026-10-26: an Analyst
     run wrote a receipt per query and none for its report, so nothing it concluded reached the Record and a decision
-    could not cite it). Best-effort: the report already reached the reader."""
+    could not cite it). ``findings`` are the ones synthesis extracted (``state["deep_findings"]``), booked with this
+    receipt as their run warrant. Best-effort: the report already reached the reader."""
     try:
         from pramanyx.kernel.ledger import DEEP_REPORT_KIND
         from pramanyx.routers.investigations import deep_report_sqls, frame_about_of, write_answer_receipt
@@ -2604,7 +2606,8 @@ def _write_report_receipt(report: dict, *, inv_id: str, connection_id: str, ques
                            # the report's own word for how sure it is, and what it could not confirm — on the receipt
                            **({"confidence": str(report.get("confidence"))} if report.get("confidence") else {}),
                            **({"caveats": [g for g in [str(report.get("gaps") or "").strip()] if g]}
-                              if report.get("gaps") else {})})
+                              if report.get("gaps") else {})},
+            deep_findings=findings or [])
     except Exception as exc:  # noqa: BLE001
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the deep report stands; its receipt could not be written", counter="analyst.receipt",

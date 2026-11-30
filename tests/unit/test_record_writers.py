@@ -2,34 +2,26 @@
 
 What these hold: every receipted answer that concluded something with a query behind it books an
 OBSERVATION warranted by its receipt; one that concluded nothing, or ran no query, books none; a
-deep analysis books its findings from the evidence ledger beside the observation — measured when
-the finding has its own SQL, a hypothesis at tier `said` when it does not; a partial report books
-no findings; the daily re-check RESTATES the observation when the numbers moved, warranted by a
-receipt of the re-check, the first version kept; and the evidence ledger writes no confidence any
-more, reads old rows that carry one, and rebuilds a file whose column still refuses NULL.
+deep analysis books the findings its receipt's writer hands over beside the observation — measured
+when the finding has its own SQL, a hypothesis at tier `said` when it does not; a partial report
+books no findings; the daily re-check RESTATES the observation when the numbers moved, warranted by
+a receipt of the re-check, the first version kept; and the linker writes no confidence any more and
+derives each finding's id from the run, so the same finding keeps its key.
 """
 from __future__ import annotations
 
-import sqlite3
 import uuid
 from datetime import datetime, timezone
 
 import duckdb
 import pytest
 
-import pramanyx.evidence.store as ev_store
 from pramanyx.evidence.linker import extract_claims_from_ada_phases, extract_claims_from_report
 from pramanyx.evidence.models import EvidenceClaim
 from pramanyx.kernel.ledger import DEEP_REPORT_KIND, Ledger
 from pramanyx.record import claims as C
 from pramanyx.record import writers as W
 from pramanyx.routers import investigations as inv
-
-
-@pytest.fixture
-def evidence(tmp_path, monkeypatch):
-    monkeypatch.setattr(ev_store, "_DB_PATH", tmp_path / "ev.db")
-    return ev_store
 
 
 def _conn():
@@ -85,42 +77,49 @@ def test_the_observation_names_its_falsifier_and_next_check():
     assert claim.falsifier.startswith("not re-checked") and claim.next_check == ""
 
 
-def test_a_deep_analysis_books_its_findings_measured_or_as_hypotheses(evidence):
+def test_a_deep_analysis_books_its_findings_measured_or_as_hypotheses():
     conn, inv_id = _conn(), "deep-" + uuid.uuid4().hex[:6]
-    evidence.append_claim(EvidenceClaim(investigation_id=inv_id, hypothesis_id="p1",
-                                        claim_text="Returns rose 12% in the north region",
-                                        sql_source="SELECT region, COUNT(*) FROM returns GROUP BY 1",
-                                        metric_used="refund"))
-    evidence.append_claim(EvidenceClaim(investigation_id=inv_id, hypothesis_id="p2",
-                                        claim_text="Late dispatch is the likeliest driver"))
+    long_sql = "SELECT region, COUNT(*) FROM returns /* " + "x" * 600 + " */ GROUP BY 1"
+    findings = [EvidenceClaim(investigation_id=inv_id, hypothesis_id="p1",
+                              claim_text="Returns rose 12% in the north region",
+                              sql_source=long_sql, metric_used="refund").model_dump(),
+                EvidenceClaim(investigation_id=inv_id, hypothesis_id="p2",
+                              claim_text="Late dispatch is the likeliest driver").model_dump()]
     out = inv.write_answer_receipt(kind=DEEP_REPORT_KIND, natural_key=f"deep:{conn}:{inv_id}",
                                    question="why did returns rise?",
                                    sqls=["SELECT region, COUNT(*) FROM returns GROUP BY 1"],
                                    headline="Returns rose on late dispatch in the north", schema="",
-                                   connection_id=conn, payload_extra={"investigation_id": inv_id})
+                                   connection_id=conn, payload_extra={"investigation_id": inv_id},
+                                   deep_findings=findings)
     assert out["claim_id"] and len(out["finding_claims"]) == 2
     booked = [C.get(cid) for cid in out["finding_claims"]]
     measured = next(c for c in booked if c.kind == "finding")
     said = next(c for c in booked if c.kind == "hypothesis")
     assert measured.tier == "measured" and measured.warrants[0].ref == out["receipt_id"]
     assert measured.statement.metric == "refund" and measured.extra["phase"] == "p1"
+    # the whole query rides with the claim (a warrant keeps 400 characters); the findings are not in the receipt
+    assert measured.extra["sql"] == long_sql and len(measured.warrants[0].detail) == 400
+    assert measured.key == W.finding_key(conn, inv_id, findings[0]["id"])
+    assert "deep_findings" not in Ledger.default().artifact_by_id(out["receipt_id"])["payload"]
     assert said.tier == "said" and said.state == "open" and said.warrants == []
     assert "without a query" in said.extra["why_hypothesis"]
     assert all(c.confidence is None for c in booked)
     # the same report receipted again restates the same findings rather than doubling them
     again = inv.write_answer_receipt(kind=DEEP_REPORT_KIND, natural_key=f"deep:{conn}:{inv_id}", question="why?",
                                      sqls=["SELECT 1"], headline="Returns rose on late dispatch in the north",
-                                     schema="", connection_id=conn, payload_extra={"investigation_id": inv_id})
+                                     schema="", connection_id=conn, payload_extra={"investigation_id": inv_id},
+                                     deep_findings=findings)
     assert len(again["finding_claims"]) == 2
     assert all(C.get(cid).version == 2 for cid in again["finding_claims"])
 
 
-def test_a_partial_report_books_no_findings(evidence):
+def test_a_partial_report_books_no_findings():
     conn, inv_id = _conn(), "part-" + uuid.uuid4().hex[:6]
-    evidence.append_claim(EvidenceClaim(investigation_id=inv_id, claim_text="half a finding", sql_source="SELECT 1"))
+    half = [EvidenceClaim(investigation_id=inv_id, claim_text="half a finding", sql_source="SELECT 1").model_dump()]
     out = inv.write_answer_receipt(kind=DEEP_REPORT_KIND, natural_key=f"deep:{conn}:{inv_id}", question="q",
                                    sqls=["SELECT 1"], headline="so far: nothing settled", schema="",
-                                   connection_id=conn, payload_extra={"investigation_id": inv_id, "partial": True})
+                                   connection_id=conn, payload_extra={"investigation_id": inv_id, "partial": True},
+                                   deep_findings=half)
     assert out["claim_id"] and out["finding_claims"] == []
 
 
@@ -245,38 +244,15 @@ def test_the_linker_writes_no_confidence_from_either_shape():
     assert [c.confidence for c in claims] == [None, None] and len(claims) == 2
 
 
-def test_the_store_keeps_a_null_and_reads_an_old_number(evidence):
-    evidence.append_claim(EvidenceClaim(investigation_id="i", claim_text="new row"))
-    evidence.append_claim(EvidenceClaim(investigation_id="i", claim_text="old row", confidence=0.8,
-                                        created_at="2026-01-01T00:00:00Z"))
-    got = {c.claim_text: c.confidence for c in evidence.get_claims_for_investigation("i")}
-    assert got == {"new row": None, "old row": 0.8}
-
-
-def test_a_file_whose_column_still_refuses_null_is_rebuilt_with_its_rows(tmp_path, monkeypatch):
-    path = tmp_path / "old.db"
-    con = sqlite3.connect(str(path))
-    con.executescript("""
-        CREATE TABLE evidence_claims (
-            id TEXT PRIMARY KEY, investigation_id TEXT NOT NULL, hypothesis_id TEXT, claim_text TEXT NOT NULL,
-            sql_source TEXT, metric_used TEXT, data_freshness TEXT, confidence REAL NOT NULL,
-            created_at TEXT NOT NULL, owner_feedback TEXT, feedback_note TEXT,
-            downstream_recommendations TEXT NOT NULL DEFAULT '[]', outcome_status TEXT);
-        CREATE INDEX idx_ec_inv ON evidence_claims(investigation_id);
-        INSERT INTO evidence_claims (id, investigation_id, claim_text, confidence, created_at)
-        VALUES ('old1', 'i', 'from before', 0.5, '2026-01-01T00:00:00Z');
-    """)
-    con.commit()
-    con.close()
-    monkeypatch.setattr(ev_store, "_DB_PATH", path)
-    ev_store.append_claim(EvidenceClaim(investigation_id="i", claim_text="from after"))      # NULL now storable
-    got = {c.claim_text: c.confidence for c in ev_store.get_claims_for_investigation("i")}
-    assert got == {"from before": 0.5, "from after": None}
-    con = sqlite3.connect(str(path))
-    cols = {r[1]: r[3] for r in con.execute("PRAGMA table_info(evidence_claims)")}
-    assert cols["confidence"] == 0 and cols["claim_text"] == 1                             # nullable; the rest as shipped
-    assert {r[1] for r in con.execute("PRAGMA index_list(evidence_claims)")} >= {"idx_ec_inv", "idx_ec_met"}
-    con.close()
+def test_the_same_finding_of_the_same_run_keeps_its_id_and_two_findings_never_share_one():
+    phases = [{"phase_id": "p1", "findings": [
+        {"finding_id": "f1", "title": "North", "interpretation": "Returns rose.", "sql": "SELECT 1"},
+        {"finding_id": "f1", "title": "South", "interpretation": "Returns fell.", "sql": "SELECT 2"},
+        {"title": "East", "interpretation": "Flat.", "sql": "SELECT 3"}]}]
+    first = [c.id for c in extract_claims_from_ada_phases("inv", phases)]
+    again = [c.id for c in extract_claims_from_ada_phases("inv", phases)]
+    assert first == again and len(set(first)) == 3
+    assert extract_claims_from_ada_phases("other", phases)[0].id != first[0]
 
 
 # ── the explorer's finding and the hub's ClaimCheck (the last two of the five shapes) ──────────

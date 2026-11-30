@@ -293,8 +293,12 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                           sqls: list[str], headline: str, schema: str,
                           connection_id: str, canvas_id: str = "",
                           guard_edges: list | None = None,
-                          payload_extra: dict | None = None) -> dict:
+                          payload_extra: dict | None = None,
+                          deep_findings: list | None = None) -> dict:
     """K3-wide Trust Receipt for any user-facing answer (chat / deep-analysis / monitor):
+
+    ``deep_findings`` — a deep report's findings as synthesis extracted them (`evidence/linker`), booked into the
+    Record with this receipt as their run warrant. Not written into the receipt's own payload.
 
     Returns ``{"learning": …|None, "activations": …|None}`` — the per-run Learning Receipt (Wave 1·E4) and
     Activation Receipt (Wave 1·E3), each present only when its flag is on and the run had something to
@@ -522,7 +526,7 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                 kind=kind, natural_key=natural_key, receipt_id=_receipt_id, connection_id=connection_id,
                 question=question, headline=headline if _concluded else "", sql=sqls[0] if sqls else "",
                 metrics_used=_metrics_used, agent=_agent, canvas_id=canvas_id or "",
-                payload_extra=payload_extra or {})
+                payload_extra=payload_extra or {}, findings=deep_findings or [])
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "the Record's claim is best-effort; the Trust Receipt stands without it",
@@ -6926,8 +6930,8 @@ def export_answers_route(ids: str, title: str = "", principal=Depends(get_princi
 @router.delete("/investigations", status_code=200)
 def clear_investigations(workspace_id: str | None = None):
     """Bulk-delete investigations the caller can see — platform-wide, or scoped to a
-    workspace's connections when `workspace_id` is given. Cascades evidence claims
-    and the RAG vector index. Returns a count summary of what was removed."""
+    workspace's connections when `workspace_id` is given. Cascades the RAG vector
+    index; the runs' findings stay in the Record, which supersedes and never deletes. Returns a count summary of what was removed."""
     from pramanyx.db.purge import purge_investigations_bulk
     from pramanyx.metastore import accessible_catalog_ids
 
@@ -6938,8 +6942,8 @@ def clear_investigations(workspace_id: str | None = None):
 
 @router.delete("/investigations/{inv_id}", status_code=204)
 def delete_investigation_endpoint(inv_id: str, principal=Depends(get_principal)):
-    """Delete one investigation and its full footprint (history row, evidence
-    claims, RAG vector entry). 404 if it doesn't exist."""
+    """Delete one investigation and its footprint (history row, RAG vector entry). Its
+    findings stay in the Record, which supersedes and never deletes. 404 if it doesn't exist."""
     from pramanyx.db.purge import purge_investigation_artifacts
     from pramanyx.security.authz import check_owner
     check_owner("investigation", inv_id, principal)  # SEC-05: no cross-org delete
@@ -7085,8 +7089,8 @@ def rename_chat_session_route(session_id: str, req: RenameChatSessionRequest):
 
 @router.delete("/chat-sessions/{session_id}", status_code=204)
 def delete_chat_session_route(session_id: str):
-    """Delete a thread and every turn's full footprint — history rows, evidence
-    claims, vector entries, the title override (CA-5).
+    """Delete a thread and every turn's footprint — history rows, vector entries, the
+    title override (CA-5); what its runs found stays in the Record.
 
     A real delete, not a hidden flag: the History panel's per-run delete already
     removes runs outright, and a thread the user asked to be gone that still steered
@@ -7506,45 +7510,68 @@ def get_investigation_outcomes(inv_id: str):
 
 
 # ── Evidence Ledger endpoints ─────────────────────────────────────────────────
+# Served from the Record since 2026-11-30 (`record/deep_findings`): a deep analysis's findings are claims there, in the
+# shape these routes have always returned, and a review is a new version naming the person — never an update.
 
 class EvidenceFeedbackRequest(BaseModel):
     feedback: str   # "validated" | "disputed" | "needs_context"
     note: Optional[str] = None
+    #: disputed, on a finding: what is true instead. A hypothesis takes only the note (why it is false).
+    corrected: Optional[str] = None
+
+
+def _connection_of_investigation(inv_id: str) -> str:
+    row = get_investigation(inv_id) or {}
+    return str(row.get("connection_id") or "")
 
 
 @router.get("/investigations/evidence/recent")
 def get_recent_evidence(connection_id: str, canvas_id: Optional[str] = None, limit: int = 50):
     """Return recent evidence claims across a scope (connection, optionally a canvas),
-    newest-first — the scope-level Evidence layer. The ledger keys only by
-    investigation_id, so we resolve the scope to its investigation IDs first.
+    newest-first — the scope-level Evidence layer: the deep findings the Record holds for the
+    scope's investigations, as they now stand.
 
     Registered before /investigations/{inv_id}/evidence so the literal 'evidence'
     segment can't be captured as an investigation id.
     """
     from pramanyx.db.history import list_investigation_ids
-    from pramanyx.evidence import store as _ev_store
+    from pramanyx.record import deep_findings
     inv_ids = list_investigation_ids(connection_id, canvas_id)
-    claims = _ev_store.get_recent_claims_for_investigations(inv_ids, limit)
-    return [c.model_dump() for c in claims]
+    return [deep_findings.as_evidence(c)
+            for c in deep_findings.recent(connection_id, inv_ids, max(1, min(int(limit), 500)))]
 
 
 @router.get("/investigations/{inv_id}/evidence")
 def get_investigation_evidence(inv_id: str):
-    """Return all evidence claims for an investigation, in the order recorded. ``confidence`` is
-    null on every row written since phase 1 of the 2027 study: not counted, so not shown."""
-    from pramanyx.evidence import store as _ev_store
-    claims = _ev_store.get_claims_for_investigation(inv_id)
-    return [c.model_dump() for c in claims]
+    """Return all evidence claims for an investigation, in the order found — its deep findings as the Record holds
+    them now. ``confidence`` is null: not counted, so not shown."""
+    from pramanyx.record import deep_findings
+    conn = _connection_of_investigation(inv_id)
+    return [deep_findings.as_evidence(c) for c in deep_findings.of_investigation(conn, inv_id)]
 
 
 @router.post("/investigations/{inv_id}/evidence/{claim_id}/feedback")
-def submit_claim_feedback(inv_id: str, claim_id: str, req: EvidenceFeedbackRequest):
-    """Set owner feedback on an evidence claim."""
-    from pramanyx.evidence import store as _ev_store
-    VALID = {"validated", "disputed", "needs_context"}
+def submit_claim_feedback(inv_id: str, claim_id: str, req: EvidenceFeedbackRequest,
+                          principal=Depends(get_principal), request: Request = None):
+    """A person's review of a finding, booked in the Record as a new version naming them: validated confirms a
+    measured finding, disputed marks it wrong (a finding with the corrected wording, a hypothesis with why), needs
+    context records the review. Returns the finding as it now stands; 422 says why a review was refused."""
+    from pramanyx.record import claims as _record_claims
+    from pramanyx.record import deep_findings
+    from pramanyx.security.authz import acting_person
+    VALID = set(deep_findings.FEEDBACK)
     if req.feedback not in VALID:
         raise HTTPException(status_code=422, detail=f"feedback must be one of {VALID}")
-    updated = _ev_store.update_feedback(claim_id, req.feedback, req.note)
-    if not updated:
+    if req.feedback == "validated" and request is not None:
+        from pramanyx.rbac.agent_gate import is_agent_request
+        if is_agent_request(request):
+            raise HTTPException(status_code=403, detail="a validation is a person's own click; an agent cannot give one")
+    found = deep_findings.resolve(_connection_of_investigation(inv_id), inv_id, claim_id)
+    if found is None:
         raise HTTPException(status_code=404, detail="Claim not found")
-    return updated.model_dump()
+    try:
+        updated = deep_findings.review(found, req.feedback, by=acting_person(principal),
+                                       note=req.note or "", corrected=req.corrected or "")
+    except _record_claims.ClaimRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return deep_findings.as_evidence(updated)

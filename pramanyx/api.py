@@ -161,6 +161,7 @@ async def _lifespan(app: "FastAPI"):
     await _purge_legacy_canvases()
     await _ensure_default_org()
     await _migrate_upload_storage()
+    await _fold_evidence_into_record()
     await _ensure_default_workspace()
     await _sync_metastore()
     await _validate_connections()
@@ -757,6 +758,22 @@ async def _migrate_upload_storage() -> None:
         migrate_uploads_to_org_layout()
     except Exception as exc:
         logger.warning("Upload storage migration failed (non-fatal): %s", exc)
+
+
+async def _fold_evidence_into_record() -> None:
+    """Once, after the default org exists: the retired evidence store's rows are folded into the Record
+    (`record/evidence_fold` — its findings booked, its reviews carried over as versions). In the background, off the
+    event loop, never failing startup and never waited on; a marker in the ledger makes every later start a no-op."""
+    def run() -> None:
+        try:
+            from pramanyx.record.evidence_fold import fold_once
+            got = fold_once()
+            if got is not None:
+                logger.info("Evidence store folded into the Record: %s", got)
+        except Exception as exc:
+            logger.warning("Folding the evidence store into the Record failed (non-fatal; it runs again at the "
+                           "next start): %s", exc)
+    asyncio.create_task(asyncio.to_thread(run), name="evidence-fold")
 
 
 async def _ensure_default_workspace() -> None:

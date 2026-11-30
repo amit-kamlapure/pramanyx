@@ -116,3 +116,28 @@ def test_on_an_analyst_turn_the_narrator_prompt_carries_the_cited_rows_and_names
     assert "attribution_waterfall" not in seen["system"]
     assert report["attribution_waterfall"] == [] and report["plan_reconciliation"] is None
     assert [f["finding_id"] for p in report["phases"] for f in p["findings"]] == ["decomp_2", "adhoc_4_1"]
+
+
+def test_synthesis_hands_its_findings_to_the_receipt_with_ids_derived_from_the_run(monkeypatch):
+    """2026-11-30 — synthesis no longer stages its findings in a store of its own: it hands them on
+    (``deep_findings``) for the report's receipt to book into the Record, each id derived from the run, the
+    phase and the finding, so the same report synthesized twice names the same findings."""
+    class _Narrator:
+        def complete(self, *, system, user, response_model):
+            return response_model(headline="August rose on Men", executive_summary="Men added 36,698.",
+                                  total_change_label="", confidence="MEDIUM", confidence_justification="j",
+                                  recommendations=[], data_gaps=[])
+    monkeypatch.setattr(I, "_provider", lambda role: _Narrator())
+    monkeypatch.setattr(I, "report_delta_emitter", lambda: None, raising=False)
+
+    def state():
+        return {"question": "Why did revenue change in August 2026 against July 2026?", "connection_id": "c1",
+                "investigation_id": "inv-handed", "_analyst_conclusion": "Men carried it.",
+                "_ada_intake": {"question_shape": "diagnose", "metric_label": "revenue", "metric_sql": "SUM(x)",
+                                "metric_table": "order_items", "cross_sectional": False,
+                                "intake_notes": "CLAIM LICENCE: descriptive — a period comparison."},
+                "investigation_phases": _phases()}
+    first = I.ada_synthesize(state())["deep_findings"]
+    assert [f["claim_text"] for f in first] == ["Revenue change: new vs returning customers: Returning customers added 24,900."]
+    assert first[0]["investigation_id"] == "inv-handed" and first[0]["sql_source"] == "SELECT 2"
+    assert [f["id"] for f in I.ada_synthesize(state())["deep_findings"]] == [f["id"] for f in first]

@@ -99,10 +99,43 @@ describe("EvidencePanel", () => {
     submitClaimFeedback.mockRejectedValueOnce(new Error("Claim not found"));
     render(<EvidencePanel connectionId="c1" />);
     const reader = await screen.findByTestId("evidence-reader");
-    fireEvent.click(within(reader).getByText("Disputed"));
-    await waitFor(() => expect(submitClaimFeedback).toHaveBeenCalledWith("run_a", "a1", "disputed"));
+    fireEvent.click(within(reader).getByText("Needs context"));
+    await waitFor(() => expect(submitClaimFeedback).toHaveBeenCalledWith("run_a", "a1", "needs_context"));
     expect(await within(reader).findByText(/Not saved — Claim not found/)).toBeTruthy();
-    expect(within(reader).getByText("Disputed").closest("button")?.getAttribute("aria-pressed")).toBe("false");
+    expect(within(reader).getByText("Needs context").closest("button")?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("disputing a finding asks what is true instead and sends it; nothing is sent until there are words", async () => {
+    getRecentEvidenceClaims.mockResolvedValue([claim({ id: "a1", claim_kind: "finding" })]);
+    submitClaimFeedback.mockResolvedValueOnce(claim({ id: "v2", claim_text: "Revenue rose: up 2% on price.",
+      owner_feedback: "disputed", feedback_note: "test orders included" }));
+    render(<EvidencePanel connectionId="c1" />);
+    const reader = await screen.findByTestId("evidence-reader");
+    fireEvent.click(within(reader).getByText("Disputed"));
+    const words = within(reader).getByTestId("dispute-words");
+    expect(submitClaimFeedback).not.toHaveBeenCalled();
+    expect(within(words).getByText("Send").closest("button")).toBeDisabled();
+    fireEvent.change(within(words).getByRole("textbox", { name: "What is true instead" }),
+      { target: { value: "Revenue rose: up 2% on price." } });
+    fireEvent.change(within(words).getByRole("textbox", { name: "Why (optional)" }), { target: { value: "test orders included" } });
+    fireEvent.click(within(words).getByText("Send"));
+    await waitFor(() => expect(submitClaimFeedback).toHaveBeenCalledWith("run_a", "a1", "disputed",
+      { corrected: "Revenue rose: up 2% on price.", note: "test orders included" }));
+    // the row takes the claim as it now stands and keeps the id it was opened by
+    await waitFor(() => expect(screen.getAllByTestId("evidence-claim")[0]).toHaveTextContent("up 2% on price."));
+    expect(within(screen.getByTestId("evidence-reader")).getByText("test orders included")).toBeTruthy();
+  });
+
+  it("disputing a hypothesis asks why it is false, not for a correction", async () => {
+    getRecentEvidenceClaims.mockResolvedValue([claim({ id: "h1", claim_kind: "hypothesis", sql_source: null })]);
+    render(<EvidencePanel connectionId="c1" />);
+    const reader = await screen.findByTestId("evidence-reader");
+    fireEvent.click(within(reader).getByText("Disputed"));
+    const words = within(reader).getByTestId("dispute-words");
+    expect(within(words).queryByRole("textbox", { name: "Why (optional)" })).toBeNull();
+    fireEvent.change(within(words).getByRole("textbox", { name: "Why it is false" }), { target: { value: "flat all month" } });
+    fireEvent.click(within(words).getByText("Send"));
+    await waitFor(() => expect(submitClaimFeedback).toHaveBeenCalledWith("run_a", "h1", "disputed", { note: "flat all month" }));
   });
 
   it("names the tables a claim's query reads — quotes off, its own WITH steps left out", () => {

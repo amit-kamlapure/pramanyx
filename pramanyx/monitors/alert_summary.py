@@ -208,25 +208,15 @@ def build_alert_summary(conn_id: str, period: str = "week") -> AlertSummary:
 
     # ── 5. Evidence claims summary ──────────────────────────────────────────
     try:
-        # Count claims needing review
-        from pathlib import Path as _P
-
-        from pramanyx.db.backend import connect_store, is_postgres
-        from pramanyx.db.sqlite_util import resolve_db_path
-        _ev_path = resolve_db_path("PRAMANYX_EVIDENCE_DB", _P("data") / "evidence_ledger.db")
-        # The file-existence guard is meaningless on Postgres — there the store's
-        # schema exists (or the query fails into this function's best-effort catch).
-        if is_postgres() or _ev_path.exists():
-            with connect_store(_ev_path, row_factory=True) as _c:
-                unreviewed = _c.execute(
-                    "SELECT COUNT(*) AS n FROM evidence_claims WHERE owner_feedback IS NULL"
-                ).fetchone()["n"]
-            if unreviewed:
-                sections.append(AlertSummarySection(
-                    title="Evidence Review Queue",
-                    items=[f"{unreviewed} claim(s) awaiting validation — open the Evidence tab to review."],
-                    kind="review_queue",
-                ))
+        # The connection's deep findings no person has reviewed, read from the Record (`record/deep_findings`).
+        from pramanyx.record.deep_findings import count_awaiting_review
+        unreviewed = count_awaiting_review(conn_id)
+        if unreviewed:
+            sections.append(AlertSummarySection(
+                title="Evidence Review Queue",
+                items=[f"{unreviewed} claim(s) awaiting validation — open the Evidence tab to review."],
+                kind="review_queue",
+            ))
     except Exception as exc:
         logger.debug("Digest: evidence section failed: %s", exc)
 
