@@ -52,7 +52,11 @@ export function inferSourceTitle(columns: string[], rows: unknown[][]): string {
   return "Query result";
 }
 
-export function sortRowsForDisplay(columns: string[], rows: unknown[][]): unknown[][] {
+/** The rows of a result as its source table lists them: in the order its query set, when it set one — a ranking reads
+ *  top-down (theLook, 2026-11-30: "revenue by category" ORDER BY revenue DESC was listed Accessories, Active, Blazers…,
+ *  in the app and the coworker alike) — else by their labels, so an unordered result reads in a stable order. */
+export function sortRowsForDisplay(columns: string[], rows: unknown[][], sql?: string | null): unknown[][] {
+  if (sql && /\border\s+by\b/i.test(sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ""))) return rows;
   const dimIdxs = columns
     .map((_, i) => i)
     .filter(i => !isNumeric(firstNonNull(rows, i)));
@@ -185,7 +189,7 @@ export function ResultFigure({
   function handleSourceClick() {
     onShowSource?.({
       columns,
-      rows: sortRowsForDisplay(columns, rows),
+      rows: sortRowsForDisplay(columns, rows, sql),
       sql,
       title: sourceTitle,
     });

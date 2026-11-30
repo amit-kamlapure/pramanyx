@@ -109,7 +109,7 @@ export interface SourcePanelData {
  *  read no rows. The answer's foot opens it ("1 source", 2026-11-20). */
 export function sourceOf(turn: ChatTurn): SourcePanelData | null {
   if (!turn.columns.length) return null;
-  return { columns: turn.columns, rows: sortRowsForDisplay(turn.columns, turn.rows), sql: turn.sql,
+  return { columns: turn.columns, rows: sortRowsForDisplay(turn.columns, turn.rows, turn.sql), sql: turn.sql,
            title: inferSourceTitle(turn.columns, turn.rows), turn };
 }
 
@@ -1136,7 +1136,7 @@ export function AnswerEvidence({
           size="xs"
           onClick={() => onShowSource({
             columns: turn.columns,
-            rows: sortRowsForDisplay(turn.columns, turn.rows),
+            rows: sortRowsForDisplay(turn.columns, turn.rows, turn.sql),
             sql: turn.sql,
             title: inferSourceTitle(turn.columns, turn.rows),
           })}
