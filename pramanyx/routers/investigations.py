@@ -3770,7 +3770,7 @@ def _answer_core(
                 _pa.narrative = narrative_below(_pa.narrative, _grounded_headline)
             if _narrative_worth_it and _pa.narrative:
                 def _as_written(text: str) -> str:
-                    return as_written(text, result.columns or [], result.rows or [], _units, _cur_sym, _cur_codes)
+                    return figures_as_written(text, result.columns or [], result.rows or [], _units, _cur_sym, _cur_codes)
                 _narrative_dict = {
                     "narrative": _as_written(_pa.narrative),
                     "anomalies": [_as_written(a) for a in stands_out(_pa.anomalies)[:3]],
@@ -7224,8 +7224,8 @@ def written_figures(text: str) -> str:
     return "".join(out)
 
 
-def as_written(text: str, columns: list, rows: list, units: Optional[dict], sym: str = "",
-               codes: Optional[set] = None) -> str:
+def figures_as_written(text: str, columns: list, rows: list, units: Optional[dict], sym: str = "",
+                       codes: Optional[set] = None) -> str:
     """A sentence under an answer's headline written as the headline is: separators, a code after a figure as its sign,
     a bare cell of a money column with that column's sign, the dataset's confirmed currency. The narrative and each
     "What stands out" line go through it (theLook's canvas, 2026-11-30: the title said "$48,281.45" and the line beneath
