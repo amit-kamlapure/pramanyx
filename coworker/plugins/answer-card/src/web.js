@@ -17,7 +17,7 @@
 import { Fragment, createElement as h, useEffect, useSyncExternalStore } from "react";
 import { Theme } from "@radix-ui/themes";
 import { setHostRoot } from "@/lib/hostRoot";
-import { useLook } from "@/lib/look";
+import { cleanLook, getLook, LOOK_KEYS, setLook, useLook } from "@/lib/look";
 import { registerCurrencyLoader, setCurrentDataset, setDataCurrency } from "@/lib/orgSettings";
 import { useOrgSettings } from "@/lib/useOrgSettings";
 import { LOOK_ATTRIBUTE } from "@/lib/themeBoot";
@@ -89,6 +89,18 @@ function start(look) {
   setHostRoot(host);
   // a map is the app's map, its library, base map and shapes served by this card's own server (`lib/index.js`)
   setAnswerMapHost(MAP_HOST);
+  // The person's look, as the app keeps it for them (`/me/preferences`: its typeface, scaling, corners, rows…): the card is
+  // drawn in it, so an answer reads the same size and face here as in the app (the user, 2026-11-30: "can we finally have
+  // a common font size across the platform and coworker?"). Unread, the app's default look stands.
+  fetch("/pramanyx/me/preferences", { headers: { accept: "application/json" } })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((got) => {
+      const prefs = got && typeof got.preferences === "object" ? got.preferences : null;
+      if (!prefs) return;
+      const theirs = Object.fromEntries(LOOK_KEYS.filter((k) => prefs[k] != null).map((k) => [k, prefs[k]]));
+      if (Object.keys(theirs).length) setLook(cleanLook({ ...getLook(), ...theirs }, getLook()));
+    })
+    .catch(() => {});
   // an amount is written in its dataset's confirmed currency, as the app writes it (`web/lib/orgSettings.ts`): read through
   // the coworker's relay, as the app's page reads it from the API; unread, amounts are plain — never a default "$"
   registerCurrencyLoader((connection, schema) => {

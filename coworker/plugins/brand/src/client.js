@@ -15,6 +15,7 @@ import { createElement as h } from "react";
 import mark from "../assets/mark.png";
 import { MARK_BOX, NAME_BAR_STOPS } from "../../../../web/components/ui/brandArt";
 import { Mark, Name } from "./logo.js";
+import { COMPOSER_TEXT, RAIL_LABEL, SENT_QUESTION } from "@/lib/typeRoles";
 import { narrowTheSidebar } from "./sidebar.js";
 import { whatIsOpen } from "./tab.js";
 
@@ -76,7 +77,20 @@ body[data-ds-dark-theme] [class*="_newSession"][class*="_newSession"]:hover { ba
 /* The sidebar's own pages (Discover, Agents, Schedules, With others, In the app): a pixel smaller, and closer together —
    30 high where the shell drew 36 (the user, 2026-11-25). The folded rail's square icons are left as they are. */
 [class*="_root"]:not([class*="_collapsed"]) > [class*="_panelList"] > [class*="_panelRow"][class*="_panelRow"] {
-  font-size: 13px !important; min-height: 30px !important; padding-top: 4px !important; padding-bottom: 4px !important;
+  font-size: ${RAIL_LABEL}px !important; min-height: 30px !important; padding-top: 4px !important; padding-bottom: 4px !important;
+}
+/* One size per role with the app (\`web/lib/typeRoles.ts\`; the user, 2026-11-30: "can we finally have a common font size
+   across the platform and coworker?"): a sent question is the app's filled, rounded box, no edge, at the answer's prose
+   size ("A bit rounded box"); what a person types is the size it is sent at. */
+[class*="_userStack"] [data-message-bubble][data-message-bubble] {
+  font-size: ${SENT_QUESTION.fontSize}px !important; line-height: ${SENT_QUESTION.lineHeight} !important;
+  padding: ${SENT_QUESTION.padding} !important; border-radius: ${SENT_QUESTION.radius}px !important;
+  border: none !important; background: ${SENT_QUESTION.fillLight} !important;
+}
+body[data-ds-dark-theme] [class*="_userStack"] [data-message-bubble][data-message-bubble] { background: ${SENT_QUESTION.fillDark} !important; }
+[class*="_userStack"] [data-message-bubble] * { font-size: inherit !important; line-height: inherit !important; }
+[data-composer-card] textarea, [data-composer-card] [contenteditable="true"] {
+  font-size: ${COMPOSER_TEXT}px !important; line-height: 1.5 !important;
 }
 body {
   --dsw-radius-xs: 2px; --dsw-radius-sm: 3px; --dsw-radius-md: 4px; --dsw-radius-lg: 6px; --dsw-radius-xl: 6px;

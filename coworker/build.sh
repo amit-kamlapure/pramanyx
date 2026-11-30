@@ -56,3 +56,8 @@ if [ -d "$modules/maplibre-gl/dist" ]; then
 else
   echo "build: no maplibre-gl in $modules — maps are not drawn until npm install has run in web/" >&2
 fi
+
+# 2026-11-30 — the app's three faces (Inter, Source Sans 3, JetBrains Mono), copied from the app's own build output so the
+# coworker's shell and its answer card are set in the faces the app is (`fonts.mjs`); the brand plugin serves and declares
+# them. Without the app built, none is copied and the system face stands.
+node "$here/fonts.mjs" "$here/../web" "$here/plugins/brand/fonts"

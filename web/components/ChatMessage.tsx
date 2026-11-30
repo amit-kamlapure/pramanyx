@@ -1,5 +1,6 @@
 "use client";
 
+import { SENT_QUESTION } from "@/lib/typeRoles";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useOpenInQuery } from "@/lib/openInQuery";
 import {
@@ -1307,8 +1308,12 @@ export function ChatMessage({
             // Agent question, blue for a Quick one — in the tokens the mode labels use. The coworker's layout sets it in a
             // bubble of its own, as the coworker does.
             harness.on ? (
-              <div data-testid="question-bubble" className="aug-fs-sm leading-snug"
-                style={{ padding: "7px 11px", borderRadius: 10, background: "var(--bg-2)", border: "1px solid var(--card-edge)", color: "var(--t1)", overflowWrap: "anywhere" }}>
+              // a filled, rounded box, no edge, at the answer's prose size — the coworker's question is the same box
+              // (`lib/typeRoles.ts`; the user, 2026-11-30: "A bit rounded box", as Genie's)
+              <div data-testid="question-bubble"
+                style={{ padding: SENT_QUESTION.padding, borderRadius: SENT_QUESTION.radius, fontSize: SENT_QUESTION.fontSize,
+                         lineHeight: SENT_QUESTION.lineHeight, background: `light-dark(${SENT_QUESTION.fillLight}, ${SENT_QUESTION.fillDark})`,
+                         color: "var(--t1)", overflowWrap: "anywhere" }}>
                 {turn.question}
               </div>
             ) : (

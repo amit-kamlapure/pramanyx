@@ -1,5 +1,6 @@
 "use client";
 
+import { COMPOSER_TEXT } from "@/lib/typeRoles";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { answerableRun, DEEP_ANALYSIS_MODE, getConnections, getMetrics, listCards, listDashboards, listUserAgents, recordOverviewDrill, cancelActiveDeepRun, standingDashboards, type UserAgent } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
@@ -336,9 +337,11 @@ function InputBox({ textareaRef, multiline, input, setInput, streaming, mode, se
         placeholder={harness
           ? `${sheet ? "Ask about this sheet, drop a file, or ask for a change" : newSheets ? "Drop a file and say what it is for, or ask anything" : changes ? "Ask anything, or describe a change" : "Ask anything"}${assist ? " · @ for objects, / for commands, ↑↓ for history" : ""}`
           : multiline ? "Ask anything about your data…" : "Ask your question…"}
-        className="aug-focus-frame w-full bg-transparent aug-fs-sm text-zinc-100 placeholder:text-[var(--t3)] px-4 pt-3 pb-2 resize-none focus:outline-none disabled:opacity-50"
-        // the frame around it says it is being written in: the field draws no second one inside
-        style={{ display: "block", border: "none", outline: "none", boxShadow: "none", fontFamily: "inherit" }}
+        className="aug-focus-frame w-full bg-transparent text-zinc-100 placeholder:text-[var(--t3)] px-4 pt-3 pb-2 resize-none focus:outline-none disabled:opacity-50"
+        // the frame around it says it is being written in: the field draws no second one inside; what a person types is
+        // at the size it is sent at — the coworker's box writes the same (`lib/typeRoles.ts`)
+        style={{ display: "block", border: "none", outline: "none", boxShadow: "none", fontFamily: "inherit",
+                 fontSize: COMPOSER_TEXT, lineHeight: 1.5 }}
       />
 
       {/* Toggle row — mode buttons left, actions right */}

@@ -43,6 +43,8 @@ export const READS = [
   // The confirmed currency of an answer's dataset (2026-11-30): the answer card draws with the app's own components, which
   // write an amount in that currency — "$48,281.45" over theLook — and plainly when no person has confirmed one.
   /^\/business-profile\/currency$/,
+  // The person's look (2026-11-30): the answer card is drawn in the typeface, scaling and corners they chose in the app.
+  /^\/me\/preferences$/,
 ];
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
