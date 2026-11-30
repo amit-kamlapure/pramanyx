@@ -23,7 +23,10 @@ def test_quick_body_prepends_the_surface_line():
     src = inspect.getsource(_answer_core)
     assert "ASKED FROM" in src
     # The sanitation is part of the contract, not a nicety: collapse + cap.
-    assert '" ".join(str(surface).split())[:48]' in src
+    assert '" ".join(str(surface or "").split())[:48]' in src
+    # since 2026-11-30 no request carries the warehouse: what people wrote travels in `_steering`, which reaches the
+    # typed query and the last resort alike
+    assert '_ask_typed(' in src and '(_steering, history_section)' in src and "                _steering,\n" in src
 
 
 def test_converse_body_carries_the_same_line():

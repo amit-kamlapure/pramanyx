@@ -281,6 +281,21 @@ def chat_sql_system(exhibit_grammar: bool = False) -> str:
 CHAT_SQL_SYSTEM = chat_sql_system(False)
 
 
+def last_resort_sql_system() -> str:
+    """The system prompt when no typed query could express the question (`agent/typed_query`): the model writes the SQL
+    itself, from the tables of what the question is about and nothing more — the request carries those, the definitions
+    it names, the clock and the dialect (2026-11-30, the user: "now get rid of the big prompt")."""
+    return (
+        "You are a concise data analyst. Write exactly one correct SELECT statement that answers the question, using "
+        "only the tables and columns given. An approved metric's definition given is the organisation's: use it as "
+        "written, with its filters. A verified query given for this question is the shape to follow. Count periods by "
+        "the dates TODAY gives. Never add a LIMIT the question does not ask for; round computed decimals to 2. "
+        "Return: sql; headline — one sentence, at most 14 words, naming the subject and the measure, no figures; "
+        + _chart_vocab_grammar()
+        + "intent — one sentence starting 'You want to see'; approach — 3 to 5 plain steps, at most 15 words each."
+    )
+
+
 def completing_sql_system() -> str:
     """The system prompt when the platform has already compiled most of the answer (`agent/structured_reading`): the
     model changes the platform's statement to cover the words it does not, and says what it did. A few hundred words —

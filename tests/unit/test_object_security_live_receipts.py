@@ -298,24 +298,31 @@ def _quick(monkeypatch, db, coder: _Coder, question: str = MODEL_QUESTION):  # n
 
 def test_the_quick_body_hands_its_model_only_what_the_reader_may_read(
         sql_door, borrowed, as_reader, db, monkeypatch):  # noqa: F811
+    """Since 2026-11-30 no request carries the warehouse: a question the platform does not read is asked as one typed
+    query over a small catalog (`agent/typed_query`), and — when that cannot be written — the last resort is SQL from the
+    question's own tables. Both are cut from what the reader may read."""
+    from pramanyx.agent.typed_query import catalog_for
     from pramanyx.tools.data_catalog import clear_cache
     clear_cache()
     unread = _Coder()
-    _quick(monkeypatch, db, unread)                             # no request acts for anyone: the catalog as it was
-    assert "| pending |" in unread.prompts[-1] and "38.70" in unread.prompts[-1]
+    _quick(monkeypatch, db, unread)                             # no request acts for anyone: the tables as they are
+    assert "pending" in unread.prompts[-1] and "38.70" in unread.prompts[-1]
+    assert "DATABASE SCHEMA" not in unread.prompts[-1], "never the warehouse"
     as_reader("ana")
     coder = _Coder()
     _quick(monkeypatch, db, coder)
     prompt = coder.prompts[-1]
-    block = prompt[prompt.index("## ecommerce.orders"):]
-    block = block[:block.index("\n## ", 1)] if "\n## " in block[1:] else block
-    for outside in ("| pending |", "| processing |", "| cancelled |", "| refunded |"):
+    block = prompt[prompt.index("TABLE: ecommerce.orders"):]
+    block = block[:block.index("\nTABLE: ", 1)] if "\nTABLE: " in block[1:] else block
+    for outside in ("pending", "processing", "cancelled", "refunded"):
         assert outside not in block, f"a row ana may not see reached the model: {outside}"
     for amount in ("38.70", "62.40", "86.10"):
         assert amount not in prompt, "a masked column's value reached the model"
     assert "withheld for user:ana" in block and "fulfilment: status in delivered, shipped" in block
     assert MASKED_FOR_ANA in block and "masked for you" in block
-    assert "Bob Taylor" in prompt or "## ecommerce.customers" not in prompt     # a table no policy narrows is as it was
+    # the typed query's catalog lists no value of an entity whose rows are narrowed for the reader
+    catalog = catalog_for(MODEL_QUESTION, CONN)[0]
+    assert catalog and not any(v in catalog for v in ("pending", "processing", "refunded", "38.70"))
 
 
 def test_the_quick_body_says_the_policy_its_read_was_narrowed_or_refused_by_on_the_answer(

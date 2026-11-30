@@ -152,7 +152,9 @@ def test_a_governed_metric_is_computed_one_way_the_compiler_only_for_what_none_g
 
     from pramanyx.routers import investigations as inv
     src = inspect.getsource(inv._answer_core)
-    # since 2026-11-30 the governed metric is read with the question's structure (`agent/structured_reading`), first
-    assert src.index("_read_structure(") < src.index("compile_question(")
-    assert "if _reading is None:" in src and 'not getattr(_cc[1], "metric", "")' in src
+    # since 2026-11-30 the governed metric is read with the question's structure (`agent/structured_reading`), first;
+    # what it does not read is asked as one typed query (`agent/typed_query`), and the semantic compiler's own model
+    # call — a reference query inside the old request — is gone with that request
+    assert src.index("_read_structure(") < src.index("_ask_typed(")
+    assert "compile_question(" not in src
     assert "PRAMANYX_COMPILER\", " not in src
