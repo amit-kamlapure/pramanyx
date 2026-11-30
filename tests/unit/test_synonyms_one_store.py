@@ -39,6 +39,9 @@ def test_a_definition_s_other_names_are_vocabulary_rows_and_never_the_claim_s():
                            ("monthly-recurring-revenue", "recurring revenue", "human")]
     # the word as written is what a reader is shown; the matched term is folded
     assert V.definition_aliases(conn, "monthly recurring revenue") == ["MRR", "recurring revenue"]
+    W.write_definition(connection_id=conn, term="Monthly Recurring Revenue", text="Sum of active subscriptions.",
+                       by="user:ana", aliases=["mrr", "recurring revenue"])                 # a change of case only
+    assert V.definition_aliases(conn, "monthly recurring revenue") == ["mrr", "recurring revenue"]
 
 
 def test_a_word_taken_off_a_definition_is_withdrawn_kept_beneath_never_deleted():
@@ -247,8 +250,9 @@ def test_the_fold_runs_on_first_read_and_for_every_connection_at_startup():
     _legacy_definition(two, "Churn", ["lapsed"])
     (entry,) = KB.load_entries(one)                                        # the read that folds the legacy file
     assert entry.tags == ["gross sales"]
-    got = V.fold_every_connections_definition_aliases()
+    got = V.fold_every_connections_definition_aliases(force=True)
     assert got.get(two) == 1 and one not in got
+    assert V.fold_every_connections_definition_aliases() == {}            # once-marked as a whole
     assert V.definition_aliases(two, "Churn") == ["lapsed"]
 
 

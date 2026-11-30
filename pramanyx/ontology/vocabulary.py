@@ -209,7 +209,9 @@ def add_synonym(connection_id: str, subject_kind: str, subject_id: str, synonym:
         if (r.get("subject_kind") == subject_kind and r.get("subject_id") == subject_id
                 and r.get("synonym") == term):
             if _rank_index(source) <= _rank_index(str(r.get("source") or "")):
-                rows[i] = {**r, "source": source, "note": note or r.get("note", ""), **as_written}
+                # a spelling it no longer has is dropped: "MRR" re-added as "mrr" reads as "mrr"
+                rows[i] = {**{k: v for k, v in r.items() if k != "written"}, "source": source,
+                           "note": note or r.get("note", ""), **as_written}
             break
     else:
         rows.append({"subject_kind": subject_kind, "subject_id": subject_id,
@@ -549,10 +551,18 @@ def fold_definition_aliases(connection_id: str) -> int:
     return written
 
 
-def fold_every_connections_definition_aliases() -> dict[str, int]:
+_FOLD_ALL_MARKER = "vocabulary:definition-aliases-folded:*"
+
+
+def fold_every_connections_definition_aliases(*, force: bool = False) -> dict[str, int]:
     """`fold_definition_aliases` for every connection that has a Definition or a usage claim — the API's startup step.
-    Returns ``{connection: rows written}`` for the connections it wrote to."""
+    Once-marked as a whole too, so a later boot does not scan the Record again (``force`` scans anyway; each connection
+    keeps its own marker). Returns ``{connection: rows written}`` for the connections it wrote to."""
+    from pramanyx.kernel.ledger import Ledger
     from pramanyx.record import claims as record_claims
+    led = Ledger.default()
+    if not force and led.meta_get(_FOLD_ALL_MARKER):
+        return {}
     conns = {str(c.about.key or "") for c in record_claims.list_claims(kind="definition", limit=5000)}
     conns |= {str(c.about.key or "") for c in record_claims.list_claims(kind="usage", limit=5000)}
     out: dict[str, int] = {}
@@ -560,6 +570,8 @@ def fold_every_connections_definition_aliases() -> dict[str, int]:
         n = fold_definition_aliases(conn)
         if n:
             out[conn] = n
+    from datetime import datetime, timezone
+    led.meta_set(_FOLD_ALL_MARKER, datetime.now(timezone.utc).isoformat(timespec="seconds"))
     return out
 
 
