@@ -5075,9 +5075,11 @@ async def _job_streamed_body(
     canvas_id: Optional[str] = None,
     payload: Any = None,
     claim: Any = None,
+    kind: str = "investigation",
 ) -> AsyncGenerator[str, None]:
     """The K1 bridge, generalised (FL-1b): run any SSE body inside a supervised
-    kernel job and drain its frames to the request over an in-process queue.
+    kernel job and drain its frames to the request over an in-process queue. ``kind`` is the job's: a deep turn's
+    `investigation` (the Analyst's), a quick or conversation turn's `answer` (the Responder's).
 
     Extracted from `_investigation_job_streamed` when the CA-3 analyst body
     joined it — the analyst serves the deep turn, and a
@@ -5270,7 +5272,7 @@ async def _job_streamed_body(
         queue.put_nowait(_STREAM_END)
     try:
         job_id = await kernel().submit(
-            "investigation", _drive,
+            kind, _drive,
             conn_id=conn_id, canvas_id=canvas_id,
             # R10 — the starter's purpose tag rides the job row, so Fleet/jobs
             # are queryable per purpose.
@@ -6058,7 +6060,17 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
                          # so there is nothing to disclose.
                          assumed_default=bool(req.skip_clarify and not req.clarify_reading))
         )
-        async for sse in _metered_stream(_body, budget=_insight_budget(conn_id)):
+        # Run as a job, as a deep turn is (2026-11-30, the user: a refresh while an answer was running lost the question):
+        # the turn outlives the page that asked it, is filed when it ends, and a page that comes back reattaches to it
+        # (`GET /ask/stream/{session_id}`). Its own job kind, the Responder's, never waits for an analysis slot.
+        _quick_budget = _insight_budget(conn_id)
+        async for sse in _job_streamed_body(
+            lambda: _metered_stream(_body, budget=_quick_budget),
+            session_id=req.session_id, conn_id=conn_id, canvas_id=req.canvas_id,
+            payload={"question": req.question[:200], "body": "converse" if _use_converse else "quick",
+                     **({"purpose": req.purpose} if req.purpose else {})},
+            kind="answer",
+        ):
             yield sse
 
 

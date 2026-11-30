@@ -130,7 +130,9 @@ AGENTS: tuple[AgentCharter, ...] = (
     AgentCharter(
         id=RESPONDER_ID, name="Responder", role="Quick answerer",
         goal="Answer a question fast in chat — grounded NL→SQL with a Trust Receipt.",
-        lane="interactive", job_kinds=(),
+        # a quick or conversation turn runs as an `answer` job (2026-11-30): it outlives the page that asked it, so a
+        # refresh mid-answer reattaches to it instead of losing the question
+        lane="interactive", job_kinds=("answer",),
         tools=("NL→SQL", "auto-repair", "Trust Receipt"),
         icon="search",
         # the user is WAITING — this is the one lane where latency is the budget

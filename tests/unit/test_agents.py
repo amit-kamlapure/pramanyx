@@ -63,7 +63,8 @@ class TestRegistry:
 
     def test_insight_charter_backs_the_chat_budget(self):
         c = get_charter("insight")
-        assert c is not None and c.lane == "interactive" and c.job_kinds == ()
+        # a quick or conversation turn runs as its `answer` job (2026-11-30: a refresh mid-answer lost the question)
+        assert c is not None and c.lane == "interactive" and c.job_kinds == ("answer",)
         assert c.default_budget.token_budget == 150_000   # the chat-path cap
 
 
