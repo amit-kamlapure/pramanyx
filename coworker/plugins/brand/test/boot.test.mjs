@@ -62,4 +62,10 @@ test("the page is set in the app's own faces: declared for the whole page, under
     @font-face{font-family:'Inter';src:url(/_next/static/media/b-s.p.woff2) format('woff2');unicode-range:U+0000-00FF, U+0131}
     @font-face{font-family:'Source Sans 3';src:url(/_next/static/media/c.p.woff2) format('woff2');unicode-range:U+0000-00FF}`;
   assert.deepEqual(latinFaces(css), { "Inter": "/_next/static/media/b-s.p.woff2", "Source Sans 3": "/_next/static/media/c.p.woff2" });
+  // Turbopack's build writes the range short and the family bare
+  const turbo = `@font-face { font-family: Inter; src: url("../media/x.woff2") format("woff2"); unicode-range: U+460-52F; }
+    @font-face { font-family: Inter; src: url("../media/y.woff2") format("woff2"); unicode-range: U+0-FF, U+131; }`;
+  assert.deepEqual(latinFaces(turbo), { "Inter": "../media/y.woff2" });
+  assert.deepEqual(latinFaces(`@font-face { font-family: Inter; src: url("../media/z.woff2"); unicode-range: U+??, U+131; }`),
+                   { "Inter": "../media/z.woff2" });
 });

@@ -31,7 +31,9 @@ export function latinFaces(css) {
     const family = (block.match(/font-family:\s*['"]?([^;'"]+)['"]?/) || [])[1];
     const url = (block.match(/url\(([^)]+)\)/) || [])[1];
     if (!family || !url || !(family in FACES) || found[family]) continue;
-    if (!/unicode-range:[^;]*U\+0000-00FF/i.test(block)) continue;         // the Latin subset: the one a page needs
+    // the Latin subset, the one a page needs — written U+0000-00FF by webpack's build, U+0-FF or the wildcard U+?? by
+    // Turbopack's
+    if (!/unicode-range:[^;]*U\+(?:0+-0*FF|\?\?)(?![0-9A-F?])/i.test(block)) continue;
     found[family] = url.replace(/['"]/g, "");
   }
   return found;
