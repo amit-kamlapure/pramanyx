@@ -8,6 +8,7 @@ import { unitsOf } from "@/lib/columnUnits";
 import { SqlResultTable } from "@/components/AugTable";
 import { BriefFigure, BriefMetrics, type BriefMetric } from "@/components/brief/Brief";
 import { ResultChartCard } from "@/components/charts/ResultChartCard";
+import type { VizConfig } from "@/components/charts/vizConfig";
 import { mapHintFor } from "@/components/charts/chartTypeInference";
 import { DATE_COL, ORDINAL_COL, SHARE_COL, classifyColumns, firstNonNull, isIdLike, isNumeric } from "@/components/charts/columnRoles";
 import { mapLayout } from "@/components/charts/geo/mapDrawing";
@@ -126,6 +127,7 @@ export function FigureSkeleton() {
 
 export function ResultFigure({
   question, columns, rows, sql, chartType: askedChart, chartConfig, shape, onShowSource, streaming = false, connectionId,
+  chartEdit, chartSettings,
 }: {
   /** The question asked — a map hint reads it. */
   question: string;
@@ -140,6 +142,11 @@ export function ResultFigure({
   streaming?: boolean;
   /** ON-3 — the connection whose object catalog turns key columns into object links. */
   connectionId?: string;
+  /** The chart's hover pencil: left out, the chart card's own editor; a function, where a host edits charts instead (the
+   *  coworker's card opens the app's editor page beside its conversation); null, no pencil (an answer never stored). */
+  chartEdit?: (() => void) | null;
+  /** The chart as a person set it up in the editor, drawn so from the first paint. */
+  chartSettings?: VizConfig | null;
 }) {
   const chartType = mapHintFor(question, columns, rows, askedChart) ?? askedChart;
   // Before any early return: a hook cannot be skipped while the rows are still arriving.
@@ -192,7 +199,8 @@ export function ResultFigure({
     return (
       <div className="flex flex-col gap-1.5">
         <BriefFigure caption={sourceTitle} source={source} className="aug-hover-frame">
-          <ResultChartCard liveMap columns={columns} rows={rows} chartType={isCheck ? "bar" : chartType} chartConfig={chartConfig} title={sourceTitle} />
+          <ResultChartCard liveMap columns={columns} rows={rows} chartType={isCheck ? "bar" : chartType} chartConfig={chartConfig} title={sourceTitle}
+            pencil={chartEdit !== null} onEdit={chartEdit ?? undefined} config={chartSettings ?? undefined} />
         </BriefFigure>
         {onShowSource && (
           <Button

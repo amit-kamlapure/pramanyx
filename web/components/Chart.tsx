@@ -146,7 +146,7 @@ export function Chart({
 
   const built = useMemo<Built | null>(() => {
     // the one resolution (`charts/drawn.ts`): what this chart draws is what its editor names
-    const d = resolveChart({ columns, rows, chartType, chartConfig, showLabels, custom, exhibit, measure, userFormat, keptColors });
+    const d = resolveChart({ columns, rows, chartType, chartConfig, showLabels, custom, exhibit, measure, userFormat, keptColors, columnUnits });
     return d ? { spec: d.spec, defaultH: d.defaultH, xCategories: d.xCategories, tier: d.tier } : null;
     // orgV: currency / palette / relabel settings feed the resolver via module reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -3,6 +3,7 @@ import type { DocumentAccess } from "@/lib/documentAccess";
 import type { EvalBasis } from "./agentEval";
 import { getActiveWorkspace } from "./workspace";
 import { getApiBase } from "./config";
+import { hostedElsewhere } from "./hostRoot";
 import { installUpsellInterceptor } from "./upsell";
 import { installApprovalInterceptor } from "./approval";
 import { normalizeDeparture } from "./departures";
@@ -11,9 +12,12 @@ import type { DraftFrame } from "./dashboards/draftProgress";
 
 // Screen every API response for HTTP 402 (capability_locked) → app-wide upsell modal,
 // and HTTP 428 (approval_required) → app-wide approval modal. Idempotent, client-only;
-// installed when the API layer first loads, so every fetch call site is covered.
-installUpsellInterceptor();
-installApprovalInterceptor();
+// installed when the API layer first loads, so every fetch call site is covered. Not in a page that hosts the app's
+// components (the coworker's answer card, `lib/hostRoot.ts`): its fetches are its own, and those modals are not there.
+if (!hostedElsewhere()) {
+  installUpsellInterceptor();
+  installApprovalInterceptor();
+}
 
 export interface Connection {
   id: string;

@@ -22,6 +22,7 @@
  * "Auto" or "As answered".
  */
 
+import { portalRoot } from "@/lib/hostRoot";
 import { unitsOf } from "@/lib/columnUnits";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -188,6 +189,9 @@ interface Props {
   /** A stable name for this chart's editor — a dashboard card's id — so a panel elsewhere (the builder's Chart tab) can
    *  hold it. Left out, the chart names its own. */
   editorKey?: string;
+  /** Where the hover pencil takes a person instead of this card's own editor — a host that keeps chart choices elsewhere
+   *  (the coworker opens the app's editor page for the answer beside its conversation). Left out, the card's editor. */
+  onEdit?: () => void;
   /** Draws the hover pencil that opens the chart's editor. A dashboard draws none (the user, 2026-11-19: two ways to edit
    *  a chart "causing a major issue"): there the card's own panel, in Edit, is the one way, and docks this same editor. */
   pencil?: boolean;
@@ -211,7 +215,7 @@ const OWN = new Set(["bar", "line", "area", "scatter"]);
 
 export function ResultChartCard({
   columns, rows, title, chartType, chartConfig, custom, exhibit: exhibitProp,
-  columnUnits: columnUnitsGiven, defaultShowLabels, heightScale, fillHeight, onSelect, onPick, editorKey, pencil = true,
+  columnUnits: columnUnitsGiven, defaultShowLabels, heightScale, fillHeight, onSelect, onPick, editorKey, pencil = true, onEdit,
   config, onConfigChange, onViewChange, onChartReady,
   liveMap = false,
 }: Props) {
@@ -281,7 +285,8 @@ export function ResultChartCard({
   const inShell = useInShell();
   const inspector = useInspector();
   const openEditor = () => {
-    if (inShell && !dock) inspector.inspect(vizSubject(cardId, title));
+    if (onEdit) onEdit();
+    else if (inShell && !dock) inspector.inspect(vizSubject(cardId, title));
     else openVizEditor(cardId);
   };
 
@@ -290,8 +295,8 @@ export function ResultChartCard({
   // What the chart as answered draws — its type and its fields, read off the very spec <Chart> renders.
   const asDrawn = useMemo(() => (needs ? resolveChart({
     columns: data.columns, rows: data.rows, chartType: legacyHint, chartConfig: legacyConfig, showLabels: seedLabels,
-    custom: legacyCustom, exhibit: legacyExhibit, measure: seed.metric ?? null,
-  }) : null), [needs, data, legacyHint, legacyConfig, seedLabels, legacyCustom, legacyExhibit, seed.metric]);
+    custom: legacyCustom, exhibit: legacyExhibit, measure: seed.metric ?? null, columnUnits,
+  }) : null), [needs, data, legacyHint, legacyConfig, seedLabels, legacyCustom, legacyExhibit, seed.metric, columnUnits]);
   // The type the chart as answered renders, as before: the kept pick, else the backend hint, else the data's shape — what
   // decides whether a map answer is drawn as a map.
   const legacyType = seed.type && seed.type !== "auto" ? seed.type
@@ -413,7 +418,7 @@ export function ResultChartCard({
       {body}
 
       {editorOpen && model && typeof document !== "undefined" &&
-        createPortal(<VizEditorPanel model={model} docked={!!dock} onClose={() => closeVizEditor(cardId)} />, dock ?? document.body)}
+        createPortal(<VizEditorPanel model={model} docked={!!dock} onClose={() => closeVizEditor(cardId)} />, dock ?? portalRoot() ?? document.body)}
     </div>
   );
 }

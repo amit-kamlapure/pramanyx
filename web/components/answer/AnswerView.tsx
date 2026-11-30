@@ -20,6 +20,7 @@ import { type ReactNode, useState } from "react";
 
 import { Exhibit, caveatChip, type ExhibitFinding, type ShowSource } from "@/components/answer/AnswerExhibit";
 import { FigureSkeleton, HeadlineSkeleton, ResultFigure } from "@/components/answer/ResultFigure";
+import type { VizConfig } from "@/components/charts/vizConfig";
 import { Brief, BriefBullets, BriefHeadline, BriefProse, BriefSection } from "@/components/brief/Brief";
 import { AnswerLead } from "@/components/chat/AnswerLead";
 import { AnswerProse, readsAsProse } from "@/components/chat/AnswerProse";
@@ -74,6 +75,10 @@ export interface AnswerViewProps {
   connectionId?: string;
   onShowSource?: ShowSource;
   onFollowUp?: (question: string) => void;
+  /** The one grid's chart pencil and the chart as a person set it up (`ResultFigure`): a host that keeps chart choices
+   *  elsewhere — the coworker's card, whose editor opens beside its conversation — says where. Left out, the chart's own. */
+  chartEdit?: (() => void) | null;
+  chartSettings?: VizConfig | null;
   testId?: string;
 }
 
@@ -100,8 +105,9 @@ function Body({ text, streaming }: { text: string; streaming: boolean }) {
 
 /** The one grid an answer rests on: one record is its figures in a line (only those its words leave out), anything more
  *  its chart or table, said as computed from the executed query. */
-function Grid({ answer, pending, said, connectionId, onShowSource, note }: {
+function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEdit, chartSettings }: {
   answer: AnswerEnvelope; pending: boolean; said: string; connectionId?: string; onShowSource?: ShowSource; note: string[];
+  chartEdit?: (() => void) | null; chartSettings?: VizConfig | null;
 }) {
   const grid = answer.grid;
   if (!grid || !grid.columns.length) return pending ? <FigureSkeleton /> : null;
@@ -114,7 +120,8 @@ function Grid({ answer, pending, said, connectionId, onShowSource, note }: {
     <div data-testid="answer-exhibit" className="flex flex-col gap-1.5" style={{ minWidth: 0 }}>
       <ResultFigure question={answer.question} columns={grid.columns} rows={grid.rows} sql={sql}
         chartType={answer.chart?.chart_type ?? null} chartConfig={answer.chart?.chart_config} shape={answer.provenance.path.kind}
-        streaming={pending} connectionId={connectionId} onShowSource={onShowSource} />
+        streaming={pending} connectionId={connectionId} onShowSource={onShowSource}
+        chartEdit={chartEdit} chartSettings={chartSettings} key={chartSettings ? JSON.stringify(chartSettings) : undefined} />
       {!pending && (
         <div className="aug-fs-xs" data-testid="answer-computed-label" style={{ ...ROW, gap: 6, color: "var(--t3)" }}>
           <span style={{ background: "var(--gray-a3)", borderRadius: "var(--r-chip)", padding: "0 6px", color: "var(--t2)", lineHeight: "16px" }}>
@@ -177,7 +184,7 @@ export function AnswerOnward({ followups, onFollowUp, children }: {
 
 export function AnswerView({
   answer, layout = "compact", live, animate = false, findings, resultsTotal, standsOut = [], showGrid = true, gridNote = [],
-  alert, bodyNote, meta, drawn, evidence, how, onward, foot, connectionId, onShowSource, onFollowUp, testId,
+  alert, bodyNote, meta, drawn, evidence, how, onward, foot, connectionId, onShowSource, onFollowUp, chartEdit, chartSettings, testId,
 }: AnswerViewProps) {
   const pending = !!live?.pending;
   const bodyStreaming = !answer.body && live?.body != null && live.body !== "";
@@ -229,7 +236,8 @@ export function AnswerView({
                   ))}
               </BriefSection>
             ) : showGrid && (
-              <Grid answer={answer} pending={pending} said={said} connectionId={connectionId} onShowSource={onShowSource} note={gridNote} />
+              <Grid answer={answer} pending={pending} said={said} connectionId={connectionId} onShowSource={onShowSource} note={gridNote}
+                chartEdit={chartEdit} chartSettings={chartSettings} />
             )}
           </>
         )}

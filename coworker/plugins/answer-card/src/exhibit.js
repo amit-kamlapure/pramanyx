@@ -8,7 +8,8 @@
  */
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { watchTheme } from "../../../../web/components/charts/vega/themeWatch";
-import { labelOf, numericColumns } from "./chart";
+import { labelOf } from "./chart";
+import { WebTable } from "./web.js";
 
 export const line = "color-mix(in srgb, currentColor 18%, transparent)";
 export const faint = "color-mix(in srgb, currentColor 6%, transparent)";
@@ -75,7 +76,7 @@ export function rememberThing(id, title, value) {
  * A person's chart choices for their answers are the platform's (2026-11-20, one chart editor: "why do we three
  * distinct type of viz editors???????? … Dashboard has the best one"). "Edit visualization" opens the platform's own
  * editor beside the conversation (`/chart/<answer id>`), which keeps them under scope "coworker" (`/viz-configs`); they are
- * read here and the chart is drawn from them as the platform draws it (`chart.ts`). The coworker's own editor, and the
+ * read here and the chart is drawn from them by the platform's own chart card (`./web.js`). The coworker's own editor, and the
  * choices it kept in this browser (`pramanyx.coworker.viz.<id>`), are gone: a chart edited there before is drawn as answered.
  */
 const SCOPE = "coworker";
@@ -124,7 +125,6 @@ export function openBeside(what, id) {
 
 // ── the result grid ──────────────────────────────────────────────────────────────────────────────────────────
 
-const ROWS_SHOWN = 50;
 const said = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 /** A cell's number, or null: a decimal arrives from a warehouse as text. */
 const numberOf = (v) => {
@@ -157,77 +157,20 @@ export const shown = (v, asNumber, unit = "", short = false) => {
   return money ? `${money}${new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)}` : said.format(n);
 };
 
-function toCsv(columns, rows) {
-  const cell = (v) => {
-    const s = v === null || v === undefined ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  return [columns, ...rows].map((r) => r.map(cell).join(",")).join("\n");
-}
-
-/** The rows as they were answered, as a CSV file the browser saves. */
-export function downloadCsv(answer) {
-  const url = URL.createObjectURL(new Blob([toCsv(answer.columns ?? [], answer.rows ?? [])], { type: "text/csv" }));
-  const a = document.createElement("a");
-  a.href = url; a.download = "pramanyx-answer.csv"; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 /**
- * The rows, as a grid a person can read and take away: a click on a heading sorts by it, Totals adds the sum of
- * each column of numbers, Copy and CSV carry the rows as they came (unsorted, unformatted — what was answered).
+ * The rows, as the app's own result table (`web/components/AugTable` `SqlResultTable`, drawn by `./web.js`): the hovered
+ * row lit, sort and a ▾ menu on the hovered head, Σ Totals, Copy and CSV — the table every surface of the app draws a
+ * result with (the owner, 2026-11-30: the card's hand-made copy had none of the hover, and drifted in every detail).
+ * Rows that did not come back are said, never implied.
  */
-export function ResultGrid({ answer, compact = false }) {
+export function ResultGrid({ answer }) {
   const columns = answer.columns ?? [];
   const rows = answer.rows ?? [];
   const total = typeof answer.row_count === "number" ? answer.row_count : rows.length;
-  const [by, setBy] = useState(null);                 // { at, down }
-  const [totals, setTotals] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const numeric = numericColumns(columns, rows);
-  const units = unitsOf(answer);
-  const ordered = by === null ? rows : [...rows].sort((a, b) => {
-    const x = a[by.at], y = b[by.at];
-    const p = numeric[by.at] ? numberOf(x) : null, q = numeric[by.at] ? numberOf(y) : null;
-    const less = x === y ? 0 : x === null || x === undefined ? 1 : y === null || y === undefined ? -1
-      : p !== null && q !== null ? p - q : String(x).localeCompare(String(y));
-    return by.down ? -less : less;
-  });
-  const sortBy = (at) => setBy((was) => (was?.at !== at ? { at, down: numeric[at] } : was.down === numeric[at] ? { at, down: !was.down } : null));
-  const copy = () => {
-    const text = [columns, ...rows].map((r) => r.join("\t")).join("\n");
-    navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
-  };
-  const csv = () => downloadCsv(answer);
-  const cell = { padding: compact ? "6px 10px" : "8px 12px", whiteSpace: "nowrap", borderTop: `1px solid ${line}` };
-  // A cell is 13, as every table's on the platform (2026-11-20).
-  const mono = { fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 13, fontVariantNumeric: "tabular-nums" };
-  const mark = (at) => (by?.at === at ? (by.down ? "↓" : "↑") : "↕");
-  return h("div", { style: { display: "flex", flexDirection: "column", gap: 8 } },
-    h("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" } },
-      numeric.some(Boolean) ? h("button", { type: "button", "aria-pressed": totals, style: button(totals), onClick: () => setTotals((was) => !was) },
-        totals ? "Σ Totals on" : "Σ Totals off") : null,
-      h("span", { style: { flex: "1 1 auto" } }),
-      h("button", { type: "button", style: button(false), onClick: copy }, copied ? "Copied" : "Copy"),
-      h("button", { type: "button", style: button(false), onClick: csv }, "CSV")),
-    h("div", { style: { overflowX: "auto", border: `1px solid ${line}`, borderRadius: 4 } },
-      h("table", { style: { borderCollapse: "collapse", width: "100%", fontSize: 13 } },
-        h("thead", null, h("tr", { style: { background: faint } },
-          columns.map((c, i) => h("th", {
-            key: c, scope: "col", "aria-sort": by?.at === i ? (by.down ? "descending" : "ascending") : "none",
-            style: { ...cell, borderTop: 0, padding: 0, fontWeight: 600, textAlign: numeric[i] ? "right" : "left" },
-          }, h("button", {
-            type: "button", onClick: () => sortBy(i), title: `Sort by ${c}`,
-            style: { font: "inherit", fontWeight: 600, color: "inherit", background: "transparent", border: 0, cursor: "pointer", width: "100%",
-                     padding: compact ? "6px 10px" : "8px 12px", textAlign: "inherit", whiteSpace: "nowrap" },
-          }, labelOf(c), h("span", { "aria-hidden": "true", style: { ...quiet, paddingLeft: 6 } }, mark(i))))))),
-        h("tbody", null, ordered.slice(0, ROWS_SHOWN).map((r, n) => h("tr", { key: n },
-          r.map((v, i) => h("td", { key: i, style: { ...cell, ...mono, textAlign: numeric[i] ? "right" : "left" } }, shown(v, numeric[i], units[columns[i]])))))),
-        totals ? h("tfoot", null, h("tr", { style: { background: faint } },
-          columns.map((c, i) => h("td", { key: c, style: { ...cell, ...mono, fontWeight: 600, textAlign: numeric[i] ? "right" : "left" } },
-            numeric[i] ? shown(rows.reduce((sum, r) => sum + (numberOf(r[i]) ?? 0), 0), true, units[c]) : i === 0 ? "Total" : "")))) : null)),
-    total > rows.length || rows.length > ROWS_SHOWN ? h("div", { style: { ...quiet, fontSize: 12 } },
-      `${Math.min(rows.length, ROWS_SHOWN)} of ${total} rows shown. Totals, Copy and CSV are over the ${rows.length} that came back.`) : null);
+  return h("div", { style: { display: "flex", flexDirection: "column", gap: 6, minWidth: 0 } },
+    h(WebTable, { columns, rows, units: unitsOf(answer), connection: String(answer.connection || "") }),
+    total > rows.length ? h("div", { style: { ...quiet, fontSize: 12 } },
+      `${rows.length} of ${total} rows came back. The table, its totals, Copy and CSV are over those.`) : null);
 }
 
 // ── the pane's two bodies ────────────────────────────────────────────────────────────────────────────────────

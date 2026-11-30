@@ -10,11 +10,11 @@ tools taken out, under the shell's MIT licence.
 | File | What it is |
 |---|---|
 | `profile.patch.yml` | An overlay on the shell's stock `web` profile: what is turned off, and what is added. |
-| `plugins/answer-card/` | Draws a Pramanyx answer: chart, table, SQL, how it was answered. |
+| `plugins/answer-card/` | Draws a Pramanyx answer with the app's own components — its answer view, result table and chart card (`src/web.js`) — plus the coworker's doors and foot. `harness/` draws one without the shell. |
 | `plugins/brand/` | Pramanyx's mark, name, tab icon, first-screen wording and look. |
 | `plugins/home/` | The first screen under the question box, and the read-only relay it reads Pramanyx through. |
 | `skills/` | The agent's how-tos for a situation — a schedule, helpers, an email, a memory — read when they fit. |
-| `build.sh` | Bundles each plugin's browser half; the card carries the chart resolver from `web/components/charts/vega`. |
+| `build.sh` | Bundles each plugin's browser half; the card carries the app's components from `web/`, and the app's stylesheet scoped to them (`webcss.mjs`). |
 | `start.sh` | Installs the plugins into the shell's profile and serves the page. |
 
 ## What is off, and why

@@ -15,14 +15,27 @@ for plugin in "$here"/plugins/*/; do
   plugin=${plugin%/}
   [ -f "$plugin/src/client.js" ] || continue
   id=$(node -p "require('$plugin/package.json').name")
-  NODE_PATH="$modules" npx -y esbuild@0.25.5 "$plugin/src/client.js" \
-    --bundle --format=cjs --platform=browser --minify \
-    --external:react --external:react-dom --external:react/jsx-runtime --external:@deepseek-ai/dsh-client-ui-primitives \
-    --loader:.png=dataurl \
-    "--alias:@=$here/../web" '--define:process.env.NODE_ENV="production"' \
-    --log-level=warning --outfile="$tmp/bundle.cjs"
+  bundle() {
+    NODE_PATH="$modules" npx -y esbuild@0.25.5 "$plugin/src/client.js" \
+      --bundle --format=cjs --platform=browser --minify \
+      --external:react --external:react-dom --external:react/jsx-runtime --external:@deepseek-ai/dsh-client-ui-primitives \
+      --loader:.png=dataurl --loader:.css=text \
+      "--alias:@=$here/../web" "--alias:pramanyx-web-css=$1" '--define:process.env.NODE_ENV="production"' \
+      --log-level=warning --outfile="$tmp/bundle.cjs" ${2:+"--metafile=$2"}
+  }
+  # 2026-11-30 — a plugin that draws the web app's own components (the answer card, `src/web.js`) carries the app's own
+  # stylesheet, scoped to them (`webcss.mjs`). Its utilities are the ones the modules it bundles use, so the bundle is
+  # drawn once to learn them, then again with the stylesheet in it.
+  : > "$tmp/none.css"
+  bundle "$tmp/none.css" "$tmp/meta.json"
+  if grep -q '"src/web.js"\|/src/web.js"' "$tmp/meta.json"; then
+    node "$here/webcss.mjs" "$tmp/meta.json" "$tmp/web.css"
+    bundle "$tmp/web.css"
+  fi
   {
-    printf 'window.__ModuleLoader__.load({id:"%s",factory:(require)=>{var module={exports:{}};var exports=module.exports;\n' "$id"
+    # `process`, for the web app's modules that read one the app's own bundler fills in (next/link's base path): the
+    # bundle's own, empty, never the page's
+    printf 'window.__ModuleLoader__.load({id:"%s",factory:(require)=>{var module={exports:{}};var exports=module.exports;var process={env:{}};\n' "$id"
     cat "$tmp/bundle.cjs"
     printf '\nreturn module.exports;}});\n'
   } > "$plugin/lib/client.js"

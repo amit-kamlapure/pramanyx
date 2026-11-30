@@ -28,6 +28,10 @@ export interface DrawArgs {
   /** The viewer's own number format (`<Chart>`'s chrome), over the custom one. */
   userFormat?: string | null;
   keptColors?: ValueColors | null;
+  /** What the answer says each column is (`{revenue_usd: "currency:USD"}`), before any guess from a column's name or the
+   *  organisation's currency: the axis of an answer in dollars says "$" wherever it is drawn (2026-11-30: the app's chart
+   *  read the unit only from its settings, so the coworker's card, drawn with this same chart, lost its "$"). */
+  columnUnits?: Record<string, string> | null;
 }
 
 /**
@@ -67,13 +71,13 @@ export function dressed(spec: Record<string, unknown>, custom: ChartCustom | nul
 
 /** The spec `<Chart>` draws for a result, or null where the result has no honest chart in it. */
 export function resolveChart({ columns, rows, chartType, chartConfig, showLabels, custom = null, exhibit = null, measure = null,
-  userFormat = null, keptColors = null }: DrawArgs): DrawnSpec | null {
+  userFormat = null, keptColors = null, columnUnits = null }: DrawArgs): DrawnSpec | null {
   // Tier 3 first — the four forms Vega-Lite cannot express are hand-authored Vega.
   const t3 = resolveTier3Spec({ columns, rows, chartType: String(chartType ?? ""), emphasis: exhibit?.emphasis ?? null });
   if (t3) return { spec: t3.spec, defaultH: t3.defaultH, xCategories: 0, tier: 3, resolved: t3.resolved };
 
   const v = resolveVegaSpec({
-    columns, rows, chartType, showLabels, exhibit, measure, names: namesOf(chartConfig),
+    columns, rows, chartType, showLabels, exhibit, measure, names: namesOf(chartConfig), columnUnits,
     format: userFormat ?? custom?.format ?? null,
     xTitle: custom?.xTitle ?? null,
     yTitle: custom?.yTitle ?? null,
@@ -100,7 +104,7 @@ export function resolveChart({ columns, rows, chartType, chartConfig, showLabels
     if (retreat === String(chartType ?? "auto") && !custom && !userFormat && !exhibit) continue;
     const bare = resolveVegaSpec({
       // `measure` survives the retreat: it is the user's intent, not styling.
-      columns, rows, chartType: retreat, showLabels, exhibit: null, measure, names: namesOf(chartConfig),
+      columns, rows, chartType: retreat, showLabels, exhibit: null, measure, names: namesOf(chartConfig), columnUnits,
       format: null, xTitle: null, yTitle: null, orient: null, transform: null,
     });
     if (bare) return { spec: bare.spec, defaultH: bare.defaultH, xCategories: bare.xCategories, tier: 1, resolved: bare.resolved };

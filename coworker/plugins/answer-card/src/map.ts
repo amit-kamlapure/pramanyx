@@ -1,15 +1,11 @@
 /**
- * A map answer in the coworker's card: the shared map (`web/components/charts/geo/mapDrawing.ts`), with MapLibre, the shapes and the
- * organisation's base map served by this page's own server (`lib/index.js`).
+ * Where a map answer in the coworker's card reads MapLibre, the shapes and the organisation's base map: this page's own
+ * server (`lib/index.js`). The map itself is the app's (`web/components/charts/geo/AnswerMap`, drawn by the app's chart
+ * card), told this place by `./web.js`.
  */
-import { drawAnswerMap, mapHost, type MapRequest, type MapTokens } from "@/components/charts/geo/mapDrawing";
+import { mapHost } from "@/components/charts/geo/mapDrawing";
 
 export { mapLayout, measureOf, type MapRequest, type MapTokens } from "@/components/charts/geo/mapDrawing";
 
 const HERE = "/pramanyx-map";
-const HOST = mapHost({ files: HERE, baseUrl: () => `${HERE}/base`, shapeUrl: (set) => `${HERE}/shapes/${set}.json` });
-
-/** Draw the map for `req` into `box`. Returns what removes it, or null when the rows have no honest map. */
-export function drawMap(box: HTMLElement, req: MapRequest, tokens: Omit<MapTokens, "small">): (() => void) | null {
-  return drawAnswerMap(box, req, { ...tokens, small: "12px" }, HOST);
-}
+export const HOST = mapHost({ files: HERE, baseUrl: () => `${HERE}/base`, shapeUrl: (set) => `${HERE}/shapes/${set}.json` });

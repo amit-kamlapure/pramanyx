@@ -40,6 +40,9 @@ export const READS = [
   // A person's chart choices for their answers (2026-11-20, one chart editor): the platform's own editor, opened beside
   // the conversation at `/chart/<answer id>`, keeps them under scope "coworker"; the answer card reads them to draw.
   /^\/viz-configs$/,
+  // The confirmed currency of an answer's dataset (2026-11-30): the answer card draws with the app's own components, which
+  // write an amount in that currency — "$48,281.45" over theLook — and plainly when no person has confirmed one.
+  /^\/business-profile\/currency$/,
 ];
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";

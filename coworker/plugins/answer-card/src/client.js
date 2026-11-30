@@ -12,14 +12,16 @@
  * and for every tool a named row in the list of steps, so the work reads down as what was done and what it came
  * to. Nothing here calls Pramanyx, a model or the network: it reads the result the tool already returned.
  */
-import { createElement as h, useEffect, useRef, useState } from "react";
+// first, before the web app's modules: this page is the coworker's (`./hosted.js`)
+import "./hosted.js";
+import { Fragment, createElement as h, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { readAgainIn, statusWords, whatHappens } from "./runs.js";
 import { deckOf } from "./deck.js";
 import { driveFilesOf } from "./drive.js";
 import { ABOUT_TO, DOES, PREFIX, STAGED, saidOf, stagedOf, turnedDown } from "./steps.js";
-import { drawChart, labelOf, numericColumns } from "./chart";
-import { watchTheme } from "../../../../web/components/charts/vega/themeWatch";
+import { labelOf, numericColumns } from "./chart";
+import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebFigure, readEnvelope } from "./web.js";
 import { follow, isDeepRecord, reportFacts, reportOf } from "./report.js";
 import { envelopeOf, partsOf, sectionsOf } from "./envelope.js";
 import { unstatedFigures } from "../../../../web/lib/statedFigures";
@@ -36,7 +38,6 @@ const TOOL = "mcp__pramanyx__ask";
  * same door in the same shape. The agents are a person's own and change, so their names cannot be listed here.
  */
 const ANSWERS = /^mcp__pramanyx__ask(_[a-z0-9_]+)?$/;
-const ROWS_SHOWN = 50;
 
 /** The tool result's text, whichever of the shell's two shapes carries it. */
 function resultText(block) {
@@ -76,50 +77,6 @@ function inOneShape(answer) {
   if (out.answer == null && typeof out.headline === "string" && out.headline) out.answer = out.headline;
   if (out.has_receipt == null && out.receipt_id) out.has_receipt = true;
   return out;
-}
-
-/**
- * The chart, drawn to the width it has — and drawn again when that width changes. A chart is laid out for a width
- * in pixels when it is drawn; when the right-hand pane opened and the conversation narrowed, the chart kept its
- * old width and ran off the edge of its card.
- */
-function Chart({ answer, viz }) {
-  const box = useRef(null);
-  const [none, setNone] = useState(false);
-  const [width, setWidth] = useState(0);
-  // Drawn again in the page's colours when it turns light or dark — the app's charts follow the same rule
-  // (`web/components/charts/vega/themeWatch.ts`): read once, the labels stayed the old theme's grey.
-  const [turned, setTurned] = useState(0);
-  useEffect(() => watchTheme(() => setTurned((n) => n + 1)), []);
-  useEffect(() => {
-    const el = box.current;
-    if (!el || typeof ResizeObserver === "undefined") return undefined;
-    let waiting = 0;
-    const watch = new ResizeObserver(() => {
-      clearTimeout(waiting);
-      waiting = setTimeout(() => setWidth(Math.floor(el.clientWidth)), 120);
-    });
-    watch.observe(el);
-    return () => { clearTimeout(waiting); watch.disconnect(); };
-  }, []);
-  useEffect(() => {
-    if (!box.current) return undefined;
-    let remove = null;
-    try {
-      remove = drawChart(box.current, {
-        columns: answer.columns ?? [], rows: answer.rows ?? [], chart_type: answer.chart_type,
-        chart_config: answer.chart_config, column_units: unitsOf(answer), title: null, viz,
-      });
-    } catch {
-      remove = null;
-    }
-    setNone(!remove);
-    return () => { if (remove) remove(); };
-  }, [answer, viz, width, turned]);
-  return h("div", { style: { minWidth: 0 } },
-    h("div", { ref: box, style: { width: "100%", minHeight: none ? 0 : 220, overflow: "hidden" } }),
-    none ? h("div", { style: { ...quiet, padding: "8px 0" } },
-      "These rows have no chart worth drawing. The table has them.") : null);
 }
 
 function Sql({ answer }) {
@@ -985,20 +942,12 @@ const SCHEDULES = /^mcp__pramanyx__schedule(_question)?$/;
  * platform's one line on whether the figures may still change. How it was answered is the analysis's own page.
  */
 function RunAnswer({ answer, provisional }) {
-  const [table, setTable] = useState(false);
   const one = (answer.rows ?? []).length === 1;
-  const count = typeof answer.row_count === "number" ? answer.row_count : (answer.rows ?? []).length;
   const unsaid = one ? unsaidOf(answer, [answer.headline]) : [];
   return h("div", { "data-pramanyx-run-answer": "", style: { display: "flex", flexDirection: "column", gap: 6 } },
     answer.headline ? h("div", { style: { fontSize: 15, fontWeight: 600, lineHeight: 1.4 } }, answer.headline) : null,
-    one ? (unsaid.length ? h(Figures, { answer, only: unsaid }) : null)
-    : h("div", { style: { background: surface, borderRadius: 10, padding: "8px 10px 4px 14px" } },
-      table ? h("div", { style: { padding: "4px 0 6px" } }, h(ResultGrid, { answer, compact: true })) : h(Chart, { answer }),
-      h("div", { style: { display: "flex", alignItems: "center", gap: 12, marginTop: 4 } },
-        h("button", { type: "button", className: "pramanyx-link", "aria-expanded": table, onClick: () => setTable((was) => !was) },
-          table ? "Show the chart" : "Show as a table"),
-        h("span", { style: { flex: "1 1 auto" } }),
-        h("span", { style: { ...quiet, fontSize: 12 } }, `${count} ${count === 1 ? "row" : "rows"}`))),
+    // the rows as the app draws them, the table a click away under "Source data" (`Figure`)
+    one ? (unsaid.length ? h(Figures, { answer, only: unsaid }) : null) : h(Figure, { answer }),
     provisional ? h("div", { style: { ...quiet, fontSize: 12 } }, provisional) : null);
 }
 
@@ -1239,6 +1188,8 @@ const STEPS_LOOK = `
   opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent);
 }
 .pramanyx-icon:disabled { cursor: default; opacity: 0.3; }
+/* the PDF is a link: inside the app's answer view, the app's own link colour would turn it blue */
+a.pramanyx-icon { color: inherit; }
 .pramanyx-mark {
   font: inherit; font-size: 12px; line-height: 18px; height: 20px; padding: 0 6px; margin: 0 0 0 4px; border-radius: 4px;
   cursor: pointer; color: inherit; vertical-align: 1px; white-space: nowrap;
@@ -1476,18 +1427,6 @@ function rich(text) {
   });
 }
 
-/** "Total gmv eur by platform": what an exhibit of one measure over one dimension is of, from its own columns. */
-function titleOf(answer) {
-  const columns = answer.columns ?? [];
-  if (columns.length !== 2) return "";
-  const numeric = numericColumns(columns, answer.rows ?? []);
-  if (!numeric[0] && !numeric[1]) return "";
-  // Two numbers: the first is what the rows are broken down by (review score), the second what was counted for each.
-  // The chart draws them that way round (`resolveSpec`: the measure is never the band).
-  const [measureAt, byAt] = numeric[0] && numeric[1] ? [1, 0] : numeric[0] ? [0, 1] : [1, 0];
-  return `${labelOf(columns[measureAt])} by ${labelOf(columns[byAt]).toLowerCase()}`;
-}
-
 /**
  * One row of numbers is a figure, not a chart and not a one-line table: each number set large under its name, and
  * what is not a number said beside it. The Data Canvas shows a single-row answer this way. Set out plainly, never in
@@ -1541,65 +1480,23 @@ function Caution({ said }) {
 }
 
 /**
- * The box an answer's rows are drawn in: a title, the chart — or the table, from the icon in its corner, or as the
- * person set it up in the platform's chart editor (`viz`) — and the count of rows. `edit` is the stored answer whose
- * chart the editor keeps a choice against; an answer never stored, or a result cited inside one, offers no editor.
+ * An answer's rows as the app draws them (`./web.js` → `web/components/answer/ResultFigure`): its caption and source
+ * line, the chart — or the table, when the rows want one, or as the person set it up in the app's chart editor (`viz`) —
+ * with the chart card's own hover pencil, which opens that editor beside the conversation for a stored answer (`edit`;
+ * an answer never stored, or a result cited inside one, offers no editor). Its "Source data" opens the rows in place, in
+ * the app's own table (2026-11-30: the card's own box, corners, title row and labels were a copy, and drifted).
  */
-function Box({ answer, title, viz = null, edit = "" }) {
+function Figure({ answer, viz = null, edit = "", asked = "" }) {
   const [table, setTable] = useState(false);
-  const count = typeof answer.row_count === "number" ? answer.row_count : (answer.rows ?? []).length;
-  return h("div", { style: { background: surface, borderRadius: 10, padding: "10px 10px 6px 16px" } },
-    h("div", { style: { display: "flex", alignItems: "center", gap: 2, minHeight: 30 } },
-      h("div", { style: { flex: "1 1 auto", minWidth: 0, fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, title),
-      h("button", { type: "button", className: "pramanyx-icon", "aria-label": "Show as a table", title: "Show as a table", "aria-expanded": table, onClick: () => setTable((was) => !was) }, h(Glyph, { d: GLYPH.table })),
-      // The platform's one chart editor, beside the conversation (2026-11-20): an answer never stored has nothing it
-      // can keep a choice against, so it offers none.
-      hasPane() && edit ? h("button", { type: "button", className: "pramanyx-icon", "aria-label": "Edit visualization", title: "Edit visualization",
-        onClick: () => openBeside("page", `/chart/${encodeURIComponent(edit)}`) }, h(Glyph, { d: GLYPH.edit })) : null),
-    h("div", { style: { paddingRight: 6 } },
-      table || viz?.shown?.as === "table" ? h("div", { style: { padding: "6px 0 8px" } }, h(ResultGrid, { answer }))
-        : h(Chart, { answer, viz })),
-    h("div", { style: { ...quiet, fontSize: 12, textAlign: "right", padding: "2px 6px 4px 0" } }, `${count} ${count === 1 ? "row" : "rows"}`));
-}
-
-/** The figures an answer rests on, as the analyst stated them (the envelope's `figures`): each value set large under its
- *  label, its note beside it — set out plainly, as a one-row answer's figures are (`Figures`). */
-function Stated({ figures }) {
-  return h("div", { "data-pramanyx-figures": "", style: { display: "flex", flexWrap: "wrap", gap: "14px 36px", padding: "2px 0 4px" } },
-    figures.map((f, i) => h("div", { key: i, style: { minWidth: 0 } },
-      f.label ? h("div", { style: { ...quiet, fontSize: 12 } }, f.label) : null,
-      h("div", { style: { fontSize: 22, fontWeight: 600, lineHeight: 1.3, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" } }, f.value),
-      f.note ? h("div", { style: { ...quiet, fontSize: 12 } }, f.note) : null)));
-}
-
-/** A fact's reading, as the platform's answer view says it: a mark with its meaning on hover, never the word. */
-const FACT_MARK = { good: ["Reads well", "#3d9a50"], warn: ["Worth a look", "#d6a02f"], bad: ["Reads badly", "#d64545"] };
-
-/**
- * The parts the conversation composed (`present`), drawn as the platform's answer view draws them, after the figures:
- * fact rows (label, value, a mark for its reading), a status, a section, a progress count (2026-11-30: the coworker drew
- * none of them, the web drew them above the headline).
- */
-function Parts({ parts }) {
-  return h("div", { "data-pramanyx-parts": "", style: { display: "flex", flexDirection: "column", gap: 10 } },
-    parts.map((p, i) => {
-      if (p.kind === "fact_set") {
-        return h("div", { key: i, style: { display: "flex", flexDirection: "column", gap: 4 } },
-          p.title ? h(Label, null, p.title) : null,
-          p.facts.map((f, j) => h("div", { key: j, style: { display: "flex", gap: 8, alignItems: "baseline", fontSize: 13 } },
-            h("span", { style: { ...quiet, width: 148, flexShrink: 0 } }, f.label),
-            h("span", { style: { fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" } }, f.value),
-            FACT_MARK[f.status] ? h("span", { "data-pramanyx-fact-mark": "", title: FACT_MARK[f.status][0], "aria-label": FACT_MARK[f.status][0],
-              style: { width: 6, height: 6, borderRadius: 3, flexShrink: 0, alignSelf: "center", background: FACT_MARK[f.status][1] } }) : null)));
-      }
-      if (p.kind === "status") return h("div", { key: i, style: { ...quiet, fontSize: 13 } }, p.label);
-      if (p.kind === "section") {
-        return h("div", { key: i, style: { display: "flex", flexDirection: "column", gap: 4 } },
-          p.title ? h(Label, null, p.title) : null, p.body ? prose(p.body) : null);
-      }
-      if (p.kind === "progress") return h("div", { key: i, style: { ...quiet, fontSize: 13 } }, `${p.label} ${p.done}/${p.total}`);
-      return null;
-    }));
+  return h("div", { "data-pramanyx-figure": "", style: { display: "flex", flexDirection: "column", gap: 8, minWidth: 0 } },
+    h(WebFigure, {
+      question: String(answer.question || asked || ""), columns: answer.columns ?? [], rows: answer.rows ?? [], sql: answer.sql || null,
+      chartType: answer.chart_type ?? null, chartConfig: { ...(answer.chart_config ?? {}), column_units: unitsOf(answer) },
+      onShowSource: () => setTable((was) => !was),
+      onEdit: hasPane() && edit ? () => openBeside("page", `/chart/${encodeURIComponent(edit)}`) : null,
+      settings: viz, connection: String(answer.connection || answer.receipt?.artifact?.conn_id || ""),
+    }),
+    table ? h(ResultGrid, { answer }) : null);
 }
 
 /** A section's label, on the platform's scale (12). */
@@ -1627,6 +1524,8 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
   const [onward, setOnward] = useState(false);
   const [emailing, setEmailing] = useState(false);
   const [how, setHow] = useState(false);
+  // the rows a chart's "Source data" opened, in place (the app opens them in its side panel)
+  const [seenRows, setSeenRows] = useState(null);
   // An answer over the Sheets connection read spreadsheets: each opens as itself, beside the conversation.
   const overSheets = String(answer.connection || answer.receipt?.artifact?.conn_id || "") === "sheets";
   useEffect(() => { if (overSheets) sheetsByTable().then(setSheets); }, [overSheets]);
@@ -1719,68 +1618,18 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
     tables.length > OBJECTS_SHOWN ? h("button", { key: "more", type: "button", className: "pramanyx-mark", "aria-expanded": allObjects, onClick: () => setAllObjects((was) => !was) },
       allObjects ? "fewer" : `+${tables.length - OBJECTS_SHOWN}`) : null,
   ] : [];
-  const theRows = main && !figure ? h(Box, { answer: main, title: titleOf(main), viz, edit: stored }) : null;
-  const theFigures = figure && unsaid.length ? h(Figures, { answer: main, only: unsaid }) : null;
-  // On the platform's scale, as its answers are (2026-11-20): the headline is the verdict sentence (18), the words are
-  // read at 14, a section's label is 12, a figure 22, and a row or a cell 13.
-  return h("div", { ...(S ? { "data-pramanyx-envelope": "" } : {}), ...(deep ? { "data-pramanyx-deep-report": "" } : {}),
-                    style: { display: "flex", flexDirection: "column", gap: 14, margin: "10px 0 6px", fontSize: 14, lineHeight: 1.6 } },
-    lead.head ? h("div", { role: "heading", "aria-level": 3, style: { fontSize: 18, fontWeight: 600, lineHeight: 1.35 } }, rich(lead.head)) : null,
-    h(Caution, { said: cautions }),
-    // no "Narrative" label over the answer, as the platform's answer has none (the user, 2026-11-30: "Who needs to read
-    // this when the whole point is an investigation?") — who wrote what is on the receipt
-    lead.rest ? prose(lead.rest) : null,
-    S
-      ? (S.body || stoodOn.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
-          S.body ? prose(S.body) : null, stoodOn.length ? h("div", null, stoodOn) : null) : null)
-      : (words || stoodOn.length ? h("div", null, rich(words), stoodOn) : null),
-    deep?.period.length ? h("div", { style: { ...quiet, fontSize: 12 } }, deep.period.join(" · ")) : null,
-    // The figures it rests on, as stated; with none stated, a one-row answer's figures its words leave out.
-    S && S.figures.length ? h(Stated, { figures: S.figures }) : theFigures,
-    S && S.parts.length ? h(Parts, { parts: S.parts }) : null,
-    // The results it cites, each the claim the reader takes from it over its rows.
-    ...(S ? S.exhibits.map((x, i) => h("div", { key: `x-${i}`, "data-pramanyx-exhibit": "", style: { display: "flex", flexDirection: "column", gap: 8 } },
-      x.claim ? h("div", null, rich(x.claim)) : null,
-      h(Box, { answer: x.answer, title: titleOf(x.answer) }))) : []),
-    theRows,
-    theRows ? h(Provenance, { kind: "Computed", words: ["from the executed query", `${rows.length.toLocaleString("en-US")} ${rows.length === 1 ? "row" : "rows"}`,
-      read.length ? `reads ${read.join(", ")}` : ""].filter(Boolean).join(" · ") }) : null,
-    standsOut.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
-      h(Label, null, "What stands out"),
-      standsOut.map((point, i) => h("div", { key: i }, rich(point)))) : null,
-    deep?.closing ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
-      h(Label, null, "Bottom line"), prose(deep.closing)) : null,
-    deep?.recs.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
-      h(Label, null, "Recommended actions"),
-      h("ul", { style: { margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 2 } }, deep.recs.map((r, i) => h("li", { key: i }, rich(r))))) : null,
-    // What qualifies the answer, and what the evidence did not settle — withheld is said, never implied.
-    S && (S.caveats.length || S.gaps) ? h("div", { "data-pramanyx-caveats": "", style: { display: "flex", flexDirection: "column", gap: 6 } },
-      h(Label, null, "Caveats"),
-      h("ul", { style: { margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 2 } },
-        S.caveats.map((c, i) => h("li", { key: i }, rich(c))),
-        S.gaps ? h("li", { key: "gaps" }, `Not settled: ${S.gaps}`) : null)) : null,
-    S && S.path ? h("div", { "data-pramanyx-path": "", title: S.why || undefined, style: { ...quiet, fontSize: 12 } },
-      `How it was answered: ${S.path}`) : null,
-    deep ? h(AnsweredEarly, { text: deep.text }) : null,
-    // Follow-ups, folded: the questions to ask next, and under them what this answer can become.
-    h("div", { "data-pramanyx-onward": "", style: { display: "flex", flexDirection: "column" } },
-      h("button", { type: "button", className: "pramanyx-fold", "aria-expanded": onward, onClick: () => setOnward((was) => !was) },
-        asks.length ? `Follow-ups · ${asks.length}` : "Follow-ups", h(Fold, { open: onward })),
-      onward ? [
-        ...asks.map((question, i) => h("button", {
-          key: `q-${i}`, type: "button", className: "pramanyx-ask", title: "Writes this question into the box. Nothing is asked until you send it.",
-          onClick: () => { if (!draft(question)) navigator.clipboard?.writeText(question); },
-        }, question)),
-        h("div", { key: "next", role: "group", "aria-label": "What this answer can become",
-                   style: { display: "flex", flexWrap: "wrap", gap: 14, padding: asks.length ? "8px 0 2px" : "4px 0 2px", fontSize: 13 } },
-          h("button", { type: "button", className: "pramanyx-link", "aria-expanded": emailing, onClick: () => setEmailing((was) => !was) }, "Email this"),
-          becomes.map(([label, path, hint]) => h("button", { key: label, type: "button", className: "pramanyx-link", title: hint,
-            onClick: () => openBeside("page", path) }, label))),
-        emailing ? h(Draft, { key: "email", draft: emailOf(answer, S) }) : null,
-      ] : null),
-    // The answer's foot (the user, 2026-11-20: "except thumbs up/down and copy, I dont [want] anything here. Keep the
-    // download option as PDF.. Let Source show both data + SQL.."): right, wrong, copy, the PDF, and its source.
-    h(Feedback, { answer, extras: [
+  // What this answer can become, opened beside the conversation; and the draft that "Email this" opens.
+  const doors = [
+    h("button", { key: "email", type: "button", className: "pramanyx-link", "aria-expanded": emailing, onClick: () => setEmailing((was) => !was) }, "Email this"),
+    ...becomes.map(([label, path, hint]) => h("button", { key: label, type: "button", className: "pramanyx-link", title: hint,
+      onClick: () => openBeside("page", path) }, label)),
+  ];
+  const emailDraft = emailing ? h(Draft, { key: "email-draft", draft: emailOf(answer, S) }) : null;
+  const ask = (question) => { if (!draft(question)) navigator.clipboard?.writeText(question); };
+  // The answer's foot (the user, 2026-11-20: "except thumbs up/down and copy, I dont [want] anything here. Keep the
+  // download option as PDF.. Let Source show both data + SQL.."): right, wrong, copy, the PDF, and its source.
+  const foot = [
+    h(Feedback, { key: "feedback", answer, extras: [
       h("button", { key: "copy", type: "button", className: "pramanyx-icon", "aria-label": copied ? "Copied" : "Copy the answer", title: copied ? "Copied" : "Copy the answer", onClick: copy }, h(Glyph, { d: GLYPH.copy })),
       stored ? h("a", { key: "pdf", className: "pramanyx-icon", download: "", "aria-label": "Download as PDF", title: "Download as PDF",
                         href: `/pramanyx/investigations/${encodeURIComponent(stored)}/export?format=pdf` }, h(Glyph, { d: GLYPH.download }))
@@ -1792,16 +1641,103 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
         : sources ? h("button", { key: "source", type: "button", className: "pramanyx-source", "aria-expanded": open === "source",
                                   onClick: () => toggle("source") }, `${sources} ${sources === 1 ? "source" : "sources"}`) : null,
     ] }),
-    open === "nopdf" ? h("div", { style: { ...quiet, fontSize: 12 } },
+    open === "nopdf" ? h("div", { key: "nopdf", style: { ...quiet, fontSize: 12 } },
       "This answer was not stored, so there is no PDF of it. Its rows download as CSV under its source.") : null,
-    open === "source" ? h("div", { "data-pramanyx-source": "", style: { display: "flex", flexDirection: "column", gap: 10, paddingBottom: 4 } },
+    open === "source" ? h("div", { key: "source", "data-pramanyx-source": "", style: { display: "flex", flexDirection: "column", gap: 10, paddingBottom: 4 } },
       rows.length ? h(ResultGrid, { answer: main }) : null,
       h(Sql, { answer: { sql } }),
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: 14 } },
         receipt && hasPane() ? h("button", { type: "button", className: "pramanyx-link", title: "The app's own page for how this number was produced",
           onClick: () => openBeside("page", pageFor.receipt(receipt)) }, "Why this number") : null,
         h("button", { type: "button", className: "pramanyx-link", "aria-expanded": how, onClick: () => setHow((was) => !was) }, "How it was answered")),
-      how ? h(How, { answer, whole }) : null) : null);
+      how ? h(How, { answer, whole }) : null) : null,
+  ];
+
+  if (S) {
+    // THE APP'S OWN ANSWER VIEW (the owner, 2026-11-30: "why do we have to repeat things here.."): the envelope, drawn by
+    // `web/components/answer/AnswerView` in its one order, and what only the coworker has handed in by its place in it —
+    // what the platform found wrong (`alert`), the marks that open what the answer stood on (`bodyNote`), a deep
+    // analysis's period, bottom line and actions (`meta`, `evidence`), its doors beside the conversation (`onward`), and
+    // its foot. A chart's "Source data" opens its rows in place, under the results (`evidence`).
+    const units = unitsOf(answer);
+    const chart = env.chart && typeof env.chart === "object" ? env.chart : { chart_type: answer.chart_type || "auto", chart_config: answer.chart_config ?? {} };
+    const told = readEnvelope({
+      ...env,
+      headline: env.headline || env.error || answer.answer || answer.question || "Answer",
+      // a query that found no rows carries no grid in its envelope: its result still says "0 rows"
+      grid: env.grid ?? (!S.exhibits.length && answer.sql && (answer.columns ?? []).length ? { columns: answer.columns, rows: answer.rows ?? [] } : null),
+      chart: { ...chart, chart_config: { ...(chart.chart_config ?? {}), column_units: { ...units, ...(chart.chart_config?.column_units ?? {}) } } },
+      follow_ups: S.followUps,
+      // an exhibit's own caveats are the answer's too, as the card always said them: the app's view draws the envelope's
+      // alone, so they are handed in with them (none twice, none the amber line already said)
+      caveats: S.caveats,
+    });
+    const closing = deep && (deep.closing || deep.recs.length) ? [
+      deep.closing ? h(BriefSection, { key: "closing", label: "Bottom line" }, h(BriefProse, { text: deep.closing })) : null,
+      deep.recs.length ? h(BriefSection, { key: "recs", label: "Recommended actions" }, h(BriefBullets, { items: deep.recs })) : null,
+    ] : [];
+    const evidence = [
+      seenRows ? h("div", { key: "rows", "data-pramanyx-shown-source": "" }, h(ResultGrid, { answer: { columns: seenRows.columns, rows: seenRows.rows } })) : null,
+      ...closing,
+    ].filter(Boolean);
+    return h("div", { "data-pramanyx-envelope": "", ...(deep ? { "data-pramanyx-deep-report": "" } : {}), style: { margin: "10px 0 6px" } },
+      h(WebAnswer, {
+        answer: told, standsOut,
+        alert: wrong.length ? h(CautionLine, null, wrong.join(checked ? " " : "; ")) : undefined,
+        bodyNote: stoodOn.length ? h("div", { "data-pramanyx-marks": "" }, stoodOn) : undefined,
+        meta: deep?.period.length ? h("div", { className: "aug-fs-xs", style: { color: "var(--t3)" } }, deep.period.join(" · ")) : undefined,
+        evidence: evidence.length ? h(Fragment, null, evidence) : undefined,
+        how: deep ? h(AnsweredEarly, { text: deep.text }) : undefined,
+        onward: h(Fragment, null, h("div", { style: { display: "flex", flexWrap: "wrap", gap: 14, fontSize: 13 } }, doors), emailDraft),
+        foot: h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } }, foot),
+        onFollowUp: ask,
+        onShowSource: (data) => setSeenRows((was) => (was && was.title === data.title ? null : data)),
+        chartEdit: hasPane() && stored ? () => openBeside("page", `/chart/${encodeURIComponent(stored)}`) : null,
+        chartSettings: viz, connection,
+      }));
+  }
+
+  const theRows = main && !figure ? h(Figure, { answer: main, viz, edit: stored, asked }) : null;
+  const theFigures = figure && unsaid.length ? h(Figures, { answer: main, only: unsaid }) : null;
+  // A result with no envelope — from a platform older than it — is drawn as it was: the headline, the words, the rows,
+  // what stands out. On the platform's scale (2026-11-20): the headline 18, the words 14, a label 12, a figure 22.
+  return h("div", { ...(deep ? { "data-pramanyx-deep-report": "" } : {}),
+                    style: { display: "flex", flexDirection: "column", gap: 14, margin: "10px 0 6px", fontSize: 14, lineHeight: 1.6 } },
+    lead.head ? h("div", { role: "heading", "aria-level": 3, style: { fontSize: 18, fontWeight: 600, lineHeight: 1.35 } }, rich(lead.head)) : null,
+    h(Caution, { said: cautions }),
+    // no "Narrative" label over the answer, as the platform's answer has none (the user, 2026-11-30: "Who needs to read
+    // this when the whole point is an investigation?") — who wrote what is on the receipt
+    lead.rest ? prose(lead.rest) : null,
+    words || stoodOn.length ? h("div", null, rich(words), stoodOn) : null,
+    deep?.period.length ? h("div", { style: { ...quiet, fontSize: 12 } }, deep.period.join(" · ")) : null,
+    // a one-row answer's figures its words leave out
+    theFigures,
+    theRows,
+    theRows ? h(Provenance, { kind: "Computed", words: ["from the executed query", `${rows.length.toLocaleString("en-US")} ${rows.length === 1 ? "row" : "rows"}`,
+      read.length ? `reads ${read.join(", ")}` : ""].filter(Boolean).join(" · ") }) : null,
+    standsOut.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+      h(Label, null, "What stands out"),
+      standsOut.map((point, i) => h("div", { key: i }, rich(point)))) : null,
+    deep?.closing ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+      h(Label, null, "Bottom line"), prose(deep.closing)) : null,
+    deep?.recs.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+      h(Label, null, "Recommended actions"),
+      h("ul", { style: { margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 2 } }, deep.recs.map((r, i) => h("li", { key: i }, rich(r))))) : null,
+    deep ? h(AnsweredEarly, { text: deep.text }) : null,
+    // Follow-ups, folded: the questions to ask next, and under them what this answer can become.
+    h("div", { "data-pramanyx-onward": "", style: { display: "flex", flexDirection: "column" } },
+      h("button", { type: "button", className: "pramanyx-fold", "aria-expanded": onward, onClick: () => setOnward((was) => !was) },
+        asks.length ? `Follow-ups · ${asks.length}` : "Follow-ups", h(Fold, { open: onward })),
+      onward ? [
+        ...asks.map((question, i) => h("button", {
+          key: `q-${i}`, type: "button", className: "pramanyx-ask", title: "Writes this question into the box. Nothing is asked until you send it.",
+          onClick: () => ask(question),
+        }, question)),
+        h("div", { key: "next", role: "group", "aria-label": "What this answer can become",
+                   style: { display: "flex", flexWrap: "wrap", gap: 14, padding: asks.length ? "8px 0 2px" : "4px 0 2px", fontSize: 13 } }, doors),
+        emailDraft,
+      ] : null),
+    ...foot);
 }
 
 /** Who wrote what, said as the platform's answer says it (`web/components/ChatMessage.tsx`, `answer/AnswerView`): the
