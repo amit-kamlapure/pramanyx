@@ -778,6 +778,28 @@ def update_column(table: str, column: str, description: str | None = None,
 
 # ── Enrichment ────────────────────────────────────────────────────────────────
 
+#: Words a column note uses to say what any column is, which tell a SQL writer nothing about this one.
+_GENERIC_NOTE_WORDS = frozenset(
+    "a an the of for to this that it its is are was were be or and in on at by as with which each one row record "
+    "unique identifier identifies id key primary foreign reference references code name display human readable "
+    "timestamp date time when value field column table entry associated belongs belonging given specific "
+    "classification type label item".split())
+
+
+def _note_words(text: str) -> set[str]:
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[a-z]+", text.lower())}
+
+
+def restates_the_name(description: str, table: str, column: str) -> bool:
+    """Whether a column's note only says its name back — "products.id: Unique identifier for the product.",
+    "products.name: Display name of the product." Sent beside a schema that already names the column, such a note is
+    filler (2026-11-30: most of a 5,500-character COLUMN NOTES block for a revenue question). A note with any word
+    beyond the column's, its table's and the generic ones is kept."""
+    said = _note_words(description) - _GENERIC_NOTE_WORDS - _note_words(column.replace("_", " ")) \
+        - _note_words(table.replace("_", " "))
+    return len(said) <= 1
+
+
 def column_notes(tables: list[str], connection_id: str | None = None, schema: str | None = None,
                  graph: Any = None, path: Path | None = None) -> str:
     """What people wrote about these tables' columns — description, known values, caveats — and what an empty value
@@ -796,7 +818,10 @@ def column_notes(tables: list[str], connection_id: str | None = None, schema: st
         if head:
             lines.append(f"- {bare}: {' — '.join(head)}")
         for col, cm in sorted((meta.get("columns") or {}).items()):
-            parts = [x for x in (cm.get("description"), f"values: {cm['values']}" if cm.get("values") else "",
+            desc = cm.get("description")
+            if desc and not cm.get("values") and not cm.get("caveats") and restates_the_name(str(desc), bare, col):
+                continue
+            parts = [x for x in (desc, f"values: {cm['values']}" if cm.get("values") else "",
                                  f"⚠ {cm['caveats']}" if cm.get("caveats") else "") if x]
             if parts:
                 lines.append(f"- {bare}.{col}: {' | '.join(str(p) for p in parts)}")

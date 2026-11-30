@@ -46,9 +46,9 @@ def test_the_grounding_asks_for_patterns_without_reference_sql(monkeypatch):
     import pramanyx.semantic.kb_retriever as kb
     from pramanyx.agent import grounding
     seen = {}
-    monkeypatch.setattr(kb, "retrieve_for_planning", lambda q, top_k=3, **k: seen.update(k) or "")
+    monkeypatch.setattr(kb, "retrieve_for_planning", lambda q, **k: seen.update(k) or "")
     grounding.kb_patterns("revenue by category", "c")
-    assert seen == {"reference_sql": False}
+    assert seen == {"top_k": 1, "reference_sql": False}
 
 
 def test_the_grounding_asks_for_plays_that_fit(monkeypatch):
@@ -76,10 +76,8 @@ def test_a_formula_the_catalog_already_names_is_not_given_again():
     assert [c.key for c in _beyond_the_catalog(contracts, catalog)] == ["daily_active_users_dau"]
 
 
-def test_formulas_the_question_is_not_about_go_by_name(monkeypatch):
-    import pramanyx.semantic.metric_retrieval as mr
+def test_formulas_the_question_is_not_about_go_by_name():
     from pramanyx.semantic.canonical import _relevant_contracts_block
-    monkeypatch.setattr(mr, "_embed_question_and_metrics", lambda q, texts: (None, None))
     contracts = [_contract("daily_active_users_dau", "AVG(dau) FROM events", "Daily active users"),
                  _contract("delivery_on_time_rate", "COUNT(delivered) / COUNT(*)", "Delivery on time rate"),
                  _contract("dispatch_on_time_rate", "COUNT(shipped) / COUNT(*)", "Dispatch on time rate"),
@@ -88,9 +86,13 @@ def test_formulas_the_question_is_not_about_go_by_name(monkeypatch):
                  _contract("gross_margin", "SUM(sale_price - cost)", "Gross margin revenue")]
     block = _relevant_contracts_block(contracts, "What was gross margin revenue by category last month?")
     assert "  - gross_margin = SUM(sale_price - cost)" in block
-    assert "Also defined (less relevant to this question):" in block
-    assert block.count(" = ") == 3                                  # three in full, the rest by name
-    assert "daily_active_users_dau" in block                        # named, so the writer knows it exists
+    assert "Also defined (this question names none of their words):" in block
+    assert block.count(" = ") == 1                                  # only what the question names, in full
+    assert "daily_active_users_dau" in block                        # the rest by name, so the writer knows they exist
+    on_time = _relevant_contracts_block(contracts, "Is our delivery on time rate falling?")
+    assert "  - delivery_on_time_rate = " in on_time and "  - gross_margin = " not in on_time
+    none = _relevant_contracts_block(contracts, "How many orders were returned?")
+    assert none.count(" = ") == 0 and "gross_margin" in none
 
 
 def test_without_a_question_every_formula_is_given():
@@ -126,6 +128,17 @@ def test_one_join_is_listed_once():
                           relationships={"R1": rel("R1", "placed_by"), "R2": rel("R2", "belongs_to")})
     block = render_relationship_block(graph, {"orders": ["order_id", "user_id"], "users": ["id"]})
     assert block.count("- orders.user_id → users.id") == 1
+
+
+def test_a_note_that_only_says_the_columns_name_is_left_out():
+    from pramanyx.semantic.glossary import restates_the_name
+    assert restates_the_name("Unique identifier for the product.", "products", "id")
+    assert restates_the_name("Display name of the product.", "products", "name")
+    assert restates_the_name("Product category classification.", "products", "category")
+    assert restates_the_name("Timestamp when the order item was created or placed.", "order_items", "created_at")
+    assert not restates_the_name("Identifier of the parent order; multiple order items can share the same order_id.",
+                                 "order_items", "order_id")
+    assert not restates_the_name("Gross amount in euros before refunds.", "orders", "amount")
 
 
 def test_one_earlier_answer_is_one_baseline():

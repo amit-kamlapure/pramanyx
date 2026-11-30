@@ -213,7 +213,8 @@ def kb_patterns(question: str, connection_id: str = "") -> str:
     from pramanyx.semantic.kb_retriever import retrieve_for_planning
     # without the patterns' reference SQL: it is written for a textbook schema (`oi.quantity * oi.unit_price`,
     # `orders.order_date`) and, beside this connection's own, it is a second schema to copy from (2026-11-30)
-    return _safe(lambda: retrieve_for_planning(question, top_k=2, reference_sql=False),
+    # one pattern: the nearest; a second was "Revenue Drop Analysis" for a question about revenue by category
+    return _safe(lambda: retrieve_for_planning(question, top_k=1, reference_sql=False),
                  "grounding: KB planning patterns")
 
 
@@ -222,7 +223,8 @@ def sql_examples(question: str, connection_id: str) -> tuple[str, str]:
     vector store or embedder that is down used to read here exactly like "nothing similar was ever asked"."""
     from pramanyx.tools.prior_analyses import search_sql_examples_checked
     try:
-        return search_sql_examples_checked(question, connection_id)
+        # two: the nearest queries are the ones worth following; a third was another question's, joined another way
+        return search_sql_examples_checked(question, connection_id, top_k=2)
     except Exception as exc:  # noqa: BLE001 — a receipt block never breaks the receipt
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "grounding: prior-analysis SQL examples", counter="grounding.block")

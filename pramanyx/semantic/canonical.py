@@ -286,20 +286,24 @@ _FULL_CONTRACTS = 3
 
 
 def _relevant_contracts_block(contracts: list, question: str) -> str:
-    """The block, lean: when the question ranks some formulas as relevant, the top ones in full and the rest by name —
-    a question about revenue by category was handed DAU, on-time dispatch and delivery formulas in full (2026-11-30).
-    Without a question, or with no relevance signal, every formula as before."""
+    """The block, lean: in full only the formulas the question's own words name (by name, label or caveat), at most
+    three; the rest by name, so the writer knows they exist — a question about revenue by category was handed DAU,
+    on-time dispatch and delivery formulas in full (2026-11-30). An embedding's "relevance" is never zero, so it cannot
+    say "none of these": the words can. Without a question, every formula as before."""
     usable = [c for c in contracts if (c.sql or "").strip() and c.injectable]
-    if not question or len(usable) <= _FULL_CONTRACTS:
+    if not question or not usable:
         return render_contracts_block(contracts)
-    from pramanyx.semantic.metric_retrieval import rank_metrics_for_question
-    ranked, relevant = rank_metrics_for_question(question, usable, top_k=len(usable))
-    if not relevant:
-        return render_contracts_block(contracts)
-    block = render_contracts_block(ranked[:_FULL_CONTRACTS])
-    rest = ranked[_FULL_CONTRACTS:]
-    if block and rest:
-        block += "\n  Also defined (less relevant to this question): " + ", ".join(c.key for c in rest)
+    from pramanyx.semantic.lexical import bm25_scores
+    scores = bm25_scores(question, [" ".join(x for x in (c.key.replace("_", " "), getattr(c, "label", "") or "",
+                                                         getattr(c, "caveats", "") or "") if x) for c in usable])
+    order = sorted((i for i, s in enumerate(scores) if s > 0), key=lambda i: -scores[i])[:_FULL_CONTRACTS]
+    named = [usable[i] for i in order]
+    rest = [c for c in usable if c not in named]
+    block = render_contracts_block(named)
+    if rest:
+        also = "  Also defined (this question names none of their words): " + ", ".join(c.key for c in rest)
+        block = (block + "\n" + also) if block else (
+            "CANONICAL METRICS — use these EXACT formulas; never re-derive a metric listed here:\n" + also)
     return block
 
 

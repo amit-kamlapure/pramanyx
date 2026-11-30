@@ -237,7 +237,8 @@ def _format_for_reader(hits: list[dict]) -> str:
 def _format_for_planning(hits: list[dict], *, reference_sql: bool = True) -> str:
     parts: list[str] = ["RELEVANT SQL AND DOMAIN PATTERNS (apply when writing queries):"]
     for h in hits:
-        parts.append(f"\n── {h['title']} ({h.get('difficulty', '')}) ──")
+        level = f" ({h['difficulty']})" if h.get("difficulty") else ""
+        parts.append(f"\n── {h['title']}{level} ──")
         tier = h.get("tier", 3)
 
         if tier == 1:
