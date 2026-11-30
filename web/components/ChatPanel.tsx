@@ -822,6 +822,9 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   });
 
   const busy = status === "submitted" || status === "streaming";
+  // read by the reload's restore (below), which runs in timers: whether a reattached stream is still delivering
+  const busyRef = useRef(busy);
+  useEffect(() => { busyRef.current = busy; }, [busy]);
 
   // ── who is in this conversation (group conversations, 2026-11-17) ──────────
   // Read again as the conversation grows: its first question makes it the asker's. In a conversation more than one
@@ -1069,6 +1072,12 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
               // a few more reads once it ends: the thread is filed a beat after the server stops calling it running
               setTimeout(() => { if (!cancelled) { void showRunning(); attempt(0, waited + 3000); } }, 3000);
             }
+            return;
+          }
+          // The thread is filed while a reattached stream may still be delivering its last frames: shown now, the stream's
+          // copy lands after it as a second turn ("(resumed conversation)", seen 2026-11-30). Shown once it has ended.
+          if (busyRef.current && waited < 15 * 60_000) {
+            setTimeout(() => { if (!cancelled) attempt(0, waited + 1000); }, 1000);
             return;
           }
           setMessages(msgs);
