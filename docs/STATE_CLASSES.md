@@ -75,7 +75,7 @@ Every piece of the platform's own state, by class (Track B3 of the 10× program,
 |---|---|---|
 | `audit.db` | `pramanyx/security/audit.py` | every statement run against a warehouse, and by whom |
 | `departures.db` | `pramanyx/govern/departure_store.py` | every send's gate decision, departed or held, and whether it arrived |
-| `evidence_ledger.db` | `pramanyx/evidence/store.py` | claims and the evidence each rests on |
+| `evidence_ledger.db` | `pramanyx/record/evidence_fold.py` | the claims deep analyses staged until 2026-11-30, with the reviews people gave them; folded once into the Record's claims at the next start, then kept as it was — nothing writes it |
 | `verdicts.db` | `pramanyx/feedback/verdicts.py` | the verdicts people gave on findings |
 | `decisions.db` | `pramanyx/learning/decisions.py` | each closed-set choice the platform made, in a shape it can learn from |
 | `quality.db` | `pramanyx/quality/results.py` | the results of every data-quality check |

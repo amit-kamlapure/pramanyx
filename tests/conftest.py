@@ -90,6 +90,8 @@ for _env, _file in (
     ("PRAMANYX_AUDIT_DB", "audit.db"),
     ("PRAMANYX_CANVAS_DB", "canvases.db"),
     ("PRAMANYX_ARTIFACTS_DB", "artifacts.db"),
+    # Retired 2026-11-30 — nothing writes it; the one-off fold into the Record reads it (`record/evidence_fold`),
+    # and a test that starts the API must not read the live one.
     ("PRAMANYX_EVIDENCE_DB", "evidence_ledger.db"),
     ("PRAMANYX_MONITORS_DB", "monitors.db"),
     ("PRAMANYX_AGENT_ALERTS_DB", "agent_alerts.db"),

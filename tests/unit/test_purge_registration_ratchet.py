@@ -141,8 +141,11 @@ def test_the_registry_actually_has_hooks_registered(_registered):
 
 def test_registered_hook_names_are_the_real_labels(_registered):
     conn = set(_registered["conn"])
-    for expected in ("ontology", "briefs", "monitors", "automations", "evidence"):
+    for expected in ("ontology", "briefs", "monitors", "automations", "packs"):
         assert expected in conn, (expected, sorted(conn))
+    # retired 2026-11-30: a deep analysis's findings are claims in the Record, which go with the connection's kernel
+    # artifacts (`Ledger.purge_connection`) — no store of their own to purge
+    assert "evidence" not in conn
 
 
 def test_repeat_registration_cannot_duplicate_hooks():

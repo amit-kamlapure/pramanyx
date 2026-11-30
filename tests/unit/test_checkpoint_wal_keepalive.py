@@ -89,6 +89,10 @@ _SEAM_EXEMPT = {
     # READ-ONLY (`mode=ro`), once, to look for the deleted id. It writes nothing and holds
     # nothing; a keepalive would only pin files that belong to other stores.
     "pramanyx/db/purge.py",
+    # The one-off fold of the retired evidence store into the Record (2026-11-30): it opens a file NOTHING writes any
+    # more, READ-ONLY (`mode=ro`), once per install, and closes it. A keepalive sets WAL mode, which is a write, and
+    # would pin a file the fold promises to leave exactly as it was.
+    "pramanyx/record/evidence_fold.py",
 }
 
 
