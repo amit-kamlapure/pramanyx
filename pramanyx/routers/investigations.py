@@ -3731,7 +3731,7 @@ def _answer_core(
                 _now = _time.monotonic()
                 if len(_item) - _last_len >= 12 or _now - _last_ts > 0.150:
                     _last_len, _last_ts = len(_item), _now
-                    _delta_payload = {"narrative": _apply_currency(_item, _cur_sym, _cur_codes)}
+                    _delta_payload = {"narrative": _apply_currency(written_figures(_item), _cur_sym, _cur_codes)}
                     emit("narrative_delta", _delta_payload)
                     # DUAL-EMIT, one release only: the retired `insight_delta` name
                     # carries the IDENTICAL payload so a client deployed before the
@@ -3769,9 +3769,11 @@ def _answer_core(
             if _narrative_worth_it and _pa.narrative:
                 _pa.narrative = narrative_below(_pa.narrative, _grounded_headline)
             if _narrative_worth_it and _pa.narrative:
+                def _as_written(text: str) -> str:
+                    return as_written(text, result.columns or [], result.rows or [], _units, _cur_sym, _cur_codes)
                 _narrative_dict = {
-                    "narrative": _apply_currency(_pa.narrative, _cur_sym, _cur_codes),
-                    "anomalies": stands_out(_pa.anomalies)[:3],
+                    "narrative": _as_written(_pa.narrative),
+                    "anomalies": [_as_written(a) for a in stands_out(_pa.anomalies)[:3]],
                     "trend": _pa.trend,
                     "confidence": _pa.confidence,
                 }
@@ -7220,6 +7222,15 @@ def written_figures(text: str) -> str:
         last = c.end()
     out.append(plain(text[last:]))
     return "".join(out)
+
+
+def as_written(text: str, columns: list, rows: list, units: Optional[dict], sym: str = "",
+               codes: Optional[set] = None) -> str:
+    """A sentence under an answer's headline written as the headline is: separators, a code after a figure as its sign,
+    a bare cell of a money column with that column's sign, the dataset's confirmed currency. The narrative and each
+    "What stands out" line go through it (theLook's canvas, 2026-11-30: the title said "$48,281.45" and the line beneath
+    "Swim ranks fifth at 24397.24"); the coworker draws the same lines from the same event."""
+    return sign_money(_apply_currency(written_figures(text), sym, codes), columns, rows, units)   # the headline's order
 
 
 def _turn_to_ui_messages(t: dict) -> list[dict]:

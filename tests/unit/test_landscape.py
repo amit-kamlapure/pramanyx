@@ -654,3 +654,14 @@ def test_a_window_never_cuts_a_grouped_figure_after_its_first_comma():
     said = ("Outerwear & Coats leads non-cancelled, non-returned revenue at $1,004,022.45, ahead of Jeans at "
             "$953,897.42.")
     assert ungrounded_label_values(said, rows) == []
+
+
+def test_a_line_under_the_headline_writes_its_figures_as_the_headline_does():
+    """theLook's canvas, 2026-11-30: the title read "$48,281.45" and "What stands out" beneath it "Swim ranks fifth at
+    24397.24" — the narrative and each stands-out line now go through the headline's own writing."""
+    from pramanyx.routers.investigations import as_written
+    cols, rows, units = ["category", "revenue"], [["Swim", 24397.24], ["Outerwear & Coats", 48281.45]], {"revenue": "currency:USD"}
+    assert as_written("Swim ranks fifth at 24397.24.", cols, rows, units) == "Swim ranks fifth at $24,397.24."
+    assert as_written("Outerwear & Coats led at 48281.45 USD.", cols, rows, units) == "Outerwear & Coats led at $48,281.45."
+    # a figure the money column does not hold is not given its sign; a year is left
+    assert as_written("Swim had 1204 orders in 2026.", cols, rows, units) == "Swim had 1,204 orders in 2026."
