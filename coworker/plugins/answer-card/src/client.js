@@ -21,7 +21,7 @@ import { deckOf } from "./deck.js";
 import { driveFilesOf } from "./drive.js";
 import { ABOUT_TO, DOES, PREFIX, STAGED, saidOf, stagedOf, turnedDown } from "./steps.js";
 import { labelOf, numericColumns } from "./chart";
-import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebFigure, readEnvelope } from "./web.js";
+import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebButton, WebFigure, readEnvelope } from "./web.js";
 import { follow, isDeepRecord, reportFacts, reportOf } from "./report.js";
 import { envelopeOf, partsOf, sectionsOf } from "./envelope.js";
 import { unstatedFigures } from "../../../../web/lib/statedFigures";
@@ -1598,24 +1598,24 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
   };
   // What the answer was held to and what it read: a mark each, at the end of what was said.
   const stoodOn = marks ? [
-    ...metrics.map((m) => h("button", {
-      key: `m-${m.name}`, type: "button", className: "pramanyx-mark",
+    ...metrics.map((m) => h(WebButton, { size: "xs", variant: "outline", style: { maxWidth: 220 },
+      key: `m-${m.name}`,
       title: m.departed ? "The answer did not use this metric as approved. Opens its definition." : "The approved metric this answer was held to. Opens its definition.",
       onClick: () => openBeside("page", pageFor.metric(m.name, connection)),
     }, m.departed ? `${m.name} · not used as approved` : m.name)),
-    ...(ground ? ground.definitions : []).map((term) => h("button", {
-      key: `d-${term}`, type: "button", className: "pramanyx-mark", title: "A definition a person wrote, which this answer was given. Opens it.",
+    ...(ground ? ground.definitions : []).map((term) => h(WebButton, { size: "xs", variant: "outline", style: { maxWidth: 220 },
+      key: `d-${term}`, title: "A definition a person wrote, which this answer was given. Opens it.",
       onClick: () => openBeside("page", pageFor.definition(term, connection)),
     }, term)),
-    ...sheetsRead.map((sheet) => h("button", { key: `s-${sheet.id}`, type: "button", className: "pramanyx-mark", title: "A spreadsheet this answer read. Opens it.",
+    ...sheetsRead.map((sheet) => h(WebButton, { size: "xs", variant: "outline", style: { maxWidth: 220 }, key: `s-${sheet.id}`, title: "A spreadsheet this answer read. Opens it.",
       onClick: () => openBeside("page", pageFor.sheet(sheet.id, sheet.name)) }, sheet.name)),
     // The first few objects, and the rest behind one mark: an answer grounded in eight would otherwise trail a
     // line of them.
-    ...(allObjects ? tables : tables.slice(0, OBJECTS_SHOWN)).map((t) => h("button", {
-      key: `t-${t}`, type: "button", className: "pramanyx-mark", title: "An object of the ontology this answer read. Opens it.",
+    ...(allObjects ? tables : tables.slice(0, OBJECTS_SHOWN)).map((t) => h(WebButton, { size: "xs", variant: "outline", style: { maxWidth: 220 },
+      key: `t-${t}`, title: "An object of the ontology this answer read. Opens it.",
       onClick: () => openBeside("page", pageFor.type(t, connection)),
     }, t)),
-    tables.length > OBJECTS_SHOWN ? h("button", { key: "more", type: "button", className: "pramanyx-mark", "aria-expanded": allObjects, onClick: () => setAllObjects((was) => !was) },
+    tables.length > OBJECTS_SHOWN ? h(WebButton, { size: "xs", variant: "outline", style: { maxWidth: 220 }, key: "more", "aria-expanded": allObjects, onClick: () => setAllObjects((was) => !was) },
       allObjects ? "fewer" : `+${tables.length - OBJECTS_SHOWN}`) : null,
   ] : [];
   // What this answer can become, opened beside the conversation; and the draft that "Email this" opens.
@@ -1684,10 +1684,14 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
       h(WebAnswer, {
         answer: told, standsOut,
         alert: wrong.length ? h(CautionLine, null, wrong.join(checked ? " " : "; ")) : undefined,
-        bodyNote: stoodOn.length ? h("div", { "data-pramanyx-marks": "" }, stoodOn) : undefined,
+        // what the answer stood on, as the app says it: "Sources" and a mark each, under how it was answered (2026-11-30:
+        // the card drew them under the words, the app beside "How it was answered")
         meta: deep?.period.length ? h("div", { className: "aug-fs-xs", style: { color: "var(--t3)" } }, deep.period.join(" · ")) : undefined,
         evidence: evidence.length ? h(Fragment, null, evidence) : undefined,
-        how: deep ? h(AnsweredEarly, { text: deep.text }) : undefined,
+        how: deep || stoodOn.length ? h(Fragment, null, deep ? h(AnsweredEarly, { text: deep.text }) : null,
+          stoodOn.length ? h("div", { role: "group", "aria-label": "What this answer stood on", "data-pramanyx-marks": "", className: "aug-fs-xs",
+                                      style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 8, color: "var(--t3)" } },
+            h("span", null, "Sources"), stoodOn) : null) : undefined,
         onward: h(Fragment, null, h("div", { style: { display: "flex", flexWrap: "wrap", gap: 14, fontSize: 13 } }, doors), emailDraft),
         foot: h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } }, foot),
         onFollowUp: ask,

@@ -30,6 +30,8 @@ import WEB_CSS from "pramanyx-web-css";
 
 // what the card draws an answer's own parts with, around the app's answer view: the app's, never a look-alike
 export { readEnvelope } from "@/lib/answerEnvelope";
+// the app's own button, for the marks of what an answer stood on — drawn as the app's "Sources" row draws them
+export { Button as WebButton } from "@/components/ui/button";
 export { CautionLine } from "@/components/chat/AnswerLead";
 export { BriefBullets, BriefProse, BriefSection } from "@/components/brief/Brief";
 
