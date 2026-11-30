@@ -393,3 +393,13 @@ describe("a year column is a label, not an amount", () => {
     expect(cells).toEqual(["2019", "2020"]);
   });
 });
+
+describe("what the answer says a column is comes before a guess from its name", () => {
+  it("writes a `currency:USD` column as dollars to the cent, whatever its name (theLook, 2026-11-30: \"264,747.2\")", () => {
+    render(<SqlResultTable columns={["yr", "sale_total", "returned"]} name="by year" columnUnits={{ sale_total: "currency:USD", returned: "percent" }}
+      rows={[[2019, 44948.15, 0.1], [2021, 264747.2, 0.125]]} />);
+    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+    expect(col(1)).toEqual(["$44,948.15", "$264,747.20"]);
+    expect(col(2)).toEqual(["10.0%", "12.5%"]);
+  });
+});

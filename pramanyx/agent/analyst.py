@@ -1526,6 +1526,29 @@ def conclude(turn: AnalystTurn, args: dict) -> dict:
     return {"concluded": True, **turn.conclusion}
 
 
+def _money_units(report: dict, conn_id: str, schema: Optional[str]) -> None:
+    """Each finding says which of its columns are money, as a quick answer's result does (`money_column_units`: the
+    currency its statement names, else the one a person confirmed for the dataset), so its table and chart write
+    "$264,747.20" — theLook's deep answer, 2026-11-30, drew a `sale_total` column as "264,747.2" beside "44,948.15",
+    no sign, where the same figure in a quick answer carried one. A unit already on the finding (a percent) wins."""
+    try:
+        from pramanyx.agent.investigate import money_column_units
+        from pramanyx.orgsettings import figure_currency
+        confirmed = figure_currency(conn_id, schema) if conn_id else ""
+    except Exception as exc:  # noqa: BLE001 — unread: the names decide, as before
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a finding's money units are presentation; its rows stand without them",
+                 counter="analyst.money_units")
+        return
+    for ph in report.get("phases") or []:
+        for f in (ph.get("findings") or []) if isinstance(ph, dict) else []:
+            if not isinstance(f, dict) or not f.get("columns"):
+                continue
+            units = money_column_units(f.get("columns"), str(f.get("sql") or ""), confirmed)
+            if units:
+                f["column_units"] = {**units, **(f.get("column_units") or {})}
+
+
 def _attach_conclusion(report: Optional[dict], conclusion: Optional[dict]) -> None:
     """The conclusion's structure on the report: `exhibits` (the cited results, in order, each
     with its claim — stamped on the finding too, so every renderer captions it), `figures`,
@@ -2548,6 +2571,7 @@ def _run_analyst(
         # its figures written as every other answer writes them: "205 EUR" → "€205" (LuxExperience, 2026-11-30)
         from pramanyx.answer.written import written_report
         written_report(report)
+        _money_units(report, eff_conn_id or "", (seed.get("scope_schema") if isinstance(seed, dict) else None) or schema_scope)
         emit("answer_report", {"answer_report": report, "investigation_id": inv_id or None,
                                "query_mode": "investigate", "mode": "investigate", **early})
     if persist and inv_id:

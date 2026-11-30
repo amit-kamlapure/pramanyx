@@ -22,6 +22,7 @@
  * "Auto" or "As answered".
  */
 
+import { unitsOf } from "@/lib/columnUnits";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/ui/icon";
@@ -210,10 +211,12 @@ const OWN = new Set(["bar", "line", "area", "scatter"]);
 
 export function ResultChartCard({
   columns, rows, title, chartType, chartConfig, custom, exhibit: exhibitProp,
-  columnUnits, defaultShowLabels, heightScale, fillHeight, onSelect, onPick, editorKey, pencil = true,
+  columnUnits: columnUnitsGiven, defaultShowLabels, heightScale, fillHeight, onSelect, onPick, editorKey, pencil = true,
   config, onConfigChange, onViewChange, onChartReady,
   liveMap = false,
 }: Props) {
+  // what the answer says each column is: a finding's own map, else the quick answer's (`chart_config.column_units`)
+  const columnUnits = useMemo(() => columnUnitsGiven ?? unitsOf(chartConfig), [columnUnitsGiven, chartConfig]);
   // Saved display choices seed the chart ONCE: a parent re-render — a refetch, or a debounced save echoing back — can't
   // yank a control out from under the person mid-edit. The component owns the chart from mount.
   const [seed] = useState<VizConfig>(() => config ?? {});
@@ -383,7 +386,7 @@ export function ResultChartCard({
     );
     const legacyMap = mapKind(legacyType);
     body = view === "pivot" ? <PivotTable columns={columns} rows={rows} />
-      : view === "table" ? <SqlResultTable columns={data.columns} rows={data.rows} maxHeight={height ?? 340} />
+      : view === "table" ? <SqlResultTable columns={data.columns} rows={data.rows} maxHeight={height ?? 340} columnUnits={columnUnits} />
         : legacyMap ? <AnswerMap columns={columns} rows={rows} kind={legacyMap} columnUnits={columnUnits} fallback={drawn} />
           : drawn;
   } else {
@@ -447,7 +450,7 @@ function SetUp({ draft, shaped, columns, rows, chartConfig, exhibit, custom, col
     const dated = new Set(shaped.columns.filter((c) => /DATE|TIME/i.test(c.type)).map((c) => c.name));
     const names = shaped.columns.map((c) => c.name);
     const cells = fmt ? shaped.rows.map((r) => r.map((v, j) => (dated.has(names[j]) ? formatDateAs(v, fmt) ?? v : v))) : shaped.rows;
-    return <>{<SqlResultTable columns={names} rows={cells} maxHeight={height ?? 340} />}{said}</>;
+    return <>{<SqlResultTable columns={names} rows={cells} maxHeight={height ?? 340} columnUnits={columnUnits} />}{said}</>;
   }
   if (shaped.as === "figure") {
     return (

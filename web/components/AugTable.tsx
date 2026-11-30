@@ -18,7 +18,7 @@ import { Table, ConfigProvider, theme, type ThemeConfig } from "antd";
 import type { TableProps, TableColumnsType } from "antd";
 import { cleanLabel, formatMoney, formatTableNumber, formatPercent, displayCellValue, formatNumberAs,
   type NumberFormat } from "@/lib/format";
-import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn, effectiveCurrencySymbol,
+import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn, currencySymbol, effectiveCurrencySymbol,
   unconfirmedCurrencyNote } from "@/lib/orgSettings";
 import { sqlColKey, sqlRowObjects } from "@/lib/sqlTable";
 import { useOrgSettings } from "@/lib/useOrgSettings";
@@ -124,8 +124,17 @@ const DIMENSION_KEY_COL = /(?<![a-z])(?:year|yr|yyyy|fy|quarter|qtr|month|week|w
 
 /** A present cell's words as the table shows them, and whether they are a figure (set in tabular numerals). The cells
  *  and the checklist of a column's values in its ▾ menu read the same words. */
-function cellText(col: string, v: unknown): { text: string; figure: boolean } {
+function cellText(col: string, v: unknown, unit?: string): { text: string; figure: boolean } {
   const s = String(v);
+  // What the answer SAYS a column is comes before any guess from its name (theLook's deep answer, 2026-11-30: a
+  // `sale_total` column read "264,747.2" beside "44,948.15", with no sign — the name was not on the money list, and
+  // the answer knew it was dollars). `currency:XXX` and `percent`, as the coworker and the charts read them.
+  if (unit && s.trim() !== "" && !isNaN(Number(v))) {
+    if (unit.toLowerCase().startsWith("currency:")) {
+      return { text: formatMoney(Number(v), currencySymbol(unit.slice("currency:".length).trim())), figure: true };
+    }
+    if (unit === "percent") return { text: formatPercent(Number(v), 1), figure: true };
+  }
   // Percentage columns: stored ratio (|v|≤1) ×100, else already a percentage.
   if (SHARE_COL.test(col)) {
     const n = Number(v);
@@ -149,11 +158,11 @@ function cellText(col: string, v: unknown): { text: string; figure: boolean } {
   return { text: displayCellValue(s), figure: false };
 }
 
-function fmt(col: string, v: unknown): React.ReactNode {
+function fmt(col: string, v: unknown, unit?: string): React.ReactNode {
   if (v == null) {
     return <span style={{ color: "var(--t3)", userSelect: "none" }}>—</span>;
   }
-  const { text, figure } = cellText(col, v);
+  const { text, figure } = cellText(col, v, unit);
   return figure ? <span style={{ fontVariantNumeric: "tabular-nums" }}>{text}</span> : text;
 }
 
@@ -197,6 +206,8 @@ interface SqlResultTableProps {
   maxColWidth?: number;
   /** Names the CSV a reader downloads from the table's Copy / CSV actions. Default "table". */
   name?: string;
+  /** What the answer says each column is — `{sale_total: "currency:USD", share: "percent"}` — before any name guess. */
+  columnUnits?: Record<string, string> | null;
 }
 
 /** The column position a data key names: "c3" → 3. */
@@ -210,6 +221,7 @@ export function SqlResultTable({
   totals = true,
   maxColWidth = 320,
   name = "table",
+  columnUnits,
 }: SqlResultTableProps) {
   // Re-render when org settings change (currency/date) so the inline cell formatting
   // below re-reads them — tables previously read at render but never subscribed.
@@ -252,6 +264,7 @@ export function SqlResultTable({
     () =>
       columns.map((col, idx) => {
         if (ORDINAL_COL.test(col) || SHARE_COL.test(col) || DIMENSION_KEY_COL.test(col)) return false;
+        if (columnUnits?.[col] === "percent") return false;                   // a share adds up to nothing
         let saw = false;
         for (const r of rows) {
           const v = (r as unknown[])[idx];
@@ -261,7 +274,7 @@ export function SqlResultTable({
         }
         return saw;
       }),
-    [columns, rows],
+    [columns, rows, columnUnits],
   );
   const sums = useMemo(
     () => summable.map((ok, idx) => (ok ? shownRows.reduce((a, r) => (r[idx] == null || r[idx] === "" ? a : a + Number(r[idx])), 0) : null)),
@@ -349,7 +362,7 @@ export function SqlResultTable({
             fontFamily: "var(--font-mono)", fontSize: 11,
           }}
         >
-          {formats[idx] ? formatNumberAs(val, formats[idx], currency) : fmt(col, val)}
+          {formats[idx] ? formatNumberAs(val, formats[idx], currency) : fmt(col, val, columnUnits?.[col])}
         </span>
       ),
       ...columnOverrides[col],
@@ -372,7 +385,7 @@ export function SqlResultTable({
                 <Table.Summary.Cell index={i} key={sqlColKey(i)} align={sums[i] !== null ? "right" : "left"}>
                   {sums[i] !== null ? (
                     <span style={{ fontFamily: "var(--font-mono)", fontSize: 11, fontWeight: 600 }}>
-                      {fmt(col, sums[i] as number)}
+                      {fmt(col, sums[i] as number, columnUnits?.[col])}
                     </span>
                   ) : i === firstTextCol ? (
                     <span style={{ color: "var(--t3)", fontWeight: 600 }}>{filtering ? "Total of those shown" : "Total"}</span>
@@ -440,7 +453,7 @@ export function SqlResultTable({
           filter={colFilters[menu.col]}
           filtered={isFiltering(colFilters[menu.col])}
           sortDir={sort?.col === menu.col ? sort.dir : null}
-          label={v => cellText(columns[menu.col], v).text}
+          label={v => cellText(columns[menu.col], v, columnUnits?.[columns[menu.col]]).text}
           anchor={menu.anchor}
           onCopyName={() => { navigator.clipboard?.writeText(columns[menu.col]).catch(() => {}); }}
           pinned={pinned.includes(menu.col)}

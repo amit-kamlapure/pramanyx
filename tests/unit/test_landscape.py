@@ -685,3 +685,18 @@ def test_a_deep_report_writes_its_figures_as_a_quick_answer_does():
     ph = rep["phases"][0]
     assert ph["summary"] == "Refunds €1,204,331" and ph["findings"][0]["interpretation"] == "Up from €205"
     assert ph["findings"][0]["sql"] == "SELECT 12345 AS n" and ph["findings"][0]["claim"] == "12,345 rows"
+
+
+def test_a_deep_findings_money_columns_are_said_as_a_quick_answers_are(monkeypatch):
+    """theLook's deep answer, 2026-11-30: a `sale_total` column read "264,747.2" with no sign, where a quick answer's
+    result carries `currency:USD` for its money columns. Each finding gets the same units; a percent already on it wins."""
+    import pramanyx.orgsettings as _os
+    from pramanyx.agent.analyst import _money_units
+    monkeypatch.setattr(_os, "figure_currency", lambda conn, schema=None: "USD")
+    rep = {"phases": [{"findings": [
+        {"columns": ["yr", "department", "sale_total"], "sql": "SELECT yr, department, SUM(sale_price) AS sale_total FROM t"},
+        {"columns": ["category", "revenue_share"], "sql": "SELECT 1", "column_units": {"revenue_share": "percent"}}]}]}
+    _money_units(rep, "8233e4fd", "thelook")
+    f1, f2 = rep["phases"][0]["findings"]
+    assert f1["column_units"] == {"sale_total": "currency:USD"}
+    assert f2["column_units"] == {"revenue_share": "percent"}

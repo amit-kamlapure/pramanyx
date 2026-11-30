@@ -4,6 +4,7 @@
  * table otherwise. Moved out of `ChatMessage` so the answer view (`answer/AnswerView.tsx`) draws the grid an answer rests on
  * with the same organ the chat always used; `ChatMessage` re-exports what it exported before.
  */
+import { unitsOf } from "@/lib/columnUnits";
 import { SqlResultTable } from "@/components/AugTable";
 import { BriefFigure, BriefMetrics, type BriefMetric } from "@/components/brief/Brief";
 import { ResultChartCard } from "@/components/charts/ResultChartCard";
@@ -210,7 +211,7 @@ export function ResultFigure({
 
   return (
     <BriefFigure caption={sourceTitle} source={source}>
-      <SqlResultTable columns={columns} rows={rows} maxHeight={320} columnOverrides={objectLinks} />
+      <SqlResultTable columns={columns} rows={rows} maxHeight={320} columnOverrides={objectLinks} columnUnits={unitsOf(chartConfig)} />
     </BriefFigure>
   );
 }
