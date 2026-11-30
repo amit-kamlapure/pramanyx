@@ -42,7 +42,7 @@ const open = (name: string) => fireEvent.click(screen.getByRole("button", { name
 describe("a quick answer's anatomy", () => {
   it("puts no \"Narrative\" label over the answer, says the figures computed, and leads with the result", () => {
     render(<Theme><ChatMessage turn={TURN} connectionId="c1" /></Theme>);
-    // the user, 2026-11-30: "Who needs to read this when the whole point is an investigation? … An English teacher?"
+    // the user, 2026-11-30: "Who needs to read this …? Who is going to check? An English teacher?"
     expect(screen.queryByTestId("answer-narrative-label")).toBeNull();
     expect(screen.queryByText(/^Narrative$/)).toBeNull();
     expect(screen.queryByTestId("answer-explanation-label")).toBeNull();

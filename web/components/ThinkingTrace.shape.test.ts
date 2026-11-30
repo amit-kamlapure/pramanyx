@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { shapeReading, turnToTraceState } from "@/components/ThinkingTrace";
 import type { ChatTurn } from "@/lib/chatTurn";
+import { DEEP_ANALYSIS_MODE } from "@/lib/api";
 
 describe("the route step's reading of a question's shape", () => {
   it("has a reading for each of the four shapes", () => {
@@ -41,6 +42,7 @@ describe("the route step's reading of a question's shape", () => {
     expect(turnToTraceState(routed, true).queryMode).toBe("direct");
     expect(turnToTraceState(routed, true).queriesExecuted).toBe(0);
     expect(turnToTraceState({ ...routed, columns: ["n"] } as unknown as ChatTurn, true).queriesExecuted).toBe(1);
-    expect(turnToTraceState({ ...base, route: { depth: "deep" } } as unknown as ChatTurn, true).queryMode).toBe("investigate");
+    expect(turnToTraceState({ ...base, route: { depth: "deep" }, mode: DEEP_ANALYSIS_MODE } as unknown as ChatTurn, true).queryMode)
+      .toBe(DEEP_ANALYSIS_MODE);
   });
 });

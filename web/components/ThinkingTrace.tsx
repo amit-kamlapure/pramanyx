@@ -32,7 +32,8 @@ export function turnToTraceState(turn: ChatTurn, running: boolean): Investigatio
     // The route frame decides the body in the turn's first second; a conversation turn's own `mode` comes only at its
     // end, so a quick answer on a slow model read "Classifying question…" for two minutes while it wrote and ran its
     // query (the Data Canvas, 2026-11-30).
-    queryMode: (turn.queryMode ?? (turn.route ? (turn.route.depth === "deep" ? "investigate" : "direct") : null)) as
+    // (a deep route's mode is the one the route frame set on the turn — the backend's word, `chatTurn`'s `route`)
+    queryMode: (turn.queryMode ?? (turn.route ? (turn.route.depth === "deep" ? turn.mode : "direct") : null)) as
       InvestigationState["queryMode"],
     routeReasoning: shapeReading(turn.route?.shape || turn.deepReport?.question_shape),
     routeConfidence: null,

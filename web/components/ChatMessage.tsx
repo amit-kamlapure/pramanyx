@@ -1563,8 +1563,8 @@ function turnAnswer(turn: ChatTurn, o: {
           {inspect.issues.join(inspect.kind === "not_what_was_asked" ? " " : "; ")}
         </CautionLine>
       )}
-      {/* No "Narrative" label over the answer (the user, 2026-11-30: "Who needs to read this when the whole point is an
-          investigation? Who is going to check? An English teacher?"): who wrote what is on the receipt, not on the page. */}
+      {/* No "Narrative" label over the answer (the user, 2026-11-30: "Who needs to read this …? Who is going to
+          check? An English teacher?"): who wrote what is on the receipt, not on the page. */}
       {fromCache}
     </>
   );
