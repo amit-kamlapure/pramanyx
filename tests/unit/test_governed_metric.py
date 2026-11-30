@@ -32,6 +32,26 @@ def test_a_breakdown_is_read_only_when_asked_and_by_dimensions_whose_words_are_n
     assert G.dimensions_asked(question, DIMS) == want
 
 
+THELOOK_DIMS = [
+    {"path": "status", "via": "", "reach": "OrderItem.status"},
+    {"path": "order_item_to_inventory_item.product_category", "via": "order_item_to_inventory_item",
+     "reach": "InventoryItem.product_category"},
+    {"path": "order_item_to_product.category", "via": "order_item_to_product", "reach": "Product.category"},
+    {"path": "of_product.category", "via": "of_product", "reach": "Product.category"},
+    {"path": "order_item_to_user.country", "via": "order_item_to_user", "reach": "User.country"},
+]
+
+
+@pytest.mark.parametrize("question, want", [
+    # 2026-11-30: grouped by the product's category AND the inventory item's copy of it — 2,000 rows for 26
+    ("What was revenue by product category last month?", ["order_item_to_product.category"]),
+    ("Revenue by product category and user country", ["order_item_to_product.category", "order_item_to_user.country"]),
+    ("Revenue by country", ["order_item_to_user.country"]),
+])
+def test_one_thing_asked_is_grouped_by_once(question, want):
+    assert G.dimensions_asked(question, THELOOK_DIMS) == want
+
+
 def test_a_grain_is_read_from_its_words():
     assert (G.grain_asked("revenue by month"), G.grain_asked("monthly orders"), G.grain_asked("revenue")) == ("month", "month", None)
 

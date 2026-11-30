@@ -97,26 +97,42 @@ def _words(text: str) -> set[str]:
     return out
 
 
+def _entity_words(reach: str) -> set[str]:
+    """The words of the entity a dimension reaches — ``OrderItem.status`` → {order, item}."""
+    ent = str(reach or "").split(".")[0]
+    return _words(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", ent).replace("_", " "))
+
+
 def dimensions_asked(question: str, dims: list[dict]) -> list[str]:
-    """The dimension paths ``question`` groups by — only when it asks for a breakdown — each a dimension whose name's
-    words all appear in it; the metric's own source's before a linked one's, the longest name first."""
+    """The dimension paths ``question`` groups by — only when it asks for a breakdown — each a dimension whose column
+    name's words all appear in it. One per thing asked: a dimension is taken only when it covers a word of the question
+    no dimension taken before it covers, so "by product category" is the product's category — not that AND the copy
+    of it an inventory item carries (2026-11-30: grouped by both, 2,000 rows where there are 26, and the metric bar
+    turned the engine off on theLook). The one covering most of the question's words first; on a tie, the one whose
+    entity the question names (the product's own category over another table's copy), then the metric's own source's,
+    then the shorter column name."""
     if not _GROUPING.search(question or ""):
         return []
     said = _words(question)
-    hits: list[tuple[int, int, str]] = []
-    taken: set[str] = set()
-    for d in dims:
+    hits: list[tuple] = []
+    for i, d in enumerate(dims):
         last = str(d["path"]).split(".")[-1]
         words = [w for w in re.split(r"[_\W]+", last.lower()) if w]
         if not words or not all(w in said for w in words):          # an id is grouped by only when its "id" is said
             continue
-        hits.append((0 if not d.get("via") else 1, -len(words), d["path"]))
-    out = []
-    for _, _, path in sorted(hits):
-        reach = path.split(".")[-1]
-        if reach not in taken:
-            taken.add(reach)
-            out.append(path)
+        named_entity = _entity_words(d.get("reach", "")) & said
+        covers = set(words) | named_entity
+        hits.append((-len(covers), 0 if named_entity else 1, 0 if not d.get("via") else 1, len(words), i,
+                     d["path"], frozenset(covers), d.get("reach", d["path"])))
+    out: list[str] = []
+    covered: set[str] = set()
+    reached: set[str] = set()
+    for *_, path, covers, reach in sorted(hits, key=lambda h: h[:5]):     # last: the engine's own order of links
+        if reach in reached or covers <= covered:
+            continue
+        covered |= covers
+        reached.add(reach)
+        out.append(path)
     return out[:MOST_BY]
 
 
