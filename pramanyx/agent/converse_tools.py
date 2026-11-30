@@ -1353,16 +1353,13 @@ TOOLS_UNNAMED = (
 
 
 def governed_metric_note(question: str, connection_id: str) -> str:
-    """What is true when the question names an approved metric on a connection where the metric bar is met: it is
+    """What is true when the question names an approved metric: it is
     governed, it exists in this data, and `answer_question` starts from its definition as the platform compiles it — the
     path measured here. Stated, not scripted (this prompt's rule). "" otherwise. LuxExperience's context evals,
     2026-11-26: the conversation answered "COGS per Unit" as absent from a graph search, and "Markdown Penetration" with
     its own SQL, never reaching the definition."""
     try:
-        from pramanyx.evals.metric_bar import offered
         from pramanyx.semantic.metrics import metrics_named_in
-        if not offered(connection_id):
-            return ""
         named = [m for m in metrics_named_in(question, connection_id) if getattr(m, "status", "") == "approved"]
     except Exception as exc:  # noqa: BLE001 — unread, nothing is stated
         from pramanyx.kernel.errors import tolerate

@@ -8,9 +8,9 @@ this question — grouped by the dimensions it names, over the period it names (
 `kernel/clock.period_named`), by a grain it asks — as its starting point, as the semantic compiler's reference query
 is. The model may add what the question asks that the statement lacks; it is told not to re-derive the formula.
 
-Offered only where the bar is met (`evals/metric_bar.offered`), and the bar's arm with it is the answers given this
-reference: whether an answer adopted it is said on the stream (``governed_metric``), so the bar counts the answers that
-used it. Deterministic; no model.
+Always on (the user, 2026-11-30: "the engine must be a default with no option to turn it off.. thats the core Pramanyx
+engine now"); `evals/metric_bar` measures it. Whether an answer adopted it is said on the stream (``governed_metric``).
+Deterministic; no model.
 """
 from __future__ import annotations
 
@@ -152,11 +152,8 @@ def grain_asked(question: str) -> Optional[str]:
 
 def reference(question: str, connection_id: str, *, schema_scope: Optional[str] = None, dialect: str = "duckdb",
               clock: str = "") -> Optional[Reference]:
-    """The governed metric ``question`` names, compiled for it — or None: not offered on this connection, no governed
+    """The governed metric ``question`` names, compiled for it — or None: no governed
     metric named, one not written as parts, or one the engine does not compile as asked."""
-    from pramanyx.evals.metric_bar import offered
-    if not offered(connection_id):
-        return None
     from pramanyx.kernel.clock import period_named, person_clock
     from pramanyx.routers.ontology import served_ontology_graph
     from pramanyx.semantic import metric_engine as E

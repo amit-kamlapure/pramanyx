@@ -1,27 +1,21 @@
-"""The bar a compiled metric path meets before answers are offered it — the metric-views plan's M5
-(`docs/METRIC_VIEWS_PLAN_2026-11-25.md` §4.5 item 4; the user, 2026-11-26: "Run both").
+"""The metric engine's measurement — every golden metric-by-dimension question answered through the real answer path
+and graded against its reference statement's own rows (`custom_agents.quality.results_match`).
 
-On a connection's golden metric-by-dimension questions (each golden question whose reference statement groups), the
-answer path answers every question twice: without `query_metric`, as it does today, and with it. Each answer is graded
-against the reference statement's own rows (`custom_agents.quality.results_match`). The engine reaches answers only where
-the answers with it matched or beat the answers without it — a verdict kept on the Ledger, re-measured nightly where
-model work nobody asked for is allowed, so a regression takes the tool away again: the ratchet. Never a flag: the verdict
-is what was measured.
+Until 2026-11-30 this was a bar the engine had to meet before answers were offered it: each question answered twice,
+without the engine and with it, and the engine reached answers only where it matched or beat the answers without it.
+The user, that day: "the engine must be a default with no option to turn it off.. thats the core Pramanyx engine now".
+So the engine is always on (`agent/structured_reading`, `agent/governed_metric`, `agent/metric_tools`), and this
+measures it: one answer a question, right or not and why, kept on the Ledger and re-measured nightly where model work
+nobody asked for is allowed. A wrong answer here is a defect to fix, never a reason to switch the engine off.
 
-A tie where no answer called the tool proves nothing about the engine, so it does not meet the bar: the tool must have
-been USED on the questions with it (theLook's second run, 2026-11-26: offered on all nine, called on none — the
-conversation handed every question to `answer_question` — and a 7-7 tie had offered it on faith).
-
-Each run spends model calls (two answers a question), so it runs on a person's click or the nightly, never on a read.
+Each run spends model calls (one answer a question), so it runs on a person's click or the nightly, never on a read.
 """
 from __future__ import annotations
 
 import json
 import threading
-from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Optional
 
 KIND = "metric_engine_bar"
 #: The golden sets the bar reads, each row naming its connection.
@@ -29,21 +23,6 @@ GOLDEN = ("evals/golden_*.jsonl", "evals/ablation_*.jsonl")
 _REPO = Path(__file__).resolve().parents[2]
 #: The most questions one run answers (twice each).
 RUN_LIMIT = 30
-
-#: Set by a bar run around each answer — the tool offered or not, whatever the verdict says. Nothing else sets it.
-_FORCED: ContextVar[Optional[bool]] = ContextVar("metric_tool_forced", default=None)
-
-
-@contextmanager
-def offering(on: bool) -> Iterator[None]:
-    """Within this block, the answer path is offered `query_metric` (or not) whatever the verdict says — a bar run's
-    two arms. A context variable, so it reaches the threads the answer path hands work to and no other request."""
-    token = _FORCED.set(on)
-    try:
-        yield
-    finally:
-        _FORCED.reset(token)
-
 
 def _key(conn: str) -> str:
     return f"{KIND}:{conn}"
@@ -53,20 +32,6 @@ def latest(conn: str) -> Optional[dict]:
     from pramanyx.kernel.ledger import Ledger
     art = Ledger.default().artifact_latest(_key(conn))
     return art.get("payload") if art and isinstance(art.get("payload"), dict) else None
-
-
-def met(conn: str) -> bool:
-    """Whether the engine met the bar on this connection: a measured run whose answers called the tool, and with it at
-    least as many right as without it."""
-    v = latest(conn) or {}
-    return (bool(v.get("cases")) and int(v.get("used", 0)) > 0
-            and int(v.get("with_tool", 0)) >= int(v.get("without_tool", 0)))
-
-
-def offered(conn: str) -> bool:
-    """Whether the answer path offers `query_metric` on this connection now."""
-    forced = _FORCED.get()
-    return forced if forced is not None else met(conn)
 
 
 def _bound_to(row: dict, conn: str, schema: str, known: set[str]) -> bool:
@@ -118,7 +83,7 @@ def questions(conn: str) -> list[dict]:
 
 def run(conn: str, *, target: Optional[Callable[[Any], Any]] = None,
         reference_rows: Optional[Callable[[str], Any]] = None, limit: int = RUN_LIMIT) -> dict:
-    """Answer each question without the tool and with it, grade both on the reference's rows, keep the verdict."""
+    """Answer each question once through the answer path, grade it on the reference's rows, keep the measurement."""
     from pramanyx.custom_agents.quality import results_match
     from pramanyx.evals.evaluator import EvalCase
     from pramanyx.kernel.ledger import Ledger
@@ -129,33 +94,23 @@ def run(conn: str, *, target: Optional[Callable[[Any], Any]] = None,
         from pramanyx.evals.context_layer import reference_rows_for
         reference_rows = reference_rows_for(conn)
     cases = questions(conn)[:limit]
-    rows, tally = [], {"without": 0, "with": 0}
+    rows = []
     for q in cases:
         want = reference_rows(q["reference_sql"])
-        row = {"id": q["id"], "question": q["question"]}
-        for arm, on in (("without", False), ("with", True)):
-            with offering(on):
-                obs = target(EvalCase(id=f"{q['id']}:{arm}", question=q["question"], expected={}))
-            got = getattr(obs, "rows", None) or []
-            if getattr(obs, "error", None):
-                ok, why = False, f"the answer failed: {str(obs.error)[:160]}"
-            elif want is None:
-                ok, why = False, "the reference could not be run"
-            else:
-                ok = results_match(want, got)
-                why = "matched the reference" if ok else f"not the reference's rows ({len(got)} against {len(want)})"
-            tally[arm] += int(ok)
-            used = [s for s in (getattr(obs, "meta", None) or {}).get("tools", []) if s in ("query_metric", "metric_engine")]
-            trace = str((getattr(obs, "meta", None) or {}).get("trace_id") or "")
-            row[arm] = {"passed": ok, "why": why, **({"used_the_tool": True} if used else {}),
-                        **({"trace_id": trace} if trace else {})}
-        rows.append(row)
+        obs = target(EvalCase(id=q["id"], question=q["question"], expected={}))
+        got = getattr(obs, "rows", None) or []
+        if getattr(obs, "error", None):
+            ok, why = False, f"the answer failed: {str(obs.error)[:160]}"
+        elif want is None:
+            ok, why = False, "the reference could not be run"
+        else:
+            ok = results_match(want, got)
+            why = "matched the reference" if ok else f"not the reference's rows ({len(got)} against {len(want)})"
+        trace = str((getattr(obs, "meta", None) or {}).get("trace_id") or "")
+        rows.append({"id": q["id"], "question": q["question"], "passed": ok, "why": why,
+                     **({"trace_id": trace} if trace else {})})
     from datetime import datetime, timezone
-    used = sum(1 for r in rows if r.get("with", {}).get("used_the_tool"))
-    verdict = {"connection": conn, "cases": len(cases), "without_tool": tally["without"], "with_tool": tally["with"],
-               "used": used, "met": bool(cases) and used > 0 and tally["with"] >= tally["without"],
-               "why": ("no answer called the tool — a tie of answers that did not use it says nothing of the engine"
-                       if cases and not used else ""), "rows": rows,
+    verdict = {"connection": conn, "cases": len(cases), "passed": sum(1 for r in rows if r["passed"]), "rows": rows,
                "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     Ledger.default().artifact_write(KIND, _key(conn), verdict, conn_id=conn)
     return verdict
@@ -188,8 +143,8 @@ def running(conn: str) -> bool:
 
 
 def run_nightly() -> int:
-    """Re-measure where a verdict stands and model work nobody asked for is allowed (an organisation's setting), once a
-    day — the ratchet: a connection whose answers do worse with the tool loses it. The count of connections measured."""
+    """Re-measure where a measurement stands and model work nobody asked for is allowed (an organisation's setting), once
+    a day: a regression shows the next morning. The count of connections measured."""
     from pramanyx.orgsettings.allows import allows
     if not allows("scheduled_model_work"):
         return 0
