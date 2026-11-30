@@ -197,6 +197,14 @@ def housekeeping_once() -> dict[str, int]:
     except Exception as exc:
         logger.warning("automation heartbeat could not measure the metric engine's bar: %s", exc)
         counts["metric_engine_bar"] = 0
+    # The plan of record's phase 5 — the quick kinds asked again daily at one door, the same setting: a figure that
+    # moves from one day to the next is seen (`evals.kinds.over_time`).
+    try:
+        from pramanyx.evals.kinds import run_nightly as kinds_nightly
+        counts["kinds_repeat"] = kinds_nightly()
+    except Exception as exc:
+        logger.warning("automation heartbeat could not ask the quick kinds again: %s", exc)
+        counts["kinds_repeat"] = 0
     return counts
 
 

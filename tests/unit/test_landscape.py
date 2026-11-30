@@ -316,7 +316,7 @@ def test_the_mix_is_read_by_a_metric_that_has_a_business_dimension(monkeypatch):
     monkeypatch.setattr(mt, "adds_up", lambda m, dialect="duckdb": m.name in ("revenue", "units"))
     sh = L.shape("c", None, checks, by_name, None, "bigquery", today=date(2026, 11, 26))
     assert [(c["label"], c["dimension"]) for c in sh["composition"]] == [("Units sold", "product_category")]
-    assert not L._is_business("created_at") and not L._is_business("product_id") and L._is_business("gender")
+    assert not L.is_business("created_at") and not L.is_business("product_id") and L.is_business("gender")
 
 
 def test_a_rate_held_as_a_fraction_is_said_as_a_percentage():
@@ -422,3 +422,179 @@ def test_one_caveat_says_the_cause_is_not_revealed():
     _hedges_to_caveats(rep)
     assert rep["data_gaps"] == ["The evidence does not explain why order count fell.",
                                 "Customer-type data is unavailable, so new versus returning customers are not shown."]
+
+
+def test_a_figure_rounded_to_its_written_digits_matches_its_row():
+    from pramanyx.explorer.grounding import ungrounded_label_values
+    rows = [["2025", "Mytheresa", "2850890.61"], ["2025", "THE OUTNET", "705514.24"]]
+    assert ungrounded_label_values("Mytheresa led with €2.85 million; THE OUTNET was lowest at €0.71 million.", rows) == []
+    assert ungrounded_label_values("THE OUTNET was lowest at €0.69 million.", rows) == ["the outnet=690000"]
+
+
+def test_an_open_question_also_reads_the_tables_no_metric_reads(monkeypatch):
+    from pramanyx.semantic import metric_time as mt
+    monkeypatch.setattr(mt, "tables_touched", lambda m: {"orders"})
+    monkeypatch.setattr("pramanyx.tools.profile_cache.merged_profile_entry", lambda c: {
+        "tables": [{"table": "orders", "row_count": 900}, {"table": "users", "row_count": 100},
+                   {"table": "odd-name", "row_count": 50}],
+        "columns": [{"table": "users", "column": "country", "is_low_cardinality": True, "semantic_type": "category",
+                     "distinct_count": 6},
+                    {"table": "users", "column": "user_id", "is_low_cardinality": False, "semantic_type": "key",
+                     "distinct_count": 100},
+                    {"table": "odd-name", "column": "kind", "is_low_cardinality": True, "distinct_count": 3}]})
+    ran: list = []
+
+    def run(sql):
+        ran.append(sql)
+        return (["n"], [[100]], None) if sql.startswith("SELECT COUNT(*)") else \
+            (["segment", "n"], [["China", 34], ["US", 22]], None)
+    rest = L.beyond("c", "thelook", [NS(name="revenue")], run, "bigquery")
+    assert [r["table"] for r in rest] == ["users"], "orders has a metric; a name that is not plain is not queried"
+    assert rest[0]["column"] == "country" and rest[0]["rows"] == 100 and rest[0]["segments"][0]["share"] == 34.0
+    assert ran[0].startswith("SELECT country AS segment, COUNT(*) AS n FROM thelook.users")
+    lines = L._shape_lines({"series": [], "rest": rest})
+    assert "users (no approved metric reads it): 100 rows; by country: China 34.0%, US 22.0%" in lines[0]
+
+
+def test_a_change_is_split_into_volume_value_and_segment_by_code():
+    from pramanyx.agent.analyst import _change_sqls
+    intake = {"metric_table": "thelook.order_items", "metric_sql": "SUM(sale_price)", "date_column": "created_at",
+              "observation_start": "2026-10-01", "observation_end": "2026-10-31", "comparison_start": "2026-09-01",
+              "comparison_end": "2026-09-30", "metric_filters": ["status NOT IN ('Cancelled')"]}
+    total, by_dim = _change_sqls(intake, ["category"])
+    assert "COUNT(*) AS rows_counted" in total and "SUM(sale_price) / NULLIF(COUNT(*), 0) AS value_per_row" in total
+    assert "created_at < '2026-11-01'" in total and "created_at < '2026-10-01'" in total, "the end days are whole"
+    assert "status NOT IN ('Cancelled')" in total and by_dim.startswith("SELECT category AS segment")
+    assert _change_sqls(dict(intake, metric_is_ratio=True), ["category"]) == []
+    assert _change_sqls(dict(intake, comparison_start=""), ["category"]) == []
+
+
+def test_the_rest_of_the_data_is_never_cut_by_a_persons_own_fields(monkeypatch):
+    from pramanyx.semantic import metric_time as mt
+    monkeypatch.setattr(mt, "tables_touched", lambda m: set())
+    monkeypatch.setattr("pramanyx.tools.profile_cache.merged_profile_entry", lambda c: {
+        "tables": [{"table": "users", "row_count": 100}],
+        "columns": [{"table": "users", "column": c, "is_low_cardinality": True, "semantic_type": "dimension",
+                     "distinct_count": 0} for c in ("first_name", "email", "street_address", "city", "country")]})
+    ran: list = []
+    L.beyond("c", "thelook", [], lambda sql: (ran.append(sql), (["segment", "n"], [["UK", 1]], None))[1], "bigquery")
+    assert ran and ran[0].startswith("SELECT country AS segment"), "an unknown count is read; a name never"
+
+
+def test_a_bare_name_is_private_only_on_a_table_of_people(monkeypatch):
+    from pramanyx.semantic import metric_time as mt
+    monkeypatch.setattr(mt, "tables_touched", lambda m: set())
+    monkeypatch.setattr("pramanyx.tools.profile_cache.merged_profile_entry", lambda c: {
+        "tables": [{"table": "customers", "row_count": 100}, {"table": "distribution_centers", "row_count": 10}],
+        "columns": [{"table": t, "column": "name", "is_low_cardinality": True, "semantic_type": "dimension",
+                     "distinct_count": 0} for t in ("customers", "distribution_centers")]})
+    ran: list = []
+    L.beyond("c", "thelook", [], lambda sql: (ran.append(sql), (["segment", "n"], [["LA", 1]], None))[1], "bigquery")
+    assert [q.split(" FROM ")[1].split()[0] for q in ran if q.startswith("SELECT name")] == ["thelook.distribution_centers"]
+
+
+@pytest.mark.parametrize("text,bad", [
+    ("Shipped leads with 37,574 orders, or 3.75 times Returned", []),
+    ("Shipped leads with 37,574 orders; Returned trails at 12,656.", []),
+    ("Returned had 37,574 orders.", ["returned=37574"]),
+])
+def test_a_count_belongs_to_its_nearest_label_and_a_ratio_to_none(text, bad):
+    from pramanyx.explorer.grounding import ungrounded_label_values
+    rows = [["Shipped", "37574"], ["Complete", "31019"], ["Returned", "12656"]]
+    assert ungrounded_label_values(text, rows) == bad
+
+
+def test_a_titled_headline_writes_its_figures_with_separators():
+    from pramanyx.routers.investigations import written_figures
+    assert written_figures("Mytheresa led at 2850890.61 EUR in 2025") == "Mytheresa led at 2,850,890.61 EUR in 2025"
+
+
+def test_a_conversations_figure_gets_separators_but_an_identifier_or_code_does_not():
+    from pramanyx.routers.investigations import written_figures
+    said = "Shipped has the most orders of any status, at 37574, or 30.02% of all orders."
+    assert written_figures(said) == "Shipped has the most orders of any status, at 37,574, or 30.02% of all orders."
+    assert written_figures("Order #48213 and user id 10442 came in 2025") == "Order #48213 and user id 10442 came in 2025"
+    assert written_figures("Run `LIMIT 10000` for 12345 rows") == "Run `LIMIT 10000` for 12,345 rows"
+    assert written_figures("```sql\nSELECT 99999\n```\n55555 rows") == "```sql\nSELECT 99999\n```\n55,555 rows"
+
+
+@pytest.mark.parametrize("head,kept", [
+    ("NET-A-PORTER has the highest return rate at 41.1%; platform differences are descriptive, not causal",
+     "NET-A-PORTER has the highest return rate at 41.1%"),
+    ("FY2025 GMV fell 5.43%; fewer orders and platform changes describe the decline, not its cause", "FY2025 GMV fell 5.43%"),
+    ("More orders accounted for $71,187.85 of October's $81,841.61 revenue increase",
+     "More orders accounted for $71,187.85 of October's $81,841.61 revenue increase"),
+])
+def test_a_headline_keeps_its_finding_and_its_disclaimer_becomes_a_caveat(head, kept):
+    from pramanyx.agent.investigate import _hedges_to_caveats
+    rep = {"headline": head, "executive_summary": "", "data_gaps": []}
+    _hedges_to_caveats(rep)
+    assert rep["headline"] == kept and (rep["data_gaps"] == [] if head == kept else len(rep["data_gaps"]) == 1)
+
+
+def test_a_precise_difference_of_two_evidence_values_far_down_the_evidence_is_derived():
+    from pramanyx.agent.report_checks import check_grounding
+    filler = "\n".join(f"row | {1000 + i * 7}.25" for i in range(120))
+    ev = filler + "\nmonth | revenue\nSeptember | 358495.58\nOctober | 412790.28"
+    assert check_grounding("Revenue increased by $54,294.70 in October.", ev) == []
+    assert check_grounding("Revenue increased by $54,394.70 in October.", ev), "a difference the values do not make"
+    assert check_grounding("Revenue increased by 1,207 in October.", ev), "four digits: no deep search, still untraced"
+
+
+def test_an_answer_that_trickles_past_its_deadline_is_a_read_timeout(monkeypatch):
+    import httpx
+
+    from pramanyx.llm import chatgpt_plan as P
+    clock = iter([0.0, 10.0, 500.0])
+    monkeypatch.setattr(P.time, "monotonic", lambda: next(clock))
+    lines = iter(['data: {"type": "response.output_text.delta", "delta": "a"}'] * 3)
+    events = P._sse_events(lines, deadline=100.0)
+    next(events, None)
+    with pytest.raises(httpx.ReadTimeout):
+        list(events)
+
+
+def test_the_label_window_never_cuts_a_number_in_two():
+    # LuxExperience, 2026-11-30: "…by platform at 2,850,890.61" ran past the window and read as 28,508 — withheld twice
+    from pramanyx.explorer.grounding import ungrounded_label_values
+    rows = [["2025", "Mytheresa", "2850890.61"], ["2025", "THE OUTNET", "705514.24"]]
+    assert ungrounded_label_values("Mytheresa led fiscal year 2025 GMV by platform at 2,850,890.61.", rows) == []
+    assert ungrounded_label_values("Mytheresa led fiscal year 2025 GMV by platform at 2,950,890.61.", rows)
+    assert ungrounded_label_values("2,850,890.61 was the figure, a long way before this, for Mytheresa", rows) == []
+
+
+def test_a_tool_call_written_as_markup_is_read_as_the_call():
+    # theLook, 2026-11-30: two doors of three answered with the markup itself, read as prose
+    from pramanyx.llm.provider import _markup_tool_call
+    text = ('<｜DSML｜ calls>\n<｜DSML｜ invoke name="conclude">\n'
+            '<｜DSML｜ parameter name="answer" string="true">Revenue grew 727.6%.</｜DSML｜ parameter>\n'
+            '<｜DSML｜ parameter name="headline" string="true">Revenue grew 727.6% since 2020</｜DSML｜ parameter>\n'
+            '<｜DSML｜ parameter name="exhibits" string="false">[{"result": "shape_1", "claim": "grew"}]</｜DSML｜ parameter>\n'
+            '</｜DSML｜ invoke>\n</｜DSML｜ calls>')
+    call = _markup_tool_call(text)
+    assert call.name == "conclude" and call.arguments["headline"] == "Revenue grew 727.6% since 2020"
+    assert call.arguments["exhibits"] == [{"result": "shape_1", "claim": "grew"}]
+    plain = '<invoke name="run_sql"><parameter name="sql">SELECT 1</parameter></invoke>'
+    assert _markup_tool_call(plain).arguments == {"sql": "SELECT 1"}
+    assert _markup_tool_call("Revenue grew; we should invoke the plan.") is None
+
+
+def test_a_share_of_the_whole_taken_after_the_filter_is_caught():
+    from pramanyx.sql.grain_intent import share_after_filter
+    bad = ("WITH ranked AS (SELECT status, COUNT(*) AS c, RANK() OVER (ORDER BY COUNT(*) DESC) AS rnk FROM orders "
+           "GROUP BY status) SELECT status, c, ROUND(c * 100.0 / SUM(c) OVER (), 2) AS share_pct FROM ranked WHERE rnk = 1")
+    assert share_after_filter(bad, ["status", "c", "share_pct"], [["Shipped", 37574, "100.0"]])
+    good = bad.replace("WHERE rnk = 1", "")
+    assert share_after_filter(good, ["status", "c", "share_pct"], [["Shipped", 37574, "30.02"]]) is None
+    assert share_after_filter(bad, ["status", "c", "share_pct"], [["Shipped", 37574, "30.02"]]) is None
+
+
+def test_a_bare_money_figure_in_the_headline_takes_its_columns_sign():
+    from pramanyx.routers.investigations import sign_money
+    units = {"average_order_value_aov": "currency:USD"}
+    said = sign_money("Completed orders average 87.23 in order value.", ["average_order_value_aov"], [["87.23"]], units)
+    assert said == "Completed orders average $87.23 in order value."
+    assert sign_money("31,019 orders averaged 87.23.", ["n", "average_order_value_aov"], [["31019", "87.23"]],
+                      units) == "31,019 orders averaged $87.23.", "a count is no money cell"
+    assert sign_money("It was $87.23.", ["average_order_value_aov"], [["87.23"]], units) == "It was $87.23."
+    assert sign_money("87.23 EUR", ["a"], [["87.23"]], {"a": "currency:EUR"}) == "87.23 EUR"

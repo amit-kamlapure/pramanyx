@@ -1260,6 +1260,35 @@ def _vendor_extras(call: Any) -> Optional[dict]:
     return raw if isinstance(raw, dict) and raw else None
 
 
+#: A tool call written as text rather than sent as one — `<｜DSML｜ invoke name="conclude"> <｜DSML｜ parameter name="answer"
+#: string="true">…</｜DSML｜ parameter> … </｜DSML｜ invoke>` (and the same tags without the prefix). Seen live on theLook's
+#: open question, 2026-11-30: two doors of three answered with the markup itself, which the loop read as prose and the
+#: report headlined from a table's rows ("Email has the highest events, 1,093,001…").
+_MARKUP_INVOKE = re.compile(r'<[^<>]*?\binvoke\s+name="([\w.-]+)"\s*>(.*?)</[^<>]*?\binvoke\s*>', re.S)
+_MARKUP_PARAM = re.compile(
+    r'<[^<>]*?\bparameter\s+name="([\w.-]+)"(?:\s+string="(true|false)")?\s*>(.*?)</[^<>]*?\bparameter\s*>', re.S)
+
+
+def _markup_tool_call(text: Optional[str]) -> Optional[ToolCall]:
+    """The first tool call a reply wrote as markup, as the call it is — or None. A parameter marked ``string="false"``
+    is a JSON value (a list, a number); one that will not parse stays the text it is."""
+    if not text or "invoke" not in text:
+        return None
+    m = _MARKUP_INVOKE.search(text)
+    if not m:
+        return None
+    args: dict = {}
+    for name, is_string, value in _MARKUP_PARAM.findall(m.group(2)):
+        if is_string == "false":
+            try:
+                args[name] = json.loads(value)
+                continue
+            except ValueError:
+                pass
+        args[name] = value.strip() if is_string != "false" else value
+    return ToolCall(name=m.group(1), arguments=args, id=f"markup-{abs(hash(m.group(0))) % 10**8}")
+
+
 def _parse_tool_turn(raw, fallback_text: Any = None) -> ToolTurn:
     """Read one OpenAI-compatible completion as a :class:`ToolTurn`.
 
@@ -1307,6 +1336,9 @@ def _parse_tool_turn(raw, fallback_text: Any = None) -> ToolTurn:
         # first tuple element; prefer the completion but do not lose a reply that only
         # arrived there.
         content = fallback_text if isinstance(fallback_text, str) else None
+    written = _markup_tool_call(content)
+    if written is not None:
+        return ToolTurn(tool_call=written)
     return ToolTurn(text=content)
 
 
@@ -1383,6 +1415,9 @@ def _parse_anthropic_tool_turn(raw) -> ToolTurn:
                    if getattr(b, "type", "") == "text").strip()
     if not text and getattr(raw, "stop_reason", None) == "max_tokens":
         return ToolTurn(truncated=True)
+    written = _markup_tool_call(text)
+    if written is not None:
+        return ToolTurn(tool_call=written)
     return ToolTurn(text=text or None)
 
 

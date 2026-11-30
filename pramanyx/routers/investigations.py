@@ -2073,7 +2073,10 @@ def _answer_core(
         rules_block = dialect_rules_block()
 
         from pramanyx.agent.followup import is_followup
-        history_section = build_history_section(history, followup=is_followup(question))
+        # the person's own words decide too: the conversation hands this core its rewording, which reads as a fresh
+        # question ("share of FY2025 GMV from the largest region") where the person asked about "those regions"
+        history_section = build_history_section(history, followup=is_followup(question) or (
+            bool(history) and is_followup(_persist_q)))
         # CI-1b — cross-session recall. Appended to the same block so it reaches the
         # prompt without a new parameter through the core's already-long signature; the
         # section states its own register, so the two never read as one conversation.
@@ -3125,6 +3128,10 @@ def _answer_core(
         from pramanyx.sql.grain_intent import result_finer_than_asked as _finer_than_asked
         _shape = None if result.error else _finer_than_asked(question, result.columns or [], result.rows or [])
         _shape_fix_hint = _shape.diagnosis if _shape else ""
+        if not _shape_fix_hint and not result.error:
+            # a share of the whole taken over only the row a rank kept reads 100% (theLook, 2026-11-30)
+            from pramanyx.sql.grain_intent import share_after_filter as _share_after_filter
+            _shape_fix_hint = _share_after_filter(final_sql or "", result.columns or [], result.rows or []) or ""
         if not result.error:
             _checked.append("result-shape")
 
@@ -3419,7 +3426,8 @@ def _answer_core(
         # `doors` rides the frame that says the statement ran (GM-3); the web reads `columns` alone from it.
         emit("columns", {"columns": result.columns, "doors": list(result.doors or [])})
         emit("rows", {"rows": result.rows[:10000]})
-        _grounded_headline = _apply_currency(_grounded_headline, _cur_sym, _cur_codes)
+        _grounded_headline = sign_money(_apply_currency(written_figures(_grounded_headline), _cur_sym, _cur_codes),
+                                        result.columns or [], result.rows or [], _units)
         emit("headline", {"headline": _grounded_headline})
         if _not_as_asked is not None:
             # The frame an answer already carries its doubts on, shown under the headline; `kind` says this one is
@@ -3722,6 +3730,8 @@ def _answer_core(
             if _titled:
                 # as each guard appends its caution: the sentence without its full stop, then the tail
                 _tail = _caution_tail(_grounded_headline)
+                _titled = written_figures(_titled)    # "2850890.61 EUR" → "2,850,890.61 EUR" (LuxExperience, 2026-11-30)
+                _titled = sign_money(_titled, result.columns or [], result.rows or [], _units)
                 _grounded_headline = _apply_currency(_titled.rstrip(". ") if _tail else _titled, _cur_sym, _cur_codes) + _tail
                 emit("headline", {"headline": _grounded_headline})
                 logger.info("[chat] the narrator's title replaced the coder's headline")
@@ -4281,7 +4291,7 @@ async def _stream_converse(
                               session_id=session_id, canvas_id=canvas_id, agent=_agent_rec,
                               trace_id=_decision_trace, schema_scope=schema_scope, shape=shape,
                               sheet=sheet, dashboard=dashboard, person=person,
-                              agent_call=agent_call and not asked_again)
+                              agent_call=agent_call and not asked_again, history=history)
         except _CoreCancelled:
             raise
         except Exception as _exc:
@@ -4368,6 +4378,8 @@ async def _stream_converse(
             # No SQL this turn ⇒ the same shape the core's own no-SQL paths use, so a
             # text-only converse answer renders exactly like a definitional one does.
             emit("mode", {"query_mode": "final_text"})
+        # every figure written as an answer writes it: "at 37574" → "at 37,574" (theLook's follow-up, 2026-11-30)
+        answer = written_figures(answer)
         emit("headline", {"headline": answer})
         # The next questions under the answer (2026-11-23: the Ask panel's and a Data Canvas's answers offered none,
         # the coworker's did — the conversation dropped every tool's `followups`). The tool's own when the turn read
@@ -7064,7 +7076,7 @@ def _staged_proposal_parts(trace_id: str) -> list[dict]:
             for p in proposals_for_trace(trace_id)]
 
 
-_BARE_BIG = re.compile(r"(?<![\d.,])(\d{5,})((?:\.\d+)?)(?![\d,])")
+_BARE_BIG = re.compile(r"(?<![\d.,])(\d{5,})((?:\.\d+)?)(?!\d|,\d)")   # a comma that ends the clause is no digit group
 _FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
@@ -7082,7 +7094,63 @@ def narrative_below(narrative: str, headline: str) -> str:
         if len(figs) >= 2 and figs <= said:      # a list of the headline's figures said again — one figure with a
             continue                             # point of its own ("57% … B trails far behind") stays
         kept.append(sent)
-    return _BARE_BIG.sub(lambda m: f"{int(m.group(1)):,}{m.group(2)}", " ".join(kept).strip())
+    return written_figures(" ".join(kept).strip())
+
+
+_BARE_FIGURE = re.compile(r"(?<![\w$€£¥.,])(\d[\d,]*(?:\.\d+)?)(?![\d,.]*\s*(?:%|USD|EUR|GBP|JPY|CHF|INR|AUD|CAD)\b)")
+
+
+def sign_money(text: str, columns: list, rows: list, units: Optional[dict]) -> str:
+    """A bare figure in an answer's sentence that IS a cell of one of its money columns, written with that column's
+    currency sign: "Completed orders average 87.23 in order value" over a USD column reads "$87.23" (theLook,
+    2026-11-30 — the table said dollars, the headline said nothing). Only where the money columns share one currency,
+    and only for a figure the column actually holds."""
+    from pramanyx.knowledge.triage import currency_symbol
+    money = {str(c): str(u).split(":", 1)[1] for c, u in (units or {}).items() if str(u).startswith("currency:")}
+    if not text or not money or len(set(money.values())) != 1:
+        return text
+    sym = currency_symbol(next(iter(money.values())))
+    if not sym:
+        return text
+    idx = [i for i, c in enumerate(columns or []) if str(c) in money]
+    cells: set = set()
+    for r in (rows or [])[:200]:
+        for i in idx:
+            try:
+                cells.add(round(float(str(list(r)[i]).replace(",", "")), 2))
+            except (TypeError, ValueError, IndexError):
+                pass
+
+    def put(m: "re.Match") -> str:
+        try:
+            v = round(float(m.group(1).replace(",", "")), 2)
+        except ValueError:
+            return m.group(0)
+        return f"{sym}{m.group(1)}" if v in cells else m.group(0)
+    return _BARE_FIGURE.sub(put, text)
+
+
+_NAMES_A_NUMBER = re.compile(r"(?:\bids?|#|\bno\.?|\bnumber|\bcode|\bzip|\bpostal|\bsku|\bref)\s*[:=]?\s*$", re.I)
+_CODE_SPAN = re.compile(r"```.*?```|`[^`\n]*`", re.S)
+
+
+def written_figures(text: str) -> str:
+    """Bare figures of five digits or more given their thousands separators, as every figure in an answer is written —
+    not an identifier ("order #48213", "user id 10442") nor anything inside code, which are names, not amounts."""
+    def put(m: "re.Match", seg: str) -> str:
+        if _NAMES_A_NUMBER.search(seg[max(0, m.start() - 16):m.start()]):
+            return m.group(0)
+        return f"{int(m.group(1)):,}{m.group(2)}"
+    out, last = [], 0
+    text = text or ""
+    for c in _CODE_SPAN.finditer(text):
+        seg = text[last:c.start()]
+        out.append(_BARE_BIG.sub(lambda m, seg=seg: put(m, seg), seg))
+        out.append(c.group(0))
+        last = c.end()
+    seg = text[last:]
+    out.append(_BARE_BIG.sub(lambda m, seg=seg: put(m, seg), seg))
+    return "".join(out)
 
 
 def _turn_to_ui_messages(t: dict) -> list[dict]:

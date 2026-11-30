@@ -505,7 +505,7 @@ def metric_kept(question: str, person_said: str, connection_id: str) -> str:
     return question if theirs & kept else said
 
 
-def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
+def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = None, history: Optional[list] = None,
                     session_id: str = "", canvas_id: Optional[str] = None,
                     user_question: str = "", schema_scope: Optional[str] = None) -> dict:
     """Run the WHOLE quick-answer pipeline for one natural-language question.
@@ -531,8 +531,8 @@ def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = No
 
     The headline is the answer, so rows deliberately do not ride along — ``columns``
     and ``row_count`` preview the result's shape without spending the context window
-    the rest of the conversation needs. ``history`` is empty on purpose: the converse
-    loop's own transcript is the conversation; the pipeline gets each question fresh.
+    the rest of the conversation needs. ``history`` reaches the pipeline only for a follow-up
+    (the person's own words read as one): a fresh question is answered fresh, as before.
     An infrastructure failure inside the core RAISES (that is its documented
     contract), and the tool loop already reports a raising tool body to the model as a
     failed step — a deliberate outcome such as ``query_failed`` comes back as a value
@@ -544,8 +544,15 @@ def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = No
     if not question:
         return {"error": "no question supplied"}
     question = metric_kept(question, user_question, connection_id)
+    # A follow-up is answered with the conversation's last turns: their SQL, filters and rows. The conversation's own
+    # rewording lost them — "What share of fiscal year 2025 GMV came from the largest of those regions?" after "How
+    # many VIP customers are there in each customer region?" dropped the VIP filter and re-ranked the regions by GMV at
+    # every door (LuxExperience, 2026-11-27). The pipeline's follow-up mode keeps the last query's filters and resolves
+    # "those" against its rows; a fresh question still gets none, as before.
+    from pramanyx.agent.followup import is_followup
+    turns = list(history or []) if (history and is_followup(user_question or question)) else []
 
-    result = answer_core(question, connection_id, [], emit=emit or _noop_emit,
+    result = answer_core(question, connection_id, turns, emit=emit or _noop_emit,
                          session_id=session_id, canvas_id=canvas_id, schema_scope=schema_scope,
                          persist_question=user_question or question)
     out = {
@@ -772,7 +779,7 @@ def converse_tools(connection_id: str, *, emit: Optional[Emit] = None,
                    user_question: str = "", agent: Any = None,
                    schema_scope: Optional[str] = None, sheet: str = "",
                    dashboard: Optional[tuple[str, ...]] = None, person: str = "",
-                   agent_call: bool = False) -> list[ToolSpec]:
+                   agent_call: bool = False, history: Optional[list] = None) -> list[ToolSpec]:
     """The tool set for one connection.
 
     Bound to the connection by closure rather than taking it as a model-supplied
@@ -830,7 +837,7 @@ def converse_tools(connection_id: str, *, emit: Optional[Emit] = None,
                 "you want executed."
             ),
             parameters=_QUESTION_PARAMS,
-            run=lambda a: answer_question(connection_id, a, emit=emit,
+            run=lambda a: answer_question(connection_id, a, emit=emit, history=history,
                                           session_id=session_id, canvas_id=canvas_id,
                                           user_question=user_question, schema_scope=schema_scope),
         ),
@@ -1083,7 +1090,7 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
              session_id: str = "", canvas_id: Optional[str] = None, agent: Any = None,
              trace_id: str = "", schema_scope: Optional[str] = None,
              shape: Optional[str] = None, sheet: str = "", dashboard: Optional[tuple[str, ...]] = None,
-             person: str = "", agent_call: bool = False):
+             person: str = "", agent_call: bool = False, history: Optional[list] = None):
     """Answer one question as a conversation rather than a compiled query spec.
 
     The whole body in one place: state-not-instructions prompt, the connection's tools,
@@ -1126,15 +1133,33 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
         from pramanyx.agent.orchestrate import steps_for
         max_steps = steps_for(question, provider)
 
+    # A single direct lookup the pipeline answered IS the turn's answer: given the result in hand, the conversation
+    # still called answer_question again, or listed tables and re-ran the query (LuxExperience, 2026-11-29: 44 s and 33 s
+    # where the pipeline alone took 17). A request of several parts still goes to the conversation, which plans them.
+    from pramanyx.agent.orchestrate import parts_of
+    from pramanyx.agent.tool_loop import LoopResult, LoopStep
+    looked = _looked_up(question, shape, sheet=sheet, dashboard=dashboard, emit=tool_emit,
+                        run=lambda emit: answer_question(connection_id, {"question": question}, emit=emit,
+                                                         history=history, session_id=session_id,
+                                                         canvas_id=canvas_id, user_question=question,
+                                                         schema_scope=schema_scope))
+    if looked is not None and not parts_of(question) and _says_something(str(looked.get("headline") or "")):
+        step = LoopStep(tool="answer_question", arguments={"question": question}, ok=True,
+                        detail="answered by the pipeline; the conversation added nothing to a direct lookup")
+        if on_step is not None:
+            on_step(step)
+        return LoopResult(answer=str(looked.get("headline") or ""), steps=[step], stop_reason="answered")
+    tools = converse_tools(connection_id, emit=tool_emit, session_id=session_id,
+                           canvas_id=canvas_id, user_question=question, agent=agent,
+                           schema_scope=schema_scope, sheet=sheet, dashboard=dashboard, person=person,
+                           agent_call=agent_call, history=history)
     return run_tool_loop(
         provider,
         converse_system_prompt(connection_id, extra_context, question=question, agent=agent, shape=shape,
                                canvas_id=canvas_id, schema_scope=schema_scope, session_id=session_id),
         question,
-        converse_tools(connection_id, emit=tool_emit, session_id=session_id,
-                       canvas_id=canvas_id, user_question=question, agent=agent,
-                       schema_scope=schema_scope, sheet=sheet, dashboard=dashboard, person=person,
-                       agent_call=agent_call),
+        tools,
+        preface=_lookup_preface(looked),
         max_steps=max_steps,
         on_step=on_step,
         conn_id=connection_id or "",
@@ -1160,6 +1185,55 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
             "agent_id": str(getattr(agent, "id", "") or ""),
         },
     )
+
+
+def _looked_up(question: str, shape: Optional[str], *, run: Callable, emit: Optional[Emit] = None,
+               sheet: str = "", dashboard: Optional[tuple] = None) -> Optional[dict]:
+    """A direct lookup — a figure, a breakdown, a list: the door read it as ``describe`` — answered by the pipeline BY
+    CODE before the conversation's first call. The conversation reached the same pipeline anyway, after looking around
+    first: "How many orders were cancelled in fiscal year 2025?" spent two model calls on list_areas and
+    get_table_health before calling answer_question (LuxExperience, 2026-11-29, 32 s against the plain model's 5). Not
+    for a question asking what a word means (no SQL answers it), nor on a sheet or a dashboard, whose turns have tools
+    of their own.
+
+    The pipeline's frames are held until it answers: one that did not (it abstained, its query failed) streams nothing
+    to the person, and the conversation goes on as before. The pipeline's result, or None."""
+    from pramanyx.agent.question_shape import asks_what_a_term_means
+    if shape != "describe" or sheet or dashboard or asks_what_a_term_means(question):
+        return None
+    held: list = []
+    try:
+        got = run(lambda kind, payload: held.append((kind, payload)))
+    except Exception as exc:  # noqa: BLE001 — the conversation then looks it up itself, as before
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a direct lookup by code failed; the conversation answers as before", counter="converse.looked_up")
+        return None
+    if not isinstance(got, dict) or got.get("outcome") != "answered":
+        return None
+    if emit is not None:
+        for _frame_type, payload in held:    # a relay: each frame was made by a literal emit in the pipeline
+            emit(_frame_type, payload)
+    return got
+
+
+#: A headline that states something: a verb or a comparison. "Order Count: 9,938" is a caption, and stood alone as the
+#: answer it read as one (theLook, 2026-11-30); the conversation writes the sentence from the result in hand instead.
+_SAYS = re.compile(r"\b(?:is|are|was|were|has|have|had|led|leads|lead|rose|fell|grew|declined|increased|decreased|"
+                   r"totaled|totalled|reached|came|accounted|made|placed|recorded|returned|cancelled|averag\w+|"
+                   r"than|versus|vs|ahead|behind|up|down)\b", re.I)
+
+
+def _says_something(headline: str) -> bool:
+    return bool(_SAYS.search(headline or ""))
+
+
+def _lookup_preface(looked: Optional[dict]) -> str:
+    """The pipeline's answer to a request of several parts, handed to the conversation as a result in hand."""
+    if not looked:
+        return ""
+    import json as _json
+    return ("Looked up for you by code before your first call — answer_question, the full guarded pipeline, on the "
+            "question as asked:\n" + _json.dumps(looked, default=str)[:6000] + "\nAnswer the parts it does not.")
 
 
 def _engine_and_clock(connection_id: str) -> str:

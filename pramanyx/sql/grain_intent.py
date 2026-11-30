@@ -386,3 +386,33 @@ def result_finer_than_asked(question: str, columns: Sequence[str], rows: Sequenc
             return None                  # the question asked for this column too
     return FinerThanAsked(by=by.group(1).strip(), rows=len(rows), distinct=len(seen),
                           asked=[names[i] for i in asked], also=[names[i] for i in extra])
+
+
+#: A column holding a share of a whole.
+_SHARE_COL = re.compile(r"share|pct|percent|proportion|ratio", re.I)
+#: A window total over every row the select keeps: ``SUM(x) OVER ()``.
+_WHOLE_WINDOW = re.compile(r"\bsum\s*\([^()]*\)\s*over\s*\(\s*\)", re.I)
+#: A filter that keeps fewer rows than the window saw — applied in the same select as the window, or after it.
+_NARROWING = re.compile(r"\bwhere\b[^;]*\b(?:rnk|rank|rn|row_number|top)\w*\s*(?:=|<=|<)\s*\d|\bqualify\b|\blimit\s+1\b",
+                        re.I)
+
+
+def share_after_filter(sql: str, columns: Sequence[str], rows: Sequence[Sequence]) -> Optional[str]:
+    """A share of the whole computed over only the rows a filter kept — ``x * 100 / SUM(x) OVER ()`` beside ``WHERE rnk =
+    1`` — read off the result: one row, its share 100%. The repair's diagnosis, or None.
+
+    theLook, 2026-11-30: "Which of those statuses has the most orders, and what share of all orders is it?" came back
+    "Shipped … 100.0% of all orders" at two doors of three (30.02% at the third, which totalled before it filtered)."""
+    if not sql or not rows or len(rows) != 1 or not _WHOLE_WINDOW.search(sql) or not _NARROWING.search(sql):
+        return None
+    for i, c in enumerate(columns or []):
+        if _SHARE_COL.search(str(c)):
+            try:
+                v = float(str(rows[0][i]).replace(",", "").rstrip("%"))
+            except (TypeError, ValueError, IndexError):
+                continue
+            if abs(v - 100.0) < 1e-6 or abs(v - 1.0) < 1e-9:
+                return (f"SHARE OF ONE ROW: `{c}` is 100% because its total, SUM(...) OVER (), was taken over only the "
+                        "row the filter kept. Compute the total over every group first (in its own CTE, before the "
+                        "rank or limit), then divide the kept row by it.")
+    return None

@@ -522,3 +522,62 @@ def test_the_conversation_reads_what_the_person_asked_to_be_remembered(monkeypat
     assert "WHAT THE PERSON ASKING ASKED YOU TO REMEMBER" in prompt and "- Figures in EUR, please" in prompt
     monkeypatch.setattr(ledger, "memories_of", lambda person, **k: [])
     assert "ASKED YOU TO REMEMBER" not in converse_system_prompt("c1")
+
+
+def test_a_follow_up_is_answered_with_the_conversations_last_turns(monkeypatch):
+    """LuxExperience, 2026-11-27: "What share of fiscal year 2025 GMV came from the largest of those regions?" after a
+    count of VIP customers by region dropped the VIP filter and re-ranked the regions, at every door — the pipeline was
+    handed the conversation's rewording and no history. A follow-up gets the last turns; a fresh question none."""
+    from pramanyx.routers import investigations as inv
+    seen: list = []
+
+    def fake_core(question, connection_id, history, *, emit, **kw):
+        seen.append(list(history))
+        return inv._AnswerCoreResult(outcome="answered", headline="h", sql="SELECT 1", columns=["n"], rows=[[1]],
+                                     row_count=1, guard_receipts=[], caveats=[])
+
+    monkeypatch.setattr(inv, "answer_core", fake_core)
+    turns = [{"question": "How many VIP customers are there in each customer region?",
+              "sql": "SELECT region, COUNT(*) FROM customers WHERE tier IN ('VIP') GROUP BY region"}]
+    ct.answer_question("c1", {"question": "share of FY2025 GMV from the largest region"}, history=turns,
+                       user_question="What share of fiscal year 2025 GMV came from the largest of those regions?")
+    ct.answer_question("c1", {"question": "What is GMV?"}, history=turns, user_question="What is GMV?")
+    assert seen == [turns, []]
+
+
+def test_a_direct_lookup_is_answered_by_the_pipeline_before_the_conversation_looks_around():
+    """LuxExperience, 2026-11-29: "How many orders were cancelled in fiscal year 2025?" spent two model calls on
+    list_areas and get_table_health before the conversation called answer_question; it is looked up by code first."""
+    sent: list = []
+    answered = lambda emit: (emit("headline", {"headline": "801"}), {"outcome": "answered", "headline": "801"})[1]
+    got = ct._looked_up("How many orders were cancelled in FY2025?", "describe", run=answered,
+                        emit=lambda k, p: sent.append(k))
+    assert got["headline"] == "801" and sent == ["headline"] and "Looked up for you" in ct._lookup_preface(got)
+
+    sent.clear()
+    abstained = lambda emit: (emit("headline", {"headline": "not present"}), {"outcome": "abstained"})[1]
+    assert ct._looked_up("How many flights?", "describe", run=abstained, emit=lambda k, p: sent.append(k)) is None
+    assert sent == [], "an abstention streams nothing: the conversation goes on as before"
+
+    never = lambda emit: (_ for _ in ()).throw(AssertionError("no lookup for a definition"))
+    assert ct._looked_up("What is GMV?", "describe", run=never) is None
+    assert ct._looked_up("Why did GMV fall?", "diagnose", run=never) is None
+
+
+def test_a_single_direct_lookup_the_pipeline_answered_is_the_turns_answer(monkeypatch):
+    from pramanyx.routers import investigations as inv
+    monkeypatch.setattr(inv, "answer_core", lambda *a, **k: inv._AnswerCoreResult(
+        outcome="answered", headline="801 orders were cancelled.", sql="SELECT 801", columns=["n"], rows=[[801]],
+        row_count=1, guard_receipts=[], caveats=[]))
+    monkeypatch.setattr("pramanyx.llm.provider.get_provider", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("no model call for a looked-up answer")))
+    steps: list = []
+    out = ct.converse("c1", "How many orders were cancelled in fiscal year 2025?", shape="describe",
+                      on_step=steps.append, provider=object())
+    assert out.answer == "801 orders were cancelled." and [s.tool for s in steps] == ["answer_question"]
+
+
+def test_a_caption_is_not_an_answer_on_its_own():
+    assert not ct._says_something("Order Count: 9,938")
+    assert ct._says_something("9,938 orders were placed in the last 30 days.")
+    assert ct._says_something("Mytheresa led fiscal year 2025 GMV at 2,850,890.61 EUR.")

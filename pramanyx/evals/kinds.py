@@ -465,7 +465,7 @@ def _ask_case(case: dict, conn: str, *, schema: Optional[str], doors: list[str],
 def run(conn: str, *, doors: Optional[list[str]] = None, baseline: bool = True, limit: int = RUN_LIMIT,
         run_id: str = "", agent_id: Optional[str] = None, schema: Optional[str] = None,
         drain: Optional[Callable[[Any], dict]] = None, tokens: Callable[[str], Optional[dict]] = tokens_of,
-        baseline_of: Optional[Callable[..., dict]] = None) -> dict:
+        baseline_of: Optional[Callable[..., dict]] = None, kinds: Optional[set[str]] = None) -> dict:
     """Ask up to ``limit`` of the suite's cases at each of ``doors`` (all by default) and, with ``baseline``, of the
     plain model; record one result per case. ``passed`` on a result means every answer RAN — never that it was right:
     which is better is the owner's call. Spends model calls: a person's click only."""
@@ -476,9 +476,10 @@ def run(conn: str, *, doors: Optional[list[str]] = None, baseline: bool = True, 
         raise ValueError(f"no such door: {', '.join(unknown)}")
     schema = schema if schema is not None else CONNECTIONS.get(conn, {}).get("schema")
     suite = suite_of(conn)
-    cases = cases_of(suite["id"])[: max(1, int(limit))]
+    cases = [c for c in cases_of(suite["id"]) if not kinds or (c.get("expected") or {}).get("kind") in kinds]
+    cases = cases[: max(1, int(limit))]
     config = {"kind": "kinds", "doors": chosen, "baseline": bool(baseline), "limit": int(limit), "schema": schema,
-              "agent_id": agent_id or "", "skip_cache": True}
+              "agent_id": agent_id or "", "skip_cache": True, **({"kinds": sorted(kinds)} if kinds else {})}
     run_id = run_id or store.start_run(suite["id"], config=config)
     baseline_of = baseline_of or baseline_answer
     ran = errored = 0
@@ -518,7 +519,7 @@ def running(conn: str) -> bool:
 
 
 def start(conn: str, *, doors: Optional[list[str]] = None, baseline: bool = True, limit: int = RUN_LIMIT,
-          agent_id: Optional[str] = None) -> Optional[str]:
+          agent_id: Optional[str] = None, kinds: Optional[set[str]] = None) -> Optional[str]:
     """Start a run in the background (a run is many answers, deep ones minutes each) and return its id at once — None
     when one is already under way on ``conn``."""
     import contextvars
@@ -536,7 +537,8 @@ def start(conn: str, *, doors: Optional[list[str]] = None, baseline: bool = True
         run_id = store.start_run(suite["id"], config={"kind": "kinds", "doors": chosen, "baseline": bool(baseline),
                                                       "limit": int(limit), "agent_id": agent_id or "",
                                                       "schema": CONNECTIONS.get(conn, {}).get("schema"),
-                                                      "skip_cache": True})
+                                                      "skip_cache": True,
+                                                      **({"kinds": sorted(kinds)} if kinds else {})})
     except Exception:
         with _LOCK:
             _RUNNING.discard(conn)
@@ -545,7 +547,7 @@ def start(conn: str, *, doors: Optional[list[str]] = None, baseline: bool = True
 
     def go():
         try:
-            run(conn, doors=chosen, baseline=baseline, limit=limit, run_id=run_id, agent_id=agent_id)
+            run(conn, doors=chosen, baseline=baseline, limit=limit, run_id=run_id, agent_id=agent_id, kinds=kinds)
         except Exception:
             logger.warning("kinds evals: the run on %s failed", conn, exc_info=True)
         finally:
@@ -589,4 +591,102 @@ def latest(conn: str) -> dict:
               "follow_up": (c.get("expected") or {}).get("follow_up", "")} for c in cases_of(suite["id"])]
     runs = store.list_runs(suite["id"], limit=1)
     return {"suite": suite, "cases": cases, "doors": doors, "running": running(conn),
-            "latest": pairs(runs[0]["id"]) if runs else None, "has_case_set": conn in CASES}
+            "latest": pairs(runs[0]["id"]) if runs else None, "has_case_set": conn in CASES,
+            "over_time": over_time(conn)}
+
+
+# ── the same question over time ──────────────────────────────────────────────────────────────────────────────────
+
+#: The runs a question's figure is followed across.
+OVER_TIME_RUNS = 6
+#: The kinds the daily repeat asks: the quick ones, whose figure should hold from one day to the next.
+REPEAT_KINDS = {"figure", "breakdown", "check", "definition"}
+
+
+def _figures_said(a: Optional[dict]) -> list[float]:
+    """Every figure an answer states, headline and body."""
+    a = a or {}
+    return [n.value for n in _numerals(f"{a.get('headline') or ''} {a.get('body') or ''}")]
+
+
+def _same_answer(old: Optional[dict], new: Optional[dict]) -> bool:
+    """Two answers to one question say the same figure: the newer's leading figure is one the older stated, or the
+    older's is one the newer stated — so an answer that opens on a different figure (a count, then a share) is not
+    taken for one that moved."""
+    lo, ln = (old or {}).get("leading_figure"), (new or {}).get("leading_figure")
+    if not lo or not ln:
+        return False
+    return (any(same_figure(ln["value"], v) for v in _figures_said(old))
+            or any(same_figure(lo["value"], v) for v in _figures_said(new)))
+
+
+#: The kinds whose figure is followed run to run: those that answer with one. An open or why answer leads with whichever
+#: figure its story starts on, so its first number is no measure of whether it held — the owner reads those.
+OVER_TIME_KINDS = {"figure", "breakdown", "check", "definition", "follow_up"}
+
+
+def over_time(conn: str, *, runs: int = OVER_TIME_RUNS) -> list[dict]:
+    """Each quick question's leading figure at each door across the newest finished runs, oldest first, and whether it
+    held: ``{"question", "kind", "doors": {door: {"values": [{"run", "at", "value"}], "steps": [...], "held"}}}``.
+
+    Each step from one run to the next is ``held`` (the two answers say the same figure), ``with_data`` (it moved, and
+    the plain model's figure moved too between the same runs: the data moved — theLook redraws its recent days), or
+    ``moved`` (it moved while the plain model's held, or with no plain model to tell). ``held`` on the door is True when
+    no step ``moved``, None where a door gave a figure in fewer than two runs. Reads only."""
+    from pramanyx.evals import store
+    suite = find_suite(conn)
+    if suite is None:
+        return []
+    done = [r for r in store.list_runs(suite["id"], limit=runs * 3) if r.get("status") not in ("running", "failed")]
+    done = list(reversed(done[:runs]))
+    out: dict[str, dict] = {}
+    for r in done:
+        got = pairs(r["id"]) or {}
+        for q in got.get("questions") or []:
+            if q.get("kind") not in OVER_TIME_KINDS:
+                continue
+            row = out.setdefault(q.get("question", ""), {"question": q.get("question", ""), "kind": q.get("kind", ""),
+                                                         "doors": {}})
+            base = q.get("baseline") if (q.get("baseline") or {}).get("leading_figure") else None
+            for door, a in (q.get("answers") or {}).items():
+                lead = (a or {}).get("leading_figure") if (a or {}).get("ran") else None
+                if lead:
+                    row["doors"].setdefault(door, {"values": [], "_seen": []})
+                    row["doors"][door]["values"].append(
+                        {"run": r["id"], "at": str(r.get("started_at") or "")[:16], "value": lead["value"]})
+                    row["doors"][door]["_seen"].append((a, base))
+    for row in out.values():
+        for d in row["doors"].values():
+            seen = d.pop("_seen")
+            steps = []
+            for (old, old_base), (new, new_base) in zip(seen, seen[1:]):
+                if _same_answer(old, new):
+                    said = "held"
+                elif old_base and new_base and not _same_answer(old_base, new_base):
+                    said = "with_data"
+                else:
+                    said = "moved"
+                steps.append(said)
+            d["steps"] = steps
+            d["held"] = all(s != "moved" for s in steps) if steps else None
+    return [row for row in out.values() if row["doors"]]
+
+
+def run_nightly() -> int:
+    """The quick kinds asked again once a day at the Ask panel's door, where the organisation allows model work nobody
+    asked for (`scheduled_model_work`) — so a figure that moves from one day to the next is seen (`over_time`), not
+    found by a person — and of the plain model, so a figure that moved because the data did is told from one that moved
+    on its own. The count of connections started."""
+    from pramanyx.orgsettings.allows import allows
+    if not allows("scheduled_model_work"):
+        return 0
+    from datetime import date
+
+    from pramanyx.kernel.once_a_day import first_today
+    if not first_today("kinds_repeat", date.today().isoformat()):
+        return 0
+    started = 0
+    for conn in CASES:
+        if find_suite(conn) is not None and start(conn, doors=["web"], baseline=True, kinds=REPEAT_KINDS):
+            started += 1
+    return started

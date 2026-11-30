@@ -9627,6 +9627,11 @@ _HEDGE_RE = re.compile(
 
 
 _CAUSE_RE = re.compile(r"\b(?:cause|caused|why|reason|driver|drove|explain)", re.I)
+#: A headline's closing clause that disclaims a cause rather than stating a finding ("…; platform differences are
+#: descriptive, not causal", "…describe the decline, not its cause" — LuxExperience, 2026-11-27).
+_HEADLINE_HEDGE_RE = re.compile(
+    r"(?:[;,]|\s[-—–])\s*[^;,—–]*\b(?:descriptive,? not causal|not (?:its|the|a) cause|not evidence of|not proof of|"
+    r"do(?:es)? not (?:establish|explain|identify)|describe[sd]? (?:the|this) \w+,? not)\b[^;]*$", re.I)
 
 
 def _hedges_to_caveats(report: dict) -> None:
@@ -9634,6 +9639,13 @@ def _hedges_to_caveats(report: dict) -> None:
     what the data shows. Every answer of 2026-11-27's proof carried one or more — "the evidence does not establish what
     caused the increase", "No segment result was provided" — where the plain model beside it stated findings; the rule
     in the prompt did not hold, so it is held here. A sentence that also carries a figure stays: it says something."""
+    head = str(report.get("headline") or "")
+    m = _HEADLINE_HEDGE_RE.search(head)
+    if m and head[:m.start()].strip() and re.search(r"\d", head[:m.start()]):
+        # the headline keeps its finding, and the disclaimer joins the caveats like the body's
+        report["headline"] = head[:m.start()].rstrip(" ,;—–-")
+        clause = head[m.start():].strip(" ,;—–-")
+        report["data_gaps"] = [*(report.get("data_gaps") or []), clause[:1].upper() + clause[1:] + "."]
     body = str(report.get("executive_summary") or "")
     if not body.strip():
         return
@@ -9705,7 +9717,9 @@ def _conclusion_as_answer(state, intake_data: dict, question: str):
         # The body is what the headline left — nothing when the headline is the whole answer. Q1's
         # one sentence (2026-10-03) was both, and the page printed it twice.
         headline, body = _lead_sentence(conclusion, question, _result_values(state))
-        headline = headline or _ranked_headline(state, conclusion)
+        # a ranking of some table's rows never heads an open answer ("Email has the highest events, 1,093,001, and
+        # Organic the lowest of the 5" — theLook, 2026-11-30): its own first sentence does
+        headline = headline or (_ranked_headline(state, conclusion) if shape != "survey" else "")
         if not headline:
             # no short headline could be cut and nothing ranks: the first sentence leads, however long — an answer is
             # never shown headless (2026-11-27, live: an open question answered in prose arrived with no headline)

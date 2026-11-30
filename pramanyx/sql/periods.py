@@ -105,7 +105,9 @@ def last_period_in_progress(columns: list, rows: list, today: Optional[date] = N
             continue
         start, end, said = max(periods, key=lambda p: p[0])
         if start <= today <= end:                         # today itself is not over
-            return (f"The last {grain} in these rows, {said}, is still in progress: it runs to {end.isoformat()} and "
-                    f"today is {today.isoformat()}. Say its figures are so far, and never compare it with a whole "
-                    f"{grain} as a fall or a rise.")
+            # Said to the reader as well as to the model (it rides the result's caveats into the answer), so it states
+            # the fact, never an instruction (theLook, 2026-11-30: "Say its figures are so far…" was shown to a person).
+            return (f"The last {grain} in these rows, {said}, is still in progress (it runs to {end.isoformat()}; "
+                    f"today is {today.isoformat()}): its figures are so far, not a whole {grain}'s, so they are no "
+                    f"fall or rise against a whole {grain}.")
     return None
