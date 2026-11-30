@@ -1048,6 +1048,30 @@ class Ledger:
             rows = cur.fetchall()
             return [a for a in (self._artifact_row(cur, r) for r in rows) if a]
 
+    def artifacts_by_key_prefix(self, prefix: str, *, kind: Optional[str] = None,
+                                org_id: Optional[str] = None, limit: int = 5000) -> list[dict]:
+        """The current (non-superseded) artifacts whose natural key starts with ``prefix``, sorted by key — every
+        claim one deep analysis booked (`record/deep_findings`, ``claim:finding:deep:<conn>:<inv>:``) without
+        knowing their keys. A RANGE on the ``artifacts_nk`` index (``natural_key >= p AND natural_key < p||U+FFFF``),
+        never ``json_extract`` (Postgres lacks it) nor ``LIKE`` (a key holds ``_``, a wildcard there); the range is
+        then held to the prefix exactly in Python, so a collation that sorts the bound loosely can add a row to read
+        but never one to return. Scoped to the tenant."""
+        if not prefix:
+            return []
+        sql = ("SELECT * FROM artifacts WHERE natural_key >= ? AND natural_key < ? "
+               "AND superseded_by IS NULL AND org_id=?")
+        params: list[Any] = [prefix, prefix + "\uffff", org_id or current_org_id()]
+        if kind:
+            sql += " AND kind=?"
+            params.append(kind)
+        sql += " ORDER BY natural_key LIMIT ?"
+        params.append(int(limit))
+        with self._lock:
+            cur = self._conn.execute(sql, tuple(params))
+            rows = cur.fetchall()
+            arts = [self._artifact_row(cur, r) for r in rows]
+        return [a for a in arts if a and str(a.get("natural_key") or "").startswith(prefix)]
+
     def artifacts_since(
         self,
         kinds: "list[str]",
