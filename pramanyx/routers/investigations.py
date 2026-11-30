@@ -1767,6 +1767,12 @@ _ANSWER_CONTEXT = ("agent_brief", "pack", "instructions", "person_memory", "syno
                    "briefing", "trusted", "corrections", "prior_answers", "playbook")
 
 
+class _SqlOnly:
+    """A statement as `_reading_tables` reads one: its SQL, and no words left over."""
+    def __init__(self, sql: str):
+        self.sql, self.leftover = sql or "", []
+
+
 def _reading_tables(reading, full_schema: str) -> list[str]:
     """The tables a partial reading's request shows: the ones its statement reads, and the ones the question's other
     words name ("brands" → a brand table) — never the rest of the warehouse."""
@@ -2656,7 +2662,11 @@ def _answer_core(
                                         **({"unanswerable": _typed.unanswerable} if _typed.unanswerable else {}),
                                         **({"refused": _typed.refused} if _typed.refused and not _typed.compiled else {})})
                     from pramanyx.tools.schema import table_blocks as _table_blocks
-                    _repair_schema = _table_blocks(_full_schema, _typed.tables) or _repair_schema
+                    # its check and its repairs read the tables its statement reads; before it compiles (the last
+                    # resort), the tables of the entities it names
+                    _typed_tables = (_reading_tables(_SqlOnly(_typed.sql), _full_schema) if _typed.compiled
+                                     else _typed.tables)
+                    _repair_schema = _table_blocks(_full_schema, _typed_tables) or _repair_schema
             except Exception as exc:
                 from pramanyx.kernel.errors import tolerate
                 tolerate(exc, "the typed query could not be asked; the last resort writes the SQL from the question's "
@@ -5466,7 +5476,14 @@ def _read_completely(req, conn_id: str) -> bool:
         from pramanyx.agent.structured_reading import read
         r = read(req.question, conn_id, schema_scope=req.schema_name, dialect=dialect_of(conn_id))
         if r is None:
-            return False
+            # not read, but about something the catalog holds and asking for a figure, not why: the core asks it as one
+            # typed query (`agent/typed_query`) — the conversation's loop re-sent its ~14,000-character prompt at every
+            # step to do the same (2026-12-01: "total item revenue by sales channel", 53,000 characters)
+            from pramanyx.agent.structured_reading import words as _w
+            from pramanyx.agent.typed_query import catalog_for
+            if set(_w(req.question)) & _ANALYTIC_WORDS:
+                return False
+            return bool(catalog_for(req.question, conn_id, schema_scope=req.schema_name)[0])
         left = [w for w in r.leftover if not w.startswith("(")]
         return r.complete or (len(r.leftover) <= _MOST_LEFT_FOR_THE_CORE and not set(left) & _ANALYTIC_WORDS)
     except Exception as exc:  # noqa: BLE001 — the conversation serves it

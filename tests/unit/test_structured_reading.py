@@ -153,6 +153,10 @@ def test_the_door_reads_only_a_plain_question(conn, monkeypatch):
     assert inv._read_completely(_req(agent_id="a1"), conn) is False, "an agent's turn is the conversation's"
     assert inv._read_completely(_req(keep_going="go on"), conn) is False
     assert inv._read_completely(_req(focus={"kind": "dashboard", "dashboard": "d1"}), conn) is False, "on screen"
+    assert inv._read_completely(_req(question="list the orders by status"), conn) is True, \
+        "not read, but about an entity the catalog holds: the core asks it as one typed query (2026-12-01)"
+    assert inv._read_completely(_req(question="Why are so many orders cancelled lately?"), conn) is False
+    assert inv._read_completely(_req(question="How is the weather?"), conn) is False, "nothing the catalog holds"
     assert inv._read_completely(_req(question="and by payment method?",
                                      history=[{"question": "orders by status", "sql": "SELECT 1"}]), conn) is False
 
