@@ -230,9 +230,11 @@ def build_connection_hints(
     except Exception:
         logger.debug("metrics-derived hints unavailable", exc_info=True)
 
-    # 2. Connection KB — synonym/join entries expand question vocabulary.
-    #    title + tags become mutually-synonymous terms, so a query using one
-    #    surfaces the others (which then match metric/table hints or names).
+    # 2. Definitions — a word and its other names become mutually-synonymous terms,
+    #    so a query using one surfaces the others (which then match metric/table hints
+    #    or names). The other names are the vocabulary's (subject kind `definition`, the
+    #    one synonym store since 2026-11-30), read through the entries' tags; pass 3 leaves
+    #    them out, since a Definition's word is no table or column to hint at.
     try:
         from pramanyx.semantic.connection_kb import load_entries
         for e in load_entries(connection_id):

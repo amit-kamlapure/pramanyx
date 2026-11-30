@@ -408,17 +408,23 @@ def _glossary_items(conns: dict[str, str], withheld: Withheld) -> list[Item]:
 
 
 def _definition_items(conns: dict[str, str], withheld: Withheld) -> list[Item]:
+    from pramanyx.ontology.vocabulary import definition_subject, definition_words
     from pramanyx.record.writers import definitions
     out = []
+    words: dict[str, dict] = {}       # each connection's Definitions' other names (the vocabulary), read once
     for c in definitions(""):
         cid = str(c.about.key or "")
         if c.tier != "approved":
             withheld.add("a Definition not published yet")
         elif cid not in conns:
             withheld.add("a Definition on a connection outside the organisation's")
-        elif (it := definition_item(str(c.extra.get("term") or ""), c.statement.text, c.extra.get("aliases") or (),
-                                    c.id, cid, conns[cid])) is not None:
-            out.append(it)
+        else:
+            if cid not in words:
+                words[cid] = definition_words(cid)
+            term = str(c.extra.get("term") or "")
+            also = words[cid].get(definition_subject(term, str(c.extra.get("area") or "")), [])
+            if (it := definition_item(term, c.statement.text, also, c.id, cid, conns[cid])) is not None:
+                out.append(it)
     return out
 
 

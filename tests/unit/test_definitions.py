@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from pramanyx.ontology import context_graph_build as B
+from pramanyx.ontology import vocabulary as V
 from pramanyx.ontology.context_graph import DEFINITION_NODE_PREFIX, ContextGraph, _project_definitions
 from pramanyx.ontology.graph_warrant import warrant_for
 from pramanyx.record import claims as C
@@ -63,7 +64,7 @@ def test_anyone_else_s_wording_is_a_suggestion_and_the_published_one_stands_unti
     W.decide_definition_suggestion(connection_id=conn, term="GMV", suggestion_id=s2["id"], by="user:ana", accept=False,
                                    why="not what finance calls it")
     now = C.latest(W.definition_key(conn, "GMV"))
-    assert now.extra["aliases"] == [] and now.extra["declined"][0]["declined_why"] == "not what finance calls it"
+    assert V.definition_aliases(conn, "GMV") == [] and now.extra["declined"][0]["declined_why"] == "not what finance calls it"
 
 
 def test_its_owner_edits_it_directly_and_a_published_one_stays_published():
@@ -74,7 +75,8 @@ def test_its_owner_edits_it_directly_and_a_published_one_stays_published():
     W.write_definition(connection_id=conn, term="Churn", text="No order in 120 days.", by="user:ana",
                        aliases=["lapsed"], links=[{"kind": "metric", "ref": "churn_rate", "label": "Churn rate"}])
     now = C.latest(W.definition_key(conn, "Churn"))
-    assert (now.tier, now.statement.text, now.extra["aliases"]) == ("approved", "No order in 120 days.", ["lapsed"])
+    assert (now.tier, now.statement.text, V.definition_aliases(conn, "Churn")) == ("approved", "No order in 120 days.",
+                                                                                   ["lapsed"])
     assert now.extra["links"] == [{"kind": "metric", "ref": "churn_rate", "label": "Churn rate"}]
     W.unpublish_definition(connection_id=conn, term="Churn", by="user:ana")
     assert C.latest(W.definition_key(conn, "Churn")).tier == "declared"
@@ -142,7 +144,7 @@ def test_a_semantic_layer_entry_is_a_definition_and_a_definition_is_an_entry():
                                             kind="metric", tags=["monthly recurring revenue"]))
     c = C.latest(W.definition_key(conn, "MRR"))
     assert c.kind == "definition" and c.tier == "declared" and c.extra["kb_kind"] == "metric"
-    assert c.extra["aliases"] == ["monthly recurring revenue"]
+    assert V.definition_aliases(conn, "MRR") == ["monthly recurring revenue"] and "aliases" not in c.extra
     W.write_definition(connection_id=conn, term="Churned", text="No order in 180 days.", by="user:ana")
     assert sorted(e.title for e in KB.load_entries(conn)) == ["Churned", "MRR"]
 

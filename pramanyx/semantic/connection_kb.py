@@ -2,7 +2,8 @@
 
 ONE STORE WITH DEFINITIONS (the user, 2026-11-14: "Semantic Layer and Definition can be made one"). An entry is a
 Definition (a Record claim of kind ``definition``, `record/writers.py`): its title is the definition's word, its body
-what the word means, its tags the word's other names, and its kind (metric, synonym, rule, join, note) and id ride on
+what the word means, its tags the word's other names — kept in the vocabulary, the one synonym store
+(`ontology/vocabulary.py`, subject kind ``definition``, since 2026-11-30) — and its kind (metric, synonym, rule, join, note) and id ride on
 the claim. Writing one is a person's (tier declared); removing one withdraws it, its wording kept — the JSON file this
 module wrote until then deleted it. Every reader below — the SQL writer's prompt, the definitional answer, the schema
 linker's hints — reads Definitions through the same functions, so nothing that read the knowledge base moved. A
@@ -161,14 +162,20 @@ def _fold_legacy_file(connection_id: str) -> None:
     p.rename(p.with_suffix(".json.folded"))
 
 
-def _entry_of(claim) -> KnowledgeEntry:
+def _entry_of(claim, words: dict | None = None) -> KnowledgeEntry:
+    """A Definition as an entry; its tags its other names, read from the vocabulary (``words``: the connection's
+    `definition_words`, read once by a caller listing many)."""
+    from pramanyx.ontology.vocabulary import definition_subject, definition_words
     from pramanyx.record.writers import definition_term
     term = str(claim.extra.get("term") or "")
     area = str(claim.extra.get("area") or "")
+    if words is None:
+        words = definition_words(claim.about.key)
     default_id = definition_term(term) + (f"-in-{definition_term(area)}" if definition_term(area) else "")
     return KnowledgeEntry(id=str(claim.extra.get("entry_id") or default_id), title=term,
                           body=claim.statement.text, kind=claim.extra.get("kb_kind") or "note",
-                          tags=list(claim.extra.get("aliases") or []), connection_id=claim.about.key, area=area,
+                          tags=list(words.get(definition_subject(term, area), [])), connection_id=claim.about.key,
+                          area=area,
                           standing={"tier": claim.tier, "owner": claim.owner, "approved_by": claim.extra.get("approved_by", ""),
                                     "area": area, "links": claim.extra.get("links") or [],
                                     "suggestions": len(claim.extra.get("suggestions") or [])})
@@ -176,9 +183,13 @@ def _entry_of(claim) -> KnowledgeEntry:
 
 def load_entries(connection_id: str) -> list[KnowledgeEntry]:
     """The connection's current Definitions, as entries."""
+    from pramanyx.ontology.vocabulary import definition_words, fold_definition_aliases
     from pramanyx.record.writers import definitions
     _fold_legacy_file(connection_id)
-    return [_entry_of(c) for c in definitions(connection_id) if (c.extra.get("term") or "").strip()]
+    # the one-off fold of the Definitions' other names into the vocabulary, beside the legacy file's (once-marked)
+    fold_definition_aliases(connection_id)
+    words = definition_words(connection_id)
+    return [_entry_of(c, words) for c in definitions(connection_id) if (c.extra.get("term") or "").strip()]
 
 
 def area_entries(connection_id: str, own: list[KnowledgeEntry] | None = None) -> list[KnowledgeEntry]:
@@ -193,14 +204,18 @@ def area_entries(connection_id: str, own: list[KnowledgeEntry] | None = None) ->
     if not here:
         return []
     mine = {(definition_term(e.title), definition_term(e.area)) for e in (own if own is not None else load_entries(connection_id))}
+    from pramanyx.ontology.vocabulary import definition_words
     out: list[KnowledgeEntry] = []
+    words: dict[str, dict] = {}
     for c in definitions(""):
         term, area = str(c.extra.get("term") or "").strip(), str(c.extra.get("area") or "")
         key = (definition_term(term), definition_term(area))
         if not term or c.about.key == connection_id or c.tier != "approved" or area not in here or key in mine:
             continue
         mine.add(key)         # one word in one Area once: two connections publishing it give the first read
-        out.append(_entry_of(c))
+        if c.about.key not in words:
+            words[c.about.key] = definition_words(c.about.key)
+        out.append(_entry_of(c, words[c.about.key]))
     return out
 
 

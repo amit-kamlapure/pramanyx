@@ -123,20 +123,16 @@ def assess_clarification(question: str, connection_id: str = "") -> ClarifyDecis
 
 
 def _defined_words_in(question: str, connection_id: str) -> list[str]:
-    """The written Definitions' words (and other names) the question says, lowercased; [] when none, or unread."""
+    """The written Definitions' words (and other names) the question says, lowercased; [] when none, or unread.
+
+    One reading with the value probe (`agent.framing.framed_terms`): the words the declared ontology resolves — "VIP
+    customers" is a rule (tier is VIP or Top Customer), and was asked about at every door of LuxExperience's proof,
+    2026-11-27: "What counts as “vip” here?" — and each Definition's word and other names, the names read from the
+    vocabulary, the one synonym store (2026-11-30). Until then this door read a Definition's other names off the claim
+    and the probe did not read them at all, so a word known here was "not present in this data" there."""
     try:
-        from pramanyx.record.writers import definitions
-        out = []
-        for c in definitions(connection_id):
-            for w in [c.extra.get("term", ""), *(c.extra.get("aliases") or [])]:
-                w = re.sub(r"[^a-z0-9]+", " ", str(w).lower()).strip()
-                if w and re.search(rf"(?<![a-z0-9]){re.escape(w)}(?:s|es)?(?![a-z0-9])", question):
-                    out.append(w)
-        # and the words the declared ontology resolves — "VIP customers" is a rule (tier is VIP or Top Customer), and
-        # was asked about at every door of LuxExperience's proof, 2026-11-27: "What counts as “vip” here?"
         from pramanyx.agent.framing import framed_terms
-        out.extend(re.sub(r"[^a-z0-9]+", " ", t.lower()).strip() for t in framed_terms(question, connection_id))
-        return out
+        return [re.sub(r"[^a-z0-9]+", " ", t.lower()).strip() for t in framed_terms(question, connection_id)]
     except Exception as exc:  # noqa: BLE001 — unread, every qualifier is asked about as before
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the definitions could not be read", counter="clarify.defined")

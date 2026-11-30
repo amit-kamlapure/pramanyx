@@ -539,6 +539,10 @@ def book_usage_claims(*, connection_id: str, candidates, source: str = "", schem
         key = _claims.claim_key("usage", connection_id, c.kind, digest[:16])
         text = _USAGE_SAYS.get(c.kind, "People's queries show: {proposal}").format(subject=subject, proposal=proposal)[:1000]
         prior = _claims.latest(key)
+        if c.kind == "synonym":
+            # the word itself is kept where every synonym is (the vocabulary, source mined) — the claim is its evidence
+            from pramanyx.ontology.vocabulary import add_mined_synonym
+            add_mined_synonym(connection_id, subject, proposal, note=f"seen in people's own queries ({key})")
         if prior is not None and prior.state != "withdrawn" and prior.statement.text == text:
             already += 1
             continue
@@ -594,6 +598,22 @@ def definition_key(connection_id: str, term: str, area: str = "") -> str:
     if definition_term(area):
         parts.append("in-" + definition_term(area))
     return _claims.claim_key("definition", *parts)
+
+
+def _definition_words_follow(connection_id: str, term: str, area: str, aliases: Optional[list[str]], tier: str,
+                             by: str) -> None:
+    """A Definition's other names are kept in the vocabulary, the one synonym store (2026-11-30), at the source its tier
+    carries: ``aliases`` the whole list (a word dropped from it is withdrawn there), None to keep the list and lift it to
+    the tier's source. The claim holds what the word means; it no longer holds its other names."""
+    from pramanyx.ontology.vocabulary import set_definition_aliases
+    set_definition_aliases(connection_id, term, area, aliases, tier=tier, by=by)
+
+
+def _fold_first(connection_id: str) -> None:
+    """Before a Definition is written anew without its old ``extra.aliases``, those names are folded into the
+    vocabulary (once per connection; `vocabulary.fold_definition_aliases`)."""
+    from pramanyx.ontology.vocabulary import fold_definition_aliases
+    fold_definition_aliases(connection_id)
 
 
 #: What a Definition may link to — its related assets: every kind Discover lists (2026-11-23, the Page editor: "Add
@@ -700,6 +720,7 @@ def write_definition(*, connection_id: str, term: str, text: str, by: str,
     if not (term and text and by):
         raise ValueError("a definition names its word, says what it means, and is a person's")
     _check_pictures(connection_id, text)
+    _fold_first(connection_id)
     key = definition_key(connection_id, term, area)
     prior = _claims.latest(key)
     live = prior if prior is not None and prior.state != "withdrawn" else None   # a withdrawn word is written anew
@@ -707,9 +728,9 @@ def write_definition(*, connection_id: str, term: str, text: str, by: str,
         raise NotTheOwner(f"this definition is {live.owner}'s; a change from anyone else is a suggested edit")
     published = live is not None and live.tier == "approved"
     tier = ("approved" if published else "declared") if by_person else "said"
-    extra = {**(live.extra if live else {}),
+    # its other names are the vocabulary's (`_definition_words_follow`); an older version's ``aliases`` is not carried on
+    extra = {**{k: v for k, v in (live.extra if live else {}).items() if k != "aliases"},
              "term": term[:120], "area": area[:120],
-             "aliases": _clean_aliases(aliases if aliases is not None else (live.extra.get("aliases") if live else [])),
              "links": _clean_links(links if links is not None else (live.extra.get("links") if live else [])),
              "description": _clean_description(description if description is not None
                                                else (live.extra.get("description") if live else "")),
@@ -727,8 +748,11 @@ def write_definition(*, connection_id: str, term: str, text: str, by: str,
         owner=(live.owner if live and live.owner else (by if by_person else "")), author=by,
         author_kind="person" if by_person else "system", warrants=warrants, extra=extra,
     )
-    return _claims.restate(key, claim, conn_id=connection_id) if prior else \
+    cid = _claims.restate(key, claim, conn_id=connection_id) if prior else \
         _claims.book(claim, key=key, conn_id=connection_id)
+    _definition_words_follow(connection_id, term, area, _clean_aliases(aliases) if aliases is not None else None, tier,
+                             by)
+    return cid
 
 
 def suggest_definition_edit(*, connection_id: str, term: str, by: str, area: str = "", text: str = "",
@@ -784,10 +808,12 @@ def draft_definition_for(*, connection_id: str, term: str, text: str, person: st
         about=_claims.About(kind="connection", key=connection_id),
         statement=_claims.Statement(text=text[:4000]),
         owner=person, author="agent:coworker", author_kind="agent",
-        extra={"term": term[:120], "area": area[:120], "aliases": _clean_aliases(aliases), "links": _clean_links(links),
+        extra={"term": term[:120], "area": area[:120], "links": _clean_links(links),
                "drafted_by_agent": True, "drafted_for": person, **({"why": why[:400]} if why else {})},
     )
+    _fold_first(connection_id)
     cid = _claims.restate(key, claim, conn_id=connection_id) if prior else _claims.book(claim, key=key, conn_id=connection_id)
+    _definition_words_follow(connection_id, term, area, _clean_aliases(aliases), "said", person)
     return {"made": "draft", "owner": person, "claim_id": cid}
 
 
@@ -845,7 +871,10 @@ def approve_definition(*, connection_id: str, term: str, by: str, area: str = ""
     new.warrants = [*prior.warrants, _claims.Warrant(kind="attestation", ref=f"approval:{by}",
                                                      detail=f"approved as written by {by} on {_today()}")]
     new.extra = {**prior.extra, "approved_by": by, "approved_on": _today()}
-    return _claims.restate(key, new, conn_id=connection_id)
+    cid = _claims.restate(key, new, conn_id=connection_id)
+    _fold_first(connection_id)
+    _definition_words_follow(connection_id, str(prior.extra.get("term") or term), area, None, "approved", by)
+    return cid
 
 
 def unpublish_definition(*, connection_id: str, term: str, by: str, area: str = "") -> Optional[str]:
@@ -925,7 +954,11 @@ def withdraw_definition(*, connection_id: str, term: str, by: str, reason: str =
     new.state = "withdrawn"
     new.valid_until = _today()
     new.extra = {**prior.extra, "withdrawn_by": by or "a person", "withdrawn_reason": (reason or "")[:400]}
-    return _claims.restate(key, new, conn_id=connection_id)
+    cid = _claims.restate(key, new, conn_id=connection_id)
+    from pramanyx.ontology.vocabulary import withdraw_definition_aliases
+    withdraw_definition_aliases(connection_id, str(prior.extra.get("term") or term), area, by=by or "a person",
+                                why=reason or "the Definition was taken away")
+    return cid
 
 
 def definitions_of(connection_id: str, term: str) -> list[_claims.Claim]:

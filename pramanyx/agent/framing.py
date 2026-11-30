@@ -10,6 +10,7 @@ question means. The model names one listed definition or none; a name that is no
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
@@ -125,28 +126,55 @@ def choose_definition(frame: Frame, graph: Any, *, provider: Any = None, synonym
                                               dialect=dialect, choice=name, chosen_by="model", metrics=metrics))
 
 
-def framed_terms(question: str, connection_id: str, schema_name: Optional[str] = None) -> list[str]:
-    """The words of ``question`` the declared ontology resolves — a rule, a metric, an entity, a person's synonym — as
-    written, by the frame the answer's context is given (no model, no warehouse). [] when the scope has no ontology or
-    it cannot be read. One reading for every gate that asks whether a word is known: the value probe (a known word is
-    never "not present in this data") and the clarify door (a known word is never asked about)."""
+def defined_words(connection_id: str) -> list[str]:
+    """Every written Definition's word on this connection and its other names — the names from the vocabulary, the one
+    synonym store (2026-11-30) — as written. [] when none, or unread."""
     if not connection_id:
         return []
     try:
+        from pramanyx.ontology.vocabulary import definition_subject, definition_words
+        from pramanyx.record.writers import definitions
+        other_names = definition_words(connection_id)
+        out: list[str] = []
+        for c in definitions(connection_id):
+            term, area = str(c.extra.get("term") or ""), str(c.extra.get("area") or "")
+            out.extend([term, *other_names.get(definition_subject(term, area), [])])
+        return [w for w in dict.fromkeys(w.strip() for w in out) if w]
+    except Exception as exc:  # noqa: BLE001 — unread, no Definition's word counts as known: each gate decides as before
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the definitions could not be read", counter="framing.defined", conn_id=connection_id)
+        return []
+
+
+def _said(word: str, question: str) -> bool:
+    """The word as written in the question, or its plural ("active customers") — case, spacing and punctuation aside."""
+    w = re.sub(r"[^a-z0-9]+", " ", (word or "").lower()).strip()
+    q = re.sub(r"[^a-z0-9]+", " ", (question or "").lower())
+    return bool(w) and re.search(rf"(?<![a-z0-9]){re.escape(w)}(?:s|es)?(?![a-z0-9])", q) is not None
+
+
+def framed_terms(question: str, connection_id: str, schema_name: Optional[str] = None) -> list[str]:
+    """The words of ``question`` the declared ontology resolves — a rule, a metric, an entity, a person's synonym — as
+    written, by the frame the answer's context is given (no model, no warehouse), then each written Definition's word or
+    other name the question says (`defined_words`). [] when nothing is known or nothing can be read. One reading for
+    every gate that asks whether a word is known: the value probe (a known word is never "not present in this data")
+    and the clarify door (a known word is never asked about) — so a Definition's other name is known to both."""
+    if not connection_id:
+        return []
+    out: list[str] = []
+    try:
         graph = served_graph(connection_id, schema_name)
-        if graph is None:
-            return []
-        frame = frame_question(question, graph, synonyms=person_synonyms(connection_id))
+        frame = frame_question(question, graph, synonyms=person_synonyms(connection_id)) if graph is not None else None
     except Exception as exc:  # noqa: BLE001 — unread, no word counts as known: each gate decides as before
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the declared ontology could not frame the question", counter="framing.terms",
                  conn_id=connection_id)
-        return []
-    out = []
+        frame = None
     for t in getattr(frame, "terms", None) or []:
         text = str((t.get("text") if isinstance(t, dict) else getattr(t, "text", "")) or "").strip()
         if text:
             out.append(text)
+    out.extend(w for w in defined_words(connection_id) if _said(w, question) and w not in out)
     return out
 
 

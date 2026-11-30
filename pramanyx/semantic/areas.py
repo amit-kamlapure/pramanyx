@@ -527,9 +527,13 @@ def rival_meanings(question: str, connection_id: str, person: Optional[str] = No
         # the word as written, or its plural ("active customers")
         return bool(w) and re.search(rf"(?<![a-z0-9]){re.escape(w)}(?:s|es)?(?![a-z0-9])", q) is not None
 
+    from pramanyx.ontology.vocabulary import definition_subject, definition_words
+    other_names = definition_words(connection_id)     # each Definition's other names: the vocabulary's
     out: list[dict] = []
     for group in rivals:
-        words = {group[0].extra.get("term", "")} | {a for c in group for a in (c.extra.get("aliases") or [])}
+        words = {group[0].extra.get("term", "")} | {
+            a for c in group
+            for a in other_names.get(definition_subject(c.extra.get("term", ""), c.extra.get("area", "")), [])}
         if not any(said(w) for w in words):
             continue
         meanings = _meanings(group, names)

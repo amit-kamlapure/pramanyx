@@ -218,8 +218,11 @@ class SuggestionDecision(DefinitionApproval):
 
 
 def _definition_view(c: C.Claim) -> dict:
+    from pramanyx.ontology.vocabulary import definition_aliases
     x = c.extra or {}
-    return {**_claim_view(c), "term": x.get("term", ""), "area": x.get("area", ""), "aliases": x.get("aliases") or [],
+    # its other names are the vocabulary's, the one synonym store (2026-11-30) — never the claim's own
+    aliases = definition_aliases(c.about.key, x.get("term", ""), x.get("area", ""))
+    return {**_claim_view(c), "term": x.get("term", ""), "area": x.get("area", ""), "aliases": aliases,
             "links": x.get("links") or [], "description": x.get("description", ""), "sources": x.get("sources") or [],
             "state": "published" if c.tier == "approved" else "draft",
             "approved_by": x.get("approved_by", ""), "approved_on": x.get("approved_on", ""),

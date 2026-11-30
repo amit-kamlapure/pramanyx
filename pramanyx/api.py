@@ -166,6 +166,7 @@ async def _lifespan(app: "FastAPI"):
     await _validate_connections()
     await _start_explorers()
     await _seed_playbook()
+    await _fold_definition_aliases()
     await _refresh_kb_index()
     # On Vercel the clock belongs to Cron (routers/cron.py — /cron/tick runs one
     # engine tick; monitors and briefs ride it as virtual automations). Starting
@@ -1124,6 +1125,22 @@ async def _seed_playbook() -> None:
         # Non-fatal: a missing/empty KB just means no seeded playbook. Surface it
         # at warning level like every other startup step rather than swallowing.
         logger.warning("Playbook seeding failed (non-fatal): %s", exc)
+
+
+async def _fold_definition_aliases() -> None:
+    """One-off, once per connection (a ledger meta marker), idempotent: the Definitions' other names and the mined
+    synonyms are folded into the vocabulary, the one synonym store (`vocabulary.fold_definition_aliases`). Off the event
+    loop; never failing startup. A connection not reached here is folded on its first read of its Definitions."""
+    def run() -> None:
+        try:
+            from pramanyx.ontology.vocabulary import fold_every_connections_definition_aliases
+            got = fold_every_connections_definition_aliases()
+            if got:
+                logger.info("Vocabulary: Definitions' other names and mined synonyms folded in — %s",
+                            ", ".join(f"{c}: {n}" for c, n in got.items()))
+        except Exception as exc:
+            logger.warning("Folding Definitions' other names into the vocabulary failed (non-fatal): %s", exc)
+    await asyncio.to_thread(run)
 
 
 async def _refresh_kb_index() -> None:
