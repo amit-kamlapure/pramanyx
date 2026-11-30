@@ -665,3 +665,23 @@ def test_a_line_under_the_headline_writes_its_figures_as_the_headline_does():
     assert as_written("Outerwear & Coats led at 48281.45 USD.", cols, rows, units) == "Outerwear & Coats led at $48,281.45."
     # a figure the money column does not hold is not given its sign; a year is left
     assert as_written("Swim had 1204 orders in 2026.", cols, rows, units) == "Swim had 1,204 orders in 2026."
+
+
+def test_a_deep_report_writes_its_figures_as_a_quick_answer_does():
+    """LuxExperience, 2026-11-30: the quick answer said "€2,850,890.61"; the deep report "refunds per return 205 EUR to
+    294 EUR" and "1394182 orders". The analyst's report goes through the same `written_figures`, its SQL untouched."""
+    from pramanyx.answer.written import written_report
+    rep = {"headline": "Returns are fewer but dearer: refunds per return 205 EUR to 294 EUR",
+           "executive_summary": "Across 1394182 orders since 2021.",
+           "recommendations": [{"action": "Review 12500 high-value returns", "expected_impact": "", "owner": "", "timeline": ""}],
+           "exhibits": [{"finding_id": "f1", "claim": "GMV 2850890.61 EUR"}],
+           "phases": [{"summary": "Refunds 1204331 EUR", "findings": [
+               {"title": "t", "interpretation": "Up from 205 EUR", "sql": "SELECT 12345 AS n", "claim": "12345 rows"}]}]}
+    written_report(rep)
+    assert rep["headline"] == "Returns are fewer but dearer: refunds per return €205 to €294"
+    assert rep["executive_summary"] == "Across 1,394,182 orders since 2021."
+    assert rep["recommendations"][0]["action"] == "Review 12,500 high-value returns"
+    assert rep["exhibits"][0]["claim"] == "GMV €2,850,890.61"
+    ph = rep["phases"][0]
+    assert ph["summary"] == "Refunds €1,204,331" and ph["findings"][0]["interpretation"] == "Up from €205"
+    assert ph["findings"][0]["sql"] == "SELECT 12345 AS n" and ph["findings"][0]["claim"] == "12,345 rows"

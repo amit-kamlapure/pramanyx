@@ -2545,6 +2545,9 @@ def _run_analyst(
             for f in (p.get("findings") or [])
             for t in _tables_of(f.get("sql") or "")})})
         report.update(early)
+        # its figures written as every other answer writes them: "205 EUR" → "€205" (LuxExperience, 2026-11-30)
+        from pramanyx.answer.written import written_report
+        written_report(report)
         emit("answer_report", {"answer_report": report, "investigation_id": inv_id or None,
                                "query_mode": "investigate", "mode": "investigate", **early})
     if persist and inv_id:

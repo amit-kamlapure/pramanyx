@@ -7128,7 +7128,7 @@ def _staged_proposal_parts(trace_id: str) -> list[dict]:
             for p in proposals_for_trace(trace_id)]
 
 
-_BARE_BIG = re.compile(r"(?<![\d.,])(\d{5,})((?:\.\d+)?)(?!\d|,\d)")   # a comma that ends the clause is no digit group
+from pramanyx.answer.written import written_figures  # noqa: E402 — re-exported: the routers' answers use it
 _FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
@@ -7182,46 +7182,7 @@ def sign_money(text: str, columns: list, rows: list, units: Optional[dict]) -> s
     return _BARE_FIGURE.sub(put, text)
 
 
-_NAMES_A_NUMBER = re.compile(r"(?:\bids?|#|\bno\.?|\bnumber|\bcode|\bzip|\bpostal|\bsku|\bref)\s*[:=]?\s*$", re.I)
-_CODE_SPAN = re.compile(r"```.*?```|`[^`\n]*`", re.S)
-
-
-_BARE_FOUR = re.compile(r"(?<![\d.,])(\d{4})((?:\.\d+)?)(?!\d|,\d)")
-_CODE_AFTER = re.compile(r"(?<![\w$€£¥₹₩])(-?)(\d[\d,]*(?:\.\d+)?)\s?(USD|EUR|GBP|JPY|INR|KRW|BRL|AUD|CAD)\b")
-_CODE_SIGN = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "INR": "₹", "KRW": "₩", "BRL": "R$", "AUD": "A$", "CAD": "C$"}
-
-
-def written_figures(text: str) -> str:
-    """Every figure in an answer as an answer writes it, whatever door it came through (2026-11-30: the Ask panel wrote
-    "2,850,890.61 EUR" and "1689" where the coworker wrote "€2,850,890.61" and "1,689"):
-    - thousands separated from four digits up — a whole number from 1900 to 2100 is read as a year and left;
-    - a currency written as a code after the figure written as its sign before it ("87.23 USD" → "$87.23");
-    never an identifier ("order #48213", "user id 10442") nor anything inside code, which are names, not amounts."""
-    def put(m: "re.Match", seg: str) -> str:
-        if _NAMES_A_NUMBER.search(seg[max(0, m.start() - 16):m.start()]):
-            return m.group(0)
-        return f"{int(m.group(1)):,}{m.group(2)}"
-
-    def put_four(m: "re.Match", seg: str) -> str:
-        if not m.group(2) and 1900 <= int(m.group(1)) <= 2100:
-            return m.group(0)
-        return put(m, seg)
-
-    def signed(seg: str) -> str:
-        return _CODE_AFTER.sub(lambda m: f"{m.group(1)}{_CODE_SIGN[m.group(3)]}{m.group(2)}", seg)
-
-    def plain(seg: str) -> str:
-        seg = _BARE_BIG.sub(lambda m: put(m, seg), seg)
-        seg = _BARE_FOUR.sub(lambda m: put_four(m, seg), seg)
-        return signed(seg)
-    out, last = [], 0
-    text = text or ""
-    for c in _CODE_SPAN.finditer(text):
-        out.append(plain(text[last:c.start()]))
-        out.append(c.group(0))
-        last = c.end()
-    out.append(plain(text[last:]))
-    return "".join(out)
+# `written_figures` lives with the answer (`pramanyx.answer.written`): the deep report is written by it too.
 
 
 def figures_as_written(text: str, columns: list, rows: list, units: Optional[dict], sym: str = "",
