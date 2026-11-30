@@ -330,11 +330,15 @@ def _another_label_between(span: str, label: str, facts: dict) -> bool:
 
 
 def _whole_number_end(text: str, end: int) -> int:
-    """``end`` moved past the rest of a number it would cut."""
-    while 0 < end < len(text) and (text[end].isdigit() or (text[end] in ",." and end + 1 < len(text)
-                                                            and text[end + 1].isdigit())) and text[end - 1].isdigit():
+    """``end`` moved past the rest of a number it would cut. Whether it cuts one is decided once, at the cut: the walk
+    then goes on through every group — it stopped after the first comma, and "$1,004,022.45" cut after its "1" read as
+    1 and withheld a right answer (theLook, 2026-11-30: "outerwear & coats=1")."""
+    if not (0 < end < len(text) and text[end - 1].isdigit()):
+        return min(max(end, 0), len(text))
+    while end < len(text) and (text[end].isdigit() or (text[end] in ",." and end + 1 < len(text)
+                                                       and text[end + 1].isdigit())):
         end += 1
-    return min(end, len(text))
+    return end
 
 
 def _whole_number_start(text: str, start: int) -> int:

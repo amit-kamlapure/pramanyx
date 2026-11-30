@@ -191,7 +191,10 @@ def first_line(text: str) -> str:
     """The first non-empty line, as a plain sentence: no heading marks, no emphasis wrap."""
     for raw in (text or "").split("\n"):
         s = raw.strip().lstrip("#").strip().rstrip(":").strip()
-        s = re.sub(r"^\*\*(.+?)\*\*$", r"\1", s)
+        # every bold pair unwrapped, not only one around the whole line: "**9,921 orders** were placed" lost its opening
+        # marks to the strip below and kept the closing ones (theLook, 2026-11-30: "9,921 orders** were placed")
+        s = re.sub(r"\*\*(.+?)\*\*", r"\1", s)
+        s = re.sub(r"(?<!\w)__(.+?)__(?!\w)", r"\1", s)
         s = s.strip("*_ ")
         if s:
             return s

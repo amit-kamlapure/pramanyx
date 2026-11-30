@@ -1693,6 +1693,10 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
                     style: { display: "flex", flexDirection: "column", gap: 14, margin: "10px 0 6px", fontSize: 14, lineHeight: 1.6 } },
     lead.head ? h("div", { role: "heading", "aria-level": 3, style: { fontSize: 18, fontWeight: 600, lineHeight: 1.35 } }, rich(lead.head)) : null,
     h(Caution, { said: cautions }),
+    // what the model wrote from the rows, said once, before the words it covers — as the platform's answer says it
+    !deep && lead.head && sql ? h(Provenance, { kind: "Narrative", words: (S ? S.body : words)
+      ? "the headline and the words below, written by the model from the rows the query returned"
+      : "written by the model from the rows the query returned" }) : null,
     lead.rest ? prose(lead.rest) : null,
     S
       ? (S.body || stoodOn.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
@@ -1706,6 +1710,8 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
       x.claim ? h("div", null, rich(x.claim)) : null,
       h(Box, { answer: x.answer, title: titleOf(x.answer) }))) : []),
     theRows,
+    theRows ? h(Provenance, { kind: "Computed", words: ["from the executed query", `${rows.length.toLocaleString("en-US")} ${rows.length === 1 ? "row" : "rows"}`,
+      read.length ? `reads ${read.join(", ")}` : ""].filter(Boolean).join(" · ") }) : null,
     standsOut.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
       h(Label, null, "What stands out"),
       standsOut.map((point, i) => h("div", { key: i }, rich(point)))) : null,
@@ -1763,6 +1769,14 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
           onClick: () => openBeside("page", pageFor.receipt(receipt)) }, "Why this number") : null,
         h("button", { type: "button", className: "pramanyx-link", "aria-expanded": how, onClick: () => setHow((was) => !was) }, "How it was answered")),
       how ? h(How, { answer, whole }) : null) : null);
+}
+
+/** Who wrote what, said as the platform's answer says it (`web/components/ChatMessage.tsx`, `answer/AnswerView`): the
+ *  model's words, and the figures the query computed — one product (2026-11-30: the card said neither). */
+function Provenance({ kind, words }) {
+  return h("div", { "data-pramanyx-provenance": kind.toLowerCase(), style: { ...quiet, fontSize: 12, display: "flex", gap: 6, alignItems: "center" } },
+    h("span", { style: { background: "rgba(127,127,127,.18)", borderRadius: 999, padding: "0 6px", lineHeight: "16px" } }, kind),
+    h("span", null, words));
 }
 
 /** The fold's mark: pointing right while folded, down while open. */

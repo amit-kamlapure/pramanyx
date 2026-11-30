@@ -1821,6 +1821,7 @@ def _measure_declared(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], 
         result = run_sql_tool({"sql": sql})
         phases = turn.state.get("investigation_phases") or []
         rows = result.get("rows") if isinstance(result, dict) else None
+        _by_code(turn, before)
         if rows and rows[0] and len(phases) > before:
             definition["measured"] = {"result": phases[-1].get("phase_id"), "value": str(rows[0][0])}
             turn.measured_by_code.append((sql, json.dumps(result, default=str)))
@@ -1877,9 +1878,19 @@ def _measure_change(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], sh
     for sql in _change_sqls(intake, dims):
         before = len(turn.state.get("investigation_phases") or [])
         result = run_sql_tool({"sql": sql})
+        _by_code(turn, before)
         rows = result.get("rows") if isinstance(result, dict) else None
         if rows and len(turn.state.get("investigation_phases") or []) > before:
             turn.measured_by_code.append((sql, json.dumps(result, default=str)))
+
+
+def _by_code(turn: "AnalystTurn", before: int) -> None:
+    """Mark the phases a code measurement just recorded as measured by code: the turn's evidence whether or not the
+    conclusion cites them (`investigate._phases_cited`), as the open question's landscape phases are. Unmarked, a why's
+    volume × value split was cut from what the narrator reads, and every door said "the cited query rows are missing
+    from the evidence log … the decline cannot be verified" (LuxExperience, 2026-11-30)."""
+    for p in (turn.state.get("investigation_phases") or [])[before:]:
+        p["by_code"] = True
 
 
 def _measured_preface(turn: "AnalystTurn") -> str:
@@ -2050,7 +2061,11 @@ def analyst_system_prompt(connection_id: str, intake: dict, budget: int,
             "STOPPING RULE: stop the moment the cause is named WITH ITS "
             "SIZE (volume or value, which segment, how much of the change each carries) — or, if the "
             "data cannot answer, stop and say plainly what it cannot tell. Do not spend remaining "
-            "budget re-confirming what the evidence already shows.",
+            "budget re-confirming what the evidence already shows. A segment's share of the outcome is a "
+            "finding only beside its share of the whole: the largest markets hold the most returns because "
+            "they hold the most orders. Say which segments the outcome over- or under-represents (its rate, or "
+            "its share of the outcome against its share of the base), never that it is concentrated where the "
+            "base is.",
             "",
             f"When you stop, call `conclude`: the headline (one line, under {_HEADLINE_WORDS} "
             "words — the cause and its size), the answer in plain prose (the evidence that "

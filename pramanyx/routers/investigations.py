@@ -7180,22 +7180,41 @@ _NAMES_A_NUMBER = re.compile(r"(?:\bids?|#|\bno\.?|\bnumber|\bcode|\bzip|\bposta
 _CODE_SPAN = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 
 
+_BARE_FOUR = re.compile(r"(?<![\d.,])(\d{4})((?:\.\d+)?)(?!\d|,\d)")
+_CODE_AFTER = re.compile(r"(?<![\w$€£¥₹₩])(-?)(\d[\d,]*(?:\.\d+)?)\s?(USD|EUR|GBP|JPY|INR|KRW|BRL|AUD|CAD)\b")
+_CODE_SIGN = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "INR": "₹", "KRW": "₩", "BRL": "R$", "AUD": "A$", "CAD": "C$"}
+
+
 def written_figures(text: str) -> str:
-    """Bare figures of five digits or more given their thousands separators, as every figure in an answer is written —
-    not an identifier ("order #48213", "user id 10442") nor anything inside code, which are names, not amounts."""
+    """Every figure in an answer as an answer writes it, whatever door it came through (2026-11-30: the Ask panel wrote
+    "2,850,890.61 EUR" and "1689" where the coworker wrote "€2,850,890.61" and "1,689"):
+    - thousands separated from four digits up — a whole number from 1900 to 2100 is read as a year and left;
+    - a currency written as a code after the figure written as its sign before it ("87.23 USD" → "$87.23");
+    never an identifier ("order #48213", "user id 10442") nor anything inside code, which are names, not amounts."""
     def put(m: "re.Match", seg: str) -> str:
         if _NAMES_A_NUMBER.search(seg[max(0, m.start() - 16):m.start()]):
             return m.group(0)
         return f"{int(m.group(1)):,}{m.group(2)}"
+
+    def put_four(m: "re.Match", seg: str) -> str:
+        if not m.group(2) and 1900 <= int(m.group(1)) <= 2100:
+            return m.group(0)
+        return put(m, seg)
+
+    def signed(seg: str) -> str:
+        return _CODE_AFTER.sub(lambda m: f"{m.group(1)}{_CODE_SIGN[m.group(3)]}{m.group(2)}", seg)
+
+    def plain(seg: str) -> str:
+        seg = _BARE_BIG.sub(lambda m: put(m, seg), seg)
+        seg = _BARE_FOUR.sub(lambda m: put_four(m, seg), seg)
+        return signed(seg)
     out, last = [], 0
     text = text or ""
     for c in _CODE_SPAN.finditer(text):
-        seg = text[last:c.start()]
-        out.append(_BARE_BIG.sub(lambda m, seg=seg: put(m, seg), seg))
+        out.append(plain(text[last:c.start()]))
         out.append(c.group(0))
         last = c.end()
-    seg = text[last:]
-    out.append(_BARE_BIG.sub(lambda m, seg=seg: put(m, seg), seg))
+    out.append(plain(text[last:]))
     return "".join(out)
 
 
@@ -7328,6 +7347,19 @@ def get_chat_session_messages(session_id: str):
     if not turns:
         raise HTTPException(status_code=404, detail="Session not found")
     return [m for t in turns for m in _turn_to_ui_messages(t)]
+
+
+@router.get("/investigations/{inv_id}/messages")
+def get_run_messages(inv_id: str):
+    """One run as the conversation draws it, ``{session_id, messages}`` — the conversation it was part of, or the run
+    alone (`get_run_turns`). A past run opens in the one conversation, as a thread does, not in a panel of its own."""
+    from pramanyx.db.history import get_run_turns
+    session, turns = get_run_turns(inv_id)
+    if not turns:
+        raise HTTPException(status_code=404, detail="No finished run by that id")
+    if session:
+        _seen_or_404(session)
+    return {"session_id": session, "messages": [m for t in turns for m in _turn_to_ui_messages(t)]}
 
 
 @router.get("/answer/{connection_id}/{inv_id}/receipt")

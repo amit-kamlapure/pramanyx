@@ -145,6 +145,12 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
     if user_question and not result.error:
         from pramanyx.sql.grain_intent import result_finer_than_asked
         finer = result_finer_than_asked(user_question, list(result.columns or []), rows)
+    # a share of the whole taken over only the rows a filter kept reads 100% — at this door as on the quick path
+    # (LuxExperience, 2026-11-30: the coworker said Europe was "100.00% of FY2025 GMV"; the other doors, 32%)
+    one_row_share = None
+    if not result.error:
+        from pramanyx.sql.grain_intent import share_after_filter
+        one_row_share = share_after_filter(sql, list(result.columns or []), rows)
     out = {
         "columns": list(result.columns or []),
         # Truncated on purpose: the model reasons about a shape, and a 10k-row answer
@@ -154,11 +160,14 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
         "row_count": result.row_count,
         "truncated": len(rows) > max_rows,
         "error": result.error,
-        "caveats": list(result.caveats or []) + ([fanout] if fanout else []) + ([finer.said] if finer else []),
+        "caveats": list(result.caveats or []) + ([fanout] if fanout else []) + ([finer.said] if finer else [])
+                   + (["This share is 100% only because its total was taken over the one row the filter kept, not over "
+                       "the whole."] if one_row_share else []),
         # what to change in the statement — the model's to act on; a reader is told only the caveats
         **({"what_to_change": list(dict.fromkeys([*(getattr(result, "guidance", None) or []),
-                                                  *([FANOUT_ADVICE] if fanout else [])]))}
-           if (getattr(result, "guidance", None) or fanout) else {}),
+                                                  *([FANOUT_ADVICE] if fanout else []),
+                                                  *([one_row_share] if one_row_share else [])]))}
+           if (getattr(result, "guidance", None) or fanout or one_row_share) else {}),
         "guard_receipts": [_receipt_dict(r) for r in receipts] + (
             [{"guard": "result_shape", "action": "flagged", "detail": finer.said}] if finer else []),
         "doors": list(getattr(result, "doors", None) or []),

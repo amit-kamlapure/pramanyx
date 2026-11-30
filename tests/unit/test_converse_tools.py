@@ -608,3 +608,15 @@ def test_a_defined_word_is_said_in_one_call_with_no_query(monkeypatch):
     assert CT.defined_answer("c1", "What is a cancelled order?", _Model()) is None, "nothing defines it: the loop looks"
     assert CT.defined_answer("c1", "What is total revenue by status?", _Model()) is None, "figures, not a word"
     assert _Model.calls == 1
+
+
+def test_run_sql_says_a_share_of_one_row_and_tells_the_model_how_to_total_first(monkeypatch, fake_conn):
+    """LuxExperience, 2026-11-30: the coworker said Europe was "100.00% of FY2025 GMV" (the others, 32%)."""
+    one = _Result(columns=["region", "gmv_share_pct"], row_count=1, rows=[["Europe", "100.00"]])
+    monkeypatch.setattr("pramanyx.sql.executor.execute_guarded", lambda conn, sql, **kw: one)
+    sql = ("WITH base AS (SELECT region, SUM(gmv_eur) AS gmv_eur FROM orders GROUP BY region) SELECT region, "
+           "ROUND(gmv_eur * 100.0 / NULLIF(SUM(gmv_eur) OVER (), 0), 2) AS gmv_share_pct FROM base WHERE region = 'Europe'")
+    out = ct.run_sql("c1", {"sql": sql}, user_question="What share of FY2025 GMV came from Europe?")
+    assert any("100% only because its total was taken over the one row" in c for c in out["caveats"])
+    assert any("SHARE OF ONE ROW" in w for w in out["what_to_change"]), "the fix is the model's, not the reader's"
+    assert not any("CTE" in c for c in out["caveats"])

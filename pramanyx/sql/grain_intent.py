@@ -397,13 +397,35 @@ _NARROWING = re.compile(r"\bwhere\b[^;]*\b(?:rnk|rank|rn|row_number|top)\w*\s*(?
                         re.I)
 
 
+def _window_beside_a_filter(sql: str) -> bool:
+    """A select whose total over every row, ``SUM(x) OVER ()``, sits beside a WHERE of its own: the window then sees only
+    the rows the filter kept (LuxExperience, 2026-11-30: ``… / SUM(gmv_eur) OVER () … FROM base WHERE region = 'Europe'``
+    read 100.00% of the year's GMV)."""
+    try:
+        import sqlglot
+        from sqlglot import exp
+        tree = sqlglot.parse_one(sql)
+    except Exception:  # noqa: BLE001 — a statement this reader cannot parse is left to the patterns above
+        return False
+    for sel in tree.find_all(exp.Select):
+        if not sel.args.get("where"):
+            continue
+        for w in sel.find_all(exp.Window):
+            if w.find_ancestor(exp.Select) is sel and isinstance(w.this, exp.Sum) \
+                    and not w.args.get("partition_by") and not w.args.get("order"):
+                return True
+    return False
+
+
 def share_after_filter(sql: str, columns: Sequence[str], rows: Sequence[Sequence]) -> Optional[str]:
     """A share of the whole computed over only the rows a filter kept — ``x * 100 / SUM(x) OVER ()`` beside ``WHERE rnk =
     1`` — read off the result: one row, its share 100%. The repair's diagnosis, or None.
 
     theLook, 2026-11-30: "Which of those statuses has the most orders, and what share of all orders is it?" came back
     "Shipped … 100.0% of all orders" at two doors of three (30.02% at the third, which totalled before it filtered)."""
-    if not sql or not rows or len(rows) != 1 or not _WHOLE_WINDOW.search(sql) or not _NARROWING.search(sql):
+    if not sql or not rows or len(rows) != 1 or not _WHOLE_WINDOW.search(sql):
+        return None
+    if not _NARROWING.search(sql) and not _window_beside_a_filter(sql):
         return None
     for i, c in enumerate(columns or []):
         if _SHARE_COL.search(str(c)):

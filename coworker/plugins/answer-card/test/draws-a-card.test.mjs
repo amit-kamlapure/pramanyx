@@ -114,6 +114,12 @@ test("a quick answer keeps what its result says beside the envelope, and its sou
     assert.ok(sections.some((x) => x.includes(s)), `${s} is drawn: ${JSON.stringify(sections)}`);
   }
   assert.ok(sections.at(-1).includes("SELECT status, COUNT(*) FROM orders GROUP BY 1"), "its source shows the SQL");
+  // who wrote what, said as the platform's answer says it (one product, 2026-11-30): the model's words, once, before
+  // them; the figures the query computed, under the result
+  const narrated = at(sections, "Narrativethe headline and the words below, written by the model from the rows the query returned");
+  const computed = at(sections, "Computedfrom the executed query · 2 rows");
+  assert.ok(narrated > 0 && computed > narrated, `said in the platform's places: ${JSON.stringify(sections)}`);
+  assert.equal(sections.filter((x) => x.startsWith("Narrative")).length, 1, "said once");
   // and the same result from a platform before the envelope is drawn as it was
   const { sections: before, card } = await draw("mcp__pramanyx__ask", { ...result, envelope: undefined });
   assert.ok(!card.hasAttribute("data-pramanyx-envelope"));

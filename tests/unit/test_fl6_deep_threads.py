@@ -131,3 +131,35 @@ def test_a_failed_deep_turn_restores_as_its_question_and_an_honest_error():
     assert "data-answer_report" not in kinds  # no report-shaped shell around nothing
     assert kinds == ["data-error"]
     assert "failed" in assistant["parts"][0]["data"]["message"]
+
+
+def test_a_past_run_opens_as_the_conversation_it_was_part_of_or_alone():
+    """2026-11-30: a past deep run opened in a panel of its own — header, tabs, an old composer with a depth picker —
+    instead of in the one conversation. Now a run restores as its thread, or, asked outside one, as itself."""
+    from pramanyx.db.history import get_run_turns
+    sid = _sid()
+    save_chat_turn("how many orders?", "c1", headline="42", sql="SELECT 1", session_id=sid)
+    inv = _deep(sid)
+    session, turns = get_run_turns(inv)
+    assert session == sid and [t["kind"] for t in turns] == ["chat", "investigation"]
+
+    alone = _deep("", question="why did returns rise?")          # an automation's run: in no conversation
+    session, turns = get_run_turns(alone)
+    assert session == "" and len(turns) == 1 and turns[0]["deep_report"] == REPORT
+
+    assert get_run_turns(_deep(_sid(), finish="running")) == ("", []), "a run still going is the resume hub's"
+    assert get_run_turns("no-such-run") == ("", [])
+
+
+def test_the_run_messages_route_draws_a_past_run_in_the_live_shape():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from pramanyx.routers.investigations import router
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+    inv = _deep("", question="why did returns rise?")
+    got = client.get(f"/investigations/{inv}/messages").json()
+    assert got["session_id"] == "" and [m["role"] for m in got["messages"]] == ["user", "assistant"]
+    assert client.get("/investigations/no-such-run/messages").status_code == 404

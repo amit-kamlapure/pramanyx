@@ -759,3 +759,12 @@ def test_a_turn_filed_before_envelopes_replays_none():
     save_chat_turn(question="q", connection_id="conn-env", headline="h", sql="", session_id=sid)
     [turn] = get_session_turns(sid)
     assert not any(p["type"] == "data-envelope" for p in _turn_to_ui_messages(turn)[1]["parts"])
+
+
+def test_a_headline_that_opens_on_a_bold_figure_keeps_no_stray_marks():
+    """theLook, 2026-11-30: "**9,921 orders** were placed …" was headlined "9,921 orders** were placed …"."""
+    from pramanyx.answer.envelope import first_line
+    assert first_line("**9,921 orders** were placed in the last 30 days.") == "9,921 orders were placed in the last 30 days."
+    assert first_line("Revenue rose **18.03%** on **4,786** orders") == "Revenue rose 18.03% on 4,786 orders"
+    assert first_line("## **Shipped leads**") == "Shipped leads"
+    assert first_line("snake_case_name stays") == "snake_case_name stays"
