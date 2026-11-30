@@ -29,6 +29,9 @@ export const WORDS = {
   reload: "Reload",
   details: "Details",
 };
+/** The shell's own name, which the page's tab never shows (`src/tab.js` reads it the same way). */
+export const SHELL_NAME = "DeepSeek Harness";
+
 /** When the quieter lines come, in milliseconds after the card appears. */
 export const SLOW_AFTER = 6000;
 export const STUCK_AFTER = 20000;
@@ -127,6 +130,20 @@ export const SCRIPT = `(function () {
       failed.append(el("div", { "data-pramanyx-why": "" }, W.failedWhy), doors, details);
     }
   }
+  // The tab's name, from the first moment (the user, 2026-11-30: "when refreshed, flashes the DeepSeek harness as the
+  // name in the chrome tab for a split second and then Coworker label appears"): the shell's page is titled with its own
+  // name and the browser half renames it only once it has loaded. This runs as the head is read, and again before any
+  // repaint whenever the shell writes its name: "DeepSeek Harness" alone reads "Coworker", "<conversation> — DeepSeek
+  // Harness" reads "<conversation>", as the browser half writes it (\`src/tab.js\`).
+  var SHELL = ${JSON.stringify(SHELL_NAME)}, TAIL = " — " + SHELL;
+  function nameTab() {
+    var t = document.title || "";
+    if (t === SHELL || t === "") document.title = "Coworker";
+    else if (t.slice(-TAIL.length) === TAIL) document.title = t.slice(0, -TAIL.length).trim() || "Coworker";
+  }
+  nameTab();
+  new MutationObserver(nameTab).observe(document.head || document.documentElement,
+                                        { childList: true, subtree: true, characterData: true });
   var seen = false;
   var watch = new MutationObserver(function () {
     var boot = document.querySelector("[data-dsh-boot]");

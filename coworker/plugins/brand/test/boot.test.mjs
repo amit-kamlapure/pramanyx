@@ -25,3 +25,24 @@ test("the host half adds its rows when the page is rendered", () => {
   handler(table);
   assert.equal(table.length, 2);
 });
+
+test("the tab never shows the shell's name: \"Coworker\" from the first moment, a conversation's name without the suffix",
+     async (t) => {
+  // the user, 2026-11-30: "when refreshed, flashes the DeepSeek harness as the name in the chrome tab for a split second"
+  const { createRequire } = await import("node:module");
+  const { join, dirname } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const web = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "web", "package.json");
+  let JSDOM;
+  try { ({ JSDOM } = createRequire(web)("jsdom")); } catch { t.skip("the web app's modules are not installed"); return; }
+  const dom = new JSDOM("<!doctype html><html><head><title>DeepSeek Harness</title></head><body></body></html>",
+                        { runScripts: "outside-only" });
+  dom.window.eval(SCRIPT);
+  assert.equal(dom.window.document.title, "Coworker");
+  dom.window.document.title = "Revenue by Category Last Month — DeepSeek Harness";
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(dom.window.document.title, "Revenue by Category Last Month");
+  dom.window.document.title = "DeepSeek Harness";
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(dom.window.document.title, "Coworker");
+});
