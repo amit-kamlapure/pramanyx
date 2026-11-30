@@ -133,7 +133,8 @@ test("a quick answer keeps what its result says beside the envelope, and its sou
   // no "Narrative" label over the answer, as the platform's has none (the user, 2026-11-30); the figures the query
   // computed are said under the result
   assert.equal(sections.filter((x) => x.startsWith("Narrative")).length, 0, "no Narrative label");
-  assert.ok(sections.some((x) => x.includes("Computedfrom the executed query · 2 rows")), `said under the result: ${JSON.stringify(sections)}`);
+  assert.ok(!sections.some((x) => x.startsWith("Computed")), `no "Computed" label (2026-11-30): ${JSON.stringify(sections)}`);
+  assert.ok(sections.some((x) => x.includes("Source: orders·2 rows")), `the chart card says its source: ${JSON.stringify(sections)}`);
   // its rows are the app's result table, in the answer and under its source: head controls that only the hovered head
   // shows, the app's grid — never a table of the card's own
   assert.ok((html.match(/data-testid="head-controls"/g) ?? []).length >= 4, "the app's table, its head controls on each head");

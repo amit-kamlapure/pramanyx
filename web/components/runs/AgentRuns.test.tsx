@@ -310,8 +310,7 @@ describe("a run in the inspector", () => {
       expect.stringContaining("Question Intake"), expect.stringContaining("Metric Decomposition"),
     ]);
     pickTab("Provenance");
-    expect(screen.getByTestId("run-computed-label")).toHaveTextContent("Computed");
-    expect(screen.getByTestId("run-computed-label")).toHaveTextContent("1 statement");
+    expect(screen.queryByText("Computed")).toBeNull();                         // no label over the statements (2026-11-30)
     const finding = screen.getByTestId("run-finding");
     expect(finding).toHaveTextContent("SELECT month, SUM(sale_price) FROM order_items GROUP BY 1");
     expect(finding).toHaveTextContent("12 rows");

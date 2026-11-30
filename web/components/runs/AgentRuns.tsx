@@ -508,17 +508,6 @@ function GroupRow({ g, grid, showConn, conns, held, onPick, onOpen }: {
 
 // ── A run in the inspector ─────────────────────────────────────────────────────────────────────────────────────────
 
-/** How the study labels a figure's origin (§12.3): a word on a soft fill, no edge (2026-11-20), and what it means beside it. */
-function Origin({ word, says, testId }: { word: string; says: string; testId?: string }) {
-  return (
-    <div data-testid={testId} className="aug-fs-xs" style={{ ...ROW, gap: 6, color: "var(--t3)", marginBottom: 4 }}>
-      <span style={{ background: "var(--gray-a3)", borderRadius: "var(--r-chip)", padding: "0 6px", color: "var(--t2)", lineHeight: "16px" }}>
-        {word}
-      </span>
-      {says}
-    </div>
-  );
-}
 
 const CODE: React.CSSProperties = {
   margin: 0, background: "var(--code-bg)", borderRadius: "var(--r2)", padding: "8px 10px", whiteSpace: "pre-wrap",
@@ -655,7 +644,6 @@ export function runSubject({ run: r, group: g, detail, detailRead, conns, onOpen
       ) : reading ?? (
         <>
           <div>
-            <Origin testId="run-computed-label" word="Computed" says={`from the executed statements · ${countNoun(executed.length, "statement")}`} />
             {executed.length === 0
               ? <Empty>Its record keeps no executed statement.</Empty>
               : withUniqueKeys(executed, f => f.finding_id ?? f.title ?? "").map(([key, f]) => (

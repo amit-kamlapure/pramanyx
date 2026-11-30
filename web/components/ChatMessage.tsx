@@ -810,16 +810,6 @@ function TurnActions({
   );
 }
 
-/** "Computed" or "Narrative" — what a part of an answer is (the study, §12.3: every number labelled Computed when it
- *  comes from the executed query, Narrative when the model wrote it). A word on a faint fill, not a chip row — no
- *  hairline since 2026-11-20 (borders are the exception). */
-function AnswerLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <span style={{ background: "var(--gray-a3)", borderRadius: "var(--r-chip)", padding: "0 6px", color: "var(--t2)", lineHeight: "16px" }}>
-      {children}
-    </span>
-  );
-}
 
 /** An answer served from a similar past deep analysis says so, with the question it was asked as and a fresh run. */
 function FromCache({ turn, onRunFresh }: { turn: ChatTurn; onRunFresh?: (q: string) => void }) {
@@ -1499,7 +1489,6 @@ function turnAnswer(turn: ChatTurn, o: {
   onRunFresh?: (q: string) => void;
   onExploreFact?: ChatMessageProps["onExploreFact"];
 }): TurnAnswerParts {
-  const streaming = turn.status === "loading";
   const done = turn.status === "done";
   const told = answerOfTurn(turn);
   // the sources the answer's receipt names, each opened beside the conversation; and, where no source panel opens, its
@@ -1568,14 +1557,8 @@ function turnAnswer(turn: ChatTurn, o: {
       {fromCache}
     </>
   );
-  // what the body is: the model's narrative, or the platform's own summary of the rows, which is a computation and is
-  // said as one (seen live, 2026-11-10: "Dau: 5.1K" read as model-written)
-  const bodyNote = streaming || !answer.body ? undefined
-    : computed ? (
-      <div className="aug-fs-xs" data-testid="answer-explanation-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
-        <AnswerLabel>Computed</AnswerLabel><span>summarised from the rows by the platform — the model wrote no explanation</span>
-      </div>
-    ) : undefined;
+  // no "Computed"/"Narrative" label on the words (the user, 2026-11-30): who wrote what is on the receipt
+  const bodyNote = undefined;
   return { answer, alert, bodyNote, how };
 }
 

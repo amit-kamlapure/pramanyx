@@ -31,7 +31,6 @@ import { Icon } from "@/components/ui/icon";
 import { type AnswerEnvelope, pathWords, unsaidCaveats } from "@/lib/answerEnvelope";
 import { AnswerParts } from "@/components/chat/AnswerParts";
 import type { AnswerPart } from "@/lib/chatTurn";
-import { formatCount } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { safePartial } from "@/lib/useReveal";
 
@@ -114,7 +113,6 @@ function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEd
   if (!pending && isOneRecord(grid.columns, grid.rows)) {
     return <FindingFigures columns={grid.columns} row={grid.rows[0] ?? []} answer={said} />;
   }
-  const n = grid.rows.length;
   const sql = answer.provenance.sql[answer.provenance.sql.length - 1] ?? null;
   return (
     <div data-testid="answer-exhibit" className="flex flex-col gap-1.5" style={{ minWidth: 0 }}>
@@ -122,17 +120,10 @@ function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEd
         chartType={answer.chart?.chart_type ?? null} chartConfig={answer.chart?.chart_config} shape={answer.provenance.path.kind}
         streaming={pending} connectionId={connectionId} onShowSource={onShowSource}
         chartEdit={chartEdit} chartSettings={chartSettings} key={chartSettings ? JSON.stringify(chartSettings) : undefined} />
-      {!pending && (
-        <div className="aug-fs-xs" data-testid="answer-computed-label" style={{ ...ROW, gap: 6, color: "var(--t3)" }}>
-          <span style={{ background: "var(--gray-a3)", borderRadius: "var(--r-chip)", padding: "0 6px", color: "var(--t2)", lineHeight: "16px" }}>
-            Computed
-          </span>
-          <span>
-            {["from the executed query", `${formatCount(n)} ${n === 1 ? "row" : "rows"}`,
-              answer.provenance.tables_used.length ? `reads ${answer.provenance.tables_used.join(", ")}` : "", ...note]
-              .filter(Boolean).join(" · ")}
-          </span>
-        </div>
+      {/* No "Computed" label under the result (the user, 2026-11-30: "Remove the Computed label too"): the chart card
+          says its source and rows; what the result is, is on the receipt. A note about where it came from stays. */}
+      {!pending && note.length > 0 && (
+        <div className="aug-fs-xs" data-testid="answer-grid-note" style={{ ...ROW, gap: 6, color: "var(--t3)" }}>{note.join(" · ")}</div>
       )}
     </div>
   );

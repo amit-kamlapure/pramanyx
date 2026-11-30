@@ -1713,8 +1713,7 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
     // a one-row answer's figures its words leave out
     theFigures,
     theRows,
-    theRows ? h(Provenance, { kind: "Computed", words: ["from the executed query", `${rows.length.toLocaleString("en-US")} ${rows.length === 1 ? "row" : "rows"}`,
-      read.length ? `reads ${read.join(", ")}` : ""].filter(Boolean).join(" · ") }) : null,
+    // no "Computed" label under the rows, as the platform's answer has none (the user, 2026-11-30)
     standsOut.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
       h(Label, null, "What stands out"),
       standsOut.map((point, i) => h("div", { key: i }, rich(point)))) : null,
@@ -1740,13 +1739,6 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
     ...foot);
 }
 
-/** Who wrote what, said as the platform's answer says it (`web/components/ChatMessage.tsx`, `answer/AnswerView`): the
- *  model's words, and the figures the query computed — one product (2026-11-30: the card said neither). */
-function Provenance({ kind, words }) {
-  return h("div", { "data-pramanyx-provenance": kind.toLowerCase(), style: { ...quiet, fontSize: 12, display: "flex", gap: 6, alignItems: "center" } },
-    h("span", { style: { background: "rgba(127,127,127,.18)", borderRadius: 999, padding: "0 6px", lineHeight: "16px" } }, kind),
-    h("span", null, words));
-}
 
 /** The fold's mark: pointing right while folded, down while open. */
 const Fold = ({ open }) => h("svg", { width: 12, height: 12, viewBox: "0 0 12 12", fill: "none", stroke: "currentColor", strokeWidth: 1.4,

@@ -88,7 +88,8 @@ describe("the one answer view", () => {
     unmount();
     render(<AnswerView answer={{ ...one, grid: { columns: ["store", "orders"], rows: [["A", 3], ["B", 4], ["C", 5]] },
       provenance: { ...one.provenance, tables_used: ["shop.orders"] } }} />);
-    expect(screen.getByTestId("answer-computed-label")).toHaveTextContent(/^Computed\s*from the executed query · 3 rows · reads shop.orders$/);
+    expect(screen.getByTestId("answer-exhibit")).toBeInTheDocument();
+    expect(screen.queryByText(/^Computed$/)).toBeNull();                        // no label under the result (2026-11-30)
   });
 
   it("while the answer is on its way, shows its scaffold and nothing that needs it whole", () => {

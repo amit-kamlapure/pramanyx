@@ -59,7 +59,7 @@ describe("an answer in the Ask panel", () => {
   it("keeps a chart's exhibit, with no SQL or evidence of its own beside the foot's source", () => {
     inPanel({ ...TURN, columns: ["type", "titles"], rows: [["Movie", 6131], ["TV Show", 2676]],
       headline: "Movies outnumber TV shows" } as ChatTurn);
-    expect(screen.getByTestId("answer-exhibit")).toHaveTextContent("from the executed query · 2 rows");
+    expect(screen.getByTestId("answer-exhibit")).toHaveTextContent("2 rows");   // the chart card's source line
     expect(screen.queryByText("Show the SQL")).not.toBeInTheDocument();
     expect(screen.queryByText("Evidence")).not.toBeInTheDocument();
   });

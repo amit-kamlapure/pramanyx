@@ -70,6 +70,8 @@ describe("one product: one conversation, one composer, one answer view", () => {
     // the user, 2026-11-30: "Who needs to read this …? Who is going to check? An English teacher?"
     expect(doing(/>\s*Narrative\s*</)).toEqual([]);
     expect(doing(/word="Narrative"/)).toEqual([]);
+    expect(doing(/>\s*Computed\s*</)).toEqual([]);                          // "Remove the Computed label too"
+    expect(doing(/word="Computed"/)).toEqual([]);
     expect(doing(/This may not be right/)).toEqual([]);                    // the hedge, in any client
   });
 });

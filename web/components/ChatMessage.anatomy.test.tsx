@@ -47,7 +47,8 @@ describe("a quick answer's anatomy", () => {
     expect(screen.queryByText(/^Narrative$/)).toBeNull();
     expect(screen.queryByTestId("answer-explanation-label")).toBeNull();
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    expect(screen.getByTestId("answer-computed-label")).toHaveTextContent(/^Computed\s*from the executed query · 3 rows · reads thelook.monthly_revenue$/);
+    expect(screen.queryByTestId("answer-computed-label")).toBeNull();          // "Remove the Computed label too" (2026-11-30)
+    expect(screen.queryByText(/^Computed$/)).toBeNull();
     // the result is drawn before how it was answered, and that before the follow-ups
     const order = ["answer-exhibit", "answer-how", "answer-onward"].map(id => screen.getByTestId(id));
     expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -65,11 +66,11 @@ describe("a quick answer's anatomy", () => {
     expect(screen.getByTestId("answer-evidence")).toHaveTextContent("Tables used");
   });
 
-  it("says an explanation the platform summarised is computed, not the model's", () => {
+  it("labels no explanation, the platform's summary or the model's words (2026-11-30)", () => {
     // the platform's summary of the rows stands in only where no figure is drawn (beside one object): beside the
     // exhibit it would say the figure a third time (`ChatMessage.harness.test.tsx`)
     render(<Theme><ChatMessage turn={{ ...TURN, narrative: null } as ChatTurn} connectionId="c1" lean /></Theme>);
-    expect(screen.getByTestId("answer-explanation-label")).toHaveTextContent(/^Computed\s*summarised from the rows by the platform/);
+    expect(screen.queryByTestId("answer-explanation-label")).toBeNull();
   });
 
   it("does not call a headline with no query behind it, or a withheld one, the model's narrative", () => {
