@@ -20,8 +20,13 @@ def _frames(frames, kind):
     return [payload for k, payload in frames if k == kind]
 
 
+#: A total by status the platform's structure does not read (no object counted after "count"), so the model writes
+#: the statement these tests hand it: the gate reads the rows a MODEL's SQL returned.
+ASKED = "what is the order count by status?"
+
+
 def test_rows_that_are_not_what_was_asked_are_said_so_where_the_finding_would_be(borrowed, db, monkeypatch):  # noqa: F811
-    result, frames = _quick(monkeypatch, db, _Coder(PER_ORDER))
+    result, frames = _quick(monkeypatch, db, _Coder(PER_ORDER), ASKED)
     assert result is not None and result.outcome == "answered"
     # The headline is not a finding about statuses: there is none to state.
     assert [f["headline"] for f in _frames(frames, "headline")] == [inv.NOT_AS_ASKED_HEADLINE]
@@ -34,7 +39,7 @@ def test_rows_that_are_not_what_was_asked_are_said_so_where_the_finding_would_be
 
 
 def test_rows_that_are_what_was_asked_pass_without_a_word(borrowed, db, monkeypatch):  # noqa: F811
-    result, frames = _quick(monkeypatch, db, _Coder(BY_STATUS))
+    result, frames = _quick(monkeypatch, db, _Coder(BY_STATUS), ASKED)
     assert result is not None and result.outcome == "answered"
     assert _frames(frames, "inspect_warning") == []
     assert _frames(frames, "headline") and _frames(frames, "headline")[0]["headline"] != inv.NOT_AS_ASKED_HEADLINE
