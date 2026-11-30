@@ -2639,6 +2639,7 @@ def _answer_core(
         # Not on a follow-up: its words lean on the turn before, which this reading does not see.
         _governed = None
         _reading = None
+        _repair_schema = schema
         try:
             from pramanyx.agent.followup import is_followup as _is_followup
             if not (_is_followup(question) or (bool(history) and _is_followup(_persist_q))):
@@ -2653,11 +2654,14 @@ def _answer_core(
             if _reading is not None:
                 _governed = _reading.reference
                 emit("structured", _reading.event())
+                # its repairs and its check read the tables it reads and the ones its words name, not the warehouse
+                from pramanyx.tools.schema import table_blocks as _table_blocks
+                _repair_schema = _table_blocks(_full_schema, _reading_tables(_reading, _full_schema)) or schema
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "the question could not be read into the platform's structure; the answer writes its own",
                      counter="answer.structured_reading", conn_id=connection_id)
-            _governed, _reading = None, None
+            _governed, _reading, _repair_schema = None, None, schema
         # Semantic Compiler (backlog #11): for an ad-hoc aggregate no governed metric covers — scalar, timeseries,
         # breakdown, ranking over one table — a reference query assembled from the verified ontology. A governed metric is
         # computed one way, by the metric engine (the plan of record, 2026-11-27): so it runs only when the governed
@@ -2725,7 +2729,7 @@ def _answer_core(
             # partial: the platform's statement, the words it does not cover, the tables it reads and the ones those
             # words name — with the clock and the dialect. Not the warehouse.
             from pramanyx.agent.prompts import completing_sql_system as _completing_system
-            from pramanyx.tools.schema import get_schema_for_tables as _tables_schema
+            from pramanyx.tools.schema import table_blocks as _tables_schema
             _read_tables = _reading_tables(_reading, _full_schema)
             _sql_system = _completing_system()
             _sql_request = "\n\n".join(x for x in (
@@ -2948,7 +2952,7 @@ def _answer_core(
                      counter="chat.entity_grain")
         if _lint_has_errors(_lint_issues) and not _platform_ran:
             try:
-                _writer = SqlWriter(db, schema_str=schema)
+                _writer = SqlWriter(db, schema_str=_repair_schema)
                 # A4 - the repair round sees what the guards already did, so a fix
                 # cannot undo an adopted de-fan without knowing it existed.
                 _lint_hint_txt = _lint_hint(_lint_issues)
@@ -3182,7 +3186,7 @@ def _answer_core(
                 _why_rule = rule_misread(_rule_frame, final_sql, db.dialect)
                 if _why_rule:
                     _checked.append("declared-rule")
-                    _rule_fix = SqlWriter(db, schema_str=schema).fix(final_sql, _why_rule, hint=_why_rule, max_retries=1)
+                    _rule_fix = SqlWriter(db, schema_str=_repair_schema).fix(final_sql, _why_rule, hint=_why_rule, max_retries=1)
                     if _rule_fix.ok and not rule_misread(_rule_frame, _rule_fix.sql, db.dialect):
                         _receipt({"guard": "declared_rule", "action": "rewrote_sql", "before": final_sql,
                                   "after": _rule_fix.sql, "detail": _why_rule[:400]})
@@ -3216,7 +3220,7 @@ def _answer_core(
                         f"{v['metric']} {v['detail']} — its owners wrote never: "
                         + " / ".join(next((m.wrong_usage_examples for m in _warned if m.name == v["metric"]), []))[:300]
                         + f". Its formula: {v['formula'][:300]}" for v in _bad)
-                    _form_fix = SqlWriter(db, schema_str=schema).fix(final_sql, _why_form, hint=_why_form, max_retries=1)
+                    _form_fix = SqlWriter(db, schema_str=_repair_schema).fix(final_sql, _why_form, hint=_why_form, max_retries=1)
                     if _form_fix.ok and not _warned_forms(_form_fix.sql):
                         _receipt({"guard": "warned_form", "action": "rewrote_sql", "before": final_sql,
                                   "after": _form_fix.sql, "detail": _why_form[:400]})
@@ -3271,7 +3275,7 @@ def _answer_core(
             try:
                 from pramanyx.sql.inspect import inspect as _inspect_sql
                 # the schema the writer was given (the question's slice), not the whole warehouse (2026-11-30, lean prompts)
-                _ir = _inspect_sql(question, final_sql, result.columns, result.rows, schema=schema,
+                _ir = _inspect_sql(question, final_sql, result.columns, result.rows, schema=_repair_schema,
                                    declared=_declared_for_check(question, connection_id, _governed,
                                                                 canvas_scope_eff_schema))
                 _checked.append("inspect")
@@ -3287,7 +3291,7 @@ def _answer_core(
         # the SQL executed successfully (wrong columns produce wrong results silently).
         _inspect_settled = False
         if result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint or _chasm_fix_hint or _inspect_fix_hint:
-            _writer2 = SqlWriter(db, schema_str=schema)
+            _writer2 = SqlWriter(db, schema_str=_repair_schema)
             _fix_error = (
                 result.error or
                 (_scope_fix_hint if _scope_fix_hint else None) or
@@ -5410,6 +5414,32 @@ async def investigate(req: InvestigateRequest, request: Request):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+#: The turn's line when the platform's structure answered the whole question.
+STRUCTURE_WHY = "Answered from your definitions: every word of the question is a metric or an object's part"
+
+
+def _read_completely(req, conn_id: str) -> bool:
+    """Whether a plain question is read completely into the platform's structure (`agent/structured_reading`). Plain:
+    asked on nothing on screen, by no agent, not to keep going, not a follow-up of the turn before — those are the
+    conversation's to serve. Never raises: a question it cannot read is the conversation's, as before."""
+    if (getattr(req, "focus", None) is not None or req.agent_id or req.keep_going or req.insight_id or req.seed_sql
+            or req.mode or (req.purpose or "") not in ("", "ask_again") or _sheet_ref(req)):
+        return False
+    try:
+        from pramanyx.agent.followup import is_followup
+        if req.history and is_followup(req.question):
+            return False
+        from pramanyx.agent.grounding import dialect_of
+        from pramanyx.agent.structured_reading import read
+        r = read(req.question, conn_id, schema_scope=req.schema_name, dialect=dialect_of(conn_id))
+        return bool(r is not None and r.complete)
+    except Exception as exc:  # noqa: BLE001 — the conversation serves it
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the door could not read the question into the platform's structure", counter="ask.structure_door",
+                 conn_id=conn_id)
+        return False
+
+
 def _converse_eligible(req, route) -> bool:
     """Whether this ``/ask`` turn may be served by the converse body instead of the quick one.
 
@@ -5986,6 +6016,14 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
         from dataclasses import replace as _replace
         route = _replace(route, depth="quick", why=AGENT_CHOSEN_WHY)
         _use_converse, _use_analyst = True, False
+    # Structure first, at the door too: a plain question the platform reads completely — every word of it a governed
+    # metric or an object query's part — is answered by the core, which runs that statement; the conversation's tool loop
+    # is for what needs tools (2026-11-30: "orders by status" took the loop six model steps of ~13,500 characters each —
+    # table health, the answer, the table list, the same query again — to say what the platform had already counted).
+    if _use_converse and not _decides and await asyncio.to_thread(_read_completely, req, conn_id):
+        from dataclasses import replace as _replace
+        route = _replace(route, why=STRUCTURE_WHY)
+        _use_converse = False
     # CI-1 — resolve the effective conversation history ONCE, here, before any body runs:
     # the client's turns when it sent them, else a server-side reconstruction from the
     # session store so a reload / another device / the MCP server / a scheduled task all

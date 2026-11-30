@@ -855,6 +855,26 @@ def build_schema_context(
 
 # ── Canvas-scoped schema helpers ──────────────────────────────────────────────
 
+def table_blocks(full_schema: str, tables: list[str]) -> str:
+    """Only the TABLE blocks of ``tables`` — none of what follows them (join hints, the metrics catalog, profiles,
+    relationships). A request that already carries the statement it is to change needs the columns, not the warehouse's
+    knowledge (2026-11-30: :func:`get_schema_for_tables` kept ~30,000 characters of enrichment after two table blocks)."""
+    if not tables:
+        return ""
+    kept = get_schema_for_tables(full_schema, tables)
+    out, keep = [], False
+    for line in kept.splitlines(keepends=True):
+        if line.startswith("TABLE:"):
+            keep = True
+        elif keep and line.strip() == "":
+            keep = False
+            out.append(line)
+            continue
+        if keep:
+            out.append(line)
+    return "".join(out).strip()
+
+
 def get_schema_for_tables(full_schema: str, tables: list[str]) -> str:
     """Filter a full schema context string down to only the requested tables.
 

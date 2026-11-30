@@ -133,3 +133,55 @@ def test_the_partial_requests_tables_are_the_statements_and_the_ones_its_words_n
     schema = "TABLE: shop.orders [a INT]\nTABLE: shop.brands [b INT]\nTABLE: shop.events [c INT]"
     r = NS(sql="SELECT COUNT(*) FROM shop.orders AS t0", leftover=["brand", "late"])
     assert _reading_tables(r, schema) == ["shop.orders", "shop.brands"]
+
+
+# ── the door: a plain question read completely is the core's, not the conversation's loop ──────────────────────────────
+
+def _req(**kw):
+    from pramanyx.routers.investigations import AskRequest
+    return AskRequest(question=kw.pop("question", "How many orders are there in each status?"), connection_id="c", **kw)
+
+
+def test_the_door_reads_only_a_plain_question(conn, monkeypatch):
+    from pramanyx.routers import investigations as inv
+    monkeypatch.setattr("pramanyx.agent.grounding.dialect_of", lambda c, db=None: "duckdb")
+    assert inv._read_completely(_req(), conn) is True
+    assert inv._read_completely(_req(question="How many orders are not cancelled?"), conn) is False, "partial"
+    assert inv._read_completely(_req(agent_id="a1"), conn) is False, "an agent's turn is the conversation's"
+    assert inv._read_completely(_req(keep_going="go on"), conn) is False
+    assert inv._read_completely(_req(focus={"kind": "dashboard", "dashboard": "d1"}), conn) is False, "on screen"
+    assert inv._read_completely(_req(question="and by payment method?",
+                                     history=[{"question": "orders by status", "sql": "SELECT 1"}]), conn) is False
+
+
+def test_a_question_read_completely_is_served_by_the_core(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from pramanyx.routers import investigations as inv
+    served: dict = {}
+
+    async def body(name, *a, **kw):
+        served["body"] = name
+        yield inv._sse("headline", {"headline": name})
+        yield inv._sse("done", {})
+
+    async def job(make, *a, **kw):
+        async for sse in make():
+            yield sse
+
+    monkeypatch.setattr(inv, "_stream_converse", lambda *a, **k: body("converse"))
+    monkeypatch.setattr(inv, "_stream_chat", lambda *a, **k: body("core"))
+    monkeypatch.setattr(inv, "_job_streamed_body", job)
+    monkeypatch.setattr(inv, "_metered_stream", lambda gen, budget=None: gen)
+    monkeypatch.setattr("pramanyx.agent.converse_tools.binding_calls_tools", lambda: True)
+    monkeypatch.setattr("pramanyx.licensing.has_capability", lambda *a, **k: True)
+    monkeypatch.setattr("pramanyx.kernel.flags.flag_enabled", lambda n: False)
+    app = FastAPI()
+    app.include_router(inv.router)
+    client = TestClient(app)
+    for complete, want in ((True, "core"), (False, "converse")):
+        monkeypatch.setattr(inv, "_read_completely", lambda req, c, _v=complete: _v)
+        r = client.post("/ask", json={"question": "How many orders are there in each status?", "connection_id": "c",
+                                      "depth": "quick", "session_id": "s", "skip_clarify": True})
+        assert r.status_code == 200 and served["body"] == want, (complete, r.text[:400])
