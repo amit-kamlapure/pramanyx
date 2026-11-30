@@ -12,7 +12,8 @@ import { formatTimestamp } from "@/lib/format";
 import type { Hypothesis, QueryCitation, Report, AnswerReport, ExplorationReport, SubQuestion, SubQuestionAnswer, InvestigationState } from "@/lib/types";
 import { getApiBase } from "@/lib/config";
 import { localizeCurrency } from "@/lib/orgSettings";
-import { getEvidenceClaims, submitClaimFeedback, type EvidenceClaim } from "@/lib/api";
+import { getEvidenceClaims, submitClaimFeedback, type ClaimReviewWords, type EvidenceClaim } from "@/lib/api";
+import { DisputeWords } from "@/components/DisputeWords";
 import { ExportButton } from "@/components/ExportButton";
 import { KeepOnDashboard } from "@/components/dashboards/KeepOnDashboard";
 import { Icon } from "@/components/ui/icon";
@@ -88,6 +89,8 @@ export function HistoryDetailPanel({ invId, onBack, onContinue }: Props) {
   const [evidence, setEvidence] = useState<EvidenceClaim[]>([]);
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [feedbackPending, setFeedbackPending] = useState<string | null>(null);
+  // A review the Record refused, said on the claim it was for (a hypothesis is not validated, say).
+  const [feedbackRefused, setFeedbackRefused] = useState<{ id: string; why: string } | null>(null);
   // Source-data drawer (data + SQL + Query Builder), opened from the per-exhibit icon
   // or a trace query node — the same panel the live chat uses (item 6, restored to history).
   const [sourcePanel, setSourcePanel] = useState<SourcePanelData | null>(null);
@@ -117,14 +120,17 @@ export function HistoryDetailPanel({ invId, onBack, onContinue }: Props) {
   const handleFeedback = async (
     claimId: string,
     feedback: "validated" | "disputed" | "needs_context",
+    words?: ClaimReviewWords,
   ) => {
     if (!invId) return;
     setFeedbackPending(claimId);
+    setFeedbackRefused(null);
     try {
-      const updated = await submitClaimFeedback(invId, claimId, feedback);
+      const updated = words ? await submitClaimFeedback(invId, claimId, feedback, words)
+        : await submitClaimFeedback(invId, claimId, feedback);
       setEvidence(prev => prev.map(c => c.id === claimId ? updated : c));
-    } catch {
-      // noop — feedback is best-effort
+    } catch (e) {
+      setFeedbackRefused({ id: claimId, why: e instanceof Error ? e.message : String(e) });
     } finally {
       setFeedbackPending(null);
     }
@@ -230,6 +236,7 @@ export function HistoryDetailPanel({ invId, onBack, onContinue }: Props) {
               key={claim.id}
               claim={claim}
               feedbackPending={feedbackPending === claim.id}
+              refused={feedbackRefused?.id === claim.id ? feedbackRefused.why : ""}
               onFeedback={handleFeedback}
             />
           ))}
@@ -440,13 +447,17 @@ const TIER_COLOR = { high: "var(--grn3)", mid: "var(--amb3)", low: "var(--red3)"
 function EvidenceClaimCard({
   claim,
   feedbackPending,
+  refused,
   onFeedback,
 }: {
   claim: EvidenceClaim;
   feedbackPending: boolean;
-  onFeedback: (id: string, fb: "validated" | "disputed" | "needs_context") => void;
+  refused: string;
+  onFeedback: (id: string, fb: "validated" | "disputed" | "needs_context", words?: ClaimReviewWords) => void;
 }) {
   const [sqlOpen, setSqlOpen] = useState(false);
+  // Disputed asks for words first: the corrected wording of a finding, or why a hypothesis is false.
+  const [disputing, setDisputing] = useState(false);
   const fb = claim.owner_feedback ? FEEDBACK_STYLES[claim.owner_feedback] : null;
 
   return (
@@ -524,7 +535,7 @@ function EvidenceClaimCard({
             <Button
               variant="outline" size="xs"
               key={fb}
-              onClick={() => onFeedback(claim.id, fb)}
+              onClick={() => (fb === "disputed" ? setDisputing(true) : onFeedback(claim.id, fb))}
               disabled={feedbackPending}
               style={{ color: FEEDBACK_STYLES[fb].color }}
             >
@@ -533,6 +544,13 @@ function EvidenceClaimCard({
           ))}
         </div>
       )}
+
+      {!claim.owner_feedback && disputing && (
+        <DisputeWords hypothesis={claim.claim_kind === "hypothesis"} saving={feedbackPending}
+          onSend={words => { setDisputing(false); onFeedback(claim.id, "disputed", words); }}
+          onCancel={() => setDisputing(false)} />
+      )}
+      {refused && <p role="alert" className="aug-fs-xs" style={{ color: "var(--red4)" }}>Not saved — {refused}</p>}
 
       {/* Feedback note (if set) */}
       {claim.feedback_note && (

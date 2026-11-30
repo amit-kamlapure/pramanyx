@@ -8,7 +8,7 @@
  * as the run's narrative, its marks and the review buttons (Overview), its whole query with Open in SQL Editor
  * (Definition), where it came from (Provenance). Outside the app's shell it is read beside the list, as it was.
  *
- * Drawn only from what the ledger records (pramanyx/evidence). What it does not carry is left out, not invented: guard
+ * Drawn only from what the Record holds (pramanyx/record/deep_findings). What it does not carry is left out, not invented: guard
  * results and a verdict per claim, refused claims (the ledger keeps what a run asserted, never what it refused), a
  * receipt id, run time and bytes read, and "used in" or an outcome (`downstream_recommendations` and `outcome_status`
  * have no writer). `data_freshness` is the run's completion time, so a claim reads "recorded", never "data as of";
@@ -25,12 +25,14 @@ import { TableActions } from "@/components/TableActions";
 import { Button } from "@/components/ui/button";
 import { ChromeActions, ChromeFacts, ChromeToolbar, useInShell } from "@/components/shell/PageChrome";
 import { InspectorFacts, useInspector } from "@/components/shell/Inspector";
+import { DisputeWords } from "@/components/DisputeWords";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import {
-  getInvestigationsList as listRuns, getRecentEvidenceClaims, submitClaimFeedback, type EvidenceClaim,
+  getInvestigationsList as listRuns, getRecentEvidenceClaims, submitClaimFeedback, type ClaimReviewWords,
+  type EvidenceClaim,
 } from "@/lib/api";
 import { countNoun, formatCount, formatTimestamp, relTime } from "@/lib/format";
 import { dayWords } from "@/lib/home";
@@ -139,13 +141,17 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
   const shown = useMemo(() => ofReview.filter(c => searched(c, query, nameOf(runOf(c)))), [ofReview, query, nameOf]);
   const groups = useMemo(() => groupByRun(shown), [shown]);
 
-  const handleFeedback = useCallback(async (claim: EvidenceClaim, fb: Feedback) => {
+  const handleFeedback = useCallback(async (claim: EvidenceClaim, fb: Feedback, words?: ClaimReviewWords) => {
     setSaving(true);
     setNotSaved("");
     // Optimistic; clicking the active one is still a set — the server is the source of truth.
     setClaims(cs => (cs ?? []).map(c => (c.id === claim.id ? { ...c, owner_feedback: fb } : c)));
     try {
-      await submitClaimFeedback(runOf(claim), claim.id, fb);
+      const now = words ? await submitClaimFeedback(runOf(claim), claim.id, fb, words)
+        : await submitClaimFeedback(runOf(claim), claim.id, fb);
+      // The review is a new version of the claim in the Record; the row takes its words and keeps the id it was opened
+      // by (a later review sent with it still reaches the version that stands).
+      if (now?.id) setClaims(cs => (cs ?? []).map(c => (c.id === claim.id ? { ...c, ...now, id: c.id } : c)));
     } catch (e) {
       setNotSaved(e instanceof Error ? e.message : String(e));
       setClaims(cs => (cs ?? []).map(c => (c.id === claim.id ? { ...c, owner_feedback: claim.owner_feedback } : c)));
@@ -161,7 +167,7 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
   const held = inspector.subject?.key;
   const subjectOf = useCallback((c: EvidenceClaim) => claimSubject({
     claim: c, run: nameOf(runOf(c)), saving, notSaved, connectionId,
-    onFeedback: fb => void handleFeedback(c, fb),
+    onFeedback: (fb, words) => void handleFeedback(c, fb, words),
     onReexamine: reexamine ? () => reexamine(`Re-examine this claim: ${c.claim_text}`) : undefined,
   }), [nameOf, saving, notSaved, connectionId, handleFeedback, reexamine]);
   const pick = (c: EvidenceClaim) => {
@@ -310,7 +316,7 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
           {reading && (
             <section aria-label="The chosen claim" style={{ ...CARD, position: "sticky", top: 0 }}>
               <ClaimReader claim={reading} run={nameOf(runOf(reading))} saving={saving} notSaved={notSaved}
-                onFeedback={fb => void handleFeedback(reading, fb)}
+                onFeedback={(fb, words) => void handleFeedback(reading, fb, words)}
                 onReexamine={reexamine ? () => reexamine(`Re-examine this claim: ${reading.claim_text}`) : undefined} />
               <QueryBehind claim={reading} connectionId={connectionId} />
             </section>
@@ -391,7 +397,7 @@ function ClaimRow({ claim: c, picked, onPick }: { claim: EvidenceClaim; picked: 
  *  came from (Provenance). */
 function claimSubject({ claim: c, run, saving, notSaved, connectionId, onFeedback, onReexamine }: {
   claim: EvidenceClaim; run: RunName; saving: boolean; notSaved: string; connectionId: string;
-  onFeedback: (fb: Feedback) => void; onReexamine?: () => void;
+  onFeedback: (fb: Feedback, words?: ClaimReviewWords) => void; onReexamine?: () => void;
 }) {
   const { head } = splitClaim(c.claim_text);
   const fb = c.owner_feedback ? FEEDBACK[c.owner_feedback] : null;
@@ -421,9 +427,14 @@ function claimSubject({ claim: c, run, saving, notSaved, connectionId, onFeedbac
 /** The chosen claim: the whole sentence (the run's own reading of its query's result), its marks, and the review. */
 function ClaimReader({ claim, run, saving, notSaved, onFeedback, onReexamine }: {
   claim: EvidenceClaim; run: RunName; saving: boolean; notSaved: string;
-  onFeedback: (fb: Feedback) => void; onReexamine?: () => void;
+  onFeedback: (fb: Feedback, words?: ClaimReviewWords) => void; onReexamine?: () => void;
 }) {
   const { head, rest } = splitClaim(claim.claim_text);
+  // Disputed asks for words first — the corrected wording of a finding, why a hypothesis is false — then sends them.
+  // Held by the claim's id, so choosing another claim never opens it already asking.
+  const [disputingId, setDisputingId] = useState<string | null>(null);
+  const disputing = disputingId === claim.id;
+  const setDisputing = (on: boolean) => setDisputingId(on ? claim.id : null);
   return (
     <div data-testid="evidence-reader" style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
       <Label right={<span title={formatTimestamp(claim.created_at)} style={NUM}>recorded {ago(claim.created_at)}</span>}>Claim</Label>
@@ -452,7 +463,8 @@ function ClaimReader({ claim, run, saving, notSaved, onFeedback, onReexamine }: 
         <div style={ROW}>
           {(Object.keys(FEEDBACK) as Feedback[]).map(k => (
             <Button key={k} variant="outline" size="xs" disabled={saving} aria-pressed={claim.owner_feedback === k}
-              className={`aug-fb-door aug-fb-door-${k}`} onClick={() => onFeedback(k)}>
+              className={`aug-fb-door aug-fb-door-${k}`}
+              onClick={() => { if (k === "disputed") setDisputing(true); else { setDisputing(false); onFeedback(k); } }}>
               {FEEDBACK[k].door}
             </Button>
           ))}
@@ -462,9 +474,13 @@ function ClaimReader({ claim, run, saving, notSaved, onFeedback, onReexamine }: 
           )}
         </div>
         <div className="aug-fs-xs" style={{ ...MUTED, marginTop: 6 }}
-          title="Recorded on this claim. The alert summary counts the claims no one has reviewed; nothing else reads a review yet, so it does not change future claims.">
-          Counted by the alerts until marked; it does not change future claims.
+          title="Each mark is a new version of the claim in the Record, naming you; the earlier version is kept. Validated: you stand behind what the query measured. Disputed: your corrected wording replaces it (a hypothesis is held as refuted). The alert summary counts the claims no one has reviewed.">
+          Counted by the alerts until marked; each mark is kept as a new version, naming you.
         </div>
+        {disputing && (
+          <DisputeWords hypothesis={claim.claim_kind === "hypothesis"} saving={saving}
+            onSend={words => { setDisputing(false); onFeedback("disputed", words); }} onCancel={() => setDisputing(false)} />
+        )}
         {claim.feedback_note && <div className="aug-fs-xs" style={{ color: "var(--t2)", marginTop: 4 }}>{claim.feedback_note}</div>}
         {notSaved && (
           <div role="alert" className="aug-fs-xs" style={{ color: "var(--red4)", marginTop: 4 }}>Not saved — {notSaved}</div>
