@@ -1482,14 +1482,26 @@ def _is_time_series(columns, rows) -> bool:
     return bool(vals) and all(_DATE_VAL_RE.match(v) for v in vals)
 
 
+#: A result this long is read by the narrator whole: a breakdown of 26 categories cut to its first 20 was narrated as
+#: "Socks closed the list at $4,751.78" — the list closed on Clothing Sets at $1,037.92, six rows the narrator never saw
+#: (theLook, 2026-11-30, in the canvas and the Ask panel alike).
+_NARRATOR_WHOLE_ROWS = 60
+#: Of a longer one it reads the first rows and the LAST: a ranked result's bottom is part of what it says.
+_NARRATOR_TAIL = 5
+
+
 def _narrator_sample(columns, rows, n: int = 20):
     """Rows to feed the post-answer narrator. For a long ASCENDING time series, weight the
     sample toward the MOST RECENT periods (the series start row kept for net-change framing)
     so the narrative leads with the current state — not year-one of a multi-year dataset
-    (the Q15 'anchored on 2022' bug). Returns (sample_rows, is_time_series)."""
+    (the Q15 'anchored on 2022' bug). Any other result up to `_NARRATOR_WHOLE_ROWS` rows is
+    read whole; a longer one as its first rows and its last `_NARRATOR_TAIL`, in the result's
+    order. Returns (sample_rows, is_time_series)."""
     if _is_time_series(columns, rows) and len(rows) > n:
         return [rows[0]] + rows[-(n - 1):], True
-    return rows[:n], False
+    if len(rows) <= _NARRATOR_WHOLE_ROWS:
+        return list(rows), False
+    return list(rows[:n - _NARRATOR_TAIL]) + list(rows[-_NARRATOR_TAIL:]), False
 
 
 def _narrator_rows_label(sample_rows, total: int, is_time_series: bool) -> str:
@@ -1502,7 +1514,8 @@ def _narrator_rows_label(sample_rows, total: int, is_time_series: bool) -> str:
                 "oldest→newest):")
     if shown >= total:
         return f"Results (all {total} rows: the whole result, not a sample):"
-    return f"Results (the first {shown} of {total} rows):"
+    return (f"Results (the first {shown - _NARRATOR_TAIL} and the last {_NARRATOR_TAIL} of {total} rows, in the result's "
+            "order; the rows between are not shown — say nothing of them):")
 
 
 def _keep_clarify_answer(req, conn_id: str) -> None:

@@ -255,3 +255,13 @@ def test_a_pause_is_not_told_as_an_ending_with_every_figure_final():
     paused = _period_lines({**period, "still_moving": ["orders"]})
     assert "so every figure is final" not in paused[0] and "no data has arrived since 2026-10-29" in paused[0]
     assert paused[1].startswith("STILL MOVING") and "orders" in paused[1]
+
+
+def test_an_answer_asked_away_from_the_briefing_is_not_told_the_person_is_looking_at_it():
+    """theLook, 2026-11-30: an October question asked from Discover repeated the November Briefing's own note — "Figures
+    for days after 2026-11-01 are provisional" — because every answer was told "THE BRIEFING THE USER IS LOOKING AT —
+    the question is most likely ABOUT this"."""
+    away = build_brief_block(BRIEF, on_screen=False)
+    assert "LOOKING AT" not in away and "the person is not looking at it" in away
+    assert "say nothing it says about that period" in away
+    assert build_brief_block(BRIEF).startswith("THE BRIEFING THE USER IS LOOKING AT")

@@ -75,9 +75,23 @@ def test_the_narrator_is_told_a_whole_result_is_whole():
     sample, is_ts = _narrator_sample(["city", "orders"], ten)
     label = _narrator_rows_label(sample, 10, is_ts)
     assert label == "Results (all 10 rows: the whole result, not a sample):" and "sample of" not in label
-    many = [[f"city{i}", i] for i in range(60)]
+    sixty = [[f"city{i}", i] for i in range(60)]
+    sample, is_ts = _narrator_sample(["city", "orders"], sixty)
+    assert sample == sixty and _narrator_rows_label(sample, 60, is_ts) == "Results (all 60 rows: the whole result, not a sample):"
+    many = [[f"city{i}", i] for i in range(100)]
     sample, is_ts = _narrator_sample(["city", "orders"], many)
-    assert _narrator_rows_label(sample, 60, is_ts) == "Results (the first 20 of 60 rows):"
+    assert _narrator_rows_label(sample, 100, is_ts).startswith("Results (the first 15 and the last 5 of 100 rows")
+
+
+def test_the_narrator_reads_a_ranked_breakdown_to_its_last_row():
+    """theLook, 2026-11-30: 26 categories cut to their first 20 were narrated as "Socks closed the list at $4,751.78";
+    the list closed on Clothing Sets at $1,037.92. A short result is read whole; a long one keeps its last rows."""
+    cats = [[f"cat{i}", 50000 - i * 1900] for i in range(26)]
+    sample, _ = _narrator_sample(["category", "revenue_usd"], cats)
+    assert sample[-1] == cats[-1] and len(sample) == 26
+    many = [[f"cat{i}", 100000 - i] for i in range(200)]
+    sample, _ = _narrator_sample(["category", "revenue_usd"], many)
+    assert sample[:15] == many[:15] and sample[-5:] == many[-5:] and len(sample) == 20
     sample, is_ts = _narrator_sample(["month", "turnover"], _TS_ROWS, n=20)
     assert _narrator_rows_label(sample, len(_TS_ROWS), is_ts).startswith(
         f"Results (TIME SERIES — series start then the 19 most recent of {len(_TS_ROWS)} periods")
