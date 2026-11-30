@@ -148,7 +148,20 @@ const PHASE_ACTION: Record<string, string> = {
   synthesize:  "Writing the report",
 };
 
-function deriveSteps(state: InvestigationState): Step[] {
+/** The steps a turn shows. A finished turn has no step in hand: the route placeholder it never resolved ("Classifying
+ *  question…" — a conversation's answer, or a turn read back after a refresh, carries no route frame) is not shown, and
+ *  any step still marked running is done — or failed, when the turn failed (the Data Canvas, 2026-12-01: "the answer is
+ *  given and yet the thinking step shows that it's running"). */
+export function deriveSteps(state: InvestigationState): Step[] {
+  const steps = stepsAsWorked(state);
+  if (state.status === "running") return steps;
+  const ended: Step["status"] = state.status === "error" || state.error ? "error" : "done";
+  return steps
+    .filter(s => !(s.id === "route" && s.status === "running"))
+    .map(s => (s.status === "running" ? { ...s, status: ended } : s));
+}
+
+function stepsAsWorked(state: InvestigationState): Step[] {
   const { queryMode, hypotheses, status, queriesExecuted, routeReasoning, routeConfidence, subQuestions, subqAnswers, exploreReport, investigationPhases, deepReport } = state;
   const isRunning = status === "running";
   const isDone = status === "done" || status === "paused";

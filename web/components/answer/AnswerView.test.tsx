@@ -40,7 +40,7 @@ const inOrder = (els: Element[]) => els.every((el, i) => i === 0 || !!(els[i - 1
 
 describe("the one answer view", () => {
   it("draws every part of an answer in the one order", () => {
-    render(<AnswerView answer={ANSWER} foot={<div data-testid="foot">foot</div>} />);
+    render(<AnswerView answer={ANSWER} how={<span>Sources: orders</span>} foot={<div data-testid="foot">foot</div>} />);
     const parts = [
       screen.getByRole("heading", { name: "Revenue fell 12% in March" }),
       screen.getByText("Fewer orders, not smaller ones."),
@@ -54,8 +54,10 @@ describe("the one answer view", () => {
     ];
     expect(inOrder(parts)).toBe(true);
     expect(screen.getByTestId("exhibit-exhibit-1")).toHaveTextContent("Orders fell by a fifth");
-    expect(screen.getByTestId("answer-path")).toHaveTextContent("A why · answered by the analyst · deep");
-    expect(screen.getByTestId("answer-how")).toHaveTextContent("a why question");
+    // the path is the receipt's, under the answer's source — never a line on the answer (the user, 2026-12-01)
+    expect(screen.queryByTestId("answer-path")).toBeNull();
+    expect(screen.getByTestId("answer-how")).toHaveTextContent("Sources: orders");
+    expect(screen.queryByText(/a why question/)).toBeNull();
     expect(screen.getByTestId("answer-gaps")).toHaveTextContent("Returns were not read.");
   });
 
@@ -101,7 +103,8 @@ describe("the one answer view", () => {
 
   it("draws a report the envelope does not map in the body's place, and ends it as every answer ends", () => {
     render(<AnswerView answer={{ ...ANSWER, headline: "", body: "", figures: [], exhibits: [] }}
-      drawn={<div data-testid="own-report">the exploration</div>} foot={<div data-testid="foot" />} />);
+      drawn={<div data-testid="own-report">the exploration</div>} how={<span>Sources: orders</span>}
+      foot={<div data-testid="foot" />} />);
     expect(screen.getByTestId("own-report")).toBeInTheDocument();
     expect(screen.queryByTestId("answer-figures")).not.toBeInTheDocument();
     expect(inOrder([screen.getByTestId("own-report"), screen.getByTestId("answer-caveats"), screen.getByTestId("answer-how"),

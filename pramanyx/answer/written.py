@@ -14,6 +14,9 @@ _CODE_SPAN = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 
 
 _BARE_FOUR = re.compile(r"(?<![\d.,])(\d{4})((?:\.\d+)?)(?!\d|,\d)")
+#: A figure carrying more decimals than a reader reads: "1724491.1717701145", "82.43927027115595". Not a version or an
+#: address ("1.2.3", "10.0.0.1"): no dot or digit on either side.
+_LONG_DECIMAL = re.compile(r"(?<![\w.,])(\d+)\.(\d{3,})(?!\d|\w|\.\d)")
 _CODE_AFTER = re.compile(r"(?<![\w$€£¥₹₩])(-?)(\d[\d,]*(?:\.\d+)?)\s?(USD|EUR|GBP|JPY|INR|KRW|BRL|AUD|CAD)\b")
 _CODE_SIGN = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "INR": "₹", "KRW": "₩", "BRL": "R$", "AUD": "A$", "CAD": "C$"}
 
@@ -23,7 +26,16 @@ def written_figures(text: str) -> str:
     "2,850,890.61 EUR" and "1689" where the coworker wrote "€2,850,890.61" and "1,689"):
     - thousands separated from four digits up — a whole number from 1900 to 2100 is read as a year and left;
     - a currency written as a code after the figure written as its sign before it ("87.23 USD" → "$87.23");
+    - a figure to two decimals ("$1,724,491.1717701145" → "$1,724,491.17", the Data Canvas, 2026-12-01), a fraction
+      below one to four, since it may be a rate read as a percent;
     never an identifier ("order #48213", "user id 10442") nor anything inside code, which are names, not amounts."""
+    def rounded(m: "re.Match", seg: str) -> str:
+        if _NAMES_A_NUMBER.search(seg[max(0, m.start() - 16):m.start()]):
+            return m.group(0)
+        value = float(f"{m.group(1)}.{m.group(2)}")
+        places = 2 if value >= 1 else 4
+        return f"{value:.{places}f}".rstrip("0").rstrip(".") if value < 1 else f"{value:.{places}f}"
+
     def put(m: "re.Match", seg: str) -> str:
         if _NAMES_A_NUMBER.search(seg[max(0, m.start() - 16):m.start()]):
             return m.group(0)
@@ -38,6 +50,7 @@ def written_figures(text: str) -> str:
         return _CODE_AFTER.sub(lambda m: f"{m.group(1)}{_CODE_SIGN[m.group(3)]}{m.group(2)}", seg)
 
     def plain(seg: str) -> str:
+        seg = _LONG_DECIMAL.sub(lambda m: rounded(m, seg), seg)
         seg = _BARE_BIG.sub(lambda m: put(m, seg), seg)
         seg = _BARE_FOUR.sub(lambda m: put_four(m, seg), seg)
         return signed(seg)

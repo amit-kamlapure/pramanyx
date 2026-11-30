@@ -28,7 +28,7 @@ import { Chip, Figure, Figures, Label, ROW, Tally } from "@/components/clarity/k
 import { FindingFigures, isOneRecord } from "@/components/FindingFigures";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { type AnswerEnvelope, pathWords, unsaidCaveats } from "@/lib/answerEnvelope";
+import { type AnswerEnvelope, unsaidCaveats } from "@/lib/answerEnvelope";
 import { AnswerParts } from "@/components/chat/AnswerParts";
 import type { AnswerPart } from "@/lib/chatTurn";
 import { withUniqueKeys } from "@/lib/listKeys";
@@ -183,8 +183,6 @@ export function AnswerView({
   const said = [answer.headline, answer.body].filter(Boolean).join(" ");
   const caveats = pending ? [] : unsaidCaveats(answer);
   const gaps = answer.gaps.trim();
-  const path = pathWords(answer.provenance.path);
-  const why = answer.provenance.path.why ?? "";
   const figures = answer.figures.filter(f => f.value.trim()).slice(0, 4);
   const FigureRow = layout === "compact" ? Tally : Figures;
 
@@ -247,16 +245,11 @@ export function AnswerView({
           </div>
         )}
 
-        {/* 6 · how it was answered: the path, and what else is known of it */}
-        {!pending && (path || how) && (
+        {/* 6 · what else is known of how it was answered — its sources, the frame it read the question through. The
+            path itself ("A figure · answered by the conversation · quick — answering directly") is the receipt's, under
+            the answer's source, never a line on the answer (the user, 2026-12-01: "unnecessary") */}
+        {!pending && how && (
           <div data-testid="answer-how" className="flex flex-col gap-1.5">
-            {path && (
-              <div className="aug-fs-xs" style={{ ...ROW, gap: 6, color: "var(--t3)" }}>
-                <span style={{ color: "var(--t2)" }}>How it was answered</span>
-                <span data-testid="answer-path">{path}</span>
-                {why && <span title={why} style={{ minWidth: 0 }}>— {why}</span>}
-              </div>
-            )}
             {how}
           </div>
         )}

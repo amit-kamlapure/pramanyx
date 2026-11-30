@@ -700,3 +700,14 @@ def test_a_deep_findings_money_columns_are_said_as_a_quick_answers_are(monkeypat
     f1, f2 = rep["phases"][0]["findings"]
     assert f1["column_units"] == {"sale_total": "currency:USD"}
     assert f2["column_units"] == {"revenue_share": "percent"}
+
+
+def test_a_figure_is_written_to_two_decimals_and_a_fraction_to_four():
+    """The Data Canvas, 2026-12-01: "The total retail price across the product catalog is $1,724,491.1717701145."""
+    from pramanyx.answer.written import written_figures
+    assert written_figures("The total is $1724491.1717701145.") == "The total is $1,724,491.17."
+    assert written_figures("AOV was 82.43927027115595.") == "AOV was 82.44."
+    assert written_figures("a rate of 0.117345") == "a rate of 0.1173"
+    assert written_figures("avg 41.0108, then 2.27") == "avg 41.01, then 2.27"
+    for kept in ("version 1.2.3.", "order #12345.6789", "`SELECT 1.23456`", "10.0.0.1"):
+        assert written_figures(kept) == kept
