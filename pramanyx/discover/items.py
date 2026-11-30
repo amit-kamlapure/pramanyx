@@ -299,6 +299,7 @@ def metrics(scope: Scope) -> Found:
 
 def definitions(scope: Scope) -> Found:
     """Each connection's published Definitions, and the person's own drafts; another's draft is theirs to publish."""
+    from pramanyx.ontology.vocabulary import definition_subject, definition_words
     from pramanyx.record.definition_votes import votes_on
     from pramanyx.record.writers import definition_term
     from pramanyx.record.writers import definitions as of_connection
@@ -311,6 +312,7 @@ def definitions(scope: Scope) -> Found:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, f"discover: {conn}'s votes on Definitions could not be read", counter="discover.votes")
             right = {}
+        other_names = definition_words(conn)     # each Definition's other names, from the one synonym store
         for c in of_connection(conn):
             x = c.extra or {}
             published = c.tier == "approved"
@@ -323,7 +325,9 @@ def definitions(scope: Scope) -> Found:
                 connection_id=conn, connection_name=name, area=area, area_how="its own" if area else "",
                 owner=str(x.get("approved_by") or c.owner or c.author or ""), updated_at=c.recorded_at,
                 state="published" if published else "draft",
-                detail={"right": len(right.get((definition_term(term), definition_term(area)), ()))},
+                # its other names, found by Discover's search as its name is (as a metric's synonyms are, M4)
+                detail={"right": len(right.get((definition_term(term), definition_term(area)), ())),
+                        "synonyms": list(other_names.get(definition_subject(term, area), []))},
                 href=_href("/", tab="semantic", conn=conn, definition=term, area=area)))
     return found
 

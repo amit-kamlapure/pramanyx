@@ -176,6 +176,8 @@ def signals_from_stores(connection_id: str) -> dict[str, Signals]:
         from pramanyx.ontology.vocabulary import synonyms_for
 
         for syn in synonyms_for(connection_id):
+            if syn.subject_kind == "definition":
+                continue        # a Definition's other name says what a word means, nothing of a table or metric
             existing = out.get(syn.subject_id)
             if existing is None or _source_index(syn.source) < _source_index(existing.source):
                 out[syn.subject_id] = Signals(source=syn.source)

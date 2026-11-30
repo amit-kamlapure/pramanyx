@@ -233,7 +233,8 @@ def test_an_accepted_definition_carries_its_aliases_and_area_never_its_provenanc
                     actor="ana@example.com", source="test")
     got = definitions_of(CONN, "Revenue")
     assert len(got) == 1
-    assert sorted(got[0].extra.get("aliases") or []) == ["revenue", "turnover"]
+    from pramanyx.ontology.vocabulary import definition_aliases
+    assert sorted(definition_aliases(CONN, "Revenue")) == ["revenue", "turnover"]
 
     import pramanyx.semantic.areas as areas
     monkeypatch.setattr(areas, "areas_for", lambda c: [{"id": "finance"}])
