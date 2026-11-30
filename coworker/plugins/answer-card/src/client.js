@@ -21,7 +21,7 @@ import { ABOUT_TO, DOES, PREFIX, STAGED, saidOf, stagedOf, turnedDown } from "./
 import { drawChart, labelOf, numericColumns } from "./chart";
 import { watchTheme } from "../../../../web/components/charts/vega/themeWatch";
 import { follow, isDeepRecord, reportFacts, reportOf } from "./report.js";
-import { envelopeOf, sectionsOf } from "./envelope.js";
+import { envelopeOf, partsOf, sectionsOf } from "./envelope.js";
 import { unstatedFigures } from "../../../../web/lib/statedFigures";
 import { boldable, titleOf as answerTitleOf } from "../../../../web/lib/answerTitle";
 import {
@@ -154,8 +154,10 @@ function How({ answer, whole }) {
  */
 const inWordsOnly = (answer) => !answer.sql && !(answer.rows ?? []).length;
 
-/** Whether an answer envelope rests on rows or figures of its own, beside its words. */
-const rests = (env) => Boolean((env.exhibits ?? []).length || (env.figures ?? []).length || (env.grid?.rows ?? []).length);
+/** Whether an answer envelope rests on rows or figures of its own, beside its words — or parts the conversation composed
+ *  (fact rows, a status), which the platform's answer view draws as it does figures. */
+const rests = (env) => Boolean((env.exhibits ?? []).length || (env.figures ?? []).length || (env.grid?.rows ?? []).length
+  || partsOf(env.parts).length);
 
 function Words({ answer, asked }) {
   const question = asked || answer.question || "";
@@ -1570,6 +1572,36 @@ function Stated({ figures }) {
       f.note ? h("div", { style: { ...quiet, fontSize: 12 } }, f.note) : null)));
 }
 
+/** A fact's reading, as the platform's answer view says it: a mark with its meaning on hover, never the word. */
+const FACT_MARK = { good: ["Reads well", "#3d9a50"], warn: ["Worth a look", "#d6a02f"], bad: ["Reads badly", "#d64545"] };
+
+/**
+ * The parts the conversation composed (`present`), drawn as the platform's answer view draws them, after the figures:
+ * fact rows (label, value, a mark for its reading), a status, a section, a progress count (2026-11-30: the coworker drew
+ * none of them, the web drew them above the headline).
+ */
+function Parts({ parts }) {
+  return h("div", { "data-pramanyx-parts": "", style: { display: "flex", flexDirection: "column", gap: 10 } },
+    parts.map((p, i) => {
+      if (p.kind === "fact_set") {
+        return h("div", { key: i, style: { display: "flex", flexDirection: "column", gap: 4 } },
+          p.title ? h(Label, null, p.title) : null,
+          p.facts.map((f, j) => h("div", { key: j, style: { display: "flex", gap: 8, alignItems: "baseline", fontSize: 13 } },
+            h("span", { style: { ...quiet, width: 148, flexShrink: 0 } }, f.label),
+            h("span", { style: { fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" } }, f.value),
+            FACT_MARK[f.status] ? h("span", { "data-pramanyx-fact-mark": "", title: FACT_MARK[f.status][0], "aria-label": FACT_MARK[f.status][0],
+              style: { width: 6, height: 6, borderRadius: 3, flexShrink: 0, alignSelf: "center", background: FACT_MARK[f.status][1] } }) : null)));
+      }
+      if (p.kind === "status") return h("div", { key: i, style: { ...quiet, fontSize: 13 } }, p.label);
+      if (p.kind === "section") {
+        return h("div", { key: i, style: { display: "flex", flexDirection: "column", gap: 4 } },
+          p.title ? h(Label, null, p.title) : null, p.body ? prose(p.body) : null);
+      }
+      if (p.kind === "progress") return h("div", { key: i, style: { ...quiet, fontSize: 13 } }, `${p.label} ${p.done}/${p.total}`);
+      return null;
+    }));
+}
+
 /** A section's label, on the platform's scale (12). */
 const Label = ({ children }) => h("div", { role: "heading", "aria-level": 4, style: { ...quiet, fontSize: 12, fontWeight: 600 } }, children);
 
@@ -1705,6 +1737,7 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
     deep?.period.length ? h("div", { style: { ...quiet, fontSize: 12 } }, deep.period.join(" · ")) : null,
     // The figures it rests on, as stated; with none stated, a one-row answer's figures its words leave out.
     S && S.figures.length ? h(Stated, { figures: S.figures }) : theFigures,
+    S && S.parts.length ? h(Parts, { parts: S.parts }) : null,
     // The results it cites, each the claim the reader takes from it over its rows.
     ...(S ? S.exhibits.map((x, i) => h("div", { key: `x-${i}`, "data-pramanyx-exhibit": "", style: { display: "flex", flexDirection: "column", gap: 8 } },
       x.claim ? h("div", null, rich(x.claim)) : null,

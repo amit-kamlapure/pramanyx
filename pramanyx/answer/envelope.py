@@ -114,6 +114,10 @@ class AnswerEnvelope(BaseModel):
     exhibits: list[Exhibit] = Field(default_factory=list)
     #: What the question asked that the evidence does not settle, in the analyst's sentence.
     gaps: str = ""
+    #: The answer's structured half as the conversation's `present` tool composed it (fact rows, a status, a section) —
+    #: the closed part vocabulary (`agent/present_tool.py`). On the envelope so every door draws it and a reopened
+    #: conversation keeps it (2026-11-30: the web drew them from a frame the coworker never read and no store kept).
+    parts: list[dict] = Field(default_factory=list)
     provenance: Provenance = Field(default_factory=Provenance)
     error: str = ""
     #: How many tables the model wrote into its prose this turn. Zero is the goal; the
@@ -260,6 +264,7 @@ class EnvelopeFolder:
         self._followups: list[str] = []
         self._figures: list[Figure] = []
         self._exhibits: list[Exhibit] = []
+        self._parts: list[dict] = []
         self._gaps = ""
         self._inv_id = ""
         self._receipt_id = ""
@@ -336,6 +341,8 @@ class EnvelopeFolder:
                 self._headline = str(p.get("headline") or self._headline)
         elif kind in ("narrative", "narrative_delta"):
             self._narrative = str(p.get("narrative") or self._narrative)
+        elif kind == "answer_parts":
+            self._parts = [x for x in (p.get("parts") or []) if isinstance(x, dict) and x.get("kind")]
         elif kind == "answer_report":
             self._report(p.get("answer_report"))
         elif kind == "report":
@@ -478,6 +485,7 @@ class EnvelopeFolder:
             figures=list(self._figures),
             exhibits=list(self._exhibits),
             gaps=self._gaps,
+            parts=list(self._parts),
             provenance=Provenance(
                 investigation_id=self._inv_id, receipt_id=self._receipt_id,
                 connection_id=self.connection_id, session_id=self.session_id,

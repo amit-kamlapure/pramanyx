@@ -768,3 +768,17 @@ def test_a_headline_that_opens_on_a_bold_figure_keeps_no_stray_marks():
     assert first_line("Revenue rose **18.03%** on **4,786** orders") == "Revenue rose 18.03% on 4,786 orders"
     assert first_line("## **Shipped leads**") == "Shipped leads"
     assert first_line("snake_case_name stays") == "snake_case_name stays"
+
+
+def test_the_envelope_carries_the_parts_the_conversation_presented():
+    """2026-11-30: the conversation's `present` parts (fact rows) were drawn by the web from a frame the coworker never
+    read and no store kept — a reopened conversation and the coworker's card lost them."""
+    from pramanyx.answer.envelope import EnvelopeFolder
+    b = EnvelopeFolder(question="What was revenue by product category last month?")
+    b.feed("headline", {"headline": "Outerwear & Coats led October 2026 revenue at $48,281.45."})
+    b.feed("answer_parts", {"version": 1, "parts": [
+        {"kind": "fact_set", "title": "October 2026", "facts": [{"label": "Outerwear & Coats", "value": "$48,281.45"}]},
+        "not a part", {"no_kind": True}]})
+    env = b.finish()
+    assert env.parts == [{"kind": "fact_set", "title": "October 2026",
+                          "facts": [{"label": "Outerwear & Coats", "value": "$48,281.45"}]}]

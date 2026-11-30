@@ -38,7 +38,6 @@ import { PlanList } from "@/components/chat/PlanList";
 import { ToolTrail } from "@/components/ToolTrail";
 import { isDashboardProposal, ProposalCardById } from "@/components/ProposalCard";
 import { approverName } from "@/lib/auth";
-import { AnswerParts } from "@/components/chat/AnswerParts";
 import { AnswerSources } from "@/components/chat/AnswerSources";
 import { DashboardChangeCard } from "@/components/chat/DashboardChangeCard";
 import { useHarness } from "@/components/chat/harnessLook";
@@ -1344,10 +1343,8 @@ export function ChatMessage({
              turn; renders nothing on quick/deep turns (no steps) ── */}
       {!thinkingRow && <ToolTrail steps={turn.converseSteps} streaming={turn.status === "loading"} />}
 
-      {/* ── AV-1/AV-2: the answer's structured half — the parts the model composed
-             through `present`, validated server-side, each an established organ.
-             An action is a door: follow_up rides the same path as the chips below. ── */}
-      <AnswerParts parts={turn.answerParts} onFollowUp={onFollowUp} />
+      {/* ── AV-1/AV-2: the answer's structured half (the parts the model composed through `present`) is drawn by the
+             one answer view, after its figures (`answer.parts`, below) ── */}
 
       {/* ── SP-9: proposals this turn STAGED, as the same approval card the inbox and
              Attention render — built from the record (fetched by id), never from the
@@ -1549,6 +1546,9 @@ function turnAnswer(turn: ChatTurn, o: {
   const answer: AnswerEnvelope = {
     ...told,
     body: told.body || computed,
+    // the parts the conversation composed: the live frame's, else the filed envelope's — a reopened conversation draws
+    // the same ones (2026-11-30)
+    parts: turn.answerParts.length ? (turn.answerParts as unknown as Record<string, unknown>[]) : (told.parts ?? []),
     // beside one object the answer is its words and the steps it took: no path line under it
     provenance: o.lean ? { ...told.provenance, path: {} } : told.provenance,
   };

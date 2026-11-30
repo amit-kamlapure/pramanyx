@@ -126,3 +126,29 @@ test("a quick answer keeps what its result says beside the envelope, and its sou
   assert.ok(before[0] === "Most orders are shipped" && before.some((x) => x.startsWith("What stands out")));
   assert.ok(!before.some((x) => x.startsWith("How it was answered:")), "with no envelope there is no path to say");
 });
+
+test("the parts the conversation composed are drawn after the figures, a fact's reading as a mark and never its word",
+     { skip: whyNot() || false }, async () => {
+  // 2026-11-30: the web drew `present` parts above the headline with "good"/"info" chips; the coworker drew none
+  const envelope = { ...ENVELOPE, headline: "Outerwear & Coats led October 2026 revenue at $48,281.45.", body: "", exhibits: [], gaps: "",
+                     figures: [], caveats: [], parts: [{ kind: "fact_set", title: "October 2026", facts: [
+                       { label: "Outerwear & Coats", value: "$48,281.45", status: "good" },
+                       { label: "Total categories", value: "26", status: "info" }] }],
+                     provenance: { connection_id: "c1", sql: [], path: { kind: "describe", depth: "quick", engine: "converse" } } };
+  const { sections, card } = await draw("mcp__pramanyx__ask", {
+    question: "Revenue by category last month?", connection: "c1", envelope, answer: envelope.headline, investigation_id: "t2",
+    sql: "SELECT category, SUM(sale_price) FROM order_items GROUP BY 1", columns: ["category", "revenue_usd"],
+    rows: [["Outerwear & Coats", 48281.45], ["Jeans", 45657.16]], row_count: 2, has_receipt: false });
+  const parts = at(sections, "October 2026Outerwear & Coats$48,281.45Total categories26");
+  assert.ok(parts > at(sections, "Outerwear & Coats led October 2026"), `drawn after the headline: ${JSON.stringify(sections)}`);
+  assert.ok(!sections[parts].match(/\bgood\b|\binfo\b/), "never the tone's word");
+  assert.equal(card.querySelectorAll("[data-pramanyx-fact-mark]").length, 1);
+});
+
+test("an answer whose only structure is the parts it composed is still a card", { skip: whyNot() || false }, async () => {
+  const envelope = { ...ENVELOPE, headline: "Three automations run each morning.", body: "", exhibits: [], gaps: "", figures: [], caveats: [],
+                     parts: [{ kind: "fact_set", facts: [{ label: "Morning anomalies", value: "daily at 09:00 UTC" }] }],
+                     provenance: { connection_id: "c1", sql: [], path: { kind: "describe", depth: "quick", engine: "converse" } } };
+  const { sections } = await draw("mcp__pramanyx__ask", { question: "What runs each morning?", connection: "c1", envelope, answer: envelope.headline });
+  assert.ok(sections.some((x) => x.includes("Morning anomaliesdaily at 09:00 UTC")), JSON.stringify(sections));
+});

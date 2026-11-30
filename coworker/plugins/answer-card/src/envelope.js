@@ -91,6 +91,31 @@ const norm = (x) => String(x || "").toLowerCase().replace(/[^\p{L}\p{N}%]+/gu, "
  * did not settle; how it was answered; the questions to ask next. `extra` is what the tool's result adds for a chart
  * (its units, its stored id).
  */
+/** The parts a card draws: fact rows, a status, a section, a progress bar — each read defensively (it crosses the wire);
+ *  an action set is not drawn here (its follow-ups join the follow-ups), nor a kind this card does not know. */
+export function partsOf(raw) {
+  const out = [];
+  for (const p of Array.isArray(raw) ? raw : []) {
+    if (!p || typeof p !== "object") continue;
+    if (p.kind === "fact_set") {
+      const facts = (Array.isArray(p.facts) ? p.facts : []).filter((f) => f && str(String(f.value ?? "")))
+        .map((f) => ({ label: str(f.label), value: String(f.value).trim(), status: str(f.status) }));
+      if (facts.length) out.push({ kind: "fact_set", title: str(p.title), facts });
+    } else if (p.kind === "status" && str(p.label)) out.push({ kind: "status", label: str(p.label), tone: str(p.tone) });
+    else if (p.kind === "section" && (str(p.title) || str(p.body))) out.push({ kind: "section", title: str(p.title), body: str(p.body) });
+    else if (p.kind === "progress" && Number(p.total) > 0) {
+      out.push({ kind: "progress", label: str(p.label), done: Number(p.done) || 0, total: Number(p.total) });
+    }
+  }
+  return out;
+}
+
+function followUpsOf(raw) {
+  return (Array.isArray(raw) ? raw : []).filter((p) => p && p.kind === "action_set")
+    .flatMap((p) => (Array.isArray(p.actions) ? p.actions : []))
+    .filter((a) => a && a.action === "follow_up" && str(a.question)).map((a) => str(a.question));
+}
+
 export function sectionsOf(env, { said = [], extra = {} } = {}) {
   const e = env && typeof env === "object" ? env : {};
   const prov = e.provenance && typeof e.provenance === "object" ? e.provenance : {};
@@ -120,7 +145,11 @@ export function sectionsOf(env, { said = [], extra = {} } = {}) {
     gaps: str(e.gaps),
     path: pathWords(prov.path),
     why: str(prov.path?.why),
-    followUps: (Array.isArray(e.follow_ups) ? e.follow_ups : []).map(str).filter(Boolean),
+    // the parts the conversation composed (`present`), in the platform's closed vocabulary — drawn after the figures, as
+    // the platform's answer view draws them (2026-11-30); a follow-up an action offers joins the follow-ups
+    parts: partsOf(e.parts),
+    followUps: [...(Array.isArray(e.follow_ups) ? e.follow_ups : []).map(str).filter(Boolean),
+                ...followUpsOf(e.parts)].filter((q, i, all) => all.indexOf(q) === i),
     sql: (Array.isArray(prov.sql) ? prov.sql : []).map(str).filter(Boolean),
     investigationId: str(prov.investigation_id),
     receiptId: str(prov.receipt_id),

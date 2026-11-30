@@ -28,6 +28,8 @@ import { FindingFigures, isOneRecord } from "@/components/FindingFigures";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { type AnswerEnvelope, pathWords, unsaidCaveats } from "@/lib/answerEnvelope";
+import { AnswerParts } from "@/components/chat/AnswerParts";
+import type { AnswerPart } from "@/lib/chatTurn";
 import { formatCount } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { safePartial } from "@/lib/useReveal";
@@ -211,6 +213,11 @@ export function AnswerView({
               </FigureRow>
             )}
             {meta}
+            {/* the parts the conversation composed (`present`): fact rows, a status, a section — after the figures, in
+                every door's card the same (2026-11-30: drawn above the headline here, and nowhere in the coworker) */}
+            {!pending && (answer.parts?.length ?? 0) > 0 && (
+              <AnswerParts parts={answer.parts as unknown as AnswerPart[]} onFollowUp={onFollowUp} />
+            )}
 
             {/* 4 · the exhibits — each result it cites, with its claim — or the one grid */}
             {answer.exhibits.length > 0 ? (

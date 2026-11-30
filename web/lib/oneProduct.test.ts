@@ -60,4 +60,9 @@ describe("one product: one conversation, one composer, one answer view", () => {
     expect(doing(/Result may be incomplete/)).toEqual([]);
     expect(doing(/inspect\.suggestedFix/)).toEqual([]);
   });
+
+  it("draws the parts a conversation composed inside the one answer view, after its figures", () => {
+    // 2026-11-30: drawn above the answer's headline in the web, and nowhere in the coworker's card
+    expect(doing(/<AnswerParts\b/)).toEqual(["components/answer/AnswerView.tsx"]);
+  });
 });

@@ -112,3 +112,16 @@ test("an exploration and a finding's dossier read back are deep analyses, drawn 
   assert.equal(isDeepRecord({ id: "q1", kind: "chat", report: { headline: "42", phases: [] } }), false);
   assert.equal(isDeepRecord({ id: "q1", report: { headline: "42 rows", rows: [[42]] } }), false);
 });
+
+test("the parts the conversation composed are read for the card, and an action's follow-up joins the follow-ups", () => {
+  // 2026-11-30: the coworker drew none of the `present` parts the web drew
+  const s = sectionsOf({ ...ENV, follow_ups: ["By region?"], parts: [
+    { kind: "fact_set", title: "October 2026", facts: [{ label: "Outerwear & Coats", value: "$48,281.45", status: "good" }, { label: "x", value: "" }] },
+    { kind: "status", label: "muted until first run", tone: "warn" },
+    { kind: "action_set", actions: [{ action: "follow_up", label: "Why?", question: "Why did Jeans grow?" }] },
+    { kind: "mystery" }, "nope"] });
+  assert.deepEqual(s.parts, [
+    { kind: "fact_set", title: "October 2026", facts: [{ label: "Outerwear & Coats", value: "$48,281.45", status: "good" }] },
+    { kind: "status", label: "muted until first run", tone: "warn" }]);
+  assert.deepEqual(s.followUps, ["By region?", "Why did Jeans grow?"]);
+});
