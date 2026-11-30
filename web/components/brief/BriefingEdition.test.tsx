@@ -7,7 +7,7 @@
  * the rows of every other value in the blocks that listen to it, a drill writes one level deeper under its block, a
  * block of a type the page does not know is said, and "Not now" puts a decision away.
  */
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BriefingEdition as Edition, BriefingGuideResponse, EditionSource } from "@/lib/api";
@@ -19,6 +19,9 @@ const api = vi.hoisted(() => ({
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), ...api }));
 vi.mock("@/components/brief/BriefSchedule", () => ({ BriefSchedule: () => null }));
 // The chat transport is a double: what each turn sends is kept, and the thread is what a test puts in it. No network.
+const panel = vi.hoisted(() => ({ opened: [] as string[] }));
+vi.mock("@/lib/askPanel", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/askPanel")>()),
+  openAskPanelOn: (c: string) => { panel.opened.push(c); } }));
 const chat = vi.hoisted(() => ({ sent: [] as { text: string; body?: Record<string, unknown> }[], messages: [] as unknown[] }));
 vi.mock("@/lib/usePramanyxChat", () => ({ usePramanyxChat: () => ({ messages: chat.messages, status: "ready",
   sendMessage: (m: { text: string }, o?: { body?: Record<string, unknown> }) => { chat.sent.push({ text: m.text, body: o?.body }); return Promise.resolve(); } }) }));
@@ -31,6 +34,7 @@ vi.mock("@/components/charts/vega/VegaChart", () => ({
 }));
 
 import { BriefingEdition } from "./BriefingEdition";
+import { subjectBody, subjectWords, usePageSubject, type AskSubject } from "@/lib/askSubject";
 
 const PERIOD = { period: "week", key: "range:last_week:2026-10-19..2026-10-25", preset: "last_week", label: "Weekly",
   start: "2026-10-19", end: "2026-10-26", last_day: "2026-10-25", previous_start: "2026-10-12", previous_end: "2026-10-19",
@@ -82,6 +86,7 @@ const GUIDE: BriefingGuideResponse = {
 beforeEach(() => {
   Object.values(api).forEach(f => f.mockReset());
   chat.sent.length = 0;
+  panel.opened.length = 0;
   chat.messages.length = 0;
   api.getGroups.mockResolvedValue({ ladder: [], builtin_groups: [], groups: [
     { id: "leadership", name: "Leadership", kind: "function", description: "", channel_trigger_id: "" },
@@ -412,23 +417,40 @@ describe("BriefingEdition", () => {
 /**
  * ROADMAP §6 item 46 — every part of the Briefing can be asked about (the user, 2026-10-07: "the graphs the charts the
  * numbers everything should be questionable by the user"). Each part that says or draws something offers "Ask about
- * this", a button with its edge at rest; a click points the ONE ask under the page at it — no pop-up, no second box —
- * the ask says which part, the next question carries it as its focus (ids only: the server reads the rest from the
- * edition it kept), and one click takes it back to the whole edition.
+ * this", a button with its edge at rest. Since 2026-11-30 the question is asked in the ONE Ask panel beside the page — the
+ * conversation the canvas and the Ask panel share, never a box of the edition's own (the user: the canvas, the coworker
+ * and the Ask "must have the same look, feel, logic and brain"): the Briefing is the page's subject, a part pointed at is
+ * the subject instead, and taking the part off asks about the whole edition again.
  */
-describe("asking about one part of the edition", () => {
+describe("asking about the edition, in the one Ask panel", () => {
   const EDITION_KEY = `${PERIOD.key}@leadership`;
   const blockOf = (type: string) => screen.getAllByTestId("edition-block").find(b => b.getAttribute("data-type") === type)!;
   const askFrom = (type: string) => fireEvent.click(within(blockOf(type)).getByRole("button", { name: /^Ask(ing)? about this$/ }));
-  const ask = (q: string) => {
-    const box = screen.getByRole("textbox", { name: "Ask about this edition" });
-    fireEvent.change(box, { target: { value: q } });
-    fireEvent.keyDown(box, { key: "Enter" });
-  };
+  let seen: AskSubject | null = null;
+  const latestPage = () => seen;
+  function OnPage() {
+    const s = usePageSubject();
+    seen = s;
+    return <div data-testid="on-page" data-body={s ? JSON.stringify(subjectBody(s)) : ""}>{s ? subjectWords(s) : ""}</div>;
+  }
+  const onPage = () => screen.getByTestId("on-page");
+  const body = () => JSON.parse(onPage().getAttribute("data-body") || "null");
+  const page = () => render(<><BriefingEdition connectionId="dcc63d83" schema="luxexperience" /><OnPage /></>);
+
+  it("is the page the Ask panel asks about: the edition, read again by the server from the entry it drew", async () => {
+    api.readBriefingEdition.mockResolvedValue(WRITTEN);
+    page();
+    await screen.findByTestId("edition-lead");
+    expect(onPage()).toHaveTextContent(`Asking about this Briefing · ${PERIOD.covers}`);
+    expect(body()).toEqual({ surface: "briefing", brief_period: EDITION_KEY, schema: "luxexperience" });
+    expect(screen.queryByRole("textbox", { name: "Ask about this edition" })).toBeNull();   // no box of its own
+    fireEvent.click(screen.getByRole("button", { name: "Ask about this Briefing" }));
+    expect(panel.opened).toEqual(["dcc63d83"]);
+  });
 
   it("offers Ask about this on every part that says or draws something, as a button at rest (a soft fill)", async () => {
     api.readBriefingEdition.mockResolvedValue(WRITTEN);
-    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    page();
     await screen.findByTestId("edition-lead");
     const offered = screen.getAllByTestId("edition-block").filter(b => within(b).queryByRole("button", { name: "Ask about this" }))
       .map(b => b.getAttribute("data-type"));
@@ -438,39 +460,34 @@ describe("asking about one part of the edition", () => {
       expect(b).toHaveClass("rt-variant-soft");                                      // a button before the pointer reaches it
       expect(b).toHaveAttribute("aria-pressed", "false");
     }
-    expect(screen.queryByTestId("edition-ask-part")).toBeNull();                         // asking about the whole edition
   });
 
-  it("points the one ask at the part: it says which, and the next question carries it as its focus", async () => {
+  it("points the one Ask panel at the part: it opens beside the page, and the part is the question's focus", async () => {
     api.readBriefingEdition.mockResolvedValue(WRITTEN);
-    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    page();
     await screen.findByTestId("edition-lead");
     askFrom("compare");
-    expect(screen.getByTestId("edition-ask-part")).toHaveTextContent("Asking about “Top clients by storefront”");
+    expect(panel.opened).toEqual(["dcc63d83"]);
+    expect(onPage()).toHaveTextContent("Asking about “Top clients by storefront”");
+    expect(body()).toEqual({ surface: "briefing", brief_period: EDITION_KEY, schema: "luxexperience",
+      focus: { kind: "briefing", id: "cmp", period: EDITION_KEY, source: "stores" } });
     expect(within(blockOf("compare")).getByRole("button", { name: "Asking about this" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getAllByTestId("edition-ask")).toHaveLength(1);                         // the one ask, no second box
-    expect(screen.queryByRole("dialog")).toBeNull();                                      // and no pop-up
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Ask about this edition" }));
-    ask("Why is Mytheresa up?");
-    expect(chat.sent).toEqual([{ text: "Why is Mytheresa up?", body: { focus: {
-      kind: "briefing", id: "cmp", period: EDITION_KEY, source: "stores" } } }]);
+    expect(screen.queryByRole("dialog")).toBeNull();                                      // no pop-up
     askFrom("lead");                                                                      // the lead draws no source of its own
-    expect(screen.getByTestId("edition-ask-part")).toHaveTextContent("Asking about “Sales were an ordinary €167.0k, but top clients spent €9.4k more.”");
-    ask("And the week before?");
-    expect(chat.sent[1].body).toEqual({ focus: { kind: "briefing", id: "lead", period: EDITION_KEY } });
+    expect(onPage()).toHaveTextContent("Asking about “Sales were an ordinary €167.0k, but top clients spent €9.4k more.”");
+    expect(body().focus).toEqual({ kind: "briefing", id: "lead", period: EDITION_KEY });
   });
 
-  it("clears back to the whole edition, and the next question carries no focus", async () => {
+  it("takes the part off back to the whole edition, as its × did", async () => {
     api.readBriefingEdition.mockResolvedValue(WRITTEN);
-    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    page();
     await screen.findByTestId("edition-lead");
     askFrom("table");
-    expect(screen.getByTestId("edition-ask-part")).toHaveTextContent("Asking about “The largest orders”");
-    fireEvent.click(screen.getByRole("button", { name: "Ask about the whole edition" }));
-    expect(screen.queryByTestId("edition-ask-part")).toBeNull();
+    expect(onPage()).toHaveTextContent("Asking about “The largest orders”");
+    // the panel's × on a part calls what the subject says taking it off means
+    act(() => { (latestPage() as { drop?: () => void } | null)?.drop?.(); });
+    expect(onPage()).toHaveTextContent("Asking about this Briefing");
     expect(within(blockOf("table")).getByRole("button", { name: "Ask about this" })).toHaveAttribute("aria-pressed", "false");
-    ask("What stands out?");
-    expect(chat.sent).toEqual([{ text: "What stands out?", body: undefined }]);
   });
 
   it("asks about a drilled card as it is drawn now", async () => {
@@ -478,45 +495,24 @@ describe("asking about one part of the edition", () => {
     api.drillBriefingEdition.mockResolvedValue({ block: { id: "drill_platform", type: "compare", source: "drill_platform_src",
         kicker: "Drill", title: "Sales by platform, against usual", by_code: true },
       source: S({ id: "drill_platform_src", label: "Sales by platform", kind: "drill", facts: { check: "sales", by: "platform", within: {} } }) });
-    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    page();
     await screen.findByTestId("edition-lead");
     askFrom("bridge");
-    expect(screen.getByTestId("edition-ask-part")).toHaveTextContent("Asking about “Where the week's sales came from”");
+    expect(onPage()).toHaveTextContent("Asking about “Where the week's sales came from”");
     fireEvent.click(screen.getByRole("button", { name: /By platform, within Yes/ }));
     await screen.findByText("Sales by platform, against usual");
-    expect(screen.getByTestId("edition-ask-part")).toHaveTextContent("Asking about “Sales by platform”");   // follows the card
-    ask("Which platform moved most?");
-    expect(chat.sent[0].body).toEqual({ focus: { kind: "briefing", id: "where", period: EDITION_KEY, source: "drill_platform_src" } });
+    expect(onPage()).toHaveTextContent("Asking about “Sales by platform”");   // follows the card
+    expect(body().focus).toEqual({ kind: "briefing", id: "where", period: EDITION_KEY, source: "drill_platform_src" });
   });
 
   it("forgets the part when the edition is written again: the new writing holds other parts", async () => {
     api.readBriefingEdition.mockResolvedValue(WRITTEN);
     api.writeBriefingEdition.mockResolvedValue({ ...WRITTEN, generated_at: "2026-10-30T09:00:00Z" });
-    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
+    page();
     await screen.findByTestId("edition-lead");
     askFrom("map");
-    expect(screen.getByTestId("edition-ask-part")).toBeTruthy();
+    expect(onPage().textContent).not.toContain("this Briefing");
     fireEvent.click(screen.getByRole("button", { name: "Write it again" }));
-    await waitFor(() => expect(screen.queryByTestId("edition-ask-part")).toBeNull());
-  });
-
-  it("says over each answer which part it was about, as the server read it", async () => {
-    chat.messages.push(
-      { id: "u1", role: "user", parts: [{ type: "text", text: "Why is Mytheresa up?" }], metadata: { mode: "ask" } },
-      { id: "a1", role: "assistant", parts: [
-        { type: "data-route", data: { depth: "quick", why: "asked quickly", subject: { kind: "briefing", carried: true,
-          said: "About “Top clients by storefront” · the week 2026-10-19 to 2026-10-25" } } },
-        { type: "text", text: "Mytheresa was up." }] },
-      { id: "u2", role: "user", parts: [{ type: "text", text: "And YOOX?" }], metadata: { mode: "ask" } },
-      { id: "a2", role: "assistant", parts: [
-        { type: "data-route", data: { depth: "quick", why: "asked quickly", subject: { kind: "briefing", carried: false,
-          said: "About “Top clients by storefront” · the week 2026-10-19 to 2026-10-25" } } },
-        { type: "text", text: "YOOX was down." }] });
-    api.readBriefingEdition.mockResolvedValue(WRITTEN);
-    render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
-    const said = await screen.findAllByTestId("edition-ask-answered-about");
-    expect(said.map(s => s.textContent)).toEqual([
-      "About “Top clients by storefront” · the week 2026-10-19 to 2026-10-25",
-      "About “Top clients by storefront” · the week 2026-10-19 to 2026-10-25 · this answer did not read it"]);
+    await waitFor(() => expect(onPage()).toHaveTextContent("Asking about this Briefing"));
   });
 });

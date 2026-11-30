@@ -14,7 +14,7 @@ export const STAGED_CHANGE = "kinetic_inbox";
 
 /** One thing waiting to be decided or acknowledged. */
 export interface WaitingRow {
-  /** STAGED_CHANGE · automation_approval · paused_run · automation_broken · agent_alert · monitor_alert */
+  /** STAGED_CHANGE · automation_approval · paused_run · automation_broken · agent_alert · monitor_alert · figure_moved */
   source: string;
   id: string;
   title: string;
@@ -145,5 +145,6 @@ export function waitedWords(ms: number | null): string {
 export const SOURCE_WORDS: Record<string, string> = {
   [STAGED_CHANGE]: "Staged change", automation_approval: "Automation approval", paused_run: "Paused deep analysis",
   automation_broken: "Automation that cannot send", agent_alert: "Agent alert", monitor_alert: "Monitor alert",
+  figure_moved: "A figure that moved",
   access_request: "Ask for access", access_answer: "Your ask for access", mention: "Mention",
 };

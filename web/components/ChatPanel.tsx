@@ -10,7 +10,7 @@ import { uploadAttachment, type AttachmentResult } from "@/lib/attachments";
 import { projectThread, newSessionId, type PramanyxUIMessage, type ChatTurn } from "@/lib/chatTurn";
 import { usePramanyxChat } from "@/lib/usePramanyxChat";
 import { takeQueuedAsk, useQueuedAsk } from "@/lib/askPanel";
-import { changeable, focusOf, setAskSubject, subjectKey, subjectWords, useAskSubject, usePageSubject } from "@/lib/askSubject";
+import { changeable, setAskSubject, subjectBody, subjectKey, subjectWords, useAskSubject, usePageSubject } from "@/lib/askSubject";
 import { SHEET_FILES, SheetEntryView, SheetGrounding, SheetTurnFoot, useSheetEntries } from "@/components/ask/SheetAssist";
 import { useSheetDoors, useSheetsHome } from "@/lib/sheetBridge";
 import { asksForAChange } from "@/lib/sheets";
@@ -37,9 +37,7 @@ import type { AnswerSource } from "@/lib/answerSources";
 
 import { getApiBase } from "@/lib/config";
 import { Icon } from "@/components/ui/icon";
-import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { Segmented } from "@/components/ui/segmented";
 
 const FALLBACK_STARTERS = [
   { text: "Show me the top 10 rows from any table",  mode: "ask" as const },
@@ -66,6 +64,9 @@ interface Props {
   connectionId: string;
   canvasId?: string | null;
   restoreSessionId?: string | null;
+  /** A past run asked outside any conversation, opened as a conversation of that turn (`lib/pastRun`): drawn as a
+   *  restored thread is, and a follow-up continues it — its history is these messages. */
+  initialMessages?: PramanyxUIMessage[] | null;
   initialQuestion?: string;
   initialMode?: "ask" | "investigate";
   /** When the seeded question is a drill into a known finding, its insight id —
@@ -355,13 +356,7 @@ function InputBox({ textareaRef, multiline, input, setInput, streaming, mode, se
               <Icon name="close" size={12} />
             </Button>
           </span>
-        ) : <span />) : (
-          <Segmented label="How to answer" value={mode} onChange={setMode}
-            options={[
-              { value: "ask", label: <><Icon name="chat" size={14} /> Quick</> },
-              { value: "investigate", label: <><Icon name="spark" size={14} /> Agent</> },
-            ]} />
-        )}
+        ) : <span />) : <span />}
 
         {/* The one conversation (2026-11-20) has no agent picker: a saved agent is asked by name in the conversation. One
             the person arrived talking to (an agent's own Chat door) is still said here, and can be let go. */}
@@ -376,25 +371,6 @@ function InputBox({ textareaRef, multiline, input, setInput, streaming, mode, se
 
         {/* Agent picker — answer AS a saved user-defined persona.
             Hidden when the roster is empty (flag off → the list endpoint 404s → []), and in the one conversation. */}
-        {!plain && (agents?.length ?? 0) > 0 && setAgentId && (
-          <SelectField bespoke
-            value={agentId ?? ""}
-            onChange={(e) => setAgentId(e.target.value)}
-            title="Answer as a saved agent (its instructions, documents and connection apply)"
-            style={{
-              marginLeft: 8, marginRight: "auto", padding: "3px 8px", fontSize: 11, fontWeight: 500,
-              fontFamily: "var(--font-ui)", borderRadius: "var(--r1)",
-              background: agentId ? "var(--grn1)" : "var(--gray-a3)",
-              color: agentId ? "var(--grn5)" : "var(--t3)", cursor: "pointer",
-            }}
-          >
-            <option value="">No agent</option>
-            {agents!.filter(a => a.enabled).map(a => (
-              <option key={a.id} value={a.id}>{a.name}</option>
-            ))}
-          </SelectField>
-        )}
-
         {/* Actions: clear · attach · send/stop */}
         <div className="flex items-center gap-1.5">
           {!multiline && !streaming && (
@@ -550,7 +526,7 @@ function stepsSaid(steps: { index: number; tool: string; ok: boolean; detail: st
 /* ── Depth banner — the auto+transparency receipt on each /ask turn ──
    Shows the depth the router chose + why, with a one-click re-run at the
    other depth. Renders nothing on legacy/explicit and restored turns. */
-function DepthBanner({ turn, onRerun, harness = false }: { turn: ChatTurn; onRerun: (depth: "quick" | "deep") => void; harness?: boolean }) {
+function DepthBanner({ turn, onRerun }: { turn: ChatTurn; onRerun: (depth: "quick" | "deep") => void }) {
   const r = turn.route;
   if (!r) return null;
   const deep = r.depth === "deep";
@@ -558,59 +534,25 @@ function DepthBanner({ turn, onRerun, harness = false }: { turn: ChatTurn; onRer
   const done = turn.status !== "loading";
   // The coworker's layout keeps what a person acts on or must be told: how the platform read the question, what the turn
   // was about, and the other depth to ask again at. Which depth answered is the composer's own choice, already in view.
-  if (harness) {
-    // a change asked in the conversation is not re-run as an answer, nor read as a question; a turn the conversation
-    // decided already chose its depth, and asking again at the other would reach the same conversation
-    const change = turn.stagedProposals.length > 0;
-    const rerun = done && !overview && !change && !r.conversationDecided;
-    const why = change ? "" : r.why;
-    if (!why && !r.subject && !r.downgradedFrom && !rerun) return null;
-    return (
-      <div className="aug-fs-xs" data-testid="turn-depth" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 6, color: "var(--t3)" }}>
-        {why && <span data-testid="turn-why">{why}</span>}
-        {r.subject && (
-          <span data-testid="turn-subject" style={{ color: "var(--t2)" }}>
-            {r.subject.said}{r.subject.carried ? "" : " · this answer did not read them"}
-          </span>
-        )}
-        {r.downgradedFrom && <span style={{ fontStyle: "italic" }}>deep analysis needs an upgrade</span>}
-        {rerun && (
-          <Button variant="ghost" size="xs" onClick={() => onRerun(deep ? "quick" : "deep")} style={{ marginLeft: "auto" }}
-            title={deep ? "Re-run as a quick answer" : "Re-run as a deep analysis"}>
-            {deep ? "Answer quickly instead" : "Run a deep analysis instead"}
-          </Button>
-        )}
-      </div>
-    );
-  }
+  // a change asked in the conversation is not re-run as an answer, nor read as a question; a turn the conversation
+  // decided already chose its depth, and asking again at the other would reach the same conversation
+  const change = turn.stagedProposals.length > 0;
+  const rerun = done && !overview && !change && !r.conversationDecided;
+  const why = change ? "" : r.why;
+  if (!why && !r.subject && !r.downgradedFrom && !rerun) return null;
   return (
-    <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
-      <StatusChip
-        hue={deep ? "accent" : "info"}
-        icon={deep ? <Icon name="spark" size={16} /> : <Icon name="chat" size={16} />}
-      >
-        {deep ? "Agent" : overview ? "Overview" : "Quick answer"}
-      </StatusChip>
-      <span style={{ fontSize: 12, color: "var(--t3)" }}>{r.why}</span>
-      {/* Arc FA-2 — what the turn was about, as the server read it for this reader: withheld said, never implied */}
+    <div className="aug-fs-xs" data-testid="turn-depth" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 6, color: "var(--t3)" }}>
+      {why && <span data-testid="turn-why">{why}</span>}
       {r.subject && (
-        <span data-testid="turn-subject" className="aug-fs-sm" style={{ color: "var(--t2)" }}>
-          · {r.subject.said}{r.subject.carried ? "" : " · this answer did not read them"}
+        <span data-testid="turn-subject" style={{ color: "var(--t2)" }}>
+          {r.subject.said}{r.subject.carried ? "" : " · this answer did not read them"}
         </span>
       )}
-      {r.downgradedFrom && (
-        <span style={{ fontSize: 11, fontStyle: "italic", color: "var(--t3)" }}>· deep analysis needs an upgrade</span>
-      )}
-      {done && !overview && (
-        <Button
-          variant="ghost"
-          size="xs"
-          onClick={() => onRerun(deep ? "quick" : "deep")}
-          title={deep ? "Re-run as a quick answer" : "Re-run as a deep analysis"}
-          className="hover:bg-transparent dark:hover:bg-transparent"
-          style={{ marginLeft: "auto", fontSize: 11, fontWeight: 500, color: "var(--blue4)" }}
-        >
-          {deep ? "Answer quickly instead →" : "Investigate instead →"}
+      {r.downgradedFrom && <span style={{ fontStyle: "italic" }}>deep analysis needs an upgrade</span>}
+      {rerun && (
+        <Button variant="ghost" size="xs" onClick={() => onRerun(deep ? "quick" : "deep")} style={{ marginLeft: "auto" }}
+          title={deep ? "Re-run as a quick answer" : "Re-run as a deep analysis"}>
+          {deep ? "Answer quickly instead" : "Run a deep analysis instead"}
         </Button>
       )}
     </div>
@@ -756,7 +698,7 @@ export function claimChatAddress(params: URLSearchParams, address?: string): str
  * grants — never written as flattering copy. A grant in particular is stated as what
  * it is: this agent may PROPOSE those actions, and never executes one.
  */
-function AgentLandingBlock({ agent, connectionName, plain = false }: { agent: UserAgent; connectionName?: string; plain?: boolean }) {
+function AgentLandingBlock({ agent, connectionName }: { agent: UserAgent; connectionName?: string }) {
   // The agent's OWN connection, not the chat's. Naming the chat's connection beside the
   // agent's schema produced "spotify · thelook" — two halves of two different scopes
   // presented as one.
@@ -771,8 +713,7 @@ function AgentLandingBlock({ agent, connectionName, plain = false }: { agent: Us
     caps.push(`Carries ${agent.pack_ids.length} knowledge pack${agent.pack_ids.length === 1 ? "" : "s"}`);
   }
   // the one conversation has no Quick/Agent picker: it decides how far to go, and /agent goes deep (2026-11-27)
-  caps.push(plain ? "Answers a figure straight away and goes in depth when a question needs it; type /agent to always go deep"
-    : "Ask in Quick mode for fast SQL answers, or Agent for multi-step root-cause analysis");
+  caps.push("Answers a figure straight away and goes in depth when a question needs it; type /agent to always go deep");
   if (agent.tool_grants.length) {
     caps.push(`May PROPOSE ${agent.tool_grants.length} action${agent.tool_grants.length === 1 ? "" : "s"} — proposing is not doing; you approve each one`);
   }
@@ -814,7 +755,7 @@ function AgentLandingBlock({ agent, connectionName, plain = false }: { agent: Us
   );
 }
 
-export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialQuestion, initialMode, initialInsightId, capabilities, initialAgentId, beside = false, address, harness = false, oneConversation = false, onSession, onNew, takesQueued = false }: Props) {
+export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMessages, initialQuestion, initialMode, initialInsightId, capabilities, initialAgentId, beside = false, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
   // Read during the first render, into a ref, because both this component and page.tsx's
   // URL-sync effect rewrite the query string — whichever ran first would erase the id
   // before the restore below could read it. A ref initializer is safe here specifically
@@ -1056,6 +997,12 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialQue
       .finally(() => setLoadingStarters(false));
   }, [connectionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A past run opened here (`initialMessages`): drawn at once, as a restored thread is.
+  useEffect(() => {
+    if (!resumeId && initialMessages?.length) setMessages(initialMessages);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!resumeId) return;
     let cancelled = false;
@@ -1172,7 +1119,7 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialQue
         request_mode: opts.requestMode ?? null,
         purpose: opts.purpose ?? "",
         ...(opts.keepGoing ? { keep_going: opts.keepGoing.slice(0, 3900) } : {}),
-        ...(about ? { focus: focusOf(about) } : {}),
+        ...(about ? subjectBody(about) : {}),
       } },
     );
   }, [busy, status, sdkStop, cancelActiveRun, clearError, sendMessage, agentId, subject, inPanel]);
@@ -1183,7 +1130,7 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialQue
   const plainBody = useCallback((): Record<string, unknown> => {
     const qd = inPanel ? "auto" as const : "quick" as const;
     const door = subject ? { mode: "auto" as const, depth: mode === "ask" ? qd : "deep" as const } : doorFor(mode, "auto", true, qd);
-    return { mode: door.mode, depth: door.depth, agent_id: agentId || null, ...(subject ? { focus: focusOf(subject) } : {}) };
+    return { mode: door.mode, depth: door.depth, agent_id: agentId || null, ...(subject ? subjectBody(subject) : {}) };
   }, [mode, subject, agentId, inPanel]);
   const askAgain = useCallback(() => {
     if (busy) sdkStop();
@@ -1271,7 +1218,10 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialQue
   // turn, the conversation itself, which holds the change to that one chart
   const queued = useQueuedAsk();
   useEffect(() => {
-    if (!takesQueued || !queued || queued.connectionId !== connectionId || !subject || subjectKey(subject) !== queued.subject) return;
+    // a question queued with a subject is sent only with that subject; one queued with none (the command palette's) is sent
+    // as typed, with whatever the page on screen is
+    if (!takesQueued || !queued || queued.connectionId !== connectionId
+        || (queued.subject && (!subject || subjectKey(subject) !== queued.subject))) return;
     takeQueuedAsk(queued.n);
     sendQuestionRef.current(queued.text, "ask");
   }, [takesQueued, queued, connectionId, subject]);
@@ -1386,7 +1336,9 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialQue
     sheet: !!sheetHere,
     newSheets: !!sheetsHome,
     ...(subject ? { subject: subjectWords(subject), changes: changeable(subject),
-      onDropSubject: () => (subject === pageHere ? setDroppedPage(subjectKey(pageHere)) : setAskSubject(null)) } : {}),
+      // a subject that says what taking it off means does that (a Briefing part: the whole edition again); else it goes
+      onDropSubject: () => (subject?.drop ? subject.drop()
+        : subject === pageHere ? setDroppedPage(subjectKey(pageHere)) : setAskSubject(null)) } : {}),
   };
 
   // How the one conversation answers (2026-11-27): a figure straight away, a why or an open question in depth; /agent
@@ -1502,18 +1454,13 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialQue
                 canvas), then the agent you came here to talk to, and only then the
                 generic greeting. */}
             {!capabilities && activeAgent && (
-              <AgentLandingBlock agent={activeAgent} connectionName={agentConnectionName} plain={inPanel} />
+              <AgentLandingBlock agent={activeAgent} connectionName={agentConnectionName} />
             )}
 
             {!capabilities && !activeAgent && (
               <div className="text-center">
                 <p className="aug-fs-sm font-bold text-zinc-200">Ask your data anything</p>
-                {inPanel ? <div className="mt-1.5">{howInPanel}</div> : (
-                  <p data-testid="chat-empty-how" className="aug-fs-sm text-zinc-500 mt-1.5">
-                    <span className="text-violet-400/90 font-bold">Agent</span> investigates in depth —
-                    switch to <span className="text-zinc-400 font-bold">Quick</span> for a straight answer.
-                  </p>
-                )}
+                <div className="mt-1.5">{howInPanel}</div>
               </div>
             )}
 
@@ -1604,7 +1551,6 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialQue
                       </div>
                     )}
                     <DepthBanner
-                      harness={harness}
                       turn={turn}
                       onRerun={(depth) => sendQuestion(turn.question, "auto", { depth })}
                     />

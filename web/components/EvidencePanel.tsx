@@ -31,11 +31,12 @@ import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import {
-  getInvestigationsList as listRuns, getRecentEvidenceClaims, submitClaimFeedback, type ClaimReviewWords,
+  getEvidenceClaims, getInvestigationsList as listRuns, getRecentEvidenceClaims, submitClaimFeedback, type ClaimReviewWords,
   type EvidenceClaim,
 } from "@/lib/api";
 import { countNoun, formatCount, formatTimestamp, relTime } from "@/lib/format";
 import { dayWords } from "@/lib/home";
+import { clearRunFindings, useRunFindings } from "@/lib/evidenceRun";
 import { keyToWords } from "@/lib/names";
 import { useOpenInQuery } from "@/lib/openInQuery";
 import { runDisplayTitle } from "@/lib/runTitle";
@@ -119,16 +120,18 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
   // group headed "deep analysis <id>", which says what it is without a name.
   const [names, setNames] = useState<Map<string, RunName>>(new Map());
 
+  // One run's findings, when a past run's answer opened them here (`lib/evidenceRun`); else every run's.
+  const oneRun = useRunFindings();
   const load = useCallback(() => {
     setFailed("");
     setClaims(null);
-    getRecentEvidenceClaims(connectionId, canvasId, LIMIT)
+    (oneRun ? getEvidenceClaims(oneRun.id) : getRecentEvidenceClaims(connectionId, canvasId, LIMIT))
       .then(setClaims)
       .catch(e => setFailed(e instanceof Error ? e.message : String(e)));
     listRuns(200)
       .then(rows => setNames(new Map(rows.map(r => [r.id, runName(r.question)]))))
       .catch(() => undefined);
-  }, [connectionId, canvasId]);
+  }, [connectionId, canvasId, oneRun]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -198,9 +201,16 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
   const refresh = <Button variant="ghost" size="xs" onClick={load}>Refresh</Button>;
   const lead = (
     <div style={{ ...ROW, gap: 10 }}>
-      <p className="aug-fs-ui" style={{ margin: 0, color: "var(--t2)", flex: "1 1 360px", minWidth: 0 }}>
-        What the deep analyses on {scope} claimed, and the query behind each — newest first.
-      </p>
+      {oneRun ? (
+        <p className="aug-fs-ui" data-testid="evidence-one-run" style={{ margin: 0, color: "var(--t2)", flex: "1 1 360px", minWidth: 0 }}>
+          {`What one deep analysis claimed — “${oneRun.question}” — and the query behind each. `}
+          <Button variant="ghost" size="xs" onClick={clearRunFindings}>Every run&apos;s findings</Button>
+        </p>
+      ) : (
+        <p className="aug-fs-ui" style={{ margin: 0, color: "var(--t2)", flex: "1 1 360px", minWidth: 0 }}>
+          What the deep analyses on {scope} claimed, and the query behind each — newest first.
+        </p>
+      )}
       {inShell ? <><ChromeFacts>{count}</ChromeFacts><ChromeActions>{refresh}</ChromeActions></> : <>{count}{refresh}</>}
     </div>
   );

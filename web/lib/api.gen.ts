@@ -10008,6 +10008,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/investigations/{inv_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Messages
+         * @description One run as the conversation draws it, ``{session_id, messages}`` — the conversation it was part of, or the run
+         *     alone (`get_run_turns`). A past run opens in the one conversation, as a thread does, not in a panel of its own.
+         */
+        get: operations["get_run_messages_investigations__inv_id__messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/investigations/{inv_id}/outcomes": {
         parameters: {
             query?: never;
@@ -45984,6 +46005,37 @@ export interface operations {
         };
     };
     get_investigation_graph_investigations__inv_id__graph_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inv_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_messages_investigations__inv_id__messages_get: {
         parameters: {
             query?: never;
             header?: never;

@@ -27,6 +27,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "@/components/ui/icon";
 import { Button } from "@/components/ui/button";
 import { Chart, type ChartCustom } from "@/components/Chart";
+import type { QueryShown } from "@/lib/api";
 import type { ChartOptions } from "@/components/charts/chartCustom";
 import { SqlResultTable } from "@/components/AugTable";
 import { PivotTable } from "@/components/PivotTable";
@@ -143,6 +144,12 @@ function customOf(base: ChartCustom | null | undefined, c: VizConfig, opts: { co
     ...(c.transform && c.transform !== "none" && opts.valueCol
       ? { transform: { op: c.transform, valueCol: opts.valueCol } as ChartCustom["transform"] } : {}),
   };
+}
+
+/** What a setup draws, without its dress: two setups with one key draw the same marks. */
+function shapeKey(shown: QueryShown): string {
+  const { labels: _labels, ...rest } = shown;
+  return JSON.stringify(rest);
 }
 
 /** Reference lines and a colour binding laid over the caller's exhibit; the caller's exhibit itself when neither. */
@@ -301,6 +308,23 @@ export function ResultChartCard({
     columns: typed, view: legacyView, type: drawnAs.type, across: drawnAs.across, fields: drawnAs.fields, seed, labels: seedLabels,
   }) : null), [typed, legacyView, drawnAs, seed, seedLabels]);
   const current = draft ?? opening;
+  // A setup that only DRESSES the chart — its labels, number format, titles, legend, tooltip, colours of its series,
+  // reference lines, the value axis's range — keeps the chart's own drawing with that dress on (2026-11-30, the user:
+  // "Before and after the labels were made visible.. whats wrong with you code?" — switching the labels on handed the
+  // chart to the dashboard card's drawing, which lost both axis titles, doubled its height and rescaled its axis).
+  // Only a setup that changes WHAT is drawn — its fields, its kind, its aggregation, a table or a pivot — is drawn as a
+  // dashboard card is.
+  const dressOnly = !!draft && !!opening && draft.viz.view !== "pivot" && draft.shown.as !== "table"
+    && shapeKey(draft.shown) === shapeKey(opening.shown) && (draft.viz.type ?? "") === (opening.viz.type ?? "");
+  const dressLabels = dressOnly && draft ? !!(draft.shown.labels ?? draft.viz.showLabels ?? seedLabels) : seedLabels;
+  const dressCustom = useMemo(() => {
+    if (!dressOnly || !draft) return legacyCustom;
+    const dress: VizConfig = { ...seed, ...draft.viz };
+    return customOf(custom, dress, { colorBound: !!dress.colorField, valueCol: metric, markersFalseOnly: true });
+  }, [dressOnly, draft, seed, custom, metric, legacyCustom]);
+  const dressExhibit = useMemo(() => (dressOnly && draft
+    ? exhibitOf(exhibit, draft.viz.refLines ?? seed.refLines, legacyColor) : legacyExhibit),
+  [dressOnly, draft, seed.refLines, exhibit, legacyColor, legacyExhibit]);
 
   const commit = (next: QueryDraft) => {
     const settled = { shown: rowsOnly(next.shown), viz: next.viz };
@@ -343,11 +367,11 @@ export function ResultChartCard({
   const height = fillHeight && fillHeight > 0 ? Math.round(fillHeight) : null;
 
   let body: React.ReactNode;
-  if (!draft) {
-    // as answered: the canonical chart over the answer's rows, as it always was
+  if (!draft || dressOnly) {
+    // as answered, or only dressed in the editor: the canonical chart over the answer's rows, with its dress on
     const drawn = (
       <Chart columns={data.columns} rows={data.rows} measure={seed.metric ?? null} chartType={legacyHint} chartConfig={legacyConfig}
-        exhibit={legacyExhibit} columnUnits={columnUnits} custom={legacyCustom} title={title} chrome={false} showLabels={seedLabels}
+        exhibit={dressExhibit} columnUnits={columnUnits} custom={dressCustom} title={title} chrome={false} showLabels={dressLabels}
         heightScale={heightScale} fitHeight={fillHeight}
         onSelect={onSelect || onPick ? (datum) => {
           onSelect?.(datum);

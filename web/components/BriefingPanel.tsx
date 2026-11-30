@@ -91,9 +91,8 @@ import type { VizConfig } from "@/components/charts/vizConfig";
 import { useVizConfigs } from "@/lib/useVizConfigs";
 import { toast } from "@/components/ui/toast";
 import { useRegisterCommands, type Command } from "@/lib/commandRegistry";
-import { InlineInvestigationThread } from "@/components/brief/InlineInvestigationThread";
 import { GroundedNumber, withGroundedNumbers } from "@/components/brief/GroundedNumber";
-import { BriefAskPanel } from "@/components/brief/BriefAskPanel";
+import { openAskPanelOn } from "@/lib/askPanel";
 import { BriefingSections, HiddenSection } from "@/components/brief/BriefingSections";
 import { BriefingStrip } from "@/components/brief/BriefingStrip";
 import { BriefingOffNotice } from "@/components/brief/BriefingOff";
@@ -322,7 +321,6 @@ export function NarrativeCard({
   const onCitationClick = (citation: BriefingCitation, e: { clientX: number; clientY: number }) =>
     setActive({ citation, x: e.clientX, y: e.clientY });
   // Capability A — an inline investigation pulled from a citation, streamed below the prose.
-  const [thread, setThread] = useState<{ question: string; seedSql: string | null; seedContext: string; key: string } | null>(null);
 
   const paras = paper ? narrative.narrative.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean) : [];
   return (
@@ -419,28 +417,10 @@ export function NarrativeCard({
           x={active.x}
           y={active.y}
           ctx={ctx}
-          onPull={(t) => { setThread(t); setActive(null); }}
           onClose={() => setActive(null)}
         />
       )}
 
-      {/* Inline investigation pulled from a citation — seeded with the cited finding's SQL. */}
-      {thread && (
-        <InlineInvestigationThread
-          key={thread.key}
-          question={thread.question}
-          opts={{
-            connectionId: ctx.connectionId,
-            schema: ctx.schema ?? null,
-            canvasId: ctx.canvasId ?? null,
-            seedSql: thread.seedSql,
-            seedContext: thread.seedContext,
-            insightId: thread.key,  // the citation's insight id — seeds the rich dossier when present
-          }}
-          onClose={() => setThread(null)}
-          onOpenInAsk={ctx.onInvestigate}
-        />
-      )}
     </div>
   );
 }
@@ -471,14 +451,12 @@ function CitationActionsPopover({
   x,
   y,
   ctx,
-  onPull,
   onClose,
 }: {
   citation: BriefingCitation;
   x: number;
   y: number;
   ctx: CitationActionContext;
-  onPull: (t: { question: string; seedSql: string | null; seedContext: string; key: string }) => void;
   onClose: () => void;
 }) {
   const resolved = heldSignal(ctx, citation);
@@ -516,34 +494,19 @@ function CitationActionsPopover({
           onDismissed={() => { ctx.onDismissed(); onClose(); }}
         />
         <div style={{ display: "flex", gap: 8 }}>
+          {/* one way to pull on a claim: the one conversation, seeded with the cited finding (2026-11-30: "Pull the thread"
+              ran a deep analysis in a thread of its own, beside "Open in Ask", which did the same in the conversation) */}
           <Button
             variant="plain"
-            onClick={() => onPull({
-              question: `Why is this happening? ${citation.finding}`,
-              seedSql: cited.sql || null,
-              seedContext: `SEED FINDING (the briefing claim being investigated): ${citation.finding}`,
-              key: citation.insight_id,
-            })}
+            onClick={() => { ctx.onInvestigate(`Why is this happening? ${citation.finding}`, citation.insight_id); onClose(); }}
             style={{
               alignSelf: "flex-start", fontSize: 11, color: "var(--bg-0)",
               background: "var(--blue5)", border: "1px solid var(--blue5)",
               borderRadius: "var(--r2)", padding: "4px 10px", cursor: "pointer", fontWeight: 600,
             }}
-            title="Investigate this citation in place"
+            title="Investigate this claim in the conversation, seeded with its finding"
           >
-            Pull the thread →
-          </Button>
-          <Button
-            variant="plain"
-            onClick={() => { ctx.onInvestigate(`Investigate: ${citation.finding}`, citation.insight_id); onClose(); }}
-            style={{
-              alignSelf: "flex-start", fontSize: 11, color: "var(--blue5)",
-              background: "var(--bg-sel)", border: "1px solid transparent",
-              borderRadius: "var(--r2)", padding: "4px 10px", cursor: "pointer",
-            }}
-            title="Open in the Ask workspace"
-          >
-            Open in Ask ↗
+            Why is this happening? →
           </Button>
         </div>
       </div>
@@ -2640,7 +2603,6 @@ export function BriefingPanel({
   }, [sections]);
   // The ask side panel. Closed by default — the brief is the page; asking is a mode
   // you enter, and an always-mounted panel would cost every reader ~420px of width.
-  const [askOpen, setAskOpen]               = useState(false);
   // Scope chips: narrow the narrative layer (supporting signals + top patterns) to one
   // domain; null = all. The standing dashboard layer is intentionally left unscoped — it's
   // the user's arranged surface, not a per-cycle finding view.
@@ -3447,17 +3409,6 @@ export function BriefingPanel({
 
           </div>
 
-      {askOpen && (
-        <BriefAskPanel
-          connectionId={connectionId}
-          schema={schema}
-          canvasId={canvasId}
-          periodKey={rangeBlock?.key}
-          periodCovers={rangeBlock?.covers}
-          onClose={() => setAskOpen(false)}
-          onOpenInAsk={onInvestigate}
-        />
-      )}
     </div>
   );
 
@@ -3536,7 +3487,7 @@ export function BriefingPanel({
           leftOut={narrative?.left_out?.said} />}
         {allFindings && <div style={{ padding: "14px 0" }}>{section("findings")}</div>}
         <PaperSources refs={paperRefs} />
-        {!askOpen && <AskBar onOpen={() => setAskOpen(true)} />}
+        <AskBar onOpen={() => openAskPanelOn(connectionId)} />
       </>
     );
   }
@@ -3598,20 +3549,13 @@ export function BriefingPanel({
         )}
       />
 
-      {/* ── Ask this briefing ── a launcher, not the surface. The conversation lives in a
-          side panel (BriefAskPanel) so it can hold a real multi-turn thread beside the brief
-          instead of stacking one-shot cards down the middle of the page. */}
-      {!askOpen && (
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <Button variant="default" onClick={() => setAskOpen(true)}
-            style={{ padding: "9px 16px", height: "auto" }}>
-            Ask this briefing →
-          </Button>
-          <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-            quick answers, scoped to this brief and its schema
-          </span>
-        </div>
-      )}
+      {/* ── Ask this briefing ── opens the one Ask panel beside the page (2026-11-30), not a panel of its own */}
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <Button variant="default" onClick={() => openAskPanelOn(connectionId)}
+          style={{ padding: "9px 16px", height: "auto" }}>
+          Ask this briefing →
+        </Button>
+      </div>
 
         </>
       );

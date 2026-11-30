@@ -10,6 +10,7 @@
  */
 import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
 
+import { partFocus } from "@/lib/briefingEdition";
 import { plural, typeWord } from "@/lib/dashboards/objectView";
 import { formatCount } from "@/lib/format";
 import { openAskPanelOn, queueAsk } from "@/lib/askPanel";
@@ -23,6 +24,8 @@ interface Common {
   connectionId: string;
   /** How its objects are called, one and many: ["order", "orders"]. */
   noun: [string, string];
+  /** What taking it off means, where that is not "ask without it": a Briefing part's × asks about the whole edition. */
+  drop?: () => void;
 }
 export type AskSubject =
   | Common & { kind: "objects"; refs: string[]; label?: string }
@@ -38,7 +41,14 @@ export type AskSubject =
   // a sheet, and the view of it on screen: an answer counts the rows the grid shows
   | Common & { kind: "sheet"; id: string; title: string; view?: string; viewName?: string }
   | Common & { kind: "table"; table: string }
-  | Common & { kind: "query"; sql: string; title: string };
+  | Common & { kind: "query"; sql: string; title: string }
+  // a Briefing on screen (2026-11-30: "Ask this briefing" was a conversation of its own, pinned to quick answers, beside
+  // the one Ask panel): the edition the page drew, by its period, read again by the server from the entry it rendered
+  | Common & { kind: "edition"; period: string; covers: string; schema?: string | null }
+  // an object a row handed over by kind and id (the command palette's "Ask" on a held departure, an automation, a metric)
+  | Common & { kind: "focus"; focus: { kind: string; id: string }; label: string }
+  // one part of that edition the reader pointed at ("Ask about this")
+  | Common & { kind: "editionPart"; period: string; id: string; source?: string; words: string; schema?: string | null };
 
 let current: AskSubject | null = null;
 const listeners = new Set<() => void>();
@@ -129,6 +139,9 @@ export function subjectWords(s: AskSubject): string {
   if (s.kind === "sheet") return `Asking about ${s.title}${s.viewName ? ` · the view ${s.viewName}` : ""}`;
   if (s.kind === "table") return `Asking about the table ${s.table}`;
   if (s.kind === "query") return `Asking about the query ${s.title ? `“${s.title}”` : "in the SQL Editor"}`;
+  if (s.kind === "edition") return `Asking about this Briefing${s.covers ? ` · ${s.covers}` : ""}`;
+  if (s.kind === "focus") return `Asking about ${s.label}`;
+  if (s.kind === "editionPart") return `Asking about “${s.words}”`;
   if (s.kind === "objects") {
     const n = s.refs.length;
     return `Asking about ${formatCount(n)} ${n === 1 ? s.noun[0] : s.noun[1]}${s.label ? ` · from ${s.label}` : ""}`;
@@ -146,10 +159,23 @@ export function focusOf(s: AskSubject): Record<string, unknown> {
   if (s.kind === "sheet") return { kind: "sheet", id: s.view ? `${s.id}:${s.view}` : s.id };
   if (s.kind === "table") return { kind: "table", id: s.table.slice(0, 200) };
   if (s.kind === "query") return { kind: "query", sql: s.sql.slice(0, 20000), ...(s.title ? { label: s.title.slice(0, 80) } : {}) };
+  if (s.kind === "editionPart") return partFocus(s, s.period);
+  if (s.kind === "edition") return { kind: "edition", period: s.period };
+  if (s.kind === "focus") return { ...s.focus };
   if (s.kind === "segment") return { kind: "set", entity: s.entity, segment: s.segment, label: s.label.slice(0, 80),
     filters: s.filters.slice(0, 20), narrowed: s.narrowed };
   return { kind: "set", dashboard: s.dashboard, ...(s.owner ? { owner: s.owner } : {}), set: s.set, values: s.values,
     chosen: s.chosen, filters: s.filters.slice(0, 20) };
+}
+
+/** What a turn's body carries for its subject. A Briefing on screen is read again by the server from the entry it drew
+ *  (`surface: "briefing"`, its period and schema) — the grounding "Ask this briefing" sent; every other subject is the
+ *  turn's `focus`. */
+export function subjectBody(s: AskSubject): Record<string, unknown> {
+  if (s.kind === "edition") return { surface: "briefing", brief_period: s.period, ...(s.schema ? { schema: s.schema } : {}) };
+  if (s.kind === "editionPart") return { surface: "briefing", brief_period: s.period, focus: focusOf(s),
+    ...(s.schema ? { schema: s.schema } : {}) };
+  return { focus: focusOf(s) };
 }
 
 /** What a dashboard or one of its cards is asked about with, from the page's key and the period it reads; null where the key

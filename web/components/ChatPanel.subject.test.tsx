@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 const ask = (q: string) => {
-  const box = screen.getByPlaceholderText("Ask anything about your data…");
+  const box = screen.getByPlaceholderText(/^Ask anything/);
   fireEvent.change(box, { target: { value: q } });
   fireEvent.keyDown(box, { key: "Enter" });
 };
@@ -57,7 +57,8 @@ describe("a question about what a reader chose", () => {
     expect(screen.getByTestId("chat-subject")).toHaveTextContent("Asking about 12 orders · from Late dispatch");
     ask("What do these have in common?");
     expect(sent).toHaveLength(1);
-    expect(sent[0].body).toMatchObject({ mode: "auto", depth: "deep", focus: { kind: "objects", objects: TICKED.kind === "objects" ? TICKED.refs : [], label: "Late dispatch" } });
+    // the one conversation: the router reads the question, no picker forces a depth (2026-11-30)
+    expect(sent[0].body).toMatchObject({ mode: "auto", depth: "auto", focus: { kind: "objects", objects: TICKED.kind === "objects" ? TICKED.refs : [], label: "Late dispatch" } });
   });
 
   it("is taken off with its ×, and the next question is asked as before", async () => {

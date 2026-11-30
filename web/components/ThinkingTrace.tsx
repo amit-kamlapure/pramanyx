@@ -11,7 +11,7 @@ import { Icon } from "@/components/ui/icon";
 // (ChatMessage) and, from a reopened run's record, in the history panel. `running` reflects whether
 // this turn is still streaming. A live turn's trace is the analyst's phases: the hypothesis,
 // query-count and sub-question streams were the retired graph engine's, so a turn has none of them —
-// a reopened run's record still fills them (HistoryDetailPanel).
+// a reopened run's record still fills them (a past run restored in the conversation, `lib/pastRun`).
 export function turnToTraceState(turn: ChatTurn, running: boolean): InvestigationState {
   return {
     status: running ? "running" : turn.status === "error" ? "error" : "done",

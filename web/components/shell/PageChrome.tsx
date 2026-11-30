@@ -27,6 +27,7 @@ import { createPortal } from "react-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { getOrgLLM } from "@/lib/api";
 import { LayerVisibleContext } from "@/lib/useVisiblePoll";
 
 export type ChromeTone = "neutral" | "info" | "success" | "warning" | "danger";
@@ -228,6 +229,33 @@ export function PageHeader({ place, fallbackTitle }: {
 }
 
 /**
+ * Whose model this organisation's answers run on, when the organisation bound its own (CI-5b) — said once, at the foot
+ * of every page, where the full-page `/chat` alone said it until 2026-11-30 (`/chat` is now the Ask page). Nothing while
+ * loading, and nothing for an organisation on the deployment's default: it earns its place by saying something.
+ */
+function ModelInUse() {
+  const [label, setLabel] = useState("");
+  useEffect(() => {
+    let live = true;
+    getOrgLLM()
+      .then((c) => {
+        if (!live || !c.configured || !c.backend) return;
+        const coder = c.models?.coder;
+        setLabel(coder ? `${c.backend} · ${coder}` : c.backend);
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
+  if (!label) return null;
+  return (
+    <span className="aug-status-item" data-testid="status-model"
+      title="Your organization's own model binding (Settings ▸ Organization ▸ Models & keys)">
+      <span className="aug-status-sep" aria-hidden>│</span>{label}
+    </span>
+  );
+}
+
+/**
  * The status strip at the foot of the app: where the reader's data is (connection · engine), the agent runs in flight,
  * then whatever the page on screen adds — its run, its rows, its freshness, its save state.
  */
@@ -246,6 +274,7 @@ export function StatusStrip({ connection, running }: {
         {/* Agent runs in flight — named as such: the LIVE strip in the top bar counts the warehouse's activity. */}
         {running > 0 ? `${running} agent ${running === 1 ? "run" : "runs"} in flight` : "No agent runs in flight"}
       </span>
+      <ModelInUse />
       <span className="aug-status-page" ref={useSlotRef("status")} />
     </footer>
   );

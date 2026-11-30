@@ -24,7 +24,7 @@ import { DecideDialog } from "@/components/brief/DecideDialog";
 import { BriefSchedule } from "@/components/brief/BriefSchedule";
 import { RangeControl, type RangeChoice } from "@/components/brief/BriefRange";
 import { EditionBlocks } from "@/components/brief/blocks/EditionBlocks";
-import { EditionAsk, EditionEvidence } from "@/components/brief/blocks/EditionEvidence";
+import { EditionEvidence } from "@/components/brief/blocks/EditionEvidence";
 import { Button } from "@/components/ui/button";
 import { ChromeActions, ChromeFacts, ChromeStatus, ChromeToolbar, useInShell, usePageChrome } from "@/components/shell/PageChrome";
 import { Segmented } from "@/components/ui/segmented";
@@ -35,6 +35,8 @@ import {
   type AccessGroup, type BriefingEdition as Edition, type BriefingGuideResponse, type BriefingRange, type EditionBlock,
   type EditionStoryline,
 } from "@/lib/api";
+import { openAskPanelOn } from "@/lib/askPanel";
+import { askInPanel, useOnPage, type AskSubject } from "@/lib/askSubject";
 import { forReader } from "@/lib/briefingAccount";
 import { countNoun, formatTimestamp, utcDayWords } from "@/lib/format";
 import { ORGANISATION, drillLabel, fromServerReader, partWords, readerOptions, toServerReader, writeLabel, type DrillStep } from "@/lib/briefingEdition";
@@ -76,7 +78,6 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
    *  stays as the model wrote it, and writing it again starts every card clean. */
   const [trails, setTrails] = useState<Record<string, Record<string, DrillStep[]>>>({});
   const [giving, setGiving] = useState("");
-  const [askSeed, setAskSeed] = useState<{ q: string; n: number } | null>(null);
   /** The part the one ask is pointed at, by its written block's id — per writing of an edition, since another writing
    *  holds other parts — and ``n``, the clicks that pointed it (§6 item 46). */
   const [asking, setAsking] = useState<{ writing: string; card: string; n: number } | null>(null);
@@ -189,7 +190,13 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
     setTrails(t => ({ ...t, [writing]: { ...t[writing], [card]: (t[writing]?.[card] ?? []).slice(0, keep) } }));
   }, [writing]);
 
-  const onAsk = useCallback((card: string) => setAsking(a => ({ writing, card, n: (a?.n ?? 0) + 1 })), [writing]);
+  // "Ask about this" points the one Ask panel at the part, beside the page (2026-11-30: the edition had a question box of
+  // its own, pinned to quick answers, under the page — a second conversation beside the one the canvas and the Ask panel
+  // share)
+  const onAsk = useCallback((card: string) => {
+    setAsking(a => ({ writing, card, n: (a?.n ?? 0) + 1 }));
+    openAskPanelOn(connectionId);
+  }, [writing, connectionId]);
 
   const onGive = useCallback(async (block: EditionBlock, groupId: string) => {
     setGiving(`${block.id}:${groupId}`);
@@ -216,13 +223,6 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setOwning(""); }
   }, [connectionId, schema, reread]);
-
-  const onDecide = useCallback((action: string, block: EditionBlock) => {
-    if (action === "not_now") { setHidden(h => new Set(h).add(block.id)); return; }
-    const q = (block.text ?? "").replace(/\{([^{}|]+)\|[A-Za-z0-9_-]+\}/g, "$1");
-    if (onDeepAnalysis) onDeepAnalysis(q);
-    else setAskSeed(s => ({ q, n: (s?.n ?? 0) + 1 }));
-  }, [onDeepAnalysis]);
 
   const period = edition?.period;
   const periodWord = period?.period ?? "week";
@@ -270,6 +270,25 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
     return { id: written.id, source: drawn.source, n: asking.n,
              words: partWords(written, drawn, drawn.source ? sources[drawn.source] : undefined) };
   }, [asking, writing, blocks, drilled, sources]);
+
+  // The Briefing on screen is what the one Ask panel asks about while it is open: the edition, by the key its entry is
+  // kept under, or the part "Ask about this" pointed at — the same grounding the page's own question box sent.
+  const editionKey = period ? `${period.key}@${toServerReader(reader ?? ORGANISATION) || "_organisation"}` : "";
+  const subject = useMemo<AskSubject | null>(() => {
+    if (!editionKey) return null;
+    if (about) return { kind: "editionPart", connectionId, noun: ["part", "parts"], period: editionKey, id: about.id,
+                        source: about.source, words: about.words, schema: schema ?? null, drop: () => setAsking(null) };
+    return { kind: "edition", connectionId, noun: ["part", "parts"], period: editionKey, covers: period?.covers ?? "",
+             schema: schema ?? null };
+  }, [editionKey, about, connectionId, schema, period?.covers]);
+  useOnPage(subject);
+
+  const onDecide = useCallback((action: string, block: EditionBlock) => {
+    if (action === "not_now") { setHidden(h => new Set(h).add(block.id)); return; }
+    const q = (block.text ?? "").replace(/\{([^{}|]+)\|[A-Za-z0-9_-]+\}/g, "$1");
+    if (onDeepAnalysis) onDeepAnalysis(q);
+    else if (subject) askInPanel(subject, `/agent ${q}`);   // a deep analysis, in the one conversation beside the page
+  }, [onDeepAnalysis, subject]);
 
   const draw = (list: EditionBlock[], sideBySide = false) => !edition ? null : !sideBySide ? drawn(list) : (
     <div data-testid="edition-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(440px, 1fr))", columnGap: 16, alignItems: "stretch" }}>
@@ -480,9 +499,12 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
                 </section>
               )}
               {period && (
-                <EditionAsk key={askSeed?.n ?? 0} connectionId={connectionId} schema={schema} canvasId={canvasId} periodKey={period.key}
-                  reader={toServerReader(reader ?? ORGANISATION)} seed={askSeed?.q} onDeeper={onDeepAnalysis}
-                  about={about} onClearAbout={() => setAsking(null)} />
+                <div data-testid="edition-ask" style={{ marginTop: 22 }}>
+                  <Button size="sm" variant="secondary" onClick={() => openAskPanelOn(connectionId)}
+                    title="Asked in the Ask panel, beside this page: it reads this edition, and goes in depth when a question needs it">
+                    Ask about this Briefing
+                  </Button>
+                </div>
               )}
               <div className="aug-fs-xs" style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 18, color: "var(--t3)" }}>
                 <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => void write()}

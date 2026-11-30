@@ -122,10 +122,13 @@ describe("the Ask composer", () => {
     expect(screen.queryByTestId("composer-agent")).toBeNull();
   });
 
-  it("on the legacy chat page, where the picker stays, still says Agent or Quick", async () => {
+  it("is the one conversation wherever it is mounted: no Quick/Agent picker and no saved-agent picker, even with no props (2026-11-30)", async () => {
     render(<QueryClientProvider client={new QueryClient()}><ChatPanel connectionId="sheets" /></QueryClientProvider>);
     await act(async () => {});
-    expect(screen.getByTestId("chat-empty-how")).toHaveTextContent("Agent investigates in depth — switch to Quick for a straight answer.");
+    expect(screen.queryByRole("radiogroup", { name: "How to answer" })).toBeNull();
+    expect(screen.getByTestId("chat-empty-how")).toHaveTextContent("Answers a figure straight away and goes in depth when a question needs it.");
+    expect(screen.queryByText(/switch to Quick/)).toBeNull();
+    expect(screen.queryByTitle(/Answer as a saved agent/)).toBeNull();
   });
 
   it("offers commands at the start, and /quick answers the next question quickly", async () => {

@@ -42,7 +42,10 @@ const open = (name: string) => fireEvent.click(screen.getByRole("button", { name
 describe("a quick answer's anatomy", () => {
   it("says the headline is narrative and the figures computed, and leads with the result", () => {
     render(<Theme><ChatMessage turn={TURN} connectionId="c1" /></Theme>);
-    expect(screen.getByTestId("answer-narrative-label")).toHaveTextContent(/^Narrative\s*written by the model from the rows the query returned$/);
+    // said once, before the words it covers (2026-11-30: a second "Narrative" after them sat over the chart, read as its label)
+    expect(screen.getByTestId("answer-narrative-label")).toHaveTextContent(
+      /^Narrative\s*the headline and the words below, written by the model from the rows the query returned$/);
+    expect(screen.queryByTestId("answer-explanation-label")).toBeNull();
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     expect(screen.getByTestId("answer-computed-label")).toHaveTextContent(/^Computed\s*from the executed query · 3 rows · reads thelook.monthly_revenue$/);
     // the result is drawn before how it was answered, and that before the follow-ups
@@ -55,7 +58,7 @@ describe("a quick answer's anatomy", () => {
   it("says the narrative as the body, and opens the statement under SQL and the details under Evidence", () => {
     render(<Theme><ChatMessage turn={TURN} connectionId="c1" /></Theme>);
     expect(screen.getByText("February led; March fell back.")).toBeInTheDocument();
-    expect(screen.getByTestId("answer-explanation-label")).toHaveTextContent(/^Narrative\s*written by the model from the rows$/);
+    expect(screen.getAllByText(/^Narrative$/)).toHaveLength(1);                 // one label for the model's words
     open("SQL");
     expect(screen.getByTestId("answer-sql")).toHaveTextContent(TURN.sql!);     // exactly as it ran — `month` not upper-cased
     open("Evidence");

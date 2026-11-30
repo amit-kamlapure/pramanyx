@@ -6,6 +6,7 @@ import {
   objectLinkRender, useObjectKeyColumns, useObjectTitles,
 } from "@/components/objects/objectColumnLinks";
 import { ExportButton } from "@/components/ExportButton";
+import { showRunFindings } from "@/lib/evidenceRun";
 import { BriefDetails, BriefDetailBlock } from "@/components/brief/Brief";
 import { CautionLine } from "@/components/chat/AnswerLead";
 import { Button } from "@/components/ui/button";
@@ -1552,6 +1553,9 @@ function turnAnswer(turn: ChatTurn, o: {
     provenance: o.lean ? { ...told.provenance, path: {} } : told.provenance,
   };
   const ridesRows = !!turn.sql?.trim() && turn.columns.length > 0;
+  // what the model wrote from the rows, said once: the headline, and the words under it when they are the model's
+  const headlineSaid = !!turn.headline && !streaming && !o.lean && ridesRows && !o.withheld;
+  const narratedBody = !streaming && !!answer.body && !computed && !!narrative && ridesRows && !o.lean;
   const inspect = turn.inspectWarning;
   const alert = (
     <>
@@ -1566,10 +1570,11 @@ function turnAnswer(turn: ChatTurn, o: {
           — `_ground_headline`). Said once, so a reader never takes narration for a computation (the study, §12.4). Only a
           headline that rides a query's result: an abstention, a definition from the knowledge base, a text-only answer
           and a withheld one are other writers' words. */}
-      {turn.headline && !streaming && !o.lean && ridesRows && !o.withheld && (
+      {headlineSaid && (
         <div className="aug-fs-xs" data-testid="answer-narrative-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
           <AnswerLabel>Narrative</AnswerLabel>
-          <span>written by the model from the rows the query returned</span>
+          <span>{narratedBody ? "the headline and the words below, written by the model from the rows the query returned"
+            : "written by the model from the rows the query returned"}</span>
         </div>
       )}
       {fromCache}
@@ -1582,7 +1587,9 @@ function turnAnswer(turn: ChatTurn, o: {
       <div className="aug-fs-xs" data-testid="answer-explanation-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
         <AnswerLabel>Computed</AnswerLabel><span>summarised from the rows by the platform — the model wrote no explanation</span>
       </div>
-    ) : narrative && ridesRows && !o.lean ? (
+    // said once (2026-11-30): a second "Narrative" after the words sat above the chart and read as the chart's label —
+    // the headline's label covers the words below it whenever it is shown
+    ) : narratedBody && !headlineSaid ? (
       <div className="aug-fs-xs" data-testid="answer-explanation-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
         <AnswerLabel>Narrative</AnswerLabel><span>written by the model from the rows</span>
       </div>
@@ -1613,6 +1620,12 @@ function RunDoors({ invId, connectionId, question }: { invId: string; connection
     <>
       <KeepOnDashboard connectionId={connectionId} question={question} runId={invId} />
       <SaveAsSkillButton invId={invId} connectionId={connectionId} />
+      {/* the run's findings, to confirm, dispute or mark as needing context — the Evidence tab a past run's own panel had
+          (2026-11-30), opened on the Evidence page held to this run */}
+      <Button size="xs" variant="secondary" data-testid="run-findings" onClick={() => showRunFindings(invId, question)}
+        title="This run's findings, each with the query behind it — confirm, dispute, or say it needs context">
+        Findings to review
+      </Button>
     </>
   );
 }
