@@ -263,80 +263,20 @@ def chat_sql_system(exhibit_grammar: bool = False) -> str:
 
 CHAT_SQL_SYSTEM = chat_sql_system(False)
 
+#: The quick path's SQL request: the context, the question, and only what its system prompt (`chat_sql_system`) does not
+#: already say. Until 2026-11-30 it repeated that prompt's chart guide, its period rules and its number formatting — ~6,000
+#: characters on every quick answer (the user: "the prompt must be lean — just enough to give a direction"); the rules for
+#: changing an earlier query ride with the conversation history (`build_history_section`), only when there is one.
 CHAT_PROMPT = """\
 DATABASE SCHEMA:
 {schema}
 
 {metrics_section}{conn_kb_section}{exploration_section}{document_section}{sql_examples_section}{kb_patterns_section}{history_section}QUESTION: {question}
 
-Write a single SELECT query using ONLY tables and columns that are explicitly listed in the schema above.
-NEVER invent column names — if a column is not in the schema, it does not exist.
-If a table is annotated "⚠ No date/timestamp columns", do NOT reference any date column on it — join to a table that has one.
-IMPORTANT: Always use the exact table names as shown in the DATABASE SCHEMA above. When a table name includes a schema prefix (e.g. ecommerce.orders), use the full qualified name. When no schema prefix is shown, use the bare name.
-IMPORTANT: Wrap any computed decimal/rate/ratio column with ROUND(..., 2). Never return raw floats from division or aggregation.
-MULTIPLE METRICS: when the user asks for two or more metrics in the same question (e.g. "order count AND average delivery time"), 
-return BOTH metrics as separate numeric columns in the same SELECT. Do NOT pick only one.
-NUMBER FORMATTING: return all numeric values as raw numbers (e.g. 0.15, 15.2). NEVER format them as strings with % signs (e.g. "15.2%") 
-in the SQL — formatting belongs in the headline, not the query result. String-formatted numbers break charts and aggregation.
-Use the detected join paths when joining tables.
-If the question references previous results ("also", "add", "filter by", "compare to", "instead of", "show X instead", "change to", "replace with", "for a month", "for any month", "for a single month", "in [month/year]", "last month", "this year", "show only", "narrow to", "just for"), start from the previous SQL and modify it — do NOT write a new query from scratch.
-TEMPORAL NARROWING — CRITICAL: when the user asks to restrict the time period ("for a single month", "for any month", "in [period]", "last month", "this year", "show it for [period]"), that is a TIME FILTER — NOT a new aggregation. You MUST:
-  1. Take the previous SQL as the base query.
-  2. REMOVE the date/month column from GROUP BY and SELECT — it is now a filter, not a dimension.
-  3. Keep every NON-TIME GROUP BY dimension intact (e.g. product_category AND customer_state stay in GROUP BY).
-  4. Add a WHERE clause to lock the period. A period named from today ("yesterday", "last month", "this year") is the dates the TODAY line gives, on the person's clock — never the data's latest month; if the data holds no rows for it, say so. Only "any month" or "the most recent month in the data" locks to WHERE month_col = (SELECT MAX(month_col) FROM ...).
-  5. NEVER use LIMIT N as a substitute for a time filter — LIMIT caps row count, it does NOT restrict to one period.
-  6. chart_type for a single-period category×dimension result → 'heatmap' (no time axis left, so multi_line is WRONG).
-  WRONG: CTE aggregates all months, outer query adds LIMIT 100 → still spans many months, multi_line shows flat useless lines
-  WRONG: SELECT 0.15 AS ratio → one number, all dimensions gone
-  RIGHT: WITH base AS (SELECT category, state, SUM(freight)/NULLIF(SUM(price),0) AS ratio,
-           DATE_TRUNC('month',ts) AS month FROM ... GROUP BY category, state, month)
-         SELECT category, state, ratio FROM base
-         WHERE month = (SELECT MAX(month) FROM base) ORDER BY ratio DESC
-When the user asks to change a metric (e.g. "show percentage instead of count"), modify the SELECT clause to compute the new metric in SQL and REMOVE the old metric column. The transformation must happen inside the query, not just in the headline. Do NOT return both the old and new metric — only the one the user asked for.
+Write a single SELECT query using ONLY tables and columns that are explicitly listed in the schema above; use each table's name exactly as shown (with its schema prefix when one is shown) and the detected join paths.
+MULTIPLE METRICS: when the user asks for two or more metrics, return each as its own numeric column.
+A period named from today ("yesterday", "last month", "this year") is the dates the TODAY line gives, on the person's clock — never the data's latest month; if the data holds no rows for it, say so.
 If a BUSINESS DEFINITION is provided above, use it exactly — do NOT substitute your own interpretation of the metric.
-CHART TYPE — pick the type that matches the data shape and the user's intent:
-
-COMPARISON (categories vs each other, no time):
-  bar / bar_horizontal  →  1 categorical + 1 numeric, ≤ 15 categories. Default for any "top N / by X" question. Horizontal orientation.
-  bar_vertical          →  ONLY when user says "column chart" or "vertical bar".
-  scatter               →  2 continuous numerics — correlation or outlier detection.
-
-TREND OVER TIME:
-  line                  →  1 date + 1 numeric, NO category column. Pure single-series trend.
-  multi_line            →  1 date + 1 category (any number of series) + 1 change/delta metric.
-                            Period on X axis, delta % on Y axis, one line per category value.
-                            Use for ALL period-over-period questions regardless of category count.
-                            SQL must return the change metric explicitly (mom_change_pct, yoy_delta, etc).
-                            Example: MoM revenue change by state → multi_line, X=month, Y=mom_change_pct.
-  area                  →  Like line but shaded fill; best for cumulative volume over time.
-
-MULTIPLE METRICS (two different measures for the same categories):
-  combo                 →  1 categorical + 2 numerics with DIFFERENT units or scales.
-                            Bars for the primary metric (left y-axis), line for the secondary (right y-axis).
-                            Use ONLY when metrics have different units or wildly different scales.
-                            Example: state-wise sales AND AOV → combo, bars=sales, line=AOV.
-                            SQL shape: SELECT category_col, metric1_col, metric2_col.
-
-COMPOSITION (parts of a whole):
-  pie                   →  ≤ 6 categories summing to 100%. Use ONLY for share/proportion with very few slices.
-  treemap               →  > 6 categories, proportional area. Better than pie for many slices.
-  stacked_bar           →  1 group + 1 segment (≤ 5 unique values) + 1 numeric. Shows total AND composition.
-                            SQL shape: SELECT group_col, segment_col, numeric_col.
-
-TWO-DIMENSIONAL GRID (rarely needed):
-  heatmap               →  Use ONLY when the user explicitly asks for a heatmap or pattern exploration.
-                            PREFER multi_line for any temporal question — lines show trends better than a colour grid.
-                            NEVER for change/delta/growth metrics.
-                            SQL shape: SELECT date_col, category_col, numeric_col.
-
-HARD RULES (never break these):
-  • stacked_bar segment > 5 unique values           → use heatmap
-  • line with a category column present             → use multi_line or heatmap
-  • pie with > 6 categories                        → use treemap or bar
-  • bar on a time sequence                         → use line, multi_line, or area
-  • heatmap for MoM / YoY / WoW / % change / delta → NEVER. These are COMPARISON questions.
-      Use bar (single period, ranked by change magnitude) or multi_line (≤ 10 series, change trend over time).
 """
 
 

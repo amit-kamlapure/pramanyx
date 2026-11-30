@@ -140,7 +140,7 @@ def _declared_for_check(question: str, connection_id: str, governed, eff_schema:
     except Exception as exc:  # noqa: BLE001
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the declared context for the semantic check is best-effort", counter="chat.inspect_declared")
-    return "\n\n".join(p.strip() for p in parts if p and p.strip())[:6000]
+    return "\n\n".join(p.strip() for p in parts if p and p.strip())[:3000]
 
 
 def _inspect_settles(question: str, sql: str, result, schema: str, governed, connection_id: str,
@@ -1687,6 +1687,10 @@ def resolve_prior_answers(question: str, connection_id: str, session_id: str):
         return []
 
 
+#: How many of the question's ranked tables carry their column notes into the SQL writer's prompt.
+_NOTED_TABLES = 3
+
+
 def build_history_section(history, *, followup: bool = False) -> str:
     """Render the conversation context injected into the chat SQL prompt.
 
@@ -1716,7 +1720,9 @@ def build_history_section(history, *, followup: bool = False) -> str:
             "CONVERSATION HISTORY — THIS LOOKS LIKE A FOLLOW-UP. Treat the MOST RECENT query "
             "below as the base: keep its metric, filters, grain, and time window unless the new "
             "question changes them, and resolve 'that' / 'those' / 'the top one' against its "
-            "sample result. Do NOT start from scratch."
+            "sample result. Do NOT start from scratch. A period the new question names is a WHERE filter on that "
+            "query — take the date out of its GROUP BY and SELECT, keep every other dimension, and never use LIMIT as "
+            "a time filter; a metric it changes replaces the old column."
         )
     else:
         header = ("CONVERSATION HISTORY (use to resolve 'also', 'add', 'filter by', 'that', "
@@ -2238,6 +2244,10 @@ def _answer_core(
                 # NOT follow `_cat_cap`: on a capable model that is 24, which would let this
                 # path fill a narrow linker result out to 24 tables — a widening that has
                 # nothing to do with the fix above. This ranking change may only narrow.
+                # the tables the question is most about, in the linker's own order: their column notes are given; a table
+                # brought in only to join through, or ranked below them, is in the schema without them (2026-11-30: every
+                # note of all seven theLook tables — ~8,500 characters — rode a question about revenue by category)
+                _noted_tables = list(linked_tables[:_NOTED_TABLES])
                 linked_tables = fk_neighbor_expand(_full_schema, linked_tables, cap=10)
                 # M24c: verified semantic layer (segments + computed properties)
                 # for the linked entities — only items validated against the live DB.
@@ -2280,7 +2290,7 @@ def _answer_core(
                     # 2026-11-26): descriptions, known values, caveats, what an empty value means.
                     try:
                         from pramanyx.semantic.glossary import column_notes
-                        _notes = column_notes(list(linked_tables), connection_id, canvas_scope_eff_schema, _onto_graph)
+                        _notes = column_notes(_noted_tables, connection_id, canvas_scope_eff_schema, _onto_graph)
                         if _notes:
                             semantic_layer_section = (semantic_layer_section + "\n\n" + _notes
                                                       if semantic_layer_section else _notes)
@@ -3198,7 +3208,8 @@ def _answer_core(
         if final_sql and not _other_fired and (result.rows or []):
             try:
                 from pramanyx.sql.inspect import inspect as _inspect_sql
-                _ir = _inspect_sql(question, final_sql, result.columns, result.rows, schema=_full_schema,
+                # the schema the writer was given (the question's slice), not the whole warehouse (2026-11-30, lean prompts)
+                _ir = _inspect_sql(question, final_sql, result.columns, result.rows, schema=schema,
                                    declared=_declared_for_check(question, connection_id, _governed,
                                                                 canvas_scope_eff_schema))
                 _checked.append("inspect")
@@ -3297,7 +3308,7 @@ def _answer_core(
                             "before": final_sql[:2000], "after": fix.sql[:2000]})
                     elif _inspect_fix_hint and not _other_fired and (retry.error or not (retry.rows or [])
                                                                      or not _inspect_settles(question, fix.sql, retry,
-                                                                                             _full_schema, _governed,
+                                                                                             schema, _governed,
                                                                                              connection_id,
                                                                                              canvas_scope_eff_schema)):
                         # the check's finding was not settled by the repair: the original stands, said below as a fact

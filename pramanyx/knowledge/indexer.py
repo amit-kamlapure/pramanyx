@@ -626,7 +626,8 @@ DOCUMENTS_UNAVAILABLE_SECTION = (
 
 def build_external_context_section(query: str, top_k: int = 4,
                                    canvas_id: Optional[str] = None,
-                                   connection_id: Optional[str] = None) -> str:
+                                   connection_id: Optional[str] = None,
+                                   schema_docs: bool = True) -> str:
     """
     Retrieve relevant document snippets and format them for prompt injection.
     Returns empty string when no documents are indexed or none match, and
@@ -688,6 +689,12 @@ def build_external_context_section(query: str, top_k: int = 4,
     seen = {(h.get("doc_id"), h.get("chunk_index")) for h in pinned_hits}
     hits = [h for h in hits
             if (h.get("doc_id"), h.get("chunk_index")) not in seen][:top_k]
+    # A compiled schema document (an ontology object written up as a passage — `fqn`) restates what every engine is
+    # already given as the schema or reads with a tool: ~3,800 characters each, two of them on a quick answer about
+    # revenue (2026-11-30). Documents people uploaded are what this block is for.
+    if not schema_docs:
+        pinned_hits = [h for h in pinned_hits if not h.get("fqn")]
+        hits = [h for h in hits if not h.get("fqn")]
 
     if not pinned_hits and not hits:
         return ""
@@ -730,6 +737,10 @@ def _document_marks() -> dict:
         return {}
 
 
+#: The most of one passage a prompt carries; a longer one is cut at a word and says so (2026-11-30, lean prompts).
+_PASSAGE_CHARS = 1200
+
+
 def _context_lines(hits: list[dict]) -> list[str]:
     """One retrieved chunk per stanza, each carrying where it came from."""
     lines: list[str] = []
@@ -740,7 +751,8 @@ def _context_lines(hits: list[dict]) -> list[str]:
         if h.get("certified"):
             provenance += "; CERTIFIED by the organisation"
         lines.append(f"\n── {h['title']} ({provenance}) ──")
-        lines.append(h["text"])
+        text = str(h["text"] or "")
+        lines.append(text if len(text) <= _PASSAGE_CHARS else text[:_PASSAGE_CHARS].rsplit(" ", 1)[0] + " …")
     return lines
 
 

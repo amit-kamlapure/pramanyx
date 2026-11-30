@@ -1501,8 +1501,15 @@ def build_metrics_block(
             "METRICS CATALOG (use these exact SQL expressions — do not re-derive"
             + ("; the FIRST is the most relevant to this question):"
                if _top_relevant and metrics[0] is approved[0] else "):"))
-        for m in approved:
+        # the ones most relevant to the question in full; the rest by name, so the writer knows they exist (2026-11-30:
+        # eight definitions in full — formula, filters, lineage, counter-examples — were ~7,200 characters a quick answer)
+        shown = approved[:_FULL_METRICS] if _top_relevant else approved
+        for m in shown:
             lines += _metric_lines(m)
+        rest = [m for m in approved if m not in shown]
+        if rest:
+            lines.append("  Also approved (less relevant to this question): "
+                         + ", ".join(f"{m.name.upper()} ({m.label})" for m in rest))
     if unapproved:
         lines.append(
             "METRICS CATALOG — NOT APPROVED (nobody has approved these definitions. Prefer an approved metric "
@@ -1514,6 +1521,10 @@ def build_metrics_block(
         lines.append("METRICS CATALOG — RETIRED (a person retired these; do not use them or their old formulas): "
                      + ", ".join(f"{m.name.upper()} ({m.label})" for m in retired))
     return "\n".join(lines)
+
+
+#: How many approved metrics, ranked by relevance to the question, the catalog block gives in full.
+_FULL_METRICS = 3
 
 
 def _metric_lines(m: "MetricDefinition") -> list[str]:
@@ -1538,8 +1549,6 @@ def _metric_lines(m: "MetricDefinition") -> list[str]:
                      "compute a share-of-total / Pareto on it.")
     if m.freshness_sla:
         lines.append(f"    ⏱ Freshness: {m.freshness_sla}")
-    if m.lineage:
-        lines.append(f"    Lineage: {'; '.join(m.lineage)}")
     for bad in m.wrong_usage_examples:
         lines.append(f"    ✗ NEVER: {bad}")
     return lines
