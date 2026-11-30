@@ -128,6 +128,11 @@ def render_relationship_block(
     if not entries:
         return ""
     entries.sort()
+    # one line per join: the graph can hold the same key pair twice (two verbs for one FK, an edge built twice) and
+    # the writer needs the join once (2026-11-30: three of twelve lines were repeats)
+    _seen_joins: set = set()
+    entries = [e for e in entries
+               if not (e[1].split(" [", 1)[0] in _seen_joins or _seen_joins.add(e[1].split(" [", 1)[0]))]
     lines = [
         "ENTITY RELATIONSHIPS (the verified entity graph for this schema — "
         "prefer these join paths over name-matched guesses):"

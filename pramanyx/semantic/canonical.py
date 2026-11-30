@@ -14,6 +14,7 @@ stores that must reconcile"). It is deterministic and side-effect-free.
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 
@@ -266,6 +267,42 @@ def canonical_metrics_block(connection_id: str = "", schema_name: Optional[str] 
         resolve_contracts(connection_id, schema_name, schema_text=schema_text))
 
 
+def _key_of(name: str) -> str:
+    return re.sub(r"[^A-Z0-9]+", "_", (name or "").upper()).strip("_")
+
+
+def _beyond_the_catalog(contracts: list, catalog_block: str) -> list:
+    """The north-star and ontology formulas the catalog block above does not already name. The two sources key one
+    metric differently — the catalog's ``AVERAGE_ORDER_VALUE_AOV`` is the north star's "Average Order Value (AOV)" — so
+    both are compared as one key (2026-11-30: AOV and order-line revenue were each given twice)."""
+    named = set(re.findall(r"\b([A-Z][A-Z0-9_]+) \(", catalog_block or ""))
+    if not named:
+        return contracts
+    return [c for c in contracts if _key_of(c.key) not in named and _key_of(getattr(c, "label", "") or "") not in named]
+
+
+#: How many of the remaining formulas, ranked by relevance to the question, are given in full.
+_FULL_CONTRACTS = 3
+
+
+def _relevant_contracts_block(contracts: list, question: str) -> str:
+    """The block, lean: when the question ranks some formulas as relevant, the top ones in full and the rest by name —
+    a question about revenue by category was handed DAU, on-time dispatch and delivery formulas in full (2026-11-30).
+    Without a question, or with no relevance signal, every formula as before."""
+    usable = [c for c in contracts if (c.sql or "").strip() and c.injectable]
+    if not question or len(usable) <= _FULL_CONTRACTS:
+        return render_contracts_block(contracts)
+    from pramanyx.semantic.metric_retrieval import rank_metrics_for_question
+    ranked, relevant = rank_metrics_for_question(question, usable, top_k=len(usable))
+    if not relevant:
+        return render_contracts_block(contracts)
+    block = render_contracts_block(ranked[:_FULL_CONTRACTS])
+    rest = ranked[_FULL_CONTRACTS:]
+    if block and rest:
+        block += "\n  Also defined (less relevant to this question): " + ", ".join(c.key for c in rest)
+    return block
+
+
 def unified_metric_grounding(connection_id: str = "", schema_name: Optional[str] = None,
                              schema_text: Optional[str] = None, question: str = "") -> str:
     """The SINGLE metric-grounding block BOTH NL2SQL paths inject, so a metric resolves to the
@@ -300,7 +337,8 @@ def unified_metric_grounding(connection_id: str = "", schema_name: Optional[str]
         # SemanticContract (REC-U10; the CanonicalMetric twin was deleted 2026-08-06).
         extra = [c for c in resolve_contracts(connection_id, schema_name, schema_text=schema_text)
                  if c.source != "catalog"]
-        block = render_contracts_block(extra)
+        extra = _beyond_the_catalog(extra, "\n".join(parts))
+        block = _relevant_contracts_block(extra, question)
         if block:
             parts.append(block)
     except Exception as exc:

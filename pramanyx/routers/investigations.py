@@ -1664,8 +1664,13 @@ def build_prior_answers_section(priors) -> str:
         "turn's evidence. How many rows an answer listed, or which examples it happened to "
         "name, is a difference in what was SHOWN, never a change in the data:",
     ]
+    seen: set = set()
     for p in priors:
         when = str(p.get("asked_at", ""))[:10] or "an earlier session"
+        # the same value answered twice on one day is one baseline, not two (2026-11-30: two lines, one figure)
+        if (when, (p.get("prior_result") or "").strip()) in seen:
+            continue
+        seen.add((when, (p.get("prior_result") or "").strip()))
         head = (p.get("headline") or "").strip() or "(no headline recorded)"
         value = (p.get("prior_result") or "").strip()
         # The VALUE is what makes this comparable. Most stored headlines are captions
@@ -2247,7 +2252,9 @@ def _answer_core(
                 # the tables the question is most about, in the linker's own order: their column notes are given; a table
                 # brought in only to join through, or ranked below them, is in the schema without them (2026-11-30: every
                 # note of all seven theLook tables — ~8,500 characters — rode a question about revenue by category)
-                _noted_tables = list(linked_tables[:_NOTED_TABLES])
+                from pramanyx.tools.schema_linker import tables_most_about
+                _noted_tables = tables_most_about(question, _full_schema, linked_tables, _NOTED_TABLES,
+                                                  connection_id=connection_id)
                 linked_tables = fk_neighbor_expand(_full_schema, linked_tables, cap=10)
                 # M24c: verified semantic layer (segments + computed properties)
                 # for the linked entities — only items validated against the live DB.

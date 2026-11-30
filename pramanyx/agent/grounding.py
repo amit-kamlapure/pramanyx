@@ -211,7 +211,10 @@ def connection_glossary(question: str, connection_id: str) -> str:
 
 def kb_patterns(question: str, connection_id: str = "") -> str:
     from pramanyx.semantic.kb_retriever import retrieve_for_planning
-    return _safe(lambda: retrieve_for_planning(question, top_k=2), "grounding: KB planning patterns")
+    # without the patterns' reference SQL: it is written for a textbook schema (`oi.quantity * oi.unit_price`,
+    # `orders.order_date`) and, beside this connection's own, it is a second schema to copy from (2026-11-30)
+    return _safe(lambda: retrieve_for_planning(question, top_k=2, reference_sql=False),
+                 "grounding: KB planning patterns")
 
 
 def sql_examples(question: str, connection_id: str) -> tuple[str, str]:
@@ -373,7 +376,9 @@ def playbook_items(question: str, connection_id: str, schema_name: str = "") -> 
     try:
         from pramanyx.business_profile.metric_kb import industry_scope
         from pramanyx.playbook.retriever import build_playbook_prompt_section, retrieve_for_metric_and_phases
-        entries = retrieve_for_metric_and_phases([question], limit=4,
+        # `fit`: the play must NAME what the question is about (the Briefing's rule). On any word of overlap "revenue by
+        # product category" drew four root-cause plays about cross-sell and category share (2026-11-30).
+        entries = retrieve_for_metric_and_phases([question], limit=4, fit=True,
                                                  industry=industry_scope(connection_id, schema_name or None)) or []
         block = build_playbook_prompt_section(entries) if entries else ""
         return ((block + "\n") if block else ""), list(entries)

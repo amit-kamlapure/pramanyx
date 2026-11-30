@@ -167,7 +167,7 @@ def _search(query: str, top_k: int) -> list[dict]:
 # ── Public API ────────────────────────────────────────────────────────────────
 
 
-def retrieve_for_planning(hypothesis: str, top_k: int = 3) -> str:
+def retrieve_for_planning(hypothesis: str, top_k: int = 3, *, reference_sql: bool = True) -> str:
     """
     Search KB for SQL and domain patterns relevant to a hypothesis.
     Returns a formatted string ready to inject into PLAN_QUERIES_PROMPT.
@@ -179,7 +179,7 @@ def retrieve_for_planning(hypothesis: str, top_k: int = 3) -> str:
         hits = _search(hypothesis, top_k=top_k)
         if not hits:
             return ""
-        return _format_for_planning(hits)
+        return _format_for_planning(hits, reference_sql=reference_sql)
     except Exception:
         return ""
 
@@ -234,7 +234,7 @@ def _format_for_reader(hits: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
-def _format_for_planning(hits: list[dict]) -> str:
+def _format_for_planning(hits: list[dict], *, reference_sql: bool = True) -> str:
     parts: list[str] = ["RELEVANT SQL AND DOMAIN PATTERNS (apply when writing queries):"]
     for h in hits:
         parts.append(f"\n── {h['title']} ({h.get('difficulty', '')}) ──")
@@ -266,7 +266,7 @@ def _format_for_planning(hits: list[dict]) -> str:
             for ic in inf:
                 if isinstance(ic, dict):
                     parts.append(f"Watch for inflation: {ic.get('cause', '')} — {ic.get('how_it_inflates', '')}")
-            sql_ex = h.get("sql_example", "")
+            sql_ex = h.get("sql_example", "") if reference_sql else ""
             if sql_ex:
                 parts.append(f"Reference SQL:\n{sql_ex}")
 

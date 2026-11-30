@@ -6,7 +6,7 @@
  * places, in the person's look (`/me/preferences`), so it needs no entry here.
  */
 
-/** A question already sent: a filled, rounded box — no edge (the user, 2026-11-30: "A bit rounded box", Genie's) — its
+/** A question already sent: a filled, rounded box — no edge (the user, 2026-11-30: "A bit rounded box") — its
  *  words at the answer's prose size. The fill is a lift over whatever surface it sits on, so it holds on either theme. */
 export const SENT_QUESTION = {
   fontSize: 14,

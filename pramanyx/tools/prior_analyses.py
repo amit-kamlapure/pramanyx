@@ -122,6 +122,14 @@ def _overruled(connection_id: str = "") -> tuple[set[str], set[str]]:
     return overruled(connection_id)
 
 
+def _same_query_key(sql: str) -> str:
+    """One query however it was written down: comments, quoting and qualifiers are not a different example
+    (2026-11-30: one question's query was given three times — bare, with the asker's comment, and dataset-qualified)."""
+    s = re.sub(r"/\*.*?\*/|--[^\n]*", " ", str(sql or ""), flags=re.S).replace("`", "").replace('"', "")
+    s = re.sub(r"\b\w+\.(?=\w)", "", s)
+    return _sql_key(s)
+
+
 def _sql_key(sql: str) -> str:
     from pramanyx.feedback.verdicts import sql_key
     return sql_key(sql)
@@ -368,11 +376,16 @@ def _search_sql_examples(question: str, connection_id: str, top_k: int) -> str:
     answers, queries = _overruled(connection_id)
 
     examples: list[str] = []
+    shown: set[str] = set()
     for hit in hits:
         p = hit["payload"]
         if (hit["score"] < _SQL_EXAMPLES_MIN_SCORE or p.get("inv_id") in answers
                 or _sql_key(p.get("sql", "")) in queries):
             continue
+        same = _same_query_key(p.get("sql", ""))
+        if same in shown:
+            continue
+        shown.add(same)
         examples.append(
             f"Q: {p['question']}\nSQL:\n{p['sql']}"
         )

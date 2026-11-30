@@ -1309,7 +1309,7 @@ export function ChatMessage({
             // bubble of its own, as the coworker does.
             harness.on ? (
               // a filled, rounded box, no edge, at the answer's prose size — the coworker's question is the same box
-              // (`lib/typeRoles.ts`; the user, 2026-11-30: "A bit rounded box", as Genie's)
+              // (`lib/typeRoles.ts`; the user, 2026-11-30: "A bit rounded box", from the screenshot they shared)
               <div data-testid="question-bubble"
                 style={{ padding: SENT_QUESTION.padding, borderRadius: SENT_QUESTION.radius, fontSize: SENT_QUESTION.fontSize,
                          lineHeight: SENT_QUESTION.lineHeight, background: `light-dark(${SENT_QUESTION.fillLight}, ${SENT_QUESTION.fillDark})`,
