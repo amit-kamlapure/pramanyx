@@ -178,7 +178,7 @@ async def door_chat(request: Request):
     # the platform's own answers went on.
     from pramanyx.llm.provider import door_fallback_bindings, door_quota_spent
     fallbacks = door_fallback_bindings(role)
-    if fallbacks and door_quota_spent(bound[0]):
+    if fallbacks and door_quota_spent(bound[0], model=bound[1]):
         bound = fallbacks.pop(0)
     backend, model, url, key = bound
 
@@ -267,7 +267,7 @@ async def door_chat(request: Request):
         finally:
             await answer.aclose()
             await client.aclose()
-        if not door_quota_spent(backend, refused):
+        if not door_quota_spent(backend, refused, model):
             settle(ok=False, usage=None)
             return StreamingResponse(iter([refused]), status_code=answer.status_code,
                                      media_type=answer.headers.get("content-type", "application/json"))

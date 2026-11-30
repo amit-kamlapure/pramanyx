@@ -286,9 +286,9 @@ def test_a_spent_allowance_is_answered_by_the_platforms_fallback(door, monkeypat
     and every coworker turn failed with the plan's 429."""
     monkeypatch.setattr(provider, "door_fallback_bindings",
                         lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
-    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b: False)
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b, m="": False)
     marked: list = []
-    monkeypatch.setattr(provider, "_mark_quota_exhausted", lambda b: marked.append(b))
+    monkeypatch.setattr(provider, "_mark_quota_exhausted", lambda b, m="", s="": marked.append(b))
 
     def reply(request):
         if str(request.url) == URL:
@@ -308,7 +308,7 @@ def test_a_spent_allowance_is_answered_by_the_platforms_fallback(door, monkeypat
 def test_a_primary_in_cooldown_is_not_asked_at_all(door, monkeypatch):
     monkeypatch.setattr(provider, "door_fallback_bindings",
                         lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
-    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b: b == "fakeprov")
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b, m="": b == "fakeprov")
     r = _ask(door)
     assert r.status_code == 200 and [str(q.url) for q in door["requests"]] == [FALLBACK_URL]
 
@@ -316,7 +316,7 @@ def test_a_primary_in_cooldown_is_not_asked_at_all(door, monkeypatch):
 def test_a_429_that_is_a_throttle_is_passed_through_not_failed_over(door, monkeypatch):
     monkeypatch.setattr(provider, "door_fallback_bindings",
                         lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
-    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b: False)
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b, m="": False)
     door["reply"] = lambda request: httpx.Response(429, json={"error": {"message": "slow down: too many requests"}})
     r = _ask(door)
     assert r.status_code == 429 and [str(q.url) for q in door["requests"]] == [URL]

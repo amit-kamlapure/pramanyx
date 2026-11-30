@@ -421,13 +421,23 @@ def _coordinator():
     return default()
 
 
-def _mark_quota_exhausted(backend: str) -> None:
+def _cooldown_key(backend: str, model: str, said: str) -> str:
+    """What a spent allowance takes out of service: the backend, unless the provider names the quota as one MODEL's.
+    Google keys its free-tier quotas per model ("GenerateRequestsPerDayPerProjectPerModel-FreeTier"): on 2026-11-30
+    gemini-3.5-flash spent its day while gemini-3.5-flash-lite had all of its own, and the whole of Gemini cooled down
+    for 15 minutes — the fallback the user chose had nothing left to answer with, and every answer failed."""
+    return f"{backend}/{model}" if model and "permodel" in (said or "").lower() else backend
+
+
+def _mark_quota_exhausted(backend: str, model: str = "", said: str = "") -> None:
     _coordinator().mark_cooldown(
-        backend, max(0.0, _float_env("PRAMANYX_QUOTA_COOLDOWN_S", _QUOTA_COOLDOWN_S)))
+        _cooldown_key(backend, model, said), max(0.0, _float_env("PRAMANYX_QUOTA_COOLDOWN_S", _QUOTA_COOLDOWN_S)))
 
 
-def _in_quota_cooldown(backend: str) -> bool:
-    return _coordinator().in_cooldown(backend)
+def _in_quota_cooldown(backend: str, model: str = "") -> bool:
+    """Whether `backend` is out of allowance — the whole of it, or (with `model`) that model's own quota."""
+    c = _coordinator()
+    return c.in_cooldown(backend) or bool(model and c.in_cooldown(f"{backend}/{model}"))
 
 
 def _fallback_model_for(backend: str, role: Role) -> str:
@@ -2667,7 +2677,7 @@ class LLMProvider:
         # Same posture as `complete()`: a primary already known to be out of allowance is
         # skipped rather than re-probed. An agent loop makes SEVERAL calls per user turn,
         # so a wasted round trip per call is paid once per step, not once per question.
-        if _in_quota_cooldown(self.backend) and self._tools_fallbacks():
+        if _in_quota_cooldown(self.backend, self._model) and self._tools_fallbacks():
             return self._tools_via_fallback(
                 system, user, tools, temperature, history,
                 QuotaCooldown(f"{self.backend} is in quota cooldown (allowance exhausted)"))
@@ -2676,7 +2686,7 @@ class LLMProvider:
                                   system, user, tools, temperature, history=history)
         except Exception as primary_exc:
             if _is_quota_exhausted(primary_exc):
-                _mark_quota_exhausted(self.backend)
+                _mark_quota_exhausted(self.backend, self._model, _error_text(primary_exc))
             # A model id the primary does not serve is a CONFIGURATION fault, and
             # failing over is what hides it — same reasoning as `complete()`.
             if _is_model_not_found(primary_exc) and _flag("PRAMANYX_MODEL_ID_STRICT", "1"):
@@ -2715,7 +2725,7 @@ class LLMProvider:
                                       history=history, fallback=True)
             except Exception as fb_exc:
                 if _is_quota_exhausted(fb_exc):
-                    _mark_quota_exhausted(backend)
+                    _mark_quota_exhausted(backend, fb._model, _error_text(fb_exc))
                 logger.warning("provider: tool-turn fallback %s also failed (%s)",
                                backend, str(fb_exc)[:120])
                 _emit_chain_state("link_failed", self.backend, backend, model=fb._model,
@@ -2861,7 +2871,7 @@ class LLMProvider:
         self._warn_if_over_window(system, user)
         # A primary known to be out of allowance is skipped rather than re-probed: the
         # answer cannot have changed, and the wasted round trip is paid by EVERY call.
-        if _in_quota_cooldown(self.backend) and self._fallback_candidates():
+        if _in_quota_cooldown(self.backend, self._model) and self._fallback_candidates():
             primary_exc: Exception = QuotaCooldown(
                 f"{self.backend} is in quota cooldown (allowance exhausted)")
             return self._complete_via_fallback(
@@ -2872,7 +2882,7 @@ class LLMProvider:
                                      base_url=self._base_url, role=self.role)
         except Exception as primary_exc:
             if _is_quota_exhausted(primary_exc):
-                _mark_quota_exhausted(self.backend)
+                _mark_quota_exhausted(self.backend, self._model, _error_text(primary_exc))
             # Wave R2 (J7): a model id this backend does not serve is a CONFIGURATION
             # fault, and the failover is what hides it — the chain answers from some
             # other model while the binding the operator chose stays dead and silent.
@@ -2925,7 +2935,7 @@ class LLMProvider:
                 # Try the next link rather than giving up on the first miss — the
                 # chain exists precisely because any one backend can be down or spent.
                 if _is_quota_exhausted(fb_exc):
-                    _mark_quota_exhausted(backend)
+                    _mark_quota_exhausted(backend, fb._model, _error_text(fb_exc))
                 # A bad id on a FALLBACK link is our own default gone stale, not the
                 # operator's setting — so it is logged at error level (it needs fixing in
                 # this repo) but the chain continues, because the caller's real problem is
@@ -2972,7 +2982,7 @@ class LLMProvider:
         # A primary out of allowance is not asked to stream: `complete` goes straight to the fallback. Until
         # 2026-11-30 every streamed call (the SQL writer, the narrator) asked the exhausted ChatGPT plan first and
         # waited 1–1.7 s for its refusal — paid twice on every quick answer while the plan was out.
-        if _in_quota_cooldown(self.backend) and self._fallback_candidates():
+        if _in_quota_cooldown(self.backend, self._model) and self._fallback_candidates():
             return self.complete(system=system, user=user, response_model=response_model, temperature=temperature)
         try:
             return self._stream_on(self._client, self.backend, self._model,
@@ -2981,7 +2991,7 @@ class LLMProvider:
                                    role=self.role)
         except Exception as stream_exc:
             if _is_quota_exhausted(stream_exc):
-                _mark_quota_exhausted(self.backend)
+                _mark_quota_exhausted(self.backend, self._model, _error_text(stream_exc))
             # An abandoned caller (a synthesis past its timeout, a run past its budget) gets
             # no redo: the blocking call would be a second full request nobody reads.
             from pramanyx.kernel import cancellation
@@ -3471,7 +3481,7 @@ class LLMProvider:
                 # An added provider may run without a key — never on one that cannot be read.
                 and not (b in added and key_is_undecryptable(b))
                 and (own_keys is None or b not in operators or b in own_keys)
-                and not _in_quota_cooldown(b)]
+                and not _in_quota_cooldown(b, _fallback_model_for(b, self.role))]
 
 
 def _fallback_status(primary: str) -> dict:
@@ -3737,14 +3747,14 @@ def door_fallback_bindings(role: Role) -> list[tuple[str, str, str, str]]:
     return out
 
 
-def door_quota_spent(backend: str, said: bytes = b"") -> bool:
-    """Whether `backend` is out of allowance: in its cooldown, or saying so now (then marked, as the platform's own
-    calls mark it)."""
-    if _in_quota_cooldown(backend):
+def door_quota_spent(backend: str, said: bytes = b"", model: str = "") -> bool:
+    """Whether `backend` (or that `model` of it) is out of allowance: in its cooldown, or saying so now (then marked,
+    as the platform's own calls mark it)."""
+    if _in_quota_cooldown(backend, model):
         return True
     text = said.decode("utf-8", "replace").lower() if said else ""
     if text and any(k in text for k in _QUOTA_EXHAUSTED_MSGS):
-        _mark_quota_exhausted(backend)
+        _mark_quota_exhausted(backend, model, text)
         return True
     return False
 

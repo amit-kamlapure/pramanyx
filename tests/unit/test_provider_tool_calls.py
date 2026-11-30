@@ -316,7 +316,7 @@ def test_quota_cooldown_skips_the_primary_without_probing_it(provider, monkeypat
     import pramanyx.llm.provider as prov
 
     probed: list[str] = []
-    monkeypatch.setattr(prov, "_in_quota_cooldown", lambda b: b == provider.backend)
+    monkeypatch.setattr(prov, "_in_quota_cooldown", lambda b, m="": b == provider.backend)
     monkeypatch.setattr(provider, "_tools_fallbacks", lambda: ["openrouter"])
     monkeypatch.setattr(provider, "_fallback_provider", lambda b: provider)
 
@@ -498,7 +498,7 @@ def test_a_streamed_call_skips_a_spent_primary_too(provider, monkeypatch):
 
     streamed: list[str] = []
     completed: list[str] = []
-    monkeypatch.setattr(prov, "_in_quota_cooldown", lambda b: b == provider.backend)
+    monkeypatch.setattr(prov, "_in_quota_cooldown", lambda b, m="": b == provider.backend)
     monkeypatch.setattr(provider, "_fallback_candidates", lambda: ["openrouter"])
     monkeypatch.setattr(type(provider), "_stream_on", lambda self, *a, **k: streamed.append("primary"))
     monkeypatch.setattr(type(provider), "complete", lambda self, **k: completed.append("fallback") or "ok")

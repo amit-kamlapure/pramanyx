@@ -691,3 +691,19 @@ def test_max_retries_zero_is_honoured_even_for_a_rate_limit(monkeypatch):
         P._run_resilient(do, "u-rl-zero", max_retries=0)
     assert calls["n"] == 1          # the one attempt asked for — no retry, no sleep
     assert slept == []
+
+
+def test_a_quota_google_names_per_model_cools_that_model_only():
+    """2026-11-30: gemini-3.5-flash spent its free day ("…PerDayPerProjectPerModel-FreeTier") and the whole of Gemini
+    cooled down — gemini-3.5-flash-lite, the fallback, had its own quota left and was never asked. A quota named per
+    model takes out that model; one that names no model still takes out the backend."""
+    import pramanyx.llm.provider as P
+    said = ("Error code: 429 - You exceeded your current quota. * Quota exceeded for metric: "
+            "generativelanguage.googleapis.com/generate_content_free_tier_requests, "
+            "quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier, model: gemini-3.5-flash")
+    P._mark_quota_exhausted("gemini", "gemini-3.5-flash", said)
+    assert P._in_quota_cooldown("gemini", "gemini-3.5-flash")
+    assert not P._in_quota_cooldown("gemini", "gemini-3.5-flash-lite")
+    assert not P._in_quota_cooldown("gemini")
+    P._mark_quota_exhausted("openrouter", "deepseek/deepseek-v4.1-flash", "Insufficient credits")
+    assert P._in_quota_cooldown("openrouter") and P._in_quota_cooldown("openrouter", "any/model")
