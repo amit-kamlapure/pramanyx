@@ -80,8 +80,8 @@ describe("the Ask panel", () => {
 describe("the Ask panel's width (the user, 2026-11-19: a fifth narrower)", () => {
   const width = () => renderHook(() => useAskPanelWidth()).result.current;
 
-  it("opens a fifth narrower than its first 460, and keeps what the person drags it to", () => {
-    expect(PANEL_DEFAULT_W).toBe(Math.round(460 * 0.8));
+  it("opens as wide as every pane beside the page (the coworker's, 2026-11-30), and keeps what the person drags it to", () => {
+    expect(PANEL_DEFAULT_W).toBe(360);
     expect(width()).toBe(PANEL_DEFAULT_W);
     setAskPanelWidth(500);
     expect(width()).toBe(500);

@@ -170,10 +170,10 @@ describe("the one inspector", () => {
     render(<InspectorProvider pageKey="p"><Opener /><InspectorHost /></InspectorProvider>);
     fireEvent.click(screen.getByText("one"));
     const grip = screen.getByRole("separator", { name: "Resize the inspector" });
-    expect(grip).toHaveAttribute("aria-valuenow", "420");
+    expect(grip).toHaveAttribute("aria-valuenow", "360");                // the coworker's pane width (2026-11-30)
     fireEvent.keyDown(grip, { key: "ArrowLeft" });                         // on the right of the page: leftwards widens
-    expect(grip).toHaveAttribute("aria-valuenow", "436");
-    expect(screen.getByRole("complementary", { name: "Inspector: Order 1" })).toHaveStyle({ width: "436px" });
+    expect(grip).toHaveAttribute("aria-valuenow", "376");
+    expect(screen.getByRole("complementary", { name: "Inspector: Order 1" })).toHaveStyle({ width: "376px" });
     window.localStorage.removeItem("pramanyx_inspector_width");
   });
 
