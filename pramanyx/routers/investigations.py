@@ -3843,9 +3843,14 @@ def _answer_core(
                     raise _inspect_box["exc"]
                 _ir = _inspect_box["ir"]
                 if not _ir.valid and _ir.issues:
+                    # the issues are said to the person; the fix is the SQL writer's and is not (item 5 of the
+                    # 11-30 list: "Replace the hardcoded date filter with … DATE_SUB(…)" reached a reader). The key
+                    # stays on the wire, empty, for the clients that read it.
+                    if _ir.suggested_fix:
+                        logger.info("[chat] inspect's fix, for the writer: %s", _ir.suggested_fix[:300])
                     emit("inspect_warning", {
                         "issues":        _ir.issues,
-                        "suggested_fix": _ir.suggested_fix,
+                        "suggested_fix": "",
                     })
             except Exception as exc:
                 from pramanyx.kernel.errors import tolerate

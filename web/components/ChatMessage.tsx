@@ -1561,9 +1561,10 @@ function turnAnswer(turn: ChatTurn, o: {
     <>
       {inspect && inspect.issues.length > 0 && (
         <CautionLine>
-          {/* a verdict the platform checked on the rows is said as one; a model's suspicion stays a "may" */}
+          {/* a verdict the platform checked on the rows is said as one; a model's suspicion stays a "may" — in the
+              coworker's words, and never the SQL writer's fix (2026-11-30) */}
           {inspect.kind === "not_what_was_asked" ? inspect.issues.join(" ")
-            : <>Result may be incomplete — {inspect.issues.join("; ")}{inspect.suggestedFix ? `. ${inspect.suggestedFix}` : ""}</>}
+            : <>This may not be right: {inspect.issues.join("; ")}</>}
         </CautionLine>
       )}
       {/* What the headline is: model-written, from the rows the query returned (its figures are re-checked against them

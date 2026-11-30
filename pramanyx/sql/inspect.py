@@ -68,6 +68,14 @@ Review whether the SQL actually answers the question. Check:
 4. Are column semantics correct (numerator / denominator not swapped)?
 5. Does the result shape match the question (e.g. "by state" → state column present)?
 {grain_rule}
+A relative period in the question ("last month", "yesterday", "this year", "last 30 days") is resolved by the platform
+to calendar dates in the asker's own clock BEFORE the SQL is written: literal dates for it are the CORRECT reading. Never
+flag them, and never suggest anchoring the period to the data's latest date instead.
+
+Each issue is read by the PERSON who asked, under their answer: say in plain words what the answer may get wrong for
+their question ("it counts every order, not only completed ones"). Never an instruction to whoever writes the SQL, never
+SQL, never a column or function name the person did not use.
+
 CRITICAL: when the schema is given above, any column you name in suggested_fix MUST appear
 in it verbatim — never invent a plausible-sounding column (e.g. do not say "use fiscal_month"
 unless a fiscal_month column is actually listed). If the needed column is absent, say so.

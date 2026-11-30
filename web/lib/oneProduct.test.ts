@@ -53,4 +53,11 @@ describe("one product: one conversation, one composer, one answer view", () => {
   it("draws a deep report through the one report view, inside a turn or on the report page alone", () => {
     expect(doing(/<InvestigationReportView\b/)).toEqual(["app/report/[id]/page.tsx", "components/ChatMessage.tsx"]);
   });
+
+  it("says a suspicion about an answer in one voice, the coworker's, and never with the SQL writer's fix", () => {
+    // 2026-11-30: the Ask panel said "Result may be incomplete — … Replace the hardcoded date filter with … DATE_SUB(…)",
+    // the coworker "This may not be right: …" for the same answer.
+    expect(doing(/Result may be incomplete/)).toEqual([]);
+    expect(doing(/inspect\.suggestedFix/)).toEqual([]);
+  });
 });
