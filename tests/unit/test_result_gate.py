@@ -85,3 +85,18 @@ def test_what_stands_out_drops_sentences_that_say_nothing_does_and_doubts_about_
     ]
     assert inv.stands_out(said) == said[-3:]
     assert inv.stands_out([]) == [] and inv.stands_out(None) == [] and inv.stands_out(["", 3]) == []
+
+
+def test_the_platforms_statement_is_not_rewritten_on_a_heuristics_word(borrowed, graph, db, monkeypatch):  # noqa: F811
+    """LuxExperience, 2026-11-30: the column check fired on the approved "Gross Profit per Order" statement the
+    platform ran, and its repair put one row per order in its place. The word checks are for a model's statements."""
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr("pramanyx.routers.ontology.served_ontology_graph", lambda conn, schema=None: graph)
+    monkeypatch.setattr("pramanyx.tools.semantic_validator.check_entity_column_alignment",
+                        lambda q, sql, schema: [NS(to_prompt_text=lambda: "the column looks wrong")])
+    coder = _Coder("SELECT order_id, COUNT(*) FROM ecommerce.orders GROUP BY 1")
+    result, frames = _quick(monkeypatch, db, coder, "how many orders are there by status")
+    assert result is not None and result.outcome == "answered", result
+    assert coder.prompts == [], "no model was handed the platform's statement to rewrite"
+    kept = [r for r in result.guard_receipts if r.get("guard") == "structured_reading" and r.get("action") == "kept"]
+    assert kept and "columns" in kept[0]["detail"]

@@ -120,6 +120,30 @@ def _caution_tail(headline: str) -> str:
     return (headline or "")[m.start():] if m else ""
 
 
+def _figure_sentence(caption: str, columns: list, rows: list) -> str:
+    """One sentence stating a platform answer's figure, read off its rows: a single figure as "<what> was <n>.", a
+    breakdown as "<label> has the highest <measure>: <n>, of <k>." "" when the rows carry no figure to state."""
+    def num(v):
+        try:
+            return float(str(v).replace(",", ""))
+        except (TypeError, ValueError):
+            return None
+
+    def said(f: float) -> str:
+        return f"{f:,.0f}" if float(f).is_integer() else f"{f:,.2f}"
+
+    what = re.sub(r"\s*\(from (\S+) up to (\S+)\)", r" from \1 up to \2", caption or "").strip() or "The figure"
+    if len(rows) == 1 and rows[0]:
+        figures = [f for v in rows[0] if (f := num(v)) is not None]
+        return f"{what} was {said(figures[-1])}." if figures else ""
+    if len(rows) > 1 and len(columns) >= 2:
+        best = max(((num(r[-1]), r) for r in rows if r and num(r[-1]) is not None), default=(None, None), key=lambda x: x[0])
+        if best[0] is not None:
+            measure = str(columns[-1]).replace("_", " ")
+            return f"{best[1][0]} has the highest {measure}: {said(best[0])}, of {len(rows)}."
+    return ""
+
+
 def _with_declared_filters(sql: str, connection_id: str, question: str, db) -> str:
     """``sql`` with the declared filters of the metrics the question names put on (`enforce_metric_filters`), when the
     result still dry-runs; else as it was."""
@@ -3342,6 +3366,21 @@ def _answer_core(
         # Also trigger a rewrite when semantic column warnings exist, even if
         # the SQL executed successfully (wrong columns produce wrong results silently).
         _inspect_settled = False
+        # The platform's own statement — the organisation's definitions, compiled — is never handed to a model to rewrite
+        # on a heuristic's word: the word checks are for statements a model wrote. LuxExperience, 2026-11-30: the
+        # column check fired on the approved "Gross Profit per Order" statement, and its repair returned one row per order
+        # in its place. An execution error still repairs.
+        if _platform_ran and not result.error:
+            _held = [n for n, h in (("columns", _semantic_fix_hint), ("fan-out", _fanout_fix_hint), ("scope", _scope_fix_hint),
+                                    ("filters", _filter_fix_hint), ("grain", _grain_fix_hint), ("id arithmetic", _idmath_fix_hint),
+                                    ("ratio", _ratio_fix_hint), ("chasm", _chasm_fix_hint), ("result shape", _shape_fix_hint),
+                                    ("no rows", _chat_zero_diag)) if h]
+            if _held:
+                _receipt({"guard": "structured_reading", "action": "kept",
+                          "detail": "compiled from the organisation's definitions, so not rewritten for: " + ", ".join(_held)})
+            _semantic_fix_hint = _fanout_fix_hint = _scope_fix_hint = _filter_fix_hint = _grain_fix_hint = ""
+            _idmath_fix_hint = _ratio_fix_hint = _chasm_fix_hint = _shape_fix_hint = ""
+            _chat_zero_diag = None
         if result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint or _chasm_fix_hint or _inspect_fix_hint:
             _writer2 = SqlWriter(db, schema_str=_repair_schema)
             _fix_error = (
@@ -3951,6 +3990,11 @@ def _answer_core(
             # verdict the platform checked (not as asked) or a claim a guard qualified in place.
             _titled = "" if (_not_as_asked is not None or _rcpt.get("narration_inversion")) else \
                 _narrated_title(_pa.headline, result.columns, result.rows, final_sql or "")
+            if not _titled and _platform_ran and not re.search(r"\d", _grounded_headline or ""):
+                # the platform answered and the narrator's sentence did not hold: the answer's figure, read off its rows,
+                # never a label in its place (LuxExperience, 2026-11-30: "Gross Profit per Order … (from … up to …)")
+                _titled = _figure_sentence(_reading.caption if _reading is not None else "", result.columns or [],
+                                           result.rows or [])
             if _titled:
                 # as each guard appends its caution: the sentence without its full stop, then the tail
                 _tail = _caution_tail(_grounded_headline)

@@ -234,3 +234,12 @@ def test_a_repair_keeps_the_declared_filters(monkeypatch):
     assert inv._with_declared_filters("SELECT 1 FROM order_items", "c", "aov", db).endswith("status <> 'Cancelled'")
     db_bad = NS(dialect="duckdb", dry_run=lambda s: (False, "no"))
     assert inv._with_declared_filters("SELECT 1 FROM order_items", "c", "aov", db_bad) == "SELECT 1 FROM order_items"
+
+
+def test_a_platform_answer_states_its_figure_when_the_narrator_cannot():
+    from pramanyx.routers.investigations import _figure_sentence
+    assert _figure_sentence("Gross Profit per Order (from 2026-10-31 up to 2026-11-30)", ["v"], [[52.314]]) == \
+        "Gross Profit per Order from 2026-10-31 up to 2026-11-30 was 52.31."
+    assert _figure_sentence("Customer count (by region)", ["region", "count"],
+                            [["Europe", 1689], ["US", 1235]]) == "Europe has the highest count: 1,689, of 2."
+    assert _figure_sentence("x", ["a"], []) == ""
