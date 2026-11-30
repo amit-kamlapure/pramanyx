@@ -206,3 +206,31 @@ def test_a_partial_requests_tables_include_the_one_holding_a_column_its_words_na
               "TABLE: shop.products [id INT, brand STRING, department STRING]\nTABLE: shop.events [id INT, uri STRING]")
     r = NS(sql="SELECT SUM(sale_price) FROM shop.order_items AS t0", leftover=["brand", "five", "which"])
     assert _reading_tables(r, schema) == ["shop.order_items", "shop.products"]
+
+
+def test_the_semantic_check_is_given_each_named_metrics_whole_definition(conn):
+    """theLook, 2026-11-30: the check read only the question frame's parsed formula, judged a right AOV that kept the
+    approved filter wrong, and its repair dropped the filter."""
+    from pramanyx.routers.investigations import _approved_named
+    from pramanyx.semantic.metrics import MetricDefinition, save_metric
+    save_metric(MetricDefinition(name="aov", label="Average Order Value (AOV)", connection=conn, status="approved",
+                                 source="order_items", measure="SAFE_DIVIDE(SUM(sale_price), COUNT(DISTINCT order_id))",
+                                 filters=["status <> 'Cancelled'"],
+                                 sql="SELECT SAFE_DIVIDE(SUM(sale_price), COUNT(DISTINCT order_id)) FROM order_items "
+                                     "WHERE (status <> 'Cancelled')"))
+    said = _approved_named("What was Average Order Value (AOV) over the last 30 days?", conn, None)
+    assert "APPROVED METRIC Average Order Value (AOV)" in said and "its filters: status <> 'Cancelled'" in said
+    assert _approved_named("How many orders are there?", conn, None) == ""
+
+
+def test_a_repair_keeps_the_declared_filters(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from pramanyx.routers import investigations as inv
+    monkeypatch.setattr("pramanyx.semantic.enforcement.rules_for_statement", lambda c, q, dialect="duckdb": ["r"])
+    monkeypatch.setattr("pramanyx.sql.metric_filter_guard.enforce_metric_filters",
+                        lambda sql, rules, dialect="duckdb": (sql + " WHERE status <> 'Cancelled'", [{"metric": "aov"}]))
+    db = NS(dialect="duckdb", dry_run=lambda s: (True, ""))
+    assert inv._with_declared_filters("SELECT 1 FROM order_items", "c", "aov", db).endswith("status <> 'Cancelled'")
+    db_bad = NS(dialect="duckdb", dry_run=lambda s: (False, "no"))
+    assert inv._with_declared_filters("SELECT 1 FROM order_items", "c", "aov", db_bad) == "SELECT 1 FROM order_items"

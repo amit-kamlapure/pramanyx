@@ -120,6 +120,44 @@ def _caution_tail(headline: str) -> str:
     return (headline or "")[m.start():] if m else ""
 
 
+def _with_declared_filters(sql: str, connection_id: str, question: str, db) -> str:
+    """``sql`` with the declared filters of the metrics the question names put on (`enforce_metric_filters`), when the
+    result still dry-runs; else as it was."""
+    try:
+        from pramanyx.semantic.enforcement import rules_for_statement
+        from pramanyx.sql.metric_filter_guard import enforce_metric_filters
+        rules = rules_for_statement(connection_id, question, dialect=db.dialect)
+        if not rules:
+            return sql
+        rewritten, applied = enforce_metric_filters(sql, rules, dialect=db.dialect)
+        return rewritten if applied and db.dry_run(rewritten)[0] else sql
+    except Exception as exc:  # noqa: BLE001 — fail-open, as the first statement's guard is
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a repair's declared filters", counter="chat.declared_filter_guard", conn_id=connection_id)
+        return sql
+
+
+def _approved_named(question: str, connection_id: str, eff_schema: Optional[str]) -> str:
+    """The approved metrics ``question`` names, each as the organisation defined it: its statement, its filters, the
+    date it is counted by. "" when it names none."""
+    try:
+        from pramanyx.semantic.metrics import metrics_named_in
+        named = [m for m in metrics_named_in(question, connection_id, eff_schema) if getattr(m, "status", "") == "approved"]
+    except Exception as exc:  # noqa: BLE001 — the rest of what was declared still stands
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the approved metrics a question names, for the semantic check", counter="chat.inspect_declared")
+        return ""
+    lines = []
+    for m in named[:3]:
+        filters = [str(f) for f in (m.filters or [])]
+        lines.append(f"APPROVED METRIC {m.label or m.name} — the organisation's definition, whole: "
+                     + (str(m.sql or "").strip() or f"{m.measure} FROM {m.source}")
+                     + (f"; its filters: {' AND '.join(filters)}" if filters else "; it has no filter of its own")
+                     + (f"; counted by {m.time_column}" if getattr(m, "time_column", "") else "")
+                     + ". A statement that keeps these filters keeps the definition.")
+    return "\n".join(lines)
+
+
 def _declared_for_check(question: str, connection_id: str, governed, eff_schema: Optional[str]) -> str:
     """What this organisation declared that bears on the question — the approved metric it names, its definitions, the
     glossary, the corrections people made — for the semantic check, which judges the statement against it rather than
@@ -130,6 +168,11 @@ def _declared_for_check(question: str, connection_id: str, governed, eff_schema:
             parts.append(governed.prompt())
         except Exception:  # noqa: BLE001 — the rest of what was declared still stands
             pass
+    # Every approved metric the question names, whole — its statement and its filters — first, so the cap below never
+    # cuts it. Without it the check read the question frame's "parsed formula" (SUM(sale_price) / COUNT(DISTINCT
+    # order_id)), judged a right AOV that kept the approved filter (status <> 'Cancelled') wrong, and its repair dropped
+    # the filter: ten of theLook's twenty context cases, 2026-11-30.
+    parts.append(_approved_named(question, connection_id, eff_schema))
     try:
         from pramanyx.agent.grounding import build_grounding_context
         ctx = build_grounding_context(question, connection_id, eff_schema=eff_schema,
@@ -3339,6 +3382,9 @@ def _answer_core(
             try:
                 fix = _writer2.fix(final_sql, _fix_error, hint=_combined_hint, max_retries=2)
                 if fix.ok:
+                    # a repair keeps the declared filters too: the statement it rewrote had them put on before it ran,
+                    # and a repair took the approved AOV's filter off it (theLook, 2026-11-30)
+                    fix.sql = _with_declared_filters(fix.sql, connection_id, _persist_q or question, db)
                     retry = _execute_chat_sql(db, fix.sql)
                     # PENDING item 18 — a repair asked for by a check is adopted only once that
                     # check no longer fires on it; running cleanly was all this used to ask.
