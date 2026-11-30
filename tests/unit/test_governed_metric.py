@@ -47,6 +47,9 @@ THELOOK_DIMS = [
     ("What was revenue by product category last month?", ["order_item_to_product.category"]),
     ("Revenue by product category and user country", ["order_item_to_product.category", "order_item_to_user.country"]),
     ("Revenue by country", ["order_item_to_user.country"]),
+    # "items" said elsewhere does not make it the inventory item's category (the engine-first demo, 2026-11-30)
+    ("What is revenue by product category for order items that were not cancelled or returned?",
+     ["order_item_to_product.category"]),
 ])
 def test_one_thing_asked_is_grouped_by_once(question, want):
     assert G.dimensions_asked(question, THELOOK_DIMS) == want

@@ -97,10 +97,17 @@ def _words(text: str) -> set[str]:
     return out
 
 
-def _entity_words(reach: str) -> set[str]:
-    """The words of the entity a dimension reaches — ``OrderItem.status`` → {order, item}."""
-    ent = str(reach or "").split(".")[0]
-    return _words(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", ent).replace("_", " "))
+def _entity_named_before(question: str, reach: str, column: list[str]) -> set[str]:
+    """The words of the entity a dimension reaches, when the question says them right before its column — "product
+    category" names the product's category; "order items … by category" does not name the order item's."""
+    ent = [w for w in re.split(r"\W+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(reach or "").split(".")[0]).lower()) if w]
+    if not ent or not column:
+        return set()
+    toks = re.findall(r"[a-z0-9]+", (question or "").lower())
+    norm = [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in toks]
+    phrase = ent + column
+    n = len(phrase)
+    return set(ent) if any(norm[i:i + n] == phrase for i in range(len(norm) - n + 1)) else set()
 
 
 def dimensions_asked(question: str, dims: list[dict]) -> list[str]:
@@ -120,7 +127,7 @@ def dimensions_asked(question: str, dims: list[dict]) -> list[str]:
         words = [w for w in re.split(r"[_\W]+", last.lower()) if w]
         if not words or not all(w in said for w in words):          # an id is grouped by only when its "id" is said
             continue
-        named_entity = _entity_words(d.get("reach", "")) & said
+        named_entity = _entity_named_before(question, d.get("reach", ""), words)
         covers = set(words) | named_entity
         hits.append((-len(covers), 0 if named_entity else 1, 0 if not d.get("via") else 1, len(words), i,
                      d["path"], frozenset(covers), d.get("reach", d["path"])))
