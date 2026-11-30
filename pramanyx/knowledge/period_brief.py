@@ -111,6 +111,12 @@ def period_note(block: dict, today: Optional[date] = None) -> str:
     # ended before it holds nothing for it — said — and no other period is read in its place.
     lag = int(block.get("lag_days") or 1)
     revised_from = (today - timedelta(days=lag)).isoformat()
+    # A period that ended before the first provisional day has none: "last month" read on 2026-11-30 from a source that
+    # revises 29 days is settled, and was told to say its figures after 2026-11-01 were provisional. `end` is exclusive.
+    # (Not a table still changing past the horizon: when it stops is not known.)
+    if (block.get("lag_source") != "beyond_horizon" and str(block.get("end") or "")[:10]
+            and str(block.get("end"))[:10] <= revised_from):
+        lag = 1
     from pramanyx.settling.answer import answer_of_block
     if answer_of_block(block).live:
         # a sheet (Arc SH, SH-6): ended or not, none of its figures is final, and its comparisons are read at one moment
