@@ -97,6 +97,16 @@ class Inverted:
         return f"{said}; the statement's filter leaves them out" if self.left_out else said
 
     def caveat(self) -> str:
+        """What a reader is told: the fact. What to change is `advice`, said to the model only."""
+        if self.left_out:
+            return (f"time-order guard: the statement leaves out the rows where {self.end} is earlier "
+                    f"than {self.start} — {self.share:.1%} of the rows it would measure "
+                    f"({self.inverted:,} of {self.measured:,}) — so its result covers only the rows "
+                    f"whose timestamps happen to agree.")
+        return (f"time-order guard: {self.detail()} — a duration between them is negative there, "
+                f"and an average over them is pulled down.")
+
+    def advice(self) -> str:
         """What to do, parent first: the 2026-10-01 re-run dropped 30% of `order_items` rows
         when `orders` carried the same two timestamps, and dropping them keeps only the rows
         whose timestamps happen to agree."""
@@ -110,13 +120,8 @@ class Inverted:
         else:
             what = f"Measure from the timestamps of the record {rows} belongs to, if it carries its own"
         if self.left_out:
-            return (f"time-order guard: the statement leaves out the rows where {self.end} is earlier "
-                    f"than {self.start} — {self.share:.1%} of the rows it would measure "
-                    f"({self.inverted:,} of {self.measured:,}) — so its result covers only the rows "
-                    f"whose timestamps happen to agree. {what}.")
-        return (f"time-order guard: {self.detail()} — a duration between them is negative there, "
-                f"and an average over them is pulled down. {what}; leaving the backwards rows out "
-                "keeps only the ones whose timestamps happen to agree.")
+            return f"{what}."
+        return f"{what}; leaving the backwards rows out keeps only the ones whose timestamps happen to agree."
 
 
 def _column(e: Optional[exp.Expression]) -> Optional[exp.Column]:

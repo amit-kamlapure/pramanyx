@@ -131,11 +131,11 @@ def _said(column, alias: str, reading: dict) -> tuple[str, str]:
     if not reading.get("visible"):
         return (subject, f"SUM({column.name}) adds {subject}{via}, a reading at a moment taken over {taken}{note}, "
                          f"across {over} — and {alias} does not carry {over}, so nothing keeps one moment: it counts "
-                         f"the same quantity once per reading. Keep {over} in {alias} and group by it, or use AVG, "
-                         f"MIN or MAX.")
+                         f"the same quantity once per reading.",
+                f"Keep {over} in {alias} and group by it, or use AVG, MIN or MAX.")
     return (subject, f"SUM({column.name}) adds {subject}{via}, a reading at a moment taken over {taken}{note}, across "
-                     f"{over} — it counts the same quantity once per reading. Group by {over}, filter to one {over}, "
-                     f"divide by COUNT(DISTINCT {over}), or use AVG, MIN or MAX.")
+                     f"{over} — it counts the same quantity once per reading.",
+            f"Group by {over}, filter to one {over}, divide by COUNT(DISTINCT {over}), or use AVG, MIN or MAX.")
 
 
 def _one_moment(select, alias: str, reading: dict, ranks: dict, exp) -> bool:

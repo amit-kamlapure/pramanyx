@@ -637,14 +637,21 @@ def synthetic_default_off(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _reset_guard_process_caches():
-    """Clear the time-order guard's probe cache between tests. It is keyed by connection id and
+    """Clear the guards' process caches (the time-order probe, the filter guard's column values) and the parsed
+    ontology between tests. The time-order cache is keyed by connection id and
     probe SQL, which is right where one id names one database and wrong in a test session, where
     every fixture's fresh in-memory database is called "test" — a count cached by one test was
     served to the next, which built different rows under the same name."""
+    from pramanyx.ontology import store as _ont
+    from pramanyx.sql import join_guard as _jg
     from pramanyx.sql import time_order_guard as _tog
     _tog._PROBE_CACHE.clear()
+    _jg._DOMAINS._held.clear()
+    _ont._PARSED.clear()
     yield
     _tog._PROBE_CACHE.clear()
+    _jg._DOMAINS._held.clear()
+    _ont._PARSED.clear()
 
 
 @pytest.fixture(autouse=True)

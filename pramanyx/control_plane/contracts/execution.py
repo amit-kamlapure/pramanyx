@@ -60,6 +60,10 @@ class QueryResult(BaseModel):
     # (WP-1a: previously `execute_guarded`'s deterministic-only mode swallowed the
     # findings entirely). Additive: default [] keeps every existing consumer intact.
     caveats: list[str] = Field(default_factory=list)
+    # What the statement's WRITER should change for each caveat — said to the model (the conversation's and the
+    # analyst's tool results), never to a reader: a caveat reaches cards, dashboards, Slack and the answer, where
+    # "pre-aggregate in a CTE" means nothing (2026-11-30). Additive: [] when no guard had advice.
+    guidance: list[str] = Field(default_factory=list)
     # Wave K3: human overlay edits (annotations / corrections) merged onto this result at read
     # time — each `{target, kind, body, source, column, row_index?}`. Never mutates source; the
     # store is independent of the connection cache, so an edit survives refreshes. Additive:

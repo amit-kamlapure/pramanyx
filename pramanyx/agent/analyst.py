@@ -1659,7 +1659,8 @@ def analyst_tools(turn: AnalystTurn, *, emit: Optional[Emit] = None,
                 "Run one SELECT you have framed yourself, through the guard battery, and "
                 "get rows plus the guard receipts. For the slice no phase tool expresses — "
                 "a finer grain, a conjunction, a custom cut. Read `caveats`: a query can "
-                "succeed and still be misleading."
+                "succeed and still be misleading; `what_to_change` says how to write it "
+                "so it is not."
             ),
             parameters={"type": "object", "properties": {
                 "sql": {"type": "string", "description": "One SELECT statement."},

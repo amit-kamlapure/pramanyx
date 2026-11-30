@@ -43,6 +43,9 @@ _PAYLOAD_FIELDS = {
     # routing lives in the description: "when the user names an existing agent it
     # should run as, pass run_as_agent".
     "run_as_agent",
+    # run_sql's and answer_question's result field (2026-11-30): what a guard says the statement's writer should change,
+    # said to the model only — a reader sees the caveat. The prose names it so the model reads it.
+    "what_to_change",
 }
 
 

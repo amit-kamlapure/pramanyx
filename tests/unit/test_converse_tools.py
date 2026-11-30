@@ -581,3 +581,30 @@ def test_a_caption_is_not_an_answer_on_its_own():
     assert not ct._says_something("Order Count: 9,938")
     assert ct._says_something("9,938 orders were placed in the last 30 days.")
     assert ct._says_something("Mytheresa led fiscal year 2025 GMV at 2,850,890.61 EUR.")
+
+
+def test_a_defined_word_is_said_in_one_call_with_no_query(monkeypatch):
+    """2026-11-30: "What is a completed order?" took the conversation five tool steps, a query and 84k prompt tokens."""
+    from pramanyx.agent import converse_tools as CT
+    from pramanyx.agent import origin_tools as OT
+
+    asked: list = []
+    monkeypatch.setattr(OT, "explain_definition", lambda conn, a: asked.append(a["term"]) or (
+        {"found": True, "term": a["term"], "definitions": [{"means": "an order whose status is Complete"}]}
+        if a["term"] == "completed order" else {"found": False}))
+
+    class _Model:
+        calls = 0
+
+        def complete(self, **k):
+            _Model.calls += 1
+            assert "an order whose status is Complete" in k["user"]
+            return CT._DefinitionSaid(answer="A completed order is an order whose status is Complete.")
+
+    assert CT.term_asked("What is a completed order?") == "completed order"
+    assert CT.defined_answer("c1", "What is a completed order?", _Model()) == (
+        "A completed order is an order whose status is Complete.", "completed order")
+    assert _Model.calls == 1
+    assert CT.defined_answer("c1", "What is a cancelled order?", _Model()) is None, "nothing defines it: the loop looks"
+    assert CT.defined_answer("c1", "What is total revenue by status?", _Model()) is None, "figures, not a word"
+    assert _Model.calls == 1

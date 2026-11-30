@@ -77,6 +77,9 @@ def _graph_from(entry: dict, connection_id: str) -> Optional[OntologyGraph]:
         return None
 
 
+#: The newest graph parsed for a scope prefix, under the ``(key, seq)`` it was read at (`load_latest_ontology`).
+_PARSED: dict[str, tuple[tuple[str, str], OntologyGraph]] = {}
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def load_ontology(
@@ -84,8 +87,7 @@ def load_ontology(
     schema_name: str,
     fingerprint: str,
 ) -> Optional[OntologyGraph]:
-    cache = _load()
-    entry = cache.get(_key(connection_id, schema_name, fingerprint))
+    entry = _store.get(_key(connection_id, schema_name, fingerprint))
     if not entry:
         return None
     return _graph_from(entry, connection_id)
@@ -197,15 +199,22 @@ def load_latest_ontology(
         # the schema a caller names is not a scope here (`sheets.ontology.scope`). None while nothing is placed.
         from pramanyx.sheets.ontology import served_graph
         return served_graph()
-    cache = _load()
     prefix = _schema_prefix(connection_id, schema_name) if schema_name else _conn_prefix(connection_id)
-    matches = {k: v for k, v in cache.items() if k.startswith(prefix)}
-    if not matches:
+    newest = _store.latest(prefix)
+    if newest is None:
         return None
-    last_entry = list(matches.values())[-1]
-    graph = _graph_from(last_entry, connection_id)
-    if graph is None:
-        return None
+    # The graph as last parsed, while its row is unchanged (the row's seq moves on every write, from any process): this
+    # read ran many times per answer and loaded EVERY cached graph to pick one (2026-11-30, ~200 ms a call). Each caller
+    # gets its own copy — the overlay below, and some callers, change the graph they are handed.
+    held = _PARSED.get(prefix)
+    if held is not None and held[0] == newest and newest[1]:
+        base = held[1]
+    else:
+        base = _graph_from(_store.get(newest[0]), connection_id)
+        if base is None:
+            return None
+        _PARSED[prefix] = (newest, base)
+    graph = base.model_copy(deep=True)
     # THE shared authority point: chat (investigations._stream_chat), the metrics
     # catalog (semantic.metrics.build_metrics_block) and the eval harness all read
     # the semantic layer through load_latest_ontology. Overlaying human overrides

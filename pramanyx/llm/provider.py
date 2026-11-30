@@ -2969,12 +2969,19 @@ class LLMProvider:
         Partial ``on_text`` calls that already happened are harmless: the caller's
         terminal event always carries the authoritative final value."""
         self._warn_if_over_window(system, user)
+        # A primary out of allowance is not asked to stream: `complete` goes straight to the fallback. Until
+        # 2026-11-30 every streamed call (the SQL writer, the narrator) asked the exhausted ChatGPT plan first and
+        # waited 1–1.7 s for its refusal — paid twice on every quick answer while the plan was out.
+        if _in_quota_cooldown(self.backend) and self._fallback_candidates():
+            return self.complete(system=system, user=user, response_model=response_model, temperature=temperature)
         try:
             return self._stream_on(self._client, self.backend, self._model,
                                    system, user, response_model, temperature,
                                    text_field, on_text, base_url=self._base_url,
                                    role=self.role)
         except Exception as stream_exc:
+            if _is_quota_exhausted(stream_exc):
+                _mark_quota_exhausted(self.backend)
             # An abandoned caller (a synthesis past its timeout, a run past its budget) gets
             # no redo: the blocking call would be a second full request nobody reads.
             from pramanyx.kernel import cancellation

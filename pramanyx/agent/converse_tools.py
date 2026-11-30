@@ -110,7 +110,7 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
     days" answer scored wrong because the observation was empty.)
     """
     from pramanyx.kernel.registries.execution_hooks import collect_guard_receipts
-    from pramanyx.sql.executor import execute_guarded, flag_fanout
+    from pramanyx.sql.executor import FANOUT_ADVICE, execute_guarded, flag_fanout
 
     sql = str(args.get("sql") or "").strip()
     if not sql:
@@ -155,6 +155,10 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
         "truncated": len(rows) > max_rows,
         "error": result.error,
         "caveats": list(result.caveats or []) + ([fanout] if fanout else []) + ([finer.said] if finer else []),
+        # what to change in the statement — the model's to act on; a reader is told only the caveats
+        **({"what_to_change": list(dict.fromkeys([*(getattr(result, "guidance", None) or []),
+                                                  *([FANOUT_ADVICE] if fanout else [])]))}
+           if (getattr(result, "guidance", None) or fanout) else {}),
         "guard_receipts": [_receipt_dict(r) for r in receipts] + (
             [{"guard": "result_shape", "action": "flagged", "detail": finer.said}] if finer else []),
         "doors": list(getattr(result, "doors", None) or []),
@@ -562,6 +566,7 @@ def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = No
         "columns": list(result.columns or []),
         "row_count": result.row_count,
         "caveats": list(result.caveats or []),
+        **({"what_to_change": list(result.guidance)} if getattr(result, "guidance", None) else {}),
         "guard_receipts": [_receipt_dict(r) for r in (result.guard_receipts or [])],
         "doors": list(getattr(result, "doors", None) or []),
     }
@@ -849,7 +854,7 @@ def converse_tools(connection_id: str, *, emit: Optional[Emit] = None,
                 "for a specific query you have already framed yourself; a complete "
                 "analytical question belongs to answer_question. Read `caveats`: a "
                 "query can succeed and still be misleading, and you must say so when "
-                "it is."
+                "it is; `what_to_change` says how to write it so it is not."
             ),
             parameters=_SQL_PARAMS,
             run=lambda a: run_sql(connection_id, a, emit=emit,
@@ -1138,6 +1143,18 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
     # where the pipeline alone took 17). A request of several parts still goes to the conversation, which plans them.
     from pramanyx.agent.orchestrate import parts_of
     from pramanyx.agent.tool_loop import LoopResult, LoopStep
+    # A word asked about that the platform defines is said from its Definition or its approved metric — one call, no SQL
+    # (the plan of record: "Definition: say the approved definition, no SQL"). Measured 2026-11-30: "What is a completed
+    # order?" took the loop five tool steps, a query and 84k prompt tokens; the plain model took one call.
+    from pramanyx.agent.followup import is_followup
+    if not sheet and not dashboard and not (history and is_followup(question)):
+        said = defined_answer(connection_id, question, provider)
+        if said is not None:
+            step = LoopStep(tool="explain_definition", arguments={"term": said[1]}, ok=True,
+                            detail="said from the platform's definition; no query was needed")
+            if on_step is not None:
+                on_step(step)
+            return LoopResult(answer=said[0], steps=[step], stop_reason="answered")
     looked = _looked_up(question, shape, sheet=sheet, dashboard=dashboard, emit=tool_emit,
                         run=lambda emit: answer_question(connection_id, {"question": question}, emit=emit,
                                                          history=history, session_id=session_id,
@@ -1185,6 +1202,58 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
             "agent_id": str(getattr(agent, "id", "") or ""),
         },
     )
+
+
+_TERM_FILLER = re.compile(r"\b(a|an|the|our|my|we|by|mean|means|meant|stand for|stands for|is|are|of)\b", re.I)
+_TERM_OPENER = re.compile(r"^\s*(what is|what are|what does|define|explain|meaning of)\b", re.I)
+
+
+class _DefinitionSaid(BaseModel):
+    answer: str
+
+
+def term_asked(question: str) -> str:
+    """The word a "what is X?" question asks about: "What is a completed order?" → "completed order"."""
+    rest = _TERM_OPENER.sub("", question or "", count=1)
+    rest = _TERM_FILLER.sub(" ", rest)
+    return " ".join(re.findall(r"[A-Za-z0-9][\w'%&-]*", rest)).strip()
+
+
+def defined_answer(connection_id: str, question: str, provider) -> Optional[tuple[str, str]]:
+    """``(answer, term)`` when ``question`` asks what a word means and the platform holds a Definition of it, or an
+    approved metric that defines it — said in one call from what is held, never from the data; None otherwise (a word
+    nothing defines goes to the conversation, which looks for it)."""
+    from pramanyx.agent.origin_tools import explain_definition
+    from pramanyx.agent.question_shape import asks_what_a_term_means
+    if not asks_what_a_term_means(question):
+        return None
+    term = term_asked(question)
+    if not term:
+        return None
+    held = None
+    for word in dict.fromkeys([term, term[:-1] if term.endswith("s") and len(term) > 3 else term]):
+        got = explain_definition(connection_id, {"term": word})
+        if got.get("found"):
+            held = got
+            break
+    if held is None:
+        return None
+    import json as _json
+    try:
+        said = provider.complete(
+            system=("Say what a word means at this organisation, from the definitions given — the organisation's own "
+                    "Definition, or the approved metric that defines it. One to three plain sentences: what it is, what "
+                    "it counts or measures and with which filters, and that it is the organisation's definition. Never "
+                    "state a figure, never invent a rule the definitions do not hold, and never mention tools."),
+            user=f"Question: {question}\n\nDefinitions held:\n{_json.dumps(held, default=str)[:6000]}",
+            response_model=_DefinitionSaid, temperature=0.0)
+    except Exception as exc:  # noqa: BLE001 — the conversation answers it instead, as before
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the definition could not be said in one call; the conversation answers it",
+                 counter="converse.defined_answer")
+        return None
+    answer = str(getattr(said, "answer", "") or "").strip()
+    return (answer, term) if answer else None
 
 
 def _looked_up(question: str, shape: Optional[str], *, run: Callable, emit: Optional[Emit] = None,

@@ -866,6 +866,20 @@ class Ledger:
             return self._conn.execute(
                 "SELECT 1 FROM kv WHERE store=? LIMIT 1", (store,)).fetchone() is not None
 
+    def kv_latest(self, store: str, prefix: str = "") -> Optional[tuple[str, int]]:
+        """The most recently written key of ``store`` that starts with ``prefix``, and its ``seq`` — one index read, no
+        value decoded. A reader that keeps what it parsed under (key, seq) knows it is current without loading the store
+        (the ontology's shared read loaded every cached graph to pick one, many times per answer — 2026-11-30)."""
+        with self._lock:
+            if prefix:
+                row = self._conn.execute(
+                    "SELECT key, seq FROM kv WHERE store=? AND key >= ? AND key < ? ORDER BY seq DESC LIMIT 1",
+                    (store, prefix, prefix + "\uffff")).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT key, seq FROM kv WHERE store=? ORDER BY seq DESC LIMIT 1", (store,)).fetchone()
+        return (str(row[0]), int(row[1])) if row else None
+
     def kv_load_all(self, store: str) -> dict:
         """Whole store as a dict, oldest-first (parity with the JSON file whose
         insertion order encoded MRU — ``next(iter(d))`` is the eviction victim)."""

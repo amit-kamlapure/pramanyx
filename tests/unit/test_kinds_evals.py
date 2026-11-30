@@ -406,3 +406,24 @@ def test_the_daily_repeat_asks_the_quick_kinds_only_where_scheduled_model_work_i
     K.run_nightly()
     assert (conn, {"doors": ["web"], "baseline": True, "kinds": K.REPEAT_KINDS}) in started, \
         "the plain model is asked too: it tells a figure the data moved from one that moved on its own"
+
+
+def test_a_figure_that_moved_on_its_own_waits_in_the_inbox_and_a_later_hold_settles_it(stood_in):
+    """2026-11-30: "nothing in the app flags a figure that moved" — the newest step that moved is raised, once per run."""
+    from pramanyx.record.needs_you import figures_moved
+    conn, asked, drain, baseline_of = stood_in
+    K.generate(conn)
+    K._MOVED_CACHE.clear()
+    figures = iter([1200.0, 1350.0, 1350.0])
+    for i in range(2):
+        K.run(conn, doors=["web"], baseline=False, drain=lambda req: _seen(next(figures)), tokens=lambda t: None,
+              kinds={"figure"})
+    [m] = K.moved_figures(conn)
+    assert (m["door"], m["before"], m["after"]) == ("web", 1200.0, 1350.0)
+    rows, read = figures_moved(allowed={conn})
+    assert read and len(rows) == 1 and rows[0]["source"] == "figure_moved"
+    assert "gave 1,350 where it gave 1,200" in rows[0]["title"] and rows[0]["resolve"]["layer"] == "pairs"
+    assert figures_moved(allowed={"another"}) == ([], True), "a connection out of view raises nothing"
+    K.run(conn, doors=["web"], baseline=False, drain=lambda req: _seen(next(figures)), tokens=lambda t: None,
+          kinds={"figure"})
+    assert K.moved_figures(conn) == [], "the newest run held: the move is settled, not raised again"

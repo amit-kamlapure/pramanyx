@@ -3564,6 +3564,25 @@ def _answer_core(
         # we ask only for follow-ups and skip the narrative — same single call.
         _narrative_dict = None
         _narrative_worth_it = len(result.rows) >= 2 or (len(result.rows) == 1 and len(result.columns) >= 3)
+        # The semantic inspect (below) reads only the question, the statement and its rows, all known now: it runs
+        # beside the narrator rather than after it (2026-11-30: a 2 s call added to every quick answer's end). Its word
+        # is still said where it was, after the narrative, so the order of what a reader sees is unchanged.
+        _inspect_box: dict = {}
+        _inspect_thread = None
+        if _not_as_asked is None:
+            import contextvars as _cv
+            import threading as _th
+
+            def _inspect_work() -> None:
+                try:
+                    from pramanyx.sql.inspect import inspect as _inspect_sql
+                    _inspect_box["ir"] = _inspect_sql(question, final_sql, result.columns, result.rows,
+                                                      schema=_full_schema)
+                except Exception as exc:  # noqa: BLE001 — said where it is read, below
+                    _inspect_box["exc"] = exc
+            _inspect_thread = _th.Thread(target=_cv.copy_context().run, args=(_inspect_work,), daemon=True,
+                                         name="chat-inspect")
+            _inspect_thread.start()
         try:
             # Bounded sample: up to 20 rows × 8 columns. For a time series, weight toward the
             # most recent periods so the narrative leads with current state, not year-one.
@@ -3769,6 +3788,32 @@ def _answer_core(
                         from pramanyx.kernel.errors import tolerate
                         tolerate(exc, "narrative persistence is best-effort; it was already streamed this session",
                                  counter="chat.insight_persist")
+            # A one-figure answer that is a part of a whole says its share (LuxExperience, 2026-11-30: "801 cancelled
+            # orders" beside the plain model's "about 4% of the year's orders"): the whole is the same statement
+            # without the condition the question named, derived by code and run through the same door.
+            if (not _narrative_worth_it and len(result.rows) == 1 and len(result.columns or []) == 1
+                    and not result.error and final_sql):
+                try:
+                    from pramanyx.answer.part_of_whole import share_said, whole_of
+                    _whole = whole_of(final_sql, question, getattr(db, "dialect", "duckdb") or "duckdb")
+                    if _whole is not None:
+                        _wres = _execute_chat_sql(db, _whole.sql, label="chat-whole")
+                        if not _wres.error and _wres.rows and _wres.rows[0]:
+                            _share = share_said(result.rows[0][0], _wres.rows[0][0], _whole)
+                            if _share:
+                                _share = _apply_currency(sign_money(_share, result.columns or [], [[_wres.rows[0][0]]],
+                                                                   _units), _cur_sym, _cur_codes)
+                                _narrative_dict = {"narrative": _share, "anomalies": [], "trend": "",
+                                                   "confidence": "", "whole_sql": _whole.sql}
+                                emit("narrative", _narrative_dict)
+                                emit("insight", _narrative_dict)
+                                if _chat_inv_id:
+                                    from pramanyx.db.history import update_chat_turn_insight
+                                    update_chat_turn_insight(_chat_inv_id, _narrative_dict)
+                except Exception as exc:
+                    from pramanyx.kernel.errors import tolerate
+                    tolerate(exc, "the share of the whole is extra context; the figure stands without it",
+                             counter="chat.part_of_whole", conn_id=connection_id)
             if _pa.questions:
                 _followups = list(_pa.questions[:3])
                 emit("followups", {"questions": _followups})
@@ -3785,11 +3830,12 @@ def _answer_core(
         # cannot see what a repair did. The judge reads the statement that answers, so it runs on every answer the
         # result gate did not already rule on: one narrator call. It is grounded on the schema slice so it cannot
         # invent columns, and its word is a suspicion ("may"), where the gate's is a verdict.
-        if _not_as_asked is None:
+        if _inspect_thread is not None:
             try:
-                from pramanyx.sql.inspect import inspect as _inspect_sql
-                _ir = _inspect_sql(question, final_sql, result.columns, result.rows,
-                                   schema=_full_schema)
+                _inspect_thread.join()
+                if "exc" in _inspect_box:
+                    raise _inspect_box["exc"]
+                _ir = _inspect_box["ir"]
                 if not _ir.valid and _ir.issues:
                     emit("inspect_warning", {
                         "issues":        _ir.issues,

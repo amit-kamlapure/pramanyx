@@ -119,16 +119,17 @@ def _with_parent(parent: bool):
 
 def test_the_warning_names_the_table_that_carries_the_same_two_timestamps():
     r = execute_guarded(_with_parent(True), SHIP, query_id="q")
-    text = " ".join(r.caveats)
     assert ("Measure from the record each items row belongs to first — orders also carries "
             "shipped_at and created_at; leaving the backwards rows out keeps only the ones whose "
-            "timestamps happen to agree.") in text
+            "timestamps happen to agree.") in " ".join(r.guidance)
+    assert "Measure from" not in " ".join(r.caveats), "what to change is the model's; the reader is told the fact"
+    assert "a duration between them is negative there" in " ".join(r.caveats)
 
 
 def test_without_such_a_table_it_still_says_parent_first():
     r = execute_guarded(_with_parent(False), SHIP, query_id="q")
     assert ("Measure from the timestamps of the record each items row belongs to, if it carries "
-            "its own; leaving the backwards rows out") in " ".join(r.caveats)
+            "its own; leaving the backwards rows out") in " ".join(r.guidance)
 
 
 # ── A query re-run to correct a flagged one replaces it on the page ───────────────────
@@ -301,7 +302,7 @@ def test_the_warning_says_how_to_bring_the_parent_in_when_both_carry_its_key():
         ship = "2026-01-01 08:00" if i < 3 else "2026-01-03 08:00"
         conn._conn.execute(f"INSERT INTO order_items VALUES ({i}, TIMESTAMP '2026-01-02 08:00', TIMESTAMP '{ship}')")
     sql = "SELECT AVG(date_diff('hour', created_at, shipped_at)) AS hours FROM order_items"
-    text = " ".join(execute_guarded(conn, sql, query_id="q").caveats)
+    text = " ".join(execute_guarded(conn, sql, query_id="q").guidance)
     assert "orders also carries shipped_at and created_at (join it on order_id)" in text
 
 
