@@ -1175,10 +1175,13 @@ def converse(connection_id: str, question: str, *, extra_context: Optional[str] 
         if on_step is not None:
             on_step(step)
         return LoopResult(answer=str(looked.get("headline") or ""), steps=[step], stop_reason="answered")
-    tools = converse_tools(connection_id, emit=tool_emit, session_id=session_id,
-                           canvas_id=canvas_id, user_question=question, agent=agent,
-                           schema_scope=schema_scope, sheet=sheet, dashboard=dashboard, person=person,
-                           agent_call=agent_call, history=history)
+    # sent lean (2026-11-30): the data tools, the groups the question's words name, and `more_tools` for the rest — the 49
+    # tool definitions were ~8,900 tokens on every step (`agent/tool_groups.py`)
+    from pramanyx.agent.tool_groups import lean_roster
+    tools = lean_roster(converse_tools(connection_id, emit=tool_emit, session_id=session_id,
+                                       canvas_id=canvas_id, user_question=question, agent=agent,
+                                       schema_scope=schema_scope, sheet=sheet, dashboard=dashboard, person=person,
+                                       agent_call=agent_call, history=history), question)
     return run_tool_loop(
         provider,
         converse_system_prompt(connection_id, extra_context, question=question, agent=agent, shape=shape,

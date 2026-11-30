@@ -227,6 +227,11 @@ def _run_tool_loop(
     for call_index in range(budget):
         if finish_now is not None and finish_now():
             break
+        if len(tools) != len(by_name):
+            # a tool added to the roster mid-turn (`tool_groups.more_tools`): on the wire from this step
+            by_name = {t.name: t for t in tools}
+            wire = [t.as_wire() for t in tools]
+            menu = sorted(by_name)
         turn: ToolTurn = provider.complete_with_tools(
             system, asked, wire, history=history or None)
 

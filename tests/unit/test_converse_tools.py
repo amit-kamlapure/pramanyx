@@ -620,3 +620,24 @@ def test_run_sql_says_a_share_of_one_row_and_tells_the_model_how_to_total_first(
     assert any("100% only because its total was taken over the one row" in c for c in out["caveats"])
     assert any("SHARE OF ONE ROW" in w for w in out["what_to_change"]), "the fix is the model's, not the reader's"
     assert not any("CTE" in c for c in out["caveats"])
+
+
+def test_a_turn_sends_its_tools_lean_and_adds_a_group_when_the_conversation_needs_it():
+    """The user, 2026-11-30: "the prompt must be lean — just enough to give a direction". The conversation sent all 49
+    tool definitions (~8,900 tokens) on every step; a data question now starts with the data tools, a group its words
+    name, and `more_tools` for the rest, which adds a group from the next step."""
+    from pramanyx.agent.tool_groups import GROUPS, lean_roster
+    full = ct.converse_tools("c1")
+    lean = lean_roster(list(full), "What was revenue by product category last month?")
+    names = [t.name for t in lean]
+    assert "answer_question" in names and "run_sql" in names and names[-1] == "more_tools"
+    assert not {"draft_agent", "platform_audit", "draft_automation"} & set(names)
+    assert len(lean) < len(full)
+    more = lean[-1]
+    got = more.run({"group": "automations"})
+    assert "draft_automation" in got["added"] and "draft_automation" in [t.name for t in lean]
+    assert [t.name for t in lean][-1] == "more_tools"
+    weekly = [t.name for t in lean_roster(list(ct.converse_tools("c1")), "Email me revenue every Monday")]
+    assert "draft_automation" in weekly                                   # named by its words: there from the first step
+    every_grouped = {n for _p, ns in GROUPS.values() for n in ns}
+    assert every_grouped - {"delegate_task"} <= {t.name for t in full}    # every held-back tool is a real one (delegation is optional)
