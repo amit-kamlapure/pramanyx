@@ -276,3 +276,47 @@ def test_what_only_openais_platform_reads_is_sent_to_no_one_else(door, monkeypat
     monkeypatch.setattr(provider, "door_binding", lambda role: ("openai", "gpt-x", URL, KEY))
     _ask(door, store=False)
     assert json.loads(door["requests"][-1].content)["store"] is False
+
+
+FALLBACK_URL = "https://fallback.test/v1/chat/completions"
+
+
+def test_a_spent_allowance_is_answered_by_the_platforms_fallback(door, monkeypatch):
+    """One brain (2026-11-30): with the ChatGPT plan's allowance spent, the platform's own calls went on to the fallback
+    and every coworker turn failed with the plan's 429."""
+    monkeypatch.setattr(provider, "door_fallback_bindings",
+                        lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b: False)
+    marked: list = []
+    monkeypatch.setattr(provider, "_mark_quota_exhausted", lambda b: marked.append(b))
+
+    def reply(request):
+        if str(request.url) == URL:
+            return httpx.Response(429, json={"error": {"code": "subscription_sharing_usage_limit_exceeded",
+                                                       "message": "Your ChatGPT plan's usage limit is reached"}})
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "from the fallback"}}],
+                                         "usage": {"prompt_tokens": 5, "completion_tokens": 3}})
+    door["reply"] = reply
+    r = _ask(door)
+    assert r.status_code == 200 and r.json()["choices"][0]["message"]["content"] == "from the fallback"
+    assert [str(q.url) for q in door["requests"]] == [URL, FALLBACK_URL]
+    assert json.loads(door["requests"][1].content)["model"] == "fb/narrator-model"
+    assert marked == ["fakeprov"], "the spent primary cools down, as the platform's own calls mark it"
+    assert [rec["ok"] for rec in door["records"]] == [False, True]
+
+
+def test_a_primary_in_cooldown_is_not_asked_at_all(door, monkeypatch):
+    monkeypatch.setattr(provider, "door_fallback_bindings",
+                        lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b: b == "fakeprov")
+    r = _ask(door)
+    assert r.status_code == 200 and [str(q.url) for q in door["requests"]] == [FALLBACK_URL]
+
+
+def test_a_429_that_is_a_throttle_is_passed_through_not_failed_over(door, monkeypatch):
+    monkeypatch.setattr(provider, "door_fallback_bindings",
+                        lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b: False)
+    door["reply"] = lambda request: httpx.Response(429, json={"error": {"message": "slow down: too many requests"}})
+    r = _ask(door)
+    assert r.status_code == 429 and [str(q.url) for q in door["requests"]] == [URL]

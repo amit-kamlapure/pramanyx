@@ -3708,6 +3708,47 @@ def door_binding(role: Role) -> tuple[str, str, str, str]:
     return backend, model.strip(), base_url.rstrip("/") + "/chat/completions", key
 
 
+def door_fallback_bindings(role: Role) -> list[tuple[str, str, str, str]]:
+    """The bindings the model door falls back to for a role, in the platform's own order (`_fallback_candidates`:
+    keyed, the organisation's own, none in quota cooldown), each as `door_binding` gives one; a link with no model for
+    the role, or no chat-completions address, is skipped. One brain (2026-11-30): with the ChatGPT plan's allowance
+    spent, the platform's calls went on to the fallback and every coworker turn failed with the plan's 429."""
+    try:
+        primary, _model, _ = resolve_binding(role)
+        candidates = LLMProvider(primary, role)._fallback_candidates()
+    except Exception as exc:  # noqa: BLE001 — no chain read is no fallback, said by the caller's own refusal
+        logger.warning("door: the fallback chain could not be read: %s", exc)
+        return []
+    out: list[tuple[str, str, str, str]] = []
+    for b in candidates:
+        if b in SIGN_IN_BACKENDS:
+            continue
+        model = _fallback_model_for(b, role)
+        if not model:
+            continue
+        try:
+            base_url, key = endpoint_for(b)
+        except Exception:  # noqa: BLE001 — a key that cannot be read is a link that cannot serve
+            continue
+        if b == "ollama":
+            base_url = _ollama_openai_base(base_url)
+        if (base_url or "").strip():
+            out.append((b, model, base_url.rstrip("/") + "/chat/completions", key))
+    return out
+
+
+def door_quota_spent(backend: str, said: bytes = b"") -> bool:
+    """Whether `backend` is out of allowance: in its cooldown, or saying so now (then marked, as the platform's own
+    calls mark it)."""
+    if _in_quota_cooldown(backend):
+        return True
+    text = said.decode("utf-8", "replace").lower() if said else ""
+    if text and any(k in text for k in _QUOTA_EXHAUSTED_MSGS):
+        _mark_quota_exhausted(backend)
+        return True
+    return False
+
+
 def record_door_call(*, backend: str, model: str, role: str, prompt_tokens: Optional[int],
                      completion_tokens: Optional[int], ms: float, ok: bool = True,
                      error_class: Optional[str] = None, streamed: bool = False, caller: str = "") -> None:
