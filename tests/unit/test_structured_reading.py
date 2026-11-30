@@ -146,7 +146,10 @@ def test_the_door_reads_only_a_plain_question(conn, monkeypatch):
     from pramanyx.routers import investigations as inv
     monkeypatch.setattr("pramanyx.agent.grounding.dialect_of", lambda c, db=None: "duckdb")
     assert inv._read_completely(_req(), conn) is True
-    assert inv._read_completely(_req(question="How many orders are not cancelled?"), conn) is False, "partial"
+    assert inv._read_completely(_req(question="How many orders are not cancelled?"), conn) is True, \
+        "a few words for the core's model to add: still the core's"
+    assert inv._read_completely(_req(question="Why did the number of orders by status change?"), conn) is False, \
+        "why and what changed are the conversation's"
     assert inv._read_completely(_req(agent_id="a1"), conn) is False, "an agent's turn is the conversation's"
     assert inv._read_completely(_req(keep_going="go on"), conn) is False
     assert inv._read_completely(_req(focus={"kind": "dashboard", "dashboard": "d1"}), conn) is False, "on screen"

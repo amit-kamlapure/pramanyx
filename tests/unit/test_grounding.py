@@ -342,6 +342,9 @@ def test_a_list_of_label_value_pairs_is_read_pair_by_pair():
     browsers = [["Chrome", 90900], ["Safari", 36322], ["Firefox", 35968], ["IE", 9015]]
     assert ungrounded_label_values("Chrome led with 90900, followed by Safari (36322), Firefox (35968), IE (9015).",
                                    browsers) == []
+    platforms = [["Mytheresa", 2850890.61], ["YOOX", 1394182.90], ["MR PORTER", 1136421.85], ["THE OUTNET", 705514.24]]
+    assert ungrounded_label_values("In fiscal year 2025, GMV was 2850890.61 EUR for Mytheresa, 1394182.90 EUR for YOOX, "
+                                   "1136421.85 EUR for MR PORTER, and 705514.24 EUR for THE OUTNET.", platforms) == []
     # still caught: a value that is another label's
     assert ungrounded_label_values("Europe: 894, US: 1241.", regions) != []
     # still the next label's when nothing ends the pair: "the 12,145 shipped"

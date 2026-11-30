@@ -356,7 +356,10 @@ def _closer_label_before(text: str, start: int, end: int, label_at: int, label: 
     Returned": the count is Shipped's (theLook, 2026-11-29: a right answer was withheld as "returned=37574")."""
     mine = label_at - end
     head = text[max(0, start - mine - 1):start]
-    return any(other != label and re.search(r"(?<!\w)" + re.escape(other) + r"(?!\w)", head) for other in facts)
+    # not across a comma or a semicolon: "… 1,394,182.90 EUR for YOOX, 1,136,421.85 EUR for MR PORTER" — YOOX's pair ends
+    # at its comma, and the figure after it is MR PORTER's (2026-11-30: a right title withheld as "mr porter=705514")
+    return any(other != label and (hit := re.search(r"(?<!\w)" + re.escape(other) + r"(?!\w)", head))
+               and not re.search(r"[,;]", head[hit.end():]) for other in facts)
 
 
 def _closer_label_after(window: str, at: int, size: int, label: str, facts: dict) -> bool:

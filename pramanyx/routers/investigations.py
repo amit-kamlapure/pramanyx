@@ -5414,14 +5414,24 @@ async def investigate(req: InvestigateRequest, request: Request):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-#: The turn's line when the platform's structure answered the whole question.
-STRUCTURE_WHY = "Answered from your definitions: every word of the question is a metric or an object's part"
+#: The turn's line when the platform's structure read the question.
+STRUCTURE_WHY = "Answered from your definitions: the question names a metric or an object, and how it is cut"
+
+#: Words left over from a reading that ask for an analysis rather than a figure: such a question is the conversation's
+#: (or the analyst's), even when the platform reads the figure it is about.
+_ANALYTIC_WORDS = frozenset("why change changed compare compared comparison versus vs driver drove driving explain cause "
+                            "caused reason trend unusual stand stands insight".split())
+#: The most words a reading may leave for the core's model to add; more is a question of its own.
+_MOST_LEFT_FOR_THE_CORE = 3
 
 
 def _read_completely(req, conn_id: str) -> bool:
-    """Whether a plain question is read completely into the platform's structure (`agent/structured_reading`). Plain:
-    asked on nothing on screen, by no agent, not to keep going, not a follow-up of the turn before — those are the
-    conversation's to serve. Never raises: a question it cannot read is the conversation's, as before."""
+    """Whether a plain question is read into the platform's structure (`agent/structured_reading`) well enough for the
+    core: completely, or with at most a few words left for its model to add and none of them asking why, what changed
+    or how two things compare. Plain: asked on nothing on screen, by no agent, not to keep going, not a follow-up of the
+    turn before — those are the conversation's to serve. Never raises: a question it cannot read is the conversation's,
+    as before. (2026-11-30: a partial reading sent to the conversation cost its loop seven steps of ~17,500 characters
+    and the core twice — 155,000 characters for one figure.)"""
     if (getattr(req, "focus", None) is not None or req.agent_id or req.keep_going or req.insight_id or req.seed_sql
             or req.mode or (req.purpose or "") not in ("", "ask_again") or _sheet_ref(req)):
         return False
@@ -5432,7 +5442,10 @@ def _read_completely(req, conn_id: str) -> bool:
         from pramanyx.agent.grounding import dialect_of
         from pramanyx.agent.structured_reading import read
         r = read(req.question, conn_id, schema_scope=req.schema_name, dialect=dialect_of(conn_id))
-        return bool(r is not None and r.complete)
+        if r is None:
+            return False
+        left = [w for w in r.leftover if not w.startswith("(")]
+        return r.complete or (len(r.leftover) <= _MOST_LEFT_FOR_THE_CORE and not set(left) & _ANALYTIC_WORDS)
     except Exception as exc:  # noqa: BLE001 — the conversation serves it
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the door could not read the question into the platform's structure", counter="ask.structure_door",
