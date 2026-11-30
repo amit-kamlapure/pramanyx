@@ -42,6 +42,7 @@ GUARD_LABEL: dict[str, str] = {
     "warned_form": "A form people were warned off, checked",
     "metric_quality": "The governed metric's own quality checks said",
     "object_policy": "Read as your access policy allows",
+    "structured_reading": "Compiled from your definitions: the metric or the object the question names",
 }
 
 #: The action as a verb phrase — the sub-line under the label.

@@ -232,7 +232,7 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
     for ph in names[ent.id]:
         used |= set(ph)
     reach = [("", ent)] + [(lk.name, lk.target) for lk in object_links(graph, ent) if lk.to_one]
-    query: dict = {"object_type": ent.api_name or ent.id, "measures": [measure], "filters": [], "by": []}
+    query: dict = {"entity": ent.api_name or ent.id, "measures": [measure], "filters": [], "by": []}
     steps = [f"Read the approved metric {metric.label or metric.name}" if metric is not None
              else (f"Count {ent.display_name or ent.id} objects" if measure.get("agg", "").startswith("count")
                    else f"Take the {measure['agg']} of {mprop.replace('_', ' ')} over {ent.display_name or ent.id}")]
@@ -392,7 +392,7 @@ def _asked(question: str) -> str:
 
 
 def _names(e) -> list[list[str]]:
-    """How a question names an object type: its id, its display name, its table."""
+    """How a question names an entity: its id, its display name, its table."""
     out = {tuple(words(e.id)), tuple(words(e.display_name or "")), tuple(words(e.api_name or ""))}
     for t in e.source_tables or []:
         out.add(tuple(words(str(t).rsplit(".", 1)[-1])))

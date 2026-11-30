@@ -709,8 +709,9 @@ def metrics_named_in(question: str, connection_id: str,
         tolerate(exc, "metrics named in a question: the synonyms could not be read", counter="metrics.named_in")
         known_as = {}
     for m in list_metrics(connection_id=connection_id, schema_name=schema_name):
-        # "Average Order Value (AOV)" is named by "average order value" and by "AOV" alike (2026-11-30: "the average
-        # order value of completed orders" named no metric, and the answer re-derived it)
+        # a label's parenthesised acronym is optional, and a name of its own: a label "Xyz Abc Def (XAD)" is named by
+        # "xyz abc def" and by "XAD" alike (2026-11-30: a question that said the label without its acronym named no
+        # metric, and the answer re-derived it)
         label = str(m.label or "")
         short = [s for s in re.findall(r"\(([^)]+)\)", label) if _is_acronym(s)]
         for spelling in (m.name, label, re.sub(r"\s*\([^)]*\)", "", label), *short, *known_as.get(m.name, [])):

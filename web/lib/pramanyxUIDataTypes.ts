@@ -219,6 +219,10 @@ export const UNRENDERED_FRAMES: ReadonlySet<string> = new Set([
   // `agent/governed_metric.py`): read by the eval target, so the metric bar counts the answers that used the engine;
   // a reader sees it on the Trust Receipt (`guard:governed_metric`), beside the statement it ran.
   "governed_metric",
+  // How the platform read the question before any model wrote SQL (2026-11-30, `agent/structured_reading.py`): its path
+  // (complete / partial), its source and the words a model was asked to add. Read by the evals and the live checks; a
+  // reader sees it on the Trust Receipt (`guard:structured_reading`).
+  "structured",
 ]);
 
 /**

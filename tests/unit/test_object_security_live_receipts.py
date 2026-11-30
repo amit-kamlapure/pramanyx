@@ -276,14 +276,20 @@ class _Coder:
         return _ChatAnswer(sql=self.sql, headline="There are orders.")
 
 
-def _quick(monkeypatch, db, coder: _Coder):  # noqa: F811
+#: A question the platform's structure does not read (`agent/structured_reading`: no count, no average), so the model
+#: writes its SQL and these tests read what it was handed. "How many orders are there by status" the platform answers
+#: itself since 2026-11-30, with no model shown anything — `test_the_platforms_own_answer_is_read_as_the_reader_may`.
+MODEL_QUESTION = "list the orders by status"
+
+
+def _quick(monkeypatch, db, coder: _Coder, question: str = MODEL_QUESTION):  # noqa: F811
     """Run the quick body's whole pipeline on the samples database with ``coder`` as its model."""
     from pramanyx.routers.investigations import _answer_core
     monkeypatch.setattr("pramanyx.llm.provider.get_provider", lambda role="coder", *a, **k: coder)
     monkeypatch.setattr("pramanyx.db.connection.open_connection_for_with_schema", lambda *a, **k: _Borrowed(db))
     frames: list = []
     try:
-        result = _answer_core("how many orders are there by status", CONN, [], skip_clarify=True,
+        result = _answer_core(question, CONN, [], skip_clarify=True,
                               emit=lambda kind, payload: frames.append((kind, payload)))
     except _NoModel:
         result = None
@@ -327,3 +333,21 @@ def test_the_quick_body_says_the_policy_its_read_was_narrowed_or_refused_by_on_t
     narrowed = [c for c in told["answered"] if "only the Order objects user:ana may see are shown" in c]
     refused = [c for c in told["query_failed"] if MASKED_FOR_ANA in c]
     assert len(narrowed) == 1 and len(refused) == 1, told
+
+
+def test_the_platforms_own_answer_is_read_as_the_reader_may(sql_door, borrowed, as_reader, db, monkeypatch):  # noqa: F811
+    """A question the platform answers from its structure (no SQL written by a model) is read through the same door: the
+    rows a reader may not see are not counted, and the answer says so."""
+    from pramanyx.answer.envelope import EnvelopeFolder
+    as_reader("ana")
+    coder = _Coder()
+    result, frames = _quick(monkeypatch, db, coder, "how many orders are there by status")
+    assert coder.prompts == [], "the platform compiled it; no model was asked for SQL"
+    assert result is not None and result.outcome == "answered", result
+    shown = [p for k, p in frames if k == "rows"]
+    statuses = {str(r[0]).lower() for p in shown for r in (p.get("rows") or [])}
+    assert statuses and statuses <= {"delivered", "shipped"}, statuses
+    folder = EnvelopeFolder(question="how many orders are there by status", connection_id=CONN)
+    for kind, payload in frames:
+        folder.feed(kind, payload)
+    assert any("only the Order objects user:ana may see are shown" in c for c in folder.finish().caveats)

@@ -155,6 +155,7 @@ def test_a_governed_metric_is_computed_one_way_the_compiler_only_for_what_none_g
 
     from pramanyx.routers import investigations as inv
     src = inspect.getsource(inv._answer_core)
-    assert src.index("_governed_reference(") < src.index("compile_question(")
-    assert "if _governed is None:" in src and 'not getattr(_cc[1], "metric", "")' in src
+    # since 2026-11-30 the governed metric is read with the question's structure (`agent/structured_reading`), first
+    assert src.index("_read_structure(") < src.index("compile_question(")
+    assert "if _reading is None:" in src and 'not getattr(_cc[1], "metric", "")' in src
     assert "PRAMANYX_COMPILER\", " not in src
