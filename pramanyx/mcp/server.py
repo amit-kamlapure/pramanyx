@@ -47,6 +47,8 @@ How to use this server:
 6. When an answer was slow or wrong, debug it: `list_runs` → `inspect_run` (where the time
    went, what it cost, what failed) → `read_run_span` for the one span that matters. Do not
    ask for a whole trace; the summary plus one span is the surface, by design.
+7. Tools for other work — the platform itself (including the three above), agents, automations, the
+   Record — are listed when you ask for their group with `more_tools`.
 
 Every answer is auditable: `ask` and `deep_analysis` results carry a `receipt` with the
 executed SQL, the input tables, and the trust guards that fired.
@@ -109,13 +111,21 @@ class PolicedFastMCP(FastMCP):
         finally:
             CURRENT_CALLER.reset(token)
         out = []
+        close_idle_groups()
+        held: dict[str, list[str]] = {}
         for t in await super().list_tools():
             level = tool_level(t.name)
             if not (policy.allows_tool(t.name) and policy.allows_level(level)):
                 continue
             if not callers.admits(grant, t.name):          # ED-2 — the caller's own grant narrows the list
                 continue
+            group = held_group(t.name)
+            if group:                                      # sent lean: a call away, through `more_tools`
+                held.setdefault(group, []).append(t.name)
+                continue
             out.append(t.model_copy(update={"annotations": tool_annotations(level)}))
+        out = [t if t.name != MORE_TOOLS else t.model_copy(update=more_tools_said(held)) for t in out
+               if t.name != MORE_TOOLS or held]
         self._watch_the_policy_for(self._session())
         return out
 
@@ -158,11 +168,14 @@ class PolicedFastMCP(FastMCP):
                         CODE_AREA, tool=name, policy_level=policy.level,
                         detail=f"the tool works in {tool_area(name)}, which this principal's grant does not admit")))
             token = CURRENT_TOOL.set(name)
+            opened = frozenset(_opened)
+            keep_open(name)
             try:
                 return await super().call_tool(name, arguments)
             finally:
                 CURRENT_TOOL.reset(token)
-                if await refresh_live_tools():
+                close_idle_groups()
+                if await refresh_live_tools() or frozenset(_opened) != opened:
                     await self._say_the_list_changed()
         finally:
             CURRENT_CALLER.reset(caller_token)
@@ -253,6 +266,82 @@ def forget_policy() -> None:
 
 
 mcp = PolicedFastMCP("Pramanyx", instructions=_INSTRUCTIONS)
+
+
+# ── Sent lean (2026-12-02): the tools for work other than a question about the data are a call away ──
+#
+# Measured at the model door that day: every coworker call carried 88 tool definitions, 91,734 characters, ten times
+# its own system prompt, to answer "revenue by category last month". The Ask panel had held the same tools back since
+# 2026-11-30 (`agent/tool_groups.py`); the coworker now holds back the same groups, behind the same `more_tools`. A
+# client keeps one connection for all of a person's conversations, so a group opened in one is listed in every one;
+# it is closed again once nothing in it has been called for `_OPEN_FOR`, and the list says so (`tools/list_changed`).
+# Who may call what is unchanged: a held tool is listed later, never allowed more, and one called while held (a
+# conversation that remembers it) runs as it would have and opens its group.
+
+MORE_TOOLS = "more_tools"
+_OPEN_FOR = 30 * 60.0
+#: group → when a tool in it was last opened or called (monotonic seconds).
+_opened: dict[str, float] = {}
+#: Tools a live roster adds, by the roster: an agent is asked as an agent, an exposed automation is an automation.
+_ROSTER_GROUP = {"agents": "agents", "grounding": "agents", "automations": "automations"}
+
+
+def group_of(name: str) -> str:
+    """The group a tool is held back in, or "" for one every conversation is given."""
+    from pramanyx.agent.tool_groups import group_of as panel_group
+    return panel_group(name) or _ROSTER_GROUP.get(_DYNAMIC.get(name, ""), "")
+
+
+def held_group(name: str) -> str:
+    """The group holding this tool back right now, or "" when it is listed."""
+    group = group_of(name)
+    return group if group and group not in _opened else ""
+
+
+def keep_open(name: str, now: Optional[float] = None) -> None:
+    """A call to a grouped tool keeps its group listed; one called while held opens it."""
+    import time as _time
+    group = group_of(name)
+    if group:
+        _opened[group] = _time.monotonic() if now is None else now
+
+
+def close_idle_groups(now: Optional[float] = None) -> bool:
+    """Close every group nothing has been called in for `_OPEN_FOR`. True when one closed."""
+    import time as _time
+    now = _time.monotonic() if now is None else now
+    idle = [g for g, at in _opened.items() if now - at >= _OPEN_FOR]
+    for g in idle:
+        _opened.pop(g, None)
+    return bool(idle)
+
+
+def more_tools_said(held: dict[str, list[str]]) -> dict:
+    """`more_tools` as listed: the groups held back right now, each with what it is for and its tools."""
+    from pramanyx.agent.tool_groups import GROUPS
+    groups = sorted(held)
+    return {
+        "description": ("Tools for work other than answering a question about the data, listed when a conversation "
+                        "needs them. Call with a group; its tools are listed from your next step. Groups: "
+                        + "; ".join(f"{g} — {GROUPS[g][0]} ({', '.join(sorted(held[g]))})" for g in groups) + "."),
+        "inputSchema": {"type": "object", "properties": {"group": {"type": "string", "enum": groups}},
+                        "required": ["group"]},
+    }
+
+
+@mcp.tool(name=MORE_TOOLS)
+async def more_tools(group: Annotated[str, Field(description="A group this tool's description names.")]) -> dict:
+    """Tools for work other than answering a question about the data, listed when a conversation needs them."""
+    from pramanyx.agent.tool_groups import GROUPS
+    if group not in GROUPS:
+        return {"added": [], "summary": f"No such group. Groups: {', '.join(sorted(GROUPS))}."}
+    already = group in _opened
+    import time as _time
+    _opened[group] = _time.monotonic()
+    names = sorted(n for n in getattr(mcp._tool_manager, "_tools", {}) if group_of(n) == group)
+    return {"added": [] if already else names,
+            "summary": (f"The {group} tools are already listed." if already
+                        else f"Added the {group} tools; use them from your next step.")}
 
 
 @mcp.tool()

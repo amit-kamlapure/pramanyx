@@ -135,6 +135,10 @@
       "description": "One background job: its agent, state and cost."
     },
     {
+      "name": "more_tools",
+      "description": "Lists a group of tools for work other than a question about the data, when a conversation needs it."
+    },
+    {
       "name": "cancel_job",
       "description": "Cancel a running background job."
     },

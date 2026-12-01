@@ -117,6 +117,9 @@ _ROWS: tuple[Ability, ...] = (
     Ability("platform_traces", "Read the platform's traces", "read", BOTH),
     Ability("platform_premortem", "Read the platform's pre-mortem", "read", BOTH),
     Ability("platform_audit", "Read the audit log", "read", BOTH),
+    # 2026-12-02 — the tools for work other than a question about the data are held back until a turn needs them
+    Ability("more_tools", "Reached for more tools", "read", BOTH, which=("group",),
+            only_when="some tools are held back until the conversation needs them"),
     Ability("list_jobs", "Listed the jobs", "read", COWORKER_ONLY),
     Ability("get_job", "Checked on a job", "read", COWORKER_ONLY, which=("job_id", "id")),
     Ability("list_runs", "Listed recent runs", "read", COWORKER_ONLY),
@@ -183,6 +186,9 @@ ABILITIES: dict[str, Ability] = {a.name: a for a in _ROWS}
 DECLARED_IN_EACH_PLACE: frozenset[str] = frozenset({
     "deep_analysis", "search_graph", "describe_entity", "list_findings", "get_briefing", "get_table_health",
     "list_trusted_queries", "list_areas", "describe_area",
+    # 2026-12-02 — the panel's turn holds its tools back in `agent/tool_groups.py`, the MCP server in `mcp/server.py`;
+    # both read the one list of groups
+    "more_tools",
 })
 
 #: Abilities a place adds at start-up, by family: named by the install's own agents, automations and ontology, so they

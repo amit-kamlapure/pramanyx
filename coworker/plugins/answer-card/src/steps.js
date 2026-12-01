@@ -38,6 +38,7 @@ export const DOES = {
   read_run_span: ["Read one step of a run", ["span_id"]],
   get_job: ["Checked on a job", ["job_id", "id"]],
   list_jobs: ["Listed the jobs", []],
+  more_tools: ["Reached for more tools", ["group"]],
   read_claims: ["Read the Record", ["subject", "kind"]],
   read_contract: ["Read the agent contract", []],
   read_restatements: ["Read what was restated", []],
