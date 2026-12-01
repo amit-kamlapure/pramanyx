@@ -25036,6 +25036,7 @@ export interface components {
              * @default
              */
             metric: string;
+            minus?: components["schemas"]["MeasureTerm"] | null;
             /**
              * Name
              * @default

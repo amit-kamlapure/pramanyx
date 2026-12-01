@@ -37,7 +37,7 @@ what was is were are be the a an how many much number of count in each by per fo
 have has had been with that it its their and or to from on at me us show tell give please our my total distinct
 largest first highest lowest worst best top rounded decimal decimals eur euro euros usd dollar dollars amount
 came placed signed up opened left hold contained bring brings most least fewest average mean sum value values all overall
-list get see find i we you doe
+list get see find i we you doe s
 """.split())
 _PERIOD_WORDS = frozenset("""last past previous prior this current yesterday today day days week weeks month months
 quarter quarters year years to date ytd mtd qtd so far over during since""".split())
@@ -140,8 +140,11 @@ def _metric_reading(question, connection_id, m, *, schema_scope, dialect, clock)
             used |= _PERIOD_WORDS | _MONTHS
         for table in getattr(m, "tables", None) or []:       # "customer service tickets": its table's own words
             used |= set(words(str(table).rsplit(".", 1)[-1]))
+        for _what, said in getattr(ref, "narrowed", None) or []:   # a declared rule, a fiscal year: read, not left over
+            used |= set(words(said))
         leftover = _leftover(seq, used)
-        if _period_said(question) and not ref.start and not re.search(r"\d{4}-\d\d-\d\d", ref.sql or ""):
+        fiscal = any(what.startswith("fiscal year") for what, _said in getattr(ref, "narrowed", None) or [])
+        if _period_said(question) and not ref.start and not fiscal and not re.search(r"\d{4}-\d\d-\d\d", ref.sql or ""):
             leftover.append("(the period)")
         cut = ", ".join(x for x in (f"by {', '.join(ref.by)}" if ref.by else "", f"by {ref.grain}" if ref.grain else "",
                                     f"from {ref.start} up to {ref.end}" if ref.start else "") if x)
@@ -170,6 +173,8 @@ def _steps_metric(ref) -> list[str]:
     steps = [f"Read the approved metric {ref.label}" + (f": {ref.means}" if ref.means else "")]
     if ref.filters:
         steps.append("Keep its own filters: " + "; ".join(ref.filters))
+    for what, _said in getattr(ref, "narrowed", None) or []:
+        steps.append(f"Keep only {what}")
     if ref.by:
         steps.append("Group by " + ", ".join(p.split(".")[-1].replace("_", " ") for p in ref.by))
     if ref.grain:
@@ -190,6 +195,10 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
     q = _asked(question)
     seq = words(q)
     names = {e.id: _names(e) for e in graph.entities.values()}
+    from pramanyx.ontology.industry_words import for_connection
+    industry = for_connection(q, graph, connection_id)
+    for r in industry.read:                       # "items", read as the order line: its name in this question
+        names.setdefault(r.entity, []).append(words(r.text))
     used: set[str] = set()
 
     # 1. what is measured, and of which object
@@ -236,6 +245,7 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
     steps = [f"Read the approved metric {metric.label or metric.name}" if metric is not None
              else (f"Count {ent.display_name or ent.id} objects" if measure.get("agg", "").startswith("count")
                    else f"Take the {measure['agg']} of {mprop.replace('_', ' ')} over {ent.display_name or ent.id}")]
+    steps[:0] = industry.steps()
 
     # 2. a segment it names — the ones the compiler accepts: verified on the entity, or derived by a declared rule
     for sname in sorted(_segments(graph, ent), key=len, reverse=True):
@@ -246,6 +256,16 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
             used |= set(sw) | {alt[w] for w in sw if w in alt}
             steps.append(f"Keep the {sname.replace('_', ' ')} segment")
             break
+
+    # 2b. a declared rule it names that these objects reach ("orders placed by VIP customers", "EU markets"): its
+    # filters, from this object — the rule a segment already applied is not applied twice
+    from pramanyx.ontology.framing import rules_named
+    for r in rules_named(q, graph, ent.id):
+        if r.id == query.get("segment"):
+            continue
+        query["filters"].extend(r.filters)
+        used |= set(words(r.matched)) | set(words(r.about))
+        steps.append(f"Keep only the declared rule {r.label}")
 
     # 3. "not <verb>": its <verb>_at / <verb>_date is empty; a fiscal year on a fiscal_year column
     for mt in re.finditer(r"\bnot (?:been |yet |ever )?([a-z]+)", q, re.I):

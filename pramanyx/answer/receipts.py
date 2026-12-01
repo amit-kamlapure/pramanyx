@@ -43,6 +43,7 @@ GUARD_LABEL: dict[str, str] = {
     "metric_quality": "The governed metric's own quality checks said",
     "object_policy": "Read as your access policy allows",
     "structured_reading": "Compiled from your definitions: the metric or the object the question names",
+    "time_limit": "The answer's time was spent: what it did not do, said",
 }
 
 #: The action as a verb phrase — the sub-line under the label.
@@ -61,6 +62,8 @@ ACTION_VERB: dict[str, str] = {
     "referred": "gave it to the repair as a pointer, not as ground",
     "narrowed": "narrowed it to the rows you may see",
     "refused": "refused it — it reads what you may not see",
+    "answered_at_the_limit": "answered at the time limit, and said what it left undone",
+    "as_it_stands": "gave the platform's statement as it stands",
 }
 
 #: How much of a receipt's detail a page line carries.

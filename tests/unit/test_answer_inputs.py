@@ -212,3 +212,20 @@ def test_the_public_receipt_says_what_was_given_the_path_taken_and_the_caveats()
     assert pub["given"] == {"definition": ["Revenue"]}
     assert pub["path"] == {"kind": "open", "depth": "deep", "engine": "analyst", "why": "an open question"}
     assert "figures after 25 Nov are provisional" in pub["caveats"]
+
+
+def test_a_definition_the_question_names_outright_is_given_whatever_a_vector_says(monkeypatch):
+    """theLook, 2026-12-01: "How did “Repeat buyer” change over the last 30 days?" cleared no similarity threshold, the
+    vector search returned nothing, and the answer was given no definition of the word it was asked about."""
+    from types import SimpleNamespace as NS
+
+    from pramanyx.semantic import connection_kb as K
+    repeat = NS(id="e1", title="Repeat buyer", connection_id="c1", area="customers")
+    other = NS(id="e2", title="Active customer", connection_id="c1", area="customers")
+    monkeypatch.setattr(K, "load_entries", lambda c: [repeat, other])
+    monkeypatch.setattr(K, "_area_entries_or_none", lambda c, own: [])
+    monkeypatch.setattr(K, "_ranked_entries", lambda q, c, entries, k: [])          # the vector cleared nothing
+    assert K._relevant_entries("How did “Repeat buyer” change over the last 30 days?", "c1") == [repeat]
+    assert K._relevant_entries("How did repeat buyers change?", "c1") == [], "a plural is the ranker's to find"
+    monkeypatch.setattr(K, "_ranked_entries", lambda q, c, entries, k: [other, repeat])
+    assert K._relevant_entries("Is a Repeat buyer an active customer?", "c1", 3) == [repeat, other], "named first"

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -521,6 +522,27 @@ def _relevant_entries(question: str, connection_id: str, top_k: int = _TOP_K) ->
     entries = own + _area_entries_or_none(connection_id, own)
     if not entries:
         return []
+    # A Definition the question names outright is relevant whatever a vector says: theLook, 2026-12-01 — "How did “Repeat
+    # buyer” change over the last 30 days?" cleared no similarity threshold, and the answer was given no definition of
+    # the very word it was asked about. Named first; the ranked rest after.
+    named = _named_in(question, entries)
+    return (named + [e for e in _ranked_entries(question, connection_id, entries, top_k) if e not in named])[:max(
+        top_k, len(named))]
+
+
+def _named_in(question: str, entries: list) -> list:
+    """The entries whose title the question says as a phrase ("repeat buyer" in "How did “Repeat buyer” change …")."""
+    said = " " + " ".join(re.findall(r"[a-z0-9]+", (question or "").lower())) + " "
+    out = []
+    for e in entries:
+        title = " ".join(re.findall(r"[a-z0-9]+", str(getattr(e, "title", "") or "").lower()))
+        if title and f" {title} " in said and e not in out:
+            out.append(e)
+    return out
+
+
+def _ranked_entries(question: str, connection_id: str, entries: list, top_k: int) -> list:
+    """The entries ranked by relevance to the question: vector ⊕ BM25 where the vector index answers, else lexical."""
     try:
         from pramanyx.semantic.embedder import embed_one
         from pramanyx.semantic.lexical import hybrid_rerank

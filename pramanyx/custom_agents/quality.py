@@ -152,6 +152,19 @@ def _coarser(cell: str, generated: set[str]) -> bool:
     return False
 
 
+def _written_to_a_place(v: Any) -> bool:
+    """A whole value the reference wrote with a decimal place — 41.0 as a float, a Decimal('41.0') or the text "41.0"
+    (a warehouse hands ROUND(AVG(age), 1) back as any of the three) — never an integer, which may be a count."""
+    from decimal import Decimal
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, float):
+        return v.is_integer()
+    if isinstance(v, Decimal):
+        return v == v.to_integral_value() and v.as_tuple().exponent < 0
+    return isinstance(v, str) and bool(re.fullmatch(r"-?\d+\.0+", v.strip()))
+
+
 def results_match(ref_rows: list, gen_rows: list) -> bool:
     """The golden passes when the generated result carries the reference result:
     identical normalized sets, or the reference's values all present per-row in
@@ -175,7 +188,7 @@ def results_match(ref_rows: list, gen_rows: list) -> bool:
     # a float the reference rounded to a whole value — ROUND(AVG(age), 1) = 41.0 — normalises to "41" and lost its place
     # (theLook, 2026-11-30: 41.01 against 41.0 scored wrong); a count, an integer, keeps no such place
     whole_floats = {_num(float(v)) for r in ref_rows for v in (r.values() if isinstance(r, dict) else (r or []))
-                    if isinstance(v, float) and v.is_integer()}
+                    if _written_to_a_place(v)}
     used: set[int] = set()
     for ref_row in ref_n:
         need = set(ref_row)

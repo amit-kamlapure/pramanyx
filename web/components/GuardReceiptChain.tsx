@@ -58,6 +58,7 @@ const GUARD_LABEL: Record<string, string> = {
   metric_quality: "The governed metric's own quality checks said",
   object_policy: "Read as your access policy allows",
   structured_reading: "Compiled from your definitions: the metric or the object the question names",
+  time_limit: "The answer's time was spent: what it did not do, said",
 };
 
 /** The mechanism's short name, for its chip. */
@@ -90,6 +91,7 @@ const GUARD_SHORT: Record<string, string> = {
   metric_quality: "metric quality",
   object_policy: "access policy",
   structured_reading: "your definitions",
+  time_limit: "time limit",
 };
 
 /** A repair means the check ran and the figure survived it; a flag or a caveat means the check
@@ -116,6 +118,8 @@ const ACTION_VERB: Record<string, string> = {
   referred: "gave it to the repair as a pointer, not as ground",
   narrowed: "narrowed it to the rows you may see",
   refused: "refused it — it reads what you may not see",
+  answered_at_the_limit: "answered at the time limit, and said what it left undone",
+  as_it_stands: "gave the platform's statement as it stands",
 };
 
 function truncate(s: string, n = 90): string {

@@ -289,7 +289,10 @@ def last_resort_sql_system() -> str:
         "You are a concise data analyst. Write exactly one correct SELECT statement that answers the question, using "
         "only the tables and columns given. An approved metric's definition given is the organisation's: use it as "
         "written, with its filters. A verified query given for this question is the shape to follow. Count periods by "
-        "the dates TODAY gives. Never add a LIMIT the question does not ask for; round computed decimals to 2. "
+        "the dates TODAY gives. Keep the measure the question names in its own unit: a margin is revenue minus cost, an "
+        "amount, unless the question asks for a percentage. A condition on the thing counted reads that thing's own "
+        "columns (an item's status, not its order's). Never add a LIMIT the question does not ask for; round computed "
+        "decimals to 2. "
         "Return: sql; headline — one sentence, at most 14 words, naming the subject and the measure, no figures; "
         + _chart_vocab_grammar()
         + "intent — one sentence starting 'You want to see'; approach — 3 to 5 plain steps, at most 15 words each."

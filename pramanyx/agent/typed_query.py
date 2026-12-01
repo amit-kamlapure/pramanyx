@@ -42,7 +42,8 @@ unanswerable — "" when you wrote a query, else what one object query cannot ex
 The query's shape:
 {"object_type": <an entity>, "measures": [{"name": <output name>, "agg": "count"|"count_distinct"|"sum"|"avg"|"min"|"max",
   "path": <property, or link.property>, "metric": <an approved metric's name, instead of agg and path>,
-  "where": [<filter>], "divide_by": {<a measure term>}, "scale": 100 for a percentage, "decimals": <n>}],
+  "where": [<filter>], "minus": {<a measure term>}, "divide_by": {<a measure term>}, "scale": 100 for a percentage,
+  "decimals": <n>}],
  "filters": [{"path": <property or link.property>, "op": "="|"!="|"in"|"not_in"|">"|">="|"<"|"<="|"is_null"|"not_null",
    "value": <v> | "values": [..], "value_path": <another property, to compare two properties>}],
  "segment": <a segment's name>, "by": [<property or link.property>], "time": <a timestamp property>,
@@ -51,7 +52,8 @@ The query's shape:
 
 Use only names in the catalog. Count the entity the question counts. Reach another entity's property through a to-one
 link, as link.property. A share or a percentage is one measure with "where", divided by the same measure without it,
-scale 100. A value a property holds is written exactly as the catalog lists it. When an approved metric is what the
+scale 100. A margin or a difference is one measure "minus" another; it stays an amount unless the question asks for a
+percentage. A condition on the thing counted reads that thing's own properties (an item's status, not its order's). A value a property holds is written exactly as the catalog lists it. When an approved metric is what the
 question asks for, use it by name; its definition is the organisation's. A period is the dates TODAY gives."""
 
 
@@ -91,13 +93,21 @@ def _words(text: str) -> set[str]:
     return out
 
 
-def _chosen(question: str, graph: Any, named_metrics: list) -> list:
-    """The entities the question names — by their own words or a property's — and those their to-one links reach."""
+def _chosen(question: str, graph: Any, named_metrics: list, industry: Any = None) -> list:
+    """The entities the question names — by their own words, an industry word read as them (every candidate of one
+    nothing settled), or a property's — and those their to-one links reach."""
     from pramanyx.semantic.object_query import object_links
     said = _words(question)
+    industry_named: dict[str, set] = {}
+    for r in getattr(industry, "read", None) or []:
+        industry_named.setdefault(r.entity, set()).update(_words(r.text))
+    for u in getattr(industry, "unsettled", None) or []:
+        for c in u.candidates:
+            industry_named.setdefault(c, set()).update(_words(u.text))
     scored = []
     for e in graph.entities.values():
         own = _words(e.id) | _words(e.display_name or "") | _words(getattr(e, "api_name", "") or "")
+        own |= industry_named.get(e.id, set())
         for t in e.source_tables or []:
             own |= _words(str(t).rsplit(".", 1)[-1])
         props = sum(1 for p in (e.properties or {}) if (pw := _words(p) - {"eur", "usd", "id"}) and pw <= said)
@@ -124,7 +134,9 @@ def catalog_for(question: str, connection_id: str, *, schema_scope: Optional[str
     if graph is None or not graph.entities:
         return "", [], graph
     named = [m for m in metrics_named_in(question, connection_id, schema_scope) if getattr(m, "status", "") == "approved"]
-    chosen = _chosen(question, graph, named)
+    from pramanyx.ontology.industry_words import for_connection
+    industry = for_connection(question, graph, connection_id)
+    chosen = _chosen(question, graph, named, industry)
     if not chosen:
         return "", [], graph
     try:
@@ -163,6 +175,8 @@ def catalog_for(question: str, connection_id: str, *, schema_scope: Optional[str
             lines.append(f"  segments: {', '.join(t['segments'])}")
         if t.get("metrics"):
             lines.append(f"  approved metrics: {', '.join(t['metrics'])}")
+    for said in industry.steps():                    # how a word nobody here confirmed was read, or that it was not
+        lines.append(f"WORD: {said}")
     for m in named[:3]:
         filters = [str(f) for f in (m.filters or [])]
         lines.append(f"APPROVED METRIC {m.name} ({m.label}), the organisation's definition: "
@@ -197,7 +211,10 @@ def ask(question: str, connection_id: str, *, dialect: str = "duckdb", schema_sc
         overlay = None
     from pramanyx.kernel.clock import fiscal_start
     asked = user
+    from pramanyx.agent import deadline as _deadline
     for _ in range(1 + REPAIRS):
+        if out.attempts and _deadline.skip("another try at the typed query (the last resort wrote the statement)"):
+            break
         out.attempts += 1
         out.chars += len(SYSTEM) + len(asked)
         reply: _Reply = provider.complete(system=SYSTEM, user=asked, response_model=_Reply)

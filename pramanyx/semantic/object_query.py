@@ -24,7 +24,8 @@ applied BY CONSTRUCTION instead of checked afterwards:
   distinct counts do not add. A condition through a to-many link keeps the objects with at least
   one matching linked row (EXISTS) — the set is filtered, never multiplied.
 * **N:N is refused both ways** — no join or pre-aggregation over it is safe.
-* **A ratio is a ratio of aggregates** (`divide_by`), never an average of row ratios.
+* **A ratio is a ratio of aggregates** (`divide_by`), never an average of row ratios; a difference is a difference of
+  aggregates (`minus`), each aggregated at its own grain first.
 * **A property from a further binding (ON-1b) is read through a LEFT JOIN on the object's key** — and only when the
   binding was measured one row per object; an unmeasured or refuted binding is refused. A TIMESERIES binding is
   joined as each object's LATEST row (ON-5, `pramanyx.ontology.timeseries`): the reduction is one row per object by
@@ -159,6 +160,10 @@ class ObjectMeasure(MeasureTerm):
     name: str = ""
     #: A ratio of AGGREGATES: this term ÷ that term, each aggregated first.
     divide_by: Optional[MeasureTerm] = None
+    #: A difference of AGGREGATES: this term − that term, each aggregated first (a margin: revenue − cost), before any
+    #: `divide_by` — (revenue − cost) ÷ revenue is a margin's share (2026-12-01: "gross margin by department" had no way
+    #: to be one query).
+    minus: Optional[MeasureTerm] = None
     scale: float = 1.0                     # 100 for a percentage
     decimals: Optional[int] = None
 
@@ -2583,9 +2588,14 @@ class _Compiler:
                 expr = self.term(scope, m, label)
             finally:
                 self._per_moment = ""
-            if m.divide_by is not None and "__stmt" in expr:
+            if (m.divide_by is not None or m.minus is not None) and "__stmt" in expr:
+                done = "divided again" if m.divide_by is not None else "subtracted from"
                 raise ObjectQueryRefused(f"{label}: a keyed metric is a whole statement, its own ratio if it is one — "
-                                         "it is not divided again")
+                                         f"it is not {done}")
+            if m.minus is not None:
+                less = self.term(scope, m.minus, f"{label} −")
+                expr = f"({expr}) - ({less})"
+                self.plan.append(f"{label}: a difference of the two aggregates")
             if m.divide_by is not None:
                 den = self.term(scope, m.divide_by, f"{label} ÷")
                 expr = f"1.0 * ({expr}) / NULLIF({den}, 0)"

@@ -592,6 +592,13 @@ def _to_one_paths(graph: OntologyGraph, start: OntologyEntity, hops: int) -> lis
     return out
 
 
+def to_one_reach(graph: OntologyGraph, entity_id: str, hops: int = DEFAULT_HOPS) -> set[str]:
+    """The ids of the types ``entity_id`` reaches by measured to-one links within ``hops`` — itself included; empty for
+    a type the graph does not hold."""
+    entity = graph.entities.get(entity_id) if graph is not None else None
+    return {e.id for e, _chain in _to_one_paths(graph, entity, hops)} if entity is not None else set()
+
+
 def _path_to(paths: list[tuple[OntologyEntity, list]], entity_id: str) -> Optional[list]:
     return next((chain for e, chain in paths if e.id == entity_id), None)
 
@@ -862,7 +869,16 @@ def frame_question(question: str, graph: Optional[OntologyGraph], *, synonyms: I
     if graph is None or not graph.entities:
         return frame
     frame.connection_id, frame.schema_name = graph.connection_id, graph.schema_name
-    terms, words, tokens = _match(question or "", _index(graph, synonyms, metrics))
+    ix = _index(graph, synonyms, metrics)
+    # an industry word a person never confirmed, read by the overlap rule (`ontology/industry_words.py`) — said in the
+    # frame's notes, and a word several entities answer to with nothing to decide it is said, never guessed
+    from pramanyx.ontology.industry_words import person_words
+    from pramanyx.ontology.industry_words import read as industry_read
+    industry = industry_read(question or "", graph, person=person_words(synonyms))
+    for r in industry.read:
+        ix.add(r.text, "entity", r.entity, _label(graph.entities[r.entity]), "industry word")
+    frame.notes.extend(industry.steps())
+    terms, words, tokens = _match(question or "", ix)
     frame.terms = terms
     spans: dict[tuple[int, int], list[tuple[str, str]]] = {}
     for t in terms:
@@ -925,9 +941,33 @@ def _start_entity(graph: OntologyGraph, frame: Frame, terms: list[FrameTerm]) ->
         if t.kind in ("stage", "promise", "process"):
             process = (graph.processes or {}).get(t.target.split(".", 1)[0])
             if process is not None:
-                return graph.entities.get(process.entity)
+                return _reaching_start(graph, frame, terms, process.entity)
     widest = max((t for t in terms if t.kind == "entity"), key=lambda t: (t.end - t.start, -t.start), default=None)
     return graph.entities.get(widest.target) if widest is not None else None
+
+
+def _reaching_start(graph: OntologyGraph, frame: Frame, terms: list[FrameTerm],
+                    process_entity: str) -> Optional[OntologyEntity]:
+    """Where a reading whose only type comes from a stage word starts. A stage is a condition, not the thing measured:
+    "the gross margin by product department for items that were not returned" names a property on another type, and
+    starting from the stage's own type would leave that property unreachable — a breakdown that repeats its objects. So
+    the start is the stage's type when it reaches every type the question's properties sit on by measured to-one links;
+    else the type that reaches the stage's type and all of them in the fewest hops (the line under both); else the
+    stage's type, with the frame's note saying what it cannot reach (theLook, 2026-12-01: the frame said "Start from
+    Order" and a check rewrote a correct item-level statement to the order's)."""
+    own = graph.entities.get(process_entity)
+    wanted = {process_entity} | {t.target.split(".", 1)[0] for t in terms if t.kind == "property"}
+    wanted &= set(graph.entities)
+
+    def cost(entity: OntologyEntity) -> Optional[tuple[int, int]]:
+        reach = {e.id: len(chain) for e, chain in _to_one_paths(graph, entity, frame.hops)}
+        # fewest hops in all; on a tie, the type nearest the stage's own (the line under it, not a type past the line)
+        return (sum(reach[w] for w in wanted), reach[process_entity]) if wanted <= set(reach) else None
+
+    if own is None or cost(own) is not None:
+        return own
+    scored = [(c, e.id) for e in graph.entities.values() if (c := cost(e)) is not None]
+    return graph.entities[min(scored)[1]] if scored else own
 
 
 #: The words that head a count: what they name first is what the question counts.
@@ -1008,6 +1048,47 @@ def _frame_rules(graph: OntologyGraph, frame: Frame, terms: list[FrameTerm], sta
         else:
             row.filters = list(rule_filters(rule))
         frame.rules.append(row)
+
+
+@dataclass(frozen=True)
+class NamedRule:
+    """A declared rule the question names, as filters read from a start: its id, the words that named it, and the
+    filters with each path prefixed by the to-one links from the start to the rule's type, and the names of that type
+    ("EU core customers": the rule is about customers, so "customers" is read with it)."""
+    id: str
+    label: str
+    matched: str
+    filters: tuple
+    about: str = ""
+
+
+def rules_named(question: str, graph: Optional[OntologyGraph], start_id: str, *, hops: int = DEFAULT_HOPS,
+                synonyms: Iterable[Any] = ()) -> list[NamedRule]:
+    """The measured rules ``question`` names — by the frame's own matcher, so a word reads the same here as in the
+    question frame — that ``start_id``'s objects reach by measured to-one links: each as filters from that start. A rule
+    the question negates ("not VIP"), one not measured, and one the start cannot reach are left out: they stay words for
+    whoever completes the reading. Lux, 2026-12-01: "EU markets", "YNAP" and "VIP customers" were declared rules the
+    platform left to the model as words; the model missed them, a check caught it, and a repair model rewrote the
+    statement — two calls a filter would not have spent."""
+    if graph is None or not graph.entities or start_id not in graph.entities or not graph.rules:
+        return []
+    terms, words, _tokens = _match(question or "", _index(graph, synonyms))
+    paths = _to_one_paths(graph, graph.entities[start_id], max(1, int(hops or DEFAULT_HOPS)))
+    out: list[NamedRule] = []
+    for t in terms:
+        rule = graph.rules.get(t.target) if t.kind == "rule" else None
+        if rule is None or rule.verified is not True or any(r.id == rule.id for r in out):
+            continue
+        if t.start > 0 and words[t.start - 1].lower() in ("not", "non", "no", "except", "excluding", "without"):
+            continue
+        chain = _path_to(paths, rule.entity)
+        if chain is None:
+            continue
+        about = graph.entities.get(rule.entity)
+        out.append(NamedRule(id=rule.id, label=rule.display_name or rule.id, matched=t.text,
+                             filters=tuple(_prefixed(rule_filters(rule), ".".join(h.name for h in chain))),
+                             about=" ".join(x for x in (_label(about), about.id) if x) if about is not None else ""))
+    return out
 
 
 def _frame_moments(graph: OntologyGraph, frame: Frame, terms: list[FrameTerm]) -> None:

@@ -317,3 +317,25 @@ def test_the_catalog_lists_usable_links_and_says_why_the_others_are_not():
     assert "delivered_orders" in catalog["order"]["segments"] and catalog["order"]["metrics"] == ["aov", "revenue"]
     text = render_object_catalog(object_catalog(_graph()))
     assert "order_to_order_item → order_item [1:N]" in text and "not traversable: order_item_to_review [N:N]" in text
+
+
+def test_a_difference_is_a_difference_of_aggregates_and_a_margins_share_divides_it(warehouse):
+    """2026-12-01: "the gross margin by product department" had no way to be one object query — revenue minus cost."""
+    diff = _compile({"object_type": "order_item", "by": ["product.category"],
+                     "measures": [{"name": "margin", "agg": "sum", "path": "line_total",
+                                   "minus": {"agg": "sum", "path": "unit_price"}}]})
+    assert _rows(warehouse, diff.sql) == _rows(warehouse, (
+        "SELECT p.category, SUM(oi.line_total) - SUM(oi.unit_price) FROM order_items oi "
+        "JOIN products p ON p.product_id = oi.product_id GROUP BY 1"))
+    share = _compile({"object_type": "order_item",
+                      "measures": [{"name": "margin_pct", "agg": "sum", "path": "line_total",
+                                    "minus": {"agg": "sum", "path": "unit_price"},
+                                    "divide_by": {"agg": "sum", "path": "line_total"}, "scale": 100, "decimals": 2}]})
+    assert _rows(warehouse, share.sql) == _rows(warehouse, (
+        "SELECT ROUND(100.0 * (SUM(line_total) - SUM(unit_price)) / SUM(line_total), 2) FROM order_items"))
+
+
+def test_a_difference_keeps_the_laws_of_its_terms():
+    # a SUM across an N:1 link repeats the one side, in a difference as anywhere
+    assert "would count" in str(_refusal({"object_type": "order_item", "measures": [
+        {"agg": "sum", "path": "line_total", "minus": {"agg": "sum", "path": "product.price"}}]}))

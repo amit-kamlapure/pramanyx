@@ -276,6 +276,10 @@ class ExpectedObject(_Base):
     name: str
     roles: list[str] = Field(default_factory=list)
     aliases: list[str] = Field(default_factory=list)
+    #: The words people use for it in a QUESTION, in this industry — "item", "line item", "unit sold" — where
+    #: `aliases` are the names its tables carry. A word several objects list is deliberate: the overlap rule decides
+    #: which one a question means (`ontology/industry_words.py`).
+    words: list[str] = Field(default_factory=list)
     description: str = ""
     parts: list[str] = Field(default_factory=list)
     #: The shape the Business Atlas draws it as, where the pack knows better than the role's plain one — a place that
