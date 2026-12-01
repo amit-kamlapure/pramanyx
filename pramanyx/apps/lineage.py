@@ -38,8 +38,14 @@ class _Walker:
         self.tables = _tables(connection_id, schema)
 
     def entity(self, name: str) -> Optional[dict]:
-        return self.by_id.get(name) or self.by_snake.get(name) or \
+        """An entity by its id, its snake name, or — as a metric names its source — a table it is built from."""
+        found = self.by_id.get(name) or self.by_snake.get(name) or \
             next((t for t in self.types if str(t.get("id", "")).lower() == str(name).lower()), None)
+        if found is None and name:
+            bare = str(name).split(".")[-1].lower()
+            owner = next((e for e, table in self.tables.items() if table and table.split(".")[-1].lower() == bare), None)
+            found = self.by_id.get(owner) if owner else None
+        return found
 
     def walk(self, start: str, path: str) -> dict:
         """From ``start`` along ``path`` (links by name, then a property): each step, and where the property is read."""
@@ -91,7 +97,9 @@ def lineage_of(connection_id: str, op: str, args: dict, *, schema: Optional[str]
     if op == "metric":
         m = _metric(connection_id, str(args.get("metric") or args.get("name") or ""))
         out["metric"] = m
-        start = str(m.get("entity") or "")
+        start = str(m.get("entity") or (m.get("tables") or [""])[0])
+        if start and w.entity(start):
+            start = w.entity(start)["id"]          # a metric's source is a table: the entity built from it
     elif op == "rows":
         start = str(args.get("entity") or "")
     elif op == "values":

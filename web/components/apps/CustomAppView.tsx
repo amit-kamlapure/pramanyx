@@ -134,10 +134,20 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
     finally { setTesting(false); }
   };
   const queries = Object.values(pageLog.queries);
+  // Withheld is said, never implied: a page whose queries failed may draw nothing of its own, so the host says it
+  const failed = queries.filter(q => q.status === "failed");
   return (
     <div data-testid="custom-app" style={{ display: "flex", gap: 16, alignItems: "stretch", minWidth: 0, height: "calc(100vh - 140px)" }}>
-      <div style={{ flex: 1, minWidth: 0, borderRadius: "var(--r3)", overflow: "hidden", background: "var(--bg-1)" }}>
-        <CustomAppFrame connectionId={connectionId} html={app.html} title={app.title} onLog={setPageLog} />
+      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+        {failed.length > 0 && (
+          <div role="status" data-testid="custom-app-failed-queries" className="aug-fs-sm"
+            style={{ color: "var(--t1)", background: "var(--amber-3)", borderRadius: "var(--r3)", padding: "6px 12px" }}>
+            {failed.length} of the page&apos;s {queries.length} queries failed, so parts of it may be empty: {failed[0].error ?? ""}
+          </div>
+        )}
+        <div style={{ flex: 1, minHeight: 0, borderRadius: "var(--r3)", overflow: "hidden", background: "var(--bg-1)" }}>
+          <CustomAppFrame connectionId={connectionId} html={app.html} title={app.title} onLog={setPageLog} />
+        </div>
       </div>
       {inspecting && (
         <aside data-testid="custom-app-inspect" aria-label="Inspect"
