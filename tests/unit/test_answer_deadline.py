@@ -134,3 +134,12 @@ def test_out_of_time_a_statement_a_model_wrote_is_neither_judged_nor_repaired_an
     assert judged == [], "the semantic check is not run"
     said = _said(frames)
     assert any("the semantic check of the statement against the question" in c for c in said), said
+
+
+def test_the_cores_clock_is_reset_when_it_ends_so_no_caller_carries_a_spent_one(core):
+    """The full suite, 2026-12-01: a test that ran the core in its own thread left a deadline behind, and twenty minutes
+    later the typed query's tests found it spent and made one try instead of three."""
+    from tests.unit.test_object_security_live_receipts import _Coder
+    assert D.current() is None
+    core("How many orders are there by status?", _Coder())
+    assert D.current() is None

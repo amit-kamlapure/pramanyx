@@ -2068,6 +2068,25 @@ def _note_unanswered(connection_id: str, schema: Optional[str], sql: str, signal
 
 
 @held_to_its_canvas
+def _timed(core):
+    """The answer's time (`agent/deadline`) around one call of the answer core: started as it begins, and always reset
+    as it ends — a caller that runs the core in its own thread (the conversation's tool, a test) must not carry a spent
+    clock into whatever it does next."""
+    import functools
+
+    @functools.wraps(core)
+    def run(*args, **kwargs):
+        from pramanyx.agent import deadline
+        conn = args[1] if len(args) > 1 else kwargs.get("connection_id", "")
+        token = deadline.start(deadline.seconds_for(conn))
+        try:
+            return core(*args, **kwargs)
+        finally:
+            deadline.reset(token)
+    return run
+
+
+@_timed
 def _answer_core(
     question: str,
     connection_id: str,
@@ -2128,9 +2147,7 @@ def _answer_core(
     # front of the model, and the receipt carries it (`trust.answer_inputs`).
     from pramanyx.trust.answer_inputs import start_recording
     start_recording()
-    # the answer's time (`agent/deadline`): past it, it stops improving itself and says what stands
-    from pramanyx.agent import deadline as _deadline
-    _deadline.start(_deadline.seconds_for(connection_id))
+    from pramanyx.agent import deadline as _deadline   # this answer's time, started by `_timed` around this call
     #: Guard receipts go BOTH ways, through one helper, so the frame and the return
     #: value cannot drift apart: nine sites, one place that decides what a receipt is.
     receipts: list[dict] = []
