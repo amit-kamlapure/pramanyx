@@ -1250,6 +1250,7 @@ from pramanyx.routers import (
     brain as brain_router,
     packs as packs_router,
     receipt as receipt_router,
+    apps as apps_router,
     dashboards as dashboards_router,
     cards,
     evals,
@@ -1351,6 +1352,7 @@ from pramanyx.routers import builder_v1 as builder_v1_router  # noqa: E402 — A
 app.include_router(builder_v1_router.router)  # /ontology/v1 + /objects/v1: the contract, listing, proposing
 app.include_router(cards.router)  # briefing-cockpit — user-authored dashboard cards (Slice 0)
 app.include_router(dashboards_router.router)  # Arc CT-4 — dashboards; /cockpits answers too
+app.include_router(apps_router.router)  # Arc CA — custom apps: the SDK's host, its calls, keeping a page
 from pramanyx.routers import sheets as sheets_router  # noqa: E402 — Arc SH, the sheets people make
 app.include_router(sheets_router.router)  # Arc SH — Spreadsheets
 app.include_router(evals.router)  # Wave E3 — eval suites/runs (gated on eval.suite)

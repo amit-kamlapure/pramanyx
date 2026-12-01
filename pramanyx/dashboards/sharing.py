@@ -124,19 +124,28 @@ def shared_with(connection_id: str, user_id: str) -> list[dict]:
         if not key.startswith(f"cockpit:person:{connection_id}:") or not versions.is_mine(row):
             continue
         payload = row["payload"]
-        if payload.get("retired") or not payload.get("published_to") or not payload.get("spec"):
+        if payload.get("retired") or not payload.get("published_to") or not _has_body(payload):
             continue
         owner, dashboard_id = _owner_and_id(key, connection_id)
         if owner == user_id or not reaches(payload["published_to"], audience):
             continue
         read = versions.published(key)                  # Arc ED-4 — named by the version its readers read
-        if read is None or not read.get("spec"):
+        if read is None or not _has_body(read):
             continue
-        spec, number, at = read["spec"], read["version"], read["kept_at"]
-        out.append({"owner": owner, "cockpit_id": dashboard_id, "dashboard_id": dashboard_id, "title": versions.title_of(spec),
+        spec, number, at = read.get("spec"), read["version"], read["kept_at"]
+        title = ((read.get("app") or {}).get("title") or "") if read.get("kind") == versions.CUSTOM_APP \
+            else versions.title_of(spec)
+        out.append({"owner": owner, "cockpit_id": dashboard_id, "dashboard_id": dashboard_id, "title": title,
+                    "kind": read.get("kind") or versions.DASHBOARD,
                     "version": number, "kept_at": at, "outline": versions.outline_of(spec),
                     "published_by": payload.get("published_by") or "", "published_to": list(payload["published_to"])})
     return sorted(out, key=lambda c: (c["title"].lower(), c["owner"]))
+
+
+def _has_body(payload: dict) -> bool:
+    """Whether a version holds something to read: a dashboard's spec, or a custom app's page (Arc CA)."""
+    return bool(payload.get("spec") or (payload.get("app") or {}).get("html") or
+                (payload.get("kind") == "custom_app" and payload.get("app")))
 
 
 def without_hidden_pages(spec: dict) -> dict:
@@ -173,23 +182,25 @@ def without_hidden_pages(spec: dict) -> dict:
     return out
 
 
-def read_shared(connection_id: str, owner: str, cockpit_id: str, *, reader: str) -> dict:
+def read_shared(connection_id: str, owner: str, dashboard_id: str, *, reader: str) -> dict:
     """A published dashboard as its readers read it, for a reader it reaches: ``{"home", "cockpit"}``. The
     owner reads their own through here too, as a reader would — the version last published, never their draft."""
     from pramanyx.dashboards import versions
-    home = Home(connection_id, owner, cockpit_id)
+    home = Home(connection_id, owner, dashboard_id)
     kept = versions.latest(home)
-    if kept is None or kept["retired"] or not kept.get("spec"):
-        raise Refused("This dashboard is not shared with you, or it was retired.")
+    if kept is None or kept["retired"] or not _has_body(kept):
+        raise Refused("This app is not shared with you, or it was retired.")
     if owner != reader and not reaches(kept.get("published_to"), audience_of(reader)):
-        raise Refused("This dashboard is not shared with you.")
+        raise Refused("This app is not shared with you.")
     read = versions.published(home.key)
-    if read is None or not read.get("spec"):
+    if read is None or not _has_body(read):
         raise Refused("This App has no published version to read.")
-    return {"home": home, "cockpit": {**read, "spec": without_hidden_pages(read["spec"])}}
+    # Arc CA — a custom app is read as its page was published, tested; a dashboard without the pages kept from readers
+    custom = read.get("kind") == versions.CUSTOM_APP
+    return {"home": home, "cockpit": read if custom else {**read, "spec": without_hidden_pages(read["spec"])}}
 
 
-def copy_for(connection_id: str, owner: str, cockpit_id: str, *, reader: str, approved_by: str) -> dict:
+def copy_for(connection_id: str, owner: str, dashboard_id: str, *, reader: str, approved_by: str) -> dict:
     """Start a dashboard of the reader's own from a published one: the publisher's own cards are
     copied into the reader's, the connection's shared cards are placed by their ids, and the spec
     is kept as the new dashboard's first version with the notes' stamps carried as they were.
@@ -200,10 +211,17 @@ def copy_for(connection_id: str, owner: str, cockpit_id: str, *, reader: str, ap
     from pramanyx.cards.store import delete_card, upsert_card
     from pramanyx.kernel.errors import tolerate
 
-    src = read_shared(connection_id, owner, cockpit_id, reader=reader)
+    src = read_shared(connection_id, owner, dashboard_id, reader=reader)
     theirs: Home = src["home"]
     kept_src = src["cockpit"]
-    title = versions.title_of(kept_src["spec"]) or cockpit_id
+    if kept_src.get("kind") == versions.CUSTOM_APP:
+        # Arc CA — a custom app is copied as its page: the reader's own, untested until they test it
+        app = {k: v for k, v in (kept_src.get("app") or {}).items() if k in versions.APP_FIELDS and k != "test"}
+        app_id = new_id(str(app.get("title") or dashboard_id))
+        kept = versions.keep_app(Home(connection_id, reader, app_id), app, approved_by=approved_by,
+                                 source=f"copied from {owner}'s {dashboard_id}")
+        return {"kept": kept, "cockpit_id": app_id if kept.kept else "", "title": app.get("title") or dashboard_id}
+    title = versions.title_of(kept_src["spec"]) or dashboard_id
     mine = Home(connection_id, reader, new_id(title))
     held = {c.id: c for c in _cards.cards_of(theirs)}
     spec = copy.deepcopy(kept_src["spec"])

@@ -1270,6 +1270,16 @@ def get_metric_dimensions(name: str, connection_id: str, schema: Optional[str] =
     return {"metric": name, "groupable": True, "why": "", "dimensions": E.dimensions(m, graph, resolve)}
 
 
+def answer_metric(metric: str, connection_id: str, *, schema_name: Optional[str] = None, by: Optional[list] = None,
+                  grain: Optional[str] = None, start: Optional[str] = None, end: Optional[str] = None,
+                  filters: Optional[list] = None, window: Optional[dict] = None, limit: int = 1000) -> dict:
+    """`POST /metrics/query` for a caller in the platform (a custom app's call, Arc CA): the same answer, the same
+    refusals (an `HTTPException` saying why)."""
+    return query_metric(_MetricQuery(metric=metric, connection_id=connection_id, schema_name=schema_name,
+                                     by=list(by or []), grain=grain, start=start, end=end, filters=list(filters or []),
+                                     window=window, limit=limit))
+
+
 @router.post("/metrics/query")
 def query_metric(req: _MetricQuery):
     """A metric grouped by any dimension, by a grain, over a period (M2, §4.2): compiled by the object compiler — joins

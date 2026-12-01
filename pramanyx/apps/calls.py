@@ -1,0 +1,128 @@
+"""Every call a custom app's page makes, answered in one place (Arc CA, CA-2).
+
+A page asks through the `Pramanyx` SDK; the SDK posts the call to its host; the host — the web app around the frame, or the
+test's headless browser (`apps/test.py`) — hands it here. Each call is answered by the door the platform already answers it
+with, so a page reads what its reader may read and nothing else:
+
+    query    an object query (`ObjectQuery`) through the object door: row policies, masked properties, the guards
+    metric   a governed metric by breakdown, grain, period and window, through the metric engine
+    rows     a page of the objects behind a figure (`ObjectListing`) through the listing door
+    values   the values a property takes, for a filter's choices — an object query counting by it
+    catalog  what there is to ask for: entities, their properties and links, segments, verified metrics
+
+Every answer carries what it was answered from: the statement that ran, and whether a governed metric was used. A refusal
+is an answer too (``{"ok": false, "error": …}``), in the words the door gave, so the page — and the model that wrote it — can
+say it or fix it. Nothing here runs SQL a page wrote: a page has no way to write any.
+"""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+OPS = ("query", "metric", "rows", "values", "catalog")
+
+#: The most rows one call returns: a page draws figures, it does not export a table (`rows` pages for more).
+MAX_ROWS = 5000
+
+
+class CallRefused(ValueError):
+    """A call the page made that cannot be answered as asked — said back to the page in these words."""
+
+
+def _rows_of(out: Any) -> dict:
+    """The parts of a door's answer a page reads: columns, rows, the statement, and what it was answered from."""
+    if not isinstance(out, dict):
+        raise CallRefused("the platform gave no answer")
+    if out.get("path") == "refused":
+        available = out.get("available")
+        more = f" What there is: {', '.join(map(str, available))[:400]}." if available else ""
+        raise CallRefused(str(out.get("refused") or out.get("reason") or "the query was refused") + more)
+    if out.get("error"):
+        raise CallRefused(f"the query ran and failed: {out['error']}")
+    rows = list(out.get("rows") or [])
+    columns = out.get("columns") or out.get("names") or []
+    said = {
+        "columns": [c if isinstance(c, str) else str((c or {}).get("name") or c) for c in columns],
+        "rows": rows[:MAX_ROWS],
+        "truncated": len(rows) > MAX_ROWS or bool(out.get("truncated")),
+        "sql": str(out.get("sql") or ""),
+    }
+    for key in ("plan", "unit", "unit_why", "label", "format", "release", "object_type", "total", "caveats",
+                "completeness", "said", "masked", "withheld"):
+        if out.get(key) not in (None, "", []):
+            said[key] = out[key]
+    return said
+
+
+def dispatch(connection_id: str, op: str, args: Optional[dict], *, schema_name: Optional[str] = None) -> dict:
+    """Answer one call. Returns ``{"ok": True, "result": …}`` or ``{"ok": False, "error": "<why, in words>"}``; it never
+    raises for a call a page got wrong."""
+    args = dict(args or {})
+    if op not in OPS:
+        return {"ok": False, "error": f"Pramanyx has no call named {op!r}. The calls are: {', '.join(OPS)}."}
+    try:
+        return {"ok": True, "result": _answer(connection_id, op, args, schema_name)}
+    except CallRefused as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 — a page is told what failed; the platform logs it
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, f"a custom app's {op} call failed; the page is told", counter="apps.call", conn_id=connection_id)
+        detail = getattr(exc, "detail", None)
+        return {"ok": False, "error": str(detail if detail else f"{type(exc).__name__}: {exc}")[:600]}
+
+
+def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str]) -> Any:
+    from pydantic import ValidationError
+    if op == "catalog":
+        from pramanyx.routers.objects import get_object_catalog
+        return get_object_catalog(connection_id=connection_id, schema_name=schema_name, domain=None)
+    if op in ("query", "values"):
+        from pramanyx.routers.objects import post_object_query
+        from pramanyx.semantic.object_query import ObjectQuery
+        if op == "values":
+            path = str(args.get("path") or "")
+            if not path or "." not in path:
+                raise CallRefused("values needs a property path, like 'Order.status' or 'Order.user.country'")
+            args = {"object_type": path.split(".", 1)[0], "by": [path.split(".", 1)[1]],
+                    "measures": [{"agg": "count", "name": "count"}], "order_by": "count", "descending": True,
+                    "limit": int(args.get("limit") or 200)}
+        try:
+            query = ObjectQuery.model_validate(args)
+        except ValidationError as exc:
+            raise CallRefused(_said(exc)) from exc
+        return _rows_of(post_object_query(query, connection_id=connection_id, schema_name=schema_name,
+                                          execute=True, domain=None))
+    if op == "rows":
+        from pramanyx.routers.objects import post_object_listing
+        from pramanyx.semantic.object_query import ObjectListing
+        try:
+            listing = ObjectListing.model_validate(args)
+        except ValidationError as exc:
+            raise CallRefused(_said(exc)) from exc
+        return _rows_of(post_object_listing(listing, connection_id=connection_id, schema_name=schema_name, execute=True))
+    # metric
+    from fastapi import HTTPException
+
+    from pramanyx.routers.metrics import answer_metric
+    name = str(args.get("metric") or args.get("name") or "")
+    if not name:
+        raise CallRefused("metric needs the metric's name, as the catalog lists it")
+    try:
+        out = answer_metric(name, connection_id, schema_name=schema_name, by=args.get("by"), grain=args.get("grain"),
+                            start=args.get("start"), end=args.get("end"), filters=args.get("filters"),
+                            window=args.get("window"), limit=int(args.get("limit") or 1000))
+    except ValidationError as exc:
+        raise CallRefused(_said(exc)) from exc
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {"why": exc.detail}
+        raise CallRefused(str(detail.get("why") or detail.get("detail") or detail)) from exc
+    said = _rows_of(out)
+    said["metric"] = name
+    said["governed"] = True
+    return said
+
+
+def _said(exc: Exception) -> str:
+    errors = getattr(exc, "errors", lambda: [])()
+    if not errors:
+        return str(exc)
+    return "; ".join(f"{'.'.join(str(x) for x in e.get('loc', ()))}: {e.get('msg')}" for e in errors[:5])

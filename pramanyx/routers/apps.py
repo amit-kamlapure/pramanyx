@@ -1,0 +1,111 @@
+"""Custom apps' doors (Arc CA; docs/CUSTOM_APPS_ARC_2026-12-02.md).
+
+- ``GET  /apps/host``: what a host puts around a page — the `Pramanyx` SDK and the frame's content policy. One SDK, for the
+  web app and the test alike.
+- ``POST /apps/call``: one call a page made, answered as the person reading it (`apps/calls.py`). Behind the object
+  doors' own dependencies, so a page reads through the same row policies a person's own query does.
+- ``PUT  /apps/custom/{app_id}``: keep a custom app — its page, its name, its prompt — as the next version in the Apps area's one
+  store (`dashboards/versions.keep_app`). Reading it, publishing it and retiring it go through the dashboards' doors.
+"""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from pramanyx.ontology.security import acting_agent_from_request
+from pramanyx.ontology.security_sql import object_door_from_request
+from pramanyx.routers.ontology import refuse_organisation_scope
+from pramanyx.security.authz import connection_owner_guard
+
+router = APIRouter(tags=["apps"], dependencies=[Depends(refuse_organisation_scope), Depends(connection_owner_guard),
+                                                Depends(object_door_from_request), Depends(acting_agent_from_request)])
+
+_STATUS_CODE = {"refused": 422, "not_checked": 503, "failed": 500}
+
+
+@router.get("/apps/host")
+def apps_host() -> dict:
+    """The SDK a host injects into every custom app's frame, and the content policy the frame runs under."""
+    from pramanyx.apps import page, sdk
+    return {"sdk": sdk.source(), "policy": page.content_policy(), "sandbox": "allow-scripts"}
+
+
+class CallBody(BaseModel):
+    connection_id: str
+    schema_name: Optional[str] = None
+    op: str
+    args: dict = Field(default_factory=dict)
+
+
+@router.post("/apps/call")
+def apps_call(body: CallBody) -> dict:
+    """Answer one call a page made: ``{"ok": true, "result"}`` or ``{"ok": false, "error"}`` — a page is never sent an
+    HTTP error for a call it got wrong, it is told what was wrong."""
+    from pramanyx.apps.calls import dispatch
+    return dispatch(body.connection_id, body.op, body.args, schema_name=body.schema_name)
+
+
+class KeepAppBody(BaseModel):
+    connection_id: str
+    html: str
+    title: str
+    description: str = ""
+    prompt: str = ""
+    built_by: dict[str, Any] = Field(default_factory=dict)
+    note: str = ""
+
+
+@router.put("/apps/custom/{app_id}")
+def keep_custom_app(request: Request, app_id: str, body: KeepAppBody) -> dict:
+    """Keep a custom app's page as the next version, or say why not. A test's verdict is never taken from a caller: the
+    platform's own test writes it."""
+    from pramanyx.dashboards.home import Home, person_of, valid_id
+    if not valid_id(app_id):
+        raise HTTPException(status_code=422, detail="An app's id is lowercase letters, digits and dashes, at most 48.")
+    from pramanyx.apps import page
+    home = Home(body.connection_id, person_of(request), app_id)
+    app = {"html": body.html, "title": body.title, "description": body.description, "prompt": body.prompt,
+           "built_by": body.built_by}
+    seen = page.read(body.html)
+    if not seen.accepted:                      # refused by reading: no browser is opened for a page that cannot be kept
+        raise HTTPException(status_code=422, detail={"status": "refused", "sentences": list(seen.refused)})
+    return _kept(request, home, {**app, "test": _test(body.connection_id, body.html)}, source="a custom app written",
+                 note=body.note)
+
+
+class TestBody(BaseModel):
+    connection_id: str
+
+
+@router.post("/apps/custom/{app_id}/test")
+def test_custom_app(request: Request, app_id: str, body: TestBody) -> dict:
+    """Test the app's page as it stands, as the person asking, and keep the verdict with it."""
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import Home, person_of
+    home = Home(body.connection_id, person_of(request), app_id)
+    kept = versions.latest(home)
+    if kept is None or kept.get("kind") != versions.CUSTOM_APP or kept.get("retired") or not kept.get("app"):
+        raise HTTPException(status_code=404, detail="No such custom app")
+    app = {k: v for k, v in kept["app"].items() if k in versions.APP_FIELDS}
+    return _kept(request, home, {**app, "test": _test(body.connection_id, app.get("html") or "")}, source="tested")
+
+
+def _test(connection_id: str, html: str) -> dict:
+    from pramanyx.apps import test
+    return test.run(connection_id, html)
+
+
+def _kept(request: Request, home, app: dict, *, source: str, note: str = "") -> dict:
+    from pramanyx.dashboards import versions
+    from pramanyx.security.authz import acting_person, caller, get_principal
+    # who approves a version, as the dashboards' doors say it: the person signed in, else the one the request acts for
+    approved_by = acting_person(get_principal(request)) or f"user:{caller()}"
+    kept = versions.keep_app(home, app, approved_by=approved_by, source=source, note=note)
+    code = _STATUS_CODE.get(kept.status)
+    if code:
+        raise HTTPException(status_code=code, detail=kept.as_dict())
+    latest = (versions.latest(home) or {}).get("app") or {}
+    return {**kept.as_dict(), **home.as_params(), "app": {k: v for k, v in latest.items() if k != "html"},
+            "test": app.get("test")}
