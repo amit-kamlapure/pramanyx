@@ -5,38 +5,47 @@ objects:
   - name: Account
     roles: [party]
     aliases: [accounts, customers, companies, organizations, organisations, tenants, workspaces, clients]
+    words: [account, customer, company, client, tenant, workspace, organization, logo]
     description: The paying company — the grain retention, churn and ACV are counted at.
   - name: Contact
     roles: [party]
     aliases: [contacts, users, people, leads, members, end_users]
+    words: [contact, user, end user, member, lead, buyer, champion]
     description: A person at an account — a user of the product or a buyer in the deal.
   - name: Opportunity
     roles: [transaction]
     aliases: [opportunities, deals, pipeline, opps]
+    words: [opportunity, deal, opp, pipeline deal, new business deal]
     description: A sales opportunity with an account, from creation to closed won or lost.
   - name: Subscription
     roles: [asset]
     aliases: [subscriptions, contracts, agreements, licenses, licences]
+    words: [subscription, contract, agreement, license, licence, sub]
     description: An account's subscription to a plan, with its billing period and recurring price.
   - name: Plan
     roles: [catalog]
     aliases: [plans, tiers, price_plans, pricing_plans, editions, skus]
+    words: [plan, tier, edition, pricing plan, package, sku]
     description: A priced offering — a tier, an edition — a subscription is to.
   - name: Invoice
     roles: [transaction]
     aliases: [invoices, bills, charges, payments]
+    words: [invoice, bill, charge, payment]
     description: A bill for a subscription period or a one-time charge; collected cash, not recurring revenue.
   - name: Seat
     roles: [asset]
     aliases: [seats, assigned_licenses, license_assignments, memberships]
+    words: [seat, license, licence, user license, assigned seat, licensed user]
     description: One licence assigned to one user under a subscription.
   - name: Ticket
     roles: [event]
     aliases: [tickets, cases, support_tickets, support_requests, conversations]
+    words: [ticket, case, support ticket, support request, conversation, issue]
     description: A support request from an account, with its first response and its resolution.
   - name: Signup
     roles: [event]
     aliases: [signups, sign_ups, trials, registrations, free_trials]
+    words: [signup, sign-up, trial, free trial, registration, new user]
     description: A trial or free signup that may activate and convert to a paid subscription.
 
 # from:to — many from-rows per to-row is N:1. `via` is the key both sides are expected to carry.

@@ -14,155 +14,202 @@ objects:
   - name: Customer
     roles: [party]
     aliases: [customers, customer, users, clients, accounts, buyers, shoppers]
+    words: [customer, user, buyer, shopper, client]
     parts: [CustomerConsent]
   - name: Order
     roles: [transaction]
     aliases: [orders, sales_orders, sales_order, purchases]
+    words: [order, purchase, checkout]
     parts: [OrderItem, TaxLine]
     description: an order is read with its lines — the products, quantities and prices on it
   - name: SKU
     roles: [catalog]
     aliases: [skus, sku, product_skus, item_skus, stock_keeping_units, product_variants, product_variant, variants]
+    words: [sku, variant, product variant, item]
     description: one sellable variant of a product
   - name: Payment
     roles: [transaction]
     aliases: [payments, payment, order_payments, transactions]
+    words: [payment, transaction]
     parts: [PaymentAttempt]
   - name: Shipment
     roles: [event]
     aliases: [shipments, shipment, deliveries, fulfillments, fulfilments]
+    words: [shipment, delivery, fulfilment, fulfillment, parcel]
     parts: [Parcel, ShipmentEvent, DeliveryAttempt]
   - name: Return
     roles: [event]
     aliases: [returns, return, order_returns, return_requests]
+    words: [return, return request, rma]
     parts: [ReturnItem]
   - name: Review
     roles: [event]
     aliases: [reviews, review, order_reviews, product_reviews, ratings, customer_feedback, feedback]
+    words: [review, rating, product review, feedback]
   # What the vocabulary adds.
   - name: Carrier
     roles: [party]
     aliases: [carriers, carrier, shipping_carriers, couriers]
+    words: [carrier, courier, shipping carrier]
   - name: Visitor
     roles: [party]
     aliases: [visitors, visitor, anonymous_users]
+    words: [visitor, anonymous visitor, anonymous user, guest]
     description: someone browsing who has not been identified as a customer
   - name: CustomerSegment
     roles: [catalog]
     aliases: [customer_segments, segments, cohorts]
+    words: [segment, customer segment, cohort, audience]
   - name: Collection
     roles: [catalog]
     aliases: [collections, collection, product_collections]
+    words: [collection, product collection, capsule, range]
   - name: Campaign
     roles: [catalog]
     aliases: [campaigns, campaign, marketing_campaigns, ad_campaigns]
+    words: [campaign, marketing campaign, ad campaign, ad]
   - name: ContentAsset
     roles: [asset]
     aliases: [content_assets, product_media, product_images, media_assets]
+    words: [content asset, product image, image, media, photo, video]
   - name: MerchandisingRule
     roles: [catalog]
     aliases: [merchandising_rules, merchandising_rule]
+    words: [merchandising rule, merchandising, boost rule, sort rule]
   - name: ReorderRule
     roles: [catalog]
     aliases: [reorder_rules, reorder_points, replenishment_rules]
+    words: [reorder rule, reorder point, replenishment rule, min max]
   - name: LoyaltyAccount
     roles: [asset]
     aliases: [loyalty_accounts, loyalty_account, loyalty_members, rewards_accounts]
+    words: [loyalty account, loyalty member, rewards account, member, loyalty]
   - name: Wishlist
     roles: [event]
     aliases: [wishlists, wishlist, favourites, favorites, saved_items]
+    words: [wishlist, wish list, favourite, favorite, saved item]
   - name: Session
     roles: [event]
     aliases: [sessions, session, web_sessions, visits]
+    words: [session, visit, web session]
   - name: SearchQuery
     roles: [event]
     aliases: [search_queries, searches, site_searches]
+    words: [search, search query, site search, search term, keyword]
   - name: AdImpression
     roles: [event]
     aliases: [ad_impressions, impressions]
+    words: [impression, ad impression, ad view]
   - name: Recommendation
     roles: [event]
     aliases: [recommendations, recommendation_impressions]
+    words: [recommendation, recommended product, reco]
   - name: AttributionTouch
     roles: [event]
     aliases: [attribution_touches, marketing_attribution, attribution, touchpoints]
+    words: [touchpoint, touch, attribution, marketing touch, attributed channel]
   - name: Checkout
     roles: [transaction]
     aliases: [checkouts, checkout, checkout_sessions]
+    words: [checkout, checkout session, checkout attempt]
     parts: [ShippingQuote]
   - name: ShippingQuote
     roles: [event]
     aliases: [shipping_quotes, shipping_rates, shipping_options]
+    words: [shipping quote, shipping rate, shipping option, delivery option, shipping cost]
   - name: AbandonedCheckout
     roles: [event]
     aliases: [abandoned_checkouts, abandoned_carts]
+    words: [abandoned checkout, abandoned cart, cart abandonment, abandoned basket]
   - name: Invoice
     roles: [transaction]
     aliases: [invoices, invoice, order_invoices]
+    words: [invoice, order invoice, bill]
   - name: TaxLine
     roles: [event]
     aliases: [tax_lines, order_taxes, tax_calculations]
+    words: [tax, tax line, sales tax, vat]
   - name: PaymentAttempt
     roles: [event]
     aliases: [payment_attempts, payment_authorizations, payment_authorisations, payment_events]
+    words: [payment attempt, authorization, authorisation, payment authorization, declined payment, transaction]
   - name: FraudReview
     roles: [event]
     aliases: [fraud_reviews, fraud_checks, risk_reviews]
+    words: [fraud review, fraud check, risk review, manual review]
   - name: ChargebackCase
     roles: [transaction]
     aliases: [chargebacks, chargeback, payment_disputes, disputes]
+    words: [chargeback, payment dispute, dispute]
   - name: PurchaseOrder
     roles: [transaction]
     aliases: [purchase_orders, purchase_order, supplier_orders]
+    words: [purchase order, po, supplier order]
     parts: [GoodsReceipt]
   - name: GoodsReceipt
     roles: [event]
     aliases: [goods_receipts, goods_receipt, inbound_receipts]
+    words: [goods receipt, receipt, inbound receipt, grn, receiving]
   - name: StockMovement
     roles: [event]
     aliases: [stock_movements, inventory_movements, inventory_transactions, stock_transfers]
+    words: [stock movement, inventory movement, stock transfer, transfer, inventory transaction]
   - name: InventoryPosition
     roles: [stock]
     aliases: [inventory_positions, inventory_snapshots, stock_levels, inventory_levels, stock_on_hand]
+    words: [stock level, stock on hand, inventory level, inventory, stock, on hand]
     description: stock counted at a moment, per product and place
   - name: Fulfilment
     roles: [event]
     aliases: [fulfilment_orders, fulfillment_orders, fulfilment_requests, fulfillment_requests]
+    words: [fulfilment, fulfillment, fulfilment order, fulfillment order, fulfilment request]
     parts: [PickingTask, PackingTask]
   - name: PickingTask
     roles: [event]
     aliases: [picking_tasks, pick_tasks, picks]
+    words: [pick, picking task, pick task, pick list]
   - name: PackingTask
     roles: [event]
     aliases: [packing_tasks, pack_tasks]
+    words: [pack, packing task, pack task]
   - name: Parcel
     roles: [asset]
     aliases: [parcels, parcel, packages]
+    words: [parcel, package, box, parcel shipped]
   - name: ShipmentEvent
     roles: [event]
     aliases: [shipment_events, tracking_events, tracking_scans, shipment_tracking]
+    words: [tracking event, tracking scan, scan, shipment event, tracking update]
   - name: DeliveryAttempt
     roles: [event]
     aliases: [delivery_attempts, delivery_attempt]
+    words: [delivery attempt, attempt, failed delivery, missed delivery]
   - name: ReturnItem
     roles: [event]
     aliases: [return_items, return_lines, returned_items]
+    words: [return item, returned item, return line, item returned, item]
   - name: Exchange
     roles: [transaction]
     aliases: [exchanges, exchange, order_exchanges]
+    words: [exchange, order exchange, swap, size exchange]
   - name: SupportTicket
     roles: [event]
     aliases: [support_tickets, tickets, customer_service, service_tickets, support_cases]
+    words: [ticket, support ticket, case, customer service case, contact, enquiry]
     parts: [Resolution]
   - name: Resolution
     roles: [event]
     aliases: [resolutions, ticket_resolutions]
+    words: [resolution, ticket resolution, outcome]
   - name: MessageDelivery
     roles: [event]
     aliases: [message_deliveries, email_sends, email_engagement, email_events, crm_sends]
+    words: [email, email send, message, send, crm message, newsletter]
   - name: CustomerConsent
     roles: [event]
     aliases: [customer_consents, consents, consent, marketing_consent, opt_ins]
+    words: [consent, opt-in, marketing consent, opt-out, email opt-in]
   - name: OfferRedemption
     roles: [event]
     aliases: [offer_redemptions, promotion_redemptions, coupon_redemptions, redemptions]
+    words: [redemption, coupon redemption, promo redemption, offer redemption, coupon use]

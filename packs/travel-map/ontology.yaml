@@ -22,205 +22,265 @@ objects:
   - name: Traveler
     roles: [party]
     aliases: [travelers, travellers, traveler, traveller, passengers, passenger, customers]
+    words: [traveler, traveller, passenger, pax, customer, guest]
     description: the person who travels — the vocabulary's Traveler and Passenger
   - name: GuestProfile
     roles: [party]
     aliases: [guest_profiles, guest_profile, guests, guest]
+    words: [guest, guest profile, hotel guest, profile]
   - name: LoyaltyMember
     roles: [party]
     aliases: [loyalty_members, loyalty_member, loyalty_accounts, frequent_flyers, members]
+    words: [loyalty member, member, frequent flyer, ffp member, loyalty account]
     parts: [LoyaltyPointTransaction]
   - name: LoyaltyPointTransaction
     roles: [event]
     aliases: [loyalty_point_transactions, loyalty_transactions, points_transactions, miles_transactions, points_ledger]
+    words: [points, miles, points transaction, miles transaction, accrual, redemption]
   - name: ServiceProvider
     roles: [party]
     aliases: [service_providers, service_provider, suppliers, supplier, vendors, partners]
+    words: [supplier, provider, vendor, partner, service provider]
   - name: Airline
     roles: [party]
     aliases: [airlines, airline, carriers, carrier, operating_carriers]
+    words: [airline, carrier, operating carrier, marketing carrier]
     description: this package's addition, not the vocabulary's
   # Where, and the things that are sold and operated.
   - name: Airport
     roles: [place]
     drawn_as: airfield
     aliases: [airports, airport, stations, airport_codes]
+    words: [airport, station, origin, destination, airport code]
     description: this package's addition, not the vocabulary's
   - name: Property
     roles: [place]
     aliases: [properties, property, hotels, hotel, resorts]
+    words: [property, hotel, resort, accommodation]
   - name: Aircraft
     roles: [asset]
     aliases: [aircraft, aircrafts, planes, tails, fleet]
+    words: [aircraft, tail, plane, equipment, fleet]
     description: this package's addition, not the vocabulary's
   - name: Seat
     roles: [asset]
     aliases: [seats, seat, seat_map, seat_maps]
+    words: [seat, seat map, seat assignment, cabin seat]
   - name: BaggageItem
     roles: [asset]
     aliases: [baggage_items, baggage, bags, checked_bags, luggage]
+    words: [bag, baggage, checked bag, luggage, piece]
   - name: Voucher
     roles: [asset]
     aliases: [vouchers, voucher, travel_credits, travel_vouchers, gift_certificates]
+    words: [voucher, travel credit, travel voucher, gift certificate, credit]
   - name: SupplierContract
     roles: [asset]
     drawn_as: contract
     aliases: [supplier_contracts, supplier_contract, partner_contracts, vendor_contracts]
+    words: [supplier contract, partner contract, rate agreement, contract]
   # Reference data: what can be sold, and how.
   - name: Route
     roles: [catalog]
     aliases: [routes, route, city_pairs, origin_destinations, markets]
+    words: [route, city pair, market, origin destination, od pair]
   - name: RoomType
     roles: [catalog]
     aliases: [room_types, room_type, room_categories, room_classes]
+    words: [room type, room category, room class, room]
   - name: PropertyListing
     roles: [catalog]
     aliases: [property_listings, property_listing, listings, hotel_listings]
+    words: [listing, property listing, hotel listing]
   - name: DistributionChannel
     roles: [catalog]
     aliases: [distribution_channels, distribution_channel, sales_channels, channels, booking_channels]
+    words: [channel, distribution channel, booking channel, sales channel, ota, gds]
   - name: TravelOffer
     roles: [catalog]
     aliases: [travel_offers, travel_offer, offers, offer, shopping_offers]
+    words: [offer, travel offer, fare, shopping offer, price]
     parts: [OfferItem]
   - name: OfferItem
     roles: [catalog]
     aliases: [offer_items, offer_item, offer_lines]
+    words: [offer item, offer line, item]
   - name: FareRule
     roles: [catalog]
     aliases: [fare_rules, fare_rule, fare_conditions, rate_rules]
+    words: [fare rule, fare condition, rate rule, fare basis]
   - name: GroundService
     roles: [catalog]
     aliases: [ground_services, ground_service, ground_handling, ground_handling_services]
+    words: [ground service, ground handling, handling, ground handler]
   - name: LoyaltyBenefit
     roles: [catalog]
     aliases: [loyalty_benefits, loyalty_benefit, member_benefits, tier_benefits]
+    words: [benefit, loyalty benefit, tier benefit, member benefit, perk]
   # Inventory and capacity.
   - name: Flight
     roles: [event]
     aliases: [flights, flight, flight_legs, flight_schedule, flight_schedules]
+    words: [flight, flight leg, leg, sector, segment, departure, flight number]
     parts: [DelayEvent]
   - name: DelayEvent
     roles: [event]
     aliases: [delay_events, delay_event, delays, flight_delays]
+    words: [delay, flight delay, delay event, late departure, delay code]
   - name: Departure
     roles: [event]
     aliases: [departures, departure, tour_departures, sailings, scheduled_departures]
+    words: [departure, sailing, tour departure, scheduled departure, run]
     description: one dated run of a scheduled service — a tour, a sailing, a train
   - name: InventoryAllocation
     roles: [stock]
     drawn_as: grid
     aliases: [inventory_allocations, inventory_allocation, allotments, room_allotments, seat_allocations]
+    words: [allocation, allotment, room allotment, seat allocation, inventory]
   - name: InventoryHold
     roles: [stock]
     aliases: [inventory_holds, inventory_hold, seat_holds, room_blocks, held_inventory]
+    words: [hold, seat hold, room block, block, held inventory]
   - name: CapacitySnapshot
     roles: [stock]
     aliases: [capacity_snapshots, capacity_snapshot, seat_availability, room_availability, availability]
+    words: [capacity, availability, seat availability, room availability, inventory]
   - name: OccupancySnapshot
     roles: [stock]
     aliases: [occupancy_snapshots, occupancy_snapshot, occupancy, daily_occupancy, load_factors]
+    words: [occupancy, load factor, seat factor, occupancy rate, daily occupancy]
   - name: YieldForecast
     roles: [event]
     aliases: [yield_forecasts, yield_forecast, demand_forecasts, revenue_forecasts]
+    words: [forecast, demand forecast, revenue forecast, yield forecast]
   # Search, booking and confirmation.
   - name: SearchSession
     roles: [event]
     aliases: [search_sessions, search_session, searches, shopping_sessions, availability_searches]
+    words: [search, shopping session, availability search, search session]
   - name: BookingHold
     roles: [event]
     aliases: [booking_holds, booking_hold, held_bookings, option_bookings]
+    words: [booking hold, held booking, option booking, option, hold]
     description: a booking held for a time before it is confirmed or released
   - name: Booking
     roles: [transaction]
     aliases: [bookings, booking, reservations, reservation, pnrs]
+    words: [booking, reservation, pnr, record locator, trip, order]
     parts: [ReservationItem, BookingAmendment]
     description: a booking is read with its items — the flights, rooms and services on it
   - name: ReservationItem
     roles: [event]
     aliases: [reservation_items, reservation_item, booking_items, booking_lines, booking_segments, pnr_segments]
+    words: [segment, booking segment, pnr segment, booking item, reservation item, booking line, item]
   - name: BookingAmendment
     roles: [event]
     aliases: [booking_amendments, booking_amendment, booking_changes, reservation_changes]
+    words: [booking amendment, booking change, reservation change, amendment, date change, reissue]
   - name: Itinerary
     roles: [event]
     aliases: [itineraries, itinerary, trips, trip, travel_itineraries]
+    words: [itinerary, trip, journey, travel plan]
   - name: FareComponent
     roles: [event]
     aliases: [fare_components, fare_component, fare_breakdowns, fare_calculations, price_components]
+    words: [fare component, fare breakdown, fare, base fare, price component, tax]
   - name: ExperienceBooking
     roles: [transaction]
     aliases: [experience_bookings, experience_booking, activity_bookings, tour_bookings, excursion_bookings]
+    words: [experience booking, activity booking, tour booking, excursion, activity, tour]
   # Payment and ticketing.
   - name: Order
     roles: [transaction]
     aliases: [orders, order, travel_orders, sales_orders]
+    words: [order, travel order, sales order, booking]
   - name: Payment
     roles: [transaction]
     aliases: [payments, payment, booking_payments, payment_transactions]
+    words: [payment, booking payment, card payment, transaction]
   - name: Refund
     roles: [transaction]
     aliases: [refunds, refund, ticket_refunds, booking_refunds]
+    words: [refund, ticket refund, booking refund]
   - name: Ticket
     roles: [transaction]
     aliases: [tickets, ticket, e_tickets, etickets, ticket_coupons]
+    words: [ticket, e-ticket, eticket, coupon, ticket coupon, flight coupon]
   - name: AncillaryPurchase
     roles: [transaction]
     aliases: [ancillary_purchases, ancillaries, ancillary_sales, ancillary_orders, emds]
+    words: [ancillary, ancillary purchase, add-on, extra, emd, bag fee, seat purchase]
   - name: SettlementRecord
     roles: [transaction]
     aliases: [settlement_records, settlement_record, settlements, payment_settlements, bsp_settlements]
+    words: [settlement, bsp settlement, payment settlement, bsp]
   - name: PartnerSettlement
     roles: [transaction]
     aliases: [partner_settlements, partner_settlement, supplier_settlements, partner_payouts, commission_settlements]
+    words: [partner settlement, supplier settlement, partner payout, commission settlement, payout]
   # The departure and the stay.
   - name: CheckIn
     roles: [event]
     aliases: [check_ins, checkins, check_in, checkin, passenger_checkins]
+    words: [check-in, check in, online check-in, passenger check-in]
   - name: BoardingPass
     roles: [event]
     aliases: [boarding_passes, boarding_pass, boardings, boarding_scans]
+    words: [boarding pass, boarding, boarding scan, boarded passenger]
   - name: Stay
     roles: [event]
     aliases: [stays, stay, hotel_stays, guest_stays, folios]
+    words: [stay, hotel stay, guest stay, folio, room night, night]
     parts: [RoomAssignment]
   - name: RoomAssignment
     roles: [event]
     aliases: [room_assignments, room_assignment, room_allocations, assigned_rooms]
+    words: [room assignment, room, assigned room, room allocation]
   - name: HousekeepingTask
     roles: [event]
     aliases: [housekeeping_tasks, housekeeping_task, housekeeping, room_cleanings]
+    words: [housekeeping, housekeeping task, room cleaning, cleaning]
   - name: ServiceRequest
     roles: [event]
     aliases: [service_requests, service_request, guest_requests, special_requests]
+    words: [service request, guest request, special request, request, ssr]
   - name: ServiceEvent
     roles: [event]
     aliases: [service_events, service_event, service_deliveries, services_rendered]
+    words: [service event, service delivered, service rendered, service delivery]
   - name: Transfer
     roles: [event]
     aliases: [transfers, transfer, ground_transfers, airport_transfers, shuttles]
+    words: [transfer, ground transfer, airport transfer, shuttle, pickup]
   # Disruption and recovery.
   - name: DisruptionEvent
     roles: [event]
     aliases: [disruption_events, disruption_event, disruptions, irregular_operations, irrops]
+    words: [disruption, irregular operation, irrops, irop, disruption event]
   - name: Cancellation
     roles: [event]
     aliases: [cancellations, cancellation, booking_cancellations, flight_cancellations]
+    words: [cancellation, cancelled booking, cancelled flight, cancel]
   - name: Rebooking
     roles: [event]
     aliases: [rebookings, rebooking, reaccommodations, reaccommodation, reissues]
+    words: [rebooking, rebook, reaccommodation, reissue, reprotection]
     description: a traveller moved to another service — the vocabulary's Rebooking and Reaccommodation
   - name: CompensationClaim
     roles: [transaction]
     aliases: [compensation_claims, compensation_claim, claims, compensations, passenger_claims]
+    words: [compensation claim, compensation, passenger claim, eu261 claim, claim]
   - name: ServiceRecoveryCase
     roles: [event]
     aliases: [service_recovery_cases, service_recovery, recovery_cases, complaints, customer_cases]
+    words: [service recovery, recovery case, complaint, customer case, case]
   # Revenue and loyalty.
   - name: RevenueSegment
     roles: [transaction]
     aliases: [revenue_segments, revenue_segment, segment_revenue, flown_revenue, revenue_accounting]
+    words: [revenue segment, flown revenue, segment revenue, coupon revenue, flown segment, segment]
     description: revenue recognised for one travelled segment or stayed night
   - name: CustomerFeedback
     roles: [event]
     aliases: [customer_feedback, feedback, reviews, guest_reviews, survey_responses]
+    words: [feedback, review, guest review, survey response, rating]
