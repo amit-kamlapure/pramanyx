@@ -3761,15 +3761,47 @@ def door_quota_spent(backend: str, said: bytes = b"", model: str = "") -> bool:
 
 def record_door_call(*, backend: str, model: str, role: str, prompt_tokens: Optional[int],
                      completion_tokens: Optional[int], ms: float, ok: bool = True,
-                     error_class: Optional[str] = None, streamed: bool = False, caller: str = "") -> None:
+                     error_class: Optional[str] = None, streamed: bool = False, caller: str = "",
+                     shape: Optional[dict] = None, system_text: str = "") -> None:
     """One model call made through the model door, in the same record as every call of Pramanyx's own.
 
     One store per concept: the door's calls are model calls, so they are counted and priced where model calls are,
     marked `door` with who asked. The words of the conversation are not kept — they are another runtime's, and it
-    keeps its own; what is kept is that the call was made, for whom, on what model, and what it cost."""
+    keeps its own; what is kept is that the call was made, for whom, on what model, and what it cost — and the
+    request's SHAPE (`door_request_shape`: how many characters its instructions, its tools and its conversation were),
+    so the coworker's prompt is measured as the platform's own are (2026-12-01: it was the one prompt nobody had
+    measured). Its instructions' words are kept only inside a capture window an operator opened (`obs.prompt_window`),
+    as the platform's own prompts are."""
+    extra: dict = {"door": (caller or "unnamed")[:60]}
+    if shape:
+        extra["request_shape"] = shape
+    if system_text:
+        extra["system_prompt"] = system_text
     _record_llm_call(backend=backend, model=model, role=role, prompt_tokens=prompt_tokens,
                      completion_tokens=completion_tokens, ms=ms, ok=ok, error_class=error_class,
-                     streamed=streamed, extra={"door": (caller or "unnamed")[:60]})
+                     streamed=streamed, extra=extra)
+
+
+def door_request_shape(body: dict) -> dict:
+    """The size of a chat-completions request, part by part, in characters: its instructions (system messages), its
+    tools' definitions (and how many), the conversation before the last turn, the last turn, and the tool results it
+    carries. No words — sizes only."""
+    import json as _json
+
+    def chars(content: Any) -> int:
+        if isinstance(content, str):
+            return len(content)
+        return len(_json.dumps(content, ensure_ascii=False, default=str)) if content else 0
+    messages = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
+    system = [m for m in messages if m.get("role") in ("system", "developer")]
+    rest = [m for m in messages if m not in system]
+    tools = body.get("tools") or []
+    return {"system_chars": sum(chars(m.get("content")) for m in system),
+            "tools_chars": chars(tools), "tools": len(tools) if isinstance(tools, list) else 0,
+            "messages": len(rest),
+            "conversation_chars": sum(chars(m.get("content")) + chars(m.get("tool_calls")) for m in rest[:-1]),
+            "last_turn_chars": chars(rest[-1].get("content")) if rest else 0,
+            "tool_result_chars": sum(chars(m.get("content")) for m in rest if m.get("role") == "tool")}
 
 
 def ensure_free_or_allowed(backend: str, model: str, *, allow_paid: bool = False) -> None:

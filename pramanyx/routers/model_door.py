@@ -192,6 +192,17 @@ async def door_chat(request: Request):
     inside = (request.headers.get(SPAN_HEADER) or "").strip() if turn else ""
     inside = inside if _SPAN_NAME.match(inside) else ""
     streamed = bool(body.get("stream"))
+    from pramanyx.llm.provider import door_request_shape
+    shape = door_request_shape(body)
+    system_text = ""
+    try:
+        from pramanyx.obs import prompt_window
+        if prompt_window.consume():          # an operator's capture window: the instructions' words, as ours are kept
+            system_text = "\n\n".join(str(m.get("content") or "") for m in body["messages"]
+                                        if isinstance(m, dict) and m.get("role") in ("system", "developer"))
+    except Exception as exc:  # noqa: BLE001 — sizes are kept whatever the window says
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "model door: the prompt capture window could not be read", counter="model_door.capture")
     # What only OpenAI's own platform reads is not sent to anyone else: the shell asks in OpenAI's dialect and sets
     # `store`, and Gemini refuses a request that carries a field it does not know (2026-11-14: every coworker turn
     # failed with "Unknown name \"store\"" once the organisation's model became Gemini).
@@ -231,7 +242,7 @@ async def door_chat(request: Request):
                     record_door_call(backend=backend, model=model, role=role, prompt_tokens=prompt_tokens,
                                      completion_tokens=completion_tokens, ms=(time.monotonic() - started) * 1000.0,
                                      ok=ok, error_class=(type(error).__name__ if error else (None if ok else "upstream")),
-                                     streamed=streamed, caller=caller)
+                                     streamed=streamed, caller=caller, shape=shape, system_text=system_text)
                 finally:
                     if error is not None:
                         gate.__exit__(type(error), error, error.__traceback__)
