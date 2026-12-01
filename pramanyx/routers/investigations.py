@@ -4589,16 +4589,9 @@ async def _stream_converse(
                 _brief_sec = ""
             if _brief_sec:
                 _memory = _brief_sec + "\n" + _memory if _memory else _brief_sec
-        try:
-            from pramanyx.briefing.compose.sources import known_context
-            _known_sec = known_context(connection_id, schema_scope)
-        except Exception as _known_exc:
-            from pramanyx.kernel.errors import tolerate
-            tolerate(_known_exc, "the platform's earlier work is best-effort context; answering without it",
-                     counter="converse.known_section")
-            _known_sec = ""
-        if _known_sec:
-            _memory = _known_sec + "\n" + _memory if _memory else _known_sec
+        # The platform's earlier work reaches this prompt once, through the context every answer path is given
+        # (`grounding.KNOWLEDGE_KEYS` "known"); added here as well, it was sent twice on every call of the loop
+        # (2026-12-01: 694 characters, twice, in each of seven calls of one "why" question).
         # VA-9c — the agent record, so its GRANTS decide whether a write tool exists at
         # all on this turn. Resolved here rather than passed as an id: the tool roster is
         # bound by closure precisely so the model cannot name an agent it was not given.
