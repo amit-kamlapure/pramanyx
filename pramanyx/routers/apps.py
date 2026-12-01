@@ -32,6 +32,17 @@ def apps_host() -> dict:
     return {"sdk": sdk.source(), "policy": page.content_policy(), "sandbox": "allow-scripts"}
 
 
+@router.get("/apps/catalog")
+def apps_catalog(connection_id: str, schema_name: Optional[str] = None) -> dict:
+    """What a model writing a custom app reads first: the page's contract (how to ask the platform, the rules a page is held
+    to, how to work) and what this connection offers — entities, properties, links, segments, governed metrics. One text
+    for both builders: the in-app box hands it to the platform's model, the Coworker reads it through `app_catalog`."""
+    from datetime import date
+
+    from pramanyx.apps.build import SYSTEM, catalog_words
+    return {"contract": SYSTEM, "catalog": catalog_words(connection_id, schema_name), "today": date.today().isoformat()}
+
+
 class CallBody(BaseModel):
     connection_id: str
     schema_name: Optional[str] = None

@@ -39,6 +39,9 @@ export const DOES = {
   get_job: ["Checked on a job", ["job_id", "id"]],
   list_jobs: ["Listed the jobs", []],
   more_tools: ["Reached for more tools", ["group"]],
+  app_catalog: ["Read what an app can ask for", []],
+  app_try: ["Tried a query for the app", ["op"]],
+  app_write: ["Wrote and tested the app", ["title"]],
   read_claims: ["Read the Record", ["subject", "kind"]],
   read_contract: ["Read the agent contract", []],
   read_restatements: ["Read what was restated", []],
@@ -89,6 +92,7 @@ export const STAGED = new Set([
 /** What a tool that changes something is about to do: its words until it has done it. */
 export const ABOUT_TO = {
   schedule: "Set up a schedule",
+  app_write: "Write and test the app",
   schedule_question: "Set a question on a schedule",
   explore: "Explore",
   post_claim: "Write a claim to the Record",

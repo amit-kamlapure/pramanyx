@@ -800,6 +800,52 @@
    "same_as": ""
   },
   {
+   "name": "app_catalog",
+   "words": "Read what an app can ask for",
+   "about_to": "Read what an app can ask for",
+   "which": [],
+   "needs": "read",
+   "allowed": "goes_ahead",
+   "why": "",
+   "places": [
+    "coworker"
+   ],
+   "only_when": "",
+   "same_as": ""
+  },
+  {
+   "name": "app_try",
+   "words": "Tried a query for the app",
+   "about_to": "Tried a query for the app",
+   "which": [
+    "op"
+   ],
+   "needs": "read",
+   "allowed": "goes_ahead",
+   "why": "",
+   "places": [
+    "coworker"
+   ],
+   "only_when": "",
+   "same_as": ""
+  },
+  {
+   "name": "app_write",
+   "words": "Wrote and tested the app",
+   "about_to": "Write and test the app",
+   "which": [
+    "title"
+   ],
+   "needs": "act",
+   "allowed": "goes_ahead",
+   "why": "it keeps the app the person asked for as their own draft, tested first; nobody reads it until they publish it",
+   "places": [
+    "coworker"
+   ],
+   "only_when": "",
+   "same_as": ""
+  },
+  {
    "name": "get_job",
    "words": "Checked on a job",
    "about_to": "Checked on a job",

@@ -34,6 +34,8 @@ GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
                 ("table_popularity", "table_origin", "table_dependents")),
     "knowledge": ("notes for others, industry packs, and moves the platform missed",
                   ("propose_context_note", "review_missed_move", "read_pack", "list_packs")),
+    "apps": ("building a custom app: a page written whole on the person's data, tested before it is kept",
+             ("app_catalog", "app_try", "app_write")),
     "record": ("the Record: its claims and what was restated, the contract every agent is held to, and writing a claim "
                "with its warrant",
                ("read_claims", "read_restatements", "read_contract", "post_claim")),
@@ -50,6 +52,7 @@ _NAMES = {
     "lineage": re.compile(r"\b(origin|lineage|upstream|downstream|depends?|depending|dependents?|popular\w*|"
                           r"comes? from|who uses)\b", re.I),
     "knowledge": re.compile(r"\b(notes?|packs?|missed)\b", re.I),
+    "apps": re.compile(r"\b(build|make|create)\b.{0,40}\b(app|page|tool|game)s?\b", re.I),
     "record": re.compile(r"\b(claims?|ledger|record|restate\w*|contract|warrants?)\b", re.I),
 }
 

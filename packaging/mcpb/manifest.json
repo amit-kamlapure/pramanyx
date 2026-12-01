@@ -135,6 +135,18 @@
       "description": "One background job: its agent, state and cost."
     },
     {
+      "name": "app_catalog",
+      "description": "What a custom app can ask for on a connection, and the contract its page is held to."
+    },
+    {
+      "name": "app_try",
+      "description": "Run one call a custom app's page will make, as the person, and see its first rows."
+    },
+    {
+      "name": "app_write",
+      "description": "Keep a custom app's whole page, tested in a headless browser first, as the person's draft."
+    },
+    {
       "name": "more_tools",
       "description": "Lists a group of tools for work other than a question about the data, when a conversation needs it."
     },
