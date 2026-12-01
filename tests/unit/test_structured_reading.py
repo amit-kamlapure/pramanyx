@@ -323,3 +323,23 @@ def test_the_object_reading_rounds_its_measure_as_asked_and_leaves_no_word_over(
     assert r is not None and r.complete, r and r.leftover
     assert r.query["measures"][0].get("decimals") == 2 and "ROUND(" in r.sql
     assert _rows(warehouse, r.sql) == _rows(warehouse, "SELECT ROUND(AVG(total_amount), 2) FROM orders")
+
+
+def test_an_analytic_word_that_names_a_property_is_data_not_a_why(conn, monkeypatch):
+    """LuxExperience, 2026-12-01: "For each return reason, what percentage of its returns broke the refund promise?" —
+    "reason" is on the analytic list ("the reason why"), and the breakdown was sent to the conversation's loop: twelve
+    model calls, and the per-reason shape lost. A returns table's ``reason`` is a property the question reads."""
+    from types import SimpleNamespace as NS
+
+    from pramanyx.routers import investigations as inv
+    returns = NS(id="Return", properties={"reason": None, "return_id": None})
+    monkeypatch.setattr("pramanyx.agent.grounding.dialect_of", lambda c, db=None: "duckdb")
+    monkeypatch.setattr("pramanyx.agent.structured_reading.read", lambda *a, **k: None)
+    monkeypatch.setattr("pramanyx.agent.typed_query.catalog_for", lambda *a, **k: ("Return\n  dimension: reason", [returns], None))
+    assert inv._property_words([returns]) >= {"reason", "return"}
+    assert inv._read_completely(_req(question="For each return reason, what share of returns broke the refund promise?"),
+                                conn) is True
+    assert inv._read_completely(_req(question="What share of returns broke the promise, by reason?"), conn) is True
+    assert inv._read_completely(_req(question="What is the reason returns rose?"), conn) is False, \
+        "the same word asking why is still a why"
+    assert inv._read_completely(_req(question="Why did returns rise?"), conn) is False

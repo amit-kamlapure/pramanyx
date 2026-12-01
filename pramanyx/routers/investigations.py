@@ -5583,6 +5583,43 @@ _ANALYTIC_WORDS = frozenset("why change changed compare compared comparison vers
 _MOST_LEFT_FOR_THE_CORE = 3
 
 
+_GROUPING_BEFORE = frozenset({"each", "every", "by", "per", "across"})
+
+
+def _analytic_words_asked(seq: list[str], entities) -> set[str]:
+    """The analytic words the question asks with — a "reason" or a "change" that names a property it reads is data
+    when it follows the thing it belongs to or a word that groups by it ("each return reason", "by reason"); the same
+    word anywhere else asks to analyse ("the reason returns rose")."""
+    props = _property_words(entities)
+    owners = {w for e in entities or [] for w in _names_of(e)}
+    asked = set()
+    for i, w in enumerate(seq):
+        if w not in _ANALYTIC_WORDS:
+            continue
+        before = seq[i - 1] if i else ""
+        if w in props and (before in _GROUPING_BEFORE or before in owners):
+            continue
+        asked.add(w)
+    return asked
+
+
+def _names_of(entity) -> set[str]:
+    from pramanyx.agent.structured_reading import words as _w
+    out = set(_w(getattr(entity, "id", "") or "")) | set(_w(getattr(entity, "display_name", "") or ""))
+    for t in getattr(entity, "source_tables", None) or []:
+        out |= set(_w(str(t).rsplit(".", 1)[-1]))
+    return out
+
+
+def _property_words(entities) -> set[str]:
+    """The words of the properties of ``entities`` — "reason" in a return's ``reason``. An analytic word that names a
+    property the question reads is data, not a request to analyse: "for each return reason, what percentage …" is a
+    breakdown, and it was sent to the conversation's loop as a why (LuxExperience, 2026-12-01: twelve model calls, and
+    the per-reason shape lost)."""
+    from pramanyx.agent.structured_reading import words as _w
+    return {w for e in entities or [] for prop in (getattr(e, "properties", None) or {}) for w in _w(prop)}
+
+
 def _read_completely(req, conn_id: str) -> bool:
     """Whether a plain question is read into the platform's structure (`agent/structured_reading`) well enough for the
     core: completely, or with at most a few words left for its model to add and none of them asking why, what changed
@@ -5606,9 +5643,10 @@ def _read_completely(req, conn_id: str) -> bool:
             # step to do the same (2026-12-01: "total item revenue by sales channel", 53,000 characters)
             from pramanyx.agent.structured_reading import words as _w
             from pramanyx.agent.typed_query import catalog_for
-            if set(_w(req.question)) & _ANALYTIC_WORDS:
+            text, chosen, _graph = catalog_for(req.question, conn_id, schema_scope=req.schema_name)
+            if _analytic_words_asked(_w(req.question), chosen):
                 return False
-            return bool(catalog_for(req.question, conn_id, schema_scope=req.schema_name)[0])
+            return bool(text)
         left = [w for w in r.leftover if not w.startswith("(")]
         return r.complete or (len(r.leftover) <= _MOST_LEFT_FOR_THE_CORE and not set(left) & _ANALYTIC_WORDS)
     except Exception as exc:  # noqa: BLE001 — the conversation serves it
