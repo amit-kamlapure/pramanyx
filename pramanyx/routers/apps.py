@@ -149,3 +149,18 @@ def build_custom_app(request: Request, body: BuildBody):
         stream_of(lambda hear, stop: build(body.connection_id, owner, body.prompt, approved_by=approved_by,
                                            app_id=body.app_id or None, schema=body.schema_name, hear=hear, stop=stop)),
         media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+class LineageBody(BaseModel):
+    connection_id: str
+    schema_name: Optional[str] = None
+    #: each call as the page made it: {name, op, args}
+    calls: list[dict] = Field(default_factory=list)
+
+
+@router.post("/apps/lineage")
+def apps_lineage(body: LineageBody) -> dict:
+    """Inspect's Lineage for the calls a custom app's page made: each governed metric's own definition, and every path a
+    call names walked across the ontology's links to the table and column it is read from."""
+    from pramanyx.apps.lineage import lineage_for
+    return {"lineage": lineage_for(body.connection_id, body.calls, schema=body.schema_name)}

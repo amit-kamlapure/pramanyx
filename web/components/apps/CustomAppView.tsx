@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { withUniqueKeys } from "@/lib/listKeys";
-import { appCall, getAppsHost, testCustomApp, type AppsHost, type CustomApp, type CustomAppPart,
+import { appCall, appLineage, getAppsHost, testCustomApp, type AppLineage, type AppsHost, type CustomApp, type CustomAppPart,
          type DashboardVersion } from "@/lib/api";
 
 /** The page with its content policy and the SDK first, as its frame runs it — the same placing as `apps/sdk.py`. */
@@ -105,7 +105,7 @@ export function CustomAppFrame({ connectionId, html, title, onLog }: {
   );
 }
 
-type InspectTab = "overview" | "queries" | "structure" | "prompt";
+type InspectTab = "overview" | "queries" | "lineage" | "structure" | "prompt";
 
 /** The open custom app: its page, and beside it — when asked — Inspect. */
 export function CustomAppView({ connectionId, appId, kept, history, inspecting, onCloseInspect, onChanged }: {
@@ -150,7 +150,7 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
           </div>
           <TabStrip<InspectTab> value={tab} onChange={setTab} label="Inspect" size="1"
             tabs={[{ id: "overview", label: "Overview" }, { id: "queries", label: "Queries", badge: queries.length },
-                   { id: "structure", label: "Structure" }, { id: "prompt", label: "Prompt" }]} />
+                   { id: "lineage", label: "Lineage" }, { id: "structure", label: "Structure" }, { id: "prompt", label: "Prompt" }]} />
           <div className="aug-fs-sm" style={{ color: "var(--t2)", marginTop: 10, display: "flex", flexDirection: "column", gap: 10 }}>
             {tab === "overview" && (
               <>
@@ -206,6 +206,7 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
                 ) : null}
               </div>
             )) : <div>The page has made no query yet.</div>)}
+            {tab === "lineage" && <LineageList connectionId={connectionId} queries={queries} />}
             {tab === "structure" && <StructureTree parts={pageLog.structure.length ? pageLog.structure : test?.structure ?? []} />}
             {tab === "prompt" && (
               <>
@@ -227,6 +228,52 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
         </aside>
       )}
     </div>
+  );
+}
+
+/** Where each query's figures come from, read when the tab opens and again when the page's queries change. */
+function LineageList({ connectionId, queries }: { connectionId: string; queries: QueryLine[] }) {
+  const [lineage, setLineage] = useState<AppLineage[] | null>(null);
+  const [failed, setFailed] = useState("");
+  const asked = JSON.stringify(queries.map(q => ({ name: q.name, op: q.op, args: q.args ?? {} })));
+  useEffect(() => {
+    let live = true;
+    const calls = JSON.parse(asked) as { name: string; op: string; args: unknown }[];
+    if (!calls.length) { setLineage([]); return; }
+    appLineage(connectionId, calls).then(l => { if (live) setLineage(l); }, e => { if (live) setFailed(String(e?.message || e)); });
+    return () => { live = false; };
+  }, [connectionId, asked]);
+  if (failed) return <div>{failed}</div>;
+  if (!lineage) return <div>Reading where each figure comes from…</div>;
+  if (!lineage.length) return <div>The page has made no query yet.</div>;
+  return (
+    <>
+      {withUniqueKeys(lineage, l => l.name).map(([key, l]) => (
+        <div key={key} data-testid="custom-app-lineage" style={{ borderTop: "1px solid var(--card-edge)", paddingTop: 8 }}>
+          <div style={{ color: "var(--t1)", fontWeight: 600 }}>{l.name} <span style={{ color: "var(--t3)", fontWeight: 400 }}>· {l.op}</span></div>
+          {[l.metric, ...(l.metrics ?? [])].filter(Boolean).map(m => m && (
+            <div key={`metric:${m.name}`}>
+              {m.said ? `${m.name}: ${m.said}` : (
+                <>
+                  <div><span style={{ color: "var(--t1)" }}>{m.label || m.name}</span> · governed metric{m.status ? `, ${m.status}` : ""}</div>
+                  {m.definition && <pre style={{ whiteSpace: "pre-wrap", margin: "2px 0" }}>{m.definition}</pre>}
+                  {m.tables?.length ? <div style={{ color: "var(--t3)" }}>from {m.tables.join(", ")}</div> : null}
+                  {m.filters?.length ? <div style={{ color: "var(--t3)" }}>always where {m.filters.join(" and ")}</div> : null}
+                  {m.caveats ? <div style={{ color: "var(--t3)" }}>{m.caveats}</div> : null}
+                </>
+              )}
+            </div>
+          ))}
+          {l.entity && !l.metric && <div style={{ color: "var(--t3)" }}>reads {l.entity}{l.table ? ` (${l.table})` : ""}</div>}
+          {withUniqueKeys(l.paths, p => `${p.as}:${p.path}`).map(([pk, p]) => (
+            <div key={pk} style={{ paddingLeft: 10 }}>
+              {p.as ?? "path"} <span style={{ color: "var(--t1)" }}>{p.path}</span>
+              {p.said ? ` — ${p.said}` : ` → ${(p.steps ?? []).join(" · ")}${p.property ? ` · ${p.property}` : ""}${p.column ? ` (${p.column})` : ""}`}
+            </div>
+          ))}
+        </div>
+      ))}
+    </>
   );
 }
 

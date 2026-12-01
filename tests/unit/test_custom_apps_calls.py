@@ -94,3 +94,16 @@ def test_a_metric_the_platform_does_not_hold_is_said_back(served):
     out = calls.dispatch(CONN, "metric", {"metric": "no_such_metric_anywhere"})
     assert not out["ok"] and out["error"], out
     assert not calls.dispatch(CONN, "metric", {})["ok"]
+
+
+def test_lineage_walks_each_path_to_its_property_and_says_what_it_cannot(served):
+    from pramanyx.apps.lineage import lineage_for
+    out = lineage_for(CONN, [{"name": "byStatus", "op": "query",
+                              "args": {"object_type": "Order", "measures": [{"agg": "count"}], "by": ["status"],
+                                       "filters": [{"path": "colour", "op": "=", "value": "red"}]}}])
+    paths = {p["as"]: p for p in out[0]["paths"]}
+    assert out[0]["entity"] == "Order"
+    assert paths["breakdown"]["entity"] == "Order" and paths["breakdown"]["property"] == "status" and paths["breakdown"]["role"]
+    assert "has no property named colour" in paths["filter"]["said"]
+    unknown = lineage_for(CONN, [{"name": "m", "op": "metric", "args": {"metric": "no_such_metric"}}])
+    assert "no metric of this name" in unknown[0]["metric"]["said"]

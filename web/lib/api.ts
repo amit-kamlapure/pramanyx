@@ -3625,6 +3625,27 @@ export async function buildCustomApp(connectionId: string, prompt: string, opts:
   return built;
 }
 
+/** Arc CA — Inspect's Lineage: one step of where a call's figure comes from. */
+export interface AppLineagePath {
+  path: string; as?: string; steps?: string[]; entity?: string; property?: string; role?: string; column?: string; said?: string;
+}
+export interface AppLineageMetric {
+  kind: "metric"; name: string; label?: string; status?: string; definition?: string; tables?: string[]; filters?: string[];
+  unit?: string; caveats?: string; description?: string; said?: string;
+}
+export interface AppLineage { name: string; op: string; entity?: string; table?: string; metric?: AppLineageMetric;
+  metrics?: AppLineageMetric[]; paths: AppLineagePath[] }
+
+/** Where each of a custom app's queries is answered from: the governed metric's own definition, and every path it names
+ *  walked across the ontology to its table and column. */
+export async function appLineage(connectionId: string, calls: { name: string; op: string; args: unknown }[]): Promise<AppLineage[]> {
+  const res = await fetch(`${getApiBase()}/apps/lineage?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId, calls }),
+  });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The lineage could not be read"));
+  return (await res.json()).lineage as AppLineage[];
+}
+
 export async function testCustomApp(connectionId: string, appId: string): Promise<CustomAppKept> {
   const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}/test?connection_id=${encodeURIComponent(connectionId)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId }),
