@@ -1032,8 +1032,9 @@ class Ledger:
         conn_id: Optional[str] = None,
         org_id: Optional[str] = None,
         limit: int = 200,
+        offset: int = 0,
     ) -> list[dict]:
-        """Current (non-superseded) artifacts of one or more kinds, newest first.
+        """Current (non-superseded) artifacts of one or more kinds, newest first; ``offset`` pages further back.
 
         ``artifact_latest``/``artifact_versions``/``artifact_by_id`` all require the
         caller to already know a natural_key — they answer "this artifact", never
@@ -1055,8 +1056,8 @@ class Ledger:
         if conn_id:
             sql += " AND conn_id=?"
             params.append(conn_id)
-        sql += " ORDER BY created_at DESC LIMIT ?"
-        params.append(int(limit))
+        sql += " ORDER BY created_at DESC, natural_key LIMIT ? OFFSET ?"
+        params.extend([int(limit), max(0, int(offset))])
         with self._lock:
             cur = self._conn.execute(sql, tuple(params))
             rows = cur.fetchall()
