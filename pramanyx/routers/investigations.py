@@ -3421,8 +3421,12 @@ def _answer_core(
                 (_ratio_fix_hint if _ratio_fix_hint else None) or
                 (_semantic_fix_hint if _semantic_fix_hint else None) or
                 (_fanout_fix_hint if _fanout_fix_hint else None) or
+                (_chasm_fix_hint if _chasm_fix_hint else None) or
                 (f"The query does not answer the question as asked: {_inspect_fix_hint}" if _inspect_fix_hint else None) or
-                "Query returned 0 rows — the SQL logic is likely wrong."
+                # the default is said only when it is true: a repair the chasm check alone asked for was told "0 rows" of a
+                # query that returned 26 (2026-12-01, four of thirteen check-triggered repairs measured)
+                ("Query returned 0 rows — the SQL logic is likely wrong." if _chat_zero_diag or not (result.rows or [])
+                 else "A check objected to the query; see the hints.")
             )
             _combined_hint = " | ".join(filter(None, [_chat_zero_diag or "", _scope_fix_hint, _filter_fix_hint, _grain_fix_hint, _shape_fix_hint, _idmath_fix_hint, _ratio_fix_hint, _semantic_fix_hint, _fanout_fix_hint, _chasm_fix_hint, _inspect_fix_hint]))
             # THE ONE PLACE USAGE IS REFERRED TO. The first attempt was inconclusive — it failed, returned nothing, or
