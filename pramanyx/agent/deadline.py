@@ -54,14 +54,16 @@ class AnswerDeadline:
 
 
 def seconds_for(connection_id: str = "") -> float:
-    """The deadline for an answer on ``connection_id``: a share of the Responder's governed time budget, else the
-    default."""
+    """The deadline for an answer on ``connection_id``: the default, or a share of the Responder's governed time budget
+    when that is less. A raised budget never stretches it: the budget is the hard stop for runs that must not go on,
+    this is how long a quick answer keeps improving itself — on this install the budget is 1,200 s, and 40% of it would
+    have let an answer improve itself for eight minutes (2026-12-01)."""
     try:
         from pramanyx.kernel.agents import RESPONDER_ID, effective_governance
         from pramanyx.workspace.store import workspace_for_connection
         budget = effective_governance(RESPONDER_ID, workspace_for_connection(connection_id)).time_budget_s
         if budget:
-            return max(10.0, float(budget) * SHARE_OF_BUDGET)
+            return max(10.0, min(DEFAULT_SECONDS, float(budget) * SHARE_OF_BUDGET))
     except Exception as exc:  # noqa: BLE001 — no governance read: the default stands
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "answer deadline: the Responder's time budget", counter="deadline.budget")
