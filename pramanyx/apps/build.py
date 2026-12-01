@@ -1,0 +1,282 @@
+"""A custom app, written whole by a model and tested before it is kept (Arc CA, CA-5).
+
+One set of tools, behind two doors — the in-app "describe the app" box (`POST /apps/custom/build/stream`, run here on the
+platform's own tool loop) and the Coworker (the same tools over MCP, `mcp/server.py`). Either way:
+
+    app_catalog  what there is to ask for on this connection — entities, properties, links, segments, governed metrics
+    app_try      run one call the page will make, as the person, and see its first rows or the platform's refusal
+    app_write    keep the page: read it (`apps/page.py`), open it in a headless browser (`apps/test.py`), keep the
+                 version with the verdict, and say back every finding to fix
+
+The model writes the whole page (the user, 2026-12-02: "Im okay to let model write the whole page provided we test it
+first"). Nothing it writes reaches a reader until its page passed: a version is a draft, and publishing a custom app is
+refused until its exact page passed its test (`dashboards/versions.untested`).
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+from datetime import date
+from typing import Any, Callable, Optional
+
+#: Where an app's build is traced.
+SITE = "apps.build"
+#: Steps the model may take: the catalog, the queries it tries, the pages it writes and rewrites.
+MAX_STEPS = 24
+#: The most pages one build writes: a page that has not passed after these is kept as it stands, with its findings.
+MAX_WRITES = 4
+#: The longest description of an app a person may write.
+MAX_PROMPT = 6000
+#: The most rows a tried call shows the model.
+TRY_ROWS = 8
+
+Hear = Callable[[dict], None]
+
+SYSTEM = """You build ONE custom app for a person: a single, complete HTML page that runs inside the Pramanyx platform \
+and gets every figure from the platform. You write the whole page — layout, charts, tables, controls, interactions.
+
+Data comes ONLY through the `Pramanyx` object the platform injects (never import it). Every call runs as the person \
+reading the page, under their row policies. You write no SQL.
+- Pramanyx.metric(name, {metric, by?, grain?, start?, end?, filters?, window?, limit?}) — a GOVERNED metric by its \
+catalog name. `by` takes property paths of the metric's entity or through its links by link name \
+(e.g. "order_item_to_product.category"). grain: day|week|month|quarter|year (the result has a `period` column). \
+start is inclusive, end EXCLUSIVE, both ISO dates. filters: [{path, op, value} or {path, op:"in", values:[…]}].
+- Pramanyx.query(name, {object_type, measures:[{agg: count|count_distinct|sum|avg|min|max, path?, name}], by?, \
+filters?, time?, grain?, start?, end?, segment?, order_by?, descending?, limit?}) — an aggregate the catalog has no \
+metric for. `time` names the timestamp a grain or a period reads.
+- Pramanyx.rows(name, {entity, columns?, filters?, segment?, order_by?, descending?, limit?, offset?}) — the objects \
+behind a figure (the first column is the key).
+- Pramanyx.values("Entity.path") — a property's values with counts, for a control's choices.
+- q.on(fn) hears every answer: fn(result) with result.columns, result.rows, result.records (rows as objects keyed by \
+column), result.sql. q.run(overrides?) runs it; q.where(filters) replaces its own filters and runs it.
+- Pramanyx.link(fromQuery, [toQueries], path) then Pramanyx.select(fromQuery, [values]) — a reader's pick on one \
+query filters the others by that path, applied by the platform; select(fromQuery, []) clears it.
+A failed call rejects with the platform's reason; pass q.on(fn, onError) to show it in the block instead.
+
+Rules the page is held to (it is refused or fails its test otherwise):
+1. One whole document, <!doctype html> to </html>, under 300 KB. Scripts only from cdn.jsdelivr.net, cdnjs.cloudflare.com \
+or unpkg.com, each at an exact version; styles from those or fonts.googleapis.com, or inline.
+2. No fetch, XMLHttpRequest, WebSocket, EventSource, sendBeacon, localStorage, sessionStorage or indexedDB.
+3. Mark every part: data-pramanyx-block="<id>" data-pramanyx-label="<what it shows>" data-pramanyx-query="<query \
+names>" on each figure, chart, table and control group; data-pramanyx-container="<id>" on groups of parts.
+4. Every block draws something: when a query returns no rows, write in the block what has none.
+5. Controls are real <button>, <select> or <input> inside a block; each must work when used.
+6. Figures are the platform's: format them, never recompute a governed figure in the page. A figure the page derives \
+(a share, a change) says so in its label.
+7. Follow the reader's light or dark theme (prefers-color-scheme). Use the full width. Run every query on load, so \
+the page is never empty.
+
+How to work: call app_catalog once. Call app_try for every call the page will make, with its real arguments, and fix \
+each until it answers. Then call app_write with the whole page. If its test finds anything, fix EVERY finding and call \
+app_write again with the whole corrected page. When the test passed, stop and say in one sentence what the app shows."""
+
+
+def _graph_catalog(connection_id: str, schema: Optional[str]) -> dict:
+    from pramanyx.apps.calls import dispatch
+    out = dispatch(connection_id, "catalog", {}, schema_name=schema)
+    return out.get("result") or {} if out.get("ok") else {}
+
+
+def catalog_words(connection_id: str, schema: Optional[str] = None) -> str:
+    """What there is to ask for, compactly: each entity with its properties by role, its usable links (to-one first),
+    its segments and the governed metrics keyed to it — with each metric's label and how it is defined."""
+    cat = _graph_catalog(connection_id, schema)
+    lines: list[str] = []
+    for t in cat.get("object_types") or []:
+        name = t.get("id") or t.get("object_type")
+        props = t.get("properties") or {}
+        lines.append(f"## {name} ({t.get('display_name') or name}) — key {t.get('key')}, time {t.get('time') or '—'}")
+        for role, names in props.items():
+            if names:
+                lines.append(f"  {role}: {', '.join(names)}")
+        links = [lk for lk in t.get("links") or [] if lk.get("usable", True)]
+        if links:
+            lines.append("  links: " + "; ".join(f"{lk['name']} → {lk.get('to')} ({lk.get('cardinality')})" for lk in links))
+        if t.get("segments"):
+            lines.append(f"  segments: {', '.join(t['segments'])}")
+        if t.get("metrics"):
+            lines.append(f"  metrics: {', '.join(t['metrics'])}")
+    metrics = _metric_lines(connection_id)
+    if metrics:
+        lines.append("\n## Governed metrics (Pramanyx.metric)")
+        lines.extend(metrics)
+    return "\n".join(lines) or "This connection has no ontology yet: there is nothing a custom app can ask for."
+
+
+def _metric_lines(connection_id: str) -> list[str]:
+    try:
+        from pramanyx.semantic.metrics import list_metrics
+        rows = list_metrics(connection_id=connection_id)
+    except Exception:  # noqa: BLE001 — the catalog's metric names still stand without their words
+        return []
+    out = []
+    for m in rows:
+        status = str(getattr(m, "status", "") or "")
+        if status == "deprecated":
+            continue
+        label = getattr(m, "label", "") or ""
+        about = " ".join(str(getattr(m, "description", "") or "").split())[:160]
+        out.append(f"- {m.name} ({status or 'draft'}): {label}" + (f" — {about}" if about else ""))
+    return out[:120]
+
+
+def _tried(out: dict) -> dict:
+    if not out.get("ok"):
+        return {"ok": False, "error": out.get("error")}
+    r = out.get("result") or {}
+    rows = r.get("rows") or []
+    return {"ok": True, "columns": r.get("columns"), "rows": rows[:TRY_ROWS], "row_count": len(rows),
+            **({"truncated": True} if r.get("truncated") else {})}
+
+
+_ID = re.compile(r"[^a-z0-9]+")
+
+
+def app_id_for(title: str) -> str:
+    """An id for a new app from its name: lowercase words joined by dashes, with a short tail of its own."""
+    import uuid
+    slug = _ID.sub("-", (title or "app").lower()).strip("-")[:36] or "app"
+    return f"{slug}-{uuid.uuid4().hex[:6]}"
+
+
+def tools(connection_id: str, owner: str, *, prompt: str, approved_by: str, built_by: dict,
+          app_id: Optional[str] = None, schema: Optional[str] = None, hear: Optional[Hear] = None,
+          stop: Optional[threading.Event] = None) -> tuple[list, dict]:
+    """The three tools, and the state they share (``state["app_id"]``, ``state["last"]``)."""
+    from pramanyx.agent.tool_loop import ToolSpec
+    from pramanyx.apps import page as _page
+    from pramanyx.apps import test as _test
+    from pramanyx.apps.calls import dispatch
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import Home
+    state: dict[str, Any] = {"app_id": app_id, "writes": 0, "last": None}
+    say = hear or (lambda frame: None)
+
+    def check_stop() -> None:
+        if stop is not None and stop.is_set():
+            raise _Left()
+
+    def catalog(_args: dict) -> dict:
+        check_stop()
+        say({"type": "reading", "what": "the catalog"})
+        return {"catalog": catalog_words(connection_id, schema), "today": date.today().isoformat()}
+
+    def try_call(args: dict) -> dict:
+        check_stop()
+        op, call_args = str(args.get("op") or ""), args.get("args") or {}
+        if isinstance(call_args, str):
+            try:
+                call_args = json.loads(call_args)
+            except ValueError:
+                return {"ok": False, "error": "args must be a JSON object"}
+        out = _tried(dispatch(connection_id, op, call_args, schema_name=schema))
+        say({"type": "tried", "op": op, "ok": out["ok"], "rows": out.get("row_count"), "error": out.get("error")})
+        return out
+
+    def write(args: dict) -> dict:
+        check_stop()
+        html, title = str(args.get("html") or ""), " ".join(str(args.get("title") or "").split())
+        description = str(args.get("description") or "")
+        if state["writes"] >= MAX_WRITES:
+            return {"kept": False, "said": f"{MAX_WRITES} pages were written already. Stop and say what is left to fix."}
+        seen = _page.read(html)
+        if not seen.accepted:
+            say({"type": "refused", "points": len(seen.refused)})
+            return {"kept": False, "refused": list(seen.refused),
+                    "said": "The page was not kept. Fix every point and call app_write again with the whole page."}
+        state["writes"] += 1
+        state["app_id"] = state["app_id"] or app_id_for(title)
+        say({"type": "testing", "round": state["writes"], "bytes": len(html.encode("utf-8"))})
+        verdict = _test.run(connection_id, html, schema_name=schema)
+        check_stop()
+        home = Home(connection_id, owner, state["app_id"])
+        kept = versions.keep_app(home, {"html": html, "title": title or "Custom app", "description": description,
+                                        "prompt": prompt, "built_by": built_by, "test": verdict},
+                                 approved_by=approved_by, source=f"written by {built_by.get('door') or 'a model'}")
+        state["last"] = {"status": kept.status, "version": kept.version, "test": verdict, "app_id": state["app_id"],
+                         "title": title}
+        say({"type": "tested", "round": state["writes"], "status": verdict.get("status"),
+             "findings": verdict.get("findings") or [], "kept": kept.status, "version": kept.version,
+             "app_id": state["app_id"]})
+        if kept.status not in (versions.KEPT, versions.UNCHANGED):
+            return {"kept": False, "refused": list(kept.sentences)}
+        if verdict.get("status") == _test.PASSED:
+            return {"kept": True, "app_id": state["app_id"], "test": "passed",
+                    "said": "Kept and passed its test. Stop, and say in one sentence what the app shows."}
+        return {"kept": True, "app_id": state["app_id"], "test": verdict.get("status"),
+                "findings": verdict.get("findings") or [],
+                "said": "Kept as a draft: its test found the points above. Fix every one and call app_write again with "
+                        "the whole page." if verdict.get("status") == _test.FAILED else
+                        "Kept, but not tested: " + "; ".join(verdict.get("findings") or [])}
+
+    specs = [
+        ToolSpec(name="app_catalog", run=catalog,
+                 description="What this connection offers a custom app: entities with their properties, links, segments, "
+                             "and the governed metrics. Call it once, first.",
+                 parameters={"type": "object", "properties": {}}),
+        ToolSpec(name="app_try", run=try_call,
+                 description="Run one call the page will make (op: metric, query, rows or values; args exactly as the page "
+                             "passes them), as the person, and see its columns and first rows — or the platform's reason.",
+                 parameters={"type": "object", "properties": {
+                     "op": {"type": "string", "enum": ["metric", "query", "rows", "values"]},
+                     "args": {"type": "object", "description": "The call's arguments, as the page passes them."}},
+                     "required": ["op", "args"]}),
+        ToolSpec(name="app_write", run=write,
+                 description="Keep the whole page: it is read, opened in a headless browser and tested, and kept with the "
+                             "verdict. Returns every finding to fix.",
+                 parameters={"type": "object", "properties": {
+                     "title": {"type": "string", "description": "The app's name, a few words."},
+                     "description": {"type": "string", "description": "One line on what it is for."},
+                     "html": {"type": "string", "description": "The whole page, <!doctype html> to </html>."}},
+                     "required": ["title", "html"]}),
+    ]
+    return specs, state
+
+
+class _Left(Exception):
+    """The person left or pressed Stop: the model is asked nothing more."""
+
+
+def build(connection_id: str, owner: str, prompt: str, *, approved_by: str, app_id: Optional[str] = None,
+          schema: Optional[str] = None, provider: Any = None, hear: Optional[Hear] = None,
+          stop: Optional[threading.Event] = None) -> dict:
+    """Have a model write a custom app for ``prompt`` and test it, keeping each page it writes as a version. Returns what
+    became of it: the app's id, its last verdict, and the model's closing sentence."""
+    from pramanyx.agent.tool_loop import run_tool_loop
+    prompt = (prompt or "").strip()[:MAX_PROMPT]
+    if not prompt:
+        return {"built": False, "sentences": ["Say what the app should show and do."]}
+    if provider is None:
+        from pramanyx.llm.provider import get_provider
+        provider = get_provider("coder")
+    model = str(getattr(provider, "model", "") or "")
+    specs, state = tools(connection_id, owner, prompt=prompt, approved_by=approved_by, app_id=app_id, schema=schema,
+                         hear=hear, stop=stop, built_by={"door": "the Apps area", "model": model})
+    if app_id:
+        from pramanyx.dashboards import versions
+        from pramanyx.dashboards.home import Home
+        live = versions.latest(Home(connection_id, owner, app_id))
+        if live and live.get("kind") == versions.CUSTOM_APP and (live.get("app") or {}).get("html"):
+            prompt = (f"{prompt}\n\nThis changes the app \"{live['app'].get('title')}\". Its page as it stands:\n"
+                      f"{live['app']['html']}")
+    (hear or (lambda f: None))({"type": "started"})
+    def on_step(_step: Any) -> None:
+        # the loop's own cancellation seam: raised here it unwinds (a tool's own raise would be handed to the model)
+        if stop is not None and stop.is_set():
+            raise _Left()
+
+    try:
+        result = run_tool_loop(provider, SYSTEM, prompt, specs, max_steps=MAX_STEPS, conn_id=connection_id, site=SITE,
+                               on_step=on_step)
+    except _Left:
+        return {"built": False, "sentences": ["Stopped. What was kept so far stays as a draft."], **_said(state)}
+    return {"built": bool(state.get("last")), "answer": result.answer or "", "stop_reason": result.stop_reason,
+            **_said(state)}
+
+
+def _said(state: dict) -> dict:
+    last = state.get("last") or {}
+    test = last.get("test") or {}
+    return {"app_id": state.get("app_id") or "", "version": last.get("version"), "title": last.get("title") or "",
+            "test": test.get("status") or "", "findings": test.get("findings") or []}

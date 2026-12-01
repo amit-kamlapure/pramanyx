@@ -109,3 +109,32 @@ def _kept(request: Request, home, app: dict, *, source: str, note: str = "") -> 
     latest = (versions.latest(home) or {}).get("app") or {}
     return {**kept.as_dict(), **home.as_params(), "app": {k: v for k, v in latest.items() if k != "html"},
             "test": app.get("test")}
+
+
+class BuildBody(BaseModel):
+    connection_id: str
+    prompt: str
+    #: An app to change: its page is handed to the model with the words. Empty for a new app.
+    app_id: str = ""
+    schema_name: Optional[str] = None
+
+
+@router.post("/apps/custom/build/stream")
+def build_custom_app(request: Request, body: BuildBody):
+    """⚑ Spends model calls. A custom app written whole by the platform's model from the person's words, each page it writes
+    tested in a headless browser and kept as a draft with its verdict — told as it happens. Leaving stops the spending at
+    the next step; what was kept stays a draft, and reaches nobody until its page passed and the person publishes it."""
+    from fastapi.responses import StreamingResponse
+
+    from pramanyx.apps.build import build
+    from pramanyx.dashboards.ask import stream_of
+    from pramanyx.dashboards.home import person_of, valid_id
+    from pramanyx.security.authz import acting_person, caller, get_principal
+    if body.app_id and not valid_id(body.app_id):
+        raise HTTPException(status_code=422, detail="An app's id is lowercase letters, digits and dashes, at most 48.")
+    owner = person_of(request)
+    approved_by = acting_person(get_principal(request)) or f"user:{caller()}"
+    return StreamingResponse(
+        stream_of(lambda hear, stop: build(body.connection_id, owner, body.prompt, approved_by=approved_by,
+                                           app_id=body.app_id or None, schema=body.schema_name, hear=hear, stop=stop)),
+        media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
