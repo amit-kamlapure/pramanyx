@@ -198,81 +198,31 @@ def _evaluate_case(
 
 
 def run_benchmarks(connection_id: str) -> BenchmarkRun:
-    """Generate SQL for each case, execute it, evaluate against expectations."""
-    from pramanyx.db.connection import open_connection_for
-    from pramanyx.agent.prompts import CHAT_PROMPT, CHAT_SQL_SYSTEM
-    from pramanyx.llm.provider import get_provider
-    from pydantic import BaseModel
+    """Answer each case through the real answer path — the one every person's question takes — and evaluate the
+    statement it ran against the case's expectations.
 
-    class _SQL(BaseModel):
-        sql: str
-        headline: str = ""
-        chart_type: str = "auto"
-        intent: str = ""
-        approach: list[str] = []
+    It ran a prompt of its own until 2026-12-01: the old ~40,000-character SQL request with the whole schema, which the
+    answer path no longer sends to anyone (the user, 2026-11-30: "now get rid of the big prompt"). A benchmark that
+    asks a different system than the one people use scores a system nobody runs; the agent evaluation moved for the same
+    reason in October (AO-1c)."""
+    from pramanyx.evals.evaluator import EvalCase
+    from pramanyx.evals.targets import ask_target
 
-    cases  = load_cases(connection_id)
-    run    = BenchmarkRun(connection_id=connection_id, total=len(cases), passed=0, failed=0)
-
+    cases = load_cases(connection_id)
+    run = BenchmarkRun(connection_id=connection_id, total=len(cases), passed=0, failed=0)
     if not cases:
         return run
-
-    try:
-        db = open_connection_for(connection_id)
-    except Exception as e:
-        run.failed = len(cases)
-        run.results = [
-            CaseResult(case_id=c.id, question=c.question, passed=False, error=str(e))
-            for c in cases
-        ]
-        return run
-
-    schema = db.get_schema()
-    _schema_name = getattr(db, "_schema_name", None)
-    schema_qualifier = (_schema_name or "main") if db.dialect == "duckdb" else (_schema_name or "public")
-    # The engine's dialect rules — the block the quick path and the deep writer carry (`writer_rules`). A
-    # benchmark that generates blind to the dialect scores a system nobody runs.
-    from pramanyx.db.dialects import writer_rules
-    dialect_block = writer_rules(db)
-
+    target = ask_target(connection_id, depth="quick", ask_fields={"skip_cache": True, "allow_clarify": False})
     for case in cases:
         try:
-            prompt = CHAT_PROMPT.format(
-                schema=schema,
-                history_section="",
-                question=case.question,
-                schema_qualifier=schema_qualifier,
-                kb_patterns_section="",
-                conn_kb_section="",
-                sql_examples_section="",
-                metrics_section="",
-                exploration_section="",
-                document_section="",
-            )
-            if dialect_block:
-                prompt = dialect_block + "\n\n" + prompt
-            answer: _SQL = get_provider("coder").complete(
-                system=CHAT_SQL_SYSTEM, user=prompt, response_model=_SQL,
-            )
-            result = db.execute("benchmark", answer.sql)
-            cr = _evaluate_case(case, answer.sql, result.columns, result.error or "")
+            obs = target(EvalCase(id=case.id, question=case.question, expected={}))
+            cr = _evaluate_case(case, obs.sql or "", list(obs.columns or []), str(obs.error or ""))
         except Exception as e:
-            cr = CaseResult(
-                case_id=case.id, question=case.question,
-                passed=False, error=str(e),
-            )
-
+            cr = CaseResult(case_id=case.id, question=case.question, passed=False, error=str(e))
         run.results.append(cr)
         if cr.passed:
             run.passed += 1
         else:
             run.failed += 1
-
-    try:
-        db.close()
-    except Exception as exc:
-        from pramanyx.kernel.errors import tolerate
-        tolerate(exc, "benchmark DB close is best-effort; results already collected",
-                 counter="benchmarks.db.close")
-
     return run
+

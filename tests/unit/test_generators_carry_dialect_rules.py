@@ -71,8 +71,10 @@ def test_the_scan_finds_the_builders_it_must_hold():
     builders = list(_prompt_builders())
     # Three since 2026-11-30: the quick path formats `CHAT_PROMPT` no more (the user: "now get rid of the big prompt") —
     # its one request for SQL is the last resort, held below; `custom_agents/quality.py` rides the quick path (AO-1c).
-    assert len(builders) >= 3
-    assert {m for m, _ in builders} >= {"pramanyx/agent/benchmarks.py", "evals/run_golden.py"}
+    assert len(builders) >= 2
+    assert {m for m, _ in builders} >= {"evals/run_golden.py"}
+    # Since 2026-12-01 the benchmark answers through the real answer path; it builds the big prompt no more.
+    assert "pramanyx/agent/benchmarks.py" not in {m for m, _ in builders}, "the benchmark grew a prompt of its own again"
     assert "pramanyx/routers/investigations.py" not in {m for m, _ in builders}, "the quick path grew the big prompt back"
     assert "pramanyx/custom_agents/quality.py" not in {m for m, _ in builders}, (
         "the agent evaluation grew a prompt of its own again — it must frame on the production path")
