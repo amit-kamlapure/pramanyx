@@ -2128,6 +2128,9 @@ def _answer_core(
     # front of the model, and the receipt carries it (`trust.answer_inputs`).
     from pramanyx.trust.answer_inputs import start_recording
     start_recording()
+    # the answer's time (`agent/deadline`): past it, it stops improving itself and says what stands
+    from pramanyx.agent import deadline as _deadline
+    _deadline.start(_deadline.seconds_for(connection_id))
     #: Guard receipts go BOTH ways, through one helper, so the frame and the return
     #: value cannot drift apart: nine sites, one place that decides what a receipt is.
     receipts: list[dict] = []
@@ -2782,6 +2785,15 @@ def _answer_core(
                                                     chart_type=_reading.chart_type,
                                                     intent=f"You want to see {_reading.caption}.",
                                                     approach=list(_reading.steps))
+                elif _reading is not None and _deadline.skip(
+                        "the platform's statement was given as it stands, without "
+                        + ", ".join(f"“{w}”" for w in (_reading.leftover or ["the words it left"]))):
+                    # out of time: the platform's own statement is the answer; the words it did not apply are said
+                    _hl_result["ans"] = _ChatAnswer(sql=_reading.sql, headline=_reading.caption,
+                                                    chart_type=_reading.chart_type,
+                                                    intent=f"You want to see {_reading.caption}.",
+                                                    approach=list(_reading.steps))
+                    _hl_result["as_is"] = True
                 elif _typed is not None and _typed.compiled:
                     # the model chose the query's parts; the compiler wrote it — no SQL from the model
                     _hl_result["ans"] = _ChatAnswer(sql=_typed.sql, headline=_typed.caption, chart_type=_typed.chart_type,
@@ -2875,9 +2887,11 @@ def _answer_core(
         # whatever the model wrote; the model only says what it found (2026-11-26, the user: a governed definition was
         # "only a hint" — "the basis of grounding that we claim"). A question that cuts or conditions it stays the model's,
         # started from the definition, and the receipt says whether it kept it.
-        _platform_ran = bool(_reading is not None and _reading.complete)
+        _platform_ran = bool(_reading is not None and (_reading.complete or _hl_result.get("as_is")))
         if _reading is not None:
-            _receipt({"guard": "structured_reading", "action": "compiled" if _reading.complete else "completed_by_model",
+            _receipt({"guard": "structured_reading",
+                      "action": "compiled" if _reading.complete else "as_it_stands" if _hl_result.get("as_is")
+                      else "completed_by_model",
                       "detail": (f"{_reading.caption}: compiled by the platform from its "
                                  f"{'metric engine' if _reading.source == 'metric' else 'objects'}"
                                  + ("" if _reading.complete else
@@ -2983,7 +2997,8 @@ def _answer_core(
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "entity-count grain check is best-effort; the SQL runs as written",
                      counter="chat.entity_grain")
-        if _lint_has_errors(_lint_issues) and not _platform_ran:
+        if _lint_has_errors(_lint_issues) and not _platform_ran and not _deadline.skip(
+                "a repair of the statement before it ran"):
             try:
                 _writer = SqlWriter(db, schema_str=_repair_schema)
                 # A4 - the repair round sees what the guards already did, so a fix
@@ -3217,7 +3232,9 @@ def _answer_core(
             try:
                 from pramanyx.ontology.rule_check import rule_misread
                 _why_rule = rule_misread(_rule_frame, final_sql, db.dialect)
-                if _why_rule:
+                if _why_rule and _deadline.skip("a repair to apply a declared rule"):
+                    _unchecked_caveats.append(f"declared-rule guard: {_why_rule}")
+                elif _why_rule:
                     _checked.append("declared-rule")
                     _rule_fix = SqlWriter(db, schema_str=_repair_schema).fix(final_sql, _why_rule, hint=_why_rule, max_retries=1)
                     if _rule_fix.ok and not rule_misread(_rule_frame, _rule_fix.sql, db.dialect):
@@ -3247,7 +3264,9 @@ def _answer_core(
                     return [v for v in check_metric_enforcement(_persist_q or question, statement, _warned)
                             if v["status"] == "drift" and "non-governed form" in str(v.get("detail") or "")]
                 _bad = _warned_forms(final_sql) if _warned else []
-                if _bad:
+                if _bad and _deadline.skip("a repair of a metric written in a form its owners warned against"):
+                    _unchecked_caveats.append("a metric is computed in a form its owners warned against")
+                elif _bad:
                     _checked.append("warned-form")
                     _why_form = "; ".join(
                         f"{v['metric']} {v['detail']} — its owners wrote never: "
@@ -3304,7 +3323,8 @@ def _answer_core(
                             or _ratio_fix_hint or _chasm_fix_hint)
         # Not on a statement the platform compiled for every word of the question: it is the organisation's own
         # definitions, and a model second-guessing them is the doubt the user refused ("This may not be right").
-        if final_sql and not _other_fired and (result.rows or []) and not _platform_ran:
+        if final_sql and not _other_fired and (result.rows or []) and not _platform_ran \
+                and not _deadline.skip("the semantic check of the statement against the question"):
             try:
                 from pramanyx.sql.inspect import inspect as _inspect_sql
                 # the schema the writer was given (the question's slice), not the whole warehouse (2026-11-30, lean prompts)
@@ -3340,6 +3360,7 @@ def _answer_core(
             _semantic_fix_hint = _fanout_fix_hint = _scope_fix_hint = _filter_fix_hint = _grain_fix_hint = ""
             _idmath_fix_hint = _ratio_fix_hint = _chasm_fix_hint = _shape_fix_hint = ""
             _chat_zero_diag = None
+        _repair_cut = False
         if result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint or _chasm_fix_hint or _inspect_fix_hint:
             _writer2 = SqlWriter(db, schema_str=_repair_schema)
             _fix_error = (
@@ -3377,6 +3398,23 @@ def _answer_core(
                     from pramanyx.kernel.errors import tolerate
                     tolerate(exc, "usage claims for an inconclusive answer are best-effort; the repair runs without them",
                              counter="chat.usage_history")
+            _objected = [_n for _n, _h in (("the query failed", result.error), ("no rows", _chat_zero_diag),
+                                           ("scope", _scope_fix_hint), ("filter", _filter_fix_hint),
+                                           ("grain", _grain_fix_hint), ("result shape", _shape_fix_hint),
+                                           ("id arithmetic", _idmath_fix_hint), ("ratio", _ratio_fix_hint),
+                                           ("columns", _semantic_fix_hint), ("fan-out", _fanout_fix_hint),
+                                           ("chasm", _chasm_fix_hint), ("semantic check", _inspect_fix_hint)) if _h]
+            _repair_cut = _deadline.skip("a repair of the statement after it ran (" + ", ".join(_objected) + " objected)")
+            if _repair_cut:
+                # out of time: the statement that ran stands, and what objected to it is said on the answer
+                _receipt({"guard": "time_limit", "action": "kept_original",
+                          "detail": "the time for this answer was spent, so the statement that ran was not repaired; "
+                                    + "what objected to it: " + ", ".join(_objected)})
+                _unchecked_caveats.extend(
+                    [f"not repaired in time — {_n}" for _n in _objected if _n not in ("the query failed", "no rows")])
+        if (result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint
+                or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint or _chasm_fix_hint
+                or _inspect_fix_hint) and not _repair_cut:
             try:
                 fix = _writer2.fix(final_sql, _fix_error, hint=_combined_hint, max_retries=2)
                 if fix.ok:
@@ -3473,6 +3511,12 @@ def _answer_core(
         # doubt ("This may not be right") over them.
         if _inspect_issues and not _inspect_settled:
             _unchecked_caveats.extend(_inspect_issues)
+        _time_said = _deadline.current().said() if _deadline.current() is not None else ""
+        if _time_said:
+            _unchecked_caveats.append(_time_said)
+            # the reader sees it with the answer (the envelope's caveats are the receipts' own), not only the receipt
+            _receipt({"guard": "time_limit", "action": "answered_at_the_limit", "detail": _time_said,
+                      "caveat": _time_said})
         if _unchecked_caveats:
             result.caveats = list(dict.fromkeys([*(result.caveats or []), *_unchecked_caveats]))
         # A filter finding still on the statement that answers — one no repair cleared, or a novel literal, which
@@ -3886,6 +3930,8 @@ def _answer_core(
                 # on ANY streaming failure, so "exc" only means BOTH paths failed —
                 # re-raised below into the enclosing tolerate, exactly like today.
                 try:
+                    if _deadline.skip("the sentence was stated from the rows, not written"):
+                        raise TimeoutError("the answer's time was spent; the platform states the figure itself")
                     _pa_result["pa"] = get_provider("narrator").complete_streaming(
                         system=_system, user=_user, response_model=_PostAnswer,
                         temperature=0.2, text_field="narrative", on_text=_pa_q.put,

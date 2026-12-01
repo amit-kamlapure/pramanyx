@@ -211,7 +211,10 @@ def ask(question: str, connection_id: str, *, dialect: str = "duckdb", schema_sc
         overlay = None
     from pramanyx.kernel.clock import fiscal_start
     asked = user
+    from pramanyx.agent import deadline as _deadline
     for _ in range(1 + REPAIRS):
+        if out.attempts and _deadline.skip("another try at the typed query (the last resort wrote the statement)"):
+            break
         out.attempts += 1
         out.chars += len(SYSTEM) + len(asked)
         reply: _Reply = provider.complete(system=SYSTEM, user=asked, response_model=_Reply)
