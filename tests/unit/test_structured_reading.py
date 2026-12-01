@@ -248,8 +248,28 @@ def test_a_platform_answer_states_its_figure_when_the_narrator_cannot():
     assert _figure_sentence("Gross Profit per Order (from 2026-10-31 up to 2026-11-30)", ["v"], [[52.314]]) == \
         "Gross Profit per Order from 2026-10-31 up to 2026-11-30 was 52.31."
     assert _figure_sentence("Customer count (by region)", ["region", "count"],
-                            [["Europe", 1689], ["US", 1235]]) == "Europe has the highest count: 1,689, of 2."
+                            [["Europe", 1689], ["US", 1235]]) == "Europe has the highest count: 1,689, of 2 regions."
     assert _figure_sentence("x", ["a"], []) == ""
+
+
+def test_with_no_model_to_write_it_the_answer_is_a_sentence_never_a_caption_with_its_figure():
+    """The user, 2026-12-02: "I dont understand what mess this is" — with the model plan's quota spent, "How many orders
+    were placed in the last 30 days?" was answered "Count: 10,089". The caption named its period, the period's digits
+    were read as figures the rows refuted, and the headline was rewritten to its column's label and figure."""
+    from pramanyx.routers.investigations import _figure_sentence, _ground_headline, _not_a_sentence
+    caption = "count orders from 2026-11-01 up to 2026-12-01"
+    assert _ground_headline(caption, ["count"], [["10089"]], "SELECT COUNT(*)") == caption   # dates are not figures
+    assert _figure_sentence(caption, ["count"], [["10089"]]) == \
+        "There were 10,089 orders from 2026-11-01 up to 2026-12-01."
+    assert _figure_sentence("count OrderItem", ["count"], [[12]]) == "There were 12 order items."
+    assert _figure_sentence("count_distinct user", ["n"], [[8]]) == "There were 8 distinct users."
+    assert _figure_sentence("avg sale price by brand", ["brand", "avg"], [["A", 3], ["B", 9.5]]) == \
+        "B has the highest avg: 9.50, of 2 brands."
+    assert _figure_sentence("avg sale price", ["avg"], [[59.123]]) == "Average sale price was 59.12."
+    assert _figure_sentence("", ["total_revenue"], [[10]]) == "Total revenue was 10."
+    assert _not_a_sentence("Count: 10,089") and _not_a_sentence("Order counts by status")
+    assert _not_a_sentence("Count: 10,089 — caution: a measure may be counted twice")
+    assert not _not_a_sentence("There were 10,089 orders in the last 30 days.")
 
 
 # ── a declared rule the question names is applied by the platform, not left to a model ─────────────────────────────
