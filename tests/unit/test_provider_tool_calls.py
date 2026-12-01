@@ -316,7 +316,7 @@ def test_quota_cooldown_skips_the_primary_without_probing_it(provider, monkeypat
     import pramanyx.llm.provider as prov
 
     probed: list[str] = []
-    monkeypatch.setattr(prov, "_in_quota_cooldown", lambda b: b == provider.backend)
+    monkeypatch.setattr(prov, "_in_quota_cooldown", lambda b, m="": b == provider.backend)
     monkeypatch.setattr(provider, "_tools_fallbacks", lambda: ["openrouter"])
     monkeypatch.setattr(provider, "_fallback_provider", lambda b: provider)
 
@@ -489,3 +489,20 @@ def test_a_call_without_extras_carries_none():
 
     assert turn.tool_call is not None
     assert turn.tool_call.extra_content is None
+
+
+def test_a_streamed_call_skips_a_spent_primary_too(provider, monkeypatch):
+    """2026-11-30: the ChatGPT plan's allowance ran out, and every streamed call — the quick path's SQL writer and its
+    narrator — still asked it first and waited 1–1.7 s for the refusal before the fallback answered."""
+    import pramanyx.llm.provider as prov
+
+    streamed: list[str] = []
+    completed: list[str] = []
+    monkeypatch.setattr(prov, "_in_quota_cooldown", lambda b, m="": b == provider.backend)
+    monkeypatch.setattr(provider, "_fallback_candidates", lambda: ["openrouter"])
+    monkeypatch.setattr(type(provider), "_stream_on", lambda self, *a, **k: streamed.append("primary"))
+    monkeypatch.setattr(type(provider), "complete", lambda self, **k: completed.append("fallback") or "ok")
+
+    assert provider.complete_streaming(system="s", user="u", response_model=dict, text_field="headline",
+                                       on_text=lambda t: None) == "ok"
+    assert streamed == [] and completed == ["fallback"], "a spent primary was asked to stream anyway"

@@ -402,11 +402,21 @@ def _index(graph: OntologyGraph, synonyms: Iterable[Any], metrics: Iterable[Any]
             ix.add(spelled, "metric", target, label, "display name")
         for abbreviation in _PARENTHETICAL.findall(label):
             ix.add(abbreviation, "metric", target, label, "short name")
+    defined: list[tuple[str, str]] = []
     for s in synonyms or ():
         kind, subject, synonym = _synonym_parts(s)
+        if kind == "definition":
+            defined.append((subject, synonym))
+            continue
         target = _synonym_target(graph, tables, kind, subject)
         if target is not None:
             ix.add(synonym, target[0], target[1], target[2], "synonym")
+    # A Definition's other name (the vocabulary's subject kind `definition`, 2026-11-30) names what its word names on
+    # this graph — the word spelled as one of the declared names — and nothing when the word names nothing here.
+    for subject, synonym in defined:
+        word = _stems(subject.split("/in-", 1)[0].replace("-", " "))
+        for n in [n for n in ix.names if word and n.stems == word]:
+            ix.add(synonym, n.kind, n.target, n.label, "synonym", n.intent)
     return ix
 
 

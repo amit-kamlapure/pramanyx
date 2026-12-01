@@ -40,11 +40,15 @@ const TURN = {
 const open = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 describe("a quick answer's anatomy", () => {
-  it("says the headline is narrative and the figures computed, and leads with the result", () => {
+  it("puts no \"Narrative\" label over the answer, says the figures computed, and leads with the result", () => {
     render(<Theme><ChatMessage turn={TURN} connectionId="c1" /></Theme>);
-    expect(screen.getByTestId("answer-narrative-label")).toHaveTextContent(/^Narrative\s*written by the model from the rows the query returned$/);
+    // the user, 2026-11-30: "Who needs to read this …? Who is going to check? An English teacher?"
+    expect(screen.queryByTestId("answer-narrative-label")).toBeNull();
+    expect(screen.queryByText(/^Narrative$/)).toBeNull();
+    expect(screen.queryByTestId("answer-explanation-label")).toBeNull();
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    expect(screen.getByTestId("answer-computed-label")).toHaveTextContent(/^Computed\s*from the executed query · 3 rows · reads thelook.monthly_revenue$/);
+    expect(screen.queryByTestId("answer-computed-label")).toBeNull();          // "Remove the Computed label too" (2026-11-30)
+    expect(screen.queryByText(/^Computed$/)).toBeNull();
     // the result is drawn before how it was answered, and that before the follow-ups
     const order = ["answer-exhibit", "answer-how", "answer-onward"].map(id => screen.getByTestId(id));
     expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -55,18 +59,18 @@ describe("a quick answer's anatomy", () => {
   it("says the narrative as the body, and opens the statement under SQL and the details under Evidence", () => {
     render(<Theme><ChatMessage turn={TURN} connectionId="c1" /></Theme>);
     expect(screen.getByText("February led; March fell back.")).toBeInTheDocument();
-    expect(screen.getByTestId("answer-explanation-label")).toHaveTextContent(/^Narrative\s*written by the model from the rows$/);
+    expect(screen.queryAllByText(/^Narrative$/)).toHaveLength(0);               // no label over the model's words
     open("SQL");
     expect(screen.getByTestId("answer-sql")).toHaveTextContent(TURN.sql!);     // exactly as it ran — `month` not upper-cased
     open("Evidence");
     expect(screen.getByTestId("answer-evidence")).toHaveTextContent("Tables used");
   });
 
-  it("says an explanation the platform summarised is computed, not the model's", () => {
+  it("labels no explanation, the platform's summary or the model's words (2026-11-30)", () => {
     // the platform's summary of the rows stands in only where no figure is drawn (beside one object): beside the
     // exhibit it would say the figure a third time (`ChatMessage.harness.test.tsx`)
     render(<Theme><ChatMessage turn={{ ...TURN, narrative: null } as ChatTurn} connectionId="c1" lean /></Theme>);
-    expect(screen.getByTestId("answer-explanation-label")).toHaveTextContent(/^Computed\s*summarised from the rows by the platform/);
+    expect(screen.queryByTestId("answer-explanation-label")).toBeNull();
   });
 
   it("does not call a headline with no query behind it, or a withheld one, the model's narrative", () => {

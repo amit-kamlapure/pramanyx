@@ -323,14 +323,20 @@ function standingWords(s: KnowledgeEntry["standing"]): string {
   return "brought in from a file, no one has declared it";
 }
 
+// A word's other names are kept in one place, the vocabulary (2026-11-30): a Definition's "Other names for it", or a
+// synonym on the Ontology. So "Synonym" is no longer a kind to pick; an entry written as one before still reads, and
+// still edits, as the prose Definition it is.
+const RETIRED_KINDS = [{ value: "synonym", label: "Synonym" }];
 const KNOWLEDGE_KINDS = [
   { value: "metric",  label: "Metric Definition" },
-  { value: "synonym", label: "Synonym" },
   { value: "rule",    label: "Business Rule" },
   { value: "join",    label: "Join Guidance" },
   { value: "note",    label: "Note" },
 ];
-const KIND_WORD: Record<string, string> = Object.fromEntries(KNOWLEDGE_KINDS.map(k => [k.value, k.label.toLowerCase()]));
+const KIND_WORD: Record<string, string> = Object.fromEntries(
+  [...KNOWLEDGE_KINDS, ...RETIRED_KINDS].map(k => [k.value, k.label.toLowerCase()]));
+/** The kinds the picker offers: the retired one only for an entry already written as it, so an edit never changes it. */
+const kindsFor = (kind: string) => [...KNOWLEDGE_KINDS, ...RETIRED_KINDS.filter(k => k.value === kind)];
 
 // Per-kind sample text so users see exactly what a good entry looks like.
 const KIND_HINTS: Record<string, { title: string; body: string; hint: string }> = {
@@ -434,11 +440,11 @@ function KnowledgeTab({ connId, openDef, onOpenDef, onCloseDef }: {
       <Card label="Definitions" testId="knowledge" right={<>
         {entries.length > 0 && <span style={NUM}>{countNoun(entries.length, "definition", "definitions")}</span>}
         {/* a Definition is written on its Page (2026-11-23, the reference Page the user showed); the quick entry — a note,
-            synonym, rule or join, with its kind — is one click further, in the tools */}
+            rule or join, with its kind and other names — is one click further, in the tools */}
         <Button size="xs" variant="ghost" onClick={() => onOpenDef("", "")} data-testid="knowledge-new-definition">
           <Icon name="plus" size={12} />Add a definition</Button>
         <ToolsMenu testId="knowledge-tools" items={[
-          { label: "Quick entry — a note, synonym, rule or join", onSelect: startAdd,
+          { label: "Quick entry — a note, rule or join", onSelect: startAdd,
             title: "A short entry with its kind and other names, kept as a Definition too" },
           { label: rebuilding ? "Rebuilding…" : "Rebuild the search index", onSelect: rebuildIndex, disabled: rebuilding,
             title: "Re-reads every entry into the index answers retrieve them from" },
@@ -494,7 +500,7 @@ function KnowledgeTab({ connId, openDef, onOpenDef, onCloseDef }: {
         <div style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: 8, alignItems: "start" }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <label className="aug-fs-xs" style={{ color: "var(--t2)" }}>Kind</label>
-            <Select value={form.kind} onChange={v => setForm(f => ({ ...f, kind: v }))} options={KNOWLEDGE_KINDS} label="Kind" />
+            <Select value={form.kind} onChange={v => setForm(f => ({ ...f, kind: v }))} options={kindsFor(form.kind)} label="Kind" />
           </div>
           <Input value={form.tags} onChange={v => setForm(f => ({ ...f, tags: v }))} label="Other names for it"
             placeholder="e.g. revenue, net bookings" hint="Comma-separated — the other words people use for it" />

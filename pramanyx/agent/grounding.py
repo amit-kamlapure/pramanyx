@@ -211,7 +211,11 @@ def connection_glossary(question: str, connection_id: str) -> str:
 
 def kb_patterns(question: str, connection_id: str = "") -> str:
     from pramanyx.semantic.kb_retriever import retrieve_for_planning
-    return _safe(lambda: retrieve_for_planning(question, top_k=2), "grounding: KB planning patterns")
+    # without the patterns' reference SQL: it is written for a textbook schema (`oi.quantity * oi.unit_price`,
+    # `orders.order_date`) and, beside this connection's own, it is a second schema to copy from (2026-11-30)
+    # one pattern: the nearest; a second was "Revenue Drop Analysis" for a question about revenue by category
+    return _safe(lambda: retrieve_for_planning(question, top_k=1, reference_sql=False),
+                 "grounding: KB planning patterns")
 
 
 def sql_examples(question: str, connection_id: str) -> tuple[str, str]:
@@ -219,7 +223,8 @@ def sql_examples(question: str, connection_id: str) -> tuple[str, str]:
     vector store or embedder that is down used to read here exactly like "nothing similar was ever asked"."""
     from pramanyx.tools.prior_analyses import search_sql_examples_checked
     try:
-        return search_sql_examples_checked(question, connection_id)
+        # two: the nearest queries are the ones worth following; a third was another question's, joined another way
+        return search_sql_examples_checked(question, connection_id, top_k=2)
     except Exception as exc:  # noqa: BLE001 — a receipt block never breaks the receipt
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "grounding: prior-analysis SQL examples", counter="grounding.block")
@@ -241,7 +246,8 @@ def external_docs(question: str, connection_id: str = "", canvas_id: str = "") -
     from pramanyx.knowledge.indexer import build_external_context_section
     return _safe(lambda: build_external_context_section(question, top_k=2,
                                                         canvas_id=canvas_id or None,
-                                                        connection_id=connection_id or None),
+                                                        connection_id=connection_id or None,
+                                                        schema_docs=False),
                  "grounding: connection documents")
 
 
@@ -372,7 +378,9 @@ def playbook_items(question: str, connection_id: str, schema_name: str = "") -> 
     try:
         from pramanyx.business_profile.metric_kb import industry_scope
         from pramanyx.playbook.retriever import build_playbook_prompt_section, retrieve_for_metric_and_phases
-        entries = retrieve_for_metric_and_phases([question], limit=4,
+        # `fit`: the play must NAME what the question is about (the Briefing's rule). On any word of overlap "revenue by
+        # product category" drew four root-cause plays about cross-sell and category share (2026-11-30).
+        entries = retrieve_for_metric_and_phases([question], limit=4, fit=True,
                                                  industry=industry_scope(connection_id, schema_name or None)) or []
         block = build_playbook_prompt_section(entries) if entries else ""
         return ((block + "\n") if block else ""), list(entries)

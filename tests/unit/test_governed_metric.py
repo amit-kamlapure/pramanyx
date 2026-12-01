@@ -32,6 +32,29 @@ def test_a_breakdown_is_read_only_when_asked_and_by_dimensions_whose_words_are_n
     assert G.dimensions_asked(question, DIMS) == want
 
 
+THELOOK_DIMS = [
+    {"path": "status", "via": "", "reach": "OrderItem.status"},
+    {"path": "order_item_to_inventory_item.product_category", "via": "order_item_to_inventory_item",
+     "reach": "InventoryItem.product_category"},
+    {"path": "order_item_to_product.category", "via": "order_item_to_product", "reach": "Product.category"},
+    {"path": "of_product.category", "via": "of_product", "reach": "Product.category"},
+    {"path": "order_item_to_user.country", "via": "order_item_to_user", "reach": "User.country"},
+]
+
+
+@pytest.mark.parametrize("question, want", [
+    # 2026-11-30: grouped by the product's category AND the inventory item's copy of it — 2,000 rows for 26
+    ("What was revenue by product category last month?", ["order_item_to_product.category"]),
+    ("Revenue by product category and user country", ["order_item_to_product.category", "order_item_to_user.country"]),
+    ("Revenue by country", ["order_item_to_user.country"]),
+    # "items" said elsewhere does not make it the inventory item's category (the engine-first demo, 2026-11-30)
+    ("What is revenue by product category for order items that were not cancelled or returned?",
+     ["order_item_to_product.category"]),
+])
+def test_one_thing_asked_is_grouped_by_once(question, want):
+    assert G.dimensions_asked(question, THELOOK_DIMS) == want
+
+
 def test_a_grain_is_read_from_its_words():
     assert (G.grain_asked("revenue by month"), G.grain_asked("monthly orders"), G.grain_asked("revenue")) == ("month", "month", None)
 
@@ -51,13 +74,12 @@ def conn(tmp_path, monkeypatch):
     return c
 
 
-def test_it_is_offered_only_where_the_bar_is_met_and_compiles_what_the_question_names(conn, monkeypatch):
-    assert G.reference("What was order revenue by status?", conn) is None, "never measured: never offered"
+def test_it_is_always_on_and_compiles_what_the_question_names(conn, monkeypatch):
     monkeypatch.setattr("pramanyx.kernel.clock.person_clock", lambda *a, **k: "UTC")
-    with B.offering(True):
-        ref = G.reference("What was order revenue by payment method over the last 7 days?", conn)
-        assert G.reference("What was the whole thing?", conn) is None, "a draft is not governed"
-        assert G.reference("How many customers?", conn) is None, "no governed metric named"
+    assert G.reference("What was order revenue by status?", conn) is not None, "never measured, and on all the same"
+    ref = G.reference("What was order revenue by payment method over the last 7 days?", conn)
+    assert G.reference("What was the whole thing?", conn) is None, "a draft is not governed"
+    assert G.reference("How many customers?", conn) is None, "no governed metric named"
     assert ref is not None and ref.metric == "order_revenue" and ref.by == ["payment_method"]
     assert ref.start and ref.end and ref.end == datetime.now(timezone.utc).date().isoformat(), "the last 7 days end today, exclusive"
     assert "status <> 'cancelled'" in ref.sql and "AS order_revenue" in ref.sql
@@ -72,12 +94,12 @@ def test_it_is_offered_only_where_the_bar_is_met_and_compiles_what_the_question_
     assert ref.frame(ref.sql)["adopted"] is True
 
 
-def test_the_bar_counts_an_answer_that_started_from_it(monkeypatch):
+def test_the_measurement_grades_each_answer_on_its_reference(monkeypatch):
     from pramanyx.evals.evaluator import EvalObservation
     monkeypatch.setattr(B, "questions", lambda c: [{"id": "q1", "question": "Revenue by country?", "reference_sql": "x"}])
-    v = B.run("gm" + uuid.uuid4().hex[:6], target=lambda case: EvalObservation(
-        rows=[["CN", 3]], meta={"tools": ["metric_engine"] if B.offered("any") else []}), reference_rows=lambda s: [["CN", 3]])
-    assert (v["used"], v["met"]) == (1, True)
+    v = B.run("gm" + uuid.uuid4().hex[:6], target=lambda case: EvalObservation(rows=[["CN", 3]], meta={}),
+              reference_rows=lambda s: [["CN", 3]])
+    assert (v["cases"], v["passed"]) == (1, 1)
 
 
 def test_a_metric_kept_as_a_statement_is_handed_its_own_statement_for_one_figure(conn, monkeypatch):
@@ -87,10 +109,9 @@ def test_a_metric_kept_as_a_statement_is_handed_its_own_statement_for_one_figure
                                      "e.customer_id = c.customer_id", time_column="consent.updated", time_kind="flow",
                                  tables=["consent", "email"]))
     monkeypatch.setattr("pramanyx.kernel.clock.person_clock", lambda *a, **k: "UTC")
-    with B.offering(True):
-        whole = G.reference("What is the Email click rate?", conn)
-        period = G.reference("What was Email click rate over the last 30 days?", conn)
-        assert G.reference("Email click rate by country", conn) is None, "a statement is one figure, never a breakdown"
+    whole = G.reference("What is the Email click rate?", conn)
+    period = G.reference("What was Email click rate over the last 30 days?", conn)
+    assert G.reference("Email click rate by country", conn) is None, "a statement is one figure, never a breakdown"
     assert whole is not None and whole.sql.startswith("SELECT SUM(e.clicked)") and whole.start is None
     assert period is not None and period.start and "AS governed" in period.sql and "AS click_rate" in period.sql
     assert period.adopted_by(period.sql) and "consent.updated" in period.prompt()
@@ -117,10 +138,9 @@ def test_a_plain_ask_is_its_figure_and_nothing_else(rest, plain):
 
 def test_a_plain_ask_of_a_governed_metric_is_run_by_the_platform(conn, monkeypatch):
     monkeypatch.setattr("pramanyx.kernel.clock.person_clock", lambda *a, **k: "UTC")
-    with B.offering(True):
-        plain = G.reference("What was Order revenue over the last 30 days?", conn)
-        cut = G.reference("What was Order revenue for Brazil over the last 30 days?", conn)
-        broken = G.reference("Order revenue by payment method", conn)
+    plain = G.reference("What was Order revenue over the last 30 days?", conn)
+    cut = G.reference("What was Order revenue for Brazil over the last 30 days?", conn)
+    broken = G.reference("Order revenue by payment method", conn)
     assert plain.plain is True and cut.plain is False and broken.plain is False
 
 
@@ -132,6 +152,9 @@ def test_a_governed_metric_is_computed_one_way_the_compiler_only_for_what_none_g
 
     from pramanyx.routers import investigations as inv
     src = inspect.getsource(inv._answer_core)
-    assert src.index("_governed_reference(") < src.index("compile_question(")
-    assert "if _governed is None:" in src and 'not getattr(_cc[1], "metric", "")' in src
+    # since 2026-11-30 the governed metric is read with the question's structure (`agent/structured_reading`), first;
+    # what it does not read is asked as one typed query (`agent/typed_query`), and the semantic compiler's own model
+    # call — a reference query inside the old request — is gone with that request
+    assert src.index("_read_structure(") < src.index("_ask_typed(")
+    assert "compile_question(" not in src
     assert "PRAMANYX_COMPILER\", " not in src

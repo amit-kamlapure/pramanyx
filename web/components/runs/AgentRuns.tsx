@@ -508,17 +508,6 @@ function GroupRow({ g, grid, showConn, conns, held, onPick, onOpen }: {
 
 // ── A run in the inspector ─────────────────────────────────────────────────────────────────────────────────────────
 
-/** How the study labels a figure's origin (§12.3): a word on a soft fill, no edge (2026-11-20), and what it means beside it. */
-function Origin({ word, says, testId }: { word: string; says: string; testId?: string }) {
-  return (
-    <div data-testid={testId} className="aug-fs-xs" style={{ ...ROW, gap: 6, color: "var(--t3)", marginBottom: 4 }}>
-      <span style={{ background: "var(--gray-a3)", borderRadius: "var(--r-chip)", padding: "0 6px", color: "var(--t2)", lineHeight: "16px" }}>
-        {word}
-      </span>
-      {says}
-    </div>
-  );
-}
 
 const CODE: React.CSSProperties = {
   margin: 0, background: "var(--code-bg)", borderRadius: "var(--r2)", padding: "8px 10px", whiteSpace: "pre-wrap",
@@ -584,8 +573,6 @@ export function runSubject({ run: r, group: g, detail, detailRead, conns, onOpen
     <div data-testid="run-overview" style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
       {headline?.trim() ? (
         <div>
-          <Origin testId="run-narrative-label" word="Narrative"
-            says={chat ? "the answer, written by the model from the rows its query returned" : "written by the model from the run’s queries"} />
           <div className="aug-fs-chrome" style={{ color: "var(--t1)", whiteSpace: "pre-wrap" }}>{plain(headline)}</div>
           {report?.executive_summary && (
             <div className="aug-fs-sm" style={{ color: "var(--t2)", marginTop: 6 }}>{plain(report.executive_summary)}</div>
@@ -612,7 +599,6 @@ export function runSubject({ run: r, group: g, detail, detailRead, conns, onOpen
       ]} />
       {(report?.figures?.length ?? 0) > 0 && (
         <div data-testid="run-figures">
-          <Origin word="Narrative" says="figures the report quotes; one the platform could not match to a result is withheld (Provenance)" />
           {withUniqueKeys(report!.figures!, f => f.label).map(([key, f], i) => (
             <div key={key} className="aug-fs-chrome" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", columnGap: 10,
               padding: "5px 0", ...(i ? RULE : {}) }}>
@@ -658,7 +644,6 @@ export function runSubject({ run: r, group: g, detail, detailRead, conns, onOpen
       ) : reading ?? (
         <>
           <div>
-            <Origin testId="run-computed-label" word="Computed" says={`from the executed statements · ${countNoun(executed.length, "statement")}`} />
             {executed.length === 0
               ? <Empty>Its record keeps no executed statement.</Empty>
               : withUniqueKeys(executed, f => f.finding_id ?? f.title ?? "").map(([key, f]) => (

@@ -138,7 +138,9 @@ def test_a_lag_longer_than_a_day_is_said_in_the_prompt(source, moving, said):
     covers, against = period_brief.phrases(week)
     block = {**week.to_dict(), "label": "Weekly", "covers": covers, "compared_with": against,
              "lag_source": source, "still_moving": moving}
-    note = period_brief.period_note(block, TODAY)
+    # read while the week's last days are still inside the lag (2026-11-30: a period that ended before the first
+    # provisional day is settled, and says nothing of it — below)
+    note = period_brief.period_note(block, date(2026, 9, 16))
     assert block["start"] == "2026-09-07" and "This is the WEEKLY briefing" in note
     assert said in note
 
@@ -216,3 +218,14 @@ def test_a_briefing_subscription_can_be_paused(monkeypatch):
 def test_an_empty_fiscal_month_reads_as_the_calendar_year():
     assert complete_period("year", TODAY, fiscal_start_month=None).start == date(2025, 1, 1)
     assert complete_period("year", TODAY, fiscal_start_month=0).start == date(2025, 1, 1)
+
+
+def test_a_period_that_ended_before_the_first_provisional_day_is_not_said_to_be_provisional():
+    """"Last month" read on 2026-11-30 from a source revising 29 days: October is settled, and was told to say its
+    figures after 2026-11-01 were provisional."""
+    month = complete_period("month", date(2026, 11, 30), lag_days=29)
+    covers, against = period_brief.phrases(month)
+    block = {**month.to_dict(), "label": "Monthly", "covers": covers, "compared_with": against, "lag_source": "learned",
+             "still_moving": [], "start": "2026-10-01", "end": "2026-11-01"}
+    note = period_brief.period_note(block, date(2026, 11, 30))
+    assert "provisional" not in note

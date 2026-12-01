@@ -182,8 +182,8 @@ def test_column_types_SHARPEN_the_suggestion_but_are_not_required():
     """The module's rule is that the text/numeric checks skip rather than guess. This one
     has nothing to guess about — two literals compared is a bug whatever the schema says —
     so types only improve the wording, and their absence must not silence it."""
-    with_types = _quoted(_BUG, {"order_items.id": "INT64"})[0].message
-    without = _quoted(_BUG)[0].message
+    with_types = _quoted(_BUG, {"order_items.id": "INT64"})[0].fix
+    without = _quoted(_BUG)[0].fix
     assert "Did you mean the column `id`" in with_types
     assert "If `id` is a column, remove the quotes" in without
 

@@ -581,3 +581,63 @@ def test_a_caption_is_not_an_answer_on_its_own():
     assert not ct._says_something("Order Count: 9,938")
     assert ct._says_something("9,938 orders were placed in the last 30 days.")
     assert ct._says_something("Mytheresa led fiscal year 2025 GMV at 2,850,890.61 EUR.")
+
+
+def test_a_defined_word_is_said_in_one_call_with_no_query(monkeypatch):
+    """2026-11-30: "What is a completed order?" took the conversation five tool steps, a query and 84k prompt tokens."""
+    from pramanyx.agent import converse_tools as CT
+    from pramanyx.agent import origin_tools as OT
+
+    asked: list = []
+    monkeypatch.setattr(OT, "explain_definition", lambda conn, a: asked.append(a["term"]) or (
+        {"found": True, "term": a["term"], "definitions": [{"means": "an order whose status is Complete"}]}
+        if a["term"] == "completed order" else {"found": False}))
+
+    class _Model:
+        calls = 0
+
+        def complete(self, **k):
+            _Model.calls += 1
+            assert "an order whose status is Complete" in k["user"]
+            return CT._DefinitionSaid(answer="A completed order is an order whose status is Complete.")
+
+    assert CT.term_asked("What is a completed order?") == "completed order"
+    assert CT.defined_answer("c1", "What is a completed order?", _Model()) == (
+        "A completed order is an order whose status is Complete.", "completed order")
+    assert _Model.calls == 1
+    assert CT.defined_answer("c1", "What is a cancelled order?", _Model()) is None, "nothing defines it: the loop looks"
+    assert CT.defined_answer("c1", "What is total revenue by status?", _Model()) is None, "figures, not a word"
+    assert _Model.calls == 1
+
+
+def test_run_sql_says_a_share_of_one_row_and_tells_the_model_how_to_total_first(monkeypatch, fake_conn):
+    """LuxExperience, 2026-11-30: the coworker said Europe was "100.00% of FY2025 GMV" (the others, 32%)."""
+    one = _Result(columns=["region", "gmv_share_pct"], row_count=1, rows=[["Europe", "100.00"]])
+    monkeypatch.setattr("pramanyx.sql.executor.execute_guarded", lambda conn, sql, **kw: one)
+    sql = ("WITH base AS (SELECT region, SUM(gmv_eur) AS gmv_eur FROM orders GROUP BY region) SELECT region, "
+           "ROUND(gmv_eur * 100.0 / NULLIF(SUM(gmv_eur) OVER (), 0), 2) AS gmv_share_pct FROM base WHERE region = 'Europe'")
+    out = ct.run_sql("c1", {"sql": sql}, user_question="What share of FY2025 GMV came from Europe?")
+    assert any("100% only because its total was taken over the one row" in c for c in out["caveats"])
+    assert any("SHARE OF ONE ROW" in w for w in out["what_to_change"]), "the fix is the model's, not the reader's"
+    assert not any("CTE" in c for c in out["caveats"])
+
+
+def test_a_turn_sends_its_tools_lean_and_adds_a_group_when_the_conversation_needs_it():
+    """The user, 2026-11-30: "the prompt must be lean — just enough to give a direction". The conversation sent all 49
+    tool definitions (~8,900 tokens) on every step; a data question now starts with the data tools, a group its words
+    name, and `more_tools` for the rest, which adds a group from the next step."""
+    from pramanyx.agent.tool_groups import GROUPS, lean_roster
+    full = ct.converse_tools("c1")
+    lean = lean_roster(list(full), "What was revenue by product category last month?")
+    names = [t.name for t in lean]
+    assert "answer_question" in names and "run_sql" in names and names[-1] == "more_tools"
+    assert not {"draft_agent", "platform_audit", "draft_automation"} & set(names)
+    assert len(lean) < len(full)
+    more = lean[-1]
+    got = more.run({"group": "automations"})
+    assert "draft_automation" in got["added"] and "draft_automation" in [t.name for t in lean]
+    assert [t.name for t in lean][-1] == "more_tools"
+    weekly = [t.name for t in lean_roster(list(ct.converse_tools("c1")), "Email me revenue every Monday")]
+    assert "draft_automation" in weekly                                   # named by its words: there from the first step
+    every_grouped = {n for _p, ns in GROUPS.values() for n in ns}
+    assert every_grouped - {"delegate_task"} <= {t.name for t in full}    # every held-back tool is a real one (delegation is optional)

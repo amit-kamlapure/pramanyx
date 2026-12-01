@@ -230,7 +230,9 @@ def _int_env(name: str, default: int) -> int:
 # LLM calls and exhausts the single process. Background explorers are exempt:
 # they are already bounded one-per-connection by idempotency key, and capping
 # them here would let a few long-lived explorers starve user investigations.
-_UNBOUNDED_KINDS = frozenset({"exploration"})
+# A quick answer (`answer`) is exempt too: the person is waiting on it, and it ran uncapped in its request before it
+# ran as a job (2026-11-30) — it must never queue behind deep analyses for a slot.
+_UNBOUNDED_KINDS = frozenset({"exploration", "answer"})
 
 
 def _max_concurrent_jobs() -> int:

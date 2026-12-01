@@ -25,6 +25,8 @@
  * (the de-emphasis gray), never a generated seventh hue.
  */
 
+import { themeRoot } from "@/lib/hostRoot";
+
 export type ChartMode = "light" | "dark";
 
 /** The six categorical series slots, per mode — mirrors --chart-1..6. */
@@ -74,14 +76,12 @@ export const CHART_SIGN: Record<ChartMode, { pos: string; neg: string }> = {
   dark: { pos: "#3CAA60", neg: "#E65B77" },
 };
 
-const cssVar = (name: string): string =>
-  typeof window === "undefined"
-    ? ""
-    : getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const cssVar = (name: string): string => {
+  const root = typeof window === "undefined" ? null : themeRoot();
+  return root ? getComputedStyle(root).getPropertyValue(name).trim() : "";
+};
 
-const isLightTheme = (): boolean =>
-  typeof document !== "undefined" &&
-  document.documentElement.getAttribute("data-theme") === "light";
+const isLightTheme = (): boolean => themeRoot()?.getAttribute("data-theme") === "light";
 
 // Headless renderers (the print SSR) have no document to read the theme from —
 // they declare the mode once instead of every call site threading it.

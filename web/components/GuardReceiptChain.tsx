@@ -57,6 +57,7 @@ const GUARD_LABEL: Record<string, string> = {
   warned_form: "A form people were warned off, checked",
   metric_quality: "The governed metric's own quality checks said",
   object_policy: "Read as your access policy allows",
+  structured_reading: "Compiled from your definitions: the metric or the object the question names",
 };
 
 /** The mechanism's short name, for its chip. */
@@ -88,6 +89,7 @@ const GUARD_SHORT: Record<string, string> = {
   warned_form: "warned form",
   metric_quality: "metric quality",
   object_policy: "access policy",
+  structured_reading: "your definitions",
 };
 
 /** A repair means the check ran and the figure survived it; a flag or a caveat means the check

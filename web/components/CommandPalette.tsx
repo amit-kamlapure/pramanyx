@@ -22,11 +22,9 @@ import { getApiBase } from "@/lib/config";
 import { useRichSchema } from "@/lib/schema-context";
 import { consumePendingAsk, useCommands, useRegisterCommands, type AskFocus, type Command } from "@/lib/commandRegistry";
 import { Icon, type IconName } from "@/components/ui/icon";
-import { newSessionId, projectThread } from "@/lib/chatTurn";
-import { usePramanyxChat } from "@/lib/usePramanyxChat";
-import { PartsMessage } from "@/components/chat/PartsMessage";
+import { openAskPanelOn, queueAsk } from "@/lib/askPanel";
+import { askInPanel } from "@/lib/askSubject";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
 import { findObjects, type ObjectFindAnswer } from "@/lib/objects";
 import { objectHref } from "@/lib/objectLinks";
 import { openInApp } from "@/lib/addressOnce";
@@ -138,9 +136,6 @@ interface CommandPaletteProps {
   selectedConn: string;
   onNavigate: (tab: string) => void;
   onGoToChat: (q?: string) => void;
-  /** SP-2 — the tab the palette was summoned over; rides every Spotlight ask as
-   *  one line of prompt orientation ("schedule this" knows what *this* is). */
-  surface?: string;
   /** FA-1 — where an object found by name opens: its page. */
   onOpenObject?: (href: string) => void;
 }
@@ -196,41 +191,25 @@ export function GlobalCommands({ onNavigate, onGoToChat, onAddSource }: {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoToChat, surface = "",
+export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoToChat,
                                 onOpenObject = (href) => window.location.assign(href) }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
-  // ── SP-2: the Spotlight answer pane ──────────────────────────────────────
-  // One conversation per palette lifetime (follow-ups compose); "search" is the
-  // deterministic fast path and stays the default on every open.
-  const [mode, setMode] = useState<"search" | "spotlight">("search");
-  const [spotQ, setSpotQ] = useState("");
-  const [followUp, setFollowUp] = useState("");
-  const [spotlightSession] = useState(() => newSessionId());
-  const spotScrollRef = useRef<HTMLDivElement>(null);
-  const { messages, sendMessage, status, error } = usePramanyxChat({
-    connectionId: selectedConn,
-    sessionId: spotlightSession,
-    // depth:"quick" keeps the overlay snappy (the router honours it with no model
-    // call); `surface` is the summoned-from tab, sanitized server-side.
-    body: { depth: "quick", surface },
-    resume: false,   // minted with the palette: nothing of it can be running yet
-  });
-  const streaming = status === "submitted" || status === "streaming";
-  const spotTurns = useMemo(() => projectThread(messages, {
-    streaming,
-    transportError: status === "error" ? (error?.message ?? "The turn failed.") : null,
-  }), [messages, streaming, status, error]);
+  // A question asked here is asked in the one Ask panel, beside the page — the conversation the canvas and the Ask panel
+  // share — with the object a row handed over as its subject (2026-11-30: the palette answered in a pane of its own, pinned
+  // to quick answers, with its own follow-up box).
   const ask = useCallback((q: string, focus: AskFocus | null = null) => {
     const question = q.trim();
-    if (!question || streaming) return;
-    setMode("spotlight");
-    setSpotQ(question);
-    // SP-15 — a row's "Ask Spotlight" hands its object structurally: the backend opens
-    // the turn on that object's live state instead of parsing an id out of the prose.
-    void sendMessage({ text: question, metadata: { mode: "ask" } },
-                     focus ? { body: { focus } } : undefined);
-  }, [streaming, sendMessage]);
+    if (!question || !selectedConn) return;
+    onClose();
+    if (focus) {
+      askInPanel({ kind: "focus", connectionId: selectedConn, noun: [focus.kind, `${focus.kind}s`], focus,
+                   label: `the ${focus.kind} ${focus.id}` }, question);
+    } else {
+      openAskPanelOn(selectedConn);
+      queueAsk(selectedConn, question, "");
+    }
+  }, [selectedConn, onClose]);
   // A ref so the open-effect can consume a parked in-context question without
   // re-firing on every identity change of `ask`.
   const askRef = useRef(ask);
@@ -271,7 +250,6 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     if (!open) return;
     setQuery("");
     setCursor(0);
-    setMode("search");
     setRunError("");
     setTimeout(() => inputRef.current?.focus(), 30);
 
@@ -305,7 +283,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
   const [found, setFound] = useState<ObjectFindAnswer | null>(null);
   useEffect(() => {
     const words = findWords(query);
-    if (!open || mode !== "search" || words.length < 2) return;   // an answer to other words is never shown
+    if (!open || words.length < 2) return;   // an answer to other words is never shown
     const ctl = new AbortController();
     const t = setTimeout(() => {
       findObjects(words, selectedConn, undefined, ctl.signal)
@@ -313,7 +291,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
         .catch(() => { if (!ctl.signal.aborted) setFound(null); });
     }, 250);
     return () => { clearTimeout(t); ctl.abort(); };
-  }, [query, open, mode, selectedConn]);
+  }, [query, open, selectedConn]);
   const foundNow = found && found.q === findWords(query) && (!selectedConn || found.connection_id === selectedConn)
     ? found : null;
   const openObjectRef = useRef(onOpenObject);
@@ -334,17 +312,13 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     });
   }, [foundNow, selectedConn]);
 
-  // Escape backs out one level: spotlight → search → closed.
+  // Escape closes.
   useEffect(() => {
     if (!open) return;
-    const fn = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (mode === "spotlight") { setMode("search"); setTimeout(() => inputRef.current?.focus(), 30); }
-      else onClose();
-    };
+    const fn = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
-  }, [open, onClose, mode]);
+  }, [open, onClose]);
 
   // ── Static nav action items ───────────────────────────────────────────────
 
@@ -517,12 +491,12 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     if (!q) return results;
     const row: PaletteItem = {
       id: "spotlight-ask",
-      label: "Ask Spotlight",
+      label: "Ask in the Ask panel",
       sublabel: q,
       type: "spotlight",
       icon: "spark",
       accent: "var(--vio3)",
-      keepOpen: true,
+      keepOpen: true,                       // `ask` closes the palette itself, after handing the question over
       onSelect: () => ask(q),
     };
     // Search everything (the plan's D3): Discover's search over every kind and connection, by meaning and by words
@@ -587,13 +561,6 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     el?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
-  // Follow the Spotlight stream unless the reader scrolled up to re-read.
-  const spotTurnCount = spotTurns.length;
-  useEffect(() => {
-    const el = spotScrollRef.current;
-    if (!el) return;
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) el.scrollTop = el.scrollHeight;
-  }, [spotTurnCount, streaming]);
 
   if (!open) return null;
 
@@ -616,27 +583,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
         borderRadius: "var(--r3)", overflow: "hidden",
         boxShadow: "var(--shadow-xl)",
       }}>
-        {/* Input row (search) / identity row (spotlight) */}
-        {mode === "spotlight" ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px" }}>
-            <Button
-              variant="ghost" size="xs"
-              onClick={() => setMode("search")}
-              aria-label="Back to search"
-            >
-              ← <span className="aug-fs-xs" style={{ fontFamily: "var(--font-mono)" }}>Back</span>
-            </Button>
-            <span className="aug-label" style={{ color: "var(--vio3)" }}>Spotlight</span>
-            <span className="aug-fs-sm" style={{ flex: 1, color: "var(--t2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{spotQ}</span>
-            <kbd
-              onClick={() => setMode("search")}
-              className="aug-fs-xs"
-              style={{ padding: "2px 6px", background: "var(--gray-a3)", borderRadius: 2, color: "var(--t3)", cursor: "pointer", fontFamily: "var(--font-mono)" }}
-            >
-              ESC
-            </kbd>
-          </div>
-        ) : (
+        {/* Input row */}
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px" }}>
           <PIcon name="spark" size={13} color="var(--t3)" />
           <Input bespoke
@@ -644,7 +591,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
             value={query}
             onChange={e => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search — or ask Spotlight anything…"
+            placeholder="Search — or ask anything"
             style={{ flex: 1, background: "transparent", border: "none", outline: "none", fontSize: 13, color: "var(--t1)", fontFamily: "var(--font-ui)" }}
           />
           <kbd
@@ -654,54 +601,8 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
             ESC
           </kbd>
         </div>
-        )}
-
-        {/* Spotlight answer pane */}
-        {mode === "spotlight" && (
-          <>
-            <div ref={spotScrollRef} style={{ maxHeight: 400, minHeight: 140, overflowY: "auto", padding: "12px 14px" }}>
-              {spotTurns.length === 0 ? (
-                <div className="aug-fs-sm" style={{ color: "var(--t3)", lineHeight: 1.6 }}>
-                  Asking Spotlight…
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                  {spotTurns.map(({ turn, assistantMsg }) => (
-                    <PartsMessage
-                      key={turn.id}
-                      turn={turn}
-                      message={assistantMsg}
-                      connectionId={selectedConn}
-                      onFollowUp={(q: string) => { if (!streaming) void sendMessage({ text: q, metadata: { mode: "ask" } }); }}
-                      onDeeper={(q: string) => { onGoToChat(q); onClose(); }}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-            <div style={{ padding: "10px 14px 12px", display: "flex", gap: 8 }}>
-              <Input bespoke
-                value={followUp}
-                onChange={e => setFollowUp(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === "Enter" && !e.shiftKey && followUp.trim() && !streaming) {
-                    e.preventDefault();
-                    setSpotQ(followUp.trim());
-                    void sendMessage({ text: followUp.trim(), metadata: { mode: "ask" } });
-                    setFollowUp("");
-                  }
-                }}
-                placeholder={streaming ? "Answering…" : "Ask a follow-up — answers stay in this overlay"}
-                disabled={streaming}
-                className="aug-fs-sm"
-                style={{ flex: 1, background: "var(--bg-3)", border: "1px solid var(--b1)", borderRadius: "var(--r1)", outline: "none", color: "var(--t1)", fontFamily: "var(--font-ui)", padding: "7px 10px" }}
-              />
-            </div>
-          </>
-        )}
 
         {/* Results */}
-        {mode === "search" && (
         <div ref={listRef} style={{ maxHeight: 380, overflowY: "auto" }}>
           {runError && (
             <div className="aug-fs-xs" role="alert"
@@ -791,23 +692,17 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
             </div>
           )}
         </div>
-        )}
 
         {/* Footer hints */}
         <div style={{ padding: "8px 14px", display: "flex", gap: 14, alignItems: "center" }}>
-          {(mode === "spotlight"
-            ? [["ESC", "Back to search"], ["↵", "Ask follow-up"]]
-            : [["↑↓", "Navigate"], ["↵", "Select"], ["ESC", "Close"]]
-          ).map(([k, l]) => (
+          {[["↑↓", "Navigate"], ["↵", "Select"], ["ESC", "Close"]].map(([k, l]) => (
             <span key={k} style={{ display: "flex", alignItems: "center", gap: 4 }}>
               <kbd style={{ fontSize: 11, padding: "1px 5px", background: "var(--gray-a3)", borderRadius: 2, color: "var(--t3)", fontFamily: "var(--font-mono)" }}>{k}</kbd>
               <span style={{ fontSize: 11, color: "var(--t3)" }}>{l}</span>
             </span>
           ))}
           <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--t3)" }}>
-            {mode === "spotlight"
-              ? (streaming ? "answering…" : "grounded by tool calls")
-              : `${shownResults.length} result${shownResults.length !== 1 ? "s" : ""}`}
+            {`${shownResults.length} result${shownResults.length !== 1 ? "s" : ""}`}
           </span>
         </div>
       </div>

@@ -331,3 +331,22 @@ def test_a_total_across_the_rows_is_grounded():
     assert verify_finding("FY2027 GMV so far is €3,217,143.16 across four platforms, from 5,589 orders.", rows).grounded
     # A number in no cell and no column's total is still caught.
     assert verify_finding("FY2027 GMV so far is €4,100,000.00.", rows).ungrounded == ["€4,100,000.00"]
+
+
+def test_a_list_of_label_value_pairs_is_read_pair_by_pair():
+    """2026-11-30: "Europe: 1241, US: 894, UK: 473" read as us=1241 and "Safari (36322), Firefox (35968)" as
+    firefox=36322 — a comma or a closing bracket ends a pair, and a right answer's title was withheld for it."""
+    from pramanyx.explorer.grounding import ungrounded_label_values
+    regions = [["Europe", 1241], ["US", 894], ["UK", 473], ["Asia", 446]]
+    assert ungrounded_label_values("VIP customers by region are Europe: 1241, US: 894, UK: 473, Asia: 446.", regions) == []
+    browsers = [["Chrome", 90900], ["Safari", 36322], ["Firefox", 35968], ["IE", 9015]]
+    assert ungrounded_label_values("Chrome led with 90900, followed by Safari (36322), Firefox (35968), IE (9015).",
+                                   browsers) == []
+    platforms = [["Mytheresa", 2850890.61], ["YOOX", 1394182.90], ["MR PORTER", 1136421.85], ["THE OUTNET", 705514.24]]
+    assert ungrounded_label_values("In fiscal year 2025, GMV was 2850890.61 EUR for Mytheresa, 1394182.90 EUR for YOOX, "
+                                   "1136421.85 EUR for MR PORTER, and 705514.24 EUR for THE OUTNET.", platforms) == []
+    # still caught: a value that is another label's
+    assert ungrounded_label_values("Europe: 894, US: 1241.", regions) != []
+    # still the next label's when nothing ends the pair: "the 12,145 shipped"
+    status = [["cancelled", 3], ["shipped", 12145]]
+    assert ungrounded_label_values("only a cancelled order is not completed. So it counts the 12,145 shipped", status) == []

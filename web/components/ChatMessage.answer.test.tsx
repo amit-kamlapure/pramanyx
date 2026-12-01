@@ -69,12 +69,12 @@ const draw = (turn: ChatTurn, coworker: boolean) => render(
   </HarnessContext.Provider>);
 
 describe("a settled quick answer", () => {
-  it("draws the envelope: its body, its grid, its caveats, how it was answered, its follow-ups and its foot", () => {
+  it("draws the envelope: its body, its grid, its caveats, its follow-ups and its foot", () => {
     draw(QUICK, false);
     expect(screen.getByText("Jeans follow.")).toBeInTheDocument();
     expect(screen.getByTestId("answer-exhibit")).toBeInTheDocument();
     expect(screen.getByTestId("answer-caveats")).toHaveTextContent("Hats were discontinued in March");
-    expect(screen.getByTestId("answer-path")).toHaveTextContent("An open question · answered by the conversation · quick");
+    expect(screen.queryByTestId("answer-path")).toBeNull();      // the path is the receipt's, not a line (2026-12-01)
     expect(screen.getByRole("button", { name: /Follow-ups · 1/ })).toBeInTheDocument();
     // the foot is the answer's own: thumbs, copy, PDF and its one source
     expect(screen.getByTestId("turn-foot")).toBeInTheDocument();
@@ -108,7 +108,7 @@ describe("the analyst's concluded answer in a conversation", () => {
     expect(screen.getByText("Stock more coats")).toBeInTheDocument();
     expect(screen.getByTestId("uncited-results")).toHaveTextContent("1 not drawn");
     expect(screen.getByTestId("answer-gaps")).toHaveTextContent("Margin is not measured.");
-    expect(screen.getByTestId("answer-path")).toHaveTextContent("A why · answered by the analyst · deep");
+    expect(screen.queryByTestId("answer-path")).toBeNull();
     expect(screen.getByRole("button", { name: /Follow-ups · 1/ })).toBeInTheDocument();
     expect(screen.getByTestId("turn-foot")).toBeInTheDocument();
   });
@@ -125,7 +125,7 @@ describe("the analyst's concluded answer in a conversation", () => {
 describe("why this number", () => {
   it("is under the source's SQL when the foot opens a source, and under how it was answered when none opens", () => {
     const { unmount } = draw({ ...QUICK, publicReceiptId: "pr-1" } as ChatTurn, false);
-    expect(screen.getByTestId("answer-how")).not.toHaveTextContent(/Why this number/i);
+    expect(screen.queryByTestId("answer-how")?.textContent ?? "").not.toMatch(/Why this number/i);
     unmount();
     draw({ ...DEEP, publicReceiptId: "pr-2" } as ChatTurn, false);
     expect(screen.getByTestId("answer-how")).toHaveTextContent(/Why this number/i);
@@ -138,7 +138,7 @@ describe("a report the envelope does not map", () => {
     draw({ ...DEEP, deepReport: PHASES } as unknown as ChatTurn, false);
     expect(screen.getByText("Movies are 69.6% of the catalogue")).toBeInTheDocument();
     expect(screen.queryByTestId("exhibit-a1")).not.toBeInTheDocument();
-    expect(screen.getByTestId("answer-path")).toBeInTheDocument();
+    expect(screen.queryByTestId("answer-path")).toBeNull();
     expect(screen.getByRole("button", { name: /Follow-ups · 1/ })).toBeInTheDocument();
     expect(screen.getByTestId("turn-foot")).toBeInTheDocument();
   });

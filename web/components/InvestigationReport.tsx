@@ -146,7 +146,8 @@ export interface AnswerReport {
 
 // ── Collapsible data table — quiet, only when a finding has no chart ───────────
 
-function FindingTable({ columns, rows, label }: { columns: string[]; rows: (string | number | null)[][]; label: string }) {
+function FindingTable({ columns, rows, label, units }: { columns: string[]; rows: (string | number | null)[][]; label: string;
+  units?: Record<string, string> | null }) {
   const [open, setOpen] = useState(false);
   if (!columns.length || !rows.length) return null;
   return (
@@ -160,7 +161,7 @@ function FindingTable({ columns, rows, label }: { columns: string[]; rows: (stri
       </Button>
       {open && (
         <div className="mt-1.5">
-          <SqlResultTable columns={columns} rows={rows as unknown[][]} maxHeight={280} />
+          <SqlResultTable columns={columns} rows={rows as unknown[][]} maxHeight={280} columnUnits={units} />
         </div>
       )}
     </div>
@@ -291,7 +292,7 @@ function EvidenceBlock({ finding, onShowSource, answer = "", repeat = false }: {
       {/* One record — its figures; otherwise the data table (collapsed) when there is no chart */}
       {oneRecord && <FindingFigures columns={finding.columns} row={finding.rows[0] as unknown[]} answer={answer} />}
       {hasData && !hasChart && !oneRecord && !repeat && (
-        <FindingTable columns={finding.columns} rows={finding.rows} label="Data" />
+        <FindingTable columns={finding.columns} rows={finding.rows} label="Data" units={finding.column_units} />
       )}
       {/* The per-finding SQL + "Open in Query Builder" used to live here; for a swifter
           conversation it now sits in the one Details disclosure (the Queries block). */}

@@ -3852,8 +3852,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Chat Session Route
-         * @description Delete a thread and every turn's full footprint — history rows, evidence
-         *     claims, vector entries, the title override (CA-5).
+         * @description Delete a thread and every turn's footprint — history rows, vector entries, the
+         *     title override (CA-5); what its runs found stays in the Record.
          *
          *     A real delete, not a hidden flag: the History panel's per-run delete already
          *     removes runs outright, and a thread the user asked to be gone that still steered
@@ -3947,6 +3947,28 @@ export interface paths {
          * @description Who is in a conversation: who began it, who they added, who has asked in it.
          */
         get: operations["thread_people_route_chat_sessions__session_id__people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat-sessions/{session_id}/running": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chat Session Running
+         * @description The turn this conversation has under way, ``{question, kind}``, or 404 when none is — for a page that comes back
+         *     to the conversation before the turn is filed: it shows the question while the reattached stream finishes the answer.
+         *     Only to the person who asked it (on an install without sign-in, the one person).
+         */
+        get: operations["get_chat_session_running_chat_sessions__session_id__running_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7171,9 +7193,9 @@ export interface paths {
         };
         /**
          * Get Metric Bar
-         * @description The metric engine's bar on a connection (the metric-views plan's M5): its golden metric-by-dimension questions,
-         *     the last verdict — the answers right without the metric tool and with it, each question's own — whether the answer
-         *     path is offered the tool now, and whether a run is under way.
+         * @description The metric engine's measurement on a connection: its golden metric-by-dimension questions, the last measurement —
+         *     how many were answered right and each question's own — and whether a run is under way. The engine itself is always
+         *     on (2026-11-30); nothing here switches it.
          */
         get: operations["get_metric_bar_evals_metric_bar_get"];
         put?: never;
@@ -7195,7 +7217,7 @@ export interface paths {
         put?: never;
         /**
          * Run Metric Bar
-         * @description Measure the bar: each golden question answered twice through the real answer path — model calls, a person's
+         * @description Measure the engine: each golden question answered once through the real answer path — model calls, a person's
          *     click — in the background. 409 when the connection has no golden metric questions or a run is under way.
          */
         post: operations["run_metric_bar_evals_metric_bar__conn_id__run_post"];
@@ -9762,8 +9784,8 @@ export interface paths {
         /**
          * Clear Investigations
          * @description Bulk-delete investigations the caller can see — platform-wide, or scoped to a
-         *     workspace's connections when `workspace_id` is given. Cascades evidence claims
-         *     and the RAG vector index. Returns a count summary of what was removed.
+         *     workspace's connections when `workspace_id` is given. Cascades the RAG vector
+         *     index; the runs' findings stay in the Record, which supersedes and never deletes. Returns a count summary of what was removed.
          */
         delete: operations["clear_investigations_investigations_delete"];
         options?: never;
@@ -9781,8 +9803,8 @@ export interface paths {
         /**
          * Get Recent Evidence
          * @description Return recent evidence claims across a scope (connection, optionally a canvas),
-         *     newest-first — the scope-level Evidence layer. The ledger keys only by
-         *     investigation_id, so we resolve the scope to its investigation IDs first.
+         *     newest-first — the scope-level Evidence layer: the deep findings the Record holds for the
+         *     scope's investigations, as they now stand.
          *
          *     Registered before /investigations/{inv_id}/evidence so the literal 'evidence'
          *     segment can't be captured as an investigation id.
@@ -9843,8 +9865,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Investigation Endpoint
-         * @description Delete one investigation and its full footprint (history row, evidence
-         *     claims, RAG vector entry). 404 if it doesn't exist.
+         * @description Delete one investigation and its footprint (history row, RAG vector entry). Its
+         *     findings stay in the Record, which supersedes and never deletes. 404 if it doesn't exist.
          */
         delete: operations["delete_investigation_endpoint_investigations__inv_id__delete"];
         options?: never;
@@ -9928,8 +9950,8 @@ export interface paths {
         };
         /**
          * Get Investigation Evidence
-         * @description Return all evidence claims for an investigation, in the order recorded. ``confidence`` is
-         *     null on every row written since phase 1 of the 2027 study: not counted, so not shown.
+         * @description Return all evidence claims for an investigation, in the order found — its deep findings as the Record holds
+         *     them now. ``confidence`` is null: not counted, so not shown.
          */
         get: operations["get_investigation_evidence_investigations__inv_id__evidence_get"];
         put?: never;
@@ -9951,7 +9973,9 @@ export interface paths {
         put?: never;
         /**
          * Submit Claim Feedback
-         * @description Set owner feedback on an evidence claim.
+         * @description A person's review of a finding, booked in the Record as a new version naming them: validated confirms a
+         *     measured finding, disputed marks it wrong (a finding with the corrected wording, a hypothesis with why), needs
+         *     context records the review. Returns the finding as it now stands; 422 says why a review was refused.
          */
         post: operations["submit_claim_feedback_investigations__inv_id__evidence__claim_id__feedback_post"];
         delete?: never;
@@ -9998,6 +10022,27 @@ export interface paths {
          *     answers now and it keeps no checkpoint, so a run is described by what it recorded. The wire shape is unchanged.
          */
         get: operations["get_investigation_graph_investigations__inv_id__graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/investigations/{inv_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Messages
+         * @description One run as the conversation draws it, ``{session_id, messages}`` — the conversation it was part of, or the run
+         *     alone (`get_run_turns`). A past run opens in the one conversation, as a thread does, not in a panel of its own.
+         */
+        get: operations["get_run_messages_investigations__inv_id__messages_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -23612,6 +23657,8 @@ export interface components {
         };
         /** EvidenceFeedbackRequest */
         EvidenceFeedbackRequest: {
+            /** Corrected */
+            corrected?: string | null;
             /** Feedback */
             feedback: string;
             /** Note */
@@ -36240,6 +36287,37 @@ export interface operations {
             };
         };
     };
+    get_chat_session_running_chat_sessions__session_id__running_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_chat_session_turns_chat_sessions__session_id__turns_get: {
         parameters: {
             query?: never;
@@ -45980,6 +46058,37 @@ export interface operations {
         };
     };
     get_investigation_graph_investigations__inv_id__graph_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                inv_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_messages_investigations__inv_id__messages_get: {
         parameters: {
             query?: never;
             header?: never;

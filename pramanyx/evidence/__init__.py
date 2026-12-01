@@ -1,1 +1,2 @@
-"""Evidence Ledger — first-class, auditable evidence claims with full provenance."""
+"""Evidence — a deep analysis's findings as extracted (`linker`) and the wire shape they are read in (`models`);
+the claims themselves live in the Record (`pramanyx/record`)."""

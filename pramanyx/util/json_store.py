@@ -153,6 +153,19 @@ class KeyedJsonStore:
             _fell_back(self.path, exc, "get")
             return self._file_load().get(key, default)
 
+    def latest(self, prefix: str = "") -> Optional[tuple[str, str]]:
+        """The most recently written key starting with ``prefix`` and a stamp that changes whenever it is rewritten (the
+        ledger it lives in, and its row's seq) — ``(key, stamp)``, or None. On the file fallback the stamp is "", which
+        a reader must not keep anything under."""
+        try:
+            led = self._ledger()
+            got = led.kv_latest(self._store_id, prefix)
+            return (got[0], f"{id(led)}:{getattr(led, 'path', '')}:{got[1]}") if got else None
+        except Exception as exc:
+            _fell_back(self.path, exc, "latest")
+            keys = [k for k in self._file_load() if str(k).startswith(prefix)]
+            return (keys[-1], "") if keys else None
+
     def put(self, key: str, value: Any) -> None:
         """Insert/update `key` as most-recently-used; evict oldest past `max_entries`."""
         try:

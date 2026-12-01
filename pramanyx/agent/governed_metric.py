@@ -8,9 +8,9 @@ this question — grouped by the dimensions it names, over the period it names (
 `kernel/clock.period_named`), by a grain it asks — as its starting point, as the semantic compiler's reference query
 is. The model may add what the question asks that the statement lacks; it is told not to re-derive the formula.
 
-Offered only where the bar is met (`evals/metric_bar.offered`), and the bar's arm with it is the answers given this
-reference: whether an answer adopted it is said on the stream (``governed_metric``), so the bar counts the answers that
-used it. Deterministic; no model.
+Always on (the user, 2026-11-30: "the engine must be a default with no option to turn it off.. thats the core Pramanyx
+engine now"); `evals/metric_bar` measures it. Whether an answer adopted it is said on the stream (``governed_metric``).
+Deterministic; no model.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 #: Words that ask for a figure broken down by something.
-_GROUPING = re.compile(r"\b(by|per|each|every|across|for\s+all|breakdown|broken\s+down|split)\b", re.I)
+_GROUPING = re.compile(r"\b(by|per|each|every|across|for\s+all|breakdown|broken\s+down|split|which)\b", re.I)
 _GRAIN = {"day": r"daily|per\s+day|by\s+day|each\s+day", "week": r"weekly|per\s+week|by\s+week|each\s+week",
           "month": r"monthly|per\s+month|by\s+month|each\s+month|month\s+by\s+month|over\s+time|trend",
           "quarter": r"quarterly|per\s+quarter|by\s+quarter", "year": r"yearly|annual|per\s+year|by\s+year"}
@@ -97,26 +97,49 @@ def _words(text: str) -> set[str]:
     return out
 
 
+def _entity_named_before(question: str, reach: str, column: list[str]) -> set[str]:
+    """The words of the entity a dimension reaches, when the question says them right before its column — "product
+    category" names the product's category; "order items … by category" does not name the order item's."""
+    ent = [w for w in re.split(r"\W+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(reach or "").split(".")[0]).lower()) if w]
+    if not ent or not column:
+        return set()
+    toks = re.findall(r"[a-z0-9]+", (question or "").lower())
+    norm = [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in toks]
+    phrase = ent + column
+    n = len(phrase)
+    return set(ent) if any(norm[i:i + n] == phrase for i in range(len(norm) - n + 1)) else set()
+
+
 def dimensions_asked(question: str, dims: list[dict]) -> list[str]:
-    """The dimension paths ``question`` groups by — only when it asks for a breakdown — each a dimension whose name's
-    words all appear in it; the metric's own source's before a linked one's, the longest name first."""
+    """The dimension paths ``question`` groups by — only when it asks for a breakdown — each a dimension whose column
+    name's words all appear in it. One per thing asked: a dimension is taken only when it covers a word of the question
+    no dimension taken before it covers, so "by product category" is the product's category — not that AND the copy
+    of it an inventory item carries (2026-11-30: grouped by both, 2,000 rows where there are 26, and the metric bar
+    turned the engine off on theLook). The one covering most of the question's words first; on a tie, the one whose
+    entity the question names (the product's own category over another table's copy), then the metric's own source's,
+    then the shorter column name."""
     if not _GROUPING.search(question or ""):
         return []
     said = _words(question)
-    hits: list[tuple[int, int, str]] = []
-    taken: set[str] = set()
-    for d in dims:
+    hits: list[tuple] = []
+    for i, d in enumerate(dims):
         last = str(d["path"]).split(".")[-1]
         words = [w for w in re.split(r"[_\W]+", last.lower()) if w]
         if not words or not all(w in said for w in words):          # an id is grouped by only when its "id" is said
             continue
-        hits.append((0 if not d.get("via") else 1, -len(words), d["path"]))
-    out = []
-    for _, _, path in sorted(hits):
-        reach = path.split(".")[-1]
-        if reach not in taken:
-            taken.add(reach)
-            out.append(path)
+        named_entity = _entity_named_before(question, d.get("reach", ""), words)
+        covers = set(words) | named_entity
+        hits.append((-len(covers), 0 if named_entity else 1, 0 if not d.get("via") else 1, len(words), i,
+                     d["path"], frozenset(covers), d.get("reach", d["path"])))
+    out: list[str] = []
+    covered: set[str] = set()
+    reached: set[str] = set()
+    for *_, path, covers, reach in sorted(hits, key=lambda h: h[:5]):     # last: the engine's own order of links
+        if reach in reached or covers <= covered:
+            continue
+        covered |= covers
+        reached.add(reach)
+        out.append(path)
     return out[:MOST_BY]
 
 
@@ -129,11 +152,8 @@ def grain_asked(question: str) -> Optional[str]:
 
 def reference(question: str, connection_id: str, *, schema_scope: Optional[str] = None, dialect: str = "duckdb",
               clock: str = "") -> Optional[Reference]:
-    """The governed metric ``question`` names, compiled for it — or None: not offered on this connection, no governed
+    """The governed metric ``question`` names, compiled for it — or None: no governed
     metric named, one not written as parts, or one the engine does not compile as asked."""
-    from pramanyx.evals.metric_bar import offered
-    if not offered(connection_id):
-        return None
     from pramanyx.kernel.clock import period_named, person_clock
     from pramanyx.routers.ontology import served_ontology_graph
     from pramanyx.semantic import metric_engine as E

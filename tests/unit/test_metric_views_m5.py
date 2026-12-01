@@ -1,9 +1,10 @@
 """The metric-views plan's M5 — answers and the coworker (`docs/METRIC_VIEWS_PLAN_2026-11-25.md` §4.5 items 3–4).
 
-The answer path is offered `query_metric` only where the engine met the bar: on the connection's golden
-metric-by-dimension questions, the answers with the tool matched or beat the answers without it — a verdict kept on the
-Ledger, re-measured nightly where allowed, so a regression takes the tool away. The coworker's `get_metric` reads a metric
-grouped, by a period, across periods. No test here calls a model: the answer path is a stand-in.
+The metric engine is always on (the user, 2026-11-30: "the engine must be a default with no option to turn it off"):
+`query_metric` is offered on every connection, and `evals/metric_bar` measures the engine — each golden
+metric-by-dimension question answered once and graded on its reference, kept on the Ledger, re-measured nightly where
+allowed. The coworker's `get_metric` reads a metric grouped, by a period, across periods. No test here calls a model: the
+answer path is a stand-in.
 """
 from __future__ import annotations
 
@@ -26,14 +27,11 @@ QUESTIONS = [{"id": "q1", "question": "Revenue by country?", "reference_sql": "S
 WANT = {"Revenue by country?": [["CN", 3], ["US", 2]], "Orders by status?": [["Complete", 7]]}
 
 
-def _target(with_tool_right: set, without_tool_right: set, used: bool = True):
-    """The answer path, stood in: right or wrong as the arm and the question say."""
+def _target(right: set):
+    """The answer path, stood in: right or wrong as the question says."""
     def target(case):
         q = next(x for x in QUESTIONS if x["question"] == case.question)
-        on = B.offered("any")
-        right = q["id"] in (with_tool_right if on else without_tool_right)
-        return EvalObservation(rows=WANT[q["question"]] if right else [["??", 0]],
-                               meta={"tools": ["query_metric"]} if on and used else {})
+        return EvalObservation(rows=WANT[q["question"]] if q["id"] in right else [["??", 0]], meta={})
     return target
 
 
@@ -47,47 +45,21 @@ def test_the_golden_metric_questions_are_the_ones_whose_reference_groups():
     assert "t04_revenue_by_category" in {q["id"] for q in qs} and "t02_revenue_excl_cancelled_returned" not in {q["id"] for q in qs}
 
 
-def test_no_verdict_no_tool_and_a_bar_met_offers_it(monkeypatch):
+def test_the_engine_is_always_offered_and_measured_one_answer_a_question(monkeypatch):
     from pramanyx.agent.metric_tools import metric_tools
     conn = _conn()
     monkeypatch.setattr(B, "questions", lambda c: QUESTIONS)
-    assert metric_tools(conn) == [], "never measured: never offered"
-    v = B.run(conn, target=_target({"q1", "q2"}, {"q1"}), reference_rows=_reference)
-    assert (v["cases"], v["without_tool"], v["with_tool"], v["used"], v["met"]) == (2, 1, 2, 2, True)
-    assert v["rows"][1] == {"id": "q2", "question": "Orders by status?",
-                            "without": {"passed": False, "why": "not the reference's rows (1 against 1)"},
-                            "with": {"passed": True, "why": "matched the reference", "used_the_tool": True}}
-    assert [t.name for t in metric_tools(conn)] == ["query_metric"]
-    assert B.latest(conn)["met"] is True
+    assert [t.name for t in metric_tools(conn)] == ["query_metric"], "never measured, and on all the same"
+    v = B.run(conn, target=_target({"q1"}), reference_rows=_reference)
+    assert (v["cases"], v["passed"]) == (2, 1)
+    assert v["rows"][1] == {"id": "q2", "question": "Orders by status?", "passed": False,
+                            "why": "not the reference's rows (1 against 1)"}
+    assert [t.name for t in metric_tools(conn)] == ["query_metric"], "a wrong answer is a defect, never a switch"
+    assert B.latest(conn)["passed"] == 1
 
 
-def test_a_regression_takes_the_tool_away(monkeypatch):
-    from pramanyx.agent.metric_tools import metric_tools
-    conn = _conn()
-    monkeypatch.setattr(B, "questions", lambda c: QUESTIONS)
-    B.run(conn, target=_target({"q1", "q2"}, {"q1", "q2"}), reference_rows=_reference)
-    assert [t.name for t in metric_tools(conn)] == ["query_metric"], "a tie meets the bar"
-    B.run(conn, target=_target({"q1"}, {"q1", "q2"}), reference_rows=_reference)
-    assert metric_tools(conn) == [] and B.met(conn) is False
-
-
-def test_a_tie_of_answers_that_never_called_the_tool_does_not_meet_the_bar(monkeypatch):
-    from pramanyx.agent.metric_tools import metric_tools
-    conn = _conn()
-    monkeypatch.setattr(B, "questions", lambda c: QUESTIONS)
-    v = B.run(conn, target=_target({"q1", "q2"}, {"q1", "q2"}, used=False), reference_rows=_reference)
-    assert (v["with_tool"], v["without_tool"], v["used"], v["met"]) == (2, 2, 0, False)
-    assert "no answer called the tool" in v["why"] and metric_tools(conn) == []
-
-
-def test_a_bar_run_offers_the_tool_on_its_own_arm_only():
-    conn = _conn()
-    assert B.offered(conn) is False
-    with B.offering(True):
-        assert B.offered(conn) is True
-        with B.offering(False):
-            assert B.offered(conn) is False
-    assert B.offered(conn) is False
+def test_nothing_switches_the_engine():
+    assert not hasattr(B, "offered") and not hasattr(B, "offering") and not hasattr(B, "met")
 
 
 def test_the_nightly_measures_only_where_allowed_and_a_verdict_stands(monkeypatch):
@@ -109,7 +81,7 @@ def test_the_doors_say_the_verdict_and_start_a_run(client, monkeypatch):
     started = []
     monkeypatch.setattr(B, "start", lambda c, limit=30: started.append((c, limit)) or True)
     got = client.get(f"/evals/metric-bar?connection_id={conn}").json()
-    assert (len(got["questions"]), got["verdict"], got["offered"]) == (2, None, False)
+    assert (len(got["questions"]), got["verdict"]) == (2, None) and "offered" not in got
     assert client.post(f"/evals/metric-bar/{conn}/run", json={"limit": 5}).json() == {"started": True, "questions": 2}
     assert started == [(conn, 5)]
     assert client.post("/evals/metric-bar/elsewhere/run", json={}).status_code == 409
@@ -177,7 +149,8 @@ def test_the_ask_target_says_which_tools_an_answer_called(monkeypatch):
     v = B.run(conn, target=lambda case: obs.__class__(rows=WANT["Revenue by country?"],
                                                        meta={"tools": ["query_metric"], "trace_id": "t-9"}),
               reference_rows=_reference)
-    assert v["rows"][0]["with"] == {"passed": True, "why": "matched the reference", "used_the_tool": True, "trace_id": "t-9"}
+    assert v["rows"][0] == {"id": "q1", "question": "Revenue by country?", "passed": True, "why": "matched the reference",
+                            "trace_id": "t-9"}
 
 
 def test_the_coworkers_get_metric_reads_it_grouped():

@@ -46,11 +46,18 @@ def rule_misread(frame: dict, sql: str, dialect: str = "") -> str:
                         isinstance(v, exp.Literal) and v.is_string and v.this.lower() in values for v in lits):
                     on.add(table_of(col))
             others = sorted(on - {"", table})
+            listed = ", ".join(f"'{v}'" for v in f.get("values") or [])
             if others and table not in on:
-                listed = ", ".join(f"'{v}'" for v in f.get("values") or [])
                 return (f'This statement filters {others[0]}.{path}, but the question\'s "{r.get("matched") or r.get("label")}" '
                         f"is the declared rule {r.get('id')}: {table}.{path} in ({listed}) — {r.get('words')}. Filter "
                         f"{table}.{path} (join {table} if the measure lives on another table) and run it again.")
+            if not on and any(t.name.lower() == table for t in tree.find_all(exp.Table)):
+                # the rule's own column is not filtered at all, on a statement that reads its table: another column
+                # stood in for it (LuxExperience, 2026-11-30: a repair turned "tier in ('VIP', 'Top Customer')" into
+                # "is_top_customer = TRUE", and one door counted 107 VIP customers where the others counted 1,689)
+                return (f'This statement does not apply the question\'s "{r.get("matched") or r.get("label")}", the '
+                        f"declared rule {r.get('id')}: {table}.{path} in ({listed}) — {r.get('words')}. Filter "
+                        f"{table}.{path} in ({listed}) and run it again.")
     return ""
 
 

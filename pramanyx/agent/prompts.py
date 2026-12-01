@@ -147,6 +147,12 @@ _CSS_MID = (
     "Also return approach — a list of 3-6 concise plain-English steps (max 15 words each) describing how the answer is calculated. "
     "Steps describe the logic, not the SQL syntax. Example step: 'Calculate total revenue per state per month by summing price and freight.' "
     ""
+)
+
+# The legacy prompt's own chart guide: it has the model choose the FORM (bar, pie, multi_line, pareto…). The grammar
+# prompt has it name the data's JOB and the renderer choose the form, so it never carries this — until 2026-11-30 it
+# carried both, ~4,000 characters a quick answer of forms its vocabulary does not offer (pareto among them, banned by §6).
+_CHART_SELECTION_LEGACY = (
     "CHART SELECTION RULES — choose based on data shape and intent, not keyword matching: "
     ""
     "COMPARISON (how categories compare to each other): "
@@ -186,7 +192,7 @@ _CHART_MULTI_GRAMMAR = (
 ""
 )
 
-_CSS_TAIL = (
+_CHART_TAIL_LEGACY = (
     "COMPOSITION (how parts make up a whole): "
     "  'pie' — 1 categorical + 1 numeric, STRICTLY ≤ 6 categories summing to a meaningful whole. Use for share/proportion questions. "
     "  'treemap' — 1 categorical + 1 numeric, > 6 categories. Proportional area tiles — better than pie when there are many slices. "
@@ -215,6 +221,16 @@ _CSS_TAIL = (
     ""
     "Default to 'auto' only when none of the above rules clearly apply. "
     ""
+)
+
+# What the legacy chart guide said about the SQL itself, which holds whatever draws the result.
+_PERIOD_CHANGE_SQL = (
+    "PERIOD-OVER-PERIOD (MoM, YoY, WoW, % change): compute the change as a PERCENTAGE — "
+    "ROUND((current - prev) * 100.0 / NULLIF(prev, 0), 2) AS xxx_change_pct — never an absolute delta. "
+    ""
+)
+
+_CSS_TAIL = (
     "SQL CORRECTNESS RULES: "
     "  NULL-SAFE FILTERS: col NOT IN (...) silently passes NULL rows — always add AND col IS NOT NULL alongside every NOT IN filter. "
     "  TEXT TIMESTAMPS: when a timestamp column is stored as TEXT and you filter with != '', also add AND col IS NOT NULL to exclude NULLs. "
@@ -257,86 +273,59 @@ def chat_sql_system(exhibit_grammar: bool = False) -> str:
     always passes True; False composes the exact legacy prompt byte-for-byte
     (`CHAT_SQL_SYSTEM`), which the benchmark and custom-agent quality paths still use."""
     if exhibit_grammar:
-        return _CSS_HEAD + _chart_vocab_grammar() + _CSS_MID + _CHART_MULTI_GRAMMAR + _CSS_TAIL
-    return _CSS_HEAD + _CHART_VOCAB_LEGACY + _CSS_MID + _CHART_MULTI_LEGACY + _CSS_TAIL
+        return _CSS_HEAD + _chart_vocab_grammar() + _CSS_MID + _CHART_MULTI_GRAMMAR + _PERIOD_CHANGE_SQL + _CSS_TAIL
+    return (_CSS_HEAD + _CHART_VOCAB_LEGACY + _CSS_MID + _CHART_SELECTION_LEGACY + _CHART_MULTI_LEGACY
+            + _CHART_TAIL_LEGACY + _CSS_TAIL)
 
 
 CHAT_SQL_SYSTEM = chat_sql_system(False)
 
+
+def last_resort_sql_system() -> str:
+    """The system prompt when no typed query could express the question (`agent/typed_query`): the model writes the SQL
+    itself, from the tables of what the question is about and nothing more — the request carries those, the definitions
+    it names, the clock and the dialect (2026-11-30, the user: "now get rid of the big prompt")."""
+    return (
+        "You are a concise data analyst. Write exactly one correct SELECT statement that answers the question, using "
+        "only the tables and columns given. An approved metric's definition given is the organisation's: use it as "
+        "written, with its filters. A verified query given for this question is the shape to follow. Count periods by "
+        "the dates TODAY gives. Never add a LIMIT the question does not ask for; round computed decimals to 2. "
+        "Return: sql; headline — one sentence, at most 14 words, naming the subject and the measure, no figures; "
+        + _chart_vocab_grammar()
+        + "intent — one sentence starting 'You want to see'; approach — 3 to 5 plain steps, at most 15 words each."
+    )
+
+
+def completing_sql_system() -> str:
+    """The system prompt when the platform has already compiled most of the answer (`agent/structured_reading`): the
+    model changes the platform's statement to cover the words it does not, and says what it did. A few hundred words —
+    the statement carries the definitions, its tables the schema, and the request the clock (2026-11-30, the user: "the
+    prompt must be lean — just enough to give a direction")."""
+    return (
+        "You are a concise data analyst. The platform compiled a SQL statement from this organisation's own definitions; "
+        "it answers most of the question. Return that statement changed ONLY to cover the words of the question it does "
+        "not cover yet — a further filter, a join to one of the tables listed, a grouping, an order, a limit, a second "
+        "measure. Keep its measure, its filters, its joins and the date its period is counted by. Use only the tables and "
+        "columns shown. Write for the dialect named. "
+        "Return: sql; headline — one sentence, at most 14 words, naming the subject and the measure, no figures; "
+        + _chart_vocab_grammar()
+        + "intent — one sentence starting 'You want to see'; approach — 3 to 5 plain steps, at most 15 words each."
+    )
+
+#: The quick path's SQL request: the context, the question, and only what its system prompt (`chat_sql_system`) does not
+#: already say. Until 2026-11-30 it repeated that prompt's chart guide, its period rules and its number formatting — ~6,000
+#: characters on every quick answer (the user: "the prompt must be lean — just enough to give a direction"); the rules for
+#: changing an earlier query ride with the conversation history (`build_history_section`), only when there is one.
 CHAT_PROMPT = """\
 DATABASE SCHEMA:
 {schema}
 
 {metrics_section}{conn_kb_section}{exploration_section}{document_section}{sql_examples_section}{kb_patterns_section}{history_section}QUESTION: {question}
 
-Write a single SELECT query using ONLY tables and columns that are explicitly listed in the schema above.
-NEVER invent column names — if a column is not in the schema, it does not exist.
-If a table is annotated "⚠ No date/timestamp columns", do NOT reference any date column on it — join to a table that has one.
-IMPORTANT: Always use the exact table names as shown in the DATABASE SCHEMA above. When a table name includes a schema prefix (e.g. ecommerce.orders), use the full qualified name. When no schema prefix is shown, use the bare name.
-IMPORTANT: Wrap any computed decimal/rate/ratio column with ROUND(..., 2). Never return raw floats from division or aggregation.
-MULTIPLE METRICS: when the user asks for two or more metrics in the same question (e.g. "order count AND average delivery time"), 
-return BOTH metrics as separate numeric columns in the same SELECT. Do NOT pick only one.
-NUMBER FORMATTING: return all numeric values as raw numbers (e.g. 0.15, 15.2). NEVER format them as strings with % signs (e.g. "15.2%") 
-in the SQL — formatting belongs in the headline, not the query result. String-formatted numbers break charts and aggregation.
-Use the detected join paths when joining tables.
-If the question references previous results ("also", "add", "filter by", "compare to", "instead of", "show X instead", "change to", "replace with", "for a month", "for any month", "for a single month", "in [month/year]", "last month", "this year", "show only", "narrow to", "just for"), start from the previous SQL and modify it — do NOT write a new query from scratch.
-TEMPORAL NARROWING — CRITICAL: when the user asks to restrict the time period ("for a single month", "for any month", "in [period]", "last month", "this year", "show it for [period]"), that is a TIME FILTER — NOT a new aggregation. You MUST:
-  1. Take the previous SQL as the base query.
-  2. REMOVE the date/month column from GROUP BY and SELECT — it is now a filter, not a dimension.
-  3. Keep every NON-TIME GROUP BY dimension intact (e.g. product_category AND customer_state stay in GROUP BY).
-  4. Add a WHERE clause to lock the period. A period named from today ("yesterday", "last month", "this year") is the dates the TODAY line gives, on the person's clock — never the data's latest month; if the data holds no rows for it, say so. Only "any month" or "the most recent month in the data" locks to WHERE month_col = (SELECT MAX(month_col) FROM ...).
-  5. NEVER use LIMIT N as a substitute for a time filter — LIMIT caps row count, it does NOT restrict to one period.
-  6. chart_type for a single-period category×dimension result → 'heatmap' (no time axis left, so multi_line is WRONG).
-  WRONG: CTE aggregates all months, outer query adds LIMIT 100 → still spans many months, multi_line shows flat useless lines
-  WRONG: SELECT 0.15 AS ratio → one number, all dimensions gone
-  RIGHT: WITH base AS (SELECT category, state, SUM(freight)/NULLIF(SUM(price),0) AS ratio,
-           DATE_TRUNC('month',ts) AS month FROM ... GROUP BY category, state, month)
-         SELECT category, state, ratio FROM base
-         WHERE month = (SELECT MAX(month) FROM base) ORDER BY ratio DESC
-When the user asks to change a metric (e.g. "show percentage instead of count"), modify the SELECT clause to compute the new metric in SQL and REMOVE the old metric column. The transformation must happen inside the query, not just in the headline. Do NOT return both the old and new metric — only the one the user asked for.
+Write a single SELECT query using ONLY tables and columns that are explicitly listed in the schema above; use each table's name exactly as shown (with its schema prefix when one is shown) and the detected join paths.
+MULTIPLE METRICS: when the user asks for two or more metrics, return each as its own numeric column.
+A period named from today ("yesterday", "last month", "this year") is the dates the TODAY line gives, on the person's clock — never the data's latest month; if the data holds no rows for it, say so.
 If a BUSINESS DEFINITION is provided above, use it exactly — do NOT substitute your own interpretation of the metric.
-CHART TYPE — pick the type that matches the data shape and the user's intent:
-
-COMPARISON (categories vs each other, no time):
-  bar / bar_horizontal  →  1 categorical + 1 numeric, ≤ 15 categories. Default for any "top N / by X" question. Horizontal orientation.
-  bar_vertical          →  ONLY when user says "column chart" or "vertical bar".
-  scatter               →  2 continuous numerics — correlation or outlier detection.
-
-TREND OVER TIME:
-  line                  →  1 date + 1 numeric, NO category column. Pure single-series trend.
-  multi_line            →  1 date + 1 category (any number of series) + 1 change/delta metric.
-                            Period on X axis, delta % on Y axis, one line per category value.
-                            Use for ALL period-over-period questions regardless of category count.
-                            SQL must return the change metric explicitly (mom_change_pct, yoy_delta, etc).
-                            Example: MoM revenue change by state → multi_line, X=month, Y=mom_change_pct.
-  area                  →  Like line but shaded fill; best for cumulative volume over time.
-
-MULTIPLE METRICS (two different measures for the same categories):
-  combo                 →  1 categorical + 2 numerics with DIFFERENT units or scales.
-                            Bars for the primary metric (left y-axis), line for the secondary (right y-axis).
-                            Use ONLY when metrics have different units or wildly different scales.
-                            Example: state-wise sales AND AOV → combo, bars=sales, line=AOV.
-                            SQL shape: SELECT category_col, metric1_col, metric2_col.
-
-COMPOSITION (parts of a whole):
-  pie                   →  ≤ 6 categories summing to 100%. Use ONLY for share/proportion with very few slices.
-  treemap               →  > 6 categories, proportional area. Better than pie for many slices.
-  stacked_bar           →  1 group + 1 segment (≤ 5 unique values) + 1 numeric. Shows total AND composition.
-                            SQL shape: SELECT group_col, segment_col, numeric_col.
-
-TWO-DIMENSIONAL GRID (rarely needed):
-  heatmap               →  Use ONLY when the user explicitly asks for a heatmap or pattern exploration.
-                            PREFER multi_line for any temporal question — lines show trends better than a colour grid.
-                            NEVER for change/delta/growth metrics.
-                            SQL shape: SELECT date_col, category_col, numeric_col.
-
-HARD RULES (never break these):
-  • stacked_bar segment > 5 unique values           → use heatmap
-  • line with a category column present             → use multi_line or heatmap
-  • pie with > 6 categories                        → use treemap or bar
-  • bar on a time sequence                         → use line, multi_line, or area
-  • heatmap for MoM / YoY / WoW / % change / delta → NEVER. These are COMPARISON questions.
-      Use bar (single period, ranked by change magnitude) or multi_line (≤ 10 series, change trend over time).
 """
 
 

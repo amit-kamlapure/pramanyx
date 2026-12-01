@@ -48,7 +48,6 @@ vi.mock("@/components/brief/BriefingEdition", () => ({
     </div>
   ),
 }));
-vi.mock("@/components/HistoryDetailPanel", () => ({ HistoryDetailPanel: () => null }));
 vi.mock("@/components/ConfigurePanel", () => ({ ConfigurePanel: () => <div data-testid="configure" /> }));
 vi.mock("@/lib/canvasSharing", () => ({
   readCanvasSharing: vi.fn().mockResolvedValue({ sharing: "workspace", shared_with: [], maker: "ana", access: "own", why: "made it",

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Answer card</title>
+  <style>
+    /* the shell's conversation column, as it draws it: its ground, ink and face, and the column's width */
+    body { margin: 0; background: #f7f8fa; color: #1c2024; font: 16px "Source Sans 3", -apple-system, system-ui, sans-serif; }
+    body[data-ds-dark-theme] { background: rgb(17, 23, 29); color: rgb(232, 236, 240); }
+    main { max-width: 840px; margin: 0 auto; padding: 24px 16px 80px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="row"></div>
+    <div data-chat-flow-kind="turn-tail"><div data-pramanyx-answers></div></div>
+  </main>
+  <script type="module" src="./main.bundle.js"></script>
+</body>
+</html>

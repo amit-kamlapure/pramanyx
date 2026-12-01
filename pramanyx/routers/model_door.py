@@ -173,6 +173,13 @@ async def door_chat(request: Request):
     bound, refusal = _binding(role)
     if refusal is not None:
         return refusal
+    # One brain (2026-11-30): a role whose model is out of allowance is served by the platform's own fallback chain,
+    # as every call of the platform's is — with the ChatGPT plan spent, every coworker turn failed with its 429 while
+    # the platform's own answers went on.
+    from pramanyx.llm.provider import door_fallback_bindings, door_quota_spent
+    fallbacks = door_fallback_bindings(role)
+    if fallbacks and door_quota_spent(bound[0], model=bound[1]):
+        bound = fallbacks.pop(0)
     backend, model, url, key = bound
 
     caller = (request.headers.get(CALLER_HEADER) or "").strip()[:60]
@@ -235,14 +242,52 @@ async def door_chat(request: Request):
                 reset_session_id(token)
 
     from pramanyx.llm.provider import SIGN_IN_BACKENDS
-    client = _plan_client() if backend in SIGN_IN_BACKENDS else _client()
+
+    async def send(target: tuple):
+        b, m, u, k = target
+        body_out = {kk: v for kk, v in body.items() if b == "openai" or kk not in _OPENAI_PLATFORM_ONLY}
+        body_out["model"] = m
+        if streamed:
+            body_out["stream_options"] = upstream.get("stream_options")
+        heads = {"content-type": "application/json", **({"authorization": f"Bearer {k}"} if k else {})}
+        c = _plan_client() if b in SIGN_IN_BACKENDS else _client()
+        return c, await c.send(c.build_request("POST", u, json=body_out, headers=heads), stream=True)
+
     try:
-        answer = await client.send(client.build_request("POST", url, json=upstream, headers=headers), stream=True)
+        client, answer = await send(bound)
     except Exception as exc:
-        await client.aclose()
         settle(ok=False, usage=None, error=exc)
         return _said(502, f"The organisation's model provider ({backend}) did not answer: {type(exc).__name__}.",
                      "provider_unreachable")
+
+    # Refused for a spent allowance, before a byte was relayed: the next link of the chain answers instead.
+    if answer.status_code in (402, 429) and fallbacks:
+        try:
+            refused = await answer.aread()
+        finally:
+            await answer.aclose()
+            await client.aclose()
+        if not door_quota_spent(backend, refused, model):
+            settle(ok=False, usage=None)
+            return StreamingResponse(iter([refused]), status_code=answer.status_code,
+                                     media_type=answer.headers.get("content-type", "application/json"))
+        settle(ok=False, usage=None)
+        backend, model, url, key = fallbacks.pop(0)
+        logger.info("model door: %s is out of allowance; the fallback %s answers", role, backend)
+        gate = external_call("model_door", "chat.completions",
+                             attributes={"role": role, "backend": backend, "model": model, "caller": caller or "unnamed",
+                                         "fallback_of": str(body.get("model") or "")})
+        try:
+            note = gate.__enter__()
+        except OutboundBlocked as exc:
+            return _said(429, f"A usage cap stopped this call before it was sent: {exc.reason}", "usage_cap")
+        started = time.monotonic()
+        try:
+            client, answer = await send((backend, model, url, key))
+        except Exception as exc:
+            settle(ok=False, usage=None, error=exc)
+            return _said(502, f"The fallback model provider ({backend}) did not answer: {type(exc).__name__}.",
+                         "provider_unreachable")
 
     if answer.status_code >= 400 or not streamed:
         try:

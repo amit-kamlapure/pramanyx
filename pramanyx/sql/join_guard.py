@@ -22,7 +22,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
     from pramanyx.db.connection import DatabaseConnection
@@ -923,14 +923,14 @@ class FilterDomainWarning:
         tail ("the segment is absent, not zero") is what the battery keys on to keep that caveat after a repair."""
         if self.column_suggestion:
             return (f"filter guard: '{self.bad_value}' is not a value of {self.table}.{self.col} but is a "
-                    f"value of {self.table}.{self.column_suggestion} — the predicate as written matches no row")
+                    f"value of {self.table}.{self.column_suggestion} — the filter as written matches no row")
         if self.novel:
             return (f"filter guard: '{self.bad_value}' is not a stored value of {self.table}.{self.col} or of "
-                    f"any other text column in {self.table} — the predicate matches no row; the segment is "
+                    f"any other text column in {self.table} — the filter matches no row; the segment is "
                     f"absent, not zero")
-        sugg = f" (did you mean '{self.suggestion}'?)" if self.suggestion else ""
-        return (f"filter guard: '{self.bad_value}' is not a stored value of {self.table}.{self.col}{sugg} — "
-                f"the predicate is a silent no-op")
+        near = f" (the nearest stored value is '{self.suggestion}')" if self.suggestion else ""
+        return (f"filter guard: '{self.bad_value}' is not a stored value of {self.table}.{self.col}{near} — "
+                f"the filter matches no row")
 
     def to_prompt_text(self) -> str:
         vals = ", ".join(repr(v) for v in self.valid_values[:12])
@@ -1274,6 +1274,39 @@ def check_filter_value_domains(conn: "DatabaseConnection", sql: str) -> list[Fil
     return filter_domain_check(conn, sql).findings
 
 
+class _DomainCache:
+    """A real table column's values as the filter guard last read them, for a few minutes (2026-11-30). Only a read
+    that succeeded is kept; a connection without an id keeps nothing."""
+    TTL_S = 300.0
+
+    def __init__(self) -> None:
+        self._held: dict[tuple[str, str, str], tuple[float, Any]] = {}
+
+    @staticmethod
+    def _key(conn, table: str, column: str) -> Optional[tuple[str, str, str]]:
+        cid = str(getattr(conn, "_connection_id", "") or "")
+        return (cid, table.lower(), column.lower()) if cid else None
+
+    def get(self, conn, table: str, column: str):
+        import time
+        k = self._key(conn, table, column)
+        got = self._held.get(k) if k else None
+        if got and time.monotonic() - got[0] < self.TTL_S:
+            return got[1]
+        return None
+
+    def put(self, conn, table: str, column: str, res) -> None:
+        import time
+        k = self._key(conn, table, column)
+        if k and res is not None and not getattr(res, "error", None) and getattr(res, "rows", None):
+            if len(self._held) > 2000:
+                self._held.clear()
+            self._held[k] = (time.monotonic(), res)
+
+
+_DOMAINS = _DomainCache()
+
+
 def filter_domain_check(conn: "DatabaseConnection", sql: str) -> "GuardRun":
     """The filter value-domain guard's run over ``sql``: its warnings, and each filter it could not check (GM-4)
     — a statement it could not parse, a column whose values the warehouse would not list, a literal whose search
@@ -1303,9 +1336,15 @@ def filter_domain_check(conn: "DatabaseConnection", sql: str) -> "GuardRun":
             try:
                 src = defined.get(t.lower()) or _Source(t)
                 qc = f'"{c}"'
-                res = _probe(conn, "__filter_domain_probe__", src,
-                             f"SELECT DISTINCT CAST({qc} AS VARCHAR) AS v FROM {{src}} "
-                             f"WHERE {qc} IS NOT NULL LIMIT {_ENUMERABLE_MAX_DISTINCT + 1}")
+                # A real table's column values, read once in a while rather than on every question: the probe is a
+                # warehouse round trip (~1 s on BigQuery) and the same column is asked about at every door in turn. A
+                # column a statement defines (a CTE) is its own and is always read.
+                held = _DOMAINS.get(conn, t, c) if t.lower() not in defined else None
+                res = held or _probe(conn, "__filter_domain_probe__", src,
+                                     f"SELECT DISTINCT CAST({qc} AS VARCHAR) AS v FROM {{src}} "
+                                     f"WHERE {qc} IS NOT NULL LIMIT {_ENUMERABLE_MAX_DISTINCT + 1}")
+                if held is None and t.lower() not in defined:
+                    _DOMAINS.put(conn, t, c, res)
                 if res is not None and getattr(res, "error", None):
                     run.unchecked.append(f"the values of {t}.{c} could not be read: {_why(res.error)}")
                     continue

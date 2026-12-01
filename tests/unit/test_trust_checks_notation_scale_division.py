@@ -31,6 +31,11 @@ def _hits(sql, **kw):
     return {f.pattern: f.message for f in run_trust_checks(sql, **kw)}
 
 
+def _fixes(sql, **kw):
+    """What the writer is told to change — the model's, never in the message a reader sees."""
+    return {f.pattern: f.fix for f in run_trust_checks(sql, **kw)}
+
+
 # ── a text date compared as text ──────────────────────────────────────────────────────────
 
 def test_a_text_date_compared_to_a_literal_names_the_notation():
@@ -38,7 +43,9 @@ def test_a_text_date_compared_to_a_literal_names_the_notation():
     assert "E1-text-date-compare" in h
     m = h["E1-text-date-compare"]
     assert "written MM/DD/YYYY" in m and "character by character" in m and "'11/8/2016'" in m
-    assert "`> '6/1/2017'`" in m and 'STRPTIME("Order Date"' in m      # the operator as written, the name quoted as SQL needs it
+    assert "`> '6/1/2017'`" in m      # the operator as written
+    fix = _fixes('SELECT COUNT(*) FROM superstore WHERE "Order Date" > \'6/1/2017\'', col_facts=FACTS)["E1-text-date-compare"]
+    assert 'STRPTIME("Order Date"' in fix and "STRPTIME" not in m, "the cast is the model's to write, not the reader's to read"
 
 
 def test_between_order_by_and_min_max_on_a_text_date_fire_too():
@@ -67,7 +74,8 @@ def test_a_typed_date_column_is_not_a_text_date():
 
 def test_a_ratio_of_counts_truncates_on_postgres_and_is_said():
     m = _hits("SELECT COUNT(*) / COUNT(DISTINCT customer_id) FROM orders", dialect="postgres")["E1-integer-division"]
-    assert "truncates" in m and "* 1.0 /" in m
+    assert "drops the fraction" in m and "* 1.0 /" not in m
+    assert "* 1.0 /" in _fixes("SELECT COUNT(*) / COUNT(DISTINCT customer_id) FROM orders", dialect="postgres")["E1-integer-division"]
 
 
 def test_two_integer_columns_divided_on_postgres_fire_and_a_numeric_one_does_not():
@@ -90,7 +98,8 @@ def test_a_decimal_literal_or_a_cast_is_already_the_fix():
 
 def test_a_percent_compared_to_a_fraction_is_said_with_the_fraction_to_use():
     m = _hits("SELECT * FROM payments WHERE fraud_score > 15", col_facts=FACTS)["E1-scale-mismatch"]
-    assert "fraction of 1" in m and "observed 0–0.202" in m and "Compare to 0.15" in m
+    assert "fraction of 1" in m and "observed 0–0.202" in m and "Compare to" not in m
+    assert "Compare to 0.15" in _fixes("SELECT * FROM payments WHERE fraud_score > 15", col_facts=FACTS)["E1-scale-mismatch"]
 
 
 def test_a_literal_a_hundred_times_the_maximum_is_a_different_scale():
@@ -169,3 +178,30 @@ def test_a_multi_hop_path_is_followed_whole_and_a_one_hop_path_needs_no_such_lin
     assert "Follow a path whole" in block and "Never shorten a path" in block
     block1 = render_frame_block(Frame(question="why did returns rise", moments=[moment], drivers=[one]))
     assert "Candidate drivers" in block1 and "Follow a path whole" not in block1
+
+
+# ── what a reader is told is a fact; what to change is the model's ───────────────────────
+
+_INSTRUCTION = ("Use `", "CAST to", "CAST(", "Make one side", "Parse it", "Compare to", "Aggregate the fact",
+                "pre-aggregate", "remove the quotes", "Did you mean", "Group by", "or use AVG")
+
+
+def test_no_check_tells_the_reader_what_sql_to_write():
+    """A caveat reaches cards, dashboards, Slack and the answer itself, where "pre-aggregate in a CTE" means nothing
+    (2026-11-30). Every check that has advice keeps it in `fix`, which only the model reads."""
+    from pramanyx.sql.grain_guard import FanoutRatioIssue
+    cases = [('SELECT COUNT(*) FROM superstore WHERE "Order Date" > \'6/1/2017\'', {"col_facts": FACTS}),
+             ("SELECT COUNT(*) / COUNT(DISTINCT customer_id) FROM orders", {"dialect": "postgres"}),
+             ("SELECT * FROM payments WHERE fraud_score > 15", {"col_facts": FACTS}),
+             ("SELECT * FROM t WHERE 'id' = 165428", {}),
+             ("SELECT * FROM t WHERE ts BETWEEN '2026-01-01' AND '2026-01-31'", {"col_types": {"t.ts": "TIMESTAMP"}})]
+    said = []
+    for sql, kw in cases:
+        hits = run_trust_checks(sql, **kw)
+        assert hits, sql
+        said += [(h.message, h.fix) for h in hits]
+    fan = FanoutRatioIssue("order_items", "order_id", 2.4, ["SUM(o.total)"])
+    said.append((fan.caveat(), fan.advice()))
+    for message, fix in said:
+        assert not any(w in message for w in _INSTRUCTION), message
+        assert fix, f"advice moved, not lost: {message}"

@@ -1,7 +1,7 @@
 """Evidence Linker — extract EvidenceClaims from a completed investigation.
 
 Parses the agent's output (AnalysisReport + query_history + deep-analysis phases) and
-produces a list of EvidenceClaim objects ready for the ledger.
+produces a list of EvidenceClaim objects for the deep report's receipt to book into the Record.
 
 Design rules:
   - Every key_finding in AnalysisReport becomes one claim.
@@ -13,10 +13,15 @@ Design rules:
     "how fresh the data was when the claim was made").
   - metric_used is left None unless the claim_text references a known metric
     keyword (a future enrichment step can improve this).
+  - A claim's id is DERIVED, never drawn: a uuid5 over the investigation, the phase and the finding's
+    own id (or its place when it has none) — so the Record's booking key for a finding
+    (`record/writers.finding_key`) is the same however many times the same run is receipted, with
+    no stored row to remember it by (2026-11-30: the evidence store folded into the Record).
 """
 from __future__ import annotations
 
 import re
+import uuid
 from typing import Any, Optional
 
 from pramanyx.evidence.models import EvidenceClaim
@@ -24,6 +29,21 @@ from pramanyx.util.prose import first_sentence
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
+#: The namespace every derived claim id is drawn in. Fixed: changing it would re-key every finding booked since.
+_CLAIM_NAMESPACE = uuid.UUID("6f1d2b0e-5b0c-4c55-9f0e-0c1a2e3d4f50")
+
+
+def claim_id(investigation_id: str, phase_id: Optional[str], finding: str) -> str:
+    """The id of one finding of one run: the same inputs give the same id, in every process."""
+    return str(uuid.uuid5(_CLAIM_NAMESPACE, f"{investigation_id}\x1f{phase_id or ''}\x1f{finding}"))
+
+
+def _distinct(seen: dict[str, int], name: str) -> str:
+    """``name`` the first time it is seen in a phase, then ``name#2``, ``name#3`` — two findings that share an id
+    in one phase stay two claims."""
+    seen[name] = seen.get(name, 0) + 1
+    return name if seen[name] == 1 else f"{name}#{seen[name]}"
 
 def _find_sql_for_hypothesis(
     hypothesis_id: Optional[str],
@@ -67,8 +87,8 @@ def extract_claims_from_report(
         completed_at:     ISO timestamp used as data_freshness proxy.
 
     Returns:
-        list of EvidenceClaim objects (not yet persisted — caller must call
-        store.append_claim for each).
+        list of EvidenceClaim objects, not booked: the deep report's receipt books them into the Record
+        (`record/writers.book_deep_findings`).
     """
     if report is None:
         return []
@@ -77,7 +97,8 @@ def extract_claims_from_report(
     qh = query_history or []
     claims: list[EvidenceClaim] = []
 
-    for finding in findings:
+    seen: dict[str, int] = {}
+    for index, finding in enumerate(findings):
         # Finding can be a pydantic model or a dict
         if isinstance(finding, dict):
             claim_text   = finding.get("claim") or finding.get("claim_text") or ""
@@ -90,6 +111,7 @@ def extract_claims_from_report(
             continue
 
         claims.append(EvidenceClaim(
+            id=claim_id(investigation_id, hypothesis_id, _distinct(seen, f"finding:{index}")),
             investigation_id=investigation_id,
             hypothesis_id=hypothesis_id,
             claim_text=claim_text.strip(),
@@ -123,7 +145,8 @@ def extract_claims_from_ada_phases(
     claims: list[EvidenceClaim] = []
     for phase in phases:
         phase_id = phase.get("phase_id") or ""
-        for finding in phase.get("findings") or []:
+        seen: dict[str, int] = {}
+        for index, finding in enumerate(phase.get("findings") or []):
             interp = finding.get("interpretation") or ""
             if not interp or finding.get("error") or _a_run_note(finding):
                 continue
@@ -137,6 +160,8 @@ def extract_claims_from_ada_phases(
             claim_text = f"{title}: {lead}" if title else lead
 
             claims.append(EvidenceClaim(
+                id=claim_id(investigation_id, phase_id,
+                            _distinct(seen, str(finding.get("finding_id") or f"finding:{index}"))),
                 investigation_id=investigation_id,
                 hypothesis_id=phase_id,
                 claim_text=claim_text[:500],

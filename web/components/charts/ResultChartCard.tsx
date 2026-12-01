@@ -22,11 +22,14 @@
  * "Auto" or "As answered".
  */
 
+import { portalRoot } from "@/lib/hostRoot";
+import { unitsOf } from "@/lib/columnUnits";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/ui/icon";
 import { Button } from "@/components/ui/button";
 import { Chart, type ChartCustom } from "@/components/Chart";
+import type { QueryShown } from "@/lib/api";
 import type { ChartOptions } from "@/components/charts/chartCustom";
 import { SqlResultTable } from "@/components/AugTable";
 import { PivotTable } from "@/components/PivotTable";
@@ -145,6 +148,12 @@ function customOf(base: ChartCustom | null | undefined, c: VizConfig, opts: { co
   };
 }
 
+/** What a setup draws, without its dress: two setups with one key draw the same marks. */
+function shapeKey(shown: QueryShown): string {
+  const { labels: _labels, ...rest } = shown;
+  return JSON.stringify(rest);
+}
+
 /** Reference lines and a colour binding laid over the caller's exhibit; the caller's exhibit itself when neither. */
 function exhibitOf(base: ExhibitSpec | null, refLines: VizConfig["refLines"], color: ExhibitColor | null, emphasis?: unknown[] | null): ExhibitSpec | null {
   if (!refLines?.length && !color && !emphasis) return base;
@@ -180,6 +189,9 @@ interface Props {
   /** A stable name for this chart's editor — a dashboard card's id — so a panel elsewhere (the builder's Chart tab) can
    *  hold it. Left out, the chart names its own. */
   editorKey?: string;
+  /** Where the hover pencil takes a person instead of this card's own editor — a host that keeps chart choices elsewhere
+   *  (the coworker opens the app's editor page for the answer beside its conversation). Left out, the card's editor. */
+  onEdit?: () => void;
   /** Draws the hover pencil that opens the chart's editor. A dashboard draws none (the user, 2026-11-19: two ways to edit
    *  a chart "causing a major issue"): there the card's own panel, in Edit, is the one way, and docks this same editor. */
   pencil?: boolean;
@@ -203,10 +215,12 @@ const OWN = new Set(["bar", "line", "area", "scatter"]);
 
 export function ResultChartCard({
   columns, rows, title, chartType, chartConfig, custom, exhibit: exhibitProp,
-  columnUnits, defaultShowLabels, heightScale, fillHeight, onSelect, onPick, editorKey, pencil = true,
+  columnUnits: columnUnitsGiven, defaultShowLabels, heightScale, fillHeight, onSelect, onPick, editorKey, pencil = true, onEdit,
   config, onConfigChange, onViewChange, onChartReady,
   liveMap = false,
 }: Props) {
+  // what the answer says each column is: a finding's own map, else the quick answer's (`chart_config.column_units`)
+  const columnUnits = useMemo(() => columnUnitsGiven ?? unitsOf(chartConfig), [columnUnitsGiven, chartConfig]);
   // Saved display choices seed the chart ONCE: a parent re-render — a refetch, or a debounced save echoing back — can't
   // yank a control out from under the person mid-edit. The component owns the chart from mount.
   const [seed] = useState<VizConfig>(() => config ?? {});
@@ -271,7 +285,8 @@ export function ResultChartCard({
   const inShell = useInShell();
   const inspector = useInspector();
   const openEditor = () => {
-    if (inShell && !dock) inspector.inspect(vizSubject(cardId, title));
+    if (onEdit) onEdit();
+    else if (inShell && !dock) inspector.inspect(vizSubject(cardId, title));
     else openVizEditor(cardId);
   };
 
@@ -280,8 +295,8 @@ export function ResultChartCard({
   // What the chart as answered draws — its type and its fields, read off the very spec <Chart> renders.
   const asDrawn = useMemo(() => (needs ? resolveChart({
     columns: data.columns, rows: data.rows, chartType: legacyHint, chartConfig: legacyConfig, showLabels: seedLabels,
-    custom: legacyCustom, exhibit: legacyExhibit, measure: seed.metric ?? null,
-  }) : null), [needs, data, legacyHint, legacyConfig, seedLabels, legacyCustom, legacyExhibit, seed.metric]);
+    custom: legacyCustom, exhibit: legacyExhibit, measure: seed.metric ?? null, columnUnits,
+  }) : null), [needs, data, legacyHint, legacyConfig, seedLabels, legacyCustom, legacyExhibit, seed.metric, columnUnits]);
   // The type the chart as answered renders, as before: the kept pick, else the backend hint, else the data's shape — what
   // decides whether a map answer is drawn as a map.
   const legacyType = seed.type && seed.type !== "auto" ? seed.type
@@ -301,6 +316,23 @@ export function ResultChartCard({
     columns: typed, view: legacyView, type: drawnAs.type, across: drawnAs.across, fields: drawnAs.fields, seed, labels: seedLabels,
   }) : null), [typed, legacyView, drawnAs, seed, seedLabels]);
   const current = draft ?? opening;
+  // A setup that only DRESSES the chart — its labels, number format, titles, legend, tooltip, colours of its series,
+  // reference lines, the value axis's range — keeps the chart's own drawing with that dress on (2026-11-30, the user:
+  // "Before and after the labels were made visible.. whats wrong with you code?" — switching the labels on handed the
+  // chart to the dashboard card's drawing, which lost both axis titles, doubled its height and rescaled its axis).
+  // Only a setup that changes WHAT is drawn — its fields, its kind, its aggregation, a table or a pivot — is drawn as a
+  // dashboard card is.
+  const dressOnly = !!draft && !!opening && draft.viz.view !== "pivot" && draft.shown.as !== "table"
+    && shapeKey(draft.shown) === shapeKey(opening.shown) && (draft.viz.type ?? "") === (opening.viz.type ?? "");
+  const dressLabels = dressOnly && draft ? !!(draft.shown.labels ?? draft.viz.showLabels ?? seedLabels) : seedLabels;
+  const dressCustom = useMemo(() => {
+    if (!dressOnly || !draft) return legacyCustom;
+    const dress: VizConfig = { ...seed, ...draft.viz };
+    return customOf(custom, dress, { colorBound: !!dress.colorField, valueCol: metric, markersFalseOnly: true });
+  }, [dressOnly, draft, seed, custom, metric, legacyCustom]);
+  const dressExhibit = useMemo(() => (dressOnly && draft
+    ? exhibitOf(exhibit, draft.viz.refLines ?? seed.refLines, legacyColor) : legacyExhibit),
+  [dressOnly, draft, seed.refLines, exhibit, legacyColor, legacyExhibit]);
 
   const commit = (next: QueryDraft) => {
     const settled = { shown: rowsOnly(next.shown), viz: next.viz };
@@ -343,11 +375,11 @@ export function ResultChartCard({
   const height = fillHeight && fillHeight > 0 ? Math.round(fillHeight) : null;
 
   let body: React.ReactNode;
-  if (!draft) {
-    // as answered: the canonical chart over the answer's rows, as it always was
+  if (!draft || dressOnly) {
+    // as answered, or only dressed in the editor: the canonical chart over the answer's rows, with its dress on
     const drawn = (
       <Chart columns={data.columns} rows={data.rows} measure={seed.metric ?? null} chartType={legacyHint} chartConfig={legacyConfig}
-        exhibit={legacyExhibit} columnUnits={columnUnits} custom={legacyCustom} title={title} chrome={false} showLabels={seedLabels}
+        exhibit={dressExhibit} columnUnits={columnUnits} custom={dressCustom} title={title} chrome={false} showLabels={dressLabels}
         heightScale={heightScale} fitHeight={fillHeight}
         onSelect={onSelect || onPick ? (datum) => {
           onSelect?.(datum);
@@ -359,7 +391,7 @@ export function ResultChartCard({
     );
     const legacyMap = mapKind(legacyType);
     body = view === "pivot" ? <PivotTable columns={columns} rows={rows} />
-      : view === "table" ? <SqlResultTable columns={data.columns} rows={data.rows} maxHeight={height ?? 340} />
+      : view === "table" ? <SqlResultTable columns={data.columns} rows={data.rows} maxHeight={height ?? 340} columnUnits={columnUnits} />
         : legacyMap ? <AnswerMap columns={columns} rows={rows} kind={legacyMap} columnUnits={columnUnits} fallback={drawn} />
           : drawn;
   } else {
@@ -386,7 +418,7 @@ export function ResultChartCard({
       {body}
 
       {editorOpen && model && typeof document !== "undefined" &&
-        createPortal(<VizEditorPanel model={model} docked={!!dock} onClose={() => closeVizEditor(cardId)} />, dock ?? document.body)}
+        createPortal(<VizEditorPanel model={model} docked={!!dock} onClose={() => closeVizEditor(cardId)} />, dock ?? portalRoot() ?? document.body)}
     </div>
   );
 }
@@ -423,7 +455,7 @@ function SetUp({ draft, shaped, columns, rows, chartConfig, exhibit, custom, col
     const dated = new Set(shaped.columns.filter((c) => /DATE|TIME/i.test(c.type)).map((c) => c.name));
     const names = shaped.columns.map((c) => c.name);
     const cells = fmt ? shaped.rows.map((r) => r.map((v, j) => (dated.has(names[j]) ? formatDateAs(v, fmt) ?? v : v))) : shaped.rows;
-    return <>{<SqlResultTable columns={names} rows={cells} maxHeight={height ?? 340} />}{said}</>;
+    return <>{<SqlResultTable columns={names} rows={cells} maxHeight={height ?? 340} columnUnits={columnUnits} />}{said}</>;
   }
   if (shaped.as === "figure") {
     return (

@@ -14,7 +14,7 @@
  * belongs.
  *
  * The context shape is unchanged in spirit: leaves call the hook rather than having a
- * handler prop-drilled through IntelligenceWorkspace / ChatMessage / HistoryDetailPanel.
+ * handler prop-drilled through IntelligenceWorkspace / ChatMessage.
  */
 import { createContext, useContext } from "react";
 

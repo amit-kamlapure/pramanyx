@@ -38,7 +38,7 @@ function filters(filtered: number[] = []): ResultColumnFilters {
     apply: vi.fn(), clear: vi.fn() };
 }
 const heads = () => screen.getAllByTestId("grid-col-head");
-const HOVER_ONLY = "hidden group-hover:inline-flex";
+const HOVER_ONLY = "hidden group-hover/head:inline-flex";
 const arrowOf = (head: HTMLElement) => within(head).getByTestId("column-filter").parentElement as HTMLElement;
 const openMenu = (i: number) => fireEvent.click(within(heads()[i]).getByTestId("column-filter"));
 const aggregate = () => screen.queryByTestId("grid-aggregate")?.textContent ?? "";

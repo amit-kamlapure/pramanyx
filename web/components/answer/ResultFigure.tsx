@@ -4,9 +4,11 @@
  * table otherwise. Moved out of `ChatMessage` so the answer view (`answer/AnswerView.tsx`) draws the grid an answer rests on
  * with the same organ the chat always used; `ChatMessage` re-exports what it exported before.
  */
+import { unitsOf } from "@/lib/columnUnits";
 import { SqlResultTable } from "@/components/AugTable";
 import { BriefFigure, BriefMetrics, type BriefMetric } from "@/components/brief/Brief";
 import { ResultChartCard } from "@/components/charts/ResultChartCard";
+import type { VizConfig } from "@/components/charts/vizConfig";
 import { mapHintFor } from "@/components/charts/chartTypeInference";
 import { DATE_COL, ORDINAL_COL, SHARE_COL, classifyColumns, firstNonNull, isIdLike, isNumeric } from "@/components/charts/columnRoles";
 import { mapLayout } from "@/components/charts/geo/mapDrawing";
@@ -50,7 +52,11 @@ export function inferSourceTitle(columns: string[], rows: unknown[][]): string {
   return "Query result";
 }
 
-export function sortRowsForDisplay(columns: string[], rows: unknown[][]): unknown[][] {
+/** The rows of a result as its source table lists them: in the order its query set, when it set one — a ranking reads
+ *  top-down (theLook, 2026-11-30: "revenue by category" ORDER BY revenue DESC was listed Accessories, Active, Blazers…,
+ *  in the app and the coworker alike) — else by their labels, so an unordered result reads in a stable order. */
+export function sortRowsForDisplay(columns: string[], rows: unknown[][], sql?: string | null): unknown[][] {
+  if (sql && /\border\s+by\b/i.test(sql.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ""))) return rows;
   const dimIdxs = columns
     .map((_, i) => i)
     .filter(i => !isNumeric(firstNonNull(rows, i)));
@@ -125,6 +131,7 @@ export function FigureSkeleton() {
 
 export function ResultFigure({
   question, columns, rows, sql, chartType: askedChart, chartConfig, shape, onShowSource, streaming = false, connectionId,
+  chartEdit, chartSettings,
 }: {
   /** The question asked — a map hint reads it. */
   question: string;
@@ -139,6 +146,11 @@ export function ResultFigure({
   streaming?: boolean;
   /** ON-3 — the connection whose object catalog turns key columns into object links. */
   connectionId?: string;
+  /** The chart's hover pencil: left out, the chart card's own editor; a function, where a host edits charts instead (the
+   *  coworker's card opens the app's editor page beside its conversation); null, no pencil (an answer never stored). */
+  chartEdit?: (() => void) | null;
+  /** The chart as a person set it up in the editor, drawn so from the first paint. */
+  chartSettings?: VizConfig | null;
 }) {
   const chartType = mapHintFor(question, columns, rows, askedChart) ?? askedChart;
   // Before any early return: a hook cannot be skipped while the rows are still arriving.
@@ -177,7 +189,7 @@ export function ResultFigure({
   function handleSourceClick() {
     onShowSource?.({
       columns,
-      rows: sortRowsForDisplay(columns, rows),
+      rows: sortRowsForDisplay(columns, rows, sql),
       sql,
       title: sourceTitle,
     });
@@ -191,7 +203,8 @@ export function ResultFigure({
     return (
       <div className="flex flex-col gap-1.5">
         <BriefFigure caption={sourceTitle} source={source} className="aug-hover-frame">
-          <ResultChartCard liveMap columns={columns} rows={rows} chartType={isCheck ? "bar" : chartType} chartConfig={chartConfig} title={sourceTitle} />
+          <ResultChartCard liveMap columns={columns} rows={rows} chartType={isCheck ? "bar" : chartType} chartConfig={chartConfig} title={sourceTitle}
+            pencil={chartEdit !== null} onEdit={chartEdit ?? undefined} config={chartSettings ?? undefined} />
         </BriefFigure>
         {onShowSource && (
           <Button
@@ -210,7 +223,7 @@ export function ResultFigure({
 
   return (
     <BriefFigure caption={sourceTitle} source={source}>
-      <SqlResultTable columns={columns} rows={rows} maxHeight={320} columnOverrides={objectLinks} />
+      <SqlResultTable columns={columns} rows={rows} maxHeight={320} columnOverrides={objectLinks} columnUnits={unitsOf(chartConfig)} />
     </BriefFigure>
   );
 }

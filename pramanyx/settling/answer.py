@@ -19,6 +19,7 @@ from its own behaviour. No connection is named here, and none may be.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Optional
 
 UNKNOWN, SETTLES, MOVING, REWRITES, LIVE = "unknown", "settles", "moving", "rewrites", "live"
@@ -110,8 +111,11 @@ class SettlingAnswer:
             return f"its numbers keep moving for {_days(self.days or 0)} after a day ends, learned from observation"
         return ""
 
-    def for_agents(self) -> str:
-        """What an agent answering about this source is told; "" when nothing is known."""
+    def for_agents(self, today: Optional[date] = None) -> str:
+        """What an agent answering about this source is told; "" when nothing is known. A lag is said as the DATE it
+        applies from: "the last 29 days" left the arithmetic to the model, and an answer about October asked on
+        2026-11-30 said "these figures are provisional" of a month settled since the day it ended (the coworker's agent
+        door)."""
         if self.kind == LIVE:
             return (f"{self.says()} Say that a figure from it was read as it stands now; a difference against an earlier "
                     "period read in the same statement is the source's own, never a difference in age.")
@@ -120,9 +124,14 @@ class SettlingAnswer:
                     "and do not read a difference against an earlier period as a move.")
         if self.kind == SETTLES:
             n = self.days or 0
+            from datetime import timedelta as _td
+
+            from pramanyx.kernel.clock import today_for
+            since = ((today or today_for("")) - _td(days=n)).isoformat()
             return (f"This source keeps restating its most recent days: a day's numbers go on changing for {_days(n)} after "
-                    f"it ends (learned from observation). Treat totals for the last {_days(n)} as provisional and say so "
-                    "when you report them; prefer settled days for any comparison.")
+                    f"it ends (learned from observation). Figures for days from {since} on are provisional: say so only "
+                    f"when an answer reports one of those days. A period that ended before {since} is settled — say nothing "
+                    "about provisional figures for it. Prefer settled days for any comparison.")
         return ""
 
     def wait_words(self) -> str:

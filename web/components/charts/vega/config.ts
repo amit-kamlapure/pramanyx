@@ -14,6 +14,7 @@
  * deleted; the gate moved with it.
  */
 
+import { themeRoot } from "@/lib/hostRoot";
 import { CHART_SERIES, CHART_DEEMPH, CHART_SIGN, type ChartMode } from "@/components/charts/palette";
 import { tokenColor } from "@/lib/tokenColor";
 import { TOKEN_FALLBACK } from "@/lib/tokenFallback";
@@ -36,7 +37,8 @@ export interface VegaTokens {
 /** A chart colour off <html>: a literal hex by design (the palette is data), so it is read as written. */
 function cssVar(name: string, fallback: string): string {
   if (typeof window === "undefined") return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const root = themeRoot();
+  const v = root ? getComputedStyle(root).getPropertyValue(name).trim() : "";
   return v || fallback;
 }
 

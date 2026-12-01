@@ -138,8 +138,28 @@ def _key_metric_lines(key_metrics: list[dict[str, Any]] | None) -> list[str]:
     return out
 
 
+#: The head of the block when the person is NOT looking at the Briefing — every other answer in the scope is handed the
+#: latest one as context. It was headed "THE BRIEFING THE USER IS LOOKING AT — the question is most likely ABOUT this" on
+#: every surface, and an answer about October asked from Discover repeated the November Briefing's own note, "Figures
+#: for days after 2026-11-01 are provisional" (theLook, 2026-11-30).
+_NOT_ON_SCREEN = [
+    "THE LATEST BRIEFING FOR THIS DATA — the person is not looking at it; it is context for what they may refer to.",
+    "It speaks of its own period only: say nothing it says about that period (what is provisional, settled or final",
+    "there) in an answer about any other period. It is CONTEXT, not a source of numbers: every figure in your answer",
+    "must still come from the query you run.", ""]
+
+
+def _head(on_screen: bool) -> list[str]:
+    if not on_screen:
+        return list(_NOT_ON_SCREEN)
+    return ["THE BRIEFING THE USER IS LOOKING AT — the question is most likely ABOUT this.",
+            "Use it to resolve references ('that', 'the drop', 'those brands') and to stay on the",
+            "same entities and time window. It is CONTEXT, not a source of numbers: every figure",
+            "in your answer must still come from the query you run.", ""]
+
+
 def build_brief_block(brief: dict[str, Any] | None, *,
-                      key_metrics: list[dict[str, Any]] | None = None) -> str:
+                      key_metrics: list[dict[str, Any]] | None = None, on_screen: bool = True) -> str:
     """A prompt block describing the brief in view, or "" when there is nothing to say.
 
     Empty is the honest default: no brief cached for this scope means the user is not looking
@@ -149,7 +169,7 @@ def build_brief_block(brief: dict[str, Any] | None, *,
     if not isinstance(brief, dict):
         return ""
     if brief.get("composed"):
-        return _edition_block(brief)
+        return _edition_block(brief, on_screen=on_screen)
     theme = (brief.get("headline_theme") or "").strip()
     narrative = (brief.get("narrative") or "").strip()
     citations = brief.get("citations") or []
@@ -159,13 +179,7 @@ def build_brief_block(brief: dict[str, Any] | None, *,
     if not (theme or narrative or citations or period_lines):
         return ""
 
-    lines: list[str] = [
-        "THE BRIEFING THE USER IS LOOKING AT — the question is most likely ABOUT this.",
-        "Use it to resolve references ('that', 'the drop', 'those brands') and to stay on the",
-        "same entities and time window. It is CONTEXT, not a source of numbers: every figure",
-        "in your answer must still come from the query you run.",
-        "",
-    ]
+    lines: list[str] = _head(on_screen)
     lines += period_lines
     if period_lines and not (theme or narrative):
         lines.append("No narrative was written for this period; only its figures below are on screen.")
@@ -194,7 +208,7 @@ def build_brief_block(brief: dict[str, Any] | None, *,
     return "\n".join(lines)
 
 
-def _edition_block(edition: dict[str, Any]) -> str:
+def _edition_block(edition: dict[str, Any], *, on_screen: bool = True) -> str:
     """An edition the model composed (Arc BC), as the question's context: its period, every block's words as the
     reader sees them, and what each source it cites is — never its rows: numbers come from the query the answer
     runs."""
@@ -204,10 +218,7 @@ def _edition_block(edition: dict[str, Any]) -> str:
     plain = lambda t: _re.sub(r"\{([^{}|]+)\|[A-Za-z0-9_\-]+\}", r"\1", t or "")   # noqa: E731
     period = edition.get("period") if isinstance(edition.get("period"), dict) else {}
     reader = edition.get("reader") or {}
-    lines = ["THE BRIEFING THE USER IS LOOKING AT — the question is most likely ABOUT this.",
-             "Use it to resolve references ('that', 'the drop', 'those brands') and to stay on the",
-             "same entities and time window. It is CONTEXT, not a source of numbers: every figure",
-             "in your answer must still come from the query you run.", ""]
+    lines = _head(on_screen)
     lines += _period_lines(period) if period else []
     if reader.get("name"):
         lines.append(f"WRITTEN FOR: {reader['name']}")
@@ -275,8 +286,8 @@ def brief_block_for_scope(connection_id: str, schema: str | None, canvas_id: str
             # Said, never implied: the user has a period open that has no Briefing built.
             return ("THE BRIEFING THE USER IS LOOKING AT has not been built for the period they "
                     f"have open ({period_key}); there is no verdict or finding on screen to refer to.\n")
-        return build_brief_block(entry, key_metrics=key_metrics)
-    return build_brief_block(peek_briefing(scope_key), key_metrics=key_metrics)
+        return build_brief_block(entry, key_metrics=key_metrics, on_screen=True)   # a period the person has open
+    return build_brief_block(peek_briefing(scope_key), key_metrics=key_metrics, on_screen=from_briefing)
 
 
 # ── one part of an edition, as what a question is about (ROADMAP §6 item 46) ─────────────────

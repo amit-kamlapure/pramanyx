@@ -2,11 +2,10 @@
 item 4).
 
 `query_metric` hands the model a governed metric grouped by dimensions, by a grain over a period, as the metric engine
-compiles it (`semantic/metric_engine.py`): the platform's own figure, never a formula the model re-derives. It is offered
-ONLY where the engine met the bar (`evals/metric_bar.py`): on the connection's golden metric-by-dimension questions, the
-answers with this tool matched or beat the answers without it. Its forerunner — the object compiler offered as
-`query_objects` — was deleted on 2026-10-04 after it lost to the model's own path (10 of 16 against 16 of 16): no compiled
-path reaches answers on faith.
+compiles it (`semantic/metric_engine.py`): the platform's own figure, never a formula the model re-derives. Always
+offered since 2026-11-30 — the engine is the core of how a governed metric is read, and `evals/metric_bar.py` measures
+it. (Its forerunner, the object compiler offered as `query_objects`, was deleted on 2026-10-04 after it lost to the
+model's own path, 10 of 16 against 16 of 16; a wrong engine answer is now a defect to fix, not a reason to switch it off.)
 """
 from __future__ import annotations
 
@@ -84,11 +83,7 @@ def query_metric(connection_id: str, args: dict, *, schema_scope: Optional[str] 
 
 def metric_tools(connection_id: str, *, schema_scope: Optional[str] = None, emit=None,
                  user_question: str = "") -> list[ToolSpec]:
-    """``[query_metric]`` where the engine met the bar on this connection, else none — a tool the model can see is one
-    it will spend a turn on, so one not proven is not shown."""
-    from pramanyx.evals.metric_bar import offered
-    if not offered(connection_id):
-        return []
+    """``[query_metric]`` — the metric engine, always on (2026-11-30): the core of how a governed metric is read."""
     return [ToolSpec(
         name="query_metric",
         description=(

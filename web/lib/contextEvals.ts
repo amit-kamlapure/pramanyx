@@ -46,22 +46,30 @@ export async function runContextEvals(connectionId: string, limit: number): Prom
   }), "Starting the run");
 }
 
-/** The metric-views plan's M5 — the bar the metric engine meets before answers are offered its governed metric read: the
- *  connection's golden metric-by-dimension questions answered without it and with it, each graded on its reference. */
-export interface MetricBarArm { passed: boolean; why: string; used_the_tool?: boolean }
-export interface MetricBarVerdict {
-  connection: string; cases: number; without_tool: number; with_tool: number; met: boolean; at: string;
-  /** How many answers with it called it — none, and a tie says nothing of the engine (2026-11-26). */
-  used?: number; why?: string;
-  rows: { id: string; question: string; without: MetricBarArm; with: MetricBarArm }[];
-}
+/** The metric engine's measurement: the connection's golden metric-by-dimension questions, each answered once through
+ *  the answer path and graded on its reference. The engine itself is always on (2026-11-30); nothing here switches it. */
+export interface MetricBarRow { id: string; question: string; passed: boolean; why: string }
+export interface MetricBarVerdict { connection: string; cases: number; passed: number; at: string; rows: MetricBarRow[] }
 export interface MetricBar {
-  connection: string; questions: { id: string; question: string }[]; verdict: MetricBarVerdict | null; offered: boolean; running: boolean;
+  connection: string; questions: { id: string; question: string }[]; verdict: MetricBarVerdict | null; running: boolean;
+}
+
+/** A measurement kept before 2026-11-30 answered each question twice, without the engine and with it: read as the
+ *  answers with it, which is what the engine is now. */
+type KeptVerdict = Partial<Omit<MetricBarVerdict, "rows">> & {
+  with_tool?: number; rows?: (Partial<MetricBarRow> & { with?: { passed: boolean; why: string } })[];
+};
+function asMeasured(v: KeptVerdict | null | undefined): MetricBarVerdict | null {
+  if (!v) return null;
+  const rows = (v.rows ?? []).map((r) => ({ id: String(r.id ?? ""), question: String(r.question ?? ""),
+    passed: !!(r.passed ?? r.with?.passed), why: String(r.why ?? r.with?.why ?? "") }));
+  return { connection: String(v.connection ?? ""), cases: Number(v.cases ?? rows.length),
+    passed: Number(v.passed ?? v.with_tool ?? rows.filter((r) => r.passed).length), at: String(v.at ?? ""), rows };
 }
 
 export async function readMetricBar(connectionId: string): Promise<MetricBar> {
-  const bar: Partial<MetricBar> = await answer(await fetch(`${getApiBase()}/evals/metric-bar?connection_id=${encodeURIComponent(connectionId)}`), "Reading the metric engine's bar");
-  return { connection: connectionId, offered: !!bar.offered, running: !!bar.running, questions: bar.questions ?? [], verdict: bar.verdict ?? null };
+  const bar: Partial<MetricBar> & { verdict?: KeptVerdict | null } = await answer(await fetch(`${getApiBase()}/evals/metric-bar?connection_id=${encodeURIComponent(connectionId)}`), "Reading the metric engine's measurement");
+  return { connection: connectionId, running: !!bar.running, questions: bar.questions ?? [], verdict: asMeasured(bar.verdict) };
 }
 
 export async function runMetricBar(connectionId: string, limit = 30): Promise<{ started: boolean; questions: number }> {

@@ -11,14 +11,15 @@ import { Icon } from "@/components/ui/icon";
 // (ChatMessage) and, from a reopened run's record, in the history panel. `running` reflects whether
 // this turn is still streaming. A live turn's trace is the analyst's phases: the hypothesis,
 // query-count and sub-question streams were the retired graph engine's, so a turn has none of them —
-// a reopened run's record still fills them (HistoryDetailPanel).
+// a reopened run's record still fills them (a past run restored in the conversation, `lib/pastRun`).
 export function turnToTraceState(turn: ChatTurn, running: boolean): InvestigationState {
   return {
     status: running ? "running" : turn.status === "error" ? "error" : "done",
     question: turn.question,
     investigationId: turn.investigationId,
     hypotheses: [],
-    queriesExecuted: 0,
+    // a query that has answered is one executed: its columns arrive with its rows
+    queriesExecuted: turn.columns?.length ? 1 : 0,
     currentIteration: 0,
     log: [],
     report: null,
@@ -28,7 +29,12 @@ export function turnToTraceState(turn: ChatTurn, running: boolean): Investigatio
     fromCache: turn.fromCache,
     cachedQuestion: turn.cachedQuestion,
     humanFeedback: null,
-    queryMode: turn.queryMode as InvestigationState["queryMode"],
+    // The route frame decides the body in the turn's first second; a conversation turn's own `mode` comes only at its
+    // end, so a quick answer on a slow model read "Classifying question…" for two minutes while it wrote and ran its
+    // query (the Data Canvas, 2026-11-30).
+    // (a deep route's mode is the one the route frame set on the turn — the backend's word, `chatTurn`'s `route`)
+    queryMode: (turn.queryMode ?? (turn.route ? (turn.route.depth === "deep" ? turn.mode : "direct") : null)) as
+      InvestigationState["queryMode"],
     routeReasoning: shapeReading(turn.route?.shape || turn.deepReport?.question_shape),
     routeConfidence: null,
     subQuestions: [],
@@ -142,7 +148,20 @@ const PHASE_ACTION: Record<string, string> = {
   synthesize:  "Writing the report",
 };
 
-function deriveSteps(state: InvestigationState): Step[] {
+/** The steps a turn shows. A finished turn has no step in hand: the route placeholder it never resolved ("Classifying
+ *  question…" — a conversation's answer, or a turn read back after a refresh, carries no route frame) is not shown, and
+ *  any step still marked running is done — or failed, when the turn failed (the Data Canvas, 2026-12-01: "the answer is
+ *  given and yet the thinking step shows that it's running"). */
+export function deriveSteps(state: Parameters<typeof stepsAsWorked>[0]): Step[] {
+  const steps = stepsAsWorked(state);
+  if (state.status === "running") return steps;
+  const ended: Step["status"] = state.status === "error" || state.error ? "error" : "done";
+  return steps
+    .filter(s => !(s.id === "route" && s.status === "running"))
+    .map(s => (s.status === "running" ? { ...s, status: ended } : s));
+}
+
+function stepsAsWorked(state: InvestigationState): Step[] {
   const { queryMode, hypotheses, status, queriesExecuted, routeReasoning, routeConfidence, subQuestions, subqAnswers, exploreReport, investigationPhases, deepReport } = state;
   const isRunning = status === "running";
   const isDone = status === "done" || status === "paused";

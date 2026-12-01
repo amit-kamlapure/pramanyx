@@ -61,4 +61,14 @@ describe("AnswerParts", () => {
     expect(container.textContent).toContain("hologram");
     expect(container.textContent).not.toContain("{");
   });
+
+  it("says a fact's reading as a mark, never the word: \"good\" beside every revenue figure said nothing (2026-11-30)", () => {
+    const { container } = render(<AnswerParts parts={[{ kind: "fact_set", title: "October 2026", facts: [
+      { label: "Outerwear & Coats", value: "$48,281.45", status: "good" },
+      { label: "Total categories", value: "26", status: "info" }] }]} />);
+    expect(container.textContent).not.toMatch(/\bgood\b|\binfo\b/);
+    const marks = screen.getAllByTestId("fact-mark");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveAttribute("title", "Reads well");
+  });
 });

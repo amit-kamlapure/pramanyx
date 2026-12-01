@@ -1011,6 +1011,11 @@ def get_session_turns(session_id: str) -> list[dict]:
             (session_id, *_op),
         ).fetchall()
     c.close()
+    return _shaped_turns(rows)
+
+
+def _shaped_turns(rows) -> list[dict]:
+    """Stored turn rows as a thread restores them (`get_session_turns`, `get_run_turns`)."""
     result = []
     for r in rows:
         d = dict(r)
@@ -1083,6 +1088,38 @@ def get_session_turns(session_id: str) -> list[dict]:
         d["status"] = d.get("status") or "complete"
         result.append(d)
     return result
+
+
+def get_run_turns(run_id: str) -> tuple[str, list[dict]]:
+    """One run as a conversation restores it (2026-11-30: a past deep run opened in a panel of its own — its own header,
+    tabs and an old composer with a depth picker — instead of in the conversation): the whole conversation it was part
+    of, ``(session_id, turns)``, or the run alone, ``("", [turn])``, when it was asked outside one (an automation, an
+    eval, an agent's door). ``("", [])`` for no such run, or one still running. Org-scoped as the session read is."""
+    c = _conn()
+    ensure_once(c, _ensure_schema)
+    from pramanyx.security.authz import require_identity_enabled
+    _org, _op = ((" AND org_id = ?", [current_org_id()])
+                 if require_identity_enabled() else ("", []))
+    row = c.execute(f"SELECT session_id FROM investigations WHERE id = ?{_org}", (run_id, *_op)).fetchone()
+    if row is None:
+        c.close()
+        return "", []
+    session = str(row[0] or "")
+    if session:
+        c.close()
+        turns = get_session_turns(session)
+        if any(str(t.get("id")) == run_id for t in turns):
+            return session, turns
+        c = _conn()
+    rows = c.execute(
+        f"""SELECT id, question, headline, report_json, started_at, status, kind, trace_id, asked_by,
+                  COALESCE(handed_to, '') AS handed_to
+           FROM investigations
+           WHERE id = ? AND {_THREAD_TURN_KINDS}{_org}""",
+        (run_id, *_op),
+    ).fetchall()
+    c.close()
+    return "", _shaped_turns(rows)
 
 
 def list_chat_sessions(connection_id: Optional[str] = None, *, limit: int = 30, person: str = "",

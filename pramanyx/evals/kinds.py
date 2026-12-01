@@ -621,8 +621,9 @@ def _same_answer(old: Optional[dict], new: Optional[dict]) -> bool:
 
 
 #: The kinds whose figure is followed run to run: those that answer with one. An open or why answer leads with whichever
-#: figure its story starts on, so its first number is no measure of whether it held — the owner reads those.
-OVER_TIME_KINDS = {"figure", "breakdown", "check", "definition", "follow_up"}
+#: figure its story starts on, and a definition answers in words, so their first number is no measure of whether they
+#: held — the owner reads those.
+OVER_TIME_KINDS = {"figure", "breakdown", "check", "follow_up"}
 
 
 def over_time(conn: str, *, runs: int = OVER_TIME_RUNS) -> list[dict]:
@@ -670,6 +671,34 @@ def over_time(conn: str, *, runs: int = OVER_TIME_RUNS) -> list[dict]:
             d["steps"] = steps
             d["held"] = all(s != "moved" for s in steps) if steps else None
     return [row for row in out.values() if row["doors"]]
+
+
+_MOVED_CACHE: dict[str, tuple[str, list[dict]]] = {}
+
+
+def moved_figures(conn: str) -> list[dict]:
+    """The quick questions whose figure MOVED between the two newest runs at a door, where the plain model does not say
+    the data moved — what the Inbox raises (2026-11-30: "nothing in the app flags a figure that moved"). Only the latest
+    step: a move a later run settled is not raised again. Read once per newest run (the Inbox reads on every poll).
+    ``[{question, kind, door, run, at, before, after}]``. Reads only."""
+    from pramanyx.evals import store
+    suite = find_suite(conn)
+    if suite is None:
+        return []
+    newest = store.list_runs(suite["id"], limit=1)
+    tag = str(newest[0]["id"]) + str(newest[0].get("status")) if newest else ""
+    hit = _MOVED_CACHE.get(conn)
+    if hit and hit[0] == tag:
+        return hit[1]
+    rows = []
+    for r in over_time(conn):
+        for door, d in r["doors"].items():
+            if d.get("steps") and d["steps"][-1] == "moved":
+                before, after = d["values"][-2], d["values"][-1]
+                rows.append({"question": r["question"], "kind": r["kind"], "door": door, "run": after["run"],
+                             "at": after["at"], "before": before["value"], "after": after["value"]})
+    _MOVED_CACHE[conn] = (tag, rows)
+    return rows
 
 
 def run_nightly() -> int:

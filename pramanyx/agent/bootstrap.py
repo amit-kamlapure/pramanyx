@@ -220,7 +220,6 @@ def _register_purge_hooks() -> None:
     ph.register_purge_hook("automations", _automations_conn)
     ph.register_purge_hook("connection_kb", _connection_kb_conn)
     ph.register_purge_hook("packs", _packs_conn)
-    ph.register_purge_hook("evidence", _evidence_conn)
     ph.register_purge_hook("ambiguity_ledger", _ambiguity_conn)
     ph.register_purge_hook("overlay_ledger", _overlay_conn)
     ph.register_purge_hook("kinetic_inbox", _kinetic_inbox_conn)
@@ -256,8 +255,8 @@ def _register_purge_hooks() -> None:
     # under that prefix are the dataset's own. A hook, not a line in `db/purge`: the platform does not import the explorer.
     ph.register_schema_purge_hook("finding_receipts", _finding_receipts_schema)
 
-    # investigation-keyed
-    ph.register_investigations_purge_hook("evidence", _evidence_inv)
+    # investigation-keyed. A deep analysis's findings are claims in the Record (2026-11-30), which supersedes and
+    # never deletes: they go with their connection (`Ledger.purge_connection`), not with a run a person deletes.
     ph.register_investigations_purge_hook("qdrant", _qdrant_inv)
 
 
@@ -376,15 +375,6 @@ def _packs_conn(conn_id, org_id):
             "pack_deltas": deltastore.purge_connection(conn_id)}
 
 
-def _evidence_conn(conn_id, org_id):
-    # Reads the live investigation ids (history is platform) and drops their evidence
-    # BEFORE the platform deletes the history rows — same ordering db/purge.py had.
-    from pramanyx.db import history
-    from pramanyx.evidence import store as evidence_store
-    inv_ids = history.list_investigation_ids(conn_id, limit=100000)
-    return {"evidence_claims": evidence_store.purge_investigations(inv_ids)}
-
-
 def _ambiguity_conn(conn_id, org_id):
     # Drop every crystallized ambiguity resolution for the deleted connection (I1 burn-down
     # state is per-connection, so it dies with the connection).
@@ -494,11 +484,6 @@ def _monitors_schema(conn_id, schema):
 
 
 # investigation-keyed hooks ---------------------------------------------------
-
-def _evidence_inv(inv_ids):
-    from pramanyx.evidence import store as evidence_store
-    return {"evidence_claims": evidence_store.purge_investigations(inv_ids)}
-
 
 def _qdrant_inv(inv_ids):
     # Both collections (PENDING item 24): the investigation's entry AND every SQL example it taught — deleting an

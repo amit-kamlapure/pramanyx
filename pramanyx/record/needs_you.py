@@ -10,8 +10,8 @@ Four lanes are read here; a fifth, the deep analyses' recommendations, is read b
 * **decide** — staged proposals, automation runs parked on an approval, deep runs paused at a gate, and automations
   that cannot dispatch: the needs-human derivation (`waiting`), which Agent Ops' Attention reads too — one derivation,
   two readers, so resolving a row anywhere takes it off both.
-* **alerts** — monitor alerts no person acknowledged and no recovery closed, and agent alerts nobody acknowledged: two
-  stores, one lane.
+* **alerts** — monitor alerts no person acknowledged and no recovery closed, agent alerts nobody acknowledged, and a
+  repeated question whose figure moved while the plain model's held (`figures_moved`): three stores, one lane.
 * **review** — the knowledge review by Area, from the Atlas's kept reading (A5), its rows on the Atlas's own door.
 
 A READ WRITES NOTHING. Agent Ops' route sweeps lapsed proposals and resumes the runs parked behind them on every call
@@ -275,6 +275,44 @@ def monitor_alerts(*, allowed: Optional[set], org_conns: Optional[set], scan: in
     return rows, True
 
 
+#: The doors a kinds eval asks at, in a reader's words.
+_DOOR_WORDS = {"web": "the Ask panel", "coworker": "the coworker", "agent": "an agent's door"}
+
+
+def _figure(v: float) -> str:
+    return f"{v:,.2f}".rstrip("0").rstrip(".")
+
+
+def figures_moved(*, allowed: Optional[set]) -> tuple[list[dict], bool]:
+    """A repeated question whose figure moved between its two newest runs at a door while the plain model's did not say
+    the data moved (`evals.kinds.moved_figures`) — the same question, a different number, raised where a person looks
+    (2026-11-30). Keyed by the run, so a newer move is a new row and a read one stays read. And whether it was read."""
+    from hashlib import sha1
+
+    from pramanyx.evals.kinds import CASES, moved_figures
+    now = datetime.now(timezone.utc)
+    rows: list[dict] = []
+    try:
+        for conn in CASES:
+            if allowed is not None and conn not in allowed:
+                continue
+            for m in moved_figures(conn):
+                ts = _parse_ts(m["at"])
+                rows.append({
+                    "source": "figure_moved",
+                    "id": f"{conn}:{m['run']}:{m['door']}:{sha1(m['question'].encode()).hexdigest()[:10]}",
+                    "title": (f"Asked again at {_DOOR_WORDS.get(m['door'], m['door'])}, “{m['question']}” gave "
+                              f"{_figure(m['after'])} where it gave {_figure(m['before'])}"),
+                    "connection_id": conn, "severity": "warning", "metric": "",
+                    "since": m["at"], "waiting_ms": int((now - ts).total_seconds() * 1000) if ts else None,
+                    "resolve": {"surface": "evals", "layer": "pairs", "run_id": m["run"]},
+                })
+    except Exception:
+        logger.warning("needs-you: the repeated questions could not be read", exc_info=True)
+        return [], False
+    return rows, True
+
+
 # ── read state ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -375,9 +413,12 @@ def needs_you(scope, *, scan: int = 500, with_live: bool = False) -> dict:
     decide = [stamp(r, "decide") for r in got["rows"] if r["source"] != "agent_alert" and keep(r)]
     agent = [stamp(r, "alerts") for r in got["rows"] if r["source"] == "agent_alert"]
     monitors, read_ok = monitor_alerts(allowed=allowed, org_conns=org_conns, scan=scan)
-    alerts = sorted([*agent, *(stamp(r, "alerts") for r in monitors)], key=lambda r: -(r.get("waiting_ms") or 0))
+    moved, moved_ok = figures_moved(allowed=allowed)
+    alerts = sorted([*agent, *(stamp(r, "alerts") for r in [*monitors, *moved])],
+                    key=lambda r: -(r.get("waiting_ms") or 0))
     unread = [s for s in got["unread"] if s != "agent_alerts"]
-    alerts_unread = (["agent_alerts"] if "agent_alerts" in got["unread"] else []) + ([] if read_ok else ["monitor_alerts"])
+    alerts_unread = ((["agent_alerts"] if "agent_alerts" in got["unread"] else []) + ([] if read_ok else ["monitor_alerts"])
+                     + ([] if moved_ok else ["figures_moved"]))
 
     areas = areas_in_view(scope)
     mine = _mine(areas, person)
@@ -423,5 +464,5 @@ def needs_you(scope, *, scan: int = 500, with_live: bool = False) -> dict:
     return {**out, "live": sorted(live)} if with_live else out
 
 
-__all__ = ["INBOX", "LANES", "LANE_TITLES", "READ_KIND", "TIDY_AT", "mark", "monitor_alerts", "needs_you", "read_marks", "row_key",
-           "waiting"]
+__all__ = ["INBOX", "LANES", "LANE_TITLES", "READ_KIND", "TIDY_AT", "figures_moved", "mark", "monitor_alerts", "needs_you",
+           "read_marks", "row_key", "waiting"]

@@ -176,9 +176,7 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
         </div>
       )}
       {has("short") && short && (
-        <Part title="In short" testid="brief-short-part"
-          badges={<span className="aug-fs-xs" style={{ color: "var(--t3)", background: "var(--gray-a3)", borderRadius: "var(--r1)", padding: "0 6px" }}
-            title="Counted from the measured table and the desk — no model and no person wrote it">Computed</span>}>
+        <Part title="In short" testid="brief-short-part">
           <p className="aug-fs-ui" data-testid="brief-short" style={{ margin: 0, color: "var(--t2)" }}>{short}</p>
         </Part>
       )}

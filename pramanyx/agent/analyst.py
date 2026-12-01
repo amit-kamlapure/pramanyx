@@ -1526,6 +1526,29 @@ def conclude(turn: AnalystTurn, args: dict) -> dict:
     return {"concluded": True, **turn.conclusion}
 
 
+def _money_units(report: dict, conn_id: str, schema: Optional[str]) -> None:
+    """Each finding says which of its columns are money, as a quick answer's result does (`money_column_units`: the
+    currency its statement names, else the one a person confirmed for the dataset), so its table and chart write
+    "$264,747.20" — theLook's deep answer, 2026-11-30, drew a `sale_total` column as "264,747.2" beside "44,948.15",
+    no sign, where the same figure in a quick answer carried one. A unit already on the finding (a percent) wins."""
+    try:
+        from pramanyx.agent.investigate import money_column_units
+        from pramanyx.orgsettings import figure_currency
+        confirmed = figure_currency(conn_id, schema) if conn_id else ""
+    except Exception as exc:  # noqa: BLE001 — unread: the names decide, as before
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a finding's money units are presentation; its rows stand without them",
+                 counter="analyst.money_units")
+        return
+    for ph in report.get("phases") or []:
+        for f in (ph.get("findings") or []) if isinstance(ph, dict) else []:
+            if not isinstance(f, dict) or not f.get("columns"):
+                continue
+            units = money_column_units(f.get("columns"), str(f.get("sql") or ""), confirmed)
+            if units:
+                f["column_units"] = {**units, **(f.get("column_units") or {})}
+
+
 def _attach_conclusion(report: Optional[dict], conclusion: Optional[dict]) -> None:
     """The conclusion's structure on the report: `exhibits` (the cited results, in order, each
     with its claim — stamped on the finding too, so every renderer captions it), `figures`,
@@ -1659,7 +1682,8 @@ def analyst_tools(turn: AnalystTurn, *, emit: Optional[Emit] = None,
                 "Run one SELECT you have framed yourself, through the guard battery, and "
                 "get rows plus the guard receipts. For the slice no phase tool expresses — "
                 "a finer grain, a conjunction, a custom cut. Read `caveats`: a query can "
-                "succeed and still be misleading."
+                "succeed and still be misleading; `what_to_change` says how to write it "
+                "so it is not."
             ),
             parameters={"type": "object", "properties": {
                 "sql": {"type": "string", "description": "One SELECT statement."},
@@ -1820,6 +1844,7 @@ def _measure_declared(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], 
         result = run_sql_tool({"sql": sql})
         phases = turn.state.get("investigation_phases") or []
         rows = result.get("rows") if isinstance(result, dict) else None
+        _by_code(turn, before)
         if rows and rows[0] and len(phases) > before:
             definition["measured"] = {"result": phases[-1].get("phase_id"), "value": str(rows[0][0])}
             turn.measured_by_code.append((sql, json.dumps(result, default=str)))
@@ -1876,9 +1901,19 @@ def _measure_change(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], sh
     for sql in _change_sqls(intake, dims):
         before = len(turn.state.get("investigation_phases") or [])
         result = run_sql_tool({"sql": sql})
+        _by_code(turn, before)
         rows = result.get("rows") if isinstance(result, dict) else None
         if rows and len(turn.state.get("investigation_phases") or []) > before:
             turn.measured_by_code.append((sql, json.dumps(result, default=str)))
+
+
+def _by_code(turn: "AnalystTurn", before: int) -> None:
+    """Mark the phases a code measurement just recorded as measured by code: the turn's evidence whether or not the
+    conclusion cites them (`investigate._phases_cited`), as the open question's landscape phases are. Unmarked, a why's
+    volume × value split was cut from what the narrator reads, and every door said "the cited query rows are missing
+    from the evidence log … the decline cannot be verified" (LuxExperience, 2026-11-30)."""
+    for p in (turn.state.get("investigation_phases") or [])[before:]:
+        p["by_code"] = True
 
 
 def _measured_preface(turn: "AnalystTurn") -> str:
@@ -2049,7 +2084,11 @@ def analyst_system_prompt(connection_id: str, intake: dict, budget: int,
             "STOPPING RULE: stop the moment the cause is named WITH ITS "
             "SIZE (volume or value, which segment, how much of the change each carries) — or, if the "
             "data cannot answer, stop and say plainly what it cannot tell. Do not spend remaining "
-            "budget re-confirming what the evidence already shows.",
+            "budget re-confirming what the evidence already shows. A segment's share of the outcome is a "
+            "finding only beside its share of the whole: the largest markets hold the most returns because "
+            "they hold the most orders. Say which segments the outcome over- or under-represents (its rate, or "
+            "its share of the outcome against its share of the base), never that it is concentrated where the "
+            "base is.",
             "",
             f"When you stop, call `conclude`: the headline (one line, under {_HEADLINE_WORDS} "
             "words — the cause and its size), the answer in plain prose (the evidence that "
@@ -2529,6 +2568,10 @@ def _run_analyst(
             for f in (p.get("findings") or [])
             for t in _tables_of(f.get("sql") or "")})})
         report.update(early)
+        # its figures written as every other answer writes them: "205 EUR" → "€205" (LuxExperience, 2026-11-30)
+        from pramanyx.answer.written import written_report
+        written_report(report)
+        _money_units(report, eff_conn_id or "", (seed.get("scope_schema") if isinstance(seed, dict) else None) or schema_scope)
         emit("answer_report", {"answer_report": report, "investigation_id": inv_id or None,
                                "query_mode": "investigate", "mode": "investigate", **early})
     if persist and inv_id:
@@ -2541,7 +2584,8 @@ def _run_analyst(
                                        query_history=[], question=question,
                                        connection_id=eff_conn_id)
                 _write_report_receipt(report, inv_id=inv_id, connection_id=eff_conn_id, question=question,
-                                      canvas_id=canvas_id or "", emit=emit)
+                                      canvas_id=canvas_id or "", emit=emit,
+                                      findings=state.get("deep_findings") or [])
             elif answer:
                 # The loop concluded in prose without a synthesized report (it may
                 # have answered from run_sql evidence alone). The row records what
@@ -2572,11 +2616,12 @@ def _run_analyst(
 
 
 def _write_report_receipt(report: dict, *, inv_id: str, connection_id: str, question: str, canvas_id: str,
-                          emit: Optional[Emit]) -> Optional[str]:
+                          emit: Optional[Emit], findings: Optional[list[dict]] = None) -> Optional[str]:
     """The deep report's Trust Receipt, as the graph path writes one — what books the report's headline and findings
     as claims in the Record and lands them on the run's inquiry (the decision-framework run, 2026-10-26: an Analyst
     run wrote a receipt per query and none for its report, so nothing it concluded reached the Record and a decision
-    could not cite it). Best-effort: the report already reached the reader."""
+    could not cite it). ``findings`` are the ones synthesis extracted (``state["deep_findings"]``), booked with this
+    receipt as their run warrant. Best-effort: the report already reached the reader."""
     try:
         from pramanyx.kernel.ledger import DEEP_REPORT_KIND
         from pramanyx.routers.investigations import deep_report_sqls, frame_about_of, write_answer_receipt
@@ -2588,7 +2633,8 @@ def _write_report_receipt(report: dict, *, inv_id: str, connection_id: str, ques
                            # the report's own word for how sure it is, and what it could not confirm — on the receipt
                            **({"confidence": str(report.get("confidence"))} if report.get("confidence") else {}),
                            **({"caveats": [g for g in [str(report.get("gaps") or "").strip()] if g]}
-                              if report.get("gaps") else {})})
+                              if report.get("gaps") else {})},
+            deep_findings=findings or [])
     except Exception as exc:  # noqa: BLE001
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the deep report stands; its receipt could not be written", counter="analyst.receipt",

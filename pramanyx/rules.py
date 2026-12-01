@@ -18,7 +18,10 @@ _RULES_FILE = Path(__file__).parent.parent / "data" / "global_rules.md"
 _SECTION_HEADER = re.compile(r"^##\s+(\d+)\.\s+(.+)$")
 
 # Sections to include in the lightweight "chat" mode
-_CHAT_SECTIONS = {0, 7, 8}  # Operating Posture, SQL Correctness, Display Formatting
+# SQL Correctness and Display Formatting. The Operating Posture (section 0) rules a deep analysis's synthesis — "before
+# synthesis, every pair of findings is checked", "the verdict must be reachable" — and rode every quick SQL request for
+# nothing (2026-11-30, the user: "the prompt must be lean"); the full mode still carries it.
+_CHAT_SECTIONS = {7, 8}
 
 
 def _parse(text: str) -> dict[int, tuple[str, list[str]]]:

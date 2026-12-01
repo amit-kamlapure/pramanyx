@@ -230,9 +230,11 @@ def build_connection_hints(
     except Exception:
         logger.debug("metrics-derived hints unavailable", exc_info=True)
 
-    # 2. Connection KB — synonym/join entries expand question vocabulary.
-    #    title + tags become mutually-synonymous terms, so a query using one
-    #    surfaces the others (which then match metric/table hints or names).
+    # 2. Definitions — a word and its other names become mutually-synonymous terms,
+    #    so a query using one surfaces the others (which then match metric/table hints
+    #    or names). The other names are the vocabulary's (subject kind `definition`, the
+    #    one synonym store since 2026-11-30), read through the entries' tags; pass 3 leaves
+    #    them out, since a Definition's word is no table or column to hint at.
     try:
         from pramanyx.semantic.connection_kb import load_entries
         for e in load_entries(connection_id):
@@ -814,6 +816,34 @@ def rank_tables_for_context(
     except Exception:
         logger.warning("table ranking failed; capping by input order", exc_info=True)
         return tables[:cap]
+
+
+def tables_most_about(question: str, schema_str: str, tables: list[str], n: int, *,
+                      connection_id: str | None = None) -> list[str]:
+    """The ``n`` tables the question is most about, by the linker's own score, most relevant first. Unlike
+    :func:`rank_tables_for_context` it always ranks — a seven-table schema is under every cap, and that function then
+    hands the list back in schema order, so "the first three" were distribution_centers, events and inventory_items for
+    "revenue by product category" (2026-11-30). With no score at all, the schema's connected core (FK degree) leads."""
+    if n <= 0 or not tables:
+        return []
+    try:
+        blocks = {b["table"].lower(): b for b in _extract_schema_blocks(schema_str)}
+        tokens = _expand_tokens(set(_tokenise(question)) - _STOP_WORDS) - _STOP_WORDS
+        conn_table_hints, _cols, synonyms = build_connection_hints(connection_id)
+        hints = conn_table_hints or _DEFAULT_TABLE_HINTS
+        weight = 2.0 if conn_table_hints else 0.25
+        for t in list(tokens):
+            tokens |= synonyms.get(t, set())
+        scores = [_score_table(blocks[t.lower()], tokens, hints, weight) if t.lower() in blocks else 0.0
+                  for t in tables]
+        if max(scores, default=0.0) <= 0:
+            degree = _fk_degree(schema_str)
+            scores = [float(degree.get(t, 0)) for t in tables]
+        order = sorted(range(len(tables)), key=lambda i: (-scores[i], i))
+        return [tables[i] for i in order[:n]]
+    except Exception:
+        logger.warning("table ranking for notes failed; taking input order", exc_info=True)
+        return list(tables[:n])
 
 
 def link_schema_for_prompt(

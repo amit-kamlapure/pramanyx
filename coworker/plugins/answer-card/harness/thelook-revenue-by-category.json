@@ -1,0 +1,346 @@
+{
+ "question": "What was revenue by product category last month?",
+ "connection": "8233e4fd",
+ "envelope": {
+  "version": 2,
+  "question": "What was revenue by product category last month?",
+  "headline": "Outerwear & Coats led October 2026 revenue at $48,281.45, followed by Jeans at $45,657.16 and Sweaters at $32,361.52 across 26 categories (provisional \u2014 the source revises its most recent 29 days at each refresh).",
+  "body": "The top three categories \u2014 **Outerwear & Coats ($48,281.45)**, **Jeans ($45,657.16)**, and **Sweaters ($32,361.52)** \u2014 together account for a large share of the total. Revenue drops sharply after the top tier, with **Clothing Sets ($1,037.92)** at the bottom, spanning two orders of magnitude. The distribution is heavily skewed toward outerwear and denim.",
+  "grid": {
+   "columns": [
+    "category",
+    "revenue_usd"
+   ],
+   "rows": [
+    [
+     "Outerwear & Coats",
+     "48281.45"
+    ],
+    [
+     "Jeans",
+     "45657.16"
+    ],
+    [
+     "Sweaters",
+     "32361.52"
+    ],
+    [
+     "Suits & Sport Coats",
+     "24857.13"
+    ],
+    [
+     "Swim",
+     "24397.24"
+    ],
+    [
+     "Fashion Hoodies & Sweatshirts",
+     "23561.78"
+    ],
+    [
+     "Sleep & Lounge",
+     "20381.19"
+    ],
+    [
+     "Shorts",
+     "19073.71"
+    ],
+    [
+     "Tops & Tees",
+     "18526.79"
+    ],
+    [
+     "Intimates",
+     "18509.66"
+    ],
+    [
+     "Active",
+     "18183.46"
+    ],
+    [
+     "Dresses",
+     "17301.02"
+    ],
+    [
+     "Accessories",
+     "15555.97"
+    ],
+    [
+     "Pants",
+     "15217.42"
+    ],
+    [
+     "Maternity",
+     "10437.44"
+    ],
+    [
+     "Blazers & Jackets",
+     "9424.65"
+    ],
+    [
+     "Underwear",
+     "7538.85"
+    ],
+    [
+     "Pants & Capris",
+     "7328.31"
+    ],
+    [
+     "Plus",
+     "7077.19"
+    ],
+    [
+     "Socks",
+     "4751.78"
+    ],
+    [
+     "Skirts",
+     "4022.86"
+    ],
+    [
+     "Leggings",
+     "3677.95"
+    ],
+    [
+     "Suits",
+     "3606.11"
+    ],
+    [
+     "Socks & Hosiery",
+     "2075.05"
+    ],
+    [
+     "Jumpsuits & Rompers",
+     "1871.26"
+    ],
+    [
+     "Clothing Sets",
+     "1037.92"
+    ]
+   ],
+   "caption": ""
+  },
+  "chart": {
+   "chart_type": "bar_horizontal",
+   "chart_config": {
+    "type": "bar",
+    "x_field": "revenue_usd",
+    "y_field": "category",
+    "title": "Revenue by Product Category \u2014 October 2026",
+    "column_units": {
+     "revenue_usd": "currency:USD"
+    }
+   }
+  },
+  "caveats": [],
+  "follow_ups": [
+   "filter to categories with revenue_usd > 20000",
+   "show revenue_usd for each category in September 2026",
+   "break down revenue_usd by week in October"
+  ],
+  "figures": [],
+  "exhibits": [],
+  "gaps": "",
+  "parts": [],
+  "provenance": {
+   "investigation_id": "c4b2ba6b",
+   "receipt_id": "d25730b4fa59",
+   "connection_id": "8233e4fd",
+   "session_id": "ldalcfq0iyrpvbtlxl85yd",
+   "mode": "converse",
+   "confidence": "",
+   "sql": [
+    "SELECT p.category, ROUND(SUM(oi.sale_price), 2) AS revenue_usd\nFROM `order_items` oi\nJOIN `products` p ON oi.product_id = p.id\nWHERE oi.status <> 'Cancelled'\n  AND oi.status IS NOT NULL\n  AND DATE(oi.created_at) >= '2026-10-01'\n  AND DATE(oi.created_at) < '2026-11-01'\nGROUP BY p.category\nORDER BY revenue_usd DESC"
+   ],
+   "tables_used": [],
+   "guard_receipts": [],
+   "doors": [
+    {
+     "sql": "SELECT p.category, ROUND(SUM(oi.sale_price), 2) AS revenue_usd\nFROM `order_items` oi\nJOIN `products` p ON oi.product_id = p.id\nWHERE oi.status <> 'Cancelled'\n  AND oi.status IS NOT NULL\n  AND DATE(oi.created_at) >= '2026-10-01'\n  AND DATE(oi.created_at) < '2026-11-01'\nGROUP BY p.category\nORDER BY revenue_usd DESC",
+     "doors": [
+      "stamped",
+      "engine-read-write",
+      "validated:bigquery",
+      "safety-checked",
+      "bytes-processed:0",
+      "bytes-billed:0",
+      "cache-hit",
+      "pii-checked",
+      "audited",
+      "guarded:entity-columns",
+      "guarded:fan-out",
+      "guarded:breakdown-grain",
+      "guarded:id-arithmetic",
+      "guarded:ratio-of-sums",
+      "guarded:chasm",
+      "guarded:preflight",
+      "guarded:filter-domain",
+      "guarded:declared-filter",
+      "guarded:result-shape"
+     ]
+    }
+   ],
+   "handed_to": "",
+   "path": {
+    "kind": "describe",
+    "depth": "quick",
+    "engine": "converse",
+    "why": "a direct lookup"
+   },
+   "folded_at": "2026-11-30T12:30:21+00:00"
+  },
+  "error": "",
+  "lifted_tables": 0
+ },
+ "answer": "Outerwear & Coats generated $48,281.45 in revenue last month, the highest among 26 categories.",
+ "sql": "SELECT p.category, ROUND(SUM(oi.sale_price), 2) AS revenue_usd\nFROM `order_items` oi\nJOIN `products` p ON oi.product_id = p.id\nWHERE oi.status <> 'Cancelled'\n  AND oi.status IS NOT NULL\n  AND DATE(oi.created_at) >= '2026-10-01'\n  AND DATE(oi.created_at) < '2026-11-01'\nGROUP BY p.category\nORDER BY revenue_usd DESC",
+ "columns": [
+  "category",
+  "revenue_usd"
+ ],
+ "rows": [
+  [
+   "Outerwear & Coats",
+   "48281.45"
+  ],
+  [
+   "Jeans",
+   "45657.16"
+  ],
+  [
+   "Sweaters",
+   "32361.52"
+  ],
+  [
+   "Suits & Sport Coats",
+   "24857.13"
+  ],
+  [
+   "Swim",
+   "24397.24"
+  ],
+  [
+   "Fashion Hoodies & Sweatshirts",
+   "23561.78"
+  ],
+  [
+   "Sleep & Lounge",
+   "20381.19"
+  ],
+  [
+   "Shorts",
+   "19073.71"
+  ],
+  [
+   "Tops & Tees",
+   "18526.79"
+  ],
+  [
+   "Intimates",
+   "18509.66"
+  ],
+  [
+   "Active",
+   "18183.46"
+  ],
+  [
+   "Dresses",
+   "17301.02"
+  ],
+  [
+   "Accessories",
+   "15555.97"
+  ],
+  [
+   "Pants",
+   "15217.42"
+  ],
+  [
+   "Maternity",
+   "10437.44"
+  ],
+  [
+   "Blazers & Jackets",
+   "9424.65"
+  ],
+  [
+   "Underwear",
+   "7538.85"
+  ],
+  [
+   "Pants & Capris",
+   "7328.31"
+  ],
+  [
+   "Plus",
+   "7077.19"
+  ],
+  [
+   "Socks",
+   "4751.78"
+  ],
+  [
+   "Skirts",
+   "4022.86"
+  ],
+  [
+   "Leggings",
+   "3677.95"
+  ],
+  [
+   "Suits",
+   "3606.11"
+  ],
+  [
+   "Socks & Hosiery",
+   "2075.05"
+  ],
+  [
+   "Jumpsuits & Rompers",
+   "1871.26"
+  ],
+  [
+   "Clothing Sets",
+   "1037.92"
+  ]
+ ],
+ "row_count": 26,
+ "chart_type": "bar_horizontal",
+ "analysis": {
+  "intent": "You want to see how much revenue each product category generated last month.",
+  "steps": [
+   "Join order items to products to get category names",
+   "Filter out cancelled items and restrict to October 2026",
+   "Sum sale price per category",
+   "Order categories by revenue descending"
+  ]
+ },
+ "trusted_metrics": null,
+ "tables_used": null,
+ "narrative": {
+  "narrative": "The top three categories \u2014 **Outerwear & Coats ($48,281.45)**, **Jeans ($45,657.16)**, and **Sweaters ($32,361.52)** \u2014 together account for a large share of the total. Revenue drops sharply after the top tier, with **Clothing Sets ($1,037.92)** at the bottom, spanning two orders of magnitude. The distribution is heavily skewed toward outerwear and denim.",
+  "anomalies": [
+   "Revenue spans two orders of magnitude from $48,281.45 to $1,037.92"
+  ],
+  "trend": "mixed",
+  "confidence": "high"
+ },
+ "chart_config": {
+  "type": "bar",
+  "x_field": "revenue_usd",
+  "y_field": "category",
+  "title": "Revenue by Product Category \u2014 October 2026",
+  "column_units": {
+   "revenue_usd": "currency:USD"
+  }
+ },
+ "followups": [
+  "filter to categories with revenue_usd > 20000",
+  "show revenue_usd for each category in September 2026",
+  "break down revenue_usd by week in October"
+ ],
+ "warning": null,
+ "investigation_id": "c4b2ba6b",
+ "has_receipt": true,
+ "error": null,
+ "report": null
+}

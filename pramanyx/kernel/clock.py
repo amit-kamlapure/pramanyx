@@ -195,8 +195,12 @@ def provisional_line(settle_days: int, clock: str = "", now: Optional[datetime] 
     if n <= 1:
         return ""
     since = today_for(clock, now) - timedelta(days=n)
+    # "say so" was unconditional: an answer about October asked on 2026-11-30 carried "(provisional — the source revises
+    # its most recent 29 days at each refresh)" though October ended before the first provisional day (theLook's canvas)
     return (f"This source keeps revising its most recent {n} days: figures for days after {since.isoformat()} are "
-            "provisional — say so in one short clause, and still answer for the period asked.")
+            "provisional — when the answer reports any of those days, say so in one short clause, and still answer for "
+            f"the period asked. A period that ended on or before {since.isoformat()} is settled: say nothing about "
+            "provisional figures for it.")
 
 
 #: A period counted from today — "yesterday", "last month", "the past 6 months", "so far" (moved here 2026-11-17 from

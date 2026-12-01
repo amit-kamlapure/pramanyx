@@ -662,7 +662,9 @@ BASELINE: dict[str, int] = {
     # the shell's open-a-run prop once; the Briefing says "Proposed deep analysis".
     # 544 → 496 (2026-11-27, measured): the retired graph engine's stream-only UI left — its plan and clarify gates,
     # the context ribbon, the in-flight sub-question findings and the post-run hypothesis prompt.
-    "investigation_in_web": 496,
+    # 496 → 434 (2026-11-30, measured): one product — the past run's own panel, the Briefing's own ask panel and inline
+    # thread, and the palette's own answer pane left; a past run opens in the one conversation.
+    "investigation_in_web": 434,
     # Lowered twice over, by two waves that landed together. DS-11's completion reworded
     # four prose hits in `actions/inbox.py` and exempted the inbox suite; DS-13 exempted
     # `pramanyx/actions/executor.py` and its own suite, where every hit is a type name, an

@@ -16,6 +16,7 @@
  *
  * A page opens a tab with `useInspector().inspect(subject)`; the shell draws `<InspectorHost/>` once, beside the content.
  */
+import { SIDE_PANE_DEFAULT_W } from "@/lib/sidePane";
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -126,7 +127,7 @@ const NO_INSPECTOR: InspectorStore = {
 
 const WIDTH_KEY = "pramanyx_inspector_width";
 // Wide enough for a page of its own beside the page it came from (the reference keeps a third of the screen for it).
-const MIN_W = 320, MAX_W = 960, DEFAULT_W = 420;
+const MIN_W = 320, MAX_W = 960, DEFAULT_W = SIDE_PANE_DEFAULT_W;   // one width beside the page, as the coworker's
 
 
 /**

@@ -153,3 +153,19 @@ def test_over_the_last_year_is_the_year_to_yesterday_and_last_year_alone_the_cal
     assert period_named("revenue in the past year", "UTC", now) == (first, end)
     assert period_named("revenue last year", "UTC", now) == (date(2025, 1, 1), date(2026, 1, 1))
     assert "over the last or past year is the 365 days ending yesterday (2025-11-26 to 2026-11-25)" in clock_line("UTC", now)
+
+
+def test_a_settled_period_is_not_called_provisional():
+    """theLook's canvas, 2026-11-30: "(provisional — the source revises its most recent 29 days)" on an October answer."""
+    said = C.provisional_line(29, "Asia/Calcutta", JUST_AFTER_MIDNIGHT)
+    assert "when the answer reports any of those days" in said and "is settled: say nothing about provisional" in said
+
+
+def test_the_quick_sql_request_says_only_what_its_system_prompt_does_not():
+    """The user, 2026-11-30: "the prompt must be lean". The quick path's request repeated its system prompt's chart guide,
+    period rules and number formatting (~6,000 characters on every quick answer)."""
+    from pramanyx.agent.prompts import CHAT_PROMPT, chat_sql_system
+    system = chat_sql_system(True)
+    assert "CHART TYPE" not in CHAT_PROMPT and "TEMPORAL NARROWING" not in CHAT_PROMPT and "COMPOSITION" not in CHAT_PROMPT
+    assert "Also return chart_type" in system and "TEMPORAL REFINEMENT" in system and "ROUND(" in system   # said once, there
+    assert len(CHAT_PROMPT) < 1500

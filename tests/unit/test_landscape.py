@@ -469,6 +469,29 @@ def test_a_change_is_split_into_volume_value_and_segment_by_code():
     assert _change_sqls(dict(intake, comparison_start=""), ["category"]) == []
 
 
+def test_a_change_measured_by_code_reaches_the_narrator_whether_or_not_it_is_cited():
+    """LuxExperience, 2026-11-30: the why's volume × value split was cut from what the narrator read for not being cited,
+    and every door said "the cited query rows are missing from the evidence log … the decline cannot be verified"."""
+    from types import SimpleNamespace
+
+    from pramanyx.agent.analyst import _measure_change
+    from pramanyx.agent.investigate import _phases_cited
+    intake = {"metric_table": "orders", "metric_sql": "SUM(gmv_eur)", "date_column": "order_date",
+              "observation_start": "2024-07-01", "observation_end": "2025-06-30", "comparison_start": "2023-07-01",
+              "comparison_end": "2024-06-30", "named_dimensions": ["platform"]}
+    turn = SimpleNamespace(intake=intake, state={"investigation_phases": []}, measured_by_code=[])
+
+    def run_sql(args):
+        n = len(turn.state["investigation_phases"]) + 1
+        turn.state["investigation_phases"].append({"phase_id": f"adhoc_{n}", "findings": [
+            {"finding_id": f"adhoc_{n}_1", "rows": [["before", 9231366.45], ["current", 8730164.88]]}]})
+        return {"rows": [["before", 9231366.45]]}
+    _measure_change(turn, run_sql, "diagnose", "")
+    assert turn.state["investigation_phases"] and all(p.get("by_code") for p in turn.state["investigation_phases"])
+    shown, uncited = _phases_cited(turn.state["investigation_phases"], cited_ids=[])
+    assert all(not p.get("_hidden") and p["findings"] for p in shown) and uncited == []
+
+
 def test_the_rest_of_the_data_is_never_cut_by_a_persons_own_fields(monkeypatch):
     from pramanyx.semantic import metric_time as mt
     monkeypatch.setattr(mt, "tables_touched", lambda m: set())
@@ -506,7 +529,7 @@ def test_a_count_belongs_to_its_nearest_label_and_a_ratio_to_none(text, bad):
 
 def test_a_titled_headline_writes_its_figures_with_separators():
     from pramanyx.routers.investigations import written_figures
-    assert written_figures("Mytheresa led at 2850890.61 EUR in 2025") == "Mytheresa led at 2,850,890.61 EUR in 2025"
+    assert written_figures("Mytheresa led at 2850890.61 EUR in 2025") == "Mytheresa led at €2,850,890.61 in 2025"
 
 
 def test_a_conversations_figure_gets_separators_but_an_identifier_or_code_does_not():
@@ -516,6 +539,17 @@ def test_a_conversations_figure_gets_separators_but_an_identifier_or_code_does_n
     assert written_figures("Order #48213 and user id 10442 came in 2025") == "Order #48213 and user id 10442 came in 2025"
     assert written_figures("Run `LIMIT 10000` for 12345 rows") == "Run `LIMIT 10000` for 12,345 rows"
     assert written_figures("```sql\nSELECT 99999\n```\n55555 rows") == "```sql\nSELECT 99999\n```\n55,555 rows"
+
+
+def test_every_door_writes_a_figure_one_way():
+    """2026-11-30: the Ask panel wrote "2,850,890.61 EUR" and "1689" where the coworker wrote "€2,850,890.61" and "1,689"."""
+    from pramanyx.routers.investigations import written_figures
+    assert written_figures("Mytheresa led FY2025 platform GMV at 2,850,890.61 EUR.") == "Mytheresa led FY2025 platform GMV at €2,850,890.61."
+    assert written_figures("The average order value was 87.23 USD.") == "The average order value was $87.23."
+    assert written_figures("Europe has 1689 VIP customers, ahead of the US at 1235.") == "Europe has 1,689 VIP customers, ahead of the US at 1,235."
+    assert written_figures("In 2025, 2,850,890.61 EUR; in FY2024 less.") == "In 2025, €2,850,890.61; in FY2024 less."
+    assert written_figures("A loss of -1250.5 GBP") == "A loss of -£1,250.5"
+    assert written_figures("Order #4821 and 12.5 CHF") == "Order #4821 and 12.5 CHF", "an id stays; a currency with no sign keeps its code"
 
 
 @pytest.mark.parametrize("head,kept", [
@@ -587,6 +621,15 @@ def test_a_share_of_the_whole_taken_after_the_filter_is_caught():
     good = bad.replace("WHERE rnk = 1", "")
     assert share_after_filter(good, ["status", "c", "share_pct"], [["Shipped", 37574, "30.02"]]) is None
     assert share_after_filter(bad, ["status", "c", "share_pct"], [["Shipped", 37574, "30.02"]]) is None
+    # a plain filter in the same select as the window does the same (LuxExperience, 2026-11-30: "100.00% of FY2025 GMV")
+    europe = ("WITH base AS (SELECT c.region AS region, SUM(o.gmv_eur) AS gmv_eur FROM orders AS o JOIN customers AS c "
+              "ON o.customer_id = c.customer_id WHERE o.fiscal_year = 2025 GROUP BY c.region) SELECT region, "
+              "ROUND(gmv_eur * 100.0 / NULLIF(SUM(gmv_eur) OVER (), 0), 2) AS gmv_share_pct FROM base WHERE region = 'Europe'")
+    assert share_after_filter(europe, ["region", "gmv_share_pct"], [["Europe", "100.00"]])
+    totalled_first = ("WITH base AS (SELECT region, SUM(gmv_eur) AS gmv_eur, SUM(SUM(gmv_eur)) OVER () AS whole FROM orders "
+                      "GROUP BY region) SELECT region, ROUND(gmv_eur * 100.0 / whole, 2) AS gmv_share_pct FROM base "
+                      "WHERE region = 'Europe'")
+    assert share_after_filter(totalled_first, ["region", "gmv_share_pct"], [["Europe", "32.28"]]) is None
 
 
 def test_a_bare_money_figure_in_the_headline_takes_its_columns_sign():
@@ -598,3 +641,73 @@ def test_a_bare_money_figure_in_the_headline_takes_its_columns_sign():
                       units) == "31,019 orders averaged $87.23.", "a count is no money cell"
     assert sign_money("It was $87.23.", ["average_order_value_aov"], [["87.23"]], units) == "It was $87.23."
     assert sign_money("87.23 EUR", ["a"], [["87.23"]], {"a": "currency:EUR"}) == "87.23 EUR"
+
+
+def test_a_window_never_cuts_a_grouped_figure_after_its_first_comma():
+    """theLook, 2026-11-30: "Outerwear & Coats leads … revenue at $1,004,022.45" — the window cut after "$1" and the
+    figure read as 1, so a right answer was withheld at the agent's door as "outerwear & coats=1"."""
+    from pramanyx.explorer.grounding import _whole_number_end, ungrounded_label_values
+    text = "outerwear & coats leads non-cancelled, non-returned revenue at $1,004,022.45, ahead of jeans"
+    cut = text.index("$1") + 2
+    assert text[:_whole_number_end(text, cut)].endswith("$1,004,022.45")
+    rows = [["Outerwear & Coats", "1004022.45"], ["Jeans", "953897.42"]]
+    said = ("Outerwear & Coats leads non-cancelled, non-returned revenue at $1,004,022.45, ahead of Jeans at "
+            "$953,897.42.")
+    assert ungrounded_label_values(said, rows) == []
+
+
+def test_a_line_under_the_headline_writes_its_figures_as_the_headline_does():
+    """theLook's canvas, 2026-11-30: the title read "$48,281.45" and "What stands out" beneath it "Swim ranks fifth at
+    24397.24" — the narrative and each stands-out line now go through the headline's own writing."""
+    from pramanyx.routers.investigations import figures_as_written as as_written
+    cols, rows, units = ["category", "revenue"], [["Swim", 24397.24], ["Outerwear & Coats", 48281.45]], {"revenue": "currency:USD"}
+    assert as_written("Swim ranks fifth at 24397.24.", cols, rows, units) == "Swim ranks fifth at $24,397.24."
+    assert as_written("Outerwear & Coats led at 48281.45 USD.", cols, rows, units) == "Outerwear & Coats led at $48,281.45."
+    # a figure the money column does not hold is not given its sign; a year is left
+    assert as_written("Swim had 1204 orders in 2026.", cols, rows, units) == "Swim had 1,204 orders in 2026."
+
+
+def test_a_deep_report_writes_its_figures_as_a_quick_answer_does():
+    """LuxExperience, 2026-11-30: the quick answer said "€2,850,890.61"; the deep report "refunds per return 205 EUR to
+    294 EUR" and "1394182 orders". The analyst's report goes through the same `written_figures`, its SQL untouched."""
+    from pramanyx.answer.written import written_report
+    rep = {"headline": "Returns are fewer but dearer: refunds per return 205 EUR to 294 EUR",
+           "executive_summary": "Across 1394182 orders since 2021.",
+           "recommendations": [{"action": "Review 12500 high-value returns", "expected_impact": "", "owner": "", "timeline": ""}],
+           "exhibits": [{"finding_id": "f1", "claim": "GMV 2850890.61 EUR"}],
+           "phases": [{"summary": "Refunds 1204331 EUR", "findings": [
+               {"title": "t", "interpretation": "Up from 205 EUR", "sql": "SELECT 12345 AS n", "claim": "12345 rows"}]}]}
+    written_report(rep)
+    assert rep["headline"] == "Returns are fewer but dearer: refunds per return €205 to €294"
+    assert rep["executive_summary"] == "Across 1,394,182 orders since 2021."
+    assert rep["recommendations"][0]["action"] == "Review 12,500 high-value returns"
+    assert rep["exhibits"][0]["claim"] == "GMV €2,850,890.61"
+    ph = rep["phases"][0]
+    assert ph["summary"] == "Refunds €1,204,331" and ph["findings"][0]["interpretation"] == "Up from €205"
+    assert ph["findings"][0]["sql"] == "SELECT 12345 AS n" and ph["findings"][0]["claim"] == "12,345 rows"
+
+
+def test_a_deep_findings_money_columns_are_said_as_a_quick_answers_are(monkeypatch):
+    """theLook's deep answer, 2026-11-30: a `sale_total` column read "264,747.2" with no sign, where a quick answer's
+    result carries `currency:USD` for its money columns. Each finding gets the same units; a percent already on it wins."""
+    import pramanyx.orgsettings as _os
+    from pramanyx.agent.analyst import _money_units
+    monkeypatch.setattr(_os, "figure_currency", lambda conn, schema=None: "USD")
+    rep = {"phases": [{"findings": [
+        {"columns": ["yr", "department", "sale_total"], "sql": "SELECT yr, department, SUM(sale_price) AS sale_total FROM t"},
+        {"columns": ["category", "revenue_share"], "sql": "SELECT 1", "column_units": {"revenue_share": "percent"}}]}]}
+    _money_units(rep, "8233e4fd", "thelook")
+    f1, f2 = rep["phases"][0]["findings"]
+    assert f1["column_units"] == {"sale_total": "currency:USD"}
+    assert f2["column_units"] == {"revenue_share": "percent"}
+
+
+def test_a_figure_is_written_to_two_decimals_and_a_fraction_to_four():
+    """The Data Canvas, 2026-12-01: "The total retail price across the product catalog is $1,724,491.1717701145."""
+    from pramanyx.answer.written import written_figures
+    assert written_figures("The total is $1724491.1717701145.") == "The total is $1,724,491.17."
+    assert written_figures("AOV was 82.43927027115595.") == "AOV was 82.44."
+    assert written_figures("a rate of 0.117345") == "a rate of 0.1173"
+    assert written_figures("avg 41.0108, then 2.27") == "avg 41.01, then 2.27"
+    for kept in ("version 1.2.3.", "order #12345.6789", "`SELECT 1.23456`", "10.0.0.1"):
+        assert written_figures(kept) == kept

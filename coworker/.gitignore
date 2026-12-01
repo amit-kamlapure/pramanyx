@@ -3,3 +3,6 @@ plugins/*/lib/client.js
 # MapLibre and the install's shapes, copied by build.sh for the answer card's map.
 plugins/answer-card/lib/map/
 node_modules/
+plugins/answer-card/harness/main.bundle.js
+# The app's faces, copied by build.sh from its own build output (fonts.mjs).
+plugins/brand/fonts/

@@ -866,6 +866,20 @@ class Ledger:
             return self._conn.execute(
                 "SELECT 1 FROM kv WHERE store=? LIMIT 1", (store,)).fetchone() is not None
 
+    def kv_latest(self, store: str, prefix: str = "") -> Optional[tuple[str, int]]:
+        """The most recently written key of ``store`` that starts with ``prefix``, and its ``seq`` — one index read, no
+        value decoded. A reader that keeps what it parsed under (key, seq) knows it is current without loading the store
+        (the ontology's shared read loaded every cached graph to pick one, many times per answer — 2026-11-30)."""
+        with self._lock:
+            if prefix:
+                row = self._conn.execute(
+                    "SELECT key, seq FROM kv WHERE store=? AND key >= ? AND key < ? ORDER BY seq DESC LIMIT 1",
+                    (store, prefix, prefix + "\uffff")).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT key, seq FROM kv WHERE store=? ORDER BY seq DESC LIMIT 1", (store,)).fetchone()
+        return (str(row[0]), int(row[1])) if row else None
+
     def kv_load_all(self, store: str) -> dict:
         """Whole store as a dict, oldest-first (parity with the JSON file whose
         insertion order encoded MRU — ``next(iter(d))`` is the eviction victim)."""
@@ -1047,6 +1061,30 @@ class Ledger:
             cur = self._conn.execute(sql, tuple(params))
             rows = cur.fetchall()
             return [a for a in (self._artifact_row(cur, r) for r in rows) if a]
+
+    def artifacts_by_key_prefix(self, prefix: str, *, kind: Optional[str] = None,
+                                org_id: Optional[str] = None, limit: int = 5000) -> list[dict]:
+        """The current (non-superseded) artifacts whose natural key starts with ``prefix``, sorted by key — every
+        claim one deep analysis booked (`record/deep_findings`, ``claim:finding:deep:<conn>:<inv>:``) without
+        knowing their keys. A RANGE on the ``artifacts_nk`` index (``natural_key >= p AND natural_key < p||U+FFFF``),
+        never ``json_extract`` (Postgres lacks it) nor ``LIKE`` (a key holds ``_``, a wildcard there); the range is
+        then held to the prefix exactly in Python, so a collation that sorts the bound loosely can add a row to read
+        but never one to return. Scoped to the tenant."""
+        if not prefix:
+            return []
+        sql = ("SELECT * FROM artifacts WHERE natural_key >= ? AND natural_key < ? "
+               "AND superseded_by IS NULL AND org_id=?")
+        params: list[Any] = [prefix, prefix + "\uffff", org_id or current_org_id()]
+        if kind:
+            sql += " AND kind=?"
+            params.append(kind)
+        sql += " ORDER BY natural_key LIMIT ?"
+        params.append(int(limit))
+        with self._lock:
+            cur = self._conn.execute(sql, tuple(params))
+            rows = cur.fetchall()
+            arts = [self._artifact_row(cur, r) for r in rows]
+        return [a for a in arts if a and str(a.get("natural_key") or "").startswith(prefix)]
 
     def artifacts_since(
         self,

@@ -126,9 +126,7 @@ def load_profiles(
     Load cached profiles for this (connection_id, fingerprint) pair.
     Returns (table_profiles, column_profiles) or None if not cached.
     """
-    cache = _load()
-    key = _cache_key(connection_id, fingerprint)
-    entry = cache.get(key)
+    entry = _store.get(_cache_key(connection_id, fingerprint))   # one row, not the whole cache (2026-11-30)
     if not entry:
         return None
 
@@ -152,13 +150,9 @@ def latest_profile_entry(connection_id: str) -> dict:
     keyed ``connection_id:fingerprint`` and the last written wins, exactly as
     `latest_profiled_tables` reads them; public so the settling reader can pick each table's
     primary timestamp without reaching into the cache's internals."""
-    cache = _load()
-    prefix = f"{connection_id}:"
-    latest: dict = {}
-    for key, entry in cache.items():
-        if key.startswith(prefix) and isinstance(entry, dict):
-            latest = entry
-    return latest
+    newest = _store.latest(f"{connection_id}:")              # one row, not the whole cache (2026-11-30)
+    entry = _store.get(newest[0]) if newest else None
+    return entry if isinstance(entry, dict) else {}
 
 
 def profile_entry_for(connection_id: str, tables) -> dict:

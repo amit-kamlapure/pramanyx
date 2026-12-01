@@ -161,11 +161,13 @@ async def _lifespan(app: "FastAPI"):
     await _purge_legacy_canvases()
     await _ensure_default_org()
     await _migrate_upload_storage()
+    await _fold_evidence_into_record()
     await _ensure_default_workspace()
     await _sync_metastore()
     await _validate_connections()
     await _start_explorers()
     await _seed_playbook()
+    await _fold_definition_aliases()
     await _refresh_kb_index()
     # On Vercel the clock belongs to Cron (routers/cron.py — /cron/tick runs one
     # engine tick; monitors and briefs ride it as virtual automations). Starting
@@ -758,6 +760,22 @@ async def _migrate_upload_storage() -> None:
         logger.warning("Upload storage migration failed (non-fatal): %s", exc)
 
 
+async def _fold_evidence_into_record() -> None:
+    """Once, after the default org exists: the retired evidence store's rows are folded into the Record
+    (`record/evidence_fold` — its findings booked, its reviews carried over as versions). In the background, off the
+    event loop, never failing startup and never waited on; a marker in the ledger makes every later start a no-op."""
+    def run() -> None:
+        try:
+            from pramanyx.record.evidence_fold import fold_once
+            got = fold_once()
+            if got is not None:
+                logger.info("Evidence store folded into the Record: %s", got)
+        except Exception as exc:
+            logger.warning("Folding the evidence store into the Record failed (non-fatal; it runs again at the "
+                           "next start): %s", exc)
+    asyncio.create_task(asyncio.to_thread(run), name="evidence-fold")
+
+
 async def _ensure_default_workspace() -> None:
     try:
         from pramanyx.workspace.store import ensure_default_workspace, prune_dangling_members
@@ -1124,6 +1142,22 @@ async def _seed_playbook() -> None:
         # Non-fatal: a missing/empty KB just means no seeded playbook. Surface it
         # at warning level like every other startup step rather than swallowing.
         logger.warning("Playbook seeding failed (non-fatal): %s", exc)
+
+
+async def _fold_definition_aliases() -> None:
+    """One-off, once per connection (a ledger meta marker), idempotent: the Definitions' other names and the mined
+    synonyms are folded into the vocabulary, the one synonym store (`vocabulary.fold_definition_aliases`). Off the event
+    loop; never failing startup. A connection not reached here is folded on its first read of its Definitions."""
+    def run() -> None:
+        try:
+            from pramanyx.ontology.vocabulary import fold_every_connections_definition_aliases
+            got = fold_every_connections_definition_aliases()
+            if got:
+                logger.info("Vocabulary: Definitions' other names and mined synonyms folded in — %s",
+                            ", ".join(f"{c}: {n}" for c, n in got.items()))
+        except Exception as exc:
+            logger.warning("Folding Definitions' other names into the vocabulary failed (non-fatal): %s", exc)
+    await asyncio.to_thread(run)
 
 
 async def _refresh_kb_index() -> None:

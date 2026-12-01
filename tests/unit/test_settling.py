@@ -503,7 +503,7 @@ def test_the_conversation_is_told_which_days_are_still_settling(monkeypatch):
                         if cid == "c-lag" else {"days": None, "source": None, "still_moving": [], "horizon": 0, "rewrites": []})
     told = converse_system_prompt("c-lag")
     assert "go on changing for 7 days after it ends (learned from observation)" in told
-    assert "Treat totals for the last 7 days as provisional" in told
+    assert "Figures for days from " in told and "say so only when an answer reports one of those days" in told
     assert "still settling" not in converse_system_prompt("c-quiet")
     assert "provisional" not in converse_system_prompt("c-quiet")
 

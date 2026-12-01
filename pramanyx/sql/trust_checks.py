@@ -52,10 +52,13 @@ class TrustIssue:
     pattern: str        # "E1-date-boundary" | "E1-lexicographic-order" | "E1-text-numeric-compare" | "E1-text-date-compare"
                         # | "E1-integer-division" | "E1-scale-mismatch"
     subject: str        # the column / expression involved
-    message: str
+    message: str        # what is wrong, said to whoever reads the answer — a fact, never an instruction
+    #: What the statement's writer should change — said to the model only (`QueryResult.guidance`), never to a reader
+    #: (theLook, 2026-11-30: "Use `< '2026-11-01' + 1 day`" reached a person under a figure).
+    fix: str = ""
 
     def to_dict(self) -> dict:
-        return {"pattern": self.pattern, "subject": self.subject, "message": self.message}
+        return {"pattern": self.pattern, "subject": self.subject, "message": self.message, "fix": self.fix}
 
 
 def _alias_to_table(tree: exp.Expression) -> dict:
@@ -210,11 +213,11 @@ def run_trust_checks(sql: str, *, col_types: Optional[dict] = None,
     out: list[TrustIssue] = []
     seen: set = set()
 
-    def _emit(pattern: str, subject: str, message: str) -> None:
+    def _emit(pattern: str, subject: str, message: str, fix: str = "") -> None:
         key = (pattern, subject.lower())
         if key not in seen:
             seen.add(key)
-            out.append(TrustIssue(pattern, subject, message))
+            out.append(TrustIssue(pattern, subject, message, fix))
 
     # E1-date-boundary: a TIMESTAMP column bounded by a DATE-only literal misses that day's later rows.
     for b in tree.find_all(exp.Between):
@@ -223,29 +226,29 @@ def run_trust_checks(sql: str, *, col_types: Optional[dict] = None,
         if isinstance(col, exp.Column) and hi and _is_timestamp(col, a2t, single, col_types):
             _emit("E1-date-boundary", col.name,
                   f"'{col.name}' looks like a timestamp but is bounded by the date-only literal "
-                  f"'{hi}' (midnight), so BETWEEN … '{hi}' drops rows later that day. Use "
-                  f"`< '{hi}' + 1 day` or cast the column to DATE.")
+                  f"'{hi}' (midnight), so rows later on {hi} are left out.",
+                  f"Use `< '{hi}' + 1 day` or cast the column to DATE.")
     for node in tree.find_all(exp.LTE):
         for col, lit in ((node.left, node.right), (node.right, node.left)):
             d = _date_only_literal(lit)
             if isinstance(col, exp.Column) and d and _is_timestamp(col, a2t, single, col_types):
                 _emit("E1-date-boundary", col.name,
                       f"'{col.name}' looks like a timestamp but is compared `<= '{d}'` (midnight), so "
-                      f"rows later on {d} are dropped. Use `< '{d}' + 1 day` or cast to DATE.")
+                      f"rows later on {d} are left out.", f"Use `< '{d}' + 1 day` or cast to DATE.")
 
     # E1-lexicographic-order: ORDER BY / MIN / MAX over a numeric-looking TEXT column sorts as strings.
     for o in tree.find_all(exp.Ordered):
         c = o.this
         if isinstance(c, exp.Column) and _is_text(c, a2t, single, col_types) and _numericish_name(c.name):
             _emit("E1-lexicographic-order", c.name,
-                  f"'{c.name}' is a text column; ORDER BY sorts it lexicographically ('10' < '2'). "
-                  f"CAST to a numeric type if it stores numbers.")
+                  f"'{c.name}' is a text column, so it is sorted as text ('10' before '2').",
+                  "CAST to a numeric type if it stores numbers.")
     for agg in list(tree.find_all(exp.Min)) + list(tree.find_all(exp.Max)):
         c = agg.this
         if isinstance(c, exp.Column) and _is_text(c, a2t, single, col_types) and _numericish_name(c.name):
             _emit("E1-lexicographic-order", c.name,
-                  f"MIN/MAX over text column '{c.name}' compares lexicographically ('10' < '2'). "
-                  f"CAST to a numeric type if it stores numbers.")
+                  f"The smallest or largest '{c.name}' is read as text ('10' before '2').",
+                  "CAST to a numeric type if it stores numbers.")
 
     # E1-text-numeric-compare: a TEXT column compared to a bare numeric literal.
     for cmp_cls in (exp.GT, exp.LT, exp.GTE, exp.LTE, exp.EQ, exp.NEQ):
@@ -254,8 +257,8 @@ def run_trust_checks(sql: str, *, col_types: Optional[dict] = None,
                 if (isinstance(col, exp.Column) and isinstance(lit, exp.Literal)
                         and not lit.is_string and _is_text(col, a2t, single, col_types)):
                     _emit("E1-text-numeric-compare", col.name,
-                          f"Text column '{col.name}' is compared to the numeric literal {lit.name}; "
-                          f"this compares lexicographically / casts unexpectedly. "
+                          f"Text column '{col.name}' is compared to the number {lit.name}, which compares it as "
+                          f"text or converts it unexpectedly.",
                           f"CAST({col.name} AS <numeric>) for a numeric comparison.")
     # Arc NV-6 · E1-text-date-compare: a TEXT column whose dates the profiler read a notation for (or found ambiguous) is
     # compared to, bounded by, or sorted as text. '2/1/2017' < '11/8/2016' character by character; the fix is a cast
@@ -270,14 +273,14 @@ def run_trust_checks(sql: str, *, col_types: Optional[dict] = None,
         if f.get("format"):
             _emit("E1-text-date-compare", col.name,
                   f"'{col.name}' is a text column whose dates are written {f['format']}; {how} compares it character by "
-                  f"character ('2/1/2017' sorts before '11/8/2016'). Parse it with that notation first — on DuckDB "
-                  f"STRPTIME({col.sql()}, <{f['format']} as a format string>), on Postgres TO_DATE, on BigQuery PARSE_DATE — "
-                  f"and compare the result as a date.")
+                  f"character ('2/1/2017' sorts before '11/8/2016').",
+                  f"Parse it with that notation first — on DuckDB STRPTIME({col.sql()}, <{f['format']} as a format "
+                  f"string>), on Postgres TO_DATE, on BigQuery PARSE_DATE — and compare the result as a date.")
         else:
             _emit("E1-text-date-compare", col.name,
                   f"'{col.name}' is a text column of dates whose notation is AMBIGUOUS (every day ≤ 12 reads as both DD/MM "
-                  f"and MM/DD); {how} compares it as text, and no cast can be trusted until a person declares the notation "
-                  f"on the property.")
+                  f"and MM/DD); {how} compares it as text, and no conversion can be trusted until a person declares the "
+                  f"notation on the property.")
 
     _OP = {exp.GT: ">", exp.LT: "<", exp.GTE: ">=", exp.LTE: "<=", exp.EQ: "=", exp.NEQ: "<>"}
     for cmp_cls in (exp.GT, exp.LT, exp.GTE, exp.LTE, exp.EQ, exp.NEQ):
@@ -310,9 +313,10 @@ def run_trust_checks(sql: str, *, col_types: Optional[dict] = None,
         if div.args.get("typed") or str(dialect or "").lower() in _TRUNCATING_DIVISION:
             if _integer_valued(div.left, a2t, single, col_types) and _integer_valued(div.right, a2t, single, col_types):
                 _emit("E1-integer-division", div.sql(),
-                      f"`{div.sql()}` divides two whole numbers, and on {dialect} that truncates (7 / 2 = 3): a ratio "
-                      f"of counts comes back 0 or 1. Make one side a decimal first — `{div.left.sql()} * 1.0 / "
-                      f"{div.right.sql()}` or a CAST to DOUBLE.")
+                      f"`{div.sql()}` divides two whole numbers, and on {dialect} that drops the fraction (7 / 2 = 3): "
+                      f"a ratio of counts comes back 0 or 1.",
+                      f"Make one side a decimal first — `{div.left.sql()} * 1.0 / {div.right.sql()}` or a CAST to "
+                      f"DOUBLE.")
 
     # Arc NV-6 · E1-scale-mismatch: a literal a hundred times the column's observed maximum, or a percent compared to a
     # fraction of 1. Both read a filter that keeps no row and say nothing.
@@ -330,8 +334,9 @@ def run_trust_checks(sql: str, *, col_types: Optional[dict] = None,
                 interp = str(f.get("value_interpretation") or "")
                 if interp.startswith("fraction") and hi <= 1.0 and 1.0 < abs(value) <= 100.0:
                     _emit("E1-scale-mismatch", col.name,
-                          f"'{col.name}' is a fraction of 1 (observed {lo:g}–{hi:g}); the literal {value:g} reads like a "
-                          f"percent. Compare to {value / 100:g}, or multiply the column by 100 first.")
+                          f"'{col.name}' is a fraction of 1 (observed {lo:g}–{hi:g}); the value {value:g} it is compared "
+                          f"to reads like a percent.",
+                          f"Compare to {value / 100:g}, or multiply the column by 100 first.")
                 elif hi > 0 and abs(value) >= _SCALE_FACTOR * hi:
                     _emit("E1-scale-mismatch", col.name,
                           f"'{col.name}' was observed between {lo:g} and {hi:g}; the literal {value:g} is at least "
@@ -372,9 +377,9 @@ def run_trust_checks(sql: str, *, col_types: Optional[dict] = None,
                 fix = (f"Did you mean the column `{word}` (unquoted)?" if looks_like_column
                        else f"If `{word}` is a column, remove the quotes.")
                 _emit("E1-quoted-identifier", word,
-                      f"'{word}' is quoted, so this compares the STRING \'{word}\' to the number "
-                      f"{n_lit.name} — not a column to a value. {fix} A strict engine refuses the "
-                      f"query; a coercing one returns zero rows from an always-false predicate.")
+                      f"'{word}' is quoted, so this compares the word \'{word}\' to the number "
+                      f"{n_lit.name}, not a column to a value: a strict engine refuses the query, and a "
+                      f"lenient one returns zero rows.", fix)
 
     # PENDING item 27 — a SUM of a declared reading at a moment across its moments counts the same quantity once
     # per reading. Declared on the ontology, read here as plain data through the registry the agent fills.

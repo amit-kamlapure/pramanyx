@@ -92,7 +92,7 @@ export function caveatChip(text: string) {
 
 /** The one grid slot of an exhibit — today the result table; the one line the grid consolidation changes. */
 function ExhibitGrid({ finding }: { finding: ExhibitFinding }) {
-  return <SqlResultTable columns={finding.columns} rows={finding.rows as unknown[][]} maxHeight={280} />;
+  return <SqlResultTable columns={finding.columns} rows={finding.rows as unknown[][]} maxHeight={280} columnUnits={finding.column_units} />;
 }
 
 export function Exhibit({ n, finding, claim, answer, onShowSource }: {

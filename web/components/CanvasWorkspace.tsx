@@ -8,18 +8,20 @@
  * once, and the saved artifacts — each saying when it could not be read, never showing that as empty.
  */
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { DropdownMenu } from "@radix-ui/themes";
 
 import { Card, Chip, Empty, MUTED, NUM, ONE_LINE, Page, ROW, RULE } from "@/components/clarity/kit";
 import { ChatPanel } from "@/components/ChatPanel";
 import { ConfigurePanel } from "@/components/ConfigurePanel";
-import { HistoryDetailPanel } from "@/components/HistoryDetailPanel";
 import { CertificationMark } from "@/components/govern/CertificationMark";
 import { ShareChooser } from "@/components/sheets/SheetSharing";
 import { useCloseOutside } from "@/components/sheets/useCloseOutside";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
+import type { PramanyxUIMessage } from "@/lib/chatTurn";
+import { readPastRun } from "@/lib/pastRun";
 import { PramanyxMark } from "@/components/ui/brand";
 import { ChromeActions, ChromeFacts, useChromeBack, useInShell } from "@/components/shell/PageChrome";
 import { Icon } from "@/components/ui/icon";
@@ -392,7 +394,9 @@ export function CanvasWorkspace({ canvas, connections, allConnections, onClose, 
   const [chatKey, setChatKey] = useState(0);
   // Which conversation has begun (its key): until it has, the landing says what the canvas is for, so the header does not.
   const [begunKey, setBegunKey] = useState<number | null>(null);
-  const [openInvId, setOpenInvId] = useState<string | null>(null);
+  // A past run opened in the canvas's conversation (`lib/pastRun`): asked outside any conversation, it comes as its
+  // messages; asked in one, it opens as that conversation (`restoreSessionId`).
+  const [runMessages, setRunMessages] = useState<PramanyxUIMessage[] | null>(null);
   const [restoreSessionId, setRestoreSessionId] = useState<string | null>(null);
   // Seed question for ChatPanel, set by the canvas-scoped Intelligence actions that start a deep analysis.
   // ChatPanel only auto-submits on a fresh mount, so every path that bumps chatKey for
@@ -413,6 +417,18 @@ export function CanvasWorkspace({ canvas, connections, allConnections, onClose, 
   const gone = connectionGone(canvas, known);
   const pinned = usePinnedState(canvas);
 
+  // A past run opens in the conversation (`lib/pastRun`).
+  const openRun = useCallback((id: string) => {
+    readPastRun(id).then(({ session, messages }) => {
+      setChatInitialQuestion(undefined);
+      setChatInitialMode(undefined);
+      if (session) { setRestoreSessionId(session); setRunMessages(null); }
+      else { setRestoreSessionId(null); setRunMessages(messages); }
+      setWsTab("chat");
+      setChatKey(k => k + 1);
+    }).catch(e => toast.error("The run could not be opened", { description: e instanceof Error ? e.message : String(e) }));
+  }, []);
+
   // When canvas changes, reset to chat tab, but honour initial props. The canvas on screen is remembered so a canvas just
   // opened keeps the chat it mounted with: remounting that chat dropped the conversation a reloaded address names.
   const shownCanvas = useRef<string | null>(null);
@@ -423,51 +439,44 @@ export function CanvasWorkspace({ canvas, connections, allConnections, onClose, 
     setChatInitialMode(undefined);
     setBriefingOpened(false);
     if (initialOpenInvId) {
-      setWsTab("history");
-      setOpenInvId(initialOpenInvId);
-      setRestoreSessionId(null);
-      setChatKey(k => k + 1);
+      openRun(initialOpenInvId);
     } else if (initialRestoreSessionId) {
       setWsTab("chat");
       setRestoreSessionId(initialRestoreSessionId);
-      setOpenInvId(null);
+      setRunMessages(null);
       setChatKey(k => k + 1);
     } else {
       setWsTab("chat");
       if (changed) setChatKey(k => k + 1);
-      setOpenInvId(null);
+      setRunMessages(null);
       setRestoreSessionId(null);
     }
   }, [canvas.id, initialOpenInvId, initialRestoreSessionId]);
 
-  // History line-item → navigate.  Deep analyses open the detail report in the
-  // History tab; chat sessions restore the conversation in the Chat tab (passing
-  // a chat id to the deep-analysis detail panel would just render blank — the bug
-  // behind "choosing a line item does not take me there").
+
+  // History line-item → the conversation. A conversation restores as itself; a deep run opens in the conversation too —
+  // as the conversation it was asked in, or as itself — never in a panel of its own (2026-11-30, `lib/pastRun`).
   const handleHistoryOpen = (id: string, kind: RunKind) => {
     if (kind === "chat") {
-      setOpenInvId(null);
+      setRunMessages(null);
       setRestoreSessionId(id);
       setChatInitialQuestion(undefined);
       setChatInitialMode(undefined);
       setWsTab("chat");
       setChatKey(k => k + 1);
     } else {
-      setRestoreSessionId(null);
-      setOpenInvId(id);
-      setWsTab("history");
+      openRun(id);
     }
   };
 
   const showView = (id: WsTab) => {
     setWsTab(id);
     if (id === "briefing") setBriefingOpened(true);
-    setOpenInvId(null);
   };
 
   // A decision or a question on the Briefing taken into deep analysis: a fresh conversation in this canvas asks it.
   const deepAnalysis = (question: string) => {
-    setOpenInvId(null);
+    setRunMessages(null);
     setRestoreSessionId(null);
     setChatInitialQuestion(question);
     setChatInitialMode(DEEP_ANALYSIS_MODE);
@@ -476,12 +485,12 @@ export function CanvasWorkspace({ canvas, connections, allConnections, onClose, 
   };
 
   const newConversation = () => {
-    setWsTab("chat"); setChatKey(k => k + 1); setOpenInvId(null); setRestoreSessionId(null);
+    setWsTab("chat"); setChatKey(k => k + 1); setRunMessages(null); setRestoreSessionId(null);
     setChatInitialQuestion(undefined); setChatInitialMode(undefined);
   };
 
   // The landing shows: a fresh conversation in the Chat view, not yet begun.
-  const onLanding = wsTab === "chat" && !openInvId && !restoreSessionId && !chatInitialQuestion && begunKey !== chatKey;
+  const onLanding = wsTab === "chat" && !runMessages && !restoreSessionId && !chatInitialQuestion && begunKey !== chatKey;
 
   const clone = async () => {
     setDoorSaid(null);
@@ -574,6 +583,7 @@ export function CanvasWorkspace({ canvas, connections, allConnections, onClose, 
             connectionId={connectionId}
             canvasId={canvas.id}
             restoreSessionId={restoreSessionId}
+            initialMessages={runMessages}
             initialQuestion={chatInitialQuestion}
             initialMode={chatInitialMode}
             capabilities={<CanvasLanding canvas={canvas} connection={connection} gone={gone} />}
@@ -598,30 +608,7 @@ export function CanvasWorkspace({ canvas, connections, allConnections, onClose, 
           display: wsTab === "history" ? "flex" : "none",
           flex: 1, flexDirection: "column", overflow: "hidden",
         }}>
-          {openInvId
-            ? (
-              // Back folds into HistoryDetailPanel's Report/Evidence tab bar (onBack), so viewing a run is 2 chrome
-              // rows, not 4. Flex column (not a bare overflow block) so HistoryDetailPanel's flex:1 +
-              // position:absolute report area gets a resolved height (without it the report collapses to 0px).
-              <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
-                <HistoryDetailPanel
-                  invId={openInvId}
-                  onBack={() => setOpenInvId(null)}
-                  // The follow-up asked under a past run opens a fresh conversation that asks it: the seed ChatPanel
-                  // submits on mount, as the chat screen's history does.
-                  onContinue={(question, mode) => {
-                    setOpenInvId(null);
-                    setRestoreSessionId(null);
-                    setChatInitialQuestion(question);
-                    setChatInitialMode(mode);
-                    setWsTab("chat");
-                    setChatKey(k => k + 1);
-                  }}
-                />
-              </div>
-            )
-            : <CanvasHistory canvasId={canvas.id} onOpen={handleHistoryOpen} />
-          }
+          <CanvasHistory canvasId={canvas.id} onOpen={handleHistoryOpen} />
         </div>
 
         {/* Artifacts are Configure's tab now (the user, 2026-11-20). */}

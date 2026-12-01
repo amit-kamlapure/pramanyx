@@ -18,7 +18,6 @@ def isolated(tmp_path, monkeypatch):
     """Redirect every connection-keyed store + the upload root to tmp."""
     from pramanyx.briefing import store as brief_store
     from pramanyx.db import history, purge, type_overrides
-    from pramanyx.evidence import store as evidence_store
     from pramanyx.monitors import store as monitor_store
     from pramanyx.packs import bindings, deltastore
     from pramanyx.canvas import store as canvas_store
@@ -47,7 +46,6 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(type_overrides, "_OVERRIDES_FILE", data / "type_overrides.json")
     monkeypatch.setattr(monitor_store, "_DB_PATH", data / "monitors.db")
     monkeypatch.setattr(history, "_DB_PATH", str(data / "history.db"))
-    monkeypatch.setattr(evidence_store, "_DB_PATH", data / "evidence.db")
     monkeypatch.setattr(bindings, "_DB_PATH", data / "pack_bindings.db")
     monkeypatch.setattr(deltastore, "_DB_PATH", data / "pack_deltas.db")
     monkeypatch.setattr(vending, "STORAGE_ROOT", data / "uploads")
@@ -62,8 +60,6 @@ def isolated(tmp_path, monkeypatch):
 
 def test_store_helpers_delete_by_connection(isolated):
     from pramanyx.db import history, type_overrides
-    from pramanyx.evidence import store as evidence_store
-    from pramanyx.evidence.models import EvidenceClaim
     from pramanyx.monitors import store as monitor_store
     from pramanyx.monitors.models import Monitor
 
@@ -74,14 +70,11 @@ def test_store_helpers_delete_by_connection(isolated):
     assert type_overrides.get_override("c1", "orders", "amount") is None
     assert type_overrides.get_override("c2", "orders", "amount") == "DOUBLE"  # other conn untouched
 
-    # investigations + evidence
+    # investigations
     inv1 = history.create_investigation("why?", "c1")
     history.create_investigation("why?", "c2")
-    evidence_store.append_claim(EvidenceClaim(
-        investigation_id=inv1, claim_text="x", confidence=0.9))
     ids = history.list_investigation_ids("c1", limit=1000)
     assert inv1 in ids
-    assert evidence_store.purge_investigations(ids) == 1
     assert history.purge_connection("c1") == 1
     assert len(history.list_investigation_ids("c2", limit=1000)) == 1  # other conn untouched
 
@@ -94,11 +87,12 @@ def test_store_helpers_delete_by_connection(isolated):
 
 def test_cascade_purges_everything_and_reports_counts(isolated):
     from pramanyx.db import history, purge, type_overrides
-    from pramanyx.evidence import store as evidence_store
     from pramanyx.evidence.models import EvidenceClaim
     from pramanyx.monitors import store as monitor_store
     from pramanyx.monitors.models import Monitor
     from pramanyx.packs import bindings
+    from pramanyx.record import deep_findings
+    from pramanyx.record.writers import book_deep_findings
 
     conn = "cat_to_delete"
 
@@ -119,8 +113,10 @@ def test_cascade_purges_everything_and_reports_counts(isolated):
     metadata._CACHE[conn] = (time.monotonic(), read)
     metadata._CACHE["other_conn"] = (time.monotonic(), read)
     inv9 = history.create_investigation("q", conn)
-    evidence_store.append_claim(EvidenceClaim(
-        investigation_id=inv9, claim_text="x", confidence=0.5))
+    # what the connection's deep analysis found is a claim in the Record (2026-11-30), on the connection
+    assert book_deep_findings(investigation_id=inv9, connection_id=conn, receipt_id="rcpt-9",
+                              findings=[EvidenceClaim(investigation_id=inv9, claim_text="x", sql_source="SELECT 1")])
+    assert len(deep_findings.of_investigation(conn, inv9)) == 1
     monitor_store.upsert_monitor(Monitor(conn_id=conn, name="rev drop"))
     bindings.save_binding("pack1", conn, {"role": {"table": "t"}})
     from pramanyx.semantic import ambiguity_ledger
@@ -171,7 +167,9 @@ def test_cascade_purges_everything_and_reports_counts(isolated):
     assert counts["type_overrides"] == 1
     assert counts["declared_metadata"] == 1
     assert counts["investigations"] == 1
-    assert counts["evidence_claims"] == 1
+    # the Record's claims go with the connection — the kernel's artifacts on it, the deep finding among them
+    assert counts["kernel_artifacts"] >= 1
+    assert deep_findings.of_investigation(conn, inv9) == []
     assert counts["ambiguity_resolutions"] == 1
     assert ambiguity_ledger.list_resolutions(conn) == []
     assert counts["monitors"] == 1
@@ -217,9 +215,10 @@ def test_schema_purge_removes_schema_and_aggregates_keeps_siblings(isolated):
     from pramanyx.canvas import store as canvas_store
     from pramanyx.canvas.models import CanvasScope
     from pramanyx.db import history, purge
-    from pramanyx.evidence import store as evidence_store
     from pramanyx.evidence.models import EvidenceClaim
     from pramanyx.knowledge import briefing, patterns
+    from pramanyx.record import deep_findings
+    from pramanyx.record.writers import book_deep_findings
     from pramanyx.monitors import store as monitor_store
     from pramanyx.monitors.models import Monitor
 
@@ -255,7 +254,8 @@ def test_schema_purge_removes_schema_and_aggregates_keeps_siblings(isolated):
     inv_keep = history.create_investigation("q2", CONN)
     history.complete_investigation(inv_keep, {"headline": "h2"}, [],
                                    [{"sql": "SELECT * FROM zomato_data.sales"}])
-    evidence_store.append_claim(EvidenceClaim(investigation_id=inv_gone, claim_text="x", confidence=0.5))
+    assert book_deep_findings(investigation_id=inv_gone, connection_id=CONN, receipt_id="rcpt-gone",
+                              findings=[EvidenceClaim(investigation_id=inv_gone, claim_text="x", sql_source="SELECT 1")])
     # monitors: one on missimi.*, one on zomato.*
     monitor_store.upsert_monitor(Monitor(conn_id=CONN, name="m1", custom_sql="SELECT count(*) FROM missimi.orders"))
     monitor_store.upsert_monitor(Monitor(conn_id=CONN, name="m2", custom_sql="SELECT count(*) FROM zomato_data.sales"))
@@ -277,7 +277,11 @@ def test_schema_purge_removes_schema_and_aggregates_keeps_siblings(isolated):
     assert json.loads(watermark._PATH.read_text())[CONN] == {f"{keep}.sales": "d"}
     assert history.list_investigation_ids(CONN, limit=1000) == [inv_keep]
     assert counts["canvases"] == 1 and counts["investigations"] == 1
-    assert counts["evidence_claims"] == 1 and counts["monitors"] == 1
+    assert counts["monitors"] == 1
+    # the removed run's findings are claims in the Record, which supersedes and never deletes: they stay with the
+    # CONNECTION, like its own records above, and go when it goes
+    assert "evidence_claims" not in counts
+    assert len(deep_findings.of_investigation(CONN, inv_gone)) == 1
 
     # siblings survive
     assert (isolated / f"business_profile_{CONN}__{keep}.json").exists()

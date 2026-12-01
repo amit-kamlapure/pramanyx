@@ -68,6 +68,9 @@ export interface AnswerEnvelope {
   figures: EnvelopeFigure[];
   exhibits: EnvelopeExhibit[];
   gaps: string;
+  /** The parts the conversation's `present` tool composed (fact rows, a status, a section) — the closed vocabulary
+   *  `AnswerParts` draws. Absent on an envelope from before 2026-11-30. */
+  parts?: Record<string, unknown>[];
   provenance: EnvelopeProvenance;
   error: string;
 }
@@ -128,6 +131,7 @@ export function readEnvelope(raw: unknown): AnswerEnvelope | null {
       .filter(f => f.value.trim()),
     exhibits,
     gaps: str(e.gaps).trim(),
+    parts: (Array.isArray(e.parts) ? e.parts : []).map(obj).filter(p => typeof p.kind === "string" && p.kind),
     error: str(e.error),
     provenance: {
       receipt_id: str(prov.receipt_id), mode: str(prov.mode),

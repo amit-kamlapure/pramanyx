@@ -1,56 +1,76 @@
-"""Evidence peer layer — scope-recent claims query (backlog #8).
+"""Evidence peer layer — scope-recent claims query (backlog #8), served from the Record since 2026-11-30.
 
-The ledger keys only by investigation_id, so the scope-level layer resolves a
-connection/canvas to its investigation IDs (history) and filters claims to them.
-This covers the evidence-store half (the IN-filter + ordering + limit).
-See pramanyx/evidence/store.py::get_recent_claims_for_investigations.
+A deep analysis's findings are claims in the Record under one key prefix per analysis
+(`record/writers.finding_key`); the scope-level layer resolves a connection/canvas to its investigation
+IDs (history) and reads each one's findings (`record/deep_findings.recent`): newest first, limited.
 """
-import pramanyx.evidence.store as store
+import uuid
+
 from pramanyx.evidence.models import EvidenceClaim
+from pramanyx.record import claims as C
+from pramanyx.record import deep_findings as F
+from pramanyx.record.writers import book_deep_findings, finding_key
 
 
-def _claim(inv, text, created_at, conf=0.7):
-    return EvidenceClaim(investigation_id=inv, claim_text=text, confidence=conf,
-                         created_at=created_at, sql_source="SELECT 1")
+def _conn():
+    return "conn-" + uuid.uuid4().hex[:6]
 
 
-def _isolate(tmp_path, monkeypatch):
-    monkeypatch.setattr(store, "_DB_PATH", tmp_path / "ev.db")
+def _book(conn, inv, *rows):
+    """Book findings for one analysis as its receipt would: ``rows`` are (text, created_at)."""
+    return book_deep_findings(investigation_id=inv, connection_id=conn, receipt_id="rcpt-" + inv,
+                              findings=[EvidenceClaim(investigation_id=inv, claim_text=t, created_at=at,
+                                                      sql_source="SELECT 1") for t, at in rows])
 
 
-def test_recent_claims_scoped_to_investigation_ids(tmp_path, monkeypatch):
-    _isolate(tmp_path, monkeypatch)
-    store.append_claim(_claim("invA", "claim a1", "2026-06-01T00:00:00Z"))
-    store.append_claim(_claim("invA", "claim a2", "2026-06-03T00:00:00Z"))
-    store.append_claim(_claim("invB", "claim b1", "2026-06-02T00:00:00Z"))
-    store.append_claim(_claim("invC", "claim c1", "2026-06-09T00:00:00Z"))  # out of scope
+def test_recent_claims_scoped_to_investigation_ids():
+    conn = _conn()
+    _book(conn, "invA", ("claim a1", "2026-06-01T00:00:00Z"), ("claim a2", "2026-06-03T00:00:00Z"))
+    _book(conn, "invB", ("claim b1", "2026-06-02T00:00:00Z"))
+    _book(conn, "invC", ("claim c1", "2026-06-09T00:00:00Z"))           # out of scope
 
-    out = store.get_recent_claims_for_investigations(["invA", "invB"], limit=50)
-    texts = [c.claim_text for c in out]
+    texts = [c.statement.text for c in F.recent(conn, ["invA", "invB"], limit=50)]
     assert "claim c1" not in texts                       # invC excluded
     # newest-first across the in-scope investigations
     assert texts == ["claim a2", "claim b1", "claim a1"]
+    # another connection's analysis of the same id is not this one's
+    assert F.recent(_conn(), ["invA"], limit=50) == []
 
 
-def test_recent_claims_respects_limit(tmp_path, monkeypatch):
-    _isolate(tmp_path, monkeypatch)
-    for i in range(5):
-        store.append_claim(_claim("invA", f"c{i}", f"2026-06-0{i+1}T00:00:00Z"))
-    out = store.get_recent_claims_for_investigations(["invA"], limit=2)
-    assert len(out) == 2
-    assert [c.claim_text for c in out] == ["c4", "c3"]   # the 2 newest
+def test_recent_claims_respects_limit():
+    conn = _conn()
+    _book(conn, "invA", *[(f"c{i}", f"2026-06-0{i+1}T00:00:00Z") for i in range(5)])
+    out = F.recent(conn, ["invA"], limit=2)
+    assert [c.statement.text for c in out] == ["c4", "c3"]   # the 2 newest
 
 
-def test_recent_claims_empty_scope_returns_empty(tmp_path, monkeypatch):
-    _isolate(tmp_path, monkeypatch)
-    store.append_claim(_claim("invA", "a", "2026-06-01T00:00:00Z"))
-    assert store.get_recent_claims_for_investigations([], limit=50) == []
+def test_recent_claims_empty_scope_returns_empty():
+    conn = _conn()
+    _book(conn, "invA", ("a", "2026-06-01T00:00:00Z"))
+    assert F.recent(conn, [], limit=50) == []
 
 
-def test_recent_claims_unknown_ids_returns_empty(tmp_path, monkeypatch):
-    _isolate(tmp_path, monkeypatch)
-    store.append_claim(_claim("invA", "a", "2026-06-01T00:00:00Z"))
-    assert store.get_recent_claims_for_investigations(["ghost"], limit=50) == []
+def test_recent_claims_unknown_ids_returns_empty():
+    conn = _conn()
+    _book(conn, "invA", ("a", "2026-06-01T00:00:00Z"))
+    assert F.recent(conn, ["ghost"], limit=50) == []
+    # a prefix of another analysis's id is not that analysis
+    assert F.recent(conn, ["inv"], limit=50) == []
+
+
+def test_an_analysis_reads_back_in_the_order_found_in_the_shape_the_web_reads():
+    conn, inv = _conn(), "inv-" + uuid.uuid4().hex[:6]
+    _book(conn, inv, ("first", "2026-06-01T00:00:00Z"), ("second", "2026-06-01T00:00:00Z"))
+    got = [F.as_evidence(c) for c in F.of_investigation(conn, inv)]
+    assert [g["claim_text"] for g in got] == ["first", "second"]
+    one = got[0]
+    assert set(one) >= {"id", "investigation_id", "hypothesis_id", "claim_text", "sql_source", "metric_used",
+                        "data_freshness", "confidence", "created_at", "owner_feedback", "feedback_note",
+                        "downstream_recommendations", "outcome_status"}
+    assert one["investigation_id"] == inv and one["sql_source"] == "SELECT 1" and one["confidence"] is None
+    assert one["owner_feedback"] is None and one["created_at"] == "2026-06-01T00:00:00Z"
+    assert one["claim_kind"] == "finding" and one["tier"] == "measured"
+    assert C.get(one["id"]).key.startswith(F.key_prefix(conn, inv))
 
 
 # ── an investigation's own notes are not claims (2026-10-14: 134 of theLook's last 500) ──────────
@@ -88,11 +108,13 @@ def test_a_claim_is_cut_where_its_sentence_ends_never_inside_a_figure():
     ]
 
 
-def test_a_stored_spec_or_skip_is_not_read_as_a_claim(tmp_path, monkeypatch):
-    _isolate(tmp_path, monkeypatch)
-    store.append_claim(_claim("invA", "Revenue by country: China leads.", "2026-06-01T00:00:00Z"))
-    for text in ("Investigation Specification: Investigating Revenue.", "Skipped: structured output empty."):
-        store.append_claim(EvidenceClaim(investigation_id="invA", claim_text=text, created_at="2026-06-02T00:00:00Z"))
-    assert [c.claim_text for c in store.get_recent_claims_for_investigations(["invA"])] == [
-        "Revenue by country: China leads."]
-    assert [c.claim_text for c in store.get_claims_for_investigation("invA")] == ["Revenue by country: China leads."]
+def test_a_booked_spec_or_skip_is_not_read_as_a_claim():
+    """Before 2026-10-14 the Record booked an analysis's own notes as open hypotheses; they stay there, unread."""
+    conn = _conn()
+    _book(conn, "invA", ("Revenue by country: China leads.", "2026-06-01T00:00:00Z"))
+    for i, text in enumerate(("Investigation Specification: Investigating Revenue.", "Skipped: structured output empty.")):
+        C.book(C.Claim(kind="hypothesis", tier="said", state="open", statement=C.Statement(text=text),
+                       about=C.About(kind="connection", key=conn), extra={"investigation_id": "invA"}),
+               key=finding_key(conn, "invA", f"note{i}"), conn_id=conn)
+    assert [c.statement.text for c in F.recent(conn, ["invA"])] == ["Revenue by country: China leads."]
+    assert [c.statement.text for c in F.of_investigation(conn, "invA")] == ["Revenue by country: China leads."]

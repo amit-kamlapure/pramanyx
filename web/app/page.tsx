@@ -3,6 +3,8 @@ import { CONNECTORS } from "@/lib/connectors.gen";
 import { BrandBar, PramanyxLogo } from "@/components/ui/brand";
 import { ErrorState } from "@/components/ui/states";
 import { toast } from "@/components/ui/toast";
+import type { PramanyxUIMessage } from "@/lib/chatTurn";
+import { readPastRun } from "@/lib/pastRun";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -68,7 +70,6 @@ function LoadingPanel() {
 const loading = () => <LoadingPanel />;
 const ConfigurePanel    = dynamic(() => import("@/components/ConfigurePanel").then(m => ({ default: m.ConfigurePanel })),    { ssr: false, loading });
 const HistoryPanel      = dynamic(() => import("@/components/HistoryPanel").then(m => ({ default: m.HistoryPanel })),        { ssr: false, loading });
-const HistoryDetailPanel= dynamic(() => import("@/components/HistoryDetailPanel").then(m => ({ default: m.HistoryDetailPanel })), { ssr: false, loading });
 // The Intelligence perspectives are lazily loaded *inside* IntelligenceWorkspace,
 // which fans them into layers of one unified workspace.
 const IntelligenceWorkspace = dynamic(() => import("@/components/IntelligenceWorkspace").then(m => ({ default: m.IntelligenceWorkspace })), { ssr: false, loading });
@@ -482,10 +483,14 @@ function HomeScreen({
   const [homeQ, setHomeQ] = useState("");
   // The router decides by default (2026-11-27), as in the Ask panel and a Data Canvas: a figure is answered quickly, a
   // why or an open question goes deep. Agent pinned every Home question deep, so a one-figure ask ran minutes.
-  const [homeMode, setHomeMode] = useState<AskMode>("ask");
+  // No depth picker (2026-11-30, one product): the conversation decides how far to go, as it does in a canvas and the
+  // Ask panel, and "/agent" asks it to go in depth — said in the box, as the conversation's composer says it.
   const submitHome = () => {
     const q = homeQ.trim();
-    if (q) { onGoToChat(q, homeMode); setHomeQ(""); }
+    if (!q) return;
+    const deep = /^\/agent\b/i.test(q);
+    onGoToChat(deep ? q.replace(/^\/agent\b\s*/i, "") : q, deep ? "investigate" : "ask");
+    setHomeQ("");
   };
 
   useEffect(() => {
@@ -517,17 +522,11 @@ function HomeScreen({
                 value={homeQ}
                 onChange={e => setHomeQ(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitHome(); } }}
-                placeholder="Ask anything about your data"
+                placeholder="Ask anything about your data · /agent to go in depth"
                 rows={1}
                 aria-label="Ask a question about your data"
                 style={{ flex: 1, resize: "none", border: 0, background: "transparent", boxShadow: "none", minHeight: 0 }}
               />
-              <div role="group" aria-label="Answer depth" style={{ display: "flex", gap: 2, padding: 2, background: "var(--bg-0)", borderRadius: "var(--r2)" }}>
-                <Button size="xs" variant={homeMode === "ask" ? "secondary" : "plain"} aria-pressed={homeMode === "ask"}
-                  title="Pramanyx decides how far to go: a figure quickly, a why or an open question in depth" onClick={() => setHomeMode("ask")}>Auto</Button>
-                <Button size="xs" variant={homeMode === "investigate" ? "secondary" : "plain"} aria-pressed={homeMode === "investigate"}
-                  title="A multi-step Agent run" onClick={() => setHomeMode("investigate")}>Agent</Button>
-              </div>
               <Button size="sm" disabled={!homeQ.trim()} onClick={submitHome}>Ask</Button>
             </div>
             <AskRecall connectionId={selectedConn} question={homeQ} onOpen={openAnswer} onRunAgain={submitHome} />
@@ -1027,7 +1026,7 @@ const VALID_LAYERS = new Set<IntelLayer>([
  *  reload). One vocabulary per workspace; a `?layer=` value is honoured only on the
  *  workspace it belongs to, so a stale or foreign value is ignored, not routed to. */
 const OPS_LAYERS = new Set<OpsLayer>(["monitors", "actions", "spend", "security"]);
-const EVALS_LAYERS = new Set<EvalsLayer>(["context", "suites", "runs", "experiments"]);
+const EVALS_LAYERS = new Set<EvalsLayer>(["context", "pairs", "suites", "runs", "experiments"]);
 
 const RECORD_LAYERS = new Set<RecordLayer>(["inquiries", "decisions", "missions", "claims", "corrections"]);
 
@@ -1070,6 +1069,22 @@ export default function Home() {
   const [initialCanvasChatId, setInitialCanvasChatId] = useState<string | null>(null);
   const [showCanvasCreator, setShowCanvasCreator] = useState(false);
   const [selectedHistoryInvId, setSelectedHistoryInvId] = useState<string | null>(null);
+  // The past run chosen (`selectedHistoryInvId`) opens in the one conversation (2026-11-30, `lib/pastRun`): as the
+  // conversation it was asked in, or — asked outside one — as its own messages. It used to open a panel of its own.
+  const [chatRunMessages, setChatRunMessages] = useState<PramanyxUIMessage[] | null>(null);
+  useEffect(() => {
+    if (!selectedHistoryInvId) { setChatRunMessages(null); return; }
+    let live = true;
+    readPastRun(selectedHistoryInvId).then(({ session, messages }) => {
+      if (!live) return;
+      setSelectedChatSessionId(session || null);
+      setChatRunMessages(session ? null : messages);
+      setChatInitialQuestion(undefined);
+      setChatInitialInsightId(undefined);
+      setChatKey(k => k + 1);
+    }).catch(e => toast.error("The run could not be opened", { description: e instanceof Error ? e.message : String(e) }));
+    return () => { live = false; };
+  }, [selectedHistoryInvId]);
   const [selectedChatSessionId, setSelectedChatSessionId] = useState<string | null>(null);
   const [chatKey, setChatKey] = useState(0);
   const [chatInitialQuestion, setChatInitialQuestion] = useState<string | undefined>(undefined);
@@ -1583,7 +1598,8 @@ export default function Home() {
           window.location.search === ""
         ) {
           redirectedHome.current = true;
-          window.location.replace("/chat");
+          // the conversation is the Ask page — one conversation, the same as the Ask panel's and a canvas's (2026-11-30)
+          window.location.replace("/?tab=chat");
         }
       })
       .catch(() => {});
@@ -2146,19 +2162,7 @@ export default function Home() {
                   </>
                 )}
 
-                {selectedHistoryInvId
-                  ? <HistoryDetailPanel
-                      invId={selectedHistoryInvId}
-                      onContinue={(q, m) => {
-                        setSelectedHistoryInvId(null);
-                        setSelectedChatSessionId(null);
-                        setChatInitialQuestion(q);
-                        setChatInitialInsightId(undefined);
-                        setChatInitialMode(m);
-                        setChatKey(k => k + 1);
-                      }}
-                    />
-                  : (
+                {(
                     /* CI-6a — the threads rail beside the panel: the visible half of the
                        session memory CI-1 built. Selection rides the SAME remount
                        mechanism the history restore uses. */
@@ -2192,6 +2196,7 @@ export default function Home() {
                           connectionId={selectedConn}
                           canvasId={activeCanvas?.id}
                           restoreSessionId={selectedChatSessionId}
+                          initialMessages={chatRunMessages}
                           initialQuestion={chatInitialQuestion}
                           initialMode={chatInitialMode}
                           initialInsightId={chatInitialInsightId}
@@ -2470,7 +2475,6 @@ export default function Home() {
         selectedConn={selectedConn}
         onNavigate={t => { handleNavigate(t as NavTab); setShowSearch(false); }}
         onGoToChat={q => { goToChat(q); setShowSearch(false); }}
-        surface={tab}
       />
 
       {/* ── Upgrade / upsell modal — fired by any HTTP-402 capability_locked response ── */}

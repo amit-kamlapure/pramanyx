@@ -162,8 +162,10 @@ def test_quick_answer_path_prepends_the_instructions_block():
     from pramanyx.routers.investigations import _answer_core
     src = inspect.getsource(_answer_core)
     # from the one builder every engine calls (the plan of record, 2026-11-27), which holds the producer
-    assert "_prelude.submit(_build_context" in src and '_instr_sec = _qctx.text("instructions")' in src
-    assert "prompt = _instr_sec + prompt" in src
+    assert "_prelude.submit(_build_context" in src and '_qctx.text("instructions")' in src
+    # since 2026-11-30 no request carries the warehouse: what people wrote travels in `_steering`, which reaches the
+    # typed query and the last resort alike
+    assert '_ask_typed(' in src and '(_steering, history_section)' in src and "                _steering,\n" in src
     from pramanyx.agent import grounding as G
     assert "instructions" in G.KNOWLEDGE_KEYS and any(k == "instructions" for k, *_ in G._BLOCKS)
 

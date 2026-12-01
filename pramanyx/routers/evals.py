@@ -269,12 +269,12 @@ def draw_context_cases(conn_id: str):
 
 @router.get("/evals/metric-bar", dependencies=[gate(Capability.EVAL_SUITE)])
 def get_metric_bar(connection_id: str):
-    """The metric engine's bar on a connection (the metric-views plan's M5): its golden metric-by-dimension questions,
-    the last verdict — the answers right without the metric tool and with it, each question's own — whether the answer
-    path is offered the tool now, and whether a run is under way."""
+    """The metric engine's measurement on a connection: its golden metric-by-dimension questions, the last measurement —
+    how many were answered right and each question's own — and whether a run is under way. The engine itself is always
+    on (2026-11-30); nothing here switches it."""
     from pramanyx.evals import metric_bar as B
     return {"connection": connection_id, "questions": B.questions(connection_id), "verdict": B.latest(connection_id),
-            "offered": B.met(connection_id), "running": B.running(connection_id)}
+            "running": B.running(connection_id)}
 
 
 class MetricBarRunIn(BaseModel):
@@ -283,7 +283,7 @@ class MetricBarRunIn(BaseModel):
 
 @router.post("/evals/metric-bar/{conn_id}/run", dependencies=[gate(Capability.EVAL_SUITE)])
 def run_metric_bar(conn_id: str, body: MetricBarRunIn):
-    """Measure the bar: each golden question answered twice through the real answer path — model calls, a person's
+    """Measure the engine: each golden question answered once through the real answer path — model calls, a person's
     click — in the background. 409 when the connection has no golden metric questions or a run is under way."""
     from pramanyx.evals import metric_bar as B
     if not B.questions(conn_id):

@@ -50,10 +50,14 @@ class FanoutRatioIssue:
     aggregates: list[str] = field(default_factory=list)  # the at-risk additive aggregate expressions
 
     def caveat(self) -> str:
-        aggs = ", ".join(self.aggregates) or "the additive aggregate(s)"
-        return (f"Possible over-count: joining '{self.fanned_table}' on '{self.join_key}' fans out "
-                f"(~{self.ratio:.1f} rows per key), so {aggs} may be inflated. Aggregate the fact at "
-                f"its own grain (pre-aggregate in a CTE) before joining, or use COUNT(DISTINCT …).")
+        """What a reader is told: the fact. What to change is `advice`, said to the model only."""
+        aggs = ", ".join(self.aggregates) or "the totals"
+        return (f"Possible over-count: each '{self.join_key}' matches about {self.ratio:.1f} rows of "
+                f"'{self.fanned_table}', so {aggs} may count the same rows more than once.")
+
+    def advice(self) -> str:
+        return ("Aggregate the fact at its own grain (pre-aggregate in a CTE) before joining, or use "
+                "COUNT(DISTINCT …).")
 
 
 def _qualified(t: exp.Table) -> str:

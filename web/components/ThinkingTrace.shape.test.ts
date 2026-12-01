@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { shapeReading, turnToTraceState } from "@/components/ThinkingTrace";
 import type { ChatTurn } from "@/lib/chatTurn";
+import { DEEP_ANALYSIS_MODE } from "@/lib/api";
 
 describe("the route step's reading of a question's shape", () => {
   it("has a reading for each of the four shapes", () => {
@@ -32,5 +33,16 @@ describe("the route step's reading of a question's shape", () => {
     expect(turnToTraceState({ ...base, deepReport: { question_shape: "describe" } } as unknown as ChatTurn, false).routeReasoning)
       .toBe("Measured what was asked");
     expect(turnToTraceState(base, false).routeReasoning).toBeNull();
+  });
+
+  it("leaves \"Classifying question…\" when the route is decided, not when the turn ends (the canvas, 2026-11-30)", () => {
+    const base = { phases: [], route: null, deepReport: null, queryMode: null, columns: [] } as unknown as ChatTurn;
+    expect(turnToTraceState(base, true).queryMode).toBeNull();
+    const routed = { ...base, route: { depth: "quick", mode: "direct", shape: "describe" } } as unknown as ChatTurn;
+    expect(turnToTraceState(routed, true).queryMode).toBe("direct");
+    expect(turnToTraceState(routed, true).queriesExecuted).toBe(0);
+    expect(turnToTraceState({ ...routed, columns: ["n"] } as unknown as ChatTurn, true).queriesExecuted).toBe(1);
+    expect(turnToTraceState({ ...base, route: { depth: "deep" }, mode: DEEP_ANALYSIS_MODE } as unknown as ChatTurn, true).queryMode)
+      .toBe(DEEP_ANALYSIS_MODE);
   });
 });

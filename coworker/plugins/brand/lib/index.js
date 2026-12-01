@@ -29,6 +29,9 @@ export const WORDS = {
   reload: "Reload",
   details: "Details",
 };
+/** The shell's own name, which the page's tab never shows (`src/tab.js` reads it the same way). */
+export const SHELL_NAME = "DeepSeek Harness";
+
 /** When the quieter lines come, in milliseconds after the card appears. */
 export const SLOW_AFTER = 6000;
 export const STUCK_AFTER = 20000;
@@ -127,6 +130,20 @@ export const SCRIPT = `(function () {
       failed.append(el("div", { "data-pramanyx-why": "" }, W.failedWhy), doors, details);
     }
   }
+  // The tab's name, from the first moment (the user, 2026-11-30: "when refreshed, flashes the DeepSeek harness as the
+  // name in the chrome tab for a split second and then Coworker label appears"): the shell's page is titled with its own
+  // name and the browser half renames it only once it has loaded. This runs as the head is read, and again before any
+  // repaint whenever the shell writes its name: "DeepSeek Harness" alone reads "Coworker", "<conversation> — DeepSeek
+  // Harness" reads "<conversation>", as the browser half writes it (\`src/tab.js\`).
+  var SHELL = ${JSON.stringify(SHELL_NAME)}, TAIL = " — " + SHELL;
+  function nameTab() {
+    var t = document.title || "";
+    if (t === SHELL || t === "") document.title = "Coworker";
+    else if (t.slice(-TAIL.length) === TAIL) document.title = t.slice(0, -TAIL.length).trim() || "Coworker";
+  }
+  nameTab();
+  new MutationObserver(nameTab).observe(document.head || document.documentElement,
+                                        { childList: true, subtree: true, characterData: true });
   var seen = false;
   var watch = new MutationObserver(function () {
     var boot = document.querySelector("[data-dsh-boot]");
@@ -137,11 +154,43 @@ export const SCRIPT = `(function () {
   window.pramanyxBootDress = dress;             // what a check of this screen calls on a card it builds
 })();`;
 
+/** Where the app's faces are served from, and their files (`coworker/fonts.mjs` copies them at build). */
+export const FONTS = "/pramanyx-fonts";
+export const FONT_FILES = { "inter.woff2": "Inter", "source-sans-3.woff2": "Source Sans 3", "jetbrains-mono.woff2": "JetBrains Mono" };
+
+/** The app's three faces, declared for the whole page — the shell's own text and the answer card's — under the names the
+ *  app's tokens read (`--font-inter`, `--font-source-sans`, `--font-jetbrains-mono`), each a variable font as the app
+ *  serves it (2026-11-30: the page had none of them and every line fell back to the system face). */
+export const FACES = `
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("${FONTS}/inter.woff2") format("woff2"); }
+@font-face { font-family: "Source Sans 3"; font-style: normal; font-weight: 200 900; font-display: swap; src: url("${FONTS}/source-sans-3.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("${FONTS}/jetbrains-mono.woff2") format("woff2"); }
+:root { --font-inter: "Inter"; --font-source-sans: "Source Sans 3"; --font-jetbrains-mono: "JetBrains Mono"; }
+`;
+
 /** The rows the page's head takes, before the shell's own scripts. */
 export function bootRows() {
-  return [{ kind: "style", text: STYLE }, { kind: "script", placement: "head", text: SCRIPT }];
+  return [{ kind: "style", text: FACES }, { kind: "style", text: STYLE }, { kind: "script", placement: "head", text: SCRIPT }];
 }
+
+async function serveFont(req, res) {
+  if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }
+  const name = new URL(req.url || "/", "http://x").pathname.slice(FONTS.length + 1);
+  if (!Object.prototype.hasOwnProperty.call(FONT_FILES, name)) { res.writeHead(404); return res.end(); }
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const body = await readFile(new URL(`../fonts/${name}`, import.meta.url));
+    res.writeHead(200, { "content-type": "font/woff2", "cache-control": "public, max-age=86400" });
+    return res.end(req.method === "HEAD" ? undefined : body);
+  } catch {
+    res.writeHead(404);                     // not copied (the app was not built): the system face stands
+    return res.end();
+  }
+}
+
+export const inject = ["webServer"];
 
 export function apply(ctx) {
   ctx.on("webserver/index-inject", (table) => { table.push(...bootRows()); });
+  ctx.effect(() => ctx.webServer.register({ kind: "prefix", path: FONTS, handler: serveFont }), `pramanyx-brand: ${FONTS}`);
 }

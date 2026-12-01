@@ -30,7 +30,13 @@ def door(monkeypatch):
         yield inv._sse("headline", {"headline": "from the conversation"})
         yield inv._sse("done", {})
 
-    async def analyst_job(*a, **kw):
+    async def analyst_job(make, *a, **kw):
+        # every body runs as a job now — a quick turn too, so a refresh does not lose it (2026-11-30); the job's payload
+        # says whose it is, and anything but the analyst's runs its own body
+        if (kw.get("payload") or {}).get("body") != "analyst":
+            async for sse in make():
+                yield sse
+            return
         served.update(body="analyst")
         yield inv._sse("headline", {"headline": "from the analyst"})
         yield inv._sse("done", {})

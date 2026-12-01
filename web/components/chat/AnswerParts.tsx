@@ -32,6 +32,10 @@ const TONE_HUE: Record<string, ChipHue> = {
   good: "positive", warn: "caution", bad: "negative", info: "info", neutral: "muted",
 };
 
+/** A fact's reading, said only as a mark with its meaning on hover. */
+const FACT_MARK: Record<string, string> = { good: "Reads well", warn: "Worth a look", bad: "Reads badly" };
+const FACT_DOT: Record<string, string> = { good: "var(--grn3)", warn: "var(--amb3)", bad: "var(--red3)" };
+
 function FactRows({ part }: { part: Extract<AnswerPart, { kind: "fact_set" }> }) {
   return (
     <div className="flex flex-col gap-1">
@@ -48,8 +52,11 @@ function FactRows({ part }: { part: Extract<AnswerPart, { kind: "fact_set" }> })
           <span className="aug-text-sm min-w-0" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>
             {f.value}
           </span>
-          {f.status && TONE_HUE[f.status] && (
-            <StatusChip hue={TONE_HUE[f.status]} strength="soft">{f.status}</StatusChip>
+          {/* the model's reading of a figure as a mark, never its word: "good" beside every revenue figure said nothing
+              (2026-11-30); "info" and "neutral" are no reading at all */}
+          {f.status && FACT_MARK[f.status] && (
+            <span aria-label={FACT_MARK[f.status]} title={FACT_MARK[f.status]} data-testid="fact-mark"
+              style={{ width: 6, height: 6, borderRadius: 3, flexShrink: 0, alignSelf: "center", background: FACT_DOT[f.status] }} />
           )}
         </div>
       ))}

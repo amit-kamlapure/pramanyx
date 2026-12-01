@@ -653,11 +653,11 @@ export function ResultsGrid({
               const isPinned = ci < pinCount;
               // what shows at rest, and what only where the pointer (or the keyboard) is: the sort and the ▾ at the head's
               // right edge, each drawn while it is in force — a sort, a filter, an open menu — so nothing in force is hidden
-              const onHover = "hidden group-hover:inline-flex group-focus-within:inline-flex";
+              const onHover = "hidden group-hover/head:inline-flex group-focus-within/head:inline-flex";
               return (
                 <div
                   key={header.id}
-                  className="group"
+                  className="group/head"
                   data-testid="grid-col-head"
                   style={{
                     ...cellBase, width: header.getSize(), flexShrink: 0,

@@ -46,7 +46,7 @@ const LANE_ICON: Record<LaneId, IconName> = { for_you: "user", decide: "check", 
 const SOURCE_ICON: Record<string, IconName> = {
   access_request: "key", access_answer: "lock", mention: "message",
   [STAGED_CHANGE]: "bolt", automation_approval: "recurring", paused_run: "run", automation_broken: "warning",
-  agent_alert: "agents", monitor_alert: "monitor",
+  agent_alert: "agents", monitor_alert: "monitor", figure_moved: "scales",
 };
 const RAIL_MIN = 220, RAIL_MAX = 520, RAIL_DEFAULT = 280;
 /** How long "Not now" sets a review row aside. */
@@ -329,6 +329,9 @@ function WaitingPage({ r, onOpenRun, done }: {
         )}
         {r.source === "monitor_alert" && (
           <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=monitors")}>Open its monitor <Icon name="external" size={12} /></Button>
+        )}
+        {r.source === "figure_moved" && (
+          <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=evals&layer=pairs")}>Open the answer pairs <Icon name="external" size={12} /></Button>
         )}
         {r.source === "paused_run" && onOpenRun && (
           <Button size="xs" variant="outline" onClick={() => onOpenRun(r.id)}>Open the analysis <Icon name="external" size={12} /></Button>

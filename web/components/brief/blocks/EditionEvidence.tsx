@@ -4,21 +4,14 @@
  * Arc BC (ROADMAP §3.67) — where an edition's numbers come from, and the question box under it.
  *
  * Every cited number and every block's "source" opens its source here, in a panel beside the page — never a pop-up:
- * what it is, how it was measured, its status, what the guards said, the SQL, and every row (Copy and CSV). The
- * question box asks the Briefing's quick answer about what is on screen — the whole edition, or the one part "Ask about
- * this" pointed it at — and writes the answer under the page.
+ * what it is, how it was measured, its status, what the guards said, the SQL, and every row (Copy and CSV). Questions
+ * about the edition are asked in the one Ask panel beside the page (2026-11-30), not here.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
 
-import { BRIEFING_SURFACE } from "@/components/brief/BriefAskPanel";
-import { PartsMessage } from "@/components/chat/PartsMessage";
 import { TableActions, rawCells } from "@/components/TableActions";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import type { EditionSource } from "@/lib/api";
-import { projectThread, newSessionId } from "@/lib/chatTurn";
-import { fmtValue, partFocus, type AskedPart } from "@/lib/briefingEdition";
-import { usePramanyxChat } from "@/lib/usePramanyxChat";
+import { fmtValue } from "@/lib/briefingEdition";
 
 const KIND: Record<string, string> = {
   check: "a check the guide keeps, measured for the range and the ranges before",
@@ -95,89 +88,5 @@ export function EditionEvidence({ source, used, onPick, onClose }: {
         </>
       )}
     </div>
-  );
-}
-
-/** A question about the edition on screen, answered under the page by the Briefing's quick answer — about the whole
- *  edition, or about the one part a reader pointed it at with "Ask about this" (ROADMAP §6 item 46). */
-export function EditionAsk({ connectionId, schema, canvasId, periodKey, reader, seed, onDeeper, about, onClearAbout }: {
-  connectionId: string;
-  schema?: string;
-  /** A Data Canvas's edition: the answer reads the canvas's tables and its edition. */
-  canvasId?: string;
-  /** `range:<preset>:<start>..<last day>` — with the reader it names the edition the answer reads. */
-  periodKey: string;
-  reader: string;
-  /** A question to ask at once (a decision's Deep analysis, with no deep analysis to hand it to). */
-  seed?: string;
-  onDeeper?: (q: string) => void;
-  /** The part the next question is about, and ``n``, the clicks that pointed it here: each brings the box into view. */
-  about?: (AskedPart & { n: number }) | null;
-  /** Point the ask back at the whole edition. */
-  onClearAbout?: () => void;
-}) {
-  const [sessionId] = useState(() => newSessionId());
-  const edition = `${periodKey}@${reader || "_organisation"}`;
-  const { messages, sendMessage, status, error } = usePramanyxChat({
-    connectionId, sessionId,
-    body: { depth: "quick", schema: schema ?? null, canvas_id: canvasId ?? null, surface: BRIEFING_SURFACE,
-            brief_period: edition },
-  });
-  const streaming = status === "submitted" || status === "streaming";
-  const [draft, setDraft] = useState(seed ?? "");
-  const turns = useMemo(() => projectThread(messages, {
-    streaming, transportError: status === "error" ? (error?.message ?? "The answer failed.") : null,
-  }), [messages, streaming, status, error]);
-  // A part was pointed at, from wherever it is on the page: the box comes into view, ready to type in.
-  const box = useRef<HTMLElement>(null);
-  const field = useRef<HTMLInputElement>(null);
-  const summoned = about?.n ?? 0;
-  useEffect(() => {
-    if (!summoned) return;
-    box.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-    field.current?.focus({ preventScroll: true });
-  }, [summoned]);
-  const send = (q: string) => {
-    if (!q.trim() || streaming) return;
-    setDraft("");
-    // the part rides THIS turn's body as its focus; the server reads what it grounds on from the edition it kept
-    void sendMessage({ text: q.trim(), metadata: { mode: "ask" } },
-      about ? { body: { focus: partFocus(about, edition) } } : undefined);
-  };
-  return (
-    <section ref={box} data-testid="edition-ask" style={{ marginTop: 22 }}>
-      {turns.map(({ turn, assistantMsg }) => (
-        // an answer asked of the edition, on its own surface rather than in a dashed outline (2026-11-20, borders are the exception)
-        <div key={turn.id} style={{ margin: "14px 0", padding: "14px 16px", background: "var(--bg-2)", borderRadius: "var(--r3)" }}>
-          {/* what the turn was about, as the server read it — and said when the body answering did not read it */}
-          {turn.route?.subject && (
-            <p data-testid="edition-ask-answered-about" className="aug-fs-xs" style={{ color: "var(--t3)", margin: "0 0 8px" }}>
-              {turn.route.subject.said}{turn.route.subject.carried ? "" : " · this answer did not read it"}
-            </p>
-          )}
-          <PartsMessage turn={turn} message={assistantMsg} connectionId={connectionId}
-            onFollowUp={(q: string) => send(q)} onDeeper={(q: string) => onDeeper?.(q)} />
-        </div>
-      ))}
-      {about && (
-        <div style={{ display: "flex", padding: "0 0 6px" }}>
-          <div data-testid="edition-ask-part" className="aug-fs-xs" style={{
-            display: "flex", alignItems: "center", gap: 5, minWidth: 0, maxWidth: "100%", padding: "2px 8px",
-            borderRadius: "var(--r2)", background: "var(--blue1)", color: "var(--blue5)",
-          }}>
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Asking about “{about.words}”</span>
-            <Button variant="ghost" size="icon-xs" onClick={() => onClearAbout?.()} title="Ask about the whole edition"
-              aria-label="Ask about the whole edition" data-testid="edition-ask-part-clear"
-              className="aug-fs-sm h-auto w-auto p-0 hover:bg-transparent dark:hover:bg-transparent"
-              style={{ marginLeft: 2, opacity: .6, lineHeight: 1, color: "inherit" }}>×</Button>
-          </div>
-        </div>
-      )}
-      <div style={{ display: "flex", gap: 8 }}>
-        <Input ref={field} value={draft} aria-label="Ask about this edition" placeholder="Ask about this week — answered here, from the data"
-          onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter") send(draft); }} />
-        <Button disabled={streaming || !draft.trim()} onClick={() => send(draft)}>{streaming ? "Answering…" : "Ask"}</Button>
-      </div>
-    </section>
   );
 }

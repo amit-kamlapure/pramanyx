@@ -39,14 +39,25 @@ describe("the drawer beside an answer's chart", () => {
     expect(within(picker).getByRole("group", { name: "Fields" })).toHaveTextContent(/Month/i);
     fireEvent.click(within(picker).getByRole("option", { name: /Month/i }));
     await waitFor(() => expect(lastShown(onConfigChange)?.split).toBe("month"));
+    // what is drawn changed (a field split it): drawn as a dashboard draws a card
+    expect(screen.getByTestId("shared-drawing")).toBeInTheDocument();
     // kept as the answer's setup, rows only: never summed, never put in other buckets
     expect(lastShown(onConfigChange)).toMatchObject({ as: "bar", x: "channel", summed: false, bucket: "" });
     // a click inside the list is the list's: the drawer stays open
     expect(screen.getByRole("dialog", { name: "Edit visualization" })).toBeInTheDocument();
     fireEvent.click(within(screen.getByTestId("viz-channel-color")).getByRole("button", { name: /^Take .* off Color$/ }));
     await waitFor(() => expect(lastShown(onConfigChange)?.split).toBe(""));
-    // set up in the editor, it is drawn as a dashboard draws a card
-    expect(screen.getByTestId("shared-drawing")).toBeInTheDocument();
+    // back to what the answer draws: the answer's own chart again, never a second drawing of it
+    expect(screen.queryByTestId("shared-drawing")).toBeNull();
+  });
+
+  it("keeps the answer's own chart when the labels are switched on: titles, height and axis stay (2026-11-30)", async () => {
+    const onConfigChange = vi.fn<(c: VizConfig) => void>();
+    render(<ResultChartCard columns={COLUMNS} rows={ROWS} chartType="bar" editorKey="answer-labels" onConfigChange={onConfigChange} />);
+    const d = await drawer("answer-labels");
+    fireEvent.click(within(d).getByRole("switch", { name: /labels/i }));
+    await waitFor(() => expect(onConfigChange).toHaveBeenCalled());
+    expect(screen.queryByTestId("shared-drawing")).toBeNull();
   });
 
   it("swaps a bar's axes from between them: a ranking drawn lying down stands up", async () => {

@@ -4,6 +4,7 @@
  * their browser: whether it is open, which conversations are open as tabs, and which one is in front. The conversations
  * themselves are the platform's (`/chat-sessions`), so the Ask page lists the same ones at full size.
  */
+import { SIDE_PANE_DEFAULT_W } from "@/lib/sidePane";
 import { useSyncExternalStore } from "react";
 
 import { newSessionId } from "@/lib/chatTurn";
@@ -167,7 +168,7 @@ const WIDTH_KEY = "pramanyx_ask_panel_width";
  *  up too much space.. reduce it by 20%"), and can be dragged from 288 to 760. */
 export const PANEL_MIN_W = 288;
 export const PANEL_MAX_W = 760;
-export const PANEL_DEFAULT_W = 368;
+export const PANEL_DEFAULT_W = SIDE_PANE_DEFAULT_W;   // one width beside the page, as the coworker's pane (2026-11-30)
 
 let width: number | null = null;
 const widthListeners = new Set<() => void>();

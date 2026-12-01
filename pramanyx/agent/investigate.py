@@ -10484,7 +10484,11 @@ def ada_synthesize(state: AgentState) -> dict:
         recommended_actions=[r["action"] for r in answer_report["recommendations"]],
     )
 
-    # ── Persist evidence claims to the ledger ────────────────────────────────
+    # ── The findings the report's receipt books into the Record ──────────────
+    # Handed on, never staged: the deep report's receipt books them as claims with itself as their run warrant
+    # (`record/writers.book_deep_findings`). Each id is derived from the run, the phase and the finding, so the same
+    # report receipted twice restates the same claims (2026-11-30: the evidence store folded into the Record).
+    deep_findings: list[dict] = []
     investigation_id = state.get("investigation_id") or ""
     if investigation_id:
         try:
@@ -10493,7 +10497,6 @@ def ada_synthesize(state: AgentState) -> dict:
                 extract_claims_from_ada_phases,
                 extract_claims_from_report,
             )
-            from pramanyx.evidence import store as _ev_store
 
             completed_ts = datetime.now(timezone.utc).isoformat()
 
@@ -10513,17 +10516,16 @@ def ada_synthesize(state: AgentState) -> dict:
                     query_history=qh,
                     completed_at=completed_ts,
                 )
-
-            for claim in claims:
-                _ev_store.append_claim(claim)
+            deep_findings = [c.model_dump() for c in claims]
 
         except Exception as _exc:
             from pramanyx.kernel.errors import tolerate
-            tolerate(_exc, "evidence-ledger capture is non-critical; never break the "
+            tolerate(_exc, "extracting the findings the Record books is non-critical; never break the "
                            "investigation output", counter="deep_analysis.evidence_ledger")
 
     return {
         "answer_report": answer_report,
         "report": legacy_report,
         "investigation_phases": phases,
+        "deep_findings": deep_findings,
     }

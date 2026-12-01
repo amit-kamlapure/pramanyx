@@ -16,6 +16,7 @@
  * It floats over the page, as the repo's other pickers do (`ColumnValuePicker`): drawn into the body at the button's
  * place, so a table's own scroll box cannot clip it, with a backdrop that closes it.
  */
+import { portalRoot } from "@/lib/hostRoot";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
@@ -334,5 +335,7 @@ export function ColumnFilterMenu(props: ColumnFilterMenuProps) {
       </div>
     </>
   );
-  return typeof document === "undefined" ? null : createPortal(menu, document.body);
+  // into `<body>`, or under the element a host keeps the app's components in (`lib/hostRoot.ts`), where its tokens are
+  const host = portalRoot();
+  return host ? createPortal(menu, host) : null;
 }

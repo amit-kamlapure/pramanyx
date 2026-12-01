@@ -760,10 +760,16 @@ def backing_from(entity: OntologyEntity, alias: str) -> str:
         raise ObjectQueryRefused(f"object type {entity.id} has no backing to read from")
     # Arc OC-7 — the reader's objects only: every door reads an entity's rows through here, so a row policy holds on
     # the anchor, every joined link, every EXISTS and every pre-aggregation alike (off: exactly as before)
-    from pramanyx.ontology.security import row_condition
+    from pramanyx.ontology.security import masked, row_condition
     allowed = row_condition(entity, "__rp")
     if allowed is not None:
-        return f"(SELECT * FROM {object_from(entity, '__rp')} WHERE {allowed}) AS {alias}"
+        # a column masked for this reader is read as empty, never read: `*` read one the query never asked for, and the
+        # SQL door refused the whole statement (2026-11-30: "how many orders by status" refused for total_amount)
+        hidden = {prop for prop in (entity.sensitive or {}) if masked(entity, prop)}
+        cols = "*" if not hidden else ", ".join(
+            (f"NULL AS {name}" if name in hidden else f"__rp.{name}")
+            for name, p in (entity.properties or {}).items() if not p.is_derived)
+        return f"(SELECT {cols or '*'} FROM {object_from(entity, '__rp')} WHERE {allowed}) AS {alias}"
     return source
 
 

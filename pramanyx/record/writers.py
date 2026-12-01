@@ -10,8 +10,8 @@ all five are here now. The first two ride the spines already running:
   user-facing answer (chat · deep analysis · monitor · the conversation's ``run_sql``) is receipted,
   so :func:`book_from_receipt` there books every answer's claim by construction: an *observation*
   when the answer concluded something with a query behind it, warranted by the receipt; and for a
-  deep analysis its *findings* beside it, read from the evidence ledger the analysis filled a
-  moment earlier. A finding with its own SQL is ``measured``; one the narrator stated without a
+  deep analysis its *findings* beside it, handed over by the receipt's writer as the analysis's
+  synthesis extracted them (until 2026-11-30 they were staged in a store of their own first). A finding with its own SQL is ``measured``; one the narrator stated without a
   query is booked as what it is — a ``hypothesis`` at tier ``said`` — never raised by wording.
 - **the daily re-check** — `answer/recheck.py` re-runs each recent answer's query; when the numbers
   moved, :func:`restate_answer_observation` restates the observation (a new version, the old text
@@ -124,48 +124,72 @@ def book_answer_observation(*, kind: str, natural_key: str, receipt_id: str, con
 
 
 def book_deep_findings(*, investigation_id: str, connection_id: str, receipt_id: str,
-                       agent: Optional[dict] = None, about: Optional[dict] = None) -> list[str]:
-    """Book a deep analysis's findings from the evidence ledger it filled: a finding with its own
-    query is ``measured`` on the report's receipt; one without is a ``hypothesis`` at tier
-    ``said``, open. Returns the artifact ids booked (restated when the same finding was booked
-    before — a partial report followed by the full one)."""
+                       findings: Optional[list] = None, agent: Optional[dict] = None,
+                       about: Optional[dict] = None) -> list[str]:
+    """Book a deep analysis's findings — handed over by its receipt's writer as synthesis extracted
+    them (`evidence/linker`, EvidenceClaims or their dicts) — into the Record: a finding with its own
+    query is ``measured`` on the report's receipt; one without is a ``hypothesis`` at tier ``said``,
+    open. Returns the artifact ids booked (restated when the same finding was booked before — a
+    partial report followed by the full one: each finding's id is derived from the run, the phase and
+    the finding, so its key is the same both times)."""
     if not (investigation_id and connection_id and receipt_id):
         return []
-    from pramanyx.evidence.store import get_claims_for_investigation
-    author, author_kind = _author(agent)
+    from pramanyx.evidence.models import EvidenceClaim
     out: list[str] = []
-    for ev in get_claims_for_investigation(investigation_id):
+    for position, raw in enumerate(findings or []):
+        ev = raw if isinstance(raw, EvidenceClaim) else EvidenceClaim.model_validate(raw)
+        if ev.investigation_id and ev.investigation_id != investigation_id:
+            continue
         text = (ev.claim_text or "").strip()
         if not text:
             continue
-        common: dict[str, Any] = dict(
-            about=_about(connection_id, about),
-            statement=_claims.Statement(text=text[:1000],
-                                        metric=ev.metric_used or str((about or {}).get("metric") or ""),
-                                        object_set=_object_set(about)),
-            status="Provisional", as_of=(ev.data_freshness or ev.created_at or "")[:10] or _today(),
-            author=author, author_kind=author_kind,
-            extra={"investigation_id": investigation_id, "evidence_claim_id": ev.id,
-                   **({"phase": ev.hypothesis_id} if ev.hypothesis_id else {})},
-        )
-        if ev.sql_source:
-            claim = _claims.Claim(kind="finding", tier="measured",
-                                  warrants=[_claims.Warrant(kind="run", ref=receipt_id,
-                                                            detail=ev.sql_source[:400])], **common)
-        else:
-            common["extra"]["why_hypothesis"] = ("the deep analysis stated it without a query of its "
-                                                "own behind it; a run or a person raises it")
-            claim = _claims.Claim(kind="hypothesis", tier="said", state="open", **common)
+        claim = deep_finding_claim(ev, investigation_id=investigation_id, connection_id=connection_id,
+                                   receipt_id=receipt_id, agent=agent, about=about)
+        claim.extra["position"] = position
         out.append(_claims.book(claim, key=finding_key(connection_id, investigation_id, ev.id),
                                 conn_id=connection_id))
     return out
 
 
+def deep_finding_claim(ev: Any, *, investigation_id: str, connection_id: str, receipt_id: str = "",
+                       agent: Optional[dict] = None, about: Optional[dict] = None) -> "_claims.Claim":
+    """One finding of a deep analysis as the claim the Record holds: ``measured`` on ``receipt_id``
+    when it has its own query and a receipt stands behind it, else a ``hypothesis`` at tier ``said``,
+    open. What the finding's wire shape carries that a claim has no field for rides in ``extra`` —
+    the whole query (a run warrant keeps only its first 400 characters), when it was found, the run's
+    completion time — so the evidence routes read it back as it was given (`record/deep_findings`)."""
+    author, author_kind = _author(agent)
+    text = (ev.claim_text or "").strip()
+    common: dict[str, Any] = dict(
+        about=_about(connection_id, about),
+        statement=_claims.Statement(text=text[:1000],
+                                    metric=ev.metric_used or str((about or {}).get("metric") or ""),
+                                    object_set=_object_set(about)),
+        status="Provisional", as_of=(ev.data_freshness or ev.created_at or "")[:10] or _today(),
+        author=author, author_kind=author_kind,
+        extra={"investigation_id": investigation_id, "evidence_claim_id": ev.id,
+               **({"phase": ev.hypothesis_id} if ev.hypothesis_id else {}),
+               **({"sql": ev.sql_source} if ev.sql_source else {}),
+               **({"found_at": ev.created_at} if ev.created_at else {}),
+               **({"data_freshness": ev.data_freshness} if ev.data_freshness else {})},
+    )
+    if ev.sql_source and receipt_id:
+        return _claims.Claim(kind="finding", tier="measured",
+                             warrants=[_claims.Warrant(kind="run", ref=receipt_id, detail=ev.sql_source[:400])],
+                             **common)
+    common["extra"]["why_hypothesis"] = (
+        "the deep analysis stated it without a query of its own behind it; a run or a person raises it"
+        if not ev.sql_source else
+        "its query ran, but no receipt of the run was kept to warrant it; a run or a person raises it")
+    return _claims.Claim(kind="hypothesis", tier="said", state="open", **common)
+
+
 def book_from_receipt(*, kind: str, natural_key: str, receipt_id: Optional[str], connection_id: str,
                       question: str, headline: str, sql: str, metrics_used: Optional[list[str]] = None,
                       agent: Optional[dict] = None, canvas_id: str = "",
-                      payload_extra: Optional[dict] = None) -> dict:
-    """The receipt writer's one call: ``{"observation": id|None, "findings": [ids]}``."""
+                      payload_extra: Optional[dict] = None, findings: Optional[list] = None) -> dict:
+    """The receipt writer's one call: ``{"observation": id|None, "findings": [ids]}``. ``findings`` are a deep
+    report's, as synthesis extracted them; booked only on a deep report's receipt that is not partial."""
     out: dict[str, Any] = {"observation": None, "findings": []}
     if not receipt_id:
         return out
@@ -180,7 +204,7 @@ def book_from_receipt(*, kind: str, natural_key: str, receipt_id: Optional[str],
     if kind == DEEP_REPORT_KIND and extra.get("investigation_id") and not extra.get("partial"):
         out["findings"] = book_deep_findings(investigation_id=str(extra["investigation_id"]),
                                              connection_id=connection_id, receipt_id=receipt_id,
-                                             agent=agent, about=about)
+                                             findings=findings, agent=agent, about=about)
         # the run reached its inquiry before this receipt was written: what it established goes there now
         try:
             from pramanyx.record.inquiry import attach_run_claims
@@ -539,6 +563,10 @@ def book_usage_claims(*, connection_id: str, candidates, source: str = "", schem
         key = _claims.claim_key("usage", connection_id, c.kind, digest[:16])
         text = _USAGE_SAYS.get(c.kind, "People's queries show: {proposal}").format(subject=subject, proposal=proposal)[:1000]
         prior = _claims.latest(key)
+        if c.kind == "synonym":
+            # the word itself is kept where every synonym is (the vocabulary, source mined) — the claim is its evidence
+            from pramanyx.ontology.vocabulary import add_mined_synonym
+            add_mined_synonym(connection_id, subject, proposal, note=f"seen in people's own queries ({key})")
         if prior is not None and prior.state != "withdrawn" and prior.statement.text == text:
             already += 1
             continue
@@ -594,6 +622,22 @@ def definition_key(connection_id: str, term: str, area: str = "") -> str:
     if definition_term(area):
         parts.append("in-" + definition_term(area))
     return _claims.claim_key("definition", *parts)
+
+
+def _definition_words_follow(connection_id: str, term: str, area: str, aliases: Optional[list[str]], tier: str,
+                             by: str) -> None:
+    """A Definition's other names are kept in the vocabulary, the one synonym store (2026-11-30), at the source its tier
+    carries: ``aliases`` the whole list (a word dropped from it is withdrawn there), None to keep the list and lift it to
+    the tier's source. The claim holds what the word means; it no longer holds its other names."""
+    from pramanyx.ontology.vocabulary import set_definition_aliases
+    set_definition_aliases(connection_id, term, area, aliases, tier=tier, by=by)
+
+
+def _fold_first(connection_id: str) -> None:
+    """Before a Definition is written anew without its old ``extra.aliases``, those names are folded into the
+    vocabulary (once per connection; `vocabulary.fold_definition_aliases`)."""
+    from pramanyx.ontology.vocabulary import fold_definition_aliases
+    fold_definition_aliases(connection_id)
 
 
 #: What a Definition may link to — its related assets: every kind Discover lists (2026-11-23, the Page editor: "Add
@@ -700,6 +744,7 @@ def write_definition(*, connection_id: str, term: str, text: str, by: str,
     if not (term and text and by):
         raise ValueError("a definition names its word, says what it means, and is a person's")
     _check_pictures(connection_id, text)
+    _fold_first(connection_id)
     key = definition_key(connection_id, term, area)
     prior = _claims.latest(key)
     live = prior if prior is not None and prior.state != "withdrawn" else None   # a withdrawn word is written anew
@@ -707,9 +752,9 @@ def write_definition(*, connection_id: str, term: str, text: str, by: str,
         raise NotTheOwner(f"this definition is {live.owner}'s; a change from anyone else is a suggested edit")
     published = live is not None and live.tier == "approved"
     tier = ("approved" if published else "declared") if by_person else "said"
-    extra = {**(live.extra if live else {}),
+    # its other names are the vocabulary's (`_definition_words_follow`); an older version's ``aliases`` is not carried on
+    extra = {**{k: v for k, v in (live.extra if live else {}).items() if k != "aliases"},
              "term": term[:120], "area": area[:120],
-             "aliases": _clean_aliases(aliases if aliases is not None else (live.extra.get("aliases") if live else [])),
              "links": _clean_links(links if links is not None else (live.extra.get("links") if live else [])),
              "description": _clean_description(description if description is not None
                                                else (live.extra.get("description") if live else "")),
@@ -727,8 +772,11 @@ def write_definition(*, connection_id: str, term: str, text: str, by: str,
         owner=(live.owner if live and live.owner else (by if by_person else "")), author=by,
         author_kind="person" if by_person else "system", warrants=warrants, extra=extra,
     )
-    return _claims.restate(key, claim, conn_id=connection_id) if prior else \
+    cid = _claims.restate(key, claim, conn_id=connection_id) if prior else \
         _claims.book(claim, key=key, conn_id=connection_id)
+    _definition_words_follow(connection_id, term, area, _clean_aliases(aliases) if aliases is not None else None, tier,
+                             by)
+    return cid
 
 
 def suggest_definition_edit(*, connection_id: str, term: str, by: str, area: str = "", text: str = "",
@@ -784,10 +832,12 @@ def draft_definition_for(*, connection_id: str, term: str, text: str, person: st
         about=_claims.About(kind="connection", key=connection_id),
         statement=_claims.Statement(text=text[:4000]),
         owner=person, author="agent:coworker", author_kind="agent",
-        extra={"term": term[:120], "area": area[:120], "aliases": _clean_aliases(aliases), "links": _clean_links(links),
+        extra={"term": term[:120], "area": area[:120], "links": _clean_links(links),
                "drafted_by_agent": True, "drafted_for": person, **({"why": why[:400]} if why else {})},
     )
+    _fold_first(connection_id)
     cid = _claims.restate(key, claim, conn_id=connection_id) if prior else _claims.book(claim, key=key, conn_id=connection_id)
+    _definition_words_follow(connection_id, term, area, _clean_aliases(aliases), "said", person)
     return {"made": "draft", "owner": person, "claim_id": cid}
 
 
@@ -845,7 +895,10 @@ def approve_definition(*, connection_id: str, term: str, by: str, area: str = ""
     new.warrants = [*prior.warrants, _claims.Warrant(kind="attestation", ref=f"approval:{by}",
                                                      detail=f"approved as written by {by} on {_today()}")]
     new.extra = {**prior.extra, "approved_by": by, "approved_on": _today()}
-    return _claims.restate(key, new, conn_id=connection_id)
+    cid = _claims.restate(key, new, conn_id=connection_id)
+    _fold_first(connection_id)
+    _definition_words_follow(connection_id, str(prior.extra.get("term") or term), area, None, "approved", by)
+    return cid
 
 
 def unpublish_definition(*, connection_id: str, term: str, by: str, area: str = "") -> Optional[str]:
@@ -925,7 +978,11 @@ def withdraw_definition(*, connection_id: str, term: str, by: str, reason: str =
     new.state = "withdrawn"
     new.valid_until = _today()
     new.extra = {**prior.extra, "withdrawn_by": by or "a person", "withdrawn_reason": (reason or "")[:400]}
-    return _claims.restate(key, new, conn_id=connection_id)
+    cid = _claims.restate(key, new, conn_id=connection_id)
+    from pramanyx.ontology.vocabulary import withdraw_definition_aliases
+    withdraw_definition_aliases(connection_id, str(prior.extra.get("term") or term), area, by=by or "a person",
+                                why=reason or "the Definition was taken away")
+    return cid
 
 
 def definitions_of(connection_id: str, term: str) -> list[_claims.Claim]:

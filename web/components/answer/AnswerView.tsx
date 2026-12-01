@@ -20,6 +20,7 @@ import { type ReactNode, useState } from "react";
 
 import { Exhibit, caveatChip, type ExhibitFinding, type ShowSource } from "@/components/answer/AnswerExhibit";
 import { FigureSkeleton, HeadlineSkeleton, ResultFigure } from "@/components/answer/ResultFigure";
+import type { VizConfig } from "@/components/charts/vizConfig";
 import { Brief, BriefBullets, BriefHeadline, BriefProse, BriefSection } from "@/components/brief/Brief";
 import { AnswerLead } from "@/components/chat/AnswerLead";
 import { AnswerProse, readsAsProse } from "@/components/chat/AnswerProse";
@@ -27,8 +28,9 @@ import { Chip, Figure, Figures, Label, ROW, Tally } from "@/components/clarity/k
 import { FindingFigures, isOneRecord } from "@/components/FindingFigures";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { type AnswerEnvelope, pathWords, unsaidCaveats } from "@/lib/answerEnvelope";
-import { formatCount } from "@/lib/format";
+import { type AnswerEnvelope, unsaidCaveats } from "@/lib/answerEnvelope";
+import { AnswerParts } from "@/components/chat/AnswerParts";
+import type { AnswerPart } from "@/lib/chatTurn";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { safePartial } from "@/lib/useReveal";
 
@@ -72,6 +74,10 @@ export interface AnswerViewProps {
   connectionId?: string;
   onShowSource?: ShowSource;
   onFollowUp?: (question: string) => void;
+  /** The one grid's chart pencil and the chart as a person set it up (`ResultFigure`): a host that keeps chart choices
+   *  elsewhere — the coworker's card, whose editor opens beside its conversation — says where. Left out, the chart's own. */
+  chartEdit?: (() => void) | null;
+  chartSettings?: VizConfig | null;
   testId?: string;
 }
 
@@ -98,32 +104,26 @@ function Body({ text, streaming }: { text: string; streaming: boolean }) {
 
 /** The one grid an answer rests on: one record is its figures in a line (only those its words leave out), anything more
  *  its chart or table, said as computed from the executed query. */
-function Grid({ answer, pending, said, connectionId, onShowSource, note }: {
+function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEdit, chartSettings }: {
   answer: AnswerEnvelope; pending: boolean; said: string; connectionId?: string; onShowSource?: ShowSource; note: string[];
+  chartEdit?: (() => void) | null; chartSettings?: VizConfig | null;
 }) {
   const grid = answer.grid;
   if (!grid || !grid.columns.length) return pending ? <FigureSkeleton /> : null;
   if (!pending && isOneRecord(grid.columns, grid.rows)) {
     return <FindingFigures columns={grid.columns} row={grid.rows[0] ?? []} answer={said} />;
   }
-  const n = grid.rows.length;
   const sql = answer.provenance.sql[answer.provenance.sql.length - 1] ?? null;
   return (
     <div data-testid="answer-exhibit" className="flex flex-col gap-1.5" style={{ minWidth: 0 }}>
       <ResultFigure question={answer.question} columns={grid.columns} rows={grid.rows} sql={sql}
         chartType={answer.chart?.chart_type ?? null} chartConfig={answer.chart?.chart_config} shape={answer.provenance.path.kind}
-        streaming={pending} connectionId={connectionId} onShowSource={onShowSource} />
-      {!pending && (
-        <div className="aug-fs-xs" data-testid="answer-computed-label" style={{ ...ROW, gap: 6, color: "var(--t3)" }}>
-          <span style={{ background: "var(--gray-a3)", borderRadius: "var(--r-chip)", padding: "0 6px", color: "var(--t2)", lineHeight: "16px" }}>
-            Computed
-          </span>
-          <span>
-            {["from the executed query", `${formatCount(n)} ${n === 1 ? "row" : "rows"}`,
-              answer.provenance.tables_used.length ? `reads ${answer.provenance.tables_used.join(", ")}` : "", ...note]
-              .filter(Boolean).join(" · ")}
-          </span>
-        </div>
+        streaming={pending} connectionId={connectionId} onShowSource={onShowSource}
+        chartEdit={chartEdit} chartSettings={chartSettings} key={chartSettings ? JSON.stringify(chartSettings) : undefined} />
+      {/* No "Computed" label under the result (the user, 2026-11-30: "Remove the Computed label too"): the chart card
+          says its source and rows; what the result is, is on the receipt. A note about where it came from stays. */}
+      {!pending && note.length > 0 && (
+        <div className="aug-fs-xs" data-testid="answer-grid-note" style={{ ...ROW, gap: 6, color: "var(--t3)" }}>{note.join(" · ")}</div>
       )}
     </div>
   );
@@ -175,7 +175,7 @@ export function AnswerOnward({ followups, onFollowUp, children }: {
 
 export function AnswerView({
   answer, layout = "compact", live, animate = false, findings, resultsTotal, standsOut = [], showGrid = true, gridNote = [],
-  alert, bodyNote, meta, drawn, evidence, how, onward, foot, connectionId, onShowSource, onFollowUp, testId,
+  alert, bodyNote, meta, drawn, evidence, how, onward, foot, connectionId, onShowSource, onFollowUp, chartEdit, chartSettings, testId,
 }: AnswerViewProps) {
   const pending = !!live?.pending;
   const bodyStreaming = !answer.body && live?.body != null && live.body !== "";
@@ -183,8 +183,6 @@ export function AnswerView({
   const said = [answer.headline, answer.body].filter(Boolean).join(" ");
   const caveats = pending ? [] : unsaidCaveats(answer);
   const gaps = answer.gaps.trim();
-  const path = pathWords(answer.provenance.path);
-  const why = answer.provenance.path.why ?? "";
   const figures = answer.figures.filter(f => f.value.trim()).slice(0, 4);
   const FigureRow = layout === "compact" ? Tally : Figures;
 
@@ -211,6 +209,11 @@ export function AnswerView({
               </FigureRow>
             )}
             {meta}
+            {/* the parts the conversation composed (`present`): fact rows, a status, a section — after the figures, in
+                every door's card the same (2026-11-30: drawn above the headline here, and nowhere in the coworker) */}
+            {!pending && (answer.parts?.length ?? 0) > 0 && (
+              <AnswerParts parts={answer.parts as unknown as AnswerPart[]} onFollowUp={onFollowUp} />
+            )}
 
             {/* 4 · the exhibits — each result it cites, with its claim — or the one grid */}
             {answer.exhibits.length > 0 ? (
@@ -222,7 +225,8 @@ export function AnswerView({
                   ))}
               </BriefSection>
             ) : showGrid && (
-              <Grid answer={answer} pending={pending} said={said} connectionId={connectionId} onShowSource={onShowSource} note={gridNote} />
+              <Grid answer={answer} pending={pending} said={said} connectionId={connectionId} onShowSource={onShowSource} note={gridNote}
+                chartEdit={chartEdit} chartSettings={chartSettings} />
             )}
           </>
         )}
@@ -241,16 +245,11 @@ export function AnswerView({
           </div>
         )}
 
-        {/* 6 · how it was answered: the path, and what else is known of it */}
-        {!pending && (path || how) && (
+        {/* 6 · what else is known of how it was answered — its sources, the frame it read the question through. The
+            path itself ("A figure · answered by the conversation · quick — answering directly") is the receipt's, under
+            the answer's source, never a line on the answer (the user, 2026-12-01: "unnecessary") */}
+        {!pending && how && (
           <div data-testid="answer-how" className="flex flex-col gap-1.5">
-            {path && (
-              <div className="aug-fs-xs" style={{ ...ROW, gap: 6, color: "var(--t3)" }}>
-                <span style={{ color: "var(--t2)" }}>How it was answered</span>
-                <span data-testid="answer-path">{path}</span>
-                {why && <span title={why} style={{ minWidth: 0 }}>— {why}</span>}
-              </div>
-            )}
             {how}
           </div>
         )}

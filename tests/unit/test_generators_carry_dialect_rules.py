@@ -69,11 +69,11 @@ def _function(module: str, name: str):
 def test_the_scan_finds_the_builders_it_must_hold():
     """A scan that finds nothing passes everything, so it must find the builders known today."""
     builders = list(_prompt_builders())
-    # Four since AO-1c: `custom_agents/quality.py` stopped building its own prompt and rides
-    # the quick path's (the one builder fewer is the point of that wave, not a loss of cover).
-    assert len(builders) >= 4
-    assert {m for m, _ in builders} >= {"pramanyx/routers/investigations.py", "pramanyx/agent/benchmarks.py",
-                                        "evals/run_golden.py"}
+    # Three since 2026-11-30: the quick path formats `CHAT_PROMPT` no more (the user: "now get rid of the big prompt") —
+    # its one request for SQL is the last resort, held below; `custom_agents/quality.py` rides the quick path (AO-1c).
+    assert len(builders) >= 3
+    assert {m for m, _ in builders} >= {"pramanyx/agent/benchmarks.py", "evals/run_golden.py"}
+    assert "pramanyx/routers/investigations.py" not in {m for m, _ in builders}, "the quick path grew the big prompt back"
     assert "pramanyx/custom_agents/quality.py" not in {m for m, _ in builders}, (
         "the agent evaluation grew a prompt of its own again — it must frame on the production path")
 
@@ -117,3 +117,13 @@ def test_the_eval_generator_leads_its_prompt_with_the_rules(monkeypatch):
     sql = run_golden.generate_sql_chat("How many orders?", "c1", "TABLE orders (id)", dialect_rules=DUCKDB_RULES)
     assert sql == "SELECT 1"
     assert seen["user"].startswith(DUCKDB_RULES) and "TABLE orders (id)" in seen["user"]
+
+
+def test_the_quick_paths_last_resort_carries_the_dialect_rules():
+    """The quick path asks a model for SQL in one place now — the last resort, when no typed query can express the
+    question (`agent/typed_query`) — and that request carries the engine's rules, as every SQL request must."""
+    fn = _function("pramanyx/routers/investigations.py", "_answer_core")
+    assert _reaches_the_rules(fn)
+    src = ast.get_source_segment((REPO / "pramanyx/routers/investigations.py").read_text(encoding="utf-8"), fn) or ""
+    request = src[src.index("_sql_request = \"\\n\\n\".join(x for x in ("):]
+    assert "_dialect_block" in request[:600]

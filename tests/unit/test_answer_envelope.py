@@ -759,3 +759,48 @@ def test_a_turn_filed_before_envelopes_replays_none():
     save_chat_turn(question="q", connection_id="conn-env", headline="h", sql="", session_id=sid)
     [turn] = get_session_turns(sid)
     assert not any(p["type"] == "data-envelope" for p in _turn_to_ui_messages(turn)[1]["parts"])
+
+
+def test_a_headline_that_opens_on_a_bold_figure_keeps_no_stray_marks():
+    """theLook, 2026-11-30: "**9,921 orders** were placed …" was headlined "9,921 orders** were placed …"."""
+    from pramanyx.answer.envelope import first_line
+    assert first_line("**9,921 orders** were placed in the last 30 days.") == "9,921 orders were placed in the last 30 days."
+    assert first_line("Revenue rose **18.03%** on **4,786** orders") == "Revenue rose 18.03% on 4,786 orders"
+    assert first_line("## **Shipped leads**") == "Shipped leads"
+    assert first_line("snake_case_name stays") == "snake_case_name stays"
+
+
+def test_the_envelope_carries_the_parts_the_conversation_presented():
+    """2026-11-30: the conversation's `present` parts (fact rows) were drawn by the web from a frame the coworker never
+    read and no store kept — a reopened conversation and the coworker's card lost them."""
+    from pramanyx.answer.envelope import EnvelopeFolder
+    b = EnvelopeFolder(question="What was revenue by product category last month?")
+    b.feed("headline", {"headline": "Outerwear & Coats led October 2026 revenue at $48,281.45."})
+    b.feed("answer_parts", {"version": 1, "parts": [
+        {"kind": "fact_set", "title": "October 2026", "facts": [{"label": "Outerwear & Coats", "value": "$48,281.45"}]},
+        "not a part", {"no_kind": True}]})
+    env = b.finish()
+    assert env.parts == [{"kind": "fact_set", "title": "October 2026",
+                          "facts": [{"label": "Outerwear & Coats", "value": "$48,281.45"}]}]
+
+
+def test_a_conversation_says_the_turn_it_has_under_way_to_the_person_who_asked_it(monkeypatch):
+    """The user, 2026-11-30: a refresh while an answer was running lost the question. The bridge notes the turn under
+    way by its conversation; a page that comes back reads its question until the turn is filed."""
+    import pytest
+    from fastapi import HTTPException
+    import pramanyx.routers.investigations as inv
+    monkeypatch.setattr(inv, "_single_person", lambda: False)
+    monkeypatch.setattr("pramanyx.db.history.person_now", lambda: "asha")
+    monkeypatch.setattr("pramanyx.org.context.current_org_id", lambda: "default")
+    inv._RUNNING_TURNS["s-run"] = {"question": "How many users signed up last month?", "kind": "answer",
+                                   "person": "asha", "org": "default"}
+    try:
+        assert inv.get_chat_session_running("s-run") == {"question": "How many users signed up last month?", "kind": "answer"}
+        monkeypatch.setattr("pramanyx.db.history.person_now", lambda: "ravi")
+        with pytest.raises(HTTPException):
+            inv.get_chat_session_running("s-run")                   # not to anyone else
+        with pytest.raises(HTTPException):
+            inv.get_chat_session_running("s-none")
+    finally:
+        inv._RUNNING_TURNS.pop("s-run", None)

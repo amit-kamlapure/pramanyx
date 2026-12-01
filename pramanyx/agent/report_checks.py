@@ -183,11 +183,19 @@ def _question_numbers(question: str) -> list[str]:
     a report must engage with to have answered the question. A trailing bare dot is
     sentence punctuation, not a decimal point ('…is $14.' claims 14, not '14.')."""
     out = []
-    for n in _NUM_RE.findall(question or ""):
-        n = n.rstrip(".").strip("+-")
+    q = question or ""
+    for m in _NUM_RE.finditer(q):
+        n = m.group(0).rstrip(".").strip("+-")
         digits = n.replace(",", "").replace(".", "")
-        if digits and n not in ("0",):
-            out.append(n)
+        if not digits or n in ("0",):
+            continue
+        # a period is no claim (LuxExperience, 2026-11-30: "fiscal year 2025 compared with fiscal year 2024" failed this
+        # check on every door and cost each a retry): a year, "the last 30 days", "Q3", "the top 10"
+        before, after = q[max(0, m.start() - 12):m.start()].lower(), q[m.end():m.end() + 10].lower()
+        if (re.fullmatch(r"(19|20)\d\d", digits) or re.match(r"\s*(days?|weeks?|months?|quarters?|years?|hours?)\b", after)
+                or re.search(r"(\bq|\bh|\bfy|\btop|\blast|\bpast|\bnext|\bfirst|\bbottom)\s*$", before)):
+            continue
+        out.append(n)
     return out
 
 

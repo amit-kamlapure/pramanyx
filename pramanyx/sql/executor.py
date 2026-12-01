@@ -190,8 +190,12 @@ def flag_fanout(conn: "DatabaseConnection", sql: str, schema: Optional[str] = No
     detail = fanout_detail(finding)
     from pramanyx.kernel.registries.execution_hooks import emit_guard_receipt
     emit_guard_receipt("fanout_detected", "flagged", detail=detail, before=sql)
-    return (f"possible over-count: {detail} — pre-aggregate the many side per key before the join (or "
-            "query the finer grain directly) before trusting these totals")
+    return f"possible over-count: {detail}"
+
+
+#: What the writer of a statement `flag_fanout` flagged should change — the model's, never a reader's.
+FANOUT_ADVICE = ("Pre-aggregate the many side per key before the join (or query the finer grain directly) "
+                 "before trusting these totals.")
 
 
 def _counted(fn):
@@ -426,6 +430,7 @@ def execute_guarded(
     # the ADA path folds them into `trust_caveat` (which caps confidence) and the
     # program planner surfaces them as step warnings.
     _guard_caveats: list[str] = []
+    _guidance: list[str] = []
     for _w in _domain_warnings:
         _rec = (f" (keys reconcile after normalizing: {_w.reconciliation.label})"
                 if _w.reconciliation else "")
@@ -443,6 +448,9 @@ def execute_guarded(
         # Two kinds of caveat ride every result: a declared filter this statement does not
         # apply, and a guard that could not run (GM-4).
         extra = [*extra, *_declared_caveats, *_unchecked_caveats]
+        # What the writer should change, for the model only (`QueryResult.guidance`)
+        if _guidance:
+            res.guidance = list(dict.fromkeys([*(getattr(res, "guidance", None) or []), *_guidance]))
         # 2026-11-15 — a last period that has not ended (`sql/periods.py`): a half month is said as so far, never
         # read as a fall. Read from the result itself, so every path that writes about the rows is told.
         try:
@@ -479,13 +487,11 @@ def execute_guarded(
             # attribute is `_connection_id` (there is no public `connection_id` property) —
             # keying on the wrong name collapses every connection to one shared cache entry.
             _ct = connection_column_types(getattr(conn, "_connection_id", ""), conn) or None
-            _found = [f"{t.pattern}: {t.message}"
-                      for t in run_trust_checks(final_sql, col_types=_ct,
-                                                dialect=getattr(conn, "dialect", "duckdb"),
-                                                phase="execute",
-                                                connection_id=getattr(conn, "_connection_id", "") or "")]
+            _issues = run_trust_checks(final_sql, col_types=_ct, dialect=getattr(conn, "dialect", "duckdb"),
+                                       phase="execute", connection_id=getattr(conn, "_connection_id", "") or "")
+            _guidance.extend(f"{t.pattern}: {t.fix}" for t in _issues if t.fix)
             _steps.append("guarded:e1")
-            return _found
+            return [t.message for t in _issues]
         except Exception as _exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(_exc, "E1 live checks are advisory; result proceeds uncaveated",
@@ -512,6 +518,7 @@ def execute_guarded(
             _steps.append(_trun.door)
             for _f in _trun.findings:
                 emit_guard_receipt("time_order", "flagged", detail=_f.detail(), before=res.sql)
+            _guidance.extend(_f.advice() for _f in _trun.findings)
             return [_f.caveat() for _f in _trun.findings] + _trun.notes + _trun.caveats()
         except Exception as _exc:
             from pramanyx.kernel.errors import tolerate

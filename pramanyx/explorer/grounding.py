@@ -330,11 +330,15 @@ def _another_label_between(span: str, label: str, facts: dict) -> bool:
 
 
 def _whole_number_end(text: str, end: int) -> int:
-    """``end`` moved past the rest of a number it would cut."""
-    while 0 < end < len(text) and (text[end].isdigit() or (text[end] in ",." and end + 1 < len(text)
-                                                            and text[end + 1].isdigit())) and text[end - 1].isdigit():
+    """``end`` moved past the rest of a number it would cut. Whether it cuts one is decided once, at the cut: the walk
+    then goes on through every group — it stopped after the first comma, and "$1,004,022.45" cut after its "1" read as
+    1 and withheld a right answer (theLook, 2026-11-30: "outerwear & coats=1")."""
+    if not (0 < end < len(text) and text[end - 1].isdigit()):
+        return min(max(end, 0), len(text))
+    while end < len(text) and (text[end].isdigit() or (text[end] in ",." and end + 1 < len(text)
+                                                       and text[end + 1].isdigit())):
         end += 1
-    return min(end, len(text))
+    return end
 
 
 def _whole_number_start(text: str, start: int) -> int:
@@ -352,13 +356,22 @@ def _closer_label_before(text: str, start: int, end: int, label_at: int, label: 
     Returned": the count is Shipped's (theLook, 2026-11-29: a right answer was withheld as "returned=37574")."""
     mine = label_at - end
     head = text[max(0, start - mine - 1):start]
-    return any(other != label and re.search(r"(?<!\w)" + re.escape(other) + r"(?!\w)", head) for other in facts)
+    # not across a comma or a semicolon: "… 1,394,182.90 EUR for YOOX, 1,136,421.85 EUR for MR PORTER" — YOOX's pair ends
+    # at its comma, and the figure after it is MR PORTER's (2026-11-30: a right title withheld as "mr porter=705514")
+    return any(other != label and (hit := re.search(r"(?<!\w)" + re.escape(other) + r"(?!\w)", head))
+               and not re.search(r"[,;]", head[hit.end():]) for other in facts)
 
 
 def _closer_label_after(window: str, at: int, size: int, label: str, facts: dict) -> bool:
-    """Whether another label follows the number closer than this label precedes it — "the 12,145 shipped"."""
+    """Whether another label follows the number closer than this label precedes it — "the 12,145 shipped". Not across a
+    comma, a semicolon or a closing bracket: those end a pair, so in "US: 894, UK: 473" and "Safari (36322), Firefox
+    (35968)" the label after them is the next pair's (2026-11-30: both right answers were withheld as "uk=894" and
+    "firefox=36322")."""
+    if re.search(r"[,;)]\s*$", window[at:at + size]):      # the number's own token ends its pair ("894,")
+        return False
     tail = window[at + size:at + size + 16]
-    return any(other != label and re.match(r"\W{0,3}" + re.escape(other) + r"(?!\w)", tail.lstrip("`* ")) for other in facts)
+    return any(other != label and re.match(r"[^\w,;)]{0,3}" + re.escape(other) + r"(?!\w)", tail.lstrip("`* "))
+               for other in facts)
 
 
 def figures_found(text: str, rows, limit: int = 2000) -> int:

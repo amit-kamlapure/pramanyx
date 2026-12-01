@@ -1,11 +1,13 @@
 "use client";
 
+import { SENT_QUESTION } from "@/lib/typeRoles";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useOpenInQuery } from "@/lib/openInQuery";
 import {
   objectLinkRender, useObjectKeyColumns, useObjectTitles,
 } from "@/components/objects/objectColumnLinks";
 import { ExportButton } from "@/components/ExportButton";
+import { showRunFindings } from "@/lib/evidenceRun";
 import { BriefDetails, BriefDetailBlock } from "@/components/brief/Brief";
 import { CautionLine } from "@/components/chat/AnswerLead";
 import { Button } from "@/components/ui/button";
@@ -37,7 +39,6 @@ import { PlanList } from "@/components/chat/PlanList";
 import { ToolTrail } from "@/components/ToolTrail";
 import { isDashboardProposal, ProposalCardById } from "@/components/ProposalCard";
 import { approverName } from "@/lib/auth";
-import { AnswerParts } from "@/components/chat/AnswerParts";
 import { AnswerSources } from "@/components/chat/AnswerSources";
 import { DashboardChangeCard } from "@/components/chat/DashboardChangeCard";
 import { useHarness } from "@/components/chat/harnessLook";
@@ -109,7 +110,7 @@ export interface SourcePanelData {
  *  read no rows. The answer's foot opens it ("1 source", 2026-11-20). */
 export function sourceOf(turn: ChatTurn): SourcePanelData | null {
   if (!turn.columns.length) return null;
-  return { columns: turn.columns, rows: sortRowsForDisplay(turn.columns, turn.rows), sql: turn.sql,
+  return { columns: turn.columns, rows: sortRowsForDisplay(turn.columns, turn.rows, turn.sql), sql: turn.sql,
            title: inferSourceTitle(turn.columns, turn.rows), turn };
 }
 
@@ -810,16 +811,6 @@ function TurnActions({
   );
 }
 
-/** "Computed" or "Narrative" — what a part of an answer is (the study, §12.3: every number labelled Computed when it
- *  comes from the executed query, Narrative when the model wrote it). A word on a faint fill, not a chip row — no
- *  hairline since 2026-11-20 (borders are the exception). */
-function AnswerLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <span style={{ background: "var(--gray-a3)", borderRadius: "var(--r-chip)", padding: "0 6px", color: "var(--t2)", lineHeight: "16px" }}>
-      {children}
-    </span>
-  );
-}
 
 /** An answer served from a similar past deep analysis says so, with the question it was asked as and a fresh run. */
 function FromCache({ turn, onRunFresh }: { turn: ChatTurn; onRunFresh?: (q: string) => void }) {
@@ -1146,7 +1137,7 @@ export function AnswerEvidence({
           size="xs"
           onClick={() => onShowSource({
             columns: turn.columns,
-            rows: sortRowsForDisplay(turn.columns, turn.rows),
+            rows: sortRowsForDisplay(turn.columns, turn.rows, turn.sql),
             sql: turn.sql,
             title: inferSourceTitle(turn.columns, turn.rows),
           })}
@@ -1317,8 +1308,12 @@ export function ChatMessage({
             // Agent question, blue for a Quick one — in the tokens the mode labels use. The coworker's layout sets it in a
             // bubble of its own, as the coworker does.
             harness.on ? (
-              <div data-testid="question-bubble" className="aug-fs-sm leading-snug"
-                style={{ padding: "7px 11px", borderRadius: 10, background: "var(--bg-2)", border: "1px solid var(--card-edge)", color: "var(--t1)", overflowWrap: "anywhere" }}>
+              // a filled, rounded box, no edge, at the answer's prose size — the coworker's question is the same box
+              // (`lib/typeRoles.ts`; the user, 2026-11-30: "A bit rounded box", from the screenshot they shared)
+              <div data-testid="question-bubble"
+                style={{ padding: SENT_QUESTION.padding, borderRadius: SENT_QUESTION.radius, fontSize: SENT_QUESTION.fontSize,
+                         lineHeight: SENT_QUESTION.lineHeight, background: `light-dark(${SENT_QUESTION.fillLight}, ${SENT_QUESTION.fillDark})`,
+                         color: "var(--t1)", overflowWrap: "anywhere" }}>
                 {turn.question}
               </div>
             ) : (
@@ -1343,10 +1338,8 @@ export function ChatMessage({
              turn; renders nothing on quick/deep turns (no steps) ── */}
       {!thinkingRow && <ToolTrail steps={turn.converseSteps} streaming={turn.status === "loading"} />}
 
-      {/* ── AV-1/AV-2: the answer's structured half — the parts the model composed
-             through `present`, validated server-side, each an established organ.
-             An action is a door: follow_up rides the same path as the chips below. ── */}
-      <AnswerParts parts={turn.answerParts} onFollowUp={onFollowUp} />
+      {/* ── AV-1/AV-2: the answer's structured half (the parts the model composed through `present`) is drawn by the
+             one answer view, after its figures (`answer.parts`, below) ── */}
 
       {/* ── SP-9: proposals this turn STAGED, as the same approval card the inbox and
              Attention render — built from the record (fetched by id), never from the
@@ -1501,7 +1494,6 @@ function turnAnswer(turn: ChatTurn, o: {
   onRunFresh?: (q: string) => void;
   onExploreFact?: ChatMessageProps["onExploreFact"];
 }): TurnAnswerParts {
-  const streaming = turn.status === "loading";
   const done = turn.status === "done";
   const told = answerOfTurn(turn);
   // the sources the answer's receipt names, each opened beside the conversation; and, where no source panel opens, its
@@ -1548,45 +1540,30 @@ function turnAnswer(turn: ChatTurn, o: {
   const answer: AnswerEnvelope = {
     ...told,
     body: told.body || computed,
+    // the parts the conversation composed: the live frame's, else the filed envelope's — a reopened conversation draws
+    // the same ones (2026-11-30)
+    parts: turn.answerParts.length ? (turn.answerParts as unknown as Record<string, unknown>[]) : (told.parts ?? []),
     // beside one object the answer is its words and the steps it took: no path line under it
     provenance: o.lean ? { ...told.provenance, path: {} } : told.provenance,
   };
-  const ridesRows = !!turn.sql?.trim() && turn.columns.length > 0;
   const inspect = turn.inspectWarning;
   const alert = (
     <>
       {inspect && inspect.issues.length > 0 && (
         <CautionLine>
-          {/* a verdict the platform checked on the rows is said as one; a model's suspicion stays a "may" */}
-          {inspect.kind === "not_what_was_asked" ? inspect.issues.join(" ")
-            : <>Result may be incomplete — {inspect.issues.join("; ")}{inspect.suggestedFix ? `. ${inspect.suggestedFix}` : ""}</>}
+          {/* what the platform found, said as what it found — never a doubt over the answer: "this may not be right" was
+              the platform unsure of itself (the user, 2026-11-30). Its check now repairs before answering; an answer
+              filed before that still carries the note, said plainly. */}
+          {inspect.issues.join(inspect.kind === "not_what_was_asked" ? " " : "; ")}
         </CautionLine>
       )}
-      {/* What the headline is: model-written, from the rows the query returned (its figures are re-checked against them
-          — `_ground_headline`). Said once, so a reader never takes narration for a computation (the study, §12.4). Only a
-          headline that rides a query's result: an abstention, a definition from the knowledge base, a text-only answer
-          and a withheld one are other writers' words. */}
-      {turn.headline && !streaming && !o.lean && ridesRows && !o.withheld && (
-        <div className="aug-fs-xs" data-testid="answer-narrative-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
-          <AnswerLabel>Narrative</AnswerLabel>
-          <span>written by the model from the rows the query returned</span>
-        </div>
-      )}
+      {/* No "Narrative" label over the answer (the user, 2026-11-30: "Who needs to read this …? Who is going to
+          check? An English teacher?"): who wrote what is on the receipt, not on the page. */}
       {fromCache}
     </>
   );
-  // what the body is: the model's narrative, or the platform's own summary of the rows, which is a computation and is
-  // said as one (seen live, 2026-11-10: "Dau: 5.1K" read as model-written)
-  const bodyNote = streaming || !answer.body ? undefined
-    : computed ? (
-      <div className="aug-fs-xs" data-testid="answer-explanation-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
-        <AnswerLabel>Computed</AnswerLabel><span>summarised from the rows by the platform — the model wrote no explanation</span>
-      </div>
-    ) : narrative && ridesRows && !o.lean ? (
-      <div className="aug-fs-xs" data-testid="answer-explanation-label" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--t3)" }}>
-        <AnswerLabel>Narrative</AnswerLabel><span>written by the model from the rows</span>
-      </div>
-    ) : undefined;
+  // no "Computed"/"Narrative" label on the words (the user, 2026-11-30): who wrote what is on the receipt
+  const bodyNote = undefined;
   return { answer, alert, bodyNote, how };
 }
 
@@ -1613,6 +1590,12 @@ function RunDoors({ invId, connectionId, question }: { invId: string; connection
     <>
       <KeepOnDashboard connectionId={connectionId} question={question} runId={invId} />
       <SaveAsSkillButton invId={invId} connectionId={connectionId} />
+      {/* the run's findings, to confirm, dispute or mark as needing context — the Evidence tab a past run's own panel had
+          (2026-11-30), opened on the Evidence page held to this run */}
+      <Button size="xs" variant="secondary" data-testid="run-findings" onClick={() => showRunFindings(invId, question)}
+        title="This run's findings, each with the query behind it — confirm, dispute, or say it needs context">
+        Findings to review
+      </Button>
     </>
   );
 }

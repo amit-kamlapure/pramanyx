@@ -144,7 +144,9 @@ ENTRIES: tuple[Entry, ...] = (
           "every statement run against a warehouse, and by whom"),
     Entry("departures.db", EVIDENCE, "pramanyx/govern/departure_store.py",
           "every send's gate decision, departed or held, and whether it arrived"),
-    Entry("evidence_ledger.db", EVIDENCE, "pramanyx/evidence/store.py", "claims and the evidence each rests on"),
+    Entry("evidence_ledger.db", EVIDENCE, "pramanyx/record/evidence_fold.py",
+          "the claims deep analyses staged until 2026-11-30, with the reviews people gave them; folded once into the "
+          "Record's claims at the next start, then kept as it was — nothing writes it"),
     Entry("verdicts.db", EVIDENCE, "pramanyx/feedback/verdicts.py", "the verdicts people gave on findings"),
     Entry("decisions.db", EVIDENCE, "pramanyx/learning/decisions.py",
           "each closed-set choice the platform made, in a shape it can learn from"),

@@ -16,6 +16,7 @@
  * (`pramanyx/export/chart_ssr.bundle.mjs`), and a hook in this module put React in that
  * bundle. The hook that re-reads tokens when `<html>` changes is `lib/useThemeStamp.ts`.
  */
+import { portalRoot, themeRoot } from "@/lib/hostRoot";
 import { TOKEN_FALLBACK, type TokenName } from "@/lib/tokenFallback";
 
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
@@ -63,23 +64,24 @@ export function toSrgb(value: string): string {
   return out;
 }
 
-const skinNow = (): "light" | "dark" =>
-  typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+const skinNow = (): "light" | "dark" => (themeRoot()?.getAttribute("data-theme") === "light" ? "light" : "dark");
 
 /** A colour token as it stands on the page now, in sRGB. */
 export function tokenColor(name: TokenName, mode: "light" | "dark" = skinNow()): string {
   const fallback = TOKEN_FALLBACK[mode][name];
   if (typeof window === "undefined") return fallback;
-  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const root = themeRoot();
+  const raw = root ? getComputedStyle(root).getPropertyValue(name).trim() : "";
   return (raw && toSrgb(raw)) || fallback;
 }
 
 /** A length token in pixels — a Radix radius is a `calc()`, which only layout can resolve. */
 export function tokenPx(name: string, fallback: number): number {
-  if (typeof document === "undefined" || !document.body) return fallback;
+  const host = portalRoot();
+  if (!host) return fallback;
   const probe = document.createElement("div");
   probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;width:var(${name})`;
-  document.body.appendChild(probe);
+  host.appendChild(probe);
   const px = parseFloat(getComputedStyle(probe).width);
   probe.remove();
   return Number.isFinite(px) && px > 0 ? px : fallback;

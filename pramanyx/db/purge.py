@@ -2,9 +2,10 @@
 
 A catalog's id *is* its connection id, and that id is the isolation unit. Deleting
 the catalog must take its whole intelligence footprint with it: uploaded data,
-business profiles, explorations/episodes, investigations + evidence, briefings +
-subscriptions, monitors + alerts, packs (bindings + deltas), type overrides, and
-the vector indexes (investigations / SQL examples / connection KB). Otherwise a
+business profiles, explorations/episodes, investigations, briefings +
+subscriptions, monitors + alerts, packs (bindings + deltas), type overrides, the
+kernel's artifacts — the Record's claims among them, a deep analysis's findings too —
+and the vector indexes (investigations / SQL examples / connection KB). Otherwise a
 re-created connection that happens to reuse the id inherits a previous tenant's
 stale intelligence — a correctness *and* privacy hazard.
 
@@ -130,14 +131,14 @@ def purge_connection_artifacts(conn_id: str, org_id: str | None = None) -> dict[
         tolerate(e, "purge: canvases", counter="conn.purge.canvases")
 
     # ── AGENT-owned derived stores via registered hooks ─────────────────────────
-    # profile, ontology, profile-cache, briefings, monitors, evidence, connection KB,
-    # packs, vector indexes. Runs BEFORE the history rows are deleted below, so the
-    # evidence hook can read the investigation ids it must cascade.
+    # profile, ontology, profile-cache, briefings, monitors, connection KB, packs,
+    # vector indexes. Runs BEFORE the history rows are deleted below, so a hook can
+    # still read the investigation ids it must cascade.
     from pramanyx.kernel.registries.purge_hooks import run_purge_hooks
     for k, v in run_purge_hooks(conn_id, org_id).items():
         counts[k] = counts.get(k, 0) + v
 
-    # ── Investigations (platform) — after the evidence hook read the ids ────────
+    # ── Investigations (platform) — after the hooks read the ids ────────────────
     try:
         from pramanyx.db import history
         counts["investigations"] = history.purge_connection(conn_id)
@@ -424,12 +425,13 @@ def purge_canvas_artifacts(canvas_id: str) -> dict[str, int]:
 
 def purge_investigation_artifacts(inv_id: str) -> dict[str, int]:
     """Delete ONE investigation and everything derived from it: the history row (or
-    whole chat session, since delete keys on id OR session_id), its evidence claims,
-    and its vector-index entry. Returns a ``{artifact: count}`` summary. Best-effort
+    whole chat session, since delete keys on id OR session_id) and its vector-index
+    entry. Its findings are claims in the Record, which supersedes and never deletes:
+    they stay, and go with their connection (2026-11-30). Returns a ``{artifact: count}`` summary. Best-effort
     + idempotent — the per-user 'delete this investigation' cascade.
 
     Without this, deleting from the UI left the investigation searchable in the RAG
-    index (still steering future analysis) and orphaned its evidence claims.
+    index (still steering future analysis).
     """
     counts: dict[str, int] = {}
     try:
@@ -437,7 +439,7 @@ def purge_investigation_artifacts(inv_id: str) -> dict[str, int]:
         counts["investigations"] = 1 if history.delete_investigation(inv_id) else 0
     except Exception as e:
         tolerate(e, "purge-inv: history row", counter="inv.purge.history")
-    # Evidence + vector points (agent-owned) via the investigation-keyed hooks.
+    # Vector points (agent-owned) via the investigation-keyed hooks.
     from pramanyx.kernel.registries.purge_hooks import run_investigations_purge_hooks
     for k, v in run_investigations_purge_hooks([inv_id]).items():
         counts[k] = counts.get(k, 0) + v
@@ -452,7 +454,7 @@ def purge_chat_session_artifacts(session_id: str) -> dict[str, int]:
 
     Not the same call as :func:`purge_investigation_artifacts` with a session id: the
     history delete does key on ``id OR session_id`` and would take every row, but the
-    evidence/vector hooks are keyed per TURN. Passing the session id to them would
+    vector hooks are keyed per TURN. Passing the session id to them would
     purge the artifacts of one id that does not exist and silently orphan the rest —
     so the turn ids are collected first and the hooks run over all of them.
     """
@@ -489,7 +491,7 @@ def purge_chat_session_artifacts(session_id: str) -> dict[str, int]:
 def purge_investigations_bulk(connection_ids: list[str] | None = None) -> dict[str, int]:
     """Clear investigations in bulk — platform-wide (``connection_ids=None``) or only
     those belonging to a set of connections (workspace-scoped clear) — cascading
-    evidence claims and vector-index points. Returns a ``{artifact: count}`` summary.
+    vector-index points. Returns a ``{artifact: count}`` summary.
     """
     from pramanyx.db import history
     from pramanyx.kernel.registries.purge_hooks import run_investigations_purge_hooks
@@ -498,7 +500,7 @@ def purge_investigations_bulk(connection_ids: list[str] | None = None) -> dict[s
     ids = history.all_investigation_ids(connection_ids)
     if not ids:
         return counts
-    # Evidence + vector points (agent-owned) for every investigation being cleared.
+    # Vector points (agent-owned) for every investigation being cleared.
     for k, v in run_investigations_purge_hooks(ids).items():
         counts[k] = counts.get(k, 0) + v
     try:
@@ -533,7 +535,8 @@ def purge_schema_artifacts(conn_id: str, schema: str) -> dict[str, int]:
     the CONNECTION instead, in :func:`purge_connection_artifacts`.
 
     Canvases bound to the schema, and the investigations they (or schema-qualified SQL
-    references) imply, cascade their evidence. Best-effort + observable.
+    references) imply, go too — their findings, claims in the Record, stay with the
+    connection, like the connection's own records above. Best-effort + observable.
     """
     from pramanyx.kernel.registries.purge_hooks import (
         run_investigations_purge_hooks,
@@ -561,7 +564,7 @@ def purge_schema_artifacts(conn_id: str, schema: str) -> dict[str, int]:
         f"episodes_{safe}__{ssafe}.jsonl",
     )
 
-    # ── canvases bound to this schema (platform) → their investigations + evidence ─
+    # ── canvases bound to this schema (platform) → their investigations ───────────
     canvas_ids: list[str] = []
 
     def _canvases() -> int:

@@ -40,6 +40,23 @@ def test_a_declared_rule_read_off_another_table_is_said_by_the_shared_check():
     right = "SELECT COUNT(*) FROM orders WHERE status = 'Complete'"
     assert "declared rule completed_orders" in rule_misread(frame, wrong, "bigquery")
     assert rule_misread(frame, right, "bigquery") == ""
+
+
+def test_a_statement_that_drops_the_declared_rule_for_another_column_is_said():
+    """LuxExperience, 2026-11-30: a repair turned "tier in ('VIP', 'Top Customer')" into "is_top_customer = TRUE" — one
+    door counted 107 VIP customers where the others counted 1,689."""
+    from pramanyx.ontology.rule_check import rule_misread
+    frame = {"start": {"table": "luxexperience.customers", "entity": "customer"}, "rules": [
+        {"usable": True, "entity": "customer", "id": "vip_customer", "matched": "VIP customers",
+         "words": "customers whose tier is VIP or Top Customer", "filters": [{"path": "tier", "values": ["VIP", "Top Customer"]}]}]}
+    swapped = ("SELECT region, COUNT(*) FROM (SELECT region, customer_id FROM luxexperience.customers "
+               "WHERE is_top_customer = TRUE GROUP BY region, customer_id) AS v GROUP BY region")
+    kept = ("SELECT region, COUNT(DISTINCT customer_id) FROM luxexperience.customers "
+            "WHERE tier IN ('VIP', 'Top Customer') GROUP BY region")
+    said = rule_misread(frame, swapped, "postgres")
+    assert "does not apply" in said and "customers.tier in ('VIP', 'Top Customer')" in said
+    assert rule_misread(frame, kept, "postgres") == ""
+    assert rule_misread(frame, "SELECT COUNT(*) FROM luxexperience.orders", "postgres") == "", "its table not read: not this rule's"
     import inspect
 
     from pramanyx.routers import investigations as inv

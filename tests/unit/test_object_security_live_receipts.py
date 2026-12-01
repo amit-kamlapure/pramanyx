@@ -276,14 +276,20 @@ class _Coder:
         return _ChatAnswer(sql=self.sql, headline="There are orders.")
 
 
-def _quick(monkeypatch, db, coder: _Coder):  # noqa: F811
+#: A question the platform's structure does not read (`agent/structured_reading`: no count, no average), so the model
+#: writes its SQL and these tests read what it was handed. "How many orders are there by status" the platform answers
+#: itself since 2026-11-30, with no model shown anything — `test_the_platforms_own_answer_is_read_as_the_reader_may`.
+MODEL_QUESTION = "list the orders by status"
+
+
+def _quick(monkeypatch, db, coder: _Coder, question: str = MODEL_QUESTION):  # noqa: F811
     """Run the quick body's whole pipeline on the samples database with ``coder`` as its model."""
     from pramanyx.routers.investigations import _answer_core
     monkeypatch.setattr("pramanyx.llm.provider.get_provider", lambda role="coder", *a, **k: coder)
     monkeypatch.setattr("pramanyx.db.connection.open_connection_for_with_schema", lambda *a, **k: _Borrowed(db))
     frames: list = []
     try:
-        result = _answer_core("how many orders are there by status", CONN, [], skip_clarify=True,
+        result = _answer_core(question, CONN, [], skip_clarify=True,
                               emit=lambda kind, payload: frames.append((kind, payload)))
     except _NoModel:
         result = None
@@ -292,24 +298,31 @@ def _quick(monkeypatch, db, coder: _Coder):  # noqa: F811
 
 def test_the_quick_body_hands_its_model_only_what_the_reader_may_read(
         sql_door, borrowed, as_reader, db, monkeypatch):  # noqa: F811
+    """Since 2026-11-30 no request carries the warehouse: a question the platform does not read is asked as one typed
+    query over a small catalog (`agent/typed_query`), and — when that cannot be written — the last resort is SQL from the
+    question's own tables. Both are cut from what the reader may read."""
+    from pramanyx.agent.typed_query import catalog_for
     from pramanyx.tools.data_catalog import clear_cache
     clear_cache()
     unread = _Coder()
-    _quick(monkeypatch, db, unread)                             # no request acts for anyone: the catalog as it was
-    assert "| pending |" in unread.prompts[-1] and "38.70" in unread.prompts[-1]
+    _quick(monkeypatch, db, unread)                             # no request acts for anyone: the tables as they are
+    assert "pending" in unread.prompts[-1] and "38.70" in unread.prompts[-1]
+    assert "DATABASE SCHEMA" not in unread.prompts[-1], "never the warehouse"
     as_reader("ana")
     coder = _Coder()
     _quick(monkeypatch, db, coder)
     prompt = coder.prompts[-1]
-    block = prompt[prompt.index("## ecommerce.orders"):]
-    block = block[:block.index("\n## ", 1)] if "\n## " in block[1:] else block
-    for outside in ("| pending |", "| processing |", "| cancelled |", "| refunded |"):
+    block = prompt[prompt.index("TABLE: ecommerce.orders"):]
+    block = block[:block.index("\nTABLE: ", 1)] if "\nTABLE: " in block[1:] else block
+    for outside in ("pending", "processing", "cancelled", "refunded"):
         assert outside not in block, f"a row ana may not see reached the model: {outside}"
     for amount in ("38.70", "62.40", "86.10"):
         assert amount not in prompt, "a masked column's value reached the model"
     assert "withheld for user:ana" in block and "fulfilment: status in delivered, shipped" in block
     assert MASKED_FOR_ANA in block and "masked for you" in block
-    assert "Bob Taylor" in prompt or "## ecommerce.customers" not in prompt     # a table no policy narrows is as it was
+    # the typed query's catalog lists no value of an entity whose rows are narrowed for the reader
+    catalog = catalog_for(MODEL_QUESTION, CONN)[0]
+    assert catalog and not any(v in catalog for v in ("pending", "processing", "refunded", "38.70"))
 
 
 def test_the_quick_body_says_the_policy_its_read_was_narrowed_or_refused_by_on_the_answer(
@@ -327,3 +340,21 @@ def test_the_quick_body_says_the_policy_its_read_was_narrowed_or_refused_by_on_t
     narrowed = [c for c in told["answered"] if "only the Order objects user:ana may see are shown" in c]
     refused = [c for c in told["query_failed"] if MASKED_FOR_ANA in c]
     assert len(narrowed) == 1 and len(refused) == 1, told
+
+
+def test_the_platforms_own_answer_is_read_as_the_reader_may(sql_door, borrowed, as_reader, db, monkeypatch):  # noqa: F811
+    """A question the platform answers from its structure (no SQL written by a model) is read through the same door: the
+    rows a reader may not see are not counted, and the answer says so."""
+    from pramanyx.answer.envelope import EnvelopeFolder
+    as_reader("ana")
+    coder = _Coder()
+    result, frames = _quick(monkeypatch, db, coder, "how many orders are there by status")
+    assert coder.prompts == [], "the platform compiled it; no model was asked for SQL"
+    assert result is not None and result.outcome == "answered", result
+    shown = [p for k, p in frames if k == "rows"]
+    statuses = {str(r[0]).lower() for p in shown for r in (p.get("rows") or [])}
+    assert statuses and statuses <= {"delivered", "shipped"}, statuses
+    folder = EnvelopeFolder(question="how many orders are there by status", connection_id=CONN)
+    for kind, payload in frames:
+        folder.feed(kind, payload)
+    assert any("only the Order objects user:ana may see are shown" in c for c in folder.finish().caveats)

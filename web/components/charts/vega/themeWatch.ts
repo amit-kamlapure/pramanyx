@@ -11,6 +11,7 @@
  *
  * Plain TypeScript with no React: the coworker bundles it from here.
  */
+import { themeRoot } from "@/lib/hostRoot";
 
 /** The attributes a theme is turned by: the app's on `<html>`, the coworker shell's on `<html>` and `<body>`. */
 const ON_ROOT = ["data-theme", "class", "data-ds-theme-source"];
@@ -28,6 +29,9 @@ export function watchTheme(turned: () => void): () => void {
   const watch = new MutationObserver(once);
   watch.observe(document.documentElement, { attributes: true, attributeFilter: ON_ROOT });
   if (document.body) watch.observe(document.body, { attributes: true, attributeFilter: ON_BODY });
+  // the element a host keeps the app's components under, which wears the skin they read (`lib/hostRoot.ts`)
+  const host = themeRoot();
+  if (host && host !== document.documentElement) watch.observe(host, { attributes: true, attributeFilter: ["data-theme"] });
   const system = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   system?.addEventListener?.("change", once);
   return () => {

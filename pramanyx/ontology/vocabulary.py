@@ -51,11 +51,20 @@ SOURCE_RANKS: tuple[str, ...] = ("human", "mined", "pack", "llm_candidate")
 #: The source a pack's declared terms are written at on connect (C7); a person confirms one
 #: by re-adding it as ``human``.
 PACK_SOURCE = "pack"
+#: The sources a word a metric or a Definition is known by is read from: a person's, mined, a pack's — never a model's
+#: proposal.
+READ_SOURCES = ("human", "mined", "pack")
 
 #: What a synonym can be attached to. ``entity`` and ``property`` (Arc OC-3, 2026-10-09) name the ontology's own ids —
 #: `Order`, `Order.status` — and are read as the table and column they come from at the moment they are read
 #: (`ontology.keys.subject_columns`), so a re-pointed binding moves the entry with it.
-SUBJECT_KINDS: tuple[str, ...] = ("table", "column", "metric", "term", "entity", "property")
+#: ``definition`` (2026-11-30, one synonym store) is a Definition's word — keyed `definition_subject(term, area)` — so a
+#: Definition's other names live here with every other synonym, and the Record keeps only what the word means.
+SUBJECT_KINDS: tuple[str, ...] = ("table", "column", "metric", "term", "entity", "property", "definition")
+
+#: A Definition's tier → the source its other names are kept at: a person's (declared, approved) is a person's; one only
+#: said (a migration, an agent's draft) is mined until a person publishes it.
+DEFINITION_TIER_SOURCE: dict[str, str] = {"approved": "human", "declared": "human", "said": "mined"}
 
 #: Declared display formats (O1c). Small and closed: a format nobody can render is a
 #: format that silently does nothing, and S2 has to implement each one.
@@ -88,6 +97,8 @@ class Synonym:
     synonym: str
     source: str = "human"      # one of SOURCE_RANKS
     note: str = ""
+    #: The word as a person wrote it ("MRR"), when that differs from the matched term ("mrr"); shown, never matched.
+    written: str = ""
 
     @property
     def rank(self) -> int:
@@ -178,14 +189,17 @@ def _write(connection_id: str, data: dict) -> None:
 def add_synonym(connection_id: str, subject_kind: str, subject_id: str, synonym: str, *,
                 source: str = "human", note: str = "") -> Synonym:
     """Record one synonym. Raises on an unknown kind or source rather than storing junk
-    that would silently never rank."""
+    that would silently never rank. The word as written is kept beside the matched term
+    when its case or spacing differ, so a Definition's "MRR" still reads as written."""
     if subject_kind not in SUBJECT_KINDS:
         raise ValueError(f"unknown subject kind {subject_kind!r} — known: {list(SUBJECT_KINDS)}")
     if source not in SOURCE_RANKS:
         raise ValueError(f"unknown synonym source {source!r} — known: {list(SOURCE_RANKS)}")
-    term = " ".join(str(synonym or "").lower().split())
+    written = " ".join(str(synonym or "").split())
+    term = written.lower()
     if not term:
         raise ValueError("a synonym needs a term")
+    as_written = {"written": written} if written != term else {}
 
     data = _read(connection_id)
     rows = list(data.get("synonyms") or [])
@@ -195,14 +209,16 @@ def add_synonym(connection_id: str, subject_kind: str, subject_id: str, synonym:
         if (r.get("subject_kind") == subject_kind and r.get("subject_id") == subject_id
                 and r.get("synonym") == term):
             if _rank_index(source) <= _rank_index(str(r.get("source") or "")):
-                rows[i] = {**r, "source": source, "note": note or r.get("note", "")}
+                # a spelling it no longer has is dropped: "MRR" re-added as "mrr" reads as "mrr"
+                rows[i] = {**{k: v for k, v in r.items() if k != "written"}, "source": source,
+                           "note": note or r.get("note", ""), **as_written}
             break
     else:
         rows.append({"subject_kind": subject_kind, "subject_id": subject_id,
-                     "synonym": term, "source": source, "note": note})
+                     "synonym": term, "source": source, "note": note, **as_written})
     data["synonyms"] = rows
     _write(connection_id, data)
-    return Synonym(connection_id, subject_kind, subject_id, term, source, note)
+    return Synonym(connection_id, subject_kind, subject_id, term, source, note, written if as_written else "")
 
 
 def synonyms_for(connection_id: str, *, subject_kind: Optional[str] = None) -> list[Synonym]:
@@ -217,7 +233,8 @@ def synonyms_for(connection_id: str, *, subject_kind: Optional[str] = None) -> l
                    subject_id=str(r.get("subject_id") or ""),
                    synonym=str(r.get("synonym") or ""),
                    source=str(r.get("source") or "human"),
-                   note=str(r.get("note") or ""))
+                   note=str(r.get("note") or ""),
+                   written=str(r.get("written") or ""))
            for r in rows if r.get("synonym")]
     if subject_kind:
         out = [s for s in out if s.subject_kind == subject_kind]
@@ -263,10 +280,15 @@ def build_synonyms_block(connection_id: str, *, cap: int = _SYNONYM_BLOCK_CAP) -
     if not humans:
         return ""
     graph = _served_graph(connection_id) if any(s.subject_kind in ("entity", "property") for s in humans) else None
+    defined = _defined_words(connection_id) if any(s.subject_kind == "definition" for s in humans) else {}
     lines = ["BUSINESS SYNONYMS (human-curated; treat each as an exact alias when "
              "reading the question and when labelling results):"]
     for s in humans:
         subject = f"{s.subject_kind} {s.subject_id}".strip()
+        if s.subject_kind == "definition":
+            # said as the word a person defined, never its key: "mrr" means the defined word "Monthly Recurring Revenue"
+            word, area = defined.get(s.subject_id) or (definition_word_of(s.subject_id), "")
+            subject = f'the defined word "{word}"' + (f" (in {area})" if area else "")
         # An entry keyed to the ontology says what it names AND where that is read from, since the writer writes SQL.
         reads = _reads(s, graph) if s.subject_kind in ("entity", "property") else None
         if reads:
@@ -275,6 +297,18 @@ def build_synonyms_block(connection_id: str, *, cap: int = _SYNONYM_BLOCK_CAP) -
                      + (f" — {s.note}" if s.note else ""))
     lines.append("")
     return "\n".join(lines)
+
+
+def _defined_words(connection_id: str) -> dict[str, tuple[str, str]]:
+    """``{definition_subject: (word as written, area)}`` for the connection's current Definitions; {} when unread."""
+    try:
+        from pramanyx.record.writers import definitions
+        return {definition_subject(str(c.extra.get("term") or ""), str(c.extra.get("area") or "")):
+                (str(c.extra.get("term") or ""), str(c.extra.get("area") or "")) for c in definitions(connection_id)}
+    except Exception as exc:  # noqa: BLE001 — unread, a Definition's synonym is said by its key's words
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the Definitions could not be read to name their synonyms", counter="ontology.vocabulary_defined")
+        return {}
 
 
 def synonym_expansion(connection_id: str) -> dict[str, set[str]]:
@@ -290,6 +324,10 @@ def synonym_expansion(connection_id: str) -> dict[str, set[str]]:
     rows = synonyms_for(connection_id)
     graph = _served_graph(connection_id) if any(s.subject_kind in ("entity", "property") for s in rows) else None
     for s in rows:                                 # already strongest-first
+        if s.subject_kind == "definition":
+            # A Definition's word names no table or column: the linker reads its other names through the Definitions
+            # it reads (`connection_kb.load_entries`, whose tags are these rows), never as a table to hint at.
+            continue
         # The linker matches table and column names: an entry keyed to an entity or a property hands it the table and
         # column it is read from now; one the graph cannot place is left out rather than handed a name nothing matches.
         if s.subject_kind in ("entity", "property"):
@@ -310,19 +348,38 @@ def synonym_expansion(connection_id: str) -> dict[str, set[str]]:
 
 
 def remove_synonym(connection_id: str, subject_kind: str, subject_id: str,
-                   synonym: str) -> bool:
-    """Drop one synonym. Returns whether anything was removed."""
+                   synonym: str, *, by: str = "", note: str = "") -> bool:
+    """Take one synonym away. SUPERSEDED, never deleted (2026-11-30): the row moves to the
+    document's ``withdrawn`` list with who took it away and when, as `decline_synonym` keeps its
+    tombstones, so "what did this word mean before" still answers. Every reader reads
+    ``synonyms`` only, so a withdrawn row matches nothing. Re-adding the word puts it back.
+    Returns whether anything was taken away."""
     term = " ".join(str(synonym or "").lower().split())
     data = _read(connection_id)
     rows = list(data.get("synonyms") or [])
-    kept = [r for r in rows
-            if not (r.get("subject_kind") == subject_kind
-                    and r.get("subject_id") == subject_id and r.get("synonym") == term)]
-    if len(kept) == len(rows):
+    gone = [r for r in rows
+            if (r.get("subject_kind") == subject_kind
+                and r.get("subject_id") == subject_id and r.get("synonym") == term)]
+    if not gone:
         return False
-    data["synonyms"] = kept
+    from datetime import datetime, timezone
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    data["synonyms"] = [r for r in rows if r not in gone]
+    data["withdrawn"] = [*(data.get("withdrawn") or []),
+                         *({**r, "withdrawn_by": by, "withdrawn_at": at,
+                            **({"withdrawn_why": note} if note else {})} for r in gone)]
     _write(connection_id, data)
     return True
+
+
+def withdrawn_synonyms(connection_id: str) -> set[tuple[str, str, str]]:
+    """``{(subject_kind, subject_id, term)}`` taken away on this connection and not put back — what a one-off fold
+    checks so it never brings back a word a person removed."""
+    data = _read(connection_id)
+    live = {(str(r.get("subject_kind") or ""), str(r.get("subject_id") or ""), str(r.get("synonym") or ""))
+            for r in (data.get("synonyms") or [])}
+    return {(str(w.get("subject_kind") or ""), str(w.get("subject_id") or ""), str(w.get("synonym") or ""))
+            for w in (data.get("withdrawn") or []) if w.get("synonym")} - live
 
 
 def decline_synonym(connection_id: str, subject_kind: str, subject_id: str, synonym: str, *,
@@ -360,6 +417,164 @@ def declined_synonyms(connection_id: str) -> set[tuple[str, str, str]]:
             for d in (_read(connection_id).get("declined") or []) if d.get("synonym")}
 
 
+# ── a Definition's other names (2026-11-30: the vocabulary is the one synonym store) ─────
+
+def definition_subject(term: str, area: str = "") -> str:
+    """The subject id a Definition's other names are kept under: its word as the Record keys it
+    (`record.writers.definition_term`), and its area when it has one — one word may mean one thing
+    to Finance and another to Marketing, and each meaning has its own other names."""
+    from pramanyx.record.writers import definition_term
+    word, where = definition_term(term), definition_term(area)
+    return f"{word}/in-{where}" if where else word
+
+
+def definition_word_of(subject_id: str) -> str:
+    """A definition subject's word, in words — ``active-customer/in-finance`` → ``active customer``."""
+    return str(subject_id or "").split("/in-", 1)[0].replace("-", " ").strip()
+
+
+def definition_words(connection_id: str) -> dict[str, list[str]]:
+    """Each Definition's other names on this connection, by `definition_subject`, as written and in the order they were
+    added — what a person, a pack or a mining said (never a model's proposal; `READ_SOURCES`)."""
+    out: dict[str, list[str]] = {}
+    for r in _read(connection_id).get("synonyms") or []:
+        if r.get("subject_kind") == "definition" and r.get("synonym") and str(r.get("source") or "human") in READ_SOURCES:
+            out.setdefault(str(r.get("subject_id") or ""), []).append(str(r.get("written") or r.get("synonym")))
+    return out
+
+
+def definition_aliases(connection_id: str, term: str, area: str = "") -> list[str]:
+    """One Definition's other names — the one place every reader of them reads."""
+    return definition_words(connection_id).get(definition_subject(term, area), [])
+
+
+def set_definition_aliases(connection_id: str, term: str, area: str = "", aliases: Optional[Iterable[str]] = None, *,
+                           tier: str = "declared", by: str = "") -> list[str]:
+    """Keep a Definition's other names here, at the source its tier carries (`DEFINITION_TIER_SOURCE`). ``aliases`` is
+    the whole list: a word it no longer names is WITHDRAWN (superseded, `remove_synonym`), never deleted; None keeps
+    the list as it is and only lifts it to the tier's source (a draft published by its owner). Only the words a reader
+    is shown are touched — a model's proposal for the word stays a proposal. Returns the names now kept."""
+    subject = definition_subject(term, area)
+    if not subject:
+        return []
+    source = DEFINITION_TIER_SOURCE.get(tier, "mined")
+    current = definition_words(connection_id).get(subject, [])
+    wanted = list(current) if aliases is None else [" ".join(str(a or "").split()) for a in aliases]
+    wanted = [w for w in dict.fromkeys(wanted) if w]
+    keep = {w.lower() for w in wanted}
+    for w in current:
+        if w.lower() not in keep:
+            remove_synonym(connection_id, "definition", subject, w, by=by, note="taken off the Definition")
+    note = f"another name for the Definition of {term.strip()}" + (f" in {area.strip()}" if area.strip() else "")
+    for w in wanted:
+        add_synonym(connection_id, "definition", subject, w, source=source, note=note)
+    return wanted
+
+
+def withdraw_definition_aliases(connection_id: str, term: str, area: str = "", *, by: str = "", why: str = "") -> int:
+    """A Definition taken away takes its other names with it — each withdrawn, kept beneath. Returns how many."""
+    subject = definition_subject(term, area)
+    gone = 0
+    for s in synonyms_for(connection_id, subject_kind="definition"):
+        if s.subject_id == subject and remove_synonym(connection_id, "definition", subject, s.synonym, by=by,
+                                                      note=why or "the Definition was taken away"):
+            gone += 1
+    return gone
+
+
+#: The longest word a mined synonym may be: a usage claim's proposal is sometimes a sentence, and a sentence is not
+#: another name for anything.
+_MINED_WORD_MAX = 80
+
+
+def add_mined_synonym(connection_id: str, subject: str, word: str, *, note: str = "") -> bool:
+    """A synonym seen in people's own queries (a Record usage claim, tier mined) kept here at source ``mined`` — unless
+    a person declined it or took it away, or it is no word at all. Never lowers a stronger source. True when written."""
+    term = " ".join(str(word or "").lower().split())
+    subject = str(subject or "").strip()
+    if not (term and subject) or len(term) > _MINED_WORD_MAX:
+        return False
+    key = ("term", subject, term)
+    if key in declined_synonyms(connection_id) or key in withdrawn_synonyms(connection_id):
+        return False
+    add_synonym(connection_id, "term", subject, word, source="mined", note=note or "seen in people's own queries")
+    return True
+
+
+def _fold_marker(connection_id: str) -> str:
+    return f"vocabulary:definition-aliases-folded:{connection_id}"
+
+
+def fold_definition_aliases(connection_id: str) -> int:
+    """ONE-OFF, idempotent (2026-11-30): a connection's Definitions kept their other names on the claim
+    (``extra.aliases``) and its mined synonyms only as Record usage claims; both now live here. Each current
+    Definition's alias becomes a row at its tier's source, and each current usage claim of kind synonym a ``mined``
+    row — the claims are not restated. A word a person declined or took away is never brought back, and a stronger
+    source is never lowered, so a second run writes nothing; a once-marker in the ledger's meta (the pattern
+    `util/json_store` imports its legacy files by) keeps a later run from reading at all. Returns the rows written."""
+    if not connection_id:
+        return 0
+    from pramanyx.kernel.ledger import Ledger
+    led = Ledger.default()
+    if led.meta_get(_fold_marker(connection_id)):
+        return 0
+    from pramanyx.record import claims as record_claims
+    from pramanyx.record.writers import definitions
+    refused = declined_synonyms(connection_id) | withdrawn_synonyms(connection_id)
+    have = {(s.subject_kind, s.subject_id, s.synonym) for s in synonyms_for(connection_id)}
+    written = 0
+    for c in definitions(connection_id, limit=5000):
+        term, area = str(c.extra.get("term") or ""), str(c.extra.get("area") or "")
+        subject = definition_subject(term, area)
+        for alias in c.extra.get("aliases") or []:
+            word = " ".join(str(alias or "").split())
+            key = ("definition", subject, word.lower())
+            if not (subject and word) or key in refused or key in have:
+                continue
+            add_synonym(connection_id, "definition", subject, word,
+                        source=DEFINITION_TIER_SOURCE.get(c.tier, "mined"),
+                        note=f"another name for the Definition of {term}" + (f" in {area}" if area else ""))
+            have.add(key)
+            written += 1
+    for c in record_claims.list_claims(kind="usage", conn_id=connection_id, limit=5000):
+        x = c.extra or {}
+        if c.state == "withdrawn" or x.get("candidate_kind") != "synonym":
+            continue
+        key = ("term", str(x.get("subject") or "").strip(), " ".join(str(x.get("proposal") or "").lower().split()))
+        if key in have:
+            continue
+        if add_mined_synonym(connection_id, key[1], str(x.get("proposal") or ""), note=f"seen in people's own queries ({c.key})"):
+            have.add(key)
+            written += 1
+    from datetime import datetime, timezone
+    led.meta_set(_fold_marker(connection_id), datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    return written
+
+
+_FOLD_ALL_MARKER = "vocabulary:definition-aliases-folded:*"
+
+
+def fold_every_connections_definition_aliases(*, force: bool = False) -> dict[str, int]:
+    """`fold_definition_aliases` for every connection that has a Definition or a usage claim — the API's startup step.
+    Once-marked as a whole too, so a later boot does not scan the Record again (``force`` scans anyway; each connection
+    keeps its own marker). Returns ``{connection: rows written}`` for the connections it wrote to."""
+    from pramanyx.kernel.ledger import Ledger
+    from pramanyx.record import claims as record_claims
+    led = Ledger.default()
+    if not force and led.meta_get(_FOLD_ALL_MARKER):
+        return {}
+    conns = {str(c.about.key or "") for c in record_claims.list_claims(kind="definition", limit=5000)}
+    conns |= {str(c.about.key or "") for c in record_claims.list_claims(kind="usage", limit=5000)}
+    out: dict[str, int] = {}
+    for conn in sorted(x for x in conns if x and x != "-"):
+        n = fold_definition_aliases(conn)
+        if n:
+            out[conn] = n
+    from datetime import datetime, timezone
+    led.meta_set(_FOLD_ALL_MARKER, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    return out
+
+
 # ── format specs (O1c) ──────────────────────────────────────────────────────────────
 
 def set_format(connection_id: str, subject_id: str, spec: FormatSpec) -> FormatSpec:
@@ -383,10 +598,6 @@ def clear_format(connection_id: str, subject_id: str) -> bool:
     data["formats"] = formats
     _write(connection_id, data)
     return True
-
-
-#: The sources a word a metric is known by is read from: a person's, mined, a pack's — never a model's proposal.
-READ_SOURCES = ("human", "mined", "pack")
 
 
 def metric_words(connection_id: str) -> dict[str, list[str]]:

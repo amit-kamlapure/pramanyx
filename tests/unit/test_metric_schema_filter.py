@@ -159,3 +159,17 @@ def test_every_heading_is_one_the_schema_renderers_stop_on(monkeypatch):
     from pramanyx.db.schema_render import ends_column_block
     heads = [ln for ln in _statuses(monkeypatch).splitlines() if not ln.startswith(" ")]
     assert len(heads) == 3 and all(ends_column_block(h) for h in heads)
+
+
+def test_the_catalog_gives_the_most_relevant_metrics_in_full_and_names_the_rest(monkeypatch):
+    """The user, 2026-11-30: "the prompt must be lean". Eight definitions in full — formula, filters, lineage, counter-
+    examples — were ~7,200 characters of every quick answer about one of them."""
+    from pramanyx.semantic import metrics as M
+    from pramanyx.semantic import metric_retrieval as R
+    many = [MetricDefinition(name=f"m{i}", label=f"Metric {i}", sql=f"SUM(x{i})", status="approved", lineage=["a → b"])
+            for i in range(6)]
+    monkeypatch.setattr(M, "list_metrics", lambda *a, **k: list(many))
+    monkeypatch.setattr(R, "rank_metrics_for_question", lambda q, ms, **k: (list(ms), True))
+    out = M.build_metrics_block(question="revenue by category")
+    assert out.count("SUM(x") == 3 and "Also approved (less relevant to this question): M3 (Metric 3)" in out
+    assert "Lineage" not in out
