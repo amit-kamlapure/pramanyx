@@ -250,3 +250,55 @@ def test_a_platform_answer_states_its_figure_when_the_narrator_cannot():
     assert _figure_sentence("Customer count (by region)", ["region", "count"],
                             [["Europe", 1689], ["US", 1235]]) == "Europe has the highest count: 1,689, of 2."
     assert _figure_sentence("x", ["a"], []) == ""
+
+
+# ── a declared rule the question names is applied by the platform, not left to a model ─────────────────────────────
+
+EU_CORE_RULE = {"id": "eu_core", "display_name": "EU core", "entity": "Customer", "kind": "value_set",
+                "property": "country", "values": ["DE", "FR"], "verified": True}
+
+
+@pytest.fixture
+def ruled(conn, monkeypatch):
+    """Lux, 2026-12-01: "EU markets", "YNAP" and "VIP customers" were declared rules the reading left to the model as
+    words; the model missed them, the declared-rule check caught it, and a repair model rewrote the statement. Here the
+    samples graph carries one declared rule, on the customer, as Lux's VIP rule is."""
+    from pramanyx.ontology.models import BusinessRule
+    graph = OntologyGraph.model_validate(json.loads(GRAPH.read_text()))
+    graph.rules = {"eu_core": BusinessRule(**EU_CORE_RULE)}
+    monkeypatch.setattr("pramanyx.routers.ontology.served_ontology_graph", lambda cid, s=None: graph)
+    return conn
+
+
+def test_a_declared_rule_the_question_names_is_a_filter_the_platform_applies(ruled, warehouse):
+    r = S.read("How many orders were placed by EU core customers?", ruled, dialect="duckdb")
+    assert r is not None and r.complete, r and r.leftover
+    assert any("EU core" in s for s in r.steps)
+    assert _rows(warehouse, r.sql) == _rows(warehouse, (
+        "SELECT COUNT(*) FROM orders o JOIN customers c ON c.customer_id = o.customer_id WHERE c.country IN ('DE', 'FR')"))
+
+
+def test_a_rule_the_question_negates_is_left_as_words(ruled):
+    r = S.read("How many orders were placed by customers not EU core?", ruled, dialect="duckdb")
+    assert r is None or "IN ('DE', 'FR')" not in r.sql
+
+
+def test_a_governed_metric_is_narrowed_by_a_rule_and_its_top_n_by_the_platform(ruled, warehouse):
+    from pramanyx.semantic.metrics import MetricDefinition, save_metric
+    save_metric(MetricDefinition(name="order_revenue", label="Order revenue", connection=ruled, source="orders",
+                                 measure="SUM(total_amount)", time_column="orders.order_date", sql="SELECT 1",
+                                 status="approved"))
+    r = S.read("Which two payment methods had the most order revenue from EU core customers?", ruled, dialect="duckdb")
+    assert r is not None and r.source == "metric" and r.complete, r and r.leftover
+    assert any("EU core" in s for s in r.steps) and any("top 2" in s for s in r.steps)
+    assert _rows(warehouse, r.sql) == _rows(warehouse, (
+        "SELECT o.payment_method, SUM(o.total_amount) AS v FROM orders o JOIN customers c ON c.customer_id = o.customer_id "
+        "WHERE c.country IN ('DE', 'FR') GROUP BY 1 ORDER BY 2 DESC LIMIT 2"))
+
+
+def test_a_breakdown_said_in_the_rules_own_words_is_by_the_rules_property():
+    """"The EU markets … and the country": the markets are ship countries, not the customer's country."""
+    from pramanyx.agent.governed_metric import _by_the_rules_property
+    rule = [{"path": "ship_country", "op": "in", "values": ["Austria"]}]
+    assert _by_the_rules_property(["order_to_customer.country"], rule) == ["ship_country"]
+    assert _by_the_rules_property(["payment_method"], rule) == ["payment_method"]

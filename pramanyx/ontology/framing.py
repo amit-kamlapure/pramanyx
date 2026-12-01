@@ -1034,6 +1034,47 @@ def _frame_rules(graph: OntologyGraph, frame: Frame, terms: list[FrameTerm], sta
         frame.rules.append(row)
 
 
+@dataclass(frozen=True)
+class NamedRule:
+    """A declared rule the question names, as filters read from a start: its id, the words that named it, and the
+    filters with each path prefixed by the to-one links from the start to the rule's type, and the names of that type
+    ("EU core customers": the rule is about customers, so "customers" is read with it)."""
+    id: str
+    label: str
+    matched: str
+    filters: tuple
+    about: str = ""
+
+
+def rules_named(question: str, graph: Optional[OntologyGraph], start_id: str, *, hops: int = DEFAULT_HOPS,
+                synonyms: Iterable[Any] = ()) -> list[NamedRule]:
+    """The measured rules ``question`` names — by the frame's own matcher, so a word reads the same here as in the
+    question frame — that ``start_id``'s objects reach by measured to-one links: each as filters from that start. A rule
+    the question negates ("not VIP"), one not measured, and one the start cannot reach are left out: they stay words for
+    whoever completes the reading. Lux, 2026-12-01: "EU markets", "YNAP" and "VIP customers" were declared rules the
+    platform left to the model as words; the model missed them, a check caught it, and a repair model rewrote the
+    statement — two calls a filter would not have spent."""
+    if graph is None or not graph.entities or start_id not in graph.entities or not graph.rules:
+        return []
+    terms, words, _tokens = _match(question or "", _index(graph, synonyms))
+    paths = _to_one_paths(graph, graph.entities[start_id], max(1, int(hops or DEFAULT_HOPS)))
+    out: list[NamedRule] = []
+    for t in terms:
+        rule = graph.rules.get(t.target) if t.kind == "rule" else None
+        if rule is None or rule.verified is not True or any(r.id == rule.id for r in out):
+            continue
+        if t.start > 0 and words[t.start - 1].lower() in ("not", "non", "no", "except", "excluding", "without"):
+            continue
+        chain = _path_to(paths, rule.entity)
+        if chain is None:
+            continue
+        about = graph.entities.get(rule.entity)
+        out.append(NamedRule(id=rule.id, label=rule.display_name or rule.id, matched=t.text,
+                             filters=tuple(_prefixed(rule_filters(rule), ".".join(h.name for h in chain))),
+                             about=" ".join(x for x in (_label(about), about.id) if x) if about is not None else ""))
+    return out
+
+
 def _frame_moments(graph: OntologyGraph, frame: Frame, terms: list[FrameTerm]) -> None:
     about = {(o.process, o.stage) for o in frame.outcomes}
     for t in terms:

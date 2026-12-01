@@ -50,10 +50,14 @@ class Reference:
     plain: bool = False
     #: its quality tests that failed today — said beside its figure (`quality_said`)
     quality: list[str] = field(default_factory=list)
+    #: what the platform filtered it by beyond its own definition — declared rules the question names and a fiscal
+    #: year it says — each with the words that asked for it, so a reading counts those words as read
+    narrowed: list[tuple[str, str]] = field(default_factory=list)
 
     def prompt(self) -> str:
         cut = ", ".join(x for x in (f"by {', '.join(self.by)}" if self.by else "", f"by {self.grain}" if self.grain else "",
-                                     f"from {self.start} up to {self.end}" if self.start else "") if x)
+                                     f"from {self.start} up to {self.end}" if self.start else "",
+                                     *(f"only {what}" for what, _said in self.narrowed)) if x)
         about = " ".join(x for x in (f"It measures: {self.means}." if self.means else "",
                                      f"Its unit: {self.unit}." if self.unit else "",
                                      f"A period is counted by {self.dated_by}." if self.dated_by else "") if x)
@@ -179,17 +183,97 @@ def reference(question: str, connection_id: str, *, schema_scope: Optional[str] 
     grain = grain_asked(question)
     span = period_named(question, clock or person_clock())
     start, end = (span[0].isoformat(), span[1].isoformat()) if span else (None, None)
+    filters, narrowed = _narrowing(question, m, graph)
+    if any(n[0].startswith("fiscal year") for n in narrowed):
+        by = [b for b in by if b.rsplit(".", 1)[-1] != "fiscal_year"]     # "fiscal year 2025" is a filter, not a cut
+    by = _by_the_rules_property(by, filters)
+    from pramanyx.semantic.metric_structure import composed
+    # a metric built from metrics combines its parts after each is limited: a top N there is the model's to write
+    top = _top_asked(question) if by and not grain and not composed(m) else None
     try:
         compiled = E.compile_metric(m, graph, dialect=dialect, resolve=resolve, by=by, grain=grain, start=start, end=end,
-                                    limit=1000)
+                                    limit=top[0] if top else 1000, **({"filters": filters} if filters else {}))
     except E.NotCompiled:
-        return None
+        if not filters:
+            return None
+        try:                                    # the definition alone still stands; what it could not take stays words
+            filters, narrowed = [], []
+            compiled = E.compile_metric(m, graph, dialect=dialect, resolve=resolve, by=by, grain=grain, start=start,
+                                        end=end, limit=1000)
+        except E.NotCompiled:
+            return None
+    if top:
+        narrowed = [*narrowed, (f"the top {top[0]}", top[1])]
     return Reference(metric=m.name, label=m.label or m.name, sql=_named(compiled, m.name, dialect), by=by, grain=grain,
                      start=start, end=end, caveats=list(compiled.caveats), measure=str(m.measure or ""),
                      filters=[str(f) for f in (m.filters or [])],
                      means=" ".join(str(m.caveats or "").split("\n\n")[0].split())[:300], unit=str(m.unit or ""),
-                     dated_by=str(m.time_column or "") if start else "", plain=plain and not by and not grain,
-                     quality=_quality_or_none(m, connection_id))
+                     dated_by=str(m.time_column or "") if start else "",
+                     plain=plain and not by and not grain and not narrowed,
+                     quality=_quality_or_none(m, connection_id), narrowed=narrowed)
+
+
+_FISCAL = re.compile(r"\bfiscal year (\d{4})\b|\bfy ?(\d{4})\b", re.I)
+
+
+_COUNTS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+           "ten": 10, "twenty": 20}
+_TOP = re.compile(r"\b(?:top|which|first)\s+(\d+|" + "|".join(_COUNTS) + r")\b", re.I)
+
+
+def _top_asked(question: str) -> Optional[tuple[int, str]]:
+    """"Which three EU markets had the highest GMV" — the breakdown's first N, largest first (the engine orders a
+    breakdown by its figure, largest first): ``(N, the words that said it)``, or None."""
+    t = _TOP.search(question or "")
+    if not t:
+        return None
+    n = t.group(1).lower()
+    return (int(n) if n.isdigit() else _COUNTS[n]), t.group(1)
+
+
+def _by_the_rules_property(by: list[str], filters: list[dict]) -> list[str]:
+    """A breakdown the question says in a word of the property a rule it names is defined on — "the EU markets … and
+    the country", where EU markets is a set of ship countries — is by that property, not by another of the same word
+    (the customer's country): the markets are counted where the rule counts them (Lux, 2026-12-01)."""
+    ruled = [str(f.get("path") or "") for f in filters if f.get("op") == "in"]
+    out = []
+    for b in by:
+        col = set(_words(b.rsplit(".", 1)[-1]))
+        own = next((r for r in ruled if r != b and col and col <= _words(r.rsplit(".", 1)[-1])), None)
+        out.append(own or b)
+    return list(dict.fromkeys(out))
+
+
+def _narrowing(question: str, m, graph) -> tuple[list[dict], list[tuple[str, str]]]:
+    """What the question narrows a metric written as parts to, beyond its definition: each declared rule it names that
+    the metric's objects reach (`framing.rules_named`), and a fiscal year on a ``fiscal_year`` column they carry. Returns
+    the object query's filters and, for each, ``(what was applied, the words that asked for it)``. A metric built from
+    metrics is left as it is: its parts sit on different objects, and a path from one is not a path from another."""
+    from pramanyx.ontology.framing import rules_named
+    from pramanyx.semantic import metric_engine as E
+    from pramanyx.semantic.metric_structure import composed
+    from pramanyx.semantic.object_query import object_links
+    if composed(m):
+        return [], []
+    try:
+        ent = E.entity_of(m, graph)
+    except E.NotCompiled:
+        return [], []
+    filters: list[dict] = []
+    narrowed: list[tuple[str, str]] = []
+    for r in rules_named(question, graph, ent.id):
+        filters.extend(r.filters)
+        narrowed.append((f"the declared rule {r.label}", f"{r.matched} {r.about}"))
+    fy = _FISCAL.search(question or "")
+    if fy:
+        year = int(fy.group(1) or fy.group(2))
+        reach = [("", ent)] + [(lk.name, lk.target) for lk in object_links(graph, ent) if lk.to_one]
+        for ln, tgt in reach:
+            if "fiscal_year" in (tgt.properties or {}):
+                filters.append({"path": f"{ln + '.' if ln else ''}fiscal_year", "op": "=", "value": year})
+                narrowed.append((f"fiscal year {year}", fy.group(0)))
+                break
+    return filters, narrowed
 
 
 def _quality_or_none(m, connection_id: str) -> list[str]:
