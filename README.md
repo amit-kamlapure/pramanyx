@@ -63,6 +63,120 @@ Pramanyx connects to your warehouse and **keeps learning from it**. It explores 
   <a href="https://amit-kamlapure.github.io/pramanyx/how-it-works.html"><img src="docs/readme/how-it-works.png" width="900" alt="The Business Atlas on LuxExperience (synthetic data): zones for operations, customers, catalog, marketing, finance and commerce, with the order-to-shipment and return-to-refund journeys and each stage counted" /></a>
 </p>
 
+#### A question, to an answer
+
+Green is a model call, gray is code (SQL or rules), red is a model judging another model's work. The Ask panel, the
+Data Canvas, the Coworker, the REST API and the evals all enter at the same door.
+
+```mermaid
+flowchart TD
+  q["Question: Ask panel, Data Canvas, Coworker, REST, MCP or eval"]
+  door{"Door: a why, a change or a comparison?"}
+  loop["Conversation loop: the model picks tools (governed metric, SQL, the ontology) turn by turn"]
+  ctx["What people wrote travels along: instructions, the agent's brief, a pack, the person's notes, synonyms, the glossary the question names, the question frame"]
+  read{"Structured reading, no model: a governed metric or an object, its segment, declared rules, values the data holds, fiscal year, breakdown, grain, period, top N"}
+  run1["The platform compiles and runs the statement"]
+  complete["Partial: the model adds only the words left over to the platform's statement"]
+  typed["Typed query: the model returns one object query over a small catalog; the compiler writes the SQL; a refusal goes back at most twice"]
+  last["Last resort: the model writes SQL from the named entities' tables only"]
+  pre["Checks before running: lint, the declared filters, the declared rules, the warned forms"]
+  exec["Run read-only, under every row policy"]
+  post["Checks after running: zero rows, grain, fan-out, chasm, ratio, shape"]
+  judge{"Semantic judge: a model reads the SQL and its rows against the question"}
+  repair["Repair model rewrites the SQL; the judge re-checks, and a rewrite it rejects is dropped"]
+  narr["The sentence: a model writes one line from the rows; numbers are checked against the rows"]
+  ans["Answer, chart, SQL and a receipt of what it was given and what it ran"]
+  q --> door
+  door -- "yes" --> loop --> ans
+  door -- "no, a plain question" --> ctx --> read
+  read -- "every word read" --> run1 --> narr
+  read -- "a few words left" --> complete --> pre
+  read -- "nothing read" --> typed
+  typed -- "compiled" --> run1
+  typed -- "unanswerable or refused" --> last --> pre
+  pre --> exec --> post --> judge
+  judge -- "a check or the judge objects" --> repair --> exec
+  judge -- "agrees" --> narr
+  narr --> ans
+  classDef model fill:#eaf5d6,stroke:#76b900,color:#111
+  classDef det fill:#f2f2f2,stroke:#777,color:#111
+  classDef critic fill:#fbe3dc,stroke:#d85a30,color:#111
+  class loop,complete,typed,last,narr model
+  class q,ctx,read,run1,pre,exec,post,ans,door det
+  class judge,repair critic
+```
+
+What this costs, measured on LuxExperience on 2026-12-01:
+
+- **A question the platform reads completely** costs **one** model call: the sentence. "The three EU markets with
+  the highest GMV in fiscal year 2025" now compiles from the approved GMV metric and the declared EU-markets rule
+  and answers in 14 s.
+- **Every word the reading leaves over** costs at least two more: the model that completes the statement, then the
+  judge that checks it. "Round to two decimal places" still does.
+- **The judge and the repair model are the weakest part.** Three times they overruled a correct statement: theLook's
+  context evals fell to 10/20 when the judge was shown only part of an approved definition; two Lux answers had the
+  platform's statement replaced; a gross-margin answer was rewritten to the order's grain on 2026-12-01. A statement
+  the platform compiled from the organisation's own definitions is no longer handed to them.
+- **On a slow reasoning model, call count is everything.** On a free model at about 35 tokens a second, an answer
+  that needed four typed-query tries took 9 minutes; the same question took 33 s on a faster one.
+
+
+#### How the ontology is built
+
+The same colours: green is a model call, gray is code. Dashed boxes wait for a person.
+
+```mermaid
+flowchart TD
+  subgraph build["Automatic, on connect and on rebuild"]
+    direction TB
+    s1["Read the schema; joins from declared keys, then from column names"]
+    s2["Glossary: a model describes each table, its columns, values and caveats"]
+    s3["Profile: row counts, nulls, distinct and top values, keys; semantic types by rules"]
+    s4["One entity per table; lifecycle from status columns; segments; links from the join map"]
+    s5["Measure on the data: grain, join value overlap (disjoint links dropped), to-one cardinality"]
+    s6["Enrichment: a model writes display names, entity types, domains, link verbs, descriptions, computed properties"]
+    s7["Validate by running: metric formulas, computed properties, segment filters"]
+    s1 --> s2 --> s3 --> s4 --> s5 --> s6 --> s7
+  end
+  subgraph propose["Proposed, not served until a person publishes"]
+    direction TB
+    p1["Business explorer: a model proposes entities, links, process stages and rules"]
+    p2["Each proposal measured on the data before it is written to the draft"]
+    p1 --> p2
+  end
+  subgraph declare["Only a person declares"]
+    direction TB
+    d1["Synonyms, promises, impacts, row policies, sensitive properties, name and description edits"]
+    d2["Approved metrics, Definitions"]
+  end
+  served[("Served ontology: the measured graph with a person's declarations laid on top")]
+  build --> served
+  propose -. "a person publishes" .-> served
+  declare --> served
+  classDef model fill:#eaf5d6,stroke:#76b900,color:#111
+  classDef det fill:#f2f2f2,stroke:#777,color:#111
+  classDef human fill:#ffffff,stroke:#777,stroke-dasharray:5 5,color:#111
+  class s2,s6,p1 model
+  class s1,s3,s4,s5,s7,p2,served det
+  class d1,d2 human
+```
+
+Where it is weak, said plainly:
+
+- **No synonym is generated.** An entity is found by its id, its display name and its table's name, word for word.
+  "Items" does not find the order line on theLook. Only a person's synonyms reach an answer; mined and
+  model-proposed ones stay out by design, and nothing proposes them for the entities a question misses.
+- **Most of what the enrichment model writes is never checked.** Formulas, computed properties and segments are run
+  before they are trusted. Display names, entity types, domains, link verbs and descriptions are not.
+- **The meaning that matters most is declared, not discovered.** "VIP customer", "EU market", a fiscal year, a
+  promise: none is inferred. The explorer can propose rules and stages, measured on the data, but they serve nothing
+  until a person publishes them. On LuxExperience this is the difference that counted: against an automatically
+  drafted ontology on the same model, the declared rules answered six of six questions and the draft two.
+- **What the explorer learns while running** (lifecycles, what empty values mean, distributions) is merged into the
+  graph in memory for one rendering and never saved, so the answer path does not see it.
+- **The formats are our own.** The ontology exports as a tree of YAML declarations. An Apache Ossie model can be
+  imported as proposals a person accepts; exporting to Ossie is not built.
+
 ## Quick start
 
 **macOS / Linux**
