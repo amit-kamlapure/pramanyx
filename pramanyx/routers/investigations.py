@@ -1770,15 +1770,46 @@ def build_prior_answers_section(priors) -> str:
 
 
 def resolve_prior_answers(question: str, connection_id: str, session_id: str):
-    """Prior-session answers to this question, or []. Fail-open (CI-1b)."""
+    """Prior-session answers to this question, or []. Fail-open (CI-1b) — except on who may read them: one row policy
+    holds at every door, and this is one. An earlier answer is another person's figures, counted as THEY may read; it
+    is recalled for the person asking when they asked it themselves, or when nothing on this connection narrows what
+    they read (no row policy restricts them, no property is masked for them). Otherwise it is not recalled, and a
+    policy that cannot be read keeps only their own (2026-12-01: a reader whose policy hides pending orders was handed
+    an earlier answer's 'pending=250' through this section)."""
     try:
-        from pramanyx.db.history import find_prior_answers
-        return find_prior_answers(question, connection_id, exclude_session=session_id)
+        from pramanyx.db.history import find_prior_answers, person_now
+        found = find_prior_answers(question, connection_id, exclude_session=session_id)
+        me = person_now()
+        own = [a for a in found if me and a.get("asked_by") == me]
+        if len(own) == len(found) or _reads_everything(connection_id):
+            return found
+        return own
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "cross-session recall is best-effort; the turn answers without it",
                  counter="chat.prior_answers_failed")
         return []
+
+
+def _reads_everything(connection_id: str) -> bool:
+    """Whether nothing on ``connection_id`` narrows what the person asking reads: every entity's rows and every
+    property. False when the policies cannot be read — a recall that might show what a policy hides is not made."""
+    try:
+        from pramanyx.ontology import security
+        from pramanyx.routers.ontology import served_ontology_graph
+        if not security.enabled():
+            return True
+        graph = served_ontology_graph(connection_id, None)
+        if graph is None:
+            return True                           # no ontology, so no policy declared on it
+        who = security.reader()
+        return all(security.sees_every(e, who) and not any(security.masked(e, prop, who) for prop in (e.sensitive or {}))
+                   for e in graph.entities.values())
+    except Exception as exc:  # noqa: BLE001 — unread, the asker is given only their own earlier answers
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "earlier answers: the reader's access could not be read; only their own are recalled",
+                 counter="chat.prior_answers_policy", conn_id=connection_id)
+        return False
 
 
 #: The context blocks the quick answer's requests carry: what people wrote or declared for answers (an agent's brief, a

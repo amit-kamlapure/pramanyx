@@ -1486,7 +1486,7 @@ def find_prior_answers(question: str, connection_id: str, *,
         _org, _op = ((" AND org_id = ?", [current_org_id()])
                      if require_identity_enabled() else ("", []))
         rows = c.execute(
-            f"""SELECT id, question, headline, report_json, started_at, session_id
+            f"""SELECT id, question, headline, report_json, started_at, session_id, asked_by
                FROM investigations
                WHERE connection_id = ? AND kind = 'chat'{_org}
                  AND (status IS NULL OR status = 'complete')
@@ -1513,6 +1513,9 @@ def find_prior_answers(question: str, connection_id: str, *,
                 "headline": d.get("headline", "") or report.get("headline", ""),
                 "asked_at": d.get("started_at", ""),
                 "session_id": sid,
+                # who asked it: an answer is recalled for another person only where it cannot show them what their
+                # access policy hides (`routers/investigations.resolve_prior_answers`)
+                "asked_by": _clean_person(d.get("asked_by") or ""),
                 # The VALUE the prior turn produced, not just its title. Without it the
                 # recall block cannot support the comparison it asks for: most stored
                 # headlines are captions ("Returns table row count"), so "unchanged or
