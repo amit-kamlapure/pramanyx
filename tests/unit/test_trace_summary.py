@@ -194,7 +194,6 @@ def test_an_unknown_span_route_is_a_404(monkeypatch):
 def test_the_trace_tools_are_REGISTERED_not_merely_defined():
     """A tool defined and never registered is the built-but-not-wired shape: the module
     imports, the function exists, and no client can call it."""
-    import asyncio
     import pramanyx.mcp.server as srv
     # registered, whether listed now or held back until a conversation asks for the platform's tools (2026-12-02)
     names = set(srv.mcp._tool_manager._tools)
