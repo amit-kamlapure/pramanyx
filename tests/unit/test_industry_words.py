@@ -126,3 +126,11 @@ def test_the_frame_reads_a_settled_word_as_its_entity_and_notes_it(graph, monkey
     frame = frame_question("What is the total quantity of items by category?", graph)
     assert any(t.kind == "entity" and t.target == "OrderItem" and t.via == "industry word" for t in frame.terms)
     assert any("not yet confirmed here" in n for n in frame.notes)
+
+
+def test_a_hyphenated_industry_is_the_packs_word_and_fashion_names_its_own_pack(graph, monkeypatch):
+    """Lux, 2026-12-01: "Luxury Fashion Multi-Brand E-commerce" split "E-commerce" in two and read the generic map."""
+    assert W._words("E-commerce") == ["ecommerce"]
+    monkeypatch.setattr(W, "_industry_text", lambda c, s: "Luxury Fashion Multi-Brand E-commerce")
+    W._cache.clear()
+    assert W.pack_for(graph, "c", "s")[0] == "fashion-ecommerce"

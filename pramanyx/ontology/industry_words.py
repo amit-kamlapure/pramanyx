@@ -38,7 +38,8 @@ _cache: dict[tuple, tuple[float, Any]] = {}
 
 def _words(text: str) -> list[str]:
     out = []
-    for w in re.findall(r"[a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", str(text or "")).lower().replace("_", " ")):
+    text = re.sub(r"(?<=\w)-(?=\w)", "", str(text or ""))             # "E-commerce" is one word, as "ecommerce" is
+    for w in re.findall(r"[a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower().replace("_", " ")):
         out.append(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)
     return out
 
@@ -55,7 +56,7 @@ class IndustryRead:
 
     @property
     def said(self) -> str:
-        return (f"Read “{self.text}” as {self.entity}: a {self.pack} word for it, not yet confirmed here"
+        return (f"Read “{self.text}” as {self.entity}: a word the {self.pack} pack gives it, not yet confirmed here"
                 + (f" ({self.how})" if self.how else ""))
 
 
