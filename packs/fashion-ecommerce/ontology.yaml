@@ -5,12 +5,15 @@ objects:
   - name: Season
     roles: [calendar]
     aliases: [seasons, season, collections_seasons]
+    words: [season]
   - name: Collection
     roles: [catalog]
     aliases: [collections, collection, drops]
+    words: [collection, capsule]
   - name: Variant
     roles: [catalog]
     aliases: [variants, product_variants, sizes, skus_by_size]
+    words: [variant, size, colourway, sku, item]
 links:
   - {from_object: Product,   to_object: Season, cardinality: "N:1", via: season}
   - {from_object: OrderItem, to_object: Brand,  cardinality: "N:1", via: brand, description: often denormalised onto the line}

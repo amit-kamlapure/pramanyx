@@ -19,67 +19,86 @@ objects:
   - name: Customer
     roles: [party]
     aliases: [customers, customer, users, clients, accounts, buyers, shoppers]
+    words: [customer, user, buyer, shopper, client]
   - name: Order
     roles: [transaction]
     aliases: [orders, sales_orders, sales_order, purchases]
+    words: [order, purchase, checkout]
     parts: [OrderItem]
     description: an order is read with its lines — the products, quantities and prices on it
   - name: OrderItem
     roles: [event]
     aliases: [order_items, order_lines, line_items, order_line, orderline, items_sold, sales_order_lines]
+    words: [item, order item, line item, order line, item sold, unit sold, purchased item]
   - name: Product
     roles: [catalog]
     aliases: [products, product, catalog, articles]
+    words: [product, item, article, style]
   - name: SKU
     roles: [catalog]
     aliases: [skus, sku, product_skus, item_skus, stock_keeping_units]
+    words: [sku, variant, item]
     description: one sellable variant of a product
   - name: Category
     roles: [catalog]
     aliases: [categories, category, product_categories]
+    words: [category, product category]
   - name: Brand
     roles: [catalog]
     aliases: [brands, brand, labels, designers, manufacturers]
+    words: [brand, designer, label]
   - name: Supplier
     roles: [party]
     aliases: [suppliers, supplier, vendors, vendor]
+    words: [supplier, vendor]
   - name: Seller
     roles: [party]
     aliases: [sellers, seller, merchants, marketplace_sellers]
+    words: [seller, merchant]
   - name: Warehouse
     roles: [place]
     drawn_as: depot
     aliases: [warehouses, warehouse, distribution_centers, distribution_centres, distribution_center,
               fulfilment_centers, fulfillment_centers, fulfilment_centres, depots]
+    words: [warehouse, distribution center, distribution centre, depot, fulfilment center, fulfillment center]
   - name: InventoryLot
     roles: [stock]
     aliases: [inventory_items, inventory_item, inventory_lots, inventory_lot, inventory_units, stock_items, stock_units]
+    words: [inventory, stock, item in stock, unit in stock, stock item, inventory item, item]
     description: stock of a product held at a warehouse — a lot, or one unit where the warehouse tracks units
   - name: Cart
     roles: [event]
     aliases: [carts, cart, shopping_carts, baskets, basket]
+    words: [cart, basket]
     parts: [CartItem]
   - name: CartItem
     roles: [event]
     aliases: [cart_items, cart_lines, basket_items, basket_lines]
+    words: [cart item, basket item]
   - name: Promotion
     roles: [catalog]
     aliases: [promotions, promotion, promos, coupons, vouchers, discount_codes]
+    words: [promotion, promo, coupon, voucher, discount code]
   - name: Payment
     roles: [transaction]
     aliases: [payments, payment, order_payments, transactions]
+    words: [payment, transaction]
   - name: Shipment
     roles: [event]
     aliases: [shipments, shipment, deliveries, fulfillments, fulfilments]
+    words: [shipment, delivery, parcel]
   - name: Return
     roles: [event]
     aliases: [returns, return, order_returns, return_requests]
+    words: [return, return request]
   - name: Refund
     roles: [transaction]
     aliases: [refunds, refund, order_refunds]
+    words: [refund]
   - name: Review
     roles: [event]
     aliases: [reviews, review, order_reviews, product_reviews, ratings]
+    words: [review]
 
 # from:to — many from-rows per to-row is N:1. `via` is the key both sides are usually expected to carry; a built join
 # on a different key is a different link, reported as such — but a found link between the pair is still named.

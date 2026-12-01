@@ -195,6 +195,10 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
     q = _asked(question)
     seq = words(q)
     names = {e.id: _names(e) for e in graph.entities.values()}
+    from pramanyx.ontology.industry_words import for_connection
+    industry = for_connection(q, graph, connection_id)
+    for r in industry.read:                       # "items", read as the order line: its name in this question
+        names.setdefault(r.entity, []).append(words(r.text))
     used: set[str] = set()
 
     # 1. what is measured, and of which object
@@ -241,6 +245,7 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
     steps = [f"Read the approved metric {metric.label or metric.name}" if metric is not None
              else (f"Count {ent.display_name or ent.id} objects" if measure.get("agg", "").startswith("count")
                    else f"Take the {measure['agg']} of {mprop.replace('_', ' ')} over {ent.display_name or ent.id}")]
+    steps[:0] = industry.steps()
 
     # 2. a segment it names — the ones the compiler accepts: verified on the entity, or derived by a declared rule
     for sname in sorted(_segments(graph, ent), key=len, reverse=True):

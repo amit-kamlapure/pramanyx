@@ -592,6 +592,13 @@ def _to_one_paths(graph: OntologyGraph, start: OntologyEntity, hops: int) -> lis
     return out
 
 
+def to_one_reach(graph: OntologyGraph, entity_id: str, hops: int = DEFAULT_HOPS) -> set[str]:
+    """The ids of the types ``entity_id`` reaches by measured to-one links within ``hops`` — itself included; empty for
+    a type the graph does not hold."""
+    entity = graph.entities.get(entity_id) if graph is not None else None
+    return {e.id for e, _chain in _to_one_paths(graph, entity, hops)} if entity is not None else set()
+
+
 def _path_to(paths: list[tuple[OntologyEntity, list]], entity_id: str) -> Optional[list]:
     return next((chain for e, chain in paths if e.id == entity_id), None)
 
@@ -862,7 +869,16 @@ def frame_question(question: str, graph: Optional[OntologyGraph], *, synonyms: I
     if graph is None or not graph.entities:
         return frame
     frame.connection_id, frame.schema_name = graph.connection_id, graph.schema_name
-    terms, words, tokens = _match(question or "", _index(graph, synonyms, metrics))
+    ix = _index(graph, synonyms, metrics)
+    # an industry word a person never confirmed, read by the overlap rule (`ontology/industry_words.py`) — said in the
+    # frame's notes, and a word several entities answer to with nothing to decide it is said, never guessed
+    from pramanyx.ontology.industry_words import person_words
+    from pramanyx.ontology.industry_words import read as industry_read
+    industry = industry_read(question or "", graph, person=person_words(synonyms))
+    for r in industry.read:
+        ix.add(r.text, "entity", r.entity, _label(graph.entities[r.entity]), "industry word")
+    frame.notes.extend(industry.steps())
+    terms, words, tokens = _match(question or "", ix)
     frame.terms = terms
     spans: dict[tuple[int, int], list[tuple[str, str]]] = {}
     for t in terms:
