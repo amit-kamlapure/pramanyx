@@ -221,7 +221,7 @@ export function DashboardHome({ connectionId, items, onOpen, children }: {
   const Drawn = view === "grid" ? GridView : view === "detail" ? DetailView : ListView;
   return (
     <div data-testid="dashboards-home" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <Input variant="soft" type="search" aria-label="Search dashboards" placeholder="Search dashboards…" data-testid="dashboards-search"
+      <Input variant="soft" type="search" aria-label="Search apps" placeholder="Search apps…" data-testid="dashboards-search"
         leading={<Icon name="search" size={15} />} value={filters.words} onChange={e => setFilters(f => ({ ...f, words: e.target.value }))} />
       <div role="group" aria-label="Filters" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
         {CHIPS.map(c => (
@@ -232,7 +232,7 @@ export function DashboardHome({ connectionId, items, onOpen, children }: {
         ))}
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
-        <span className="aug-fs-ui" style={{ fontWeight: 600, color: "var(--t1)" }}>{filtering ? "Matching dashboards" : "All dashboards"}</span>
+        <span className="aug-fs-ui" style={{ fontWeight: 600, color: "var(--t1)" }}>{filtering ? "Matching apps" : "All apps"}</span>
         <span className="aug-fs-ui" data-testid="dashboards-count" style={{ color: "var(--t3)", fontVariantNumeric: "tabular-nums" }}>
           {filtering ? `${shown.length} of ${items.length}` : items.length}
         </span>

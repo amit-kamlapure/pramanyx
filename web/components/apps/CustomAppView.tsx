@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { TabStrip } from "@/components/ui/tab-strip";
+import { withUniqueKeys } from "@/lib/listKeys";
 import { appCall, getAppsHost, testCustomApp, type AppsHost, type CustomApp, type CustomAppPart,
          type DashboardVersion } from "@/lib/api";
 
@@ -184,8 +185,8 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
                 )}
               </>
             )}
-            {tab === "queries" && (queries.length ? queries.map(q => (
-              <div key={q.name} data-testid="custom-app-query" style={{ borderTop: "1px solid var(--card-edge)", paddingTop: 8 }}>
+            {tab === "queries" && (queries.length ? withUniqueKeys(queries, q => q.name).map(([key, q]) => (
+              <div key={key} data-testid="custom-app-query" style={{ borderTop: "1px solid var(--card-edge)", paddingTop: 8 }}>
                 <div style={{ color: "var(--t1)", fontWeight: 600 }}>
                   {q.name} <span style={{ color: "var(--t3)", fontWeight: 400 }}>· {q.op}{q.governed ? " · governed metric" : ""}</span>
                 </div>

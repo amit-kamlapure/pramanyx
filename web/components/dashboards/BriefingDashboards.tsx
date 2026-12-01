@@ -1309,7 +1309,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // An open dashboard's way back to the home, named by where it goes: "‹ Dashboards" before its title.
   useChromeBack(newOpen ? () => { if (!newBusy) setNewOpen(false); } : chosen && !editing ? () => choose("") : null);
   usePageChrome(editing && inShell ? { bare: true, noScope: true } : {
-    title: newOpen ? "New dashboard" : chosen ? openTitle : "Dashboards",
+    title: newOpen ? "New dashboard" : newAppOpen ? "New custom app" : chosen ? openTitle : "Apps",
     // an open dashboard takes the row under its title; the Metrics page keeps its period there
     ...(chosen && chosen !== METRICS_DASHBOARD ? { noScope: true } : {}),
     ...(chosen ? { trail: [openTitle ?? chosen] } : {}),
@@ -1324,7 +1324,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   });
 
   if (list === null) {
-    return <div className="aug-fs-sm" data-testid="dashboards-loading" style={{ color: "var(--t3)", padding: "24px 32px" }}>Reading your dashboards…</div>;
+    return <div className="aug-fs-sm" data-testid="dashboards-loading" style={{ color: "var(--t3)", padding: "24px 32px" }}>Reading your apps…</div>;
   }
 
   const live = list.cockpits.filter(c => !c.retired);
@@ -1786,7 +1786,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
       <div data-testid="briefing-dashboards" data-dashboard-ground="" style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", background: "var(--bg-0)" }}>
         {!inShell && (
           <Button size="xs" variant="ghost" data-testid="dashboard-new-back" disabled={newBusy} style={{ alignSelf: "flex-start", margin: "10px 0 0 12px" }} onClick={() => setNewOpen(false)}>
-            <Icon name="chevl" size={13} /> Dashboards
+            <Icon name="chevl" size={13} /> Apps
           </Button>
         )}
         <NewDashboard connectionId={connectionId} schema={schema} onClose={() => setNewOpen(false)} onBusy={setNewBusy}
@@ -1806,7 +1806,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
       {/* Outside the app there is no title row to carry the way back. */}
       {chosen && !inShell && (
         <Button size="xs" variant="ghost" data-testid="dashboards-back" style={{ marginBottom: 10 }} onClick={() => choose("")}>
-          <Icon name="chevl" size={13} /> Dashboards
+          <Icon name="chevl" size={13} /> Apps
         </Button>
       )}
 

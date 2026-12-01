@@ -251,7 +251,7 @@ export function ObjectDashboardStarter({ connectionId, schema, entity, sym = "$"
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14 }}>
         <span className="aug-fs-sm" style={{ color: "var(--t3)", marginRight: "auto" }}>
           {shaped ? "Nothing is kept until you press Make it."
-            : ready ? "Opens in the Dashboards tab. Move, resize or remove any piece." : "Tick a figure, the chart or the table — filters alone narrow nothing."}
+            : ready ? "Opens in Apps. Move, resize or remove any piece." : "Tick a figure, the chart or the table — filters alone narrow nothing."}
         </span>
         <Button size="sm" variant="ghost" disabled={starting} onClick={onCancel}>Cancel</Button>
         <Button size="sm" data-testid="object-starter-create" disabled={(!shaped && !ready) || starting} onClick={() => void (shaped ? make() : create())}>

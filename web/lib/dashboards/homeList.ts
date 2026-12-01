@@ -62,14 +62,17 @@ export function homeItems(connectionId: string, person_: string, own: DashboardL
     ...own.filter(c => !c.retired).map((c): HomeItem => {
       const id = c.cockpit_id;
       return { id, title: c.title || id, kind: "own", pinned: false, modifiedAt: c.kept_at, owner: "You", mine: true,
-        state: ownState(c), mark: marks[dashboardRef(connectionId, person_, id)] ?? null, cards: c.cards?.length ?? 0,
+        // Arc CA — a custom app says what it is beside its state; a dashboard is the kind an app is unless it says otherwise
+        state: c.kind === "custom_app" ? `Custom app · ${ownState(c)}` : ownState(c),
+        mark: marks[dashboardRef(connectionId, person_, id)] ?? null, cards: c.cards?.length ?? 0,
         version: c.version, change: sentence(c.note), audience: (c.published_to ?? []).map(t => t.name),
         outline: (c as { outline?: OutlineBox[] }).outline ?? [] };
     }),
     ...shared.map((s): HomeItem => {
       const id = s.cockpit_id;
       return { id: `shared:${s.owner}/${id}`, title: s.title || id, kind: "shared", pinned: false, modifiedAt: s.kept_at,
-        owner: person(s.published_by || s.owner), mine: false, state: "Shared with you",
+        owner: person(s.published_by || s.owner), mine: false,
+        state: (s as { kind?: string }).kind === "custom_app" ? "Custom app · shared with you" : "Shared with you",
         mark: marks[dashboardRef(connectionId, s.owner, id)] ?? null, cards: null, version: s.version, change: "",
         audience: (s.published_to ?? []).map(t => t.name), outline: (s as { outline?: OutlineBox[] }).outline ?? [] };
     }),
