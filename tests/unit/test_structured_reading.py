@@ -302,3 +302,24 @@ def test_a_breakdown_said_in_the_rules_own_words_is_by_the_rules_property():
     rule = [{"path": "ship_country", "op": "in", "values": ["Austria"]}]
     assert _by_the_rules_property(["order_to_customer.country"], rule) == ["ship_country"]
     assert _by_the_rules_property(["payment_method"], rule) == ["payment_method"]
+
+
+@pytest.mark.parametrize("question, places", [
+    ("What was YNAP's GMV in fiscal year 2025? Round to two decimal places.", 2),
+    ("Average order value, rounded to 1 decimal", 1),
+    ("How many orders were there, rounded to the nearest whole number?", 0),
+    ("How many orders were there?", None),
+])
+def test_a_rounding_instruction_is_read_by_the_platform(question, places):
+    """Lux, 2026-12-01: "round to two decimal places" was the only word left on two questions, each then completed by a
+    model and judged by another."""
+    n, said = S._rounding(question)
+    assert n == places
+    assert (not said) == (places is None)
+
+
+def test_the_object_reading_rounds_its_measure_as_asked_and_leaves_no_word_over(conn, warehouse):
+    r = S.read("What is the average total amount of orders? Round to two decimal places.", conn, dialect="duckdb")
+    assert r is not None and r.complete, r and r.leftover
+    assert r.query["measures"][0].get("decimals") == 2 and "ROUND(" in r.sql
+    assert _rows(warehouse, r.sql) == _rows(warehouse, "SELECT ROUND(AVG(total_amount), 2) FROM orders")
