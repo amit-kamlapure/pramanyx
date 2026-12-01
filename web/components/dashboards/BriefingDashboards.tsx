@@ -39,6 +39,7 @@ import { cardHolds as holdsOf } from "@/lib/dashboards/cardHolds";
 import type { QueryShown } from "@/lib/api";
 import { ComposedDashboard, type DashboardDoors, type PeriodDoor, type ReadState } from "@/components/dashboards/ComposedDashboard";
 import { CustomAppView } from "@/components/apps/CustomAppView";
+import { NewCustomApp } from "@/components/apps/NewCustomApp";
 import { FindingPicker } from "@/components/dashboards/FindingPicker";
 import { ObjectDashboardStarter } from "@/components/dashboards/ObjectDashboardStarter";
 import { PackTemplatePicker } from "@/components/dashboards/PackTemplatePicker";
@@ -937,6 +938,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const [showHistory, setShowHistory] = useState(false);
   // Arc CA — a custom app's Inspect, beside its page
   const [inspecting, setInspecting] = useState(false);
+  const [newAppOpen, setNewAppOpen] = useState(false);
   // Arc AP-6 — building safely: what each element read (the checks chip), the group the builder previews the dashboard
   // as, the groups it may preview as, and what the object door said a preview withholds
   const [checks, setChecks] = useState<Record<string, ReadState>>({});
@@ -1677,6 +1679,10 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     <span style={{ display: "inline-flex", gap: 6 }}>
       <ImportDashboard connectionId={connectionId} onRefused={setImportSaid}
         onImported={(id, title) => { setImportSaid([]); toast.success(`“${title}” read in.`); choose(id); reload(); }} />
+      <Button size="sm" variant="secondary" data-testid="custom-app-new-open" onClick={() => setNewAppOpen(true)}
+        title="Describe an app; the model writes the whole page, tested before it is kept">
+        <Icon name="wand" size={14} /> New custom app
+      </Button>
       <Button size="sm" variant="default" data-testid="dashboard-new-open" onClick={openNew}><Icon name="plus" size={14} /> Create dashboard</Button>
     </span>
   );
@@ -1765,6 +1771,15 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
       </DropdownMenu.Root>
     </>
   );
+
+  if (newAppOpen) {
+    return (
+      <div data-testid="briefing-dashboards" data-dashboard-ground="" style={{ flex: 1, minHeight: 0, overflow: "auto", background: "var(--bg-0)" }}>
+        <NewCustomApp connectionId={connectionId} schema={schema} onClose={() => setNewAppOpen(false)}
+          onBuilt={id => { setNewAppOpen(false); choose(id); reload(); }} />
+      </div>
+    );
+  }
 
   if (newOpen) {
     return (

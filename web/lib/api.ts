@@ -3590,6 +3590,41 @@ export async function keepCustomApp(connectionId: string, appId: string, app: {
   return res.json();
 }
 
+/** Arc CA — one thing the builder did, as it did it. */
+export type AppBuildFrame =
+  | { type: "started" } | { type: "reading"; what: string }
+  | { type: "tried"; op: string; ok: boolean; rows?: number; error?: string }
+  | { type: "refused"; points: number } | { type: "testing"; round: number; bytes: number }
+  | { type: "tested"; round: number; status: string; findings: string[]; kept: string; version?: number; app_id: string }
+  | { type: "done"; result: AppBuilt } | { type: "failed"; sentences: string[] } | { type: "end" };
+
+/** Arc CA — what became of a build: the app's id, its last verdict, and the model's closing sentence. */
+export interface AppBuilt {
+  built: boolean; app_id: string; version?: number | null; title: string; test: string; findings: string[];
+  answer?: string; stop_reason?: string; sentences?: string[];
+}
+
+/** ⚑ Spends model calls. A custom app written whole by the platform's model from the person's words, each page tested
+ *  before it is kept, heard as it happens. Leaving (the signal) stops the spending at the next step. */
+export async function buildCustomApp(connectionId: string, prompt: string, opts: { appId?: string; schema?: string;
+  signal?: AbortSignal; hear?: (frame: AppBuildFrame) => void } = {}): Promise<AppBuilt> {
+  const res = await fetch(`${getApiBase()}/apps/custom/build/stream?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: opts.signal,
+    body: JSON.stringify({ connection_id: connectionId, prompt, app_id: opts.appId ?? "", schema_name: opts.schema || null }),
+  });
+  if (!res.ok || !res.body) throw new Error(fastApiError(await res.json().catch(() => ({})), "The app could not be built"));
+  let built: AppBuilt | null = null;
+  let failed = "";
+  for await (const { data } of readFrames(res.body, opts.signal)) {
+    const frame = data as unknown as AppBuildFrame;
+    opts.hear?.(frame);
+    if (frame.type === "done") built = frame.result;
+    if (frame.type === "failed") failed = frame.sentences.join(" ");
+  }
+  if (!built) throw new Error(failed || "The build was cut short. What was kept stays a draft.");
+  return built;
+}
+
 export async function testCustomApp(connectionId: string, appId: string): Promise<CustomAppKept> {
   const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}/test?connection_id=${encodeURIComponent(connectionId)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId }),
