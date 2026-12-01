@@ -1,0 +1,248 @@
+"use client";
+
+/**
+ * A custom app, opened in the Apps area (Arc CA; docs/CUSTOM_APPS_ARC_2026-12-02.md).
+ *
+ * The page a model wrote runs in a frame with no origin of its own (`sandbox="allow-scripts"`) under the platform's content
+ * policy, with the `Pramanyx` SDK placed before its own scripts — exactly as its test opened it (`pramanyx/apps/test.py`).
+ * Its only way out is this host: every call it posts is answered by `POST /apps/call`, as the person reading it, through
+ * the doors their own queries go through. What the page asked and how each answer went is kept here for Inspect.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
+import { TabStrip } from "@/components/ui/tab-strip";
+import { appCall, getAppsHost, testCustomApp, type AppsHost, type CustomApp, type CustomAppPart,
+         type DashboardVersion } from "@/lib/api";
+
+/** The page with its content policy and the SDK first, as its frame runs it — the same placing as `apps/sdk.py`. */
+export function framedPage(page: string, host: AppsHost): string {
+  const policy = host.policy.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const first = `<meta http-equiv="Content-Security-Policy" content="${policy}"><script>${host.sdk}</script>`;
+  const head = /<head\b[^>]*>/i.exec(page);
+  if (head) return page.slice(0, head.index + head[0].length) + first + page.slice(head.index + head[0].length);
+  const html = /<html\b[^>]*>/i.exec(page);
+  if (html) return page.slice(0, html.index + html[0].length) + `<head>${first}</head>` + page.slice(html.index + html[0].length);
+  return `<!doctype html><html><head>${first}</head><body>${page}</body></html>`;
+}
+
+/** One query the page made, as it last went. */
+export interface QueryLine {
+  name: string;
+  op: string;
+  status: string;
+  args?: unknown;
+  rows?: number;
+  ms?: number;
+  sql?: string;
+  error?: string;
+  governed?: boolean;
+  truncated?: boolean;
+}
+
+/** What the open page has done: its queries by name, the errors it raised, its marked parts. */
+export interface PageLog {
+  queries: Record<string, QueryLine>;
+  errors: string[];
+  structure: CustomAppPart[];
+}
+
+const EMPTY_LOG: PageLog = { queries: {}, errors: [], structure: [] };
+
+/** The frame and its bridge. `onLog` hears every change to what the page has done. */
+export function CustomAppFrame({ connectionId, html, title, onLog }: {
+  connectionId: string; html: string; title: string; onLog?: (log: PageLog) => void;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [host, setHost] = useState<AppsHost | null>(null);
+  const [failed, setFailed] = useState("");
+  const log = useRef<PageLog>(EMPTY_LOG);
+
+  useEffect(() => {
+    let live = true;
+    getAppsHost().then(h => { if (live) setHost(h); }, e => { if (live) setFailed(String(e?.message || e)); });
+    return () => { live = false; };
+  }, []);
+
+  const tell = useCallback((next: PageLog) => { log.current = next; onLog?.(next); }, [onLog]);
+
+  useEffect(() => {
+    tell(EMPTY_LOG);
+    const onMessage = async (event: MessageEvent) => {
+      // only this frame's page is answered: the message must come from its window
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      const m = event.data as Record<string, unknown> | null;
+      if (!m || typeof m.type !== "string" || !m.type.startsWith("pramanyx:")) return;
+      if (m.type === "pramanyx:call") {
+        const answer = await appCall(connectionId, String(m.op), m.args);
+        frame.current?.contentWindow?.postMessage({ type: "pramanyx:result", id: m.id, ...answer }, "*");
+        return;
+      }
+      const now = log.current;
+      if (m.type === "pramanyx:query") {
+        const name = String(m.name);
+        tell({ ...now, queries: { ...now.queries, [name]: { ...now.queries[name], ...(m as unknown as QueryLine) } } });
+      } else if (m.type === "pramanyx:error") {
+        tell({ ...now, errors: [...now.errors, String(m.message)].slice(-50) });
+      } else if (m.type === "pramanyx:ready" || m.type === "pramanyx:structure") {
+        tell({ ...now, structure: (m.structure as CustomAppPart[]) || [] });
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [connectionId, html, tell]);
+
+  const doc = useMemo(() => (host ? framedPage(html, host) : ""), [host, html]);
+  if (failed) {
+    return <div className="aug-fs-sm" data-testid="custom-app-host-failed" style={{ color: "var(--t2)" }}>The app could not be opened: {failed}</div>;
+  }
+  if (!doc) return <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Opening the app…</div>;
+  return (
+    <iframe ref={frame} title={title} data-testid="custom-app-frame" sandbox="allow-scripts" srcDoc={doc}
+      style={{ border: 0, width: "100%", height: "100%", minHeight: 480, background: "var(--bg-0)", display: "block" }} />
+  );
+}
+
+type InspectTab = "overview" | "queries" | "structure" | "prompt";
+
+/** The open custom app: its page, and beside it — when asked — Inspect. */
+export function CustomAppView({ connectionId, appId, kept, history, inspecting, onCloseInspect, onChanged }: {
+  connectionId: string;
+  appId: string;
+  kept: DashboardVersion;
+  history: DashboardVersion[];
+  inspecting: boolean;
+  onCloseInspect: () => void;
+  onChanged: () => void;
+}) {
+  const app = (kept.app ?? null) as CustomApp | null;
+  const [pageLog, setPageLog] = useState<PageLog>(EMPTY_LOG);
+  const [tab, setTab] = useState<InspectTab>("overview");
+  const [testing, setTesting] = useState(false);
+  const [testSaid, setTestSaid] = useState("");
+  if (!app?.html) {
+    return <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>This app has no page.</div>;
+  }
+  const test = app.test;
+  const retest = async () => {
+    setTesting(true);
+    setTestSaid("");
+    try { await testCustomApp(connectionId, appId); onChanged(); }
+    catch (e) { setTestSaid(e instanceof Error ? e.message : String(e)); }
+    finally { setTesting(false); }
+  };
+  const queries = Object.values(pageLog.queries);
+  return (
+    <div data-testid="custom-app" style={{ display: "flex", gap: 16, alignItems: "stretch", minWidth: 0, height: "calc(100vh - 140px)" }}>
+      <div style={{ flex: 1, minWidth: 0, borderRadius: "var(--r3)", overflow: "hidden", background: "var(--bg-1)" }}>
+        <CustomAppFrame connectionId={connectionId} html={app.html} title={app.title} onLog={setPageLog} />
+      </div>
+      {inspecting && (
+        <aside data-testid="custom-app-inspect" aria-label="Inspect"
+          style={{ flex: "none", width: 380, overflowY: "auto", background: "var(--bg-2)", border: "1px solid var(--card-edge)",
+                   borderRadius: "var(--r3)", padding: "8px 12px" }}>
+          <div style={{ display: "flex", alignItems: "center", marginBottom: 6 }}>
+            <span className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>Inspect</span>
+            <Button size="icon-xs" variant="ghost" aria-label="Close Inspect" data-testid="custom-app-inspect-close"
+              style={{ marginLeft: "auto" }} onClick={onCloseInspect}><Icon name="close" size={13} /></Button>
+          </div>
+          <TabStrip<InspectTab> value={tab} onChange={setTab} label="Inspect" size="1"
+            tabs={[{ id: "overview", label: "Overview" }, { id: "queries", label: "Queries", badge: queries.length },
+                   { id: "structure", label: "Structure" }, { id: "prompt", label: "Prompt" }]} />
+          <div className="aug-fs-sm" style={{ color: "var(--t2)", marginTop: 10, display: "flex", flexDirection: "column", gap: 10 }}>
+            {tab === "overview" && (
+              <>
+                <div data-testid="custom-app-test">
+                  <div style={{ color: "var(--t1)", fontWeight: 600 }}>
+                    {!test ? "Not tested" : test.status === "passed" ? "Tested · passed" : test.status === "failed" ? "Tested · did not pass" : "Not tested"}
+                  </div>
+                  {test && (
+                    <div style={{ color: "var(--t3)" }}>
+                      {test.ran_at ? `Ran ${test.ran_at.replace("T", " ").replace("Z", " UTC")}` : ""}
+                      {test.took_ms ? ` · ${(test.took_ms / 1000).toFixed(1)} s` : ""}
+                      {test.blocks != null ? ` · ${test.blocks} parts, ${test.controls ?? 0} controls used` : ""}
+                    </div>
+                  )}
+                  {test?.findings?.length ? (
+                    <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{test.findings.map(f => <li key={f}>{f}</li>)}</ul>
+                  ) : null}
+                </div>
+                <div>
+                  <Button size="xs" variant="secondary" disabled={testing} data-testid="custom-app-retest" onClick={retest}>
+                    <Icon name="run" size={13} /> {testing ? "Testing…" : "Test again"}
+                  </Button>
+                  {testSaid && <div style={{ marginTop: 6 }}>{testSaid}</div>}
+                </div>
+                <div>
+                  {queries.length} {queries.length === 1 ? "query" : "queries"} on the page
+                  {queries.length ? `, ${queries.filter(q => q.governed).length} on a governed metric` : ""}
+                  {pageLog.errors.length ? ` · ${pageLog.errors.length} error${pageLog.errors.length === 1 ? "" : "s"} raised` : ""}
+                </div>
+                {pageLog.errors.length > 0 && (
+                  <ul data-testid="custom-app-errors" style={{ margin: 0, paddingLeft: 18 }}>{pageLog.errors.slice(-5).map((e, i) => <li key={`${i}-${e}`}>{e}</li>)}</ul>
+                )}
+              </>
+            )}
+            {tab === "queries" && (queries.length ? queries.map(q => (
+              <div key={q.name} data-testid="custom-app-query" style={{ borderTop: "1px solid var(--card-edge)", paddingTop: 8 }}>
+                <div style={{ color: "var(--t1)", fontWeight: 600 }}>
+                  {q.name} <span style={{ color: "var(--t3)", fontWeight: 400 }}>· {q.op}{q.governed ? " · governed metric" : ""}</span>
+                </div>
+                <div>
+                  {q.status === "failed" ? `Failed: ${q.error ?? ""}` : q.status === "running" ? "Running…"
+                    : `${q.rows ?? 0} rows${q.ms != null ? ` in ${q.ms} ms` : ""}${q.truncated ? " (cut short)" : ""}`}
+                </div>
+                <details>
+                  <summary style={{ cursor: "pointer", color: "var(--t3)" }}>What it asked</summary>
+                  <pre style={{ whiteSpace: "pre-wrap", margin: "4px 0" }}>{JSON.stringify(q.args ?? {}, null, 2)}</pre>
+                </details>
+                {q.sql ? (
+                  <details>
+                    <summary style={{ cursor: "pointer", color: "var(--t3)" }}>The statement that ran</summary>
+                    <pre style={{ whiteSpace: "pre-wrap", margin: "4px 0" }}>{q.sql}</pre>
+                  </details>
+                ) : null}
+              </div>
+            )) : <div>The page has made no query yet.</div>)}
+            {tab === "structure" && <StructureTree parts={pageLog.structure.length ? pageLog.structure : test?.structure ?? []} />}
+            {tab === "prompt" && (
+              <>
+                <div style={{ whiteSpace: "pre-wrap", color: "var(--t1)" }} data-testid="custom-app-prompt">{app.prompt || "No prompt was kept with this app."}</div>
+                {app.built_by && Object.keys(app.built_by).length > 0 && (
+                  <div style={{ color: "var(--t3)" }}>
+                    Written by {Object.entries(app.built_by).map(([k, v]) => `${k}: ${String(v)}`).join(" · ")}
+                  </div>
+                )}
+                <div>
+                  <div style={{ color: "var(--t1)", fontWeight: 600, marginBottom: 4 }}>Versions</div>
+                  {history.map(v => (
+                    <div key={v.version}>Version {v.version} · {(v.said ?? []).join(", ") || v.source} · {v.kept_at.slice(0, 16).replace("T", " ")}</div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}
+
+function StructureTree({ parts }: { parts: CustomAppPart[] }) {
+  if (!parts.length) return <div>The page marks no parts yet.</div>;
+  const children = (parent: string) => parts.filter(p => (p.parent || "") === parent);
+  const row = (p: CustomAppPart, depth: number): React.ReactNode => (
+    <div key={`${p.kind}:${p.id}`}>
+      <div data-testid="custom-app-part" style={{ paddingLeft: depth * 14, display: "flex", gap: 6, alignItems: "baseline" }}>
+        <span style={{ color: "var(--t3)", textTransform: "uppercase", fontSize: 11, letterSpacing: "0.04em" }}>{p.kind}</span>
+        <span style={{ color: "var(--t1)" }}>{p.id}</span>
+        <span>{p.label}</span>
+        {p.queries.length > 0 && <span style={{ color: "var(--t3)" }}>· {p.queries.join(", ")}</span>}
+        {p.kind === "block" && !p.drawn && <span style={{ color: "var(--amber-11)" }}>· drew nothing</span>}
+      </div>
+      {children(p.id).map(c => row(c, depth + 1))}
+    </div>
+  );
+  return <div>{children("").map(p => row(p, 0))}</div>;
+}

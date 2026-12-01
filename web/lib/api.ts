@@ -3502,6 +3502,100 @@ export interface DashboardVersion {
   state?: "draft" | "published" | "archived";
   /** Arc ED-4 — on the newest version only: the version the App's readers read, null while it reaches nobody. */
   published_version?: number | null;
+  /** Arc CA — which kind of app this is: a dashboard (a spec of cards and pieces) or a custom app (one page a model wrote). */
+  kind?: "dashboard" | "custom_app";
+  /** Arc CA — a custom app's own fields; `html` only when the app itself is read, never in a list. */
+  app?: CustomApp | null;
+}
+
+/** Arc CA — what a custom app's page was last tested to do, in a headless browser, as the person who asked. */
+export interface CustomAppTest {
+  status: "passed" | "failed" | "not_tested";
+  hash: string;
+  ran_at: string;
+  findings: string[];
+  queries?: { name: string; op: string; status: string; rows?: number; ms?: number; error?: string; governed?: boolean;
+              truncated?: boolean }[];
+  blocks?: number;
+  controls?: number;
+  controls_left?: number;
+  structure?: CustomAppPart[];
+  took_ms?: number;
+}
+
+/** Arc CA — one marked part of a custom app's page (its Structure). */
+export interface CustomAppPart {
+  id: string;
+  kind: "block" | "container";
+  label: string;
+  queries: string[];
+  parent: string;
+  width: number;
+  height: number;
+  drawn: boolean;
+}
+
+/** Arc CA — a custom app: one HTML page a model wrote whole, kept where dashboards are kept. */
+export interface CustomApp {
+  title: string;
+  description?: string;
+  prompt?: string;
+  built_by?: Record<string, unknown>;
+  hash?: string;
+  bytes?: number;
+  noted?: string[];
+  test?: CustomAppTest;
+  html?: string;
+}
+
+/** Arc CA — what a host puts around a custom app's page: the SDK, the frame's content policy and its sandbox. */
+export interface AppsHost { sdk: string; policy: string; sandbox: string }
+
+let appsHost: Promise<AppsHost> | null = null;
+
+/** The SDK and the content policy every custom app's frame runs under — read once per page load. */
+export function getAppsHost(): Promise<AppsHost> {
+  appsHost ??= fetch(`${getApiBase()}/apps/host`).then(async res => {
+    if (!res.ok) { appsHost = null; throw new Error(fastApiError(await res.json().catch(() => ({})), "Failed to read the apps' host")); }
+    return res.json();
+  });
+  return appsHost;
+}
+
+/** One call a custom app's page made, answered by the platform as the person reading it. Never throws for a call the page
+ *  got wrong: the answer says what was wrong. */
+export async function appCall(connectionId: string, op: string, args: unknown): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+  try {
+    const res = await fetch(`${getApiBase()}/apps/call?connection_id=${encodeURIComponent(connectionId)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ connection_id: connectionId, op, args: args ?? {} }),
+    });
+    if (!res.ok) return { ok: false, error: fastApiError(await res.json().catch(() => ({})), `The platform answered ${res.status}`) };
+    return res.json();
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Arc CA — keep a custom app's page (tested first, by the platform) or test it again as it stands. */
+export interface CustomAppKept { status: string; version?: number; sentences?: string[]; app?: CustomApp; test?: CustomAppTest }
+
+export async function keepCustomApp(connectionId: string, appId: string, app: {
+  html: string; title: string; description?: string; prompt?: string; built_by?: Record<string, unknown>; note?: string;
+}): Promise<CustomAppKept> {
+  const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId, ...app }),
+  });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The custom app was not kept"));
+  return res.json();
+}
+
+export async function testCustomApp(connectionId: string, appId: string): Promise<CustomAppKept> {
+  const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}/test?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId }),
+  });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The custom app was not tested"));
+  return res.json();
 }
 
 /** Arc OC-4 — for a dashboard holding pieces bound to the ontology: the release it was composed against, the one in

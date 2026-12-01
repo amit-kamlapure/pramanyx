@@ -38,6 +38,7 @@ import { DashboardBuilder, EditBar, type CanvasTools } from "@/components/dashbo
 import { cardHolds as holdsOf } from "@/lib/dashboards/cardHolds";
 import type { QueryShown } from "@/lib/api";
 import { ComposedDashboard, type DashboardDoors, type PeriodDoor, type ReadState } from "@/components/dashboards/ComposedDashboard";
+import { CustomAppView } from "@/components/apps/CustomAppView";
 import { FindingPicker } from "@/components/dashboards/FindingPicker";
 import { ObjectDashboardStarter } from "@/components/dashboards/ObjectDashboardStarter";
 import { PackTemplatePicker } from "@/components/dashboards/PackTemplatePicker";
@@ -934,6 +935,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<DashboardKept | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  // Arc CA — a custom app's Inspect, beside its page
+  const [inspecting, setInspecting] = useState(false);
   // Arc AP-6 — building safely: what each element read (the checks chip), the group the builder previews the dashboard
   // as, the groups it may preview as, and what the object door said a preview withholds
   const [checks, setChecks] = useState<Record<string, ReadState>>({});
@@ -1734,6 +1737,35 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     </>
   );
 
+  // Arc CA — a custom app's title-row doors: Inspect, Publish, and ⋯ for History, Read again and Retire. It has no Edit: its
+  // page is written whole by a model, and changed by asking for it again.
+  const customDoors = (
+    <>
+      <Button size="xs" variant={inspecting ? "secondary" : "ghost"} data-testid="custom-app-inspect-open" aria-pressed={inspecting}
+        title="What the page asks the platform, its parts, its test and the prompt it was written from"
+        onClick={() => setInspecting(v => !v)}>
+        <Icon name="viewdetail" /> Inspect
+      </Button>
+      <Button size="xs" variant="default" disabled={busy} data-testid="dashboard-publish-view" aria-expanded={publishing}
+        title={app.title || "Share this app, as it stands, with a group you belong to or a role you hold. It must have passed its test."}
+        onClick={() => setPublishing(p => !p)}>
+        <Icon name="send" /> {(kept?.published_to?.length ?? 0) > 0 ? "Published…" : "Publish…"}
+      </Button>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          <Button size="icon-xs" variant="ghost" aria-label="More for this app" data-testid="dashboard-more">
+            <Icon name="morev" size={14} />
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content size="1" align="end">
+          <DropdownMenu.Item data-testid="dashboard-read-again" disabled={busy} onSelect={reload}>Read again</DropdownMenu.Item>
+          <DropdownMenu.Separator />
+          <DropdownMenu.Item onSelect={() => setRetiring(true)} data-testid="dashboard-retire-open-view">Retire this app…</DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+    </>
+  );
+
   if (newOpen) {
     return (
       <div data-testid="briefing-dashboards" data-dashboard-ground="" style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", background: "var(--bg-0)" }}>
@@ -1808,6 +1840,23 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           owner={chosen.slice("shared:".length, chosen.lastIndexOf("/"))} dashboardId={chosen.slice(chosen.lastIndexOf("/") + 1)}
           range={null} chosenRange={chosenRange} onRange={setChosenRange}
           onStarted={id => { choose(id); reload(); }} />
+      ) : data && kept && kept.kind === "custom_app" && !kept.retired && data.cockpit_id === chosen ? (
+        <>
+          {inShell ? (
+            <>
+              <ChromeFacts>
+                <span data-testid="dashboard-facts" title={`Version ${kept.version}`}>Custom app · updated {keptWords(kept.kept_at)}</span>
+              </ChromeFacts>
+              <ChromeActions>{customDoors}</ChromeActions>
+            </>
+          ) : (
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 4, marginBottom: 6 }}>{customDoors}</div>
+          )}
+          {retireConfirm}
+          {composers}
+          <CustomAppView connectionId={connectionId} appId={data.cockpit_id} kept={kept} history={data.history ?? []}
+            inspecting={inspecting} onCloseInspect={() => setInspecting(false)} onChanged={reload} />
+        </>
       ) : drawn && data ? (
         <>
           {/* The dashboard's own bar: its period, then History and Edit. Inside the app they all go to the title row, so the
