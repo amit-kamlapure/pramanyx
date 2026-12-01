@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Optional
 
 from pramanyx.agent.complexity import assess_complexity
 
@@ -92,6 +93,14 @@ def assess_clarification(question: str, connection_id: str = "") -> ClarifyDecis
                 reason=f"the organisation defines “{r['term']}” differently in {len(names)} areas of the business",
             )
 
+    # Source D (2026-12-01) — an industry word several of this connection's entities answer to ("items": the order line,
+    # the inventory item, the product), with nothing in the question that settles which: ask once, each thing as a
+    # choice; the pick is kept as the person's own (`ambiguity_ledger.keep_word`) and settles the word from then on.
+    if connection_id:
+        word = industry_word_to_ask(q, connection_id)
+        if word is not None:
+            return word
+
     # Source A — under-specification (vague reference, no concrete metric / time anchor).
     if assess_complexity(q).ambiguous:
         return ClarifyDecision(
@@ -120,6 +129,38 @@ def assess_clarification(question: str, connection_id: str = "") -> ClarifyDecis
         )
 
     return ClarifyDecision(False)
+
+
+def industry_word_to_ask(question: str, connection_id: str) -> Optional[ClarifyDecision]:
+    """The clarify for the first industry word the question leaves unsettled (`ontology/industry_words`), its choices
+    the entities' names — or None when every word is settled, kept, or the connection has no graph."""
+    try:
+        from pramanyx.ontology.industry_words import for_connection
+        from pramanyx.routers.ontology import served_ontology_graph
+        graph = served_ontology_graph(connection_id, None)
+        open_ = for_connection(question, graph, connection_id).unsettled if graph is not None else []
+    except Exception as exc:  # noqa: BLE001 — unread, nothing is asked on its account; the answer says the word
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "industry words could not be read for a clarify", counter="clarify.industry_word")
+        return None
+    if not open_:
+        return None
+    u = open_[0]
+    names = [word_choice(graph, c) for c in u.candidates]
+    listed = ", ".join(names[:-1]) + f" or {names[-1]}" if len(names) > 1 else names[0]
+    return ClarifyDecision(
+        True, source="industry_word", terms=[u.text],
+        question=f"“{u.text}” can mean {listed} here. Which do you mean?",
+        options=names,
+        reason=f"in this business “{u.text}” is a word for {len(names)} different things, and the question does not "
+               "say which; your choice is kept for your later questions",
+    )
+
+
+def word_choice(graph, entity_id: str) -> str:
+    """How an entity is offered as a choice: its display name, else its id."""
+    e = graph.entities.get(entity_id) if graph is not None else None
+    return (getattr(e, "display_name", "") or entity_id) if e is not None else entity_id
 
 
 def _defined_words_in(question: str, connection_id: str) -> list[str]:

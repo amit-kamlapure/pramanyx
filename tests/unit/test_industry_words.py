@@ -134,3 +134,52 @@ def test_a_hyphenated_industry_is_the_packs_word_and_fashion_names_its_own_pack(
     monkeypatch.setattr(W, "_industry_text", lambda c, s: "Luxury Fashion Multi-Brand E-commerce")
     W._cache.clear()
     assert W.pack_for(graph, "c", "s")[0] == "fashion-ecommerce"
+
+
+# ── a tie is asked once, and the person's pick settles the word for them alone ─────────────────────────────────────
+
+def _as(person):
+    from pramanyx.org.context import set_user_id
+    return set_user_id(person)
+
+
+def test_a_tied_word_is_asked_once_with_each_thing_as_a_choice_and_the_pick_is_kept_for_the_asker_alone(conn, graph):
+    """"How many items are there?" — the order line or the product. Ana is asked, picks the product, and is not asked
+    again; her next question reads "items" as the product and says it was her choice. Bo, who picked nothing, is still
+    asked — her pick never answers his question."""
+    from types import SimpleNamespace
+
+    from pramanyx.agent.clarify import assess_clarification
+    from pramanyx.org.context import reset_user_id
+    from pramanyx.routers import investigations as I
+    q = "How many items are there?"
+    t = _as("ana@example.com")
+    try:
+        ask = assess_clarification(q, conn)
+        assert ask.should_ask and ask.source == "industry_word" and ask.terms == ["items"]
+        product = next(o for o in ask.options if "product" in o.lower())
+        assert len(ask.options) >= 2 and "Which do you mean?" in ask.question
+        # the app sends the chip back with the turn; the door keeps it before the answer runs
+        I._keep_clarify_answer(SimpleNamespace(clarify_reading=product, clarify_subject=q,
+                                               clarify_source="industry_word", question=f"{q} — {product}"), conn)
+        assert not assess_clarification(q, conn).should_ask, "asked once"
+        r = W.for_connection("How many items were reviewed?", graph, conn)
+        assert [(x.entity, x.chosen) for x in r.read] == [("Product", True)]
+        assert "as you chose when asked" in r.steps()[0]
+    finally:
+        reset_user_id(t)
+    t = _as("bo@example.com")
+    try:
+        assert assess_clarification(q, conn).should_ask, "her pick is hers"
+    finally:
+        reset_user_id(t)
+
+
+def test_a_door_that_cannot_ask_back_answers_and_says_the_word_was_not_settled(conn):
+    """The Coworker's tools and an agent's doors set `allow_clarify` false: nothing is asked; the typed query's catalog
+    says what the word can mean, and the reading never guesses."""
+    from pramanyx.agent import structured_reading as S
+    from pramanyx.agent import typed_query as TQ
+    assert S.read("How many items are there?", conn, dialect="duckdb") is None
+    text, _chosen, _ = TQ.catalog_for("How many items are there?", conn)
+    assert "WORD: “items” can mean" in text

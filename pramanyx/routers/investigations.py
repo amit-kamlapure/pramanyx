@@ -1618,6 +1618,26 @@ def _narrator_rows_label(sample_rows, total: int, is_time_series: bool) -> str:
             "order; the rows between are not shown — say nothing of them):")
 
 
+def _keep_word_pick(question: str, reading: str, conn_id: str) -> None:
+    """The person chose which thing an industry word of ``question`` means (the chip's name): kept as theirs
+    (`ambiguity_ledger.keep_word`) for the word the question left unsettled whose candidates hold that name."""
+    from pramanyx.agent.clarify import word_choice
+    from pramanyx.db.history import person_now
+    from pramanyx.ontology.industry_words import read as industry_read
+    from pramanyx.org.context import current_org_id
+    from pramanyx.routers.ontology import served_ontology_graph
+    from pramanyx.semantic.ambiguity_ledger import keep_word
+    who, graph = person_now(), served_ontology_graph(conn_id, None)
+    if not who or graph is None:
+        return
+    said = (reading or "").strip().lower()
+    for u in industry_read(question, graph, kept={}).unsettled:
+        chosen = next((c for c in u.candidates if word_choice(graph, c).lower() == said or c.lower() == said), None)
+        if chosen:
+            keep_word(conn_id, u.text, chosen, person=who, org_id=current_org_id() or "")
+            return
+
+
 def _keep_clarify_answer(req, conn_id: str) -> None:
     """I4 — this turn is the person ANSWERING a clarify (a reading chosen from the chips): kept BEFORE the answer, so it
     is an authoritative prior on this turn and every later one. Which area's meaning of a word they meant is THEIR pick,
@@ -1629,6 +1649,8 @@ def _keep_clarify_answer(req, conn_id: str) -> None:
         if req.clarify_source == "rival_meanings":
             from pramanyx.semantic.areas import keep_pick
             keep_pick(req.clarify_subject or req.question, req.clarify_reading, conn_id)
+        elif req.clarify_source == "industry_word":
+            _keep_word_pick(req.clarify_subject or req.question, req.clarify_reading, conn_id)
         else:
             from pramanyx.org.context import current_org_id
             from pramanyx.semantic.ambiguity_ledger import crystallize_user_choice

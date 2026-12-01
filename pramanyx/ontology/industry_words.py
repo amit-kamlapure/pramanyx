@@ -53,9 +53,13 @@ class IndustryRead:
     entity: str
     how: str
     pack: str
+    #: The person chose this reading when asked (`ambiguity_ledger.keep_word`): theirs, not the rule's.
+    chosen: bool = False
 
     @property
     def said(self) -> str:
+        if self.chosen:
+            return f"Read “{self.text}” as {self.entity}, as you chose when asked"
         return (f"Read “{self.text}” as {self.entity}: a word the {self.pack} pack gives it, not yet confirmed here"
                 + (f" ({self.how})" if self.how else ""))
 
@@ -182,7 +186,8 @@ def person_words(synonyms) -> list[str]:
 
 
 def for_connection(question: str, graph, connection_id: str) -> Reading:
-    """`read` with the person's synonyms on ``connection_id`` — the human tier only, as the frame reads them."""
+    """`read` with the person's synonyms on ``connection_id`` — the human tier only, as the frame reads them — and the
+    words they settled when asked."""
     person: list = []
     try:
         from pramanyx.ontology.vocabulary import synonyms_for
@@ -190,7 +195,7 @@ def for_connection(question: str, graph, connection_id: str) -> Reading:
     except Exception as exc:  # noqa: BLE001 — without them an entity's own names still come first
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "industry words: a person's synonyms", counter="industry_words.person")
-    return read(question, graph, person=person_words(person))
+    return read(question, graph, person=person_words(person), kept=kept_for(connection_id))
 
 
 # ── reading a question ───────────────────────────────────────────────────────────────────────
@@ -265,11 +270,29 @@ def _score(graph, eid: str, asked: set[str], named: set[str]) -> tuple[int, int,
     return len(reached), len(holds), len((named - {eid}) & reach)
 
 
-def read(question: str, graph, *, person: Optional[list] = None) -> Reading:
+def kept_for(connection_id: str) -> dict[str, str]:
+    """The words the person asking settled when asked on this connection — ``{word: entity id}``; {} when nobody is
+    known or none were kept."""
+    try:
+        from pramanyx.db.history import person_now
+        from pramanyx.org.context import current_org_id
+        from pramanyx.semantic.ambiguity_ledger import kept_words
+        who = person_now()
+        return kept_words(connection_id, who, current_org_id() or "") if who and connection_id else {}
+    except Exception as exc:  # noqa: BLE001 — unread, the rule settles what it can and says the rest
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "industry words: the person's kept picks", counter="industry_words.kept")
+        return {}
+
+
+def read(question: str, graph, *, person: Optional[list] = None, kept: Optional[dict] = None) -> Reading:
     """The question's industry words, each read as one entity by the overlap rule or said to be unsettled. ``person``
-    is the person's synonyms' words (they win before this reads anything)."""
+    is the person's synonyms' words (they win before this reads anything); ``kept`` the words the person settled when
+    asked, ``{word: entity id}`` — read for the person asking when not given."""
     if graph is None or not getattr(graph, "entities", None):
         return Reading()
+    if kept is None:
+        kept = kept_for(str(getattr(graph, "connection_id", "") or ""))
     pack, phrases = words_on(graph)
     if not phrases:
         return Reading(pack=pack)
@@ -286,8 +309,13 @@ def read(question: str, graph, *, person: Optional[list] = None) -> Reading:
     named = _named(seq, graph) | {next(iter(c)) for _s, _e, c in found if len(c) == 1}
     out = Reading(pack=pack)
     words = re.findall(r"[A-Za-z0-9]+", question or "")
+    picks = {" ".join(_words(k)): v for k, v in (kept or {}).items()}
     for start, end, cands in sorted(found):
         text = " ".join(words[start:end]) if len(words) == len(seq) else " ".join(seq[start:end])
+        pick = picks.get(" ".join(seq[start:end]))
+        if pick in cands:                                         # the person settled this word when asked
+            out.read.append(IndustryRead(text, start, end, pick, "", pack, chosen=True))
+            continue
         if len(cands) == 1:
             out.read.append(IndustryRead(text, start, end, next(iter(cands)), "", pack))
             continue

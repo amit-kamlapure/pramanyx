@@ -69,6 +69,8 @@ _MIGRATIONS: list = [  # forward-only
 MEANING = "meaning"
 #: The facet of what a person asked to be remembered about how they ask (`remember_for`, punch list 90): theirs alone.
 MEMORY = "memory"
+#: The facet of a person's pick of which entity an industry word means here (`keep_word`): theirs alone.
+WORD = "word"
 
 
 class Reading(BaseModel):
@@ -249,6 +251,28 @@ def kept_meanings(connection_id: str, person: str, org_id: str = "") -> dict[str
         return {}
     return {r.subject.strip().lower(): r.resolved_reading for r in list_resolutions(connection_id, org_id=org_id)
             if r.dim_facet == MEANING and r.person == who}
+
+
+def keep_word(connection_id: str, word: str, entity: str, *, person: str, org_id: str = "") -> Optional[AmbiguityResolution]:
+    """A person, asked which thing an industry word means here ("items": the order line, the inventory item or the
+    product), chose ``entity`` (2026-12-01, the user: "ask once and remember"). Kept as THEIRS, as a meaning is: the
+    next time they say the word they are not asked again, and nobody else's question is answered by their pick. A later
+    answer replaces it; revoking it (`/learning/resolutions`) asks again."""
+    if not (connection_id and (word or "").strip() and (entity or "").strip() and (person or "").strip()):
+        return None
+    return save_resolution(AmbiguityResolution(
+        connection_id=connection_id, org_id=org_id, dim_kind="AmbiIntent", dim_facet=WORD,
+        subject=word.strip().lower(), resolved_reading=entity.strip(), resolution_source="user",
+        person=person.strip().lower(), evidence="chose what this word means here when asked"))
+
+
+def kept_words(connection_id: str, person: str, org_id: str = "") -> dict[str, str]:
+    """``{word (lower-cased): entity id}`` — the industry words ``person`` settled when asked (`keep_word`)."""
+    who = (person or "").strip().lower()
+    if not (connection_id and who):
+        return {}
+    return {r.subject.strip().lower(): r.resolved_reading for r in list_resolutions(connection_id, org_id=org_id)
+            if r.dim_facet == WORD and r.person == who}
 
 
 class MemoryNotTheirs(LookupError):
