@@ -42,7 +42,8 @@ unanswerable — "" when you wrote a query, else what one object query cannot ex
 The query's shape:
 {"object_type": <an entity>, "measures": [{"name": <output name>, "agg": "count"|"count_distinct"|"sum"|"avg"|"min"|"max",
   "path": <property, or link.property>, "metric": <an approved metric's name, instead of agg and path>,
-  "where": [<filter>], "divide_by": {<a measure term>}, "scale": 100 for a percentage, "decimals": <n>}],
+  "where": [<filter>], "minus": {<a measure term>}, "divide_by": {<a measure term>}, "scale": 100 for a percentage,
+  "decimals": <n>}],
  "filters": [{"path": <property or link.property>, "op": "="|"!="|"in"|"not_in"|">"|">="|"<"|"<="|"is_null"|"not_null",
    "value": <v> | "values": [..], "value_path": <another property, to compare two properties>}],
  "segment": <a segment's name>, "by": [<property or link.property>], "time": <a timestamp property>,
@@ -51,7 +52,8 @@ The query's shape:
 
 Use only names in the catalog. Count the entity the question counts. Reach another entity's property through a to-one
 link, as link.property. A share or a percentage is one measure with "where", divided by the same measure without it,
-scale 100. A value a property holds is written exactly as the catalog lists it. When an approved metric is what the
+scale 100. A margin or a difference is one measure "minus" another; it stays an amount unless the question asks for a
+percentage. A condition on the thing counted reads that thing's own properties (an item's status, not its order's). A value a property holds is written exactly as the catalog lists it. When an approved metric is what the
 question asks for, use it by name; its definition is the organisation's. A period is the dates TODAY gives."""
 
 
