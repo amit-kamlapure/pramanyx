@@ -89,6 +89,8 @@ def test_the_plan_says_whose_definition_it_computed(graph):
      [LINE_REVENUE], "not broken down"),
     ({"object_type": "order_item", "measures": [{"metric": "line_revenue", "divide_by": {"agg": "count"}}]},
      [LINE_REVENUE], "not divided again"),
+    ({"object_type": "order_item", "measures": [{"metric": "line_revenue", "minus": {"agg": "count"}}]},
+     [LINE_REVENUE], "not subtracted from"),
     ({"object_type": "order", "measures": [{"metric": "line_revenue"}]}, [LINE_REVENUE], "measures OrderItem"),
     ({"object_type": "order_item", "measures": [{"metric": "orders_count"}]},
      [MetricDefinition(name="orders_count", connection="keyed-t", label="Orders", entity="OrderItem",

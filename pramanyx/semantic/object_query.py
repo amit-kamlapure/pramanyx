@@ -2589,8 +2589,9 @@ class _Compiler:
             finally:
                 self._per_moment = ""
             if (m.divide_by is not None or m.minus is not None) and "__stmt" in expr:
+                done = "divided again" if m.divide_by is not None else "subtracted from"
                 raise ObjectQueryRefused(f"{label}: a keyed metric is a whole statement, its own ratio if it is one — "
-                                         "it is not divided or subtracted from again")
+                                         f"it is not {done}")
             if m.minus is not None:
                 less = self.term(scope, m.minus, f"{label} −")
                 expr = f"({expr}) - ({less})"
