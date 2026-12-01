@@ -925,9 +925,32 @@ def _start_entity(graph: OntologyGraph, frame: Frame, terms: list[FrameTerm]) ->
         if t.kind in ("stage", "promise", "process"):
             process = (graph.processes or {}).get(t.target.split(".", 1)[0])
             if process is not None:
-                return graph.entities.get(process.entity)
+                return _reaching_start(graph, frame, terms, process.entity)
     widest = max((t for t in terms if t.kind == "entity"), key=lambda t: (t.end - t.start, -t.start), default=None)
     return graph.entities.get(widest.target) if widest is not None else None
+
+
+def _reaching_start(graph: OntologyGraph, frame: Frame, terms: list[FrameTerm],
+                    process_entity: str) -> Optional[OntologyEntity]:
+    """Where a reading whose only type comes from a stage word starts. A stage is a condition, not the thing measured:
+    "the gross margin by product department for items that were not returned" names a property on another type, and
+    starting from the stage's own type would leave that property unreachable — a breakdown that repeats its objects. So
+    the start is the stage's type when it reaches every type the question's properties sit on by measured to-one links;
+    else the type that reaches the stage's type and all of them in the fewest hops (the line under both); else the
+    stage's type, with the frame's note saying what it cannot reach (theLook, 2026-12-01: the frame said "Start from
+    Order" and a check rewrote a correct item-level statement to the order's)."""
+    own = graph.entities.get(process_entity)
+    wanted = {process_entity} | {t.target.split(".", 1)[0] for t in terms if t.kind == "property"}
+    wanted &= set(graph.entities)
+
+    def cost(entity: OntologyEntity) -> Optional[int]:
+        reach = {e.id: len(chain) for e, chain in _to_one_paths(graph, entity, frame.hops)}
+        return sum(reach[w] for w in wanted) if wanted <= set(reach) else None
+
+    if own is None or cost(own) is not None:
+        return own
+    scored = [(c, e.id) for e in graph.entities.values() if (c := cost(e)) is not None]
+    return graph.entities[min(scored)[1]] if scored else own
 
 
 #: The words that head a count: what they name first is what the question counts.

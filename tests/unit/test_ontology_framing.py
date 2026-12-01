@@ -557,3 +557,16 @@ def test_the_diagnostic_route_node_runs_the_declared_breakdowns_without_a_model(
     assert I.frame_breakdowns({"investigation_phases": [], "schema_context": "", "_ada_intake": {}}, None) == {}
 
 
+
+
+def test_a_stage_word_alone_starts_from_the_type_that_reaches_what_the_question_breaks_down_by(declared):
+    """theLook, 2026-12-01: "the gross margin by product department for items that were not cancelled or returned"
+    named no type but the fulfilment stage, so the frame said "Start from Order" — from which the department cannot be
+    reached — and a check rewrote a correct item-level statement to the order's. A stage is a condition: the start is
+    the type that reaches the stage's type and every property the question names."""
+    frame = frame_question("What is the revenue by product category for items that were shipped?", declared)
+    assert frame.start["entity"] == "OrderItem"
+    assert not any("does not reach" in n for n in frame.notes)
+    # the stage's own type still starts a question whose properties it reaches
+    assert frame_question("How many orders were shipped in 2024?", declared).start["entity"] == "Order"
+    assert frame_question("Which payment method had the most shipped orders?", declared).start["entity"] == "Order"
