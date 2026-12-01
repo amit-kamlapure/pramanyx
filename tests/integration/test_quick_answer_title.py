@@ -91,7 +91,9 @@ def test_the_narrators_title_replaces_the_coders_label_and_is_what_history_keeps
 def test_a_title_stating_a_figure_the_rows_do_not_hold_is_not_used(client: TestClient, builtin_conn_id, monkeypatch):
     _stub(monkeypatch, "South leads with 4,750 in revenue.")
     events = _stream(client, builtin_conn_id, "revenue by region")
-    assert _headlines(events) == [_LABEL]
+    # the narrator's sentence is not used, and the label is not left standing: the leader is stated from the rows
+    # (2026-12-02, the user: a caption in place of the answer's sentence is "a mess")
+    assert _headlines(events) == [_LABEL, "South has the highest revenue: 400, of 2 regions."]
 
 
 def test_the_check_on_a_title():

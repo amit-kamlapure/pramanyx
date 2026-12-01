@@ -437,6 +437,10 @@ def test_the_tool_is_a_read_absent_with_no_agent_and_listed_and_removed_live(mon
     from pramanyx.mcp import policy as P
     from pramanyx.mcp import server as srv
     api = _Api(has_agent=False)
+    # the groups held back until a conversation asks (`mcp/server.py`, 2026-12-02), open: this is about the policy
+    import time as _t
+    from pramanyx.agent.tool_groups import GROUPS as _G
+    monkeypatch.setattr(srv, "_opened", {g: _t.monotonic() for g in _G})
     monkeypatch.setattr(srv, "mcp", srv.PolicedFastMCP("t"))
     monkeypatch.setattr(srv, "_client", api)
     monkeypatch.setattr(srv, "_DYNAMIC", {})

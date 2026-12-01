@@ -353,6 +353,10 @@ def test_an_agents_tool_is_a_run_under_the_organisations_agent_policy(client, mo
     two arcs combined: the tool was registered, then hidden and refused as an unmapped act."""
     from pramanyx.mcp import policy as P
     from pramanyx.mcp import server as S
+    # the groups held back until a conversation asks (`mcp/server.py`, 2026-12-02), open: this is about the policy
+    import time as _t
+    from pramanyx.agent.tool_groups import GROUPS as _G
+    monkeypatch.setattr(S, "_opened", {g: _t.monotonic() for g in _G})
     from pramanyx.mcp.client import AGENT_HEADER, AGENT_MARK, TOOL_HEADER
     from pramanyx.orgsettings import agent_policy as AP
 

@@ -171,7 +171,10 @@ def _figure_sentence(caption: str, columns: list, rows: list) -> str:
         best = max(((num(r[-1]), r) for r in rows if r and num(r[-1]) is not None), default=(None, None), key=lambda x: x[0])
         if best[0] is not None:
             measure = str(columns[-1]).replace("_", " ")
-            return (f"{best[1][0]} has the highest {measure}{period}: {said(best[0])}, "
+            leader = best[1][0]
+            if num(leader) is not None:          # a bare number says nothing without its column: "x 3", not "3"
+                leader = f"{str(columns[0]).replace('_', ' ')} {leader}"
+            return (f"{leader} has the highest {measure}{period}: {said(best[0])}, "
                     f"of {len(rows)} {_plural(str(columns[0]))}.")
     return ""
 

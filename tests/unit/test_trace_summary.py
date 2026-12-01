@@ -196,8 +196,10 @@ def test_the_trace_tools_are_REGISTERED_not_merely_defined():
     imports, the function exists, and no client can call it."""
     import asyncio
     import pramanyx.mcp.server as srv
-    names = {t.name for t in asyncio.run(srv.mcp.list_tools())}
+    # registered, whether listed now or held back until a conversation asks for the platform's tools (2026-12-02)
+    names = set(srv.mcp._tool_manager._tools)
     assert {"list_runs", "inspect_run", "read_run_span"} <= names
+    assert {srv.group_of(n) for n in ("list_runs", "inspect_run", "read_run_span")} == {"platform"}
 
 
 def test_there_is_no_whole_trace_tool():
