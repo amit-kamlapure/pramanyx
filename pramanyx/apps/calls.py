@@ -39,7 +39,8 @@ def _rows_of(out: Any) -> dict:
     if out.get("error"):
         raise CallRefused(f"the query ran and failed: {out['error']}")
     rows = list(out.get("rows") or [])
-    columns = out.get("columns") or out.get("names") or []
+    # the listing door's header is `names` (its `columns` are what was asked for, without the key it leads with)
+    columns = out.get("names") or out.get("columns") or []
     said = {
         "columns": [c if isinstance(c, str) else str((c or {}).get("name") or c) for c in columns],
         "rows": rows[:MAX_ROWS],

@@ -40,8 +40,9 @@ def test_a_wrong_call_is_said_in_words_never_raised(served):
 def test_values_and_rows_serve_a_filter_and_the_objects_behind_a_figure(served):
     values = calls.dispatch(CONN, "values", {"path": "Order.status"})
     assert values["ok"] and values["result"]["rows"], values
-    listed = calls.dispatch(CONN, "rows", {"entity": "Order", "limit": 5})
-    assert listed["ok"] and 0 < len(listed["result"]["rows"]) <= 5 and listed["result"]["columns"], listed
+    listed = calls.dispatch(CONN, "rows", {"entity": "Order", "columns": ["status"], "limit": 5})
+    assert listed["ok"] and 0 < len(listed["result"]["rows"]) <= 5, listed
+    assert all(len(r) == len(listed["result"]["columns"]) for r in listed["result"]["rows"]), "a header for every value"
     catalog = calls.dispatch(CONN, "catalog", {})
     assert catalog["ok"] and "Order" in str(catalog["result"])
 
