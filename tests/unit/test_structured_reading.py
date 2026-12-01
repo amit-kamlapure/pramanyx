@@ -198,6 +198,9 @@ def test_a_reference_rounded_to_a_whole_float_keeps_its_place_and_a_count_does_n
     """theLook, 2026-11-30: ROUND(AVG(age), 1) = 41.0 normalised to "41", and a right 41.01 scored wrong."""
     from pramanyx.custom_agents.quality import results_match
     assert results_match([["M", 41.0], ["F", 41.0]], [["M", 41.000740592474045], ["F", 41.01079136690637]])
+    from decimal import Decimal          # the warehouse may hand it back as a Decimal or as text
+    assert results_match([["M", Decimal("41.0")], ["F", Decimal("41.0")]], [["M", 41.0007], ["F", 41.0108]])
+    assert results_match([["M", "41.0"], ["F", "41.0"]], [["M", "41.0007"], ["F", "41.0108"]])
     assert not results_match([["M", 41], ["F", 41]], [["M", 41.04], ["F", 41.01]]), "an integer may be a count"
     assert not results_match([["M", 41.0]], [["M", 41.2]])
 
