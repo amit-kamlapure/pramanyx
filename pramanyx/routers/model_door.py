@@ -200,6 +200,11 @@ async def door_chat(request: Request):
         if prompt_window.consume():          # an operator's capture window: the instructions' words, as ours are kept
             system_text = "\n\n".join(str(m.get("content") or "") for m in body["messages"]
                                         if isinstance(m, dict) and m.get("role") in ("system", "developer"))
+            # and what each tool's definition costs, largest first: the tools were 92k of a 105k request (2026-12-02)
+            import json as _json
+            shape["tools_by_size"] = sorted(
+                ((str((t.get("function") or t).get("name") or "?"), len(_json.dumps(t, ensure_ascii=False)))
+                 for t in (body.get("tools") or []) if isinstance(t, dict)), key=lambda x: -x[1])
     except Exception as exc:  # noqa: BLE001 — sizes are kept whatever the window says
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "model door: the prompt capture window could not be read", counter="model_door.capture")
