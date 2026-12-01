@@ -59,6 +59,7 @@ const GUARD_LABEL: Record<string, string> = {
   object_policy: "Read as your access policy allows",
   structured_reading: "Compiled from your definitions: the metric or the object the question names",
   time_limit: "The answer's time was spent: what it did not do, said",
+  answer_caveats: "What qualifies this figure, said with it",
 };
 
 /** The mechanism's short name, for its chip. */
@@ -92,6 +93,7 @@ const GUARD_SHORT: Record<string, string> = {
   object_policy: "access policy",
   structured_reading: "your definitions",
   time_limit: "time limit",
+  answer_caveats: "caveats",
 };
 
 /** A repair means the check ran and the figure survived it; a flag or a caveat means the check

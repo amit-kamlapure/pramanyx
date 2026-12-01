@@ -44,6 +44,7 @@ GUARD_LABEL: dict[str, str] = {
     "object_policy": "Read as your access policy allows",
     "structured_reading": "Compiled from your definitions: the metric or the object the question names",
     "time_limit": "The answer's time was spent: what it did not do, said",
+    "answer_caveats": "What qualifies this figure, said with it",
 }
 
 #: The action as a verb phrase — the sub-line under the label.

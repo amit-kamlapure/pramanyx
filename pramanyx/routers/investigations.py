@@ -3567,10 +3567,19 @@ def _answer_core(
                       "caveat": _time_said})
         if _unchecked_caveats:
             result.caveats = list(dict.fromkeys([*(result.caveats or []), *_unchecked_caveats]))
+            # said WITH the answer: the envelope a reader is shown collects caveats from receipts, so a caveat kept only on
+            # the result reached the stored receipt and never the screen (2026-12-01: an objection the repair left
+            # standing, a declared filter the statement does not apply, a warned form — none was shown)
+            _receipt({"guard": "answer_caveats", "action": "caveated",
+                      "detail": "; ".join(dict.fromkeys(_unchecked_caveats))[:1500],
+                      "caveats": list(dict.fromkeys(_unchecked_caveats))})
         # A filter finding still on the statement that answers — one no repair cleared, or a novel literal, which
         # is never repaired — is said beside the number, as the shared executor says it.
         if _frun is not None and _frun.findings:
-            result.caveats = list(dict.fromkeys([*(result.caveats or []), *(w.caveat() for w in _frun.findings)]))
+            _filter_said = list(dict.fromkeys(w.caveat() for w in _frun.findings))
+            result.caveats = list(dict.fromkeys([*(result.caveats or []), *_filter_said]))
+            _receipt({"guard": "answer_caveats", "action": "caveated", "detail": "; ".join(_filter_said)[:1500],
+                      "caveats": _filter_said})   # beside the number on the screen too, not only on the stored receipt
         # Arc ED, ED-1 — what the reader's access policy did to the read that answers (narrowed it, or refused it) is
         # said on the reader's answer, not only to the model in `caveats`: the conversation's `run_sql` receipt.
         from pramanyx.agent.converse_tools import policy_receipt as _policy_receipt
