@@ -943,9 +943,10 @@ def _reaching_start(graph: OntologyGraph, frame: Frame, terms: list[FrameTerm],
     wanted = {process_entity} | {t.target.split(".", 1)[0] for t in terms if t.kind == "property"}
     wanted &= set(graph.entities)
 
-    def cost(entity: OntologyEntity) -> Optional[int]:
+    def cost(entity: OntologyEntity) -> Optional[tuple[int, int]]:
         reach = {e.id: len(chain) for e, chain in _to_one_paths(graph, entity, frame.hops)}
-        return sum(reach[w] for w in wanted) if wanted <= set(reach) else None
+        # fewest hops in all; on a tie, the type nearest the stage's own (the line under it, not a type past the line)
+        return (sum(reach[w] for w in wanted), reach[process_entity]) if wanted <= set(reach) else None
 
     if own is None or cost(own) is not None:
         return own
