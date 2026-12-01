@@ -21,198 +21,256 @@ objects:
   - name: Product
     roles: [catalog]
     aliases: [products, product, item_master, material_master, materials, finished_goods]
+    words: [product, item, material, part, finished good, fg, part number, sku]
   - name: ProductRevision
     roles: [catalog]
     aliases: [product_revisions, product_revision, item_revisions, revisions, product_versions]
+    words: [revision, rev, product revision, item revision, version]
   - name: BillOfMaterials
     roles: [catalog]
     aliases: [boms, bom, bill_of_materials, bills_of_material, bom_headers]
+    words: [bom, bill of materials, recipe, formula, product structure]
     parts: [BOMComponent]
     description: what a product is made of, read with its component lines
   - name: BOMComponent
     roles: [catalog]
     aliases: [bom_components, bom_component, bom_lines, bom_items]
+    words: [component, bom line, bom item, part, ingredient, item]
   - name: Specification
     roles: [catalog]
     aliases: [specifications, specification, specs, product_specifications, quality_specs]
+    words: [spec, specification, quality spec, product specification, tolerance]
   - name: EngineeringChange
     roles: [event]
     aliases: [engineering_changes, engineering_change_orders, ecos, ecns, change_orders]
+    words: [engineering change, eco, ecn, ecr, change order]
   - name: ApprovedVendorList
     roles: [catalog]
     aliases: [approved_vendor_list, approved_vendor_lists, approved_vendors, approved_suppliers, avl]
+    words: [approved vendor list, avl, approved supplier, approved vendor, qualified supplier]
     description: which suppliers may supply which material
   # Demand & production planning.
   - name: SalesOrder
     roles: [transaction]
     aliases: [sales_orders, sales_order, customer_orders, orders]
+    words: [sales order, customer order, order]
   - name: DemandForecast
     roles: [stock]
     aliases: [demand_forecasts, demand_forecast, forecasts, sales_forecasts]
+    words: [forecast, demand forecast, sales forecast, demand plan, demand]
   - name: ProductionPlan
     roles: [stock]
     aliases: [production_plans, production_plan, master_production_schedule, mps, production_schedules]
+    words: [production plan, mps, master production schedule, production schedule, build plan]
   - name: CapacityPlan
     roles: [stock]
     aliases: [capacity_plans, capacity_plan, capacity_requirements, available_capacity]
+    words: [capacity plan, capacity, capacity requirement, available capacity, load]
   - name: MaterialRequirement
     roles: [stock]
     aliases: [material_requirements, material_requirement, mrp_requirements, planned_requirements, mrp_output]
+    words: [material requirement, mrp, requirement, planned order, net requirement]
   - name: ScheduleSlot
     roles: [event]
     aliases: [schedule_slots, schedule_slot, production_schedule_slots, scheduled_operations, machine_schedule]
+    words: [schedule slot, scheduled operation, machine schedule, slot, booking]
     description: a booked window on a work centre's schedule
   - name: ProductionOrder
     roles: [transaction]
     aliases: [production_orders, production_order, manufacturing_orders, mfg_orders, job_orders]
+    words: [production order, work order, job, manufacturing order, job order, batch order, order]
     parts: [ProductionRun, ProductionStepEvent]
     description: an order to make a quantity of a product, read with its runs and what happened at each step
   # Procurement & incoming.
   - name: Supplier
     roles: [party]
     aliases: [suppliers, supplier, vendors, vendor]
+    words: [supplier, vendor]
     parts: [SupplierQualification]
   - name: SupplierQualification
     roles: [event]
     aliases: [supplier_qualifications, supplier_qualification, vendor_qualifications, supplier_audits, supplier_certifications]
+    words: [supplier qualification, supplier audit, vendor qualification, supplier approval, ppap]
   - name: PurchaseOrder
     roles: [transaction]
     aliases: [purchase_orders, purchase_order, supplier_orders, po_headers]
+    words: [purchase order, po, supplier order, order]
     parts: [GoodsReceipt]
   - name: InboundShipment
     roles: [event]
     aliases: [inbound_shipments, inbound_shipment, inbound_deliveries, advance_ship_notices, asns, supplier_shipments]
+    words: [inbound shipment, asn, advance ship notice, inbound delivery, supplier shipment, inbound]
   - name: GoodsReceipt
     roles: [event]
     aliases: [goods_receipts, goods_receipt, inbound_receipts, receiving]
+    words: [goods receipt, receipt, grn, gr, receiving]
   - name: IncomingInspection
     roles: [event]
     aliases: [incoming_inspections, incoming_inspection, receiving_inspections, iqc_inspections, inbound_quality_checks]
+    words: [incoming inspection, receiving inspection, iqc, inbound inspection, inspection]
   - name: MaterialLot
     roles: [asset]
     aliases: [material_lots, material_lot, raw_material_lots, lots, lot_master]
+    words: [lot, material lot, raw material lot, batch, lot number]
   - name: SupplierClaim
     roles: [transaction]
     aliases: [supplier_claims, supplier_claim, vendor_claims, supplier_complaints, supplier_chargebacks]
+    words: [supplier claim, vendor claim, supplier complaint, scar, chargeback, claim]
   # Execution & work centres.
   - name: Plant
     roles: [place]
     drawn_as: factory
     aliases: [plants, plant, factories, factory, sites, facilities]
+    words: [plant, factory, site, facility, mill]
   - name: WorkCenter
     roles: [place]
     aliases: [work_centers, work_centres, work_center, workcenters, production_lines, work_cells]
+    words: [work center, work centre, line, production line, cell, work cell, resource]
   - name: Machine
     roles: [asset]
     aliases: [machines, machine, equipment, equipment_master, assets]
+    words: [machine, equipment, asset, tool, station]
     parts: [DowntimeEvent, FailureEvent, SensorReading, ConditionAlert]
   - name: Operator
     roles: [party]
     aliases: [operators, operator, workers, employees, production_staff]
+    words: [operator, worker, employee, associate, technician]
   - name: Shift
     roles: [calendar]
     aliases: [shifts, shift, shift_calendar, shift_patterns, work_shifts]
+    words: [shift, crew, work shift, shift pattern]
   - name: Operation
     roles: [catalog]
     aliases: [operations, operation, routing_operations, routings, routing_steps]
+    words: [operation, op, routing step, routing, step, process step]
     description: one step of a product's routing — what is done, and at which work centre
   - name: ProductionRun
     roles: [event]
     aliases: [production_runs, production_run, line_runs, batch_runs, production_batches]
+    words: [run, production run, batch, line run, batch run]
   - name: ProductionStepEvent
     roles: [event]
     aliases: [production_step_events, production_events, operation_confirmations, wip_events, step_events]
+    words: [confirmation, operation confirmation, wip event, step event, production event, wip]
   # Quality & traceability.
   - name: InspectionPlan
     roles: [catalog]
     aliases: [inspection_plans, inspection_plan, control_plans, quality_plans, sampling_plans]
+    words: [inspection plan, control plan, quality plan, sampling plan]
   - name: QualityInspection
     roles: [event]
     aliases: [quality_inspections, quality_inspection, inspections, quality_checks, qc_inspections]
+    words: [inspection, quality inspection, quality check, qc check, qc]
     parts: [TestResult]
   - name: TestResult
     roles: [event]
     aliases: [test_results, test_result, inspection_results, lab_results, measurements]
+    words: [test result, result, measurement, inspection result, reading]
   - name: Defect
     roles: [event]
     aliases: [defects, defect, defect_records, quality_defects]
+    words: [defect, defect code, flaw, reject, quality defect]
   - name: Nonconformance
     roles: [event]
     aliases: [nonconformances, non_conformances, nonconformance_reports, ncrs, deviations]
+    words: [nonconformance, non-conformance, nonconformity, ncr, deviation]
   - name: CorrectiveAction
     roles: [event]
     aliases: [corrective_actions, corrective_action, capas, capa, corrective_preventive_actions]
+    words: [corrective action, capa, preventive action, 8d]
   - name: QualityHold
     roles: [event]
     aliases: [quality_holds, quality_hold, inventory_holds, quarantines, lot_holds]
+    words: [hold, quality hold, quarantine, lot hold, blocked stock]
   - name: SerialNumber
     roles: [asset]
     aliases: [serial_numbers, serial_number, serials, serialized_units, unit_serials]
+    words: [serial, serial number, unit, serialized unit, unit made]
     description: one made unit, followed by its serial
   - name: TraceabilityEvent
     roles: [event]
     aliases: [traceability_events, lot_genealogy, genealogy, lot_traces, material_consumption]
+    words: [traceability, genealogy, lot genealogy, trace, consumption, material consumption]
   # Maintenance & reliability.
   - name: MaintenanceSchedule
     roles: [catalog]
     aliases: [maintenance_schedules, maintenance_schedule, maintenance_plans, pm_schedules, preventive_maintenance_plans]
+    words: [maintenance schedule, pm schedule, preventive maintenance, pm plan, maintenance plan, pm]
   - name: WorkOrder
     roles: [event]
     aliases: [work_orders, work_order, maintenance_work_orders, maintenance_orders, maintenance_tasks]
+    words: [work order, maintenance order, maintenance task, maintenance job, repair, wo]
     description: a maintenance job on a machine — not the order to make a product
   - name: SparePart
     roles: [catalog]
     aliases: [spare_parts, spare_part, spares, mro_parts, maintenance_parts]
+    words: [spare part, spare, mro part, maintenance part, part]
   - name: SensorReading
     roles: [event]
     aliases: [sensor_readings, sensor_reading, sensor_data, telemetry, machine_telemetry, iot_readings]
+    words: [sensor reading, reading, telemetry, sensor data, signal, tag value]
   - name: ConditionAlert
     roles: [event]
     aliases: [condition_alerts, condition_alert, machine_alerts, equipment_alerts, alarms]
+    words: [alert, alarm, condition alert, machine alert, equipment alert]
   - name: FailureEvent
     roles: [event]
     aliases: [failure_events, equipment_failures, machine_failures, breakdowns, failures]
+    words: [failure, breakdown, equipment failure, machine failure, fault]
   - name: DowntimeEvent
     roles: [event]
     aliases: [downtime_events, downtime, downtimes, machine_downtime, stoppages]
+    words: [downtime, stoppage, stop, machine downtime, unplanned downtime, outage]
   # Inventory & distribution.
   - name: WarehouseBin
     roles: [place]
     aliases: [warehouse_bins, bins, bin_locations, storage_bins, storage_locations]
+    words: [bin, storage bin, bin location, storage location, location, slot]
   - name: InventoryPosition
     roles: [stock]
     aliases: [inventory_positions, inventory_snapshots, stock_levels, inventory_levels, stock_on_hand, inventory]
+    words: [inventory, stock, stock on hand, on hand, inventory level, stock level]
     description: stock on hand at a moment, per material and place
   - name: FinishedGoodLot
     roles: [asset]
     aliases: [finished_good_lots, finished_goods_lots, fg_lots, production_lots, batches]
+    words: [finished good lot, fg lot, production lot, batch, lot]
   - name: Shipment
     roles: [event]
     aliases: [shipments, shipment, outbound_shipments, dispatches]
+    words: [shipment, outbound shipment, dispatch, load]
   - name: Delivery
     roles: [event]
     aliases: [deliveries, delivery, outbound_deliveries, delivery_notes]
+    words: [delivery, outbound delivery, delivery note, shipment]
     parts: [CustomerReceipt]
   - name: CustomerReceipt
     roles: [event]
     aliases: [customer_receipts, customer_receipt, proof_of_delivery, delivery_confirmations, pods]
+    words: [proof of delivery, pod, delivery confirmation, customer receipt, receipt]
     description: the customer's confirmation that a delivery arrived
   # Finance & productivity.
   - name: CostCenter
     roles: [catalog]
     aliases: [cost_centers, cost_centres, cost_center]
+    words: [cost center, cost centre, department]
   - name: StandardCost
     roles: [catalog]
     aliases: [standard_costs, standard_cost, item_costs, cost_rollups]
+    words: [standard cost, std cost, item cost, unit cost, cost rollup]
   - name: VarianceAnalysis
     roles: [event]
     aliases: [variance_analysis, variance_analyses, cost_variances, production_variances, variances]
+    words: [variance, cost variance, production variance, ppv, usage variance]
   - name: ProductionYield
     roles: [event]
     aliases: [production_yields, production_yield, yields, yield_records, production_output]
+    words: [yield, output, production output, first pass yield, good units]
   - name: ScrapEvent
     roles: [event]
     aliases: [scrap_events, scrap, scrap_records, scrap_transactions, rejects]
+    words: [scrap, reject, scrapped unit, scrap event, waste]
   - name: EnergyUseRecord
     roles: [event]
     aliases: [energy_use_records, energy_use, energy_consumption, energy_readings, utility_usage]
+    words: [energy use, energy consumption, energy, electricity, utility usage, kwh]

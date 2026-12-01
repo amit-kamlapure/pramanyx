@@ -116,7 +116,11 @@ What this costs, measured on LuxExperience on 2026-12-01:
 - **The judge and the repair model are the weakest part.** Three times they overruled a correct statement: theLook's
   context evals fell to 10/20 when the judge was shown only part of an approved definition; two Lux answers had the
   platform's statement replaced; a gross-margin answer was rewritten to the order's grain on 2026-12-01. A statement
-  the platform compiled from the organisation's own definitions is no longer handed to them.
+  the platform compiled from the organisation's own definitions is no longer handed to them. Measured over twenty
+  hours of real answers (29 graded against reference SQL, ten distinct questions — a thin sample): the judge fixed one
+  answer of the 16 it judged and made none worse; the repairs the deterministic checks asked for changed no outcome in
+  13, twelve of them on statements already right. Two of those checks were wrong (a `CASE … END` read as a column, a
+  repair told "0 rows" of a result that had rows) and are fixed. Together they spent about 38 minutes of model time.
 - **On a slow reasoning model, call count is everything.** On a free model at about 35 tokens a second, an answer
   that needed four typed-query tries took 9 minutes; the same question took 33 s on a faster one.
 
@@ -163,9 +167,12 @@ flowchart TD
 
 Where it is weak, said plainly:
 
-- **No synonym is generated.** An entity is found by its id, its display name and its table's name, word for word.
-  "Items" does not find the order line on theLook. Only a person's synonyms reach an answer; mined and
-  model-proposed ones stay out by design, and nothing proposes them for the entities a question misses.
+- **Synonyms come from the industry, not from this business.** Every industry map lists the words people ask with,
+  and a word several things answer to is listed on each on purpose ("item": an order line, a product, a SKU, a unit in
+  stock). One rule settles it per question from what the question asks; a tie is asked once, and the person's pick is
+  theirs from then on. A word used this way is said as unconfirmed until a person confirms it. Nothing yet proposes
+  words from this business's own questions, so a term the industry map does not know is still found only by a
+  person's synonym.
 - **Most of what the enrichment model writes is never checked.** Formulas, computed properties and segments are run
   before they are trusted. Display names, entity types, domains, link verbs and descriptions are not.
 - **The meaning that matters most is declared, not discovered.** "VIP customer", "EU market", a fiscal year, a

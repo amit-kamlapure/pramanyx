@@ -3,7 +3,6 @@
  "sites": {
   "pramanyx/agent/analyst.py::_guarded::execute_guarded::{query_id}": {"dialect": "native", "author": "mixed", "note": "the premise check's portable windows and the z-score's model SQL"},
   "pramanyx/agent/analyst.py::_probe::execute::{query_id}": {"dialect": "declared", "author": "platform"},
-  "pramanyx/agent/benchmarks.py::run_benchmarks::execute::benchmark": {"dialect": "native", "author": "model", "note": "the coder under the writer rules"},
   "pramanyx/agent/converse_tools.py::run_sql::execute_guarded::converse": {"dialect": "native", "author": "model", "note": "the conversation agent, told the engine, its writer rules and the clock (`_engine_and_clock`); before 2026-10-04 it was told none, and theLook's audit showed every `::` and DuckDB `date_trunc` it wrote failing on BigQuery"},
   "pramanyx/agent/federated_planner.py::_columns_of::execute::__fed_cols__": {"dialect": "native", "author": "model", "note": "the model's step SQL inside a portable LIMIT 0 wrapper", "internal": "reads the column names of the model's leg, not its rows, to plan the join"},
   "pramanyx/agent/federated_planner.py::answer_federated::execute_bounded::__fed_driver__": {"dialect": "native", "author": "model", "internal": "one leg of a federated answer; the joined answer passes the gate once, for every connection it read"},

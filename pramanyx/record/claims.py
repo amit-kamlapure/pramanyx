@@ -287,22 +287,36 @@ def versions(key: str, *, limit: int = 100) -> list[Claim]:
 def list_claims(*, kind: Optional[str] = None, about_kind: Optional[str] = None,
                 about_key: Optional[str] = None, conn_id: Optional[str] = None,
                 state: Optional[str] = None, limit: int = 200) -> list[Claim]:
-    """Current claims, newest first; filters are exact matches on the payload."""
-    out = []
-    for art in _ledger().artifacts_of_kind(KIND, conn_id=conn_id, limit=max(limit * 4, 200)):
-        c = _from_artifact(art)
-        if kind and c.kind != kind:
-            continue
-        if about_kind and c.about.kind != about_kind:
-            continue
-        if about_key and c.about.key != about_key:
-            continue
-        if state and c.state != state:
-            continue
-        out.append(c)
-        if len(out) >= limit:
-            break
-    return out
+    """Current claims, newest first; filters are exact matches on the payload.
+
+    A filter reads as far back as it must: the claims of every kind share one window, newest first, and a filter
+    applied only to its first rows silently lost a rare kind once a connection booked enough of the others — theLook's
+    approved "Repeat buyer" Definition fell out of every definitions reader, the context evals among them, after one day
+    of chats and eval runs booked 2,000 newer observations and findings (2026-12-01). With a filter the window pages
+    back until ``limit`` claims match or none are left; withdrawn is said, never implied."""
+    out: list[Claim] = []
+    filtered = bool(kind or about_kind or about_key or state)
+    page = max(limit * 4, 200)
+    offset = 0
+    while True:
+        arts = _ledger().artifacts_of_kind(KIND, conn_id=conn_id, limit=page, offset=offset)
+        for art in arts:
+            c = _from_artifact(art)
+            if kind and c.kind != kind:
+                continue
+            if about_kind and c.about.kind != about_kind:
+                continue
+            if about_key and c.about.key != about_key:
+                continue
+            if state and c.state != state:
+                continue
+            out.append(c)
+            if len(out) >= limit:
+                return out
+        if not filtered or len(arts) < page:
+            return out
+        offset += page
+        page = min(page * 2, 5000)
 
 
 def _as_dt(value: str) -> Optional[_dt.datetime]:

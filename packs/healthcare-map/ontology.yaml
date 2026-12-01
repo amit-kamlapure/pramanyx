@@ -17,222 +17,287 @@ objects:
   - name: Patient
     roles: [party]
     aliases: [patients, patient, patient_master, patient_demographics]
+    words: [patient, mrn, beneficiary, member, client]
     parts: [PatientConsent]
   - name: PatientConsent
     roles: [event]
     aliases: [patient_consents, consents, consent, consent_forms, treatment_consents]
+    words: [consent, consent form, treatment consent, patient consent]
   - name: Practitioner
     roles: [party]
     aliases: [practitioners, practitioner, providers, physicians, doctors, clinicians]
+    words: [practitioner, provider, physician, doctor, clinician, attending, surgeon, nurse]
   - name: Location
     roles: [place]
     drawn_as: campus
     aliases: [locations, location, facilities, sites, clinics, hospitals]
+    words: [location, facility, site, clinic, hospital, department]
   - name: Appointment
     roles: [event]
     aliases: [appointments, appointment, bookings, scheduled_visits, visit_schedule]
+    words: [appointment, appt, booking, scheduled visit, visit]
   - name: Schedule
     roles: [calendar]
     aliases: [schedules, schedule, provider_schedules, clinic_schedules, availability]
+    words: [schedule, provider schedule, clinic schedule, availability, template]
     parts: [Slot]
     description: the time a practitioner or room is available, read with its slots
   - name: Slot
     roles: [calendar]
     aliases: [slots, slot, appointment_slots, schedule_slots, time_slots]
+    words: [slot, appointment slot, time slot, opening]
   - name: Referral
     roles: [event]
     aliases: [referrals, referral, patient_referrals, referral_requests]
+    words: [referral, referral request, referred patient]
   # Registration and encounters.
   - name: Encounter
     roles: [event]
     aliases: [encounters, encounter, visits, visit, patient_visits, patient_encounters]
+    words: [encounter, visit, patient visit, admission, stay, case]
     parts: [ChiefComplaint, Admission, Transfer, Discharge, EncounterDiagnosis, EncounterStatusEvent]
     description: an encounter is read with what happened in it — admission, transfers, discharge, its diagnoses
   - name: ChiefComplaint
     roles: [event]
     aliases: [chief_complaints, chief_complaint, presenting_complaints, reasons_for_visit]
+    words: [chief complaint, presenting complaint, reason for visit, complaint, presenting problem]
   - name: Admission
     roles: [event]
     aliases: [admissions, admission, inpatient_admissions, hospital_admissions]
+    words: [admission, inpatient admission, inpatient stay, stay, hospitalization, hospitalisation, admit]
   - name: Transfer
     roles: [event]
     aliases: [transfers, transfer, patient_transfers, bed_transfers, patient_movements]
+    words: [transfer, patient transfer, bed transfer, movement, bed move]
   - name: Discharge
     roles: [event]
     aliases: [discharges, discharge, patient_discharges, discharge_summaries]
+    words: [discharge, discharge summary, patient discharge, disposition]
   - name: EncounterDiagnosis
     roles: [event]
     aliases: [encounter_diagnoses, encounter_diagnosis, diagnoses, diagnosis, visit_diagnoses]
+    words: [diagnosis, dx, encounter diagnosis, icd code, primary diagnosis, visit diagnosis]
   - name: EncounterStatusEvent
     roles: [event]
     aliases: [encounter_status_events, encounter_status_history, encounter_events, adt_events, visit_status_history]
+    words: [adt event, encounter status, status change, visit status]
   - name: EpisodeOfCare
     roles: [event]
     aliases: [episodes_of_care, episode_of_care, care_episodes, episodes, treatment_episodes, treatment_episode]
+    words: [episode, episode of care, care episode, treatment episode, course of treatment]
     description: a run of care for one problem, across encounters
   - name: CareTeam
     roles: [party]
     aliases: [care_teams, care_team, care_team_members, treatment_teams]
+    words: [care team, treatment team, team, care team member]
   # Clinical assessment.
   - name: Condition
     roles: [event]
     aliases: [conditions, condition, problems, problem_list, patient_conditions]
+    words: [condition, problem, diagnosis, problem list entry, comorbidity, chronic condition]
   - name: Observation
     roles: [event]
     aliases: [observations, observation, clinical_observations, measurements, flowsheet_rows]
+    words: [observation, measurement, flowsheet, result, obs]
   - name: VitalSign
     roles: [event]
     aliases: [vital_signs, vital_sign, vitals, patient_vitals]
+    words: [vital, vital sign, blood pressure, heart rate, temperature, bp, pulse]
   - name: ClinicalFinding
     roles: [event]
     aliases: [clinical_findings, clinical_finding, findings, exam_findings, assessment_findings]
+    words: [finding, clinical finding, exam finding, assessment finding]
   - name: AllergyIntolerance
     roles: [event]
     aliases: [allergy_intolerances, allergies, allergy, patient_allergies, intolerances]
+    words: [allergy, intolerance, allergic reaction, drug allergy]
   - name: RiskAssessment
     roles: [event]
     aliases: [risk_assessments, risk_assessment, risk_scores, clinical_risk_scores, fall_risk_assessments]
+    words: [risk assessment, risk score, fall risk, clinical risk score, risk]
   - name: CarePlan
     roles: [asset]
     aliases: [care_plans, care_plan, treatment_plans, patient_care_plans]
+    words: [care plan, treatment plan, plan of care, plan]
     parts: [Goal]
     description: a patient's standing plan of care, read with its goals
   - name: Goal
     roles: [event]
     aliases: [care_goals, care_plan_goals, patient_goals, treatment_goals]
+    words: [goal, care goal, treatment goal, patient goal]
   # Diagnostics and procedures.
   - name: ServiceRequest
     roles: [event]
     aliases: [service_requests, service_request, clinical_orders, order_requests, referral_orders]
+    words: [order, service request, clinical order, request, referral order]
   - name: DiagnosticOrder
     roles: [event]
     aliases: [diagnostic_orders, diagnostic_order, lab_orders, imaging_orders, radiology_orders, test_orders]
+    words: [lab order, imaging order, diagnostic order, test order, radiology order, order]
     parts: [DiagnosticReport]
   - name: DiagnosticReport
     roles: [event]
     aliases: [diagnostic_reports, diagnostic_report, lab_reports, radiology_reports, pathology_reports]
+    words: [report, lab report, radiology report, pathology report, diagnostic report]
     parts: [TestResult]
   - name: TestResult
     roles: [event]
     aliases: [test_results, test_result, lab_results, lab_result, result_values]
+    words: [result, lab result, test result, lab value, lab]
   - name: LabTest
     roles: [catalog]
     aliases: [lab_tests, lab_test, test_catalog, test_definitions, lab_test_codes]
+    words: [lab test, test, assay, panel, test code]
     description: a test the laboratory offers
   - name: Laboratory
     roles: [place]
     aliases: [laboratories, laboratory, labs, performing_labs, reference_labs]
+    words: [lab, laboratory, reference lab, performing lab]
   - name: Specimen
     roles: [asset]
     aliases: [specimens, specimen, samples, lab_samples, specimen_collections]
+    words: [specimen, sample, lab sample, collection, draw]
   - name: ImagingStudy
     roles: [event]
     aliases: [imaging_studies, imaging_study, radiology_studies, studies, radiology_exams]
+    words: [imaging study, study, scan, x-ray, mri, ct, imaging exam]
   - name: Procedure
     roles: [event]
     aliases: [procedures, procedure, surgeries, surgical_procedures, operations, procedure_events]
+    words: [procedure, surgery, operation, surgical procedure, case, intervention]
     parts: [ProcedureOutcome]
   - name: ProcedureOutcome
     roles: [event]
     aliases: [procedure_outcomes, procedure_outcome, surgical_outcomes, procedure_complications]
+    words: [procedure outcome, surgical outcome, complication, outcome]
   # Medications and treatment.
   - name: Medication
     roles: [catalog]
     aliases: [medications, medication, drugs, drug, formulary, medication_master]
+    words: [medication, drug, medicine, med, formulary drug]
   - name: MedicationRequest
     roles: [event]
     aliases: [medication_requests, medication_request, prescriptions, prescription, medication_orders]
+    words: [prescription, rx, medication order, med order, script]
     parts: [MedicationDispense, MedicationAdministration]
     description: a prescription is read with what was dispensed and given against it
   - name: MedicationDispense
     roles: [event]
     aliases: [medication_dispenses, medication_dispense, dispenses, pharmacy_dispenses, dispensing_records]
+    words: [dispense, dispensing, fill, pharmacy dispense, prescription fill]
   - name: MedicationAdministration
     roles: [event]
     aliases: [medication_administrations, medication_administration, med_admin, emar, drug_administrations]
+    words: [administration, med admin, dose given, mar entry, dose]
   - name: TreatmentOrder
     roles: [event]
     aliases: [treatment_orders, treatment_order, therapy_orders, nursing_orders, order_sets]
+    words: [treatment order, therapy order, nursing order, order set, order]
   - name: Immunization
     roles: [event]
     aliases: [immunizations, immunization, immunisations, vaccinations, vaccines_administered]
+    words: [immunization, immunisation, vaccination, vaccine, shot, jab]
   - name: AdverseEvent
     roles: [event]
     aliases: [adverse_events, adverse_event, adverse_drug_events, adverse_reactions]
+    words: [adverse event, adverse reaction, adverse drug event, ade, side effect]
   - name: PharmacyStock
     roles: [stock]
     aliases: [pharmacy_stock, pharmacy_inventory, drug_inventory, medication_stock, pharmacy_stock_levels]
+    words: [pharmacy stock, drug inventory, medication stock, stock, inventory]
   # Bed and resource operations.
   - name: CareUnit
     roles: [place]
     aliases: [care_units, care_unit, wards, ward, nursing_units, departments]
+    words: [unit, ward, care unit, nursing unit, department, floor]
   - name: Bed
     roles: [place]
     aliases: [beds, bed, hospital_beds, bed_master]
+    words: [bed, hospital bed, bed space]
   - name: OccupancySnapshot
     roles: [stock]
     aliases: [occupancy_snapshots, bed_occupancy, occupancy, census, daily_census, bed_census]
+    words: [occupancy, census, bed occupancy, daily census, occupied bed]
     description: beds occupied and free at a moment, per unit
   - name: Equipment
     roles: [asset]
     aliases: [equipment, medical_equipment, devices, medical_devices, biomedical_assets]
+    words: [equipment, device, medical device, asset, machine]
     parts: [EquipmentMaintenance]
   - name: EquipmentMaintenance
     roles: [event]
     aliases: [equipment_maintenance, maintenance_records, maintenance_orders, equipment_service_history, work_orders]
+    words: [maintenance, equipment maintenance, work order, service record, repair]
   - name: StaffAssignment
     roles: [event]
     aliases: [staff_assignments, staff_assignment, shift_assignments, nurse_assignments, rosters, staffing]
+    words: [staff assignment, shift, roster, assignment, staffing, nurse assignment]
   - name: TheatreSlot
     roles: [calendar]
     aliases: [theatre_slots, theater_slots, or_slots, or_schedule, operating_room_schedule, surgery_schedule]
+    words: [theatre slot, theater slot, or slot, operating room slot, surgery slot, or block]
   # Revenue and coverage.
   - name: EligibilityRequest
     roles: [event]
     aliases: [eligibility_requests, eligibility_request, eligibility_checks, coverage_checks, insurance_verifications]
+    words: [eligibility check, eligibility, coverage check, insurance verification, verification]
   - name: Preauthorization
     roles: [transaction]
     aliases: [preauthorizations, preauthorization, prior_authorizations, prior_auths, authorizations, preauthorisations]
+    words: [prior auth, prior authorization, preauth, pre-authorization, authorization, authorisation]
   - name: ChargeItem
     roles: [transaction]
     aliases: [charge_items, charge_item, charges, billing_charges, charge_lines]
+    words: [charge, charge item, charge line, billing charge, line item]
   - name: Claim
     roles: [transaction]
     aliases: [claims, claim, insurance_claims, medical_claims, billing_claims]
+    words: [claim, insurance claim, medical claim, bill, encounter claim]
     parts: [ClaimResponse, ExplanationOfBenefit]
     description: a claim is read with what the payer answered
   - name: ClaimResponse
     roles: [event]
     aliases: [claim_responses, claim_response, remittances, remittance_advice, claim_adjudications, denials]
+    words: [remittance, remit, era, denial, claim response, adjudication, payment]
   - name: ExplanationOfBenefit
     roles: [event]
     aliases: [explanations_of_benefit, explanation_of_benefit, explanation_of_benefits, eobs, eob]
+    words: [eob, explanation of benefit, explanation of benefits, benefit statement]
   - name: Invoice
     roles: [transaction]
     aliases: [invoices, invoice, patient_invoices, patient_bills, billing_invoices]
+    words: [invoice, patient bill, patient invoice, bill, statement]
   # Quality and follow-up.
   - name: QualityMeasure
     roles: [catalog]
     aliases: [quality_measures, quality_measure, measure_definitions, quality_indicators, kpi_definitions]
+    words: [quality measure, measure, quality indicator, kpi, hedis measure]
   - name: ClinicalOutcomeMeasure
     roles: [event]
     aliases: [clinical_outcome_measures, outcome_measures, outcome_scores, proms, measure_results]
+    words: [outcome measure, outcome score, prom, score, scale]
     description: a scored outcome recorded for a patient — a scale, a survey instrument
   - name: PatientOutcome
     roles: [event]
     aliases: [patient_outcomes, patient_outcome, outcomes, treatment_outcomes, clinical_outcomes]
+    words: [outcome, patient outcome, treatment outcome, clinical outcome]
   - name: ReadmissionEvent
     roles: [event]
     aliases: [readmission_events, readmissions, readmission, unplanned_readmissions]
+    words: [readmission, readmit, unplanned readmission, 30-day readmission]
   - name: SafetyIncident
     roles: [event]
     aliases: [safety_incidents, safety_incident, incidents, incident_reports, patient_safety_events]
+    words: [incident, safety incident, safety event, patient safety event, near miss]
   - name: CareGap
     roles: [event]
     aliases: [care_gaps, care_gap, gaps_in_care, open_care_gaps]
+    words: [care gap, gap in care, open gap, gap]
   - name: PatientFeedback
     roles: [event]
     aliases: [patient_feedback, patient_surveys, satisfaction_surveys, survey_responses, patient_complaints]
+    words: [feedback, patient survey, satisfaction survey, survey response, complaint, patient experience]
   - name: PopulationCohort
     roles: [catalog]
     aliases: [population_cohorts, cohorts, cohort, patient_cohorts, registries, patient_registries]
+    words: [cohort, population, registry, patient cohort, panel]

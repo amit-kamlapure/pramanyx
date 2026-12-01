@@ -23,190 +23,245 @@ objects:
     roles: [party]
     drawn_as: pods
     aliases: [accounts, customers, companies, organizations, organisations, tenants, workspaces, clients, organization_accounts]
+    words: [account, customer, company, client, tenant, workspace, organization, logo]
     parts: [CustomerHealthAssessment, AccountExpansionEvent, ChurnEvent]
     description: The paying company — the grain retention, churn and ACV are counted at.
   - name: Opportunity
     roles: [transaction]
     aliases: [opportunities, deals, pipeline, opps, expansion_opportunities, upsell_opportunities]
+    words: [opportunity, deal, opp, upsell, expansion opportunity, pipeline deal]
     description: A sales opportunity with an account — new business or expansion — from creation to closed won or lost.
   - name: Subscription
     roles: [asset]
     drawn_as: contract
     aliases: [subscriptions, contracts, agreements, licenses, licences, sales_contracts, order_forms]
+    words: [subscription, contract, agreement, license, licence, order form]
     parts: [SubscriptionItem, Renewal, ContractAmendment, Cancellation]
     description: An account's subscription to a plan, with its billing period and recurring price.
   - name: Invoice
     roles: [transaction]
     aliases: [invoices, invoice, bills, billing_invoices]
+    words: [invoice, bill, billing invoice, charge]
     parts: [TaxCalculation, DunningAttempt]
     description: A bill for a subscription period or a one-time charge; collected cash, not recurring revenue.
   # What the vocabulary adds — demand & pipeline.
   - name: Campaign
     roles: [catalog]
     aliases: [campaigns, campaign, marketing_campaigns, ad_campaigns]
+    words: [campaign, marketing campaign, ad campaign, program]
   - name: AccountProspect
     roles: [party]
     aliases: [account_prospects, prospects, prospect_accounts, target_accounts]
+    words: [prospect, target account, prospect account, account]
     description: a company being sold to that has not bought
   - name: SalesActivity
     roles: [event]
     aliases: [sales_activities, sales_activity, activities, crm_activities, sales_touches]
+    words: [activity, sales activity, touch, call, meeting, email]
   - name: SalesQuote
     roles: [transaction]
     aliases: [sales_quotes, quotes, quote, cpq_quotes, proposals]
+    words: [quote, proposal, cpq quote, order form]
   # Trial & onboarding.
   - name: Invitation
     roles: [event]
     aliases: [invitations, invitation, invites, user_invitations, team_invites]
+    words: [invite, invitation, team invite, user invitation]
   - name: OnboardingTask
     roles: [event]
     aliases: [onboarding_tasks, onboarding_steps, onboarding_checklist, implementation_tasks]
+    words: [onboarding task, onboarding step, implementation task, checklist item, onboarding]
   - name: IdentityProvider
     roles: [catalog]
     aliases: [identity_providers, identity_provider, idps, auth_providers]
+    words: [identity provider, idp, auth provider, sso provider]
   - name: SSOConfiguration
     roles: [asset]
     aliases: [sso_configurations, sso_configs, sso_connections, saml_configurations, saml_configs]
+    words: [sso, sso configuration, sso connection, saml, saml config]
   # Product adoption.
   - name: Feature
     roles: [catalog]
     aliases: [features, feature, product_features]
+    words: [feature, product feature, capability, module]
   - name: FeatureFlag
     roles: [catalog]
     aliases: [feature_flags, feature_flag, feature_toggles, flags]
+    words: [feature flag, flag, toggle, feature toggle]
   - name: FeatureAccessGrant
     roles: [asset]
     aliases: [feature_access_grants, feature_grants, feature_access, feature_permissions]
+    words: [feature access, feature grant, access grant, permission, feature permission]
   - name: FeatureAdoption
     roles: [event]
     aliases: [feature_adoption, feature_adoptions, feature_usage, feature_adoption_daily]
+    words: [adoption, feature adoption, feature usage, usage]
   - name: ActivationMilestone
     roles: [catalog]
     aliases: [activation_milestones, activation_milestone, onboarding_milestones, milestones]
+    words: [activation milestone, milestone, activation, aha moment, onboarding milestone]
     description: what counts as activated — the definition, not the day an account reached it
   - name: Experiment
     roles: [catalog]
     aliases: [experiments, experiment, ab_tests, feature_experiments]
+    words: [experiment, ab test, split test, variant, test variant]
   - name: Session
     roles: [event]
     aliases: [sessions, session, user_sessions, app_sessions, logins]
+    words: [session, login, app session, user session, visit]
   - name: ProductEvent
     roles: [event]
     aliases: [product_events, product_event, app_events, analytics_events, user_events, tracks]
+    words: [product event, app event, tracked event, user event, action, click]
   # Subscription & pricing.
   - name: Price
     roles: [catalog]
     aliases: [prices, price, plan_prices, price_points, rate_cards]
+    words: [price, price point, plan price, rate card, list price]
   - name: Discount
     roles: [catalog]
     aliases: [discounts, discount, coupons, promo_codes, promotions]
+    words: [discount, coupon, promo code, promotion]
   - name: SubscriptionItem
     roles: [asset]
     aliases: [subscription_items, subscription_item, subscription_lines, subscription_products, subscription_addons]
+    words: [subscription item, subscription line, line item, add-on, item, product]
   - name: Entitlement
     roles: [asset]
     aliases: [entitlements, entitlement, account_entitlements, plan_entitlements]
+    words: [entitlement, plan entitlement, allowance, included feature]
     description: what an account's subscription gives it the right to use
   - name: BillingSchedule
     roles: [asset]
     aliases: [billing_schedules, billing_schedule, invoice_schedules, payment_schedules]
+    words: [billing schedule, invoice schedule, payment schedule, billing cycle, billing frequency]
   # Usage & metering.
   - name: Meter
     roles: [catalog]
     aliases: [meters, meter, usage_meters, billable_metrics]
+    words: [meter, usage meter, billable metric, metered dimension]
   - name: Quota
     roles: [catalog]
     aliases: [quotas, quota, usage_limits, plan_limits]
+    words: [quota, usage limit, plan limit, limit, cap]
   - name: RateLimit
     roles: [catalog]
     aliases: [rate_limits, rate_limit, throttle_rules, api_limits]
+    words: [rate limit, throttle, throttle rule, api limit, limit]
   - name: APIToken
     roles: [asset]
     aliases: [api_tokens, api_token, api_keys, access_tokens]
+    words: [api token, api key, token, access token, key]
   - name: APIRequest
     roles: [event]
     aliases: [api_requests, api_request, api_calls, api_logs, request_logs]
+    words: [api request, api call, request, call]
   - name: UsageEvent
     roles: [event]
     aliases: [usage_events, usage_event, usage_records, metering_events, metered_usage]
+    words: [usage event, usage, usage record, metered event, consumption]
   - name: UsageAggregate
     roles: [event]
     aliases: [usage_aggregates, usage_summaries, usage_daily, usage_monthly, billable_usage]
+    words: [usage, usage summary, daily usage, monthly usage, billable usage]
     description: usage summed per account, meter and period
   - name: OverageEvent
     roles: [event]
     aliases: [overage_events, overages, overage_charges, quota_overages]
+    words: [overage, overage charge, quota overage, over limit]
   - name: CreditBalance
     roles: [stock]
     aliases: [credit_balances, credit_balance, prepaid_credits, account_credits, wallet_balances]
+    words: [credit balance, credit, prepaid credit, wallet, balance]
     description: prepaid credit an account holds at a moment
   # Billing & collections.
   - name: TaxCalculation
     roles: [event]
     aliases: [tax_calculations, tax_lines, invoice_taxes, invoice_tax_lines]
+    words: [tax, tax line, sales tax, vat, invoice tax]
   - name: Payment
     roles: [transaction]
     aliases: [payments, payment, charges, invoice_payments, payment_transactions]
+    words: [payment, charge, transaction, invoice payment]
     parts: [PaymentAttempt]
   - name: PaymentAttempt
     roles: [event]
     aliases: [payment_attempts, payment_attempt, payment_intents, charge_attempts, payment_events]
+    words: [payment attempt, charge attempt, payment intent, failed payment, decline]
   - name: DunningAttempt
     roles: [event]
     aliases: [dunning_attempts, dunning, dunning_events, collection_attempts, payment_reminders]
+    words: [dunning, dunning attempt, payment reminder, collection attempt, retry]
   - name: Refund
     roles: [transaction]
     aliases: [refunds, refund, payment_refunds]
+    words: [refund, payment refund]
   - name: CreditNote
     roles: [transaction]
     aliases: [credit_notes, credit_note, credit_memos]
+    words: [credit note, credit memo, credit]
   - name: RevenueRecognitionEntry
     roles: [event]
     aliases: [revenue_recognition, revenue_recognition_entries, rev_rec_entries, revenue_schedules, recognized_revenue]
+    words: [revenue recognition, rev rec, recognized revenue, recognised revenue, deferred revenue, revenue schedule]
   # Support & reliability.
   - name: Escalation
     roles: [event]
     aliases: [escalations, escalation, ticket_escalations]
+    words: [escalation, escalated ticket, ticket escalation]
   - name: SLACommitment
     roles: [catalog]
     aliases: [sla_commitments, slas, sla_policies, service_level_agreements]
+    words: [sla, service level agreement, sla policy, uptime commitment]
   - name: Service
     roles: [asset]
     drawn_as: services
     aliases: [services, service, service_catalog, microservices]
+    words: [service, microservice, component, system]
     description: a running part of the product whose reliability is tracked
   - name: Deployment
     roles: [event]
     aliases: [deployments, deployment, deploys, releases]
+    words: [deployment, deploy, release, rollout]
   - name: Alert
     roles: [event]
     aliases: [alerts, alert, monitoring_alerts, pages]
+    words: [alert, page, monitoring alert, alarm]
   - name: Incident
     roles: [event]
     aliases: [incidents, incident, outages, service_incidents]
+    words: [incident, outage, service incident, sev, downtime]
     parts: [RootCauseReview]
   - name: RootCauseReview
     roles: [event]
     aliases: [root_cause_reviews, postmortems, post_mortems, incident_reviews, rcas]
+    words: [postmortem, post-mortem, rca, root cause analysis, incident review, retro]
   - name: SecurityIncident
     roles: [event]
     aliases: [security_incidents, security_incident, security_events, breaches]
+    words: [security incident, breach, security event, incident]
   # Renewal & expansion.
   - name: CustomerHealthAssessment
     roles: [event]
     aliases: [customer_health_assessments, health_scores, customer_health, account_health, health_assessments]
+    words: [health score, customer health, account health, health, health assessment]
   - name: Renewal
     roles: [event]
     aliases: [renewals, renewal, subscription_renewals, contract_renewals]
+    words: [renewal, contract renewal, subscription renewal, upcoming renewal]
   - name: ContractAmendment
     roles: [event]
     aliases: [contract_amendments, amendments, subscription_amendments, subscription_changes]
+    words: [amendment, contract amendment, subscription change, plan change, upgrade, downgrade]
   - name: AccountExpansionEvent
     roles: [event]
     aliases: [account_expansion_events, account_expansions, expansion_events, expansions, upsells]
+    words: [expansion, upsell, cross-sell, account expansion, upgrade]
   - name: Cancellation
     roles: [event]
     aliases: [cancellations, cancellation, cancellation_requests, subscription_cancellations]
+    words: [cancellation, cancellation request, cancel, subscription cancellation, churn request]
   - name: ChurnEvent
     roles: [event]
     aliases: [churn_events, churn_event, churn, churned_accounts]
+    words: [churn, churned account, churn event, lost customer, logo churn]

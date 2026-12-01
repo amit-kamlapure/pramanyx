@@ -14,6 +14,9 @@ class _Agent:
 
 
 def _roster(monkeypatch, agents):
+    # the agents' connections exist on this install: an agent bound to a connection that is gone is not offered
+    monkeypatch.setattr("pramanyx.db.registry.list_connections",
+                        lambda: [{"id": a.connection_id} for a in agents if a.connection_id])
     monkeypatch.setattr("pramanyx.custom_agents.list_agents", lambda: agents,
                         raising=False)
     import pramanyx.custom_agents as ca

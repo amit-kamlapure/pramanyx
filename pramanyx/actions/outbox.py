@@ -148,7 +148,7 @@ def _row(r: sqlite3.Row) -> Send:
 
 
 def _update(c: sqlite3.Connection, send_id: str, **fields: Any) -> None:
-    fields["updated_at"] = _now()
+    fields.setdefault("updated_at", _now())
     for k in ("action", "params", "outcome"):
         if k in fields:
             fields[k] = json.dumps(fields[k], default=str)
@@ -293,7 +293,10 @@ def _again(send: Send, cause: str, error: str, *, at_least: float = 0) -> Send:
     if send.attempts >= MAX_ATTEMPTS:
         return _settle(send, "dead", cause=cause, last_error=f"{error} — not delivered after {send.attempts} attempts")
     pause = max(BACKOFF_S[min(send.attempts, len(BACKOFF_S)) - 1] if send.attempts else BACKOFF_S[0], at_least)
-    return _settle(send, "queued", cause=cause, last_error=error, next_at=_later(pause))
+    # one instant for both: read from the clock twice, each cut to the second, the two could straddle a second and
+    # store a pause one second short of the one decided (the suite measured 59 s of a 60 s rate-limit pause, 2026-12-01)
+    at = datetime.now(timezone.utc)
+    return _settle(send, "queued", cause=cause, last_error=error, next_at=_later(pause, at), updated_at=_now(at))
 
 
 def _check(send: Send) -> str:

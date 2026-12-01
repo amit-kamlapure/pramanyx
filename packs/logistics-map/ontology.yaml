@@ -19,195 +19,251 @@ objects:
   - name: Shipper
     roles: [party]
     aliases: [shippers, shipper, consignors, consignor, shipping_customers, customers]
+    words: [shipper, consignor, customer, shipping customer, account, sender]
     description: the party that hands goods over to be moved — usually the paying customer
   - name: Consignee
     roles: [party]
     aliases: [consignees, consignee, recipients, recipient, receivers]
+    words: [consignee, recipient, receiver, ship-to, customer]
     description: the party the goods are delivered to
   - name: Driver
     roles: [party]
     aliases: [drivers, driver, couriers, vehicle_drivers]
+    words: [driver, courier, trucker, operator]
   # Where, and what moves the goods.
   - name: Facility
     roles: [place]
     drawn_as: depot
     aliases: [facilities, facility, warehouses, warehouse, depots, terminals]
+    words: [facility, warehouse, depot, terminal, hub, dc, cross-dock, site]
   - name: WarehouseSlot
     roles: [place]
     aliases: [warehouse_slots, storage_locations, bin_locations, storage_bins, warehouse_locations]
+    words: [slot, bin, location, bin location, storage location, pick face]
     description: one storage position inside a facility
   - name: Vehicle
     roles: [asset]
     aliases: [vehicles, vehicle, trucks, fleet, fleet_vehicles]
+    words: [vehicle, truck, van, tractor, unit, fleet vehicle]
     parts: [TelematicsReading]
   - name: TelematicsReading
     roles: [event]
     aliases: [telematics_readings, telematics, gps_pings, vehicle_positions, vehicle_telemetry]
+    words: [telematics, gps ping, ping, position, vehicle position, telemetry reading]
   - name: Container
     roles: [asset]
     aliases: [containers, container, shipping_containers]
+    words: [container, box, teu, feu, cntr, shipping container]
   - name: Equipment
     roles: [asset]
     aliases: [equipment, equipments, trailers, chassis, transport_equipment]
+    words: [equipment, trailer, chassis, reefer, unit]
     parts: [EquipmentEvent]
   - name: EquipmentEvent
     roles: [event]
     aliases: [equipment_events, equipment_event, equipment_moves, gate_events]
+    words: [equipment event, gate in, gate out, equipment move, gate event]
   - name: HandlingUnit
     roles: [asset]
     aliases: [handling_units, handling_unit, pallets, cartons, license_plates]
+    words: [handling unit, pallet, carton, lpn, license plate, unit, piece]
     description: a pallet, carton or other unit that is handled as one
   - name: InventoryLot
     roles: [stock]
     aliases: [inventory_lots, inventory_lot, stock_lots, warehouse_inventory, inventory]
+    words: [inventory, stock, lot, inventory lot, stock lot, sku]
     description: goods held in a warehouse, per lot and place
   # Commercial terms and reference data.
   - name: Contract
     roles: [asset]
     drawn_as: contract
     aliases: [contracts, contract, customer_contracts, freight_contracts]
+    words: [contract, customer contract, freight contract, agreement]
   - name: ServiceAgreement
     roles: [asset]
     drawn_as: contract
     aliases: [service_agreements, service_agreement, service_level_agreements, slas]
+    words: [sla, service level agreement, service agreement, agreement]
   - name: RateCard
     roles: [catalog]
     aliases: [rate_cards, rate_card, freight_rates, rates, tariffs]
+    words: [rate, rate card, tariff, freight rate, price, lane rate]
   - name: Lane
     roles: [catalog]
     aliases: [lanes, lane, trade_lanes, shipping_lanes, freight_lanes]
+    words: [lane, trade lane, origin destination pair, od pair, corridor]
     description: an origin–destination pair that is priced and planned as one
   - name: TariffCode
     roles: [catalog]
     aliases: [tariff_codes, tariff_code, hs_codes, hts_codes, commodity_codes]
+    words: [hs code, hts code, tariff code, commodity code, commodity]
   - name: Schedule
     roles: [catalog]
     aliases: [schedules, schedule, sailing_schedules, service_schedules, departure_schedules]
+    words: [schedule, sailing schedule, sailing, departure, service schedule]
     description: the planned departures and arrivals of a service
   - name: Route
     roles: [catalog]
     aliases: [routes, route, delivery_routes, transport_routes]
+    words: [route, delivery route, run, transport route, trip]
     parts: [Waypoint, RouteDeviation]
   - name: Waypoint
     roles: [place]
     aliases: [waypoints, waypoint, route_points, route_waypoints]
+    words: [waypoint, stop, route point, via point]
   - name: RouteDeviation
     roles: [event]
     aliases: [route_deviations, route_deviation, off_route_events]
+    words: [route deviation, deviation, off-route event, detour]
   # Quoting, booking and the shipment itself.
   - name: Quote
     roles: [transaction]
     aliases: [quotes, quote, freight_quotes, rate_quotes, quotations]
+    words: [quote, freight quote, rate quote, quotation, spot quote]
   - name: FreightBooking
     roles: [transaction]
     aliases: [freight_bookings, freight_booking, bookings, booking, carrier_bookings]
+    words: [booking, freight booking, carrier booking, booking request, load]
     parts: [BookingAmendment, ShippingInstruction]
   - name: BookingAmendment
     roles: [event]
     aliases: [booking_amendments, booking_amendment, booking_changes, booking_revisions]
+    words: [booking amendment, booking change, amendment, booking revision]
   - name: ShippingInstruction
     roles: [event]
     aliases: [shipping_instructions, shipping_instruction, si_documents]
+    words: [shipping instruction, si, instruction]
   - name: Shipment
     roles: [transaction]
     aliases: [shipments, shipment_orders, shipment_order, consignments, consignment, transport_orders]
+    words: [shipment, consignment, load, transport order, order, job, delivery]
     parts: [CargoItem, PackingList, TransportLeg, TrackingEvent, EtaPrediction, DeliveryException, FailedAttempt, ProofOfDelivery]
     description: the order to move goods, read with its cargo, legs and tracking — the vocabulary's Shipment Order and Consignment
   - name: CargoItem
     roles: [asset]
     aliases: [cargo_items, cargo_item, shipment_items, shipment_lines, cargo_lines, commodities]
+    words: [cargo, cargo item, shipment line, piece, commodity, item, freight]
   - name: PackingList
     roles: [asset]
     aliases: [packing_lists, packing_list, packing_slips]
+    words: [packing list, packing slip, pack list]
   - name: TransportLeg
     roles: [event]
     aliases: [transport_legs, transport_leg, shipment_legs, legs, movements]
+    words: [leg, transport leg, movement, segment, move, hop]
   - name: TrackingEvent
     roles: [event]
     aliases: [tracking_events, tracking_event, shipment_events, tracking_scans, transport_events, shipment_milestones]
+    words: [tracking event, scan, milestone, status update, tracking update, checkpoint]
   - name: EtaPrediction
     roles: [event]
     aliases: [eta_predictions, eta_prediction, etas, eta_updates, predicted_arrivals]
+    words: [eta, estimated arrival, predicted arrival, eta update, arrival estimate]
   - name: DeliveryException
     roles: [event]
     aliases: [delivery_exceptions, delivery_exception, shipment_exceptions, exceptions]
+    words: [exception, delivery exception, shipment exception, delay, issue]
   - name: FailedAttempt
     roles: [event]
     aliases: [failed_attempts, failed_attempt, failed_deliveries, delivery_attempts]
+    words: [failed attempt, failed delivery, delivery attempt, missed delivery, attempt]
   - name: ProofOfDelivery
     roles: [event]
     aliases: [proof_of_delivery, proofs_of_delivery, pods, delivery_confirmations, delivery_receipts]
+    words: [pod, proof of delivery, delivery confirmation, delivery receipt, signature]
   - name: CommercialInvoice
     roles: [transaction]
     aliases: [commercial_invoices, commercial_invoice, trade_invoices]
+    words: [commercial invoice, trade invoice, customs invoice, ci]
     description: the seller's invoice for the goods, carried with the shipment for customs
   - name: TradeDocument
     roles: [asset]
     aliases: [trade_documents, trade_document, bills_of_lading, shipping_documents, waybills]
+    words: [bill of lading, bol, waybill, air waybill, awb, trade document, shipping document]
   # Warehouse work.
   - name: ReceivingEvent
     roles: [event]
     aliases: [receiving_events, receipts, goods_receipts, inbound_receipts, receiving]
+    words: [receipt, receiving, goods receipt, inbound receipt, grn, inbound]
   - name: PickTask
     roles: [event]
     aliases: [pick_tasks, pick_task, picking_tasks, picks]
+    words: [pick, pick task, picking task, pick list]
   - name: CrossDockMove
     roles: [event]
     aliases: [cross_dock_moves, cross_dock_move, crossdock_moves, cross_docks]
+    words: [cross-dock move, cross dock, crossdock, transload]
   # Planning.
   - name: DispatchPlan
     roles: [event]
     aliases: [dispatch_plans, dispatch_plan, dispatches, load_plans, trip_plans]
+    words: [dispatch, dispatch plan, load plan, trip plan, trip]
   - name: CapacityAllocation
     roles: [stock]
     aliases: [capacity_allocations, capacity_allocation, allocated_capacity, space_allocations]
+    words: [capacity, capacity allocation, allocation, space allocation, allotment]
   # Customs and the border.
   - name: CustomsDeclaration
     roles: [event]
     aliases: [customs_declarations, customs_declaration, customs_entries, declarations]
+    words: [customs declaration, declaration, customs entry, entry, import entry, export declaration]
     parts: [CustomsStatusEvent, DutyAssessment]
   - name: CustomsStatusEvent
     roles: [event]
     aliases: [customs_status_events, customs_events, customs_statuses, customs_status]
+    words: [customs status, customs event, customs release, release, customs milestone]
   - name: DutyAssessment
     roles: [event]
     aliases: [duty_assessments, duty_assessment, duties, duties_and_taxes]
+    words: [duty, duties and taxes, import duty, customs duty, tariff, duty assessment]
   - name: BrokerFiling
     roles: [event]
     aliases: [broker_filings, broker_filing, customs_filings, brokerage_filings]
+    words: [broker filing, customs filing, filing, brokerage filing, isf]
   - name: BorderClearance
     roles: [event]
     aliases: [border_clearances, border_clearance, customs_clearances, clearances]
+    words: [clearance, customs clearance, border clearance, cleared shipment]
   - name: InspectionHold
     roles: [event]
     aliases: [inspection_holds, inspection_hold, customs_holds, customs_inspections]
+    words: [customs hold, inspection, hold, customs inspection, exam]
   # Delivery.
   - name: DeliveryStop
     roles: [event]
     aliases: [delivery_stops, delivery_stop, stops, route_stops]
+    words: [stop, delivery stop, drop, route stop, delivery]
   - name: DamageReport
     roles: [event]
     aliases: [damage_reports, damage_report, cargo_damages, damages]
+    words: [damage, damage report, cargo damage, damaged shipment, osd]
   - name: CustomerNotification
     roles: [event]
     aliases: [customer_notifications, notifications, shipment_notifications, delivery_notifications]
+    words: [notification, customer notification, shipment notification, delivery notification, alert]
   # Billing, settlement and performance.
   - name: FreightInvoice
     roles: [transaction]
     aliases: [freight_invoices, freight_invoice, invoices, invoice, customer_invoices]
+    words: [invoice, freight invoice, freight bill, customer invoice, bill]
   - name: AccessorialCharge
     roles: [transaction]
     aliases: [accessorial_charges, accessorial_charge, accessorials, surcharges, additional_charges]
+    words: [accessorial, accessorial charge, surcharge, additional charge, detention, demurrage, fuel surcharge]
   - name: CarrierPayable
     roles: [transaction]
     aliases: [carrier_payables, carrier_payable, carrier_invoices, carrier_bills, freight_payables]
+    words: [carrier payable, carrier invoice, carrier bill, carrier cost, freight payable, payable]
     description: what is owed to a carrier for a move
   - name: Dispute
     roles: [transaction]
     aliases: [disputes, dispute, invoice_disputes, billing_disputes, freight_claims]
+    words: [dispute, invoice dispute, billing dispute, freight claim, claim]
   - name: CostAllocation
     roles: [event]
     aliases: [cost_allocations, cost_allocation, shipment_costs, allocated_costs]
+    words: [cost allocation, shipment cost, allocated cost, landed cost, cost per shipment]
   - name: OnTimeMetric
     roles: [event]
     aliases: [on_time_metrics, on_time_performance, otif, delivery_performance]
+    words: [on-time, otif, on time in full, on-time performance, delivery performance, otd]

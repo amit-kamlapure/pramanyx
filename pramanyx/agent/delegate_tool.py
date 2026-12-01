@@ -55,9 +55,20 @@ def delegation_targets() -> list[dict]:
     """
     from pramanyx.custom_agents import list_agents
 
+    try:
+        from pramanyx.db.registry import list_connections
+        live = {c["id"] for c in list_connections()}
+    except Exception as exc:  # noqa: BLE001 — unread, no agent is left out on its account
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "delegation: the connections could not be listed", counter="delegate.connections")
+        live = None
     out: list[dict] = []
     for a in list_agents():
         if not a.enabled:
+            continue
+        # an agent bound to a connection that is gone answers from nothing (2026-12-01: "Olist Delivery Performance",
+        # its connection removed, was offered on every theLook conversation)
+        if live is not None and a.connection_id and a.connection_id not in live:
             continue
         out.append({
             "id": a.id,

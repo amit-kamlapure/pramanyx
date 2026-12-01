@@ -17,203 +17,261 @@ objects:
   - name: LegalEntity
     roles: [party]
     aliases: [legal_entities, legal_entity, company_codes, operating_companies]
+    words: [legal entity, company, company code, operating company, entity]
   - name: Region
     roles: [place]
     drawn_as: territory
     aliases: [regions, region, sales_regions, districts, territories]
+    words: [region, district, territory, area, zone, market]
   - name: Store
     roles: [place]
     drawn_as: storefront
     aliases: [stores, store, shops, outlets, branches, store_locations]
+    words: [store, shop, outlet, branch, location, door, site]
   - name: Department
     roles: [place]
     aliases: [departments, department, store_departments]
+    words: [department, dept, section, store department, division]
     description: a section of a store, and the level sales are usually reported at
   - name: StoreEmployee
     roles: [party]
     aliases: [store_employees, employees, staff, sales_associates, associates, cashiers]
+    words: [employee, associate, staff, sales associate, cashier, team member, colleague]
   - name: StoreShift
     roles: [event]
     aliases: [store_shifts, shifts, shift_schedules, rosters, staff_schedules]
+    words: [shift, roster, rota, schedule, staff schedule]
     description: a rostered or worked shift of an employee at a store
   - name: OperatingCalendar
     roles: [calendar]
     aliases: [operating_calendars, operating_calendar, retail_calendar, fiscal_calendar, trading_calendar, store_hours]
+    words: [calendar, retail calendar, fiscal calendar, trading calendar, fiscal week, 4-5-4 calendar]
   # Merchandising & assortment.
   - name: SKU
     roles: [catalog]
     aliases: [skus, sku, products, product, articles, product_variants]
+    words: [sku, item, product, article, upc, variant]
   - name: Category
     roles: [catalog]
     aliases: [categories, category, product_categories, merchandise_categories]
+    words: [category, merchandise category, class, subclass, product category]
   - name: Brand
     roles: [catalog]
     aliases: [brands, brand, product_brands]
+    words: [brand, label, private label, own brand]
   - name: Assortment
     roles: [catalog]
     aliases: [assortments, assortment, store_assortments, assortment_plans, ranges]
+    words: [assortment, range, store assortment, assortment plan, ranging]
     description: which products a store or cluster of stores is meant to carry
   - name: Planogram
     roles: [catalog]
     aliases: [planograms, planogram, shelf_plans]
+    words: [planogram, pog, shelf plan, modular]
   - name: ShelfLocation
     roles: [place]
     aliases: [shelf_locations, shelf_positions, shelves, bays, fixtures]
+    words: [shelf, shelf location, bay, fixture, facing, aisle]
   - name: PriceList
     roles: [catalog]
     aliases: [price_lists, price_list, prices, retail_prices, price_books]
+    words: [price, price list, retail price, price book, regular price, ticket price]
   - name: Promotion
     roles: [catalog]
     aliases: [promotions, promotion, promos, offers, markdowns]
+    words: [promotion, promo, offer, markdown, deal, discount]
   # Supplier & purchasing.
   - name: Supplier
     roles: [party]
     aliases: [suppliers, supplier, vendors, vendor]
+    words: [supplier, vendor]
   - name: TradeAgreement
     roles: [asset]
     drawn_as: contract
     aliases: [trade_agreements, supplier_agreements, supplier_contracts, vendor_contracts, trading_terms]
+    words: [trade agreement, supplier agreement, vendor contract, trading terms, rebate agreement]
   - name: PurchaseRequisition
     roles: [transaction]
     aliases: [purchase_requisitions, purchase_requisition, requisitions, purchase_requests]
+    words: [requisition, purchase requisition, purchase request, req]
   - name: PurchaseOrder
     roles: [transaction]
     aliases: [purchase_orders, purchase_order, supplier_orders, po_headers]
+    words: [purchase order, po, supplier order, order]
     parts: [PurchaseOrderLine, GoodsReceipt]
   - name: PurchaseOrderLine
     roles: [event]
     aliases: [purchase_order_lines, purchase_order_items, po_lines, po_items]
+    words: [po line, purchase order line, po item, order line, line, item]
   - name: GoodsReceipt
     roles: [event]
     aliases: [goods_receipts, goods_receipt, inbound_receipts, receiving]
+    words: [goods receipt, receipt, grn, receiving, delivery]
   - name: SupplierInvoice
     roles: [transaction]
     aliases: [supplier_invoices, vendor_invoices, ap_invoices, vendor_bills]
+    words: [supplier invoice, vendor invoice, ap invoice, vendor bill, invoice]
   # Distribution & replenishment.
   - name: DistributionCenter
     roles: [place]
     drawn_as: depot
     aliases: [distribution_centers, distribution_centres, distribution_center, warehouses, warehouse, fulfilment_centers]
+    words: [distribution center, distribution centre, dc, warehouse, depot]
   - name: BackroomLocation
     roles: [place]
     aliases: [backroom_locations, backrooms, stockrooms, stockroom_locations]
+    words: [backroom, stockroom, back of store, backroom location]
   - name: StockPosition
     roles: [stock]
     aliases: [stock_positions, inventory_positions, stock_levels, inventory_levels, stock_on_hand, inventory]
+    words: [stock, inventory, stock on hand, soh, on hand, stock level, item]
     description: stock on hand at a moment, per product and place
   - name: InventoryCount
     roles: [event]
     aliases: [inventory_counts, stock_counts, stocktakes, physical_inventory, cycle_counts, cycle_count_events]
+    words: [stock count, count, stocktake, cycle count, physical inventory, inventory count]
     description: stock counted by hand, whole or in cycles
   - name: ReorderPoint
     roles: [catalog]
     aliases: [reorder_points, reorder_rules, replenishment_rules, min_max_levels]
+    words: [reorder point, min max, replenishment rule, reorder rule, safety stock]
   - name: ReplenishmentOrder
     roles: [transaction]
     aliases: [replenishment_orders, replenishment_order, store_orders, replenishment_requests]
+    words: [replenishment order, store order, replen, replenishment, order]
     description: a store's order on its distribution centre
   - name: StoreAllocation
     roles: [event]
     aliases: [store_allocations, allocations, stock_allocations, merchandise_allocations]
+    words: [allocation, store allocation, stock allocation, merchandise allocation]
     description: stock assigned to a store ahead of its being sent
   - name: StockTransfer
     roles: [event]
     aliases: [stock_transfers, stock_transfer, inventory_transfers, transfer_orders, store_transfers]
+    words: [transfer, stock transfer, store transfer, transfer order, inter-store transfer]
   - name: RoutePlan
     roles: [catalog]
     aliases: [route_plans, route_plan, delivery_routes, routes]
+    words: [route, route plan, delivery route, run]
   # Point of sale.
   - name: Register
     roles: [asset]
     aliases: [registers, register, tills, pos_terminals, pos_devices]
+    words: [register, till, pos, pos terminal, lane, checkout]
   - name: POSTransaction
     roles: [transaction]
     aliases: [pos_transactions, pos_transaction, sales_transactions, store_sales, baskets, pos_sales]
+    words: [transaction, sale, basket, receipt, ticket, pos transaction, txn, trip]
     parts: [POSLine, Tender, Receipt]
     description: one sale at a till, read with its lines, how it was paid and its receipt
   - name: POSLine
     roles: [event]
     aliases: [pos_lines, pos_line_items, sales_lines, transaction_lines, basket_lines, pos_transaction_lines]
+    words: [line, sales line, item, item sold, unit sold, basket line, transaction line, scan]
   - name: Tender
     roles: [transaction]
     aliases: [tenders, tender, pos_tenders, tender_lines, pos_payments]
+    words: [tender, payment, tender type, payment method, pos payment]
     description: one means of payment used on a sale
   - name: Receipt
     roles: [event]
     aliases: [receipts, receipt, sales_receipts, pos_receipts, digital_receipts]
+    words: [receipt, sales receipt, digital receipt, e-receipt]
   - name: ReturnTransaction
     roles: [transaction]
     aliases: [return_transactions, returns, pos_returns, store_returns, refunds]
+    words: [return, refund, store return, pos return, returned item]
   # Customer & loyalty.
   - name: Customer
     roles: [party]
     aliases: [customers, customer, shoppers, members, clients]
+    words: [customer, shopper, member, client, guest]
     parts: [CustomerConsent]
   - name: CustomerConsent
     roles: [event]
     aliases: [customer_consents, consents, consent, marketing_consent, opt_ins]
+    words: [consent, opt-in, opt-out, marketing consent]
   - name: CustomerSegment
     roles: [catalog]
     aliases: [customer_segments, segments, cohorts]
+    words: [segment, customer segment, cohort, cluster]
   - name: LoyaltyAccount
     roles: [asset]
     aliases: [loyalty_accounts, loyalty_account, loyalty_members, rewards_accounts, loyalty_cards]
+    words: [loyalty account, loyalty member, member, loyalty card, rewards account, card]
     parts: [LoyaltyTransaction]
   - name: LoyaltyTransaction
     roles: [event]
     aliases: [loyalty_transactions, points_transactions, loyalty_points_ledger, points_ledger]
+    words: [points, points transaction, loyalty transaction, points earned, points redeemed]
     description: points earned or spent on a loyalty account
   - name: Voucher
     roles: [asset]
     aliases: [vouchers, voucher, gift_vouchers, gift_cards, coupons]
+    words: [voucher, gift card, coupon, gift voucher]
   - name: CampaignResponse
     roles: [event]
     aliases: [campaign_responses, campaign_response, promotion_responses, offer_responses]
+    words: [campaign response, response, offer response, promotion response, redemption]
   # Omnichannel fulfilment.
   - name: OnlineOrder
     roles: [transaction]
     aliases: [online_orders, online_order, orders, web_orders, ecommerce_orders]
+    words: [online order, web order, ecommerce order, digital order, order]
   - name: ClickAndCollectOrder
     roles: [transaction]
     aliases: [click_and_collect_orders, click_collect_orders, bopis_orders, pickup_orders, collect_orders]
+    words: [click and collect, click and collect order, bopis, pickup order, collect order, order]
     parts: [PickupAppointment]
   - name: PickupAppointment
     roles: [event]
     aliases: [pickup_appointments, pickup_slots, collection_slots, collection_appointments]
+    words: [pickup slot, collection slot, pickup appointment, pickup time]
   - name: Reservation
     roles: [transaction]
     aliases: [reservations, reservation, stock_reservations, inventory_reservations, item_reservations]
+    words: [reservation, stock reservation, reserved stock, item reservation, hold]
     description: stock held for a customer or an order
   - name: PickingTask
     roles: [event]
     aliases: [picking_tasks, pick_tasks, picks, pick_lists]
+    words: [pick, picking task, pick task, pick list]
   - name: OrderHandoff
     roles: [event]
     aliases: [order_handoffs, handoffs, order_handovers, order_collections]
+    words: [handoff, handover, order handoff, collection, pickup]
     description: an order handed to the customer or to a carrier
   - name: Delivery
     roles: [event]
     aliases: [deliveries, delivery, home_deliveries, shipments, shipment]
+    words: [delivery, home delivery, shipment, parcel]
   - name: Carrier
     roles: [party]
     aliases: [carriers, carrier, shipping_carriers, couriers]
+    words: [carrier, courier, shipping carrier]
   # Store execution & loss.
   - name: WorkTask
     roles: [event]
     aliases: [work_tasks, store_tasks, tasks, task_assignments]
+    words: [task, store task, work task, task assignment]
   - name: Audit
     roles: [event]
     aliases: [audits, audit, store_audits, compliance_audits]
+    words: [audit, store audit, compliance audit, store visit]
   - name: ComplianceFinding
     roles: [event]
     aliases: [compliance_findings, audit_findings, findings]
+    words: [finding, audit finding, compliance finding, issue]
   - name: SafetyInspection
     roles: [event]
     aliases: [safety_inspections, safety_inspection, store_inspections, inspections]
+    words: [safety inspection, inspection, store inspection, safety check]
   - name: ShrinkageEvent
     roles: [event]
     aliases: [shrinkage_events, shrinkage, shrink, stock_adjustments, inventory_adjustments]
+    words: [shrink, shrinkage, stock adjustment, inventory adjustment, write-off, loss]
     description: stock lost between the books and the shelf
   - name: LossIncident
     roles: [event]
     aliases: [loss_incidents, loss_incident, theft_incidents, loss_prevention_incidents, security_incidents]
+    words: [theft, loss incident, shoplifting, security incident, incident, loss]

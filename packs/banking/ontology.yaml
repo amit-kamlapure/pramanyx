@@ -6,30 +6,37 @@ objects:
   - name: Institution
     roles: [party]
     aliases: [institutions, banks, reporting_entities, legal_entities]
+    words: [bank, institution, lender, legal entity, filer, reporting entity]
     description: A bank, savings institution or legal entity that files financial reports.
   - name: CallReport
     roles: [event]
     aliases: [call_reports, regulatory_reports, financial_reports, financials]
+    words: [call report, filing, financial report, regulatory report, financials, quarterly report]
     description: One institution's financial report for one period — its income over the period and its balances.
   - name: Customer
     roles: [party]
     aliases: [customers, clients, borrowers, depositors, parties]
+    words: [customer, client, borrower, depositor, account holder, member]
     description: A person or organisation that holds an account or borrows.
   - name: DepositAccount
     roles: [asset]
     aliases: [deposit_accounts, accounts, deposits]
+    words: [account, deposit account, deposit, checking account, savings account, current account, time deposit, cd]
     description: A checking, savings, money market or time deposit account.
   - name: Loan
     roles: [asset]
     aliases: [loans, facilities, credit_accounts, loan_accounts]
+    words: [loan, facility, credit facility, line of credit, mortgage, credit account, account]
     description: A loan, lease or line of credit extended to a customer.
   - name: Transaction
     roles: [event, transaction]
     aliases: [transactions, postings, account_transactions]
+    words: [transaction, txn, posting, transfer, payment, deposit, withdrawal]
     description: A posting to a deposit or loan account.
   - name: Branch
     roles: [place]
     aliases: [branches, offices]
+    words: [branch, office, location, banking center]
     description: A branch or office an account is held at.
 
 links:

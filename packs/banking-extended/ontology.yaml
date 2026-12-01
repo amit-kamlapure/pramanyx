@@ -16,209 +16,269 @@ objects:
   - name: Customer
     roles: [party]
     aliases: [customers, clients, borrowers, depositors, parties]
+    words: [customer, client, borrower, depositor, account holder, member]
     parts: [IdentityDocument, CustomerConsent, RiskProfile]
     description: A person or organisation that holds an account or borrows.
   - name: DepositAccount
     roles: [asset]
     drawn_as: vault
     aliases: [deposit_accounts, accounts, deposits, bank_accounts, bank_account]
+    words: [account, deposit account, bank account, checking account, savings account, current account, deposit]
     parts: [AccountHolderRole]
     description: A checking, savings, money market or time deposit account.
   - name: Loan
     roles: [asset]
     aliases: [loans, facilities, credit_accounts, loan_accounts, loan_account]
+    words: [loan, facility, credit facility, line of credit, mortgage, credit account, account]
     parts: [RepaymentSchedule, DelinquencyEvent]
     description: A loan, lease or line of credit extended to a customer.
   # What the vocabulary adds — onboarding and identity.
   - name: IdentityDocument
     roles: [asset]
     aliases: [identity_documents, identity_document, id_documents, customer_documents, kyc_documents]
+    words: [id document, identity document, passport, driving licence, kyc document, proof of identity]
   - name: CustomerConsent
     roles: [event]
     aliases: [customer_consents, consents, consent, data_sharing_consents, marketing_consents]
+    words: [consent, opt-in, data sharing consent, marketing consent, permission]
   - name: RiskProfile
     roles: [event]
     aliases: [risk_profiles, risk_profile, customer_risk_ratings, customer_risk_scores, risk_ratings]
+    words: [risk rating, risk profile, risk score, customer risk, risk grade]
     description: the risk rating a customer currently carries
   - name: BeneficialOwner
     roles: [party]
     aliases: [beneficial_owners, beneficial_owner, ubos, ultimate_beneficial_owners, controlling_persons]
+    words: [beneficial owner, ubo, controlling person, owner, shareholder]
   - name: KYCCase
     roles: [event]
     aliases: [kyc_cases, kyc_case, kyc_reviews, onboarding_cases, kyc_checks]
+    words: [kyc case, kyc review, kyc check, onboarding case, onboarding, case]
   - name: DueDiligenceReview
     roles: [event]
     aliases: [due_diligence_reviews, due_diligence, cdd_reviews, edd_reviews, periodic_reviews]
+    words: [due diligence, cdd, edd, cdd review, periodic review, review]
   - name: PEPScreening
     roles: [event]
     aliases: [pep_screenings, pep_screening, pep_checks, pep_matches]
+    words: [pep screening, pep check, pep match, pep, screening]
   # Deposits and accounts.
   - name: AccountHolderRole
     roles: [party]
     aliases: [account_holder_roles, account_holders, account_owners, account_parties, account_signatories, joint_holders]
+    words: [account holder, holder, joint holder, account owner, signatory, owner]
     description: a party in a capacity on an account — owner, joint holder, signatory
   - name: AccountMandate
     roles: [asset]
     drawn_as: contract
     aliases: [account_mandates, mandates, mandate, direct_debit_mandates, signing_mandates]
+    words: [mandate, direct debit mandate, signing mandate, standing authority, direct debit]
     description: a standing authority to operate or draw on an account
   - name: BalanceSnapshot
     roles: [stock]
     aliases: [balance_snapshots, account_balances, daily_balances, balances, balance_history]
+    words: [balance, account balance, daily balance, closing balance, ledger balance]
     description: an account's balance at a moment
   - name: FeeAssessment
     roles: [event]
     aliases: [fee_assessments, account_fees, fees_charged, fee_postings, service_charges]
+    words: [fee, account fee, service charge, charge, fee charged]
   - name: InterestPosting
     roles: [event]
     aliases: [interest_postings, interest_accruals, accrued_interest, interest_credits]
+    words: [interest, interest posting, interest accrual, accrued interest, interest credit]
   - name: Statement
     roles: [event]
     aliases: [statements, statement, account_statements, periodic_statements]
+    words: [statement, account statement, monthly statement]
   # Payments and settlement.
   - name: Beneficiary
     roles: [party]
     aliases: [beneficiaries, beneficiary, payees, payee, payment_beneficiaries]
+    words: [beneficiary, payee, recipient, counterparty]
   - name: PaymentRail
     roles: [catalog]
     aliases: [payment_rails, payment_rail, payment_schemes, payment_networks, clearing_systems]
+    words: [payment rail, rail, payment scheme, scheme, clearing system, ach, wire, sepa]
     description: the scheme a payment travels on — ACH, wire, SEPA, instant
   - name: PaymentInstruction
     roles: [transaction]
     aliases: [payment_instructions, payment_instruction, payment_orders, payment_requests, payment_initiations]
+    words: [payment instruction, payment order, payment request, instruction, initiation]
   - name: PaymentTransaction
     roles: [transaction]
     aliases: [payment_transactions, payments, payment, transfers, wire_transfers, ach_transactions]
+    words: [payment, transfer, wire, wire transfer, ach payment, transaction, txn]
     parts: [PaymentException]
   - name: PaymentException
     roles: [event]
     aliases: [payment_exceptions, payment_repairs, payment_returns, payment_rejects, failed_payments]
+    words: [payment exception, exception, failed payment, payment return, returned payment, reject, repair]
   - name: ClearingMessage
     roles: [event]
     aliases: [clearing_messages, clearing_message, swift_messages, iso20022_messages, payment_messages]
+    words: [clearing message, swift message, swift, iso 20022 message, payment message, mt103]
   - name: Settlement
     roles: [transaction]
     aliases: [settlements, settlement, interbank_settlements, settlement_batches, settlement_entries]
+    words: [settlement, interbank settlement, settlement batch, settlement entry]
   - name: ReconciliationItem
     roles: [event]
     aliases: [reconciliation_items, reconciliation_breaks, recon_items, reconciliations, unmatched_items]
+    words: [reconciliation break, break, recon item, unmatched item, reconciliation, recon]
   - name: SanctionScreening
     roles: [event]
     aliases: [sanction_screenings, sanctions_screenings, sanctions_screening, sanctions_checks, name_screenings]
+    words: [sanctions screening, screening, sanctions check, name screening]
     parts: [SanctionsHit]
   - name: SanctionsHit
     roles: [event]
     aliases: [sanctions_hits, sanction_hits, screening_hits, watchlist_matches, watchlist_hits, screening_matches]
+    words: [sanctions hit, hit, screening hit, watchlist match, potential match, alert]
     description: a possible match a screening returned, against a sanctions list or another watchlist
   # Cards and merchant acquiring.
   - name: Card
     roles: [asset]
     aliases: [cards, card, payment_cards, debit_cards, credit_cards]
+    words: [card, debit card, credit card, payment card, plastic]
   - name: CardLimit
     roles: [catalog]
     aliases: [card_limits, card_limit, spending_limits, card_controls]
+    words: [card limit, spending limit, limit, credit limit, card control]
   - name: CardTransaction
     roles: [transaction]
     aliases: [card_transactions, card_transaction, card_purchases, card_payments, pos_transactions]
+    words: [card transaction, card payment, card purchase, pos transaction, purchase, swipe, transaction, txn]
     parts: [CardAuthorization]
   - name: CardAuthorization
     roles: [event]
     aliases: [card_authorizations, card_authorisations, authorizations, authorisations, auth_requests]
+    words: [authorization, authorisation, auth, card authorization, auth request, decline]
   - name: Terminal
     roles: [asset]
     aliases: [terminals, terminal, pos_terminals, card_terminals, atms]
+    words: [terminal, pos terminal, atm, card terminal, card reader]
   - name: MerchantSettlement
     roles: [transaction]
     aliases: [merchant_settlements, merchant_settlement, merchant_payouts, acquirer_settlements, merchant_funding]
+    words: [merchant settlement, merchant payout, payout, merchant funding, acquirer settlement, settlement]
   - name: DisputeCase
     roles: [event]
     aliases: [dispute_cases, disputes, dispute, card_disputes, transaction_disputes]
+    words: [dispute, card dispute, transaction dispute, dispute case, case]
     parts: [DisputeEvidence]
   - name: DisputeEvidence
     roles: [event]
     aliases: [dispute_evidence, dispute_documents, dispute_attachments, evidence_submissions]
+    words: [dispute evidence, evidence, dispute document, supporting document]
   - name: Chargeback
     roles: [transaction]
     aliases: [chargebacks, chargeback, chargeback_cases, representments]
+    words: [chargeback, representment, chargeback case, dispute]
   # Lending.
   - name: LoanApplication
     roles: [transaction]
     aliases: [loan_applications, loan_application, credit_applications, applications, mortgage_applications]
+    words: [loan application, application, credit application, mortgage application, loan request]
   - name: CreditAssessment
     roles: [event]
     aliases: [credit_assessments, credit_assessment, credit_decisions, credit_scores, underwriting_decisions]
+    words: [credit assessment, credit decision, credit score, underwriting decision, underwriting, decision]
   - name: RepaymentSchedule
     roles: [catalog]
     aliases: [repayment_schedules, repayment_schedule, amortization_schedules, amortisation_schedules, loan_schedules, loan_installments]
+    words: [repayment schedule, amortization schedule, amortisation schedule, instalment, installment, emi, due payment]
     description: the instalments a loan is due to be repaid in
   - name: DelinquencyEvent
     roles: [event]
     aliases: [delinquency_events, delinquencies, loan_delinquencies, missed_payments, arrears]
+    words: [delinquency, arrears, missed payment, past due, default, dpd]
   - name: Collateral
     roles: [asset]
     aliases: [collateral, collaterals, loan_collateral, securities_pledged, pledged_assets]
+    words: [collateral, security, pledged asset, pledge, guarantee]
   # Fraud and compliance.
   - name: TransactionAlert
     roles: [event]
     aliases: [transaction_alerts, transaction_alert, aml_alerts, fraud_alerts, monitoring_alerts]
+    words: [alert, aml alert, fraud alert, transaction alert, monitoring alert]
   - name: AMLInvestigation
     roles: [event]
     aliases: [aml_investigations, aml_investigation, aml_cases, investigations, financial_crime_cases]
+    words: [aml investigation, investigation, aml case, financial crime case, case]
   - name: SuspiciousActivityCase
     roles: [event]
     aliases: [suspicious_activity_cases, suspicious_activity_reports, sars, sar_filings, str_filings]
+    words: [sar, str, suspicious activity report, suspicious activity, sar filing, case]
   - name: CaseDisposition
     roles: [event]
     aliases: [case_dispositions, case_disposition, dispositions, alert_dispositions, case_outcomes]
+    words: [disposition, case outcome, alert disposition, outcome, closure reason]
   - name: ComplianceEvidence
     roles: [event]
     aliases: [compliance_evidence, control_evidence, audit_evidence, compliance_documents]
+    words: [compliance evidence, control evidence, audit evidence, evidence, compliance document]
   - name: ControlFinding
     roles: [event]
     aliases: [control_findings, control_finding, audit_findings, compliance_findings, control_issues]
+    words: [finding, control finding, audit finding, compliance finding, control issue, issue]
   # Treasury and liquidity.
   - name: Counterparty
     roles: [party]
     aliases: [counterparties, counterparty, trading_counterparties, treasury_counterparties]
+    words: [counterparty, trading counterparty, treasury counterparty, cpty]
   - name: FundingTrade
     roles: [transaction]
     aliases: [funding_trades, funding_trade, treasury_trades, money_market_trades, repo_trades, treasury_deals]
+    words: [funding trade, trade, treasury trade, deal, repo, money market trade]
   - name: CashForecast
     roles: [stock]
     aliases: [cash_forecasts, cash_forecast, cash_flow_forecasts, liquidity_forecasts]
+    words: [cash forecast, cash flow forecast, liquidity forecast, forecast]
     description: cash expected to be held, per account or currency and date
   - name: LiquidityPosition
     roles: [stock]
     aliases: [liquidity_positions, liquidity_position, cash_positions, nostro_balances, liquidity_buffers]
+    words: [liquidity position, cash position, nostro balance, liquidity buffer, position, liquidity]
   - name: CollateralPosition
     roles: [stock]
     aliases: [collateral_positions, collateral_position, collateral_balances, pledged_collateral_positions]
+    words: [collateral position, collateral balance, pledged collateral, position]
   - name: CurrencyExposure
     roles: [stock]
     aliases: [currency_exposures, currency_exposure, fx_exposures, fx_positions, fx_exposure]
+    words: [fx exposure, currency exposure, fx position, exposure, open position]
   - name: InterestRateRisk
     roles: [stock]
     aliases: [interest_rate_risk, interest_rate_risks, irrbb, rate_sensitivity, repricing_gaps]
+    words: [interest rate risk, irrbb, rate sensitivity, repricing gap, rate risk]
     description: the measured sensitivity of the book to rate moves, at a date
   - name: LiquidityLimit
     roles: [catalog]
     aliases: [liquidity_limits, liquidity_limit, funding_limits, liquidity_thresholds]
+    words: [liquidity limit, funding limit, liquidity threshold, limit]
   - name: TreasuryPositionLimit
     roles: [catalog]
     aliases: [treasury_position_limits, position_limits, treasury_limits, trading_limits, counterparty_limits]
+    words: [position limit, treasury limit, trading limit, counterparty limit, limit]
   # Customer service and disputes.
   - name: ChannelInteraction
     roles: [event]
     aliases: [channel_interactions, customer_interactions, interactions, contact_history, customer_contacts]
+    words: [interaction, contact, customer interaction, touchpoint, call, visit]
   - name: ServiceRequest
     roles: [event]
     aliases: [service_requests, service_request, customer_requests, support_tickets, service_tickets]
+    words: [service request, request, support ticket, ticket, case]
   - name: Complaint
     roles: [event]
     aliases: [complaints, complaint, customer_complaints, complaint_cases]
+    words: [complaint, customer complaint, complaint case, case]
   - name: FraudClaim
     roles: [event]
     aliases: [fraud_claims, fraud_claim, fraud_cases, fraud_reports, unauthorized_transaction_claims]
+    words: [fraud claim, fraud case, fraud report, unauthorized transaction claim, claim, case]
   - name: Resolution
     roles: [event]
     aliases: [resolutions, resolution, case_resolutions, complaint_resolutions, dispute_resolutions]
+    words: [resolution, case resolution, complaint resolution, dispute resolution, outcome]

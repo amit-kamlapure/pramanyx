@@ -3421,8 +3421,12 @@ def _answer_core(
                 (_ratio_fix_hint if _ratio_fix_hint else None) or
                 (_semantic_fix_hint if _semantic_fix_hint else None) or
                 (_fanout_fix_hint if _fanout_fix_hint else None) or
+                (_chasm_fix_hint if _chasm_fix_hint else None) or
                 (f"The query does not answer the question as asked: {_inspect_fix_hint}" if _inspect_fix_hint else None) or
-                "Query returned 0 rows — the SQL logic is likely wrong."
+                # the default is said only when it is true: a repair the chasm check alone asked for was told "0 rows" of a
+                # query that returned 26 (2026-12-01, four of thirteen check-triggered repairs measured)
+                ("Query returned 0 rows — the SQL logic is likely wrong." if _chat_zero_diag or not (result.rows or [])
+                 else "A check objected to the query; see the hints.")
             )
             _combined_hint = " | ".join(filter(None, [_chat_zero_diag or "", _scope_fix_hint, _filter_fix_hint, _grain_fix_hint, _shape_fix_hint, _idmath_fix_hint, _ratio_fix_hint, _semantic_fix_hint, _fanout_fix_hint, _chasm_fix_hint, _inspect_fix_hint]))
             # THE ONE PLACE USAGE IS REFERRED TO. The first attempt was inconclusive — it failed, returned nothing, or
@@ -3567,10 +3571,19 @@ def _answer_core(
                       "caveat": _time_said})
         if _unchecked_caveats:
             result.caveats = list(dict.fromkeys([*(result.caveats or []), *_unchecked_caveats]))
+            # said WITH the answer: the envelope a reader is shown collects caveats from receipts, so a caveat kept only on
+            # the result reached the stored receipt and never the screen (2026-12-01: an objection the repair left
+            # standing, a declared filter the statement does not apply, a warned form — none was shown)
+            _receipt({"guard": "answer_caveats", "action": "caveated",
+                      "detail": "; ".join(dict.fromkeys(_unchecked_caveats))[:1500],
+                      "caveats": list(dict.fromkeys(_unchecked_caveats))})
         # A filter finding still on the statement that answers — one no repair cleared, or a novel literal, which
         # is never repaired — is said beside the number, as the shared executor says it.
         if _frun is not None and _frun.findings:
-            result.caveats = list(dict.fromkeys([*(result.caveats or []), *(w.caveat() for w in _frun.findings)]))
+            _filter_said = list(dict.fromkeys(w.caveat() for w in _frun.findings))
+            result.caveats = list(dict.fromkeys([*(result.caveats or []), *_filter_said]))
+            _receipt({"guard": "answer_caveats", "action": "caveated", "detail": "; ".join(_filter_said)[:1500],
+                      "caveats": _filter_said})   # beside the number on the screen too, not only on the stored receipt
         # Arc ED, ED-1 — what the reader's access policy did to the read that answers (narrowed it, or refused it) is
         # said on the reader's answer, not only to the model in `caveats`: the conversation's `run_sql` receipt.
         from pramanyx.agent.converse_tools import policy_receipt as _policy_receipt
@@ -4576,16 +4589,9 @@ async def _stream_converse(
                 _brief_sec = ""
             if _brief_sec:
                 _memory = _brief_sec + "\n" + _memory if _memory else _brief_sec
-        try:
-            from pramanyx.briefing.compose.sources import known_context
-            _known_sec = known_context(connection_id, schema_scope)
-        except Exception as _known_exc:
-            from pramanyx.kernel.errors import tolerate
-            tolerate(_known_exc, "the platform's earlier work is best-effort context; answering without it",
-                     counter="converse.known_section")
-            _known_sec = ""
-        if _known_sec:
-            _memory = _known_sec + "\n" + _memory if _memory else _known_sec
+        # The platform's earlier work reaches this prompt once, through the context every answer path is given
+        # (`grounding.KNOWLEDGE_KEYS` "known"); added here as well, it was sent twice on every call of the loop
+        # (2026-12-01: 694 characters, twice, in each of seven calls of one "why" question).
         # VA-9c — the agent record, so its GRANTS decide whether a write tool exists at
         # all on this turn. Resolved here rather than passed as an id: the tool roster is
         # bound by closure precisely so the model cannot name an agent it was not given.
@@ -5577,6 +5583,43 @@ _ANALYTIC_WORDS = frozenset("why change changed compare compared comparison vers
 _MOST_LEFT_FOR_THE_CORE = 3
 
 
+_GROUPING_BEFORE = frozenset({"each", "every", "by", "per", "across"})
+
+
+def _analytic_words_asked(seq: list[str], entities) -> set[str]:
+    """The analytic words the question asks with — a "reason" or a "change" that names a property it reads is data
+    when it follows the thing it belongs to or a word that groups by it ("each return reason", "by reason"); the same
+    word anywhere else asks to analyse ("the reason returns rose")."""
+    props = _property_words(entities)
+    owners = {w for e in entities or [] for w in _names_of(e)}
+    asked = set()
+    for i, w in enumerate(seq):
+        if w not in _ANALYTIC_WORDS:
+            continue
+        before = seq[i - 1] if i else ""
+        if w in props and (before in _GROUPING_BEFORE or before in owners):
+            continue
+        asked.add(w)
+    return asked
+
+
+def _names_of(entity) -> set[str]:
+    from pramanyx.agent.structured_reading import words as _w
+    out = set(_w(getattr(entity, "id", "") or "")) | set(_w(getattr(entity, "display_name", "") or ""))
+    for t in getattr(entity, "source_tables", None) or []:
+        out |= set(_w(str(t).rsplit(".", 1)[-1]))
+    return out
+
+
+def _property_words(entities) -> set[str]:
+    """The words of the properties of ``entities`` — "reason" in a return's ``reason``. An analytic word that names a
+    property the question reads is data, not a request to analyse: "for each return reason, what percentage …" is a
+    breakdown, and it was sent to the conversation's loop as a why (LuxExperience, 2026-12-01: twelve model calls, and
+    the per-reason shape lost)."""
+    from pramanyx.agent.structured_reading import words as _w
+    return {w for e in entities or [] for prop in (getattr(e, "properties", None) or {}) for w in _w(prop)}
+
+
 def _read_completely(req, conn_id: str) -> bool:
     """Whether a plain question is read into the platform's structure (`agent/structured_reading`) well enough for the
     core: completely, or with at most a few words left for its model to add and none of them asking why, what changed
@@ -5600,9 +5643,10 @@ def _read_completely(req, conn_id: str) -> bool:
             # step to do the same (2026-12-01: "total item revenue by sales channel", 53,000 characters)
             from pramanyx.agent.structured_reading import words as _w
             from pramanyx.agent.typed_query import catalog_for
-            if set(_w(req.question)) & _ANALYTIC_WORDS:
+            text, chosen, _graph = catalog_for(req.question, conn_id, schema_scope=req.schema_name)
+            if _analytic_words_asked(_w(req.question), chosen):
                 return False
-            return bool(catalog_for(req.question, conn_id, schema_scope=req.schema_name)[0])
+            return bool(text)
         left = [w for w in r.leftover if not w.startswith("(")]
         return r.complete or (len(r.leftover) <= _MOST_LEFT_FOR_THE_CORE and not set(left) & _ANALYTIC_WORDS)
     except Exception as exc:  # noqa: BLE001 — the conversation serves it

@@ -16,194 +16,250 @@ objects:
   - name: Prospect
     roles: [party]
     aliases: [prospects, prospect, leads, lead, insurance_leads]
+    words: [prospect, lead, insurance lead, potential customer]
   - name: Agent
     roles: [party]
     aliases: [agents, agent, insurance_agents, producers, sales_agents]
+    words: [agent, producer, sales agent, advisor, writing agent]
   - name: Agency
     roles: [party]
     aliases: [agencies, agency, insurance_agencies, producer_agencies]
+    words: [agency, producer agency, insurance agency, office]
   - name: Broker
     roles: [party]
     aliases: [brokers, broker, brokerages, insurance_brokers, intermediaries]
+    words: [broker, brokerage, intermediary, producer]
   - name: DistributionChannel
     roles: [catalog]
     aliases: [distribution_channels, distribution_channel, sales_channels]
+    words: [channel, distribution channel, sales channel, direct channel]
   - name: CommissionAgreement
     roles: [asset]
     drawn_as: contract
     aliases: [commission_agreements, commission_agreement, commission_plans, producer_agreements, commission_schedules]
+    words: [commission agreement, commission plan, producer agreement, commission schedule, commission]
   - name: QuoteRequest
     roles: [event]
     aliases: [quote_requests, quote_request, quotes, quote, quotations]
+    words: [quote, quotation, quote request, rate quote]
   # Underwriting and risk.
   - name: InsuranceApplication
     roles: [transaction]
     aliases: [insurance_applications, applications, application, policy_applications, submissions]
+    words: [application, submission, policy application, new business submission]
     parts: [UnderwritingDecision]
   - name: UnderwritingDecision
     roles: [event]
     aliases: [underwriting_decisions, underwriting_decision, underwriting_results, uw_decisions]
+    words: [underwriting decision, uw decision, decision, referral, decline]
   - name: UnderwritingRule
     roles: [catalog]
     aliases: [underwriting_rules, underwriting_rule, uw_rules, underwriting_guidelines, eligibility_rules]
+    words: [underwriting rule, uw rule, underwriting guideline, guideline, appetite rule, eligibility rule]
   - name: RiskAssessment
     roles: [event]
     aliases: [risk_assessments, risk_assessment, risk_scores, risk_evaluations]
+    words: [risk assessment, risk score, risk evaluation, risk grade]
   - name: InspectionReport
     roles: [event]
     aliases: [inspection_reports, inspection_report, inspections, risk_surveys, survey_reports]
+    words: [inspection, inspection report, risk survey, survey, loss control report]
   - name: PricingFactor
     roles: [catalog]
     aliases: [pricing_factors, pricing_factor, rating_factors, rating_variables]
+    words: [rating factor, pricing factor, rating variable, factor, relativity]
   - name: RiskModelVersion
     roles: [catalog]
     aliases: [risk_model_versions, risk_models, model_versions, rating_model_versions, pricing_models]
+    words: [risk model, rating model, pricing model, model version, model]
   # Product and coverage.
   - name: InsuranceProduct
     roles: [catalog]
     aliases: [insurance_products, products, product, lines_of_business, plans]
+    words: [product, line of business, lob, plan, insurance product, line]
   - name: Coverage
     roles: [catalog]
     aliases: [coverages, coverage, policy_coverages, coverage_types, covers]
+    words: [coverage, cover, coverage type, policy coverage, line]
     parts: [CoverageLimit, Deductible]
     description: a coverage is read with its limits and deductibles
   - name: CoverageLimit
     roles: [catalog]
     aliases: [coverage_limits, coverage_limit, sums_insured, policy_limits]
+    words: [limit, coverage limit, sum insured, policy limit, aggregate limit]
   - name: Deductible
     roles: [catalog]
     aliases: [deductibles, deductible, excesses, policy_deductibles, coverage_deductibles]
+    words: [deductible, excess, retention, self-insured retention]
   - name: Exclusion
     roles: [catalog]
     aliases: [exclusions, exclusion, policy_exclusions, coverage_exclusions]
+    words: [exclusion, policy exclusion, coverage exclusion]
   - name: InsuredPeril
     roles: [catalog]
     aliases: [insured_perils, perils, peril, causes_of_loss, covered_perils]
+    words: [peril, cause of loss, covered peril, hazard]
   - name: Rider
     roles: [catalog]
     aliases: [riders, rider, policy_riders, optional_covers, add_ons]
+    words: [rider, add-on, optional cover, endorsement, policy rider]
   - name: RateTable
     roles: [catalog]
     aliases: [rate_tables, rate_table, premium_rates, rating_tables, tariffs]
+    words: [rate table, rate, tariff, premium rate, rating table, rate manual]
   # Policy issue and servicing.
   - name: Policy
     roles: [asset]
     drawn_as: folios
     aliases: [policies, policy, insurance_policies, policy_master]
+    words: [policy, contract, insurance policy, policy number, certificate]
     parts: [PolicyTerm, PolicyTransaction, PolicyEndorsement, Cancellation, RenewalOffer]
     description: a policy is read with its terms and what was done to it — endorsements, renewals, cancellation
   - name: PolicyTerm
     roles: [calendar]
     aliases: [policy_terms, policy_term, policy_periods, coverage_periods, policy_versions]
+    words: [policy term, term, policy period, policy year, coverage period]
     description: one period a policy is in force for
   - name: PolicyTransaction
     roles: [event]
     aliases: [policy_transactions, policy_transaction, policy_changes, policy_events, policy_history]
+    words: [policy transaction, transaction, policy change, policy event, new business, renewal]
   - name: PolicyEndorsement
     roles: [event]
     aliases: [policy_endorsements, endorsements, endorsement, policy_amendments, mid_term_adjustments]
+    words: [endorsement, mid-term adjustment, mta, policy change, amendment]
   - name: Cancellation
     roles: [event]
     aliases: [cancellations, cancellation, policy_cancellations, lapses, terminations]
+    words: [cancellation, lapse, termination, cancelled policy, non-renewal]
   - name: RenewalOffer
     roles: [event]
     aliases: [renewal_offers, renewal_offer, renewals, renewal_quotes, renewal_notices]
+    words: [renewal, renewal offer, renewal quote, renewal notice]
   - name: InsuredAsset
     roles: [asset]
     aliases: [insured_assets, insured_objects, insured_items, risk_items, risk_objects, insured_vehicles, insured_properties]
+    words: [insured asset, risk, insured item, insured object, risk item, vehicle, property]
     description: the thing underwritten and insured — a vehicle, a property, a life
   # Premiums and billing.
   - name: BillingAccount
     roles: [asset]
     drawn_as: vault
     aliases: [billing_accounts, billing_account, premium_accounts, policy_accounts]
+    words: [billing account, premium account, policy account, account]
   - name: PremiumSchedule
     roles: [catalog]
     aliases: [premium_schedules, premium_schedule, payment_plans, billing_schedules, payment_schedules]
+    words: [premium schedule, payment plan, billing schedule, payment schedule, pay plan]
     parts: [Installment]
   - name: Installment
     roles: [transaction]
     aliases: [installments, installment, instalments, premium_installments, scheduled_payments]
+    words: [installment, instalment, premium installment, scheduled payment]
   - name: PremiumInvoice
     roles: [transaction]
     aliases: [premium_invoices, premium_invoice, invoices, invoice, premium_bills, billing_statements]
+    words: [invoice, premium invoice, bill, premium bill, billing statement, statement]
   - name: PremiumPayment
     roles: [transaction]
     aliases: [premium_payments, premium_payment, payments, payment, premium_receipts]
+    words: [premium payment, payment, premium receipt, premium paid, receipt]
   - name: Receivable
     roles: [stock]
     aliases: [receivables, receivable, premium_receivables, accounts_receivable, outstanding_premiums]
+    words: [receivable, outstanding premium, premium receivable, ar, amount due]
     description: premium owed and not yet paid, at a moment
   - name: CollectionAttempt
     roles: [event]
     aliases: [collection_attempts, collection_attempt, dunning_notices, collections, payment_reminders]
+    words: [collection attempt, dunning notice, dunning, payment reminder, collection]
   # Claims and adjudication.
   - name: LossEvent
     roles: [event]
     aliases: [loss_events, loss_event, losses, incidents, first_notice_of_loss, fnol]
+    words: [loss, loss event, incident, fnol, first notice of loss, accident, occurrence]
   - name: Claim
     roles: [transaction]
     aliases: [claims, claim, insurance_claims, claim_master, claim_files]
+    words: [claim, claim file, insurance claim, claim number, loss]
     parts: [ClaimAssessment, ClaimSettlement, ClaimPayment]
     description: a claim is read with its assessments, its settlement and the payments made on it
   - name: Claimant
     roles: [party]
     aliases: [claimants, claimant, claim_parties, injured_parties]
+    words: [claimant, injured party, claim party, third party]
   - name: Adjuster
     roles: [party]
     aliases: [adjusters, adjuster, claims_adjusters, claim_handlers, loss_adjusters, examiners]
+    words: [adjuster, adjustor, claims adjuster, claim handler, loss adjuster, examiner, handler]
   - name: ClaimAssessment
     roles: [event]
     aliases: [claim_assessments, claim_assessment, claim_evaluations, damage_assessments, appraisals, claim_reviews]
+    words: [claim assessment, appraisal, damage assessment, claim evaluation, estimate]
   - name: Reserve
     roles: [stock]
     aliases: [reserves, reserve, claim_reserves, loss_reserves, case_reserves]
+    words: [reserve, case reserve, claim reserve, loss reserve, ibnr, reserve change]
     description: the amount set aside for a claim or a book, at a moment
   # Settlement and recovery.
   - name: ClaimSettlement
     roles: [transaction]
     aliases: [claim_settlements, claim_settlement, settlements, settlement, settlement_offers]
+    words: [settlement, claim settlement, settlement offer, payout]
     parts: [SettlementDispute]
   - name: SettlementDispute
     roles: [event]
     aliases: [settlement_disputes, settlement_dispute, claim_disputes, claim_appeals, disputes]
+    words: [dispute, claim dispute, appeal, claim appeal, settlement dispute]
   - name: ClaimPayment
     roles: [transaction]
     aliases: [claim_payments, claim_payment, loss_payments, indemnity_payments, claim_disbursements]
+    words: [claim payment, loss payment, indemnity payment, payment, disbursement, payout, paid loss]
   - name: RepairProvider
     roles: [party]
     aliases: [repair_providers, repair_shops, body_shops, service_providers, repairers]
+    words: [repair shop, body shop, repairer, service provider, vendor, garage]
   - name: SalvageAsset
     roles: [asset]
     aliases: [salvage_assets, salvage, salvage_items, salvage_vehicles]
+    words: [salvage, salvage vehicle, salvage item, total loss vehicle]
   - name: SubrogationCase
     roles: [event]
     aliases: [subrogation_cases, subrogation_case, subrogations, subrogation, recovery_cases]
+    words: [subrogation, subro, recovery, subrogation case, recovery case]
   - name: Recoverable
     roles: [stock]
     aliases: [recoverables, recoverable, reinsurance_recoverables, recoverable_amounts, expected_recoveries]
+    words: [recoverable, expected recovery, reinsurance recoverable, recovery]
     description: an amount expected back from a reinsurer, a third party or salvage, at a moment
   - name: ReinsuranceRecovery
     roles: [transaction]
     aliases: [reinsurance_recoveries, reinsurance_recovery, ceded_recoveries, ceded_claims, reinsurance_claims]
+    words: [reinsurance recovery, ceded claim, ceded recovery, ri recovery, recovery]
   # Risk portfolio and regulation.
   - name: RiskPortfolio
     roles: [catalog]
     aliases: [risk_portfolios, risk_portfolio, portfolios, books_of_business, portfolio_segments]
+    words: [portfolio, book, book of business, segment, portfolio segment]
     description: a book of policies grouped to be managed and reported together
   - name: Exposure
     roles: [stock]
     aliases: [exposures, exposure, risk_exposures, exposure_snapshots, accumulations]
+    words: [exposure, accumulation, total insured value, tiv, earned exposure]
   - name: CatastropheEvent
     roles: [event]
     aliases: [catastrophe_events, catastrophe_event, catastrophes, cat_events, cat_codes]
+    words: [catastrophe, cat event, cat, cat code, natural disaster]
   - name: ReinsuranceTreaty
     roles: [asset]
     drawn_as: contract
     aliases: [reinsurance_treaties, reinsurance_treaty, treaties, treaty, reinsurance_contracts]
+    words: [treaty, reinsurance treaty, reinsurance contract, ri treaty, layer]
   - name: ActuarialAssumption
     roles: [catalog]
     aliases: [actuarial_assumptions, actuarial_assumption, assumption_sets, loss_development_factors]
+    words: [assumption, actuarial assumption, ldf, loss development factor, development factor, trend factor]
   - name: RegulatoryFiling
     roles: [event]
     aliases: [regulatory_filings, regulatory_filing, statutory_filings, rate_filings, regulatory_reports]
+    words: [regulatory filing, filing, rate filing, statutory filing, regulatory report]

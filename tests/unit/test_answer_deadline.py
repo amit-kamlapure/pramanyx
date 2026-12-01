@@ -39,7 +39,13 @@ def test_the_deadline_is_a_share_of_the_responders_time_budget(monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr("pramanyx.kernel.agents.effective_governance",
                         lambda agent, ws=None: SimpleNamespace(time_budget_s=300))
-    assert D.seconds_for("c") == 300 * D.SHARE_OF_BUDGET
+    assert D.seconds_for("c") == min(D.DEFAULT_SECONDS, 300 * D.SHARE_OF_BUDGET)
+    monkeypatch.setattr("pramanyx.kernel.agents.effective_governance",
+                        lambda agent, ws=None: SimpleNamespace(time_budget_s=1200))
+    assert D.seconds_for("c") == D.DEFAULT_SECONDS, "a raised budget never stretches how long an answer improves itself"
+    monkeypatch.setattr("pramanyx.kernel.agents.effective_governance",
+                        lambda agent, ws=None: SimpleNamespace(time_budget_s=100))
+    assert D.seconds_for("c") == 40, "a tighter budget tightens it"
     monkeypatch.setattr("pramanyx.kernel.agents.effective_governance",
                         lambda agent, ws=None: SimpleNamespace(time_budget_s=None))
     assert D.seconds_for("c") == D.DEFAULT_SECONDS

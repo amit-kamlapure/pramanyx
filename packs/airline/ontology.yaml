@@ -4,19 +4,23 @@ objects:
   - name: Flight
     roles: [event, transaction]
     aliases: [flights, flight_legs, scheduled_flights, legs, segments]
+    words: [flight, leg, flight leg, sector, segment, departure, flight number]
     description: One scheduled flight of a marketing carrier network, on a date, between two airports.
   - name: Carrier
     roles: [party]
     aliases: [carriers, airlines, marketing_carriers]
+    words: [carrier, airline, marketing carrier, operating carrier, operator]
     description: The airline, or carrier network, that sold or operated a flight.
   - name: Airport
     roles: [place]
     drawn_as: airfield
     aliases: [airports, stations]
+    words: [airport, station, origin, destination, hub, outstation]
     description: An airport a flight leaves or reaches.
   - name: Aircraft
     roles: [asset]
     aliases: [tails, fleet, planes]
+    words: [aircraft, tail, tail number, plane, equipment, fleet type]
     description: The aircraft, by tail number, that flew a flight.
 
 links:

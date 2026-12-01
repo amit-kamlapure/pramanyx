@@ -139,6 +139,11 @@ def _extract_select_aliases(sql: str) -> list[str]:
     return aliases
 
 
+#: Words that close an expression before ``AS`` — ``CASE … END AS completed`` — and are no column (2026-12-01: the check
+#: read ``end`` as the source column of an average-order-value statement and asked a repair model to rewrite it).
+_NOT_A_COLUMN = frozenset({"end", "then", "else", "null", "true", "false", "case", "distinct", "when"})
+
+
 def check_entity_column_alignment(
     question: str,
     sql: str,
@@ -162,7 +167,8 @@ def check_entity_column_alignment(
         # (catch cases like oi.product_id AS seller_id)
         raw_col_refs: list[str] = []
         for m in re.finditer(r'(?:\w+\.)?([a-zA-Z_][a-zA-Z0-9_]*)\s+AS\s+\w+', sql, re.IGNORECASE):
-            raw_col_refs.append(m.group(1).lower())
+            if m.group(1).lower() not in _NOT_A_COLUMN:
+                raw_col_refs.append(m.group(1).lower())
         for m in re.finditer(r'\.([a-zA-Z_][a-zA-Z0-9_]*)', sql):
             raw_col_refs.append(m.group(1).lower())
 
@@ -184,6 +190,8 @@ def check_entity_column_alignment(
             ):
                 source = m.group(1).lower()
                 alias = m.group(2).lower()
+                if source.split(".")[-1] in _NOT_A_COLUMN:
+                    continue              # an expression's closing word (CASE … END AS x), not a source column
                 alias_matches_entity = any(exp in alias for exp in expected_cols)
                 # Source column (after the last dot, e.g. "product_id" from "oi.product_id")
                 source_col = source.split(".")[-1]

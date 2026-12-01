@@ -142,6 +142,8 @@ def _metric_reading(question, connection_id, m, *, schema_scope, dialect, clock)
             used |= set(words(str(table).rsplit(".", 1)[-1]))
         for _what, said in getattr(ref, "narrowed", None) or []:   # a declared rule, a fiscal year: read, not left over
             used |= set(words(said))
+        places, said_rounding = _rounding(question)
+        used |= said_rounding
         leftover = _leftover(seq, used)
         fiscal = any(what.startswith("fiscal year") for what, _said in getattr(ref, "narrowed", None) or [])
         if _period_said(question) and not ref.start and not fiscal and not re.search(r"\d{4}-\d\d-\d\d", ref.sql or ""):
@@ -150,8 +152,8 @@ def _metric_reading(question, connection_id, m, *, schema_scope, dialect, clock)
                                     f"from {ref.start} up to {ref.end}" if ref.start else "") if x)
         engine = Reading(path=PARTIAL if leftover else COMPLETE, source="metric", sql=ref.sql,
                          caption=(ref.label + (f" ({cut})" if cut else "")), leftover=leftover,
-                         steps=_steps_metric(ref), chart_type=_chart(ref.by, ref.grain), metric=m.name,
-                         reference=ref)
+                         steps=_steps_metric(ref) + ([f"Round to {places} decimal places"] if places is not None else []),
+                         chart_type=_chart(ref.by, ref.grain), metric=m.name, reference=ref)
         if engine.complete or not getattr(m, "entity", ""):
             return engine
         # the object compiler reads what the engine does not (a fiscal year on its column, a value the data holds)
@@ -365,6 +367,13 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
         used |= _PERIOD_WORDS | _MONTHS
         steps.append(f"Count from {span[0].isoformat()} up to {span[1].isoformat()} by {time_col}")
 
+    # 6b. the rounding the question asks for, on the measure itself
+    places, said_rounding = _rounding(q)
+    if places is not None:
+        measure["decimals"] = places
+        used |= said_rounding
+        steps.append(f"Round to {places} decimal places")
+
     # 7. an order and a limit
     lim = re.search(r"\b(?:top|which|the|first)\s+(\d+|" + "|".join(_NUM) + r")\b", q, re.I)
     if lim:
@@ -453,6 +462,28 @@ def _negated(q: str, phrase_words: list[str]) -> bool:
 def _period_said(q: str) -> bool:
     return bool(re.search(r"\b(last|past|previous|prior|this|current|yesterday|today|ytd|mtd|qtd|since|fiscal|fy ?\d{4}|"
                           r"q[1-4]|\d{4}|" + "|".join(_MONTHS) + r")\b", q or "", re.I))
+
+
+_ROUNDING = re.compile(
+    r"\b(?:round(?:ed)?\s+(?:it\s+|them\s+|the\s+\w+\s+)?(?:to|at)\s+)?(?:the\s+)?(\d+|" + "|".join(_NUM) + r"|a)\s+"
+    r"decimals?(?:\s+places?)?\b|\bround(?:ed)?\s+to\s+(?:the\s+)?nearest\s+(whole\s+number|integer|unit)\b", re.I)
+
+
+def _rounding(q: str) -> tuple[Optional[int], set[str]]:
+    """"Round to two decimal places", "rounded to 2 decimals", "to the nearest whole number": the places, and the words
+    that said it — read by the platform, not left to a model (2026-12-01: on LuxExperience "round to two decimal places"
+    was the only word left over on two questions, each then completed by a model and judged by another)."""
+    m = _ROUNDING.search(q or "")
+    if not m:
+        return None, set()
+    if m.group(2):
+        n = 0
+    else:
+        word = m.group(1).lower()
+        n = int(word) if word.isdigit() else 1 if word == "a" else _NUM.get(word)
+    if n is None:
+        return None, set()
+    return n, set(words(m.group(0))) | {"round", "rounded", "decimal", "decimals", "place", "places"}
 
 
 def _leftover(seq: list[str], used: set[str]) -> list[str]:

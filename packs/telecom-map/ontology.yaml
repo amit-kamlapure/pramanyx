@@ -17,203 +17,263 @@ objects:
   - name: Party
     roles: [party]
     aliases: [parties, party, party_roles, individuals, organizations]
+    words: [party, individual, organization, organisation, person]
     description: any person or organisation the operator deals with, customer or not
   - name: Customer
     roles: [party]
     aliases: [customers, customer, subscribers, subscriber, account_holders]
+    words: [customer, subscriber, account holder, user, client, mobile customer]
   - name: CustomerSegment
     roles: [catalog]
     aliases: [customer_segments, customer_segment, segments, market_segments]
+    words: [segment, customer segment, market segment, consumer, enterprise, smb]
   - name: SalesLead
     roles: [party]
     aliases: [sales_leads, leads, lead, prospects]
+    words: [lead, sales lead, prospect]
   - name: ChannelInteraction
     roles: [event]
     aliases: [channel_interactions, channel_interaction, sales_interactions, store_visits, channel_touchpoints]
+    words: [interaction, channel interaction, store visit, touchpoint, visit]
   - name: Quote
     roles: [transaction]
     aliases: [quotes, quote, quotations, sales_quotes]
+    words: [quote, quotation, sales quote, offer]
   - name: CustomerAgreement
     roles: [asset]
     drawn_as: contract
     aliases: [customer_agreements, agreements, agreement, contracts, customer_contracts]
+    words: [contract, agreement, customer agreement, commitment, term]
     parts: [ContractRenewal]
   - name: ContractRenewal
     roles: [event]
     aliases: [contract_renewals, renewals, agreement_renewals, recontracts]
+    words: [renewal, recontract, contract renewal, upgrade]
   # The catalogue.
   - name: ProductOffering
     roles: [catalog]
     aliases: [product_offerings, product_offering, offerings, offers, products]
+    words: [offering, offer, product, plan, product offering, proposition]
   - name: ProductSpecification
     roles: [catalog]
     aliases: [product_specifications, product_specification, product_specs]
+    words: [product spec, product specification, spec]
   - name: ServiceSpecification
     roles: [catalog]
     aliases: [service_specifications, service_specification, service_specs, service_catalog]
+    words: [service spec, service specification, cfs, rfs]
   - name: Bundle
     roles: [catalog]
     aliases: [bundles, bundle, product_bundles, packages]
+    words: [bundle, package, combo, multi-play, triple play]
   - name: PricePlan
     roles: [catalog]
     aliases: [price_plans, price_plan, tariff_plans, rate_plans, plans, tariffs]
+    words: [price plan, tariff, rate plan, tariff plan, plan]
   - name: Promotion
     roles: [catalog]
     aliases: [promotions, promotion, promos, discounts]
+    words: [promotion, promo, discount, deal]
   - name: ProductEligibility
     roles: [catalog]
     aliases: [product_eligibility, eligibility_rules, offer_eligibility, eligibility]
+    words: [eligibility, eligibility rule, offer eligibility, serviceability]
     description: the rules for who may take which offering
   - name: MeteringRule
     roles: [catalog]
     aliases: [metering_rules, metering_rule, rating_rules, charging_rules]
+    words: [rating rule, charging rule, metering rule, rating]
   - name: RetentionOffer
     roles: [catalog]
     aliases: [retention_offers, retention_offer, save_offers, winback_offers]
+    words: [retention offer, save offer, winback offer, win-back, retention]
   # What a customer holds, and getting it to them.
   - name: ProductInventory
     roles: [asset]
     aliases: [product_inventory, subscriptions, subscription, customer_products, installed_products]
+    words: [subscription, line, connection, installed product, customer product, plan]
     description: the products a customer currently holds
   - name: Service
     roles: [asset]
     drawn_as: services
     aliases: [services, service, service_instances, service_inventory, customer_services]
+    words: [service, line, connection, service instance, msisdn, active line]
     description: a service running for a customer — the vocabulary's Service and Service Inventory
   - name: ProductOrder
     roles: [transaction]
     aliases: [product_orders, product_order, orders, customer_orders, sales_orders]
+    words: [order, product order, customer order, sales order]
   - name: ServiceOrder
     roles: [event]
     aliases: [service_orders, service_order, fulfilment_orders, fulfillment_orders, work_orders]
+    words: [service order, fulfilment order, fulfillment order, work order, order]
     parts: [ProvisioningTask]
   - name: ProvisioningTask
     roles: [event]
     aliases: [provisioning_tasks, provisioning_task, provisioning_jobs, provisioning]
+    words: [provisioning task, provisioning, provisioning job, task]
   - name: ActivationRequest
     roles: [event]
     aliases: [activation_requests, activation_request, activations, sim_activations]
+    words: [activation, sim activation, activation request, new activation, gross add]
   - name: InstallationAppointment
     roles: [event]
     aliases: [installation_appointments, installations, install_appointments, technician_visits, appointments]
+    words: [installation, install, technician visit, truck roll, appointment, visit]
   - name: ConfigurationChange
     roles: [event]
     aliases: [configuration_changes, configuration_change, config_changes, service_changes]
+    words: [configuration change, config change, service change, plan change]
   # The network.
   - name: NetworkSite
     roles: [place]
     aliases: [network_sites, network_site, sites, cell_sites, cell_site, towers]
+    words: [site, cell site, tower, mast, network site]
     parts: [SitePowerEvent]
   - name: SitePowerEvent
     roles: [event]
     aliases: [site_power_events, power_events, power_outages, site_power]
+    words: [power outage, power event, site power, power failure]
   - name: BaseStation
     roles: [asset]
     drawn_as: mast
     aliases: [base_stations, base_station, enodebs, gnodebs, radio_cells]
+    words: [base station, cell, enodeb, gnodeb, radio cell, sector]
   - name: NetworkElement
     roles: [asset]
     aliases: [network_elements, network_element, network_nodes, network_devices, network_equipment]
+    words: [network element, node, network node, network device, router, equipment]
   - name: Port
     roles: [asset]
     aliases: [ports, port, network_ports, device_ports]
+    words: [port, network port, device port, interface]
     description: a connection point on a network element
   - name: Circuit
     roles: [asset]
     aliases: [circuits, circuit, leased_lines, transport_circuits]
+    words: [circuit, leased line, transport circuit, line]
   - name: FiberSegment
     roles: [asset]
     aliases: [fiber_segments, fibre_segments, fiber_segment, fiber_spans, fiber_cables]
+    words: [fiber, fibre, fiber segment, fibre span, cable, span]
   - name: TopologyLink
     roles: [asset]
     aliases: [topology_links, topology_link, network_links, network_topology]
+    words: [link, network link, topology link, connection]
   - name: Resource
     roles: [asset]
     aliases: [resources, resource, resource_inventory, network_resources, logical_resources]
+    words: [resource, msisdn, phone number, sim, iccid, imsi, ip address]
     description: a number, address, SIM or device the network assigns to a service
   - name: ResourceReservation
     roles: [stock]
     aliases: [resource_reservations, resource_reservation, reserved_resources, number_reservations]
+    words: [number reservation, reservation, reserved number, resource reservation]
   # Usage and rating.
   - name: UsageRecord
     roles: [event]
     aliases: [usage_records, usage_record, cdrs, call_detail_records, usage_events, usage]
+    words: [cdr, call detail record, usage, usage record, call, sms, xdr]
   - name: RatedUsage
     roles: [event]
     aliases: [rated_usage, rated_usage_records, rated_cdrs, rated_events, charged_usage]
+    words: [rated usage, rated cdr, charged usage, rated event, usage charge]
   - name: SessionRecord
     roles: [event]
     aliases: [session_records, session_record, data_sessions, pdp_sessions, sessions]
+    words: [data session, session, pdp session, data usage]
   - name: RoamingEvent
     roles: [event]
     aliases: [roaming_events, roaming_event, roaming_records, roaming_usage, tap_records]
+    words: [roaming, roaming event, roaming usage, tap record, roamer]
   - name: UsageBalance
     roles: [stock]
     aliases: [usage_balances, usage_balance, balances, allowance_balances, buckets]
+    words: [balance, allowance, bucket, remaining allowance, data balance]
     description: what is left of an allowance at a moment
   # Billing and collections.
   - name: BillingAccount
     roles: [asset]
     drawn_as: vault
     aliases: [billing_accounts, billing_account, accounts, customer_accounts]
+    words: [billing account, account, ban, customer account]
   - name: BillCycle
     roles: [calendar]
     aliases: [bill_cycles, bill_cycle, billing_cycles, billing_periods]
+    words: [bill cycle, billing cycle, billing period, cycle]
   - name: CustomerBill
     roles: [transaction]
     aliases: [customer_bills, customer_bill, bills, bill, invoices, invoice]
+    words: [bill, invoice, customer bill, statement]
     parts: [TaxCharge]
   - name: TaxCharge
     roles: [event]
     aliases: [tax_charges, tax_charge, bill_taxes, tax_lines, invoice_taxes]
+    words: [tax, tax charge, tax line, vat]
   - name: Payment
     roles: [transaction]
     aliases: [payments, payment, bill_payments, customer_payments]
+    words: [payment, bill payment, customer payment, top-up, recharge]
   - name: Adjustment
     roles: [transaction]
     aliases: [adjustments, adjustment, bill_adjustments, account_adjustments]
+    words: [adjustment, bill adjustment, account adjustment, credit adjustment]
   - name: CreditNote
     roles: [transaction]
     aliases: [credit_notes, credit_note, credit_memos]
+    words: [credit note, credit memo, credit]
   - name: ServiceCredit
     roles: [transaction]
     aliases: [service_credits, service_credit, sla_credits, goodwill_credits]
+    words: [service credit, sla credit, goodwill credit, credit]
     description: money credited to a customer for a service failure
   - name: DunningCase
     roles: [event]
     aliases: [dunning_cases, dunning_case, dunning, collections_cases, collection_cases]
+    words: [dunning, dunning case, collections, collection case, overdue account]
   # Faults and service quality.
   - name: Alarm
     roles: [event]
     aliases: [alarms, alarm, network_alarms, fault_alarms]
+    words: [alarm, network alarm, fault alarm, fault, alert]
   - name: Incident
     roles: [event]
     aliases: [incidents, incident, network_incidents, service_incidents]
+    words: [incident, network incident, service incident, fault]
   - name: Outage
     roles: [event]
     aliases: [outages, outage, service_outages, network_outages]
+    words: [outage, network outage, service outage, downtime, service interruption]
   - name: TroubleTicket
     roles: [event]
     aliases: [trouble_tickets, trouble_ticket, tickets, fault_tickets, service_tickets]
+    words: [ticket, trouble ticket, fault ticket, service ticket, fault report, case]
   - name: ChangeRequest
     roles: [event]
     aliases: [change_requests, change_request, network_changes, planned_works]
+    words: [change request, planned work, network change, maintenance window]
   - name: SlaViolation
     roles: [event]
     aliases: [sla_violations, sla_violation, sla_breaches, sla_breach]
+    words: [sla violation, sla breach, breach, missed sla]
   - name: PerformanceMeasure
     roles: [event]
     aliases: [performance_measures, performance_measurements, network_kpis, pm_counters, network_performance]
+    words: [kpi, network kpi, performance counter, pm counter, network performance, counter]
   # Retention and support.
   - name: SupportInteraction
     roles: [event]
     aliases: [support_interactions, support_interaction, customer_interactions, support_calls, contact_center_calls]
+    words: [support interaction, support call, call, contact, chat, customer interaction]
   - name: Escalation
     roles: [event]
     aliases: [escalations, escalation, escalated_cases, complaint_escalations]
+    words: [escalation, escalated case, complaint escalation, complaint]
   - name: CustomerSatisfaction
     roles: [event]
     aliases: [customer_satisfaction, csat, csat_surveys, nps_responses, satisfaction_surveys]
+    words: [csat, nps, satisfaction survey, survey response, customer satisfaction]
   - name: ChurnEvent
     roles: [event]
     aliases: [churn_events, churn_event, churn, disconnections, cancellations]
+    words: [churn, disconnection, disconnect, cancellation, deactivation, port-out]
