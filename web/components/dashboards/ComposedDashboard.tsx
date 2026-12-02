@@ -44,7 +44,7 @@ import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from
 import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
 import { QueryViewPiece, askedArgs, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
 import { QuestionPiece } from "@/components/dashboards/QuestionPiece";
-import { DashboardTile, Frame, SaidTile, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
+import { DashboardTile, Frame, SaidTile, Title, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
 import { PlacementLookProvider, ValueColorsProvider, placementLookOf } from "@/components/dashboards/placementLook";
 import { valueColorsOf } from "@/lib/dashboards/valueColors";
 import { PeriodPicker } from "@/components/dashboards/PeriodPicker";
@@ -1728,10 +1728,17 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   return (
     <Cell type="QueryView" props={p as Record<string, unknown>} size={p.size ?? "wide"} testid="dashboard-piece-cell">
       {() => (
-        <QueryViewPiece label={p.label} answer={answer} error={error} reading={reading}
-          waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={p.shown} viz={(p.viz ?? {}) as VizConfig}
-          emphasis={picked.length ? picked : null}
-          onClick={p.on_click && (p.on_click.do === "value" || cuts) ? pick : undefined} />
+        // its label, as every card's is said (a figure says its own) — 2026-12-02: a funnel and a cohort table named by
+        // hand showed only an axis's title
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, height: "100%", minHeight: 0 }}>
+          {p.shown.as !== "figure" && <Title title={p.label} />}
+          <div style={{ flex: 1, minHeight: 0 }}>
+            <QueryViewPiece label={p.label} answer={answer} error={error} reading={reading}
+              waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={p.shown} viz={(p.viz ?? {}) as VizConfig}
+              emphasis={picked.length ? picked : null}
+              onClick={p.on_click && (p.on_click.do === "value" || cuts) ? pick : undefined} />
+          </div>
+        </div>
       )}
     </Cell>
   );
