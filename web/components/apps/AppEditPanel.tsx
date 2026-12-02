@@ -21,7 +21,7 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Row } from "@/components/dashboards/PieceSetup";
+import { Row, Words } from "@/components/dashboards/PieceSetup";
 import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
 import { AppPartChart, openingSetup, type AppRecords } from "@/components/apps/AppPartChart";
 import { frameWords } from "@/components/apps/NewCustomApp";
@@ -60,7 +60,7 @@ export function AppEditPanel(props: EditPanelProps) {
         <Button size="icon-xs" variant="ghost" aria-label="Close Edit" style={{ marginLeft: "auto" }} onClick={props.onClose}><Icon name="close" size={13} /></Button>
       </div>
       <div className="aug-fs-sm" data-testid="custom-app-edit-picked" style={{ color: "var(--t2)", padding: "0 12px" }}>
-        {picked ? <>Changing <span style={{ color: "var(--t1)" }}>{picked.label || picked.id}</span>
+        {picked ? <>Changing <span style={{ color: "var(--t1)" }}>{part?.label || picked.label || picked.id}</span>
           <span style={{ color: "var(--t3)" }}> · {!part ? "part" : part.kind === "container" ? "board" : part.added ? "added part" : part.chart || part.platform ? "chart" : "drawn by the page"}</span>{" "}
           <Button size="xs" variant="ghost" onClick={() => props.onPick(null)}>The whole app instead</Button></>
           : "Click a part of the app to change it, or say what to change about the whole app."}
@@ -114,8 +114,9 @@ function PartSection(props: EditPanelProps & { part: CustomAppPart }) {
       {added && (
         <div style={SECTION}>
           <Row label="Label">
-            <Input aria-label="The part's label" value={added.label} maxLength={80}
-              onChange={e => onDraft({ ...draft, added: draft.added.map(a => (a.id === added.id ? { ...a, label: e.target.value } : a)) })} />
+            {/* the dashboards' own words field: kept when the person leaves it, so the page is not opened again per letter */}
+            <Words label="The part's label" value={added.label} max={80}
+              onSave={v => onDraft({ ...draft, added: draft.added.map(a => (a.id === added.id ? { ...a, label: v } : a)) })} />
           </Row>
           <div style={{ padding: "0 14px" }}>
             <Button size="xs" variant="ghost" data-testid="app-part-take-off"
@@ -271,7 +272,7 @@ function SettingsSection({ settings, draft, onDraft }: { settings: AppSetting[];
             ) : typeof s.fallback === "number" ? (
               <NumberSetting setting={s} value={Number(value)} onValue={v => put(s, v)} />
             ) : (
-              <Input aria-label={s.label} value={String(value)} onChange={e => put(s, e.target.value)} />
+              <Words label={s.label} value={String(value)} max={200} clearable onSave={v => put(s, v)} />
             )}
           </Row>
         );

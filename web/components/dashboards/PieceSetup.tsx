@@ -181,7 +181,7 @@ export function Row({ label, right, hint, children, testid }: { label: string; r
 }
 
 /** A person's words, kept when they leave the field or press Enter — and only when there are some. */
-function Words({ label, value, max, onSave, many, clearable, placeholder, rows = 5, rich }: {
+export function Words({ label, value, max, onSave, many, clearable, placeholder, rows = 5, rich }: {
   label: string; value: string; max: number; onSave: (v: string) => void; many?: boolean;
   /** Emptied, it saves "" (the prop goes back to unset) where a name may not be emptied. */
   clearable?: boolean; placeholder?: string; rows?: number;

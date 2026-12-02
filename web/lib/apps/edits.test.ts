@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { changesBetween, editsOf, isEmptyEdits, noEdits, reopenKey, withEdits, type AppEdits } from "@/lib/apps/edits";
+import type { QueryShown } from "@/lib/api";
 
 const PAGE = "<!doctype html><html><head><title>Sales</title></head><body><script>run()</script></body></html>";
-const SHOWN = { as: "bar", summed: false, x: "status", bucket: "", series: [{ column: "orders", agg: "sum" }], split: "", top: 6,
-  segments: "stacked", running: false, labels: false, columns: [], sort: "", descending: true, label: "" } as const;
+const SHOWN: QueryShown = { as: "bar", summed: false, x: "status", bucket: "", series: [{ column: "orders", agg: "sum" }], split: "", top: 6,
+  segments: "stacked", running: false, labels: false, columns: [], sort: "", descending: true, label: "" };
 
 describe("an app's edits, kept beside its page", () => {
   it("is placed first in <head>, read back whole, and replaced — never doubled", () => {
