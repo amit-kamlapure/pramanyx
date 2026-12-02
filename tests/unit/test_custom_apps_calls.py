@@ -207,3 +207,25 @@ def test_the_platform_says_an_answer_was_cut_at_the_pages_own_limit_and_only_the
     assert len(cut["rows"]) == groups - 1 and cut["truncated"] is True
     exact = calls.dispatch(CONN, "query", {**args, "limit": groups})["result"]
     assert len(exact["rows"]) == groups and not exact.get("truncated")
+
+
+OVERTAKEN = """<!doctype html><html><head><title>O</title></head><body>
+<div data-pramanyx-block="out" data-pramanyx-label="Orders by status" data-pramanyx-query="byStatus"><p id="out">waiting</p></div>
+<script>
+const q = Pramanyx.query('byStatus', {object_type: 'Order', measures: [{agg: 'count', name: 'orders'}], by: ['status']});
+(async () => {
+  const first = q.run();          // awaited by the page…
+  q.run();                        // …and overtaken before it answers, as a frame's look or a canvas filter re-asks it
+  const got = await first;
+  document.getElementById('out').textContent = 'rows ' + got.records.length;   // as a real page reads it: null throws
+})();
+</script></body></html>"""
+
+
+@needs_browser
+def test_a_run_overtaken_by_a_newer_one_answers_with_the_newer_answer_never_with_nothing(served):
+    """2026-12-02: Cohort Retention passed its test and failed live — "Cannot read properties of null (reading
+    'records')": the frame re-asked its queries on learning the canvas's look, and the run the page awaited answered null."""
+    verdict = app_test.run(CONN, OVERTAKEN)
+    said = " ".join(verdict["findings"])
+    assert verdict["status"] == app_test.PASSED, said

@@ -121,6 +121,7 @@
     var listeners = [];
     var failures = [];
     var run = 0;
+    var latest = null;
     q.on = function (fn, onError) {
       if (typeof fn === 'function') listeners.push(fn);
       if (typeof onError === 'function') failures.push(onError);
@@ -142,8 +143,10 @@
       var started = Date.now();
       q.status = 'running';
       post({ type: 'pramanyx:query', name: name, op: op, args: asked, status: 'running' });
-      return call(op, asked).then(function (result) {
-        if (mine !== run) return q.result;            // a newer run answers instead
+      // a run a newer one overtook answers with the newer one's answer — never with nothing (2026-12-02: a page awaiting
+      // its first run got null when the frame asked again on learning the canvas's look, and said it could not load)
+      latest = call(op, asked).then(function (result) {
+        if (mine !== run) return latest;
         q.status = 'done';
         q.error = null;
         q.result = withRecords(result);
@@ -155,7 +158,7 @@
         redrawFor(name);
         return q.result;
       }, function (err) {
-        if (mine !== run) return q.result;
+        if (mine !== run) return latest;
         q.status = 'failed';
         q.error = err;
         post({ type: 'pramanyx:query', name: name, op: op, args: asked, status: 'failed', ms: Date.now() - started,
@@ -163,6 +166,7 @@
         if (failures.length) failures.forEach(function (fn) { fn(err, q); });
         else throw err;
       });
+      return latest;
     };
     q.where = function (filters) {
       q.args.filters = copy(filters || []);
