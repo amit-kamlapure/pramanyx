@@ -1881,11 +1881,17 @@ export interface MetricQueryAsk {
   /** a window for this read, in place of the one the metric declares; `{}`: none */
   window?: MetricWindow | Record<string, never> | null;
   limit?: number;
+  /** Arc CA, CP-4 — the dashboard's filters, as tables and columns; the server follows each from the metric's entity. */
+  focus?: { table: string; column: string; op?: string; value?: unknown; values?: unknown[]; low?: unknown; high?: unknown }[];
 }
 export interface MetricQueryResult {
   metric: string; label: string; unit: string | null; unit_why?: string; format?: FigureFormat | null; by: string[]; grain: string | null;
   columns: string[]; rows: unknown[][]; caveats: string[]; sql: string;
   links: { link: string; from: string; to: string; cardinality: string; treatment?: string }[];
+  /** Arc CA, CP-4 — a dashboard filter no to-one walk from the metric's entity reaches, with why. */
+  unfollowed?: { table: string; column: string; why: string }[];
+  /** Arc CA, CP-4 — the table and column a group's value is, for a click to filter the dashboard by. */
+  by_column?: { table: string; column: string } | null;
 }
 
 export async function queryMetric(ask: MetricQueryAsk): Promise<MetricQueryResult> {

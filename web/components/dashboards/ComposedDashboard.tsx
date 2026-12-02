@@ -1647,11 +1647,25 @@ function DashboardObjectBreakdown({ element }: ComponentRenderProps<{
 function DashboardMetricBreakdown({ element }: ComponentRenderProps<{
   metric: string; label: string; by?: string | null; top?: number | null; size?: Size | null;
 }>) {
-  const { connectionId } = useDashboard();
+  const { connectionId, focus, setFocus } = useDashboard();
   const p = element.props;
+  // Arc CA, CP-4 — the dashboard's filters reach a governed metric, and a click on one of its groups filters the dashboard
+  const asked = (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
+  const pickOn = (key: string) => setFocus ? (on: { table: string; column: string }, value: unknown) => {
+    const fv = value as DashboardFocus["value"];
+    const here = (focus ?? []).find(f => f.table === on.table && f.column === on.column && f.source.card === key);
+    const rest = (focus ?? []).filter(f => f !== here);
+    const was = here ? (here.values ?? [here.value]) : [];
+    const now = was.some(v => String(v) === String(fv)) ? was.filter(v => String(v) !== String(fv)) : [...was, fv];
+    setFocus(now.length ? [...rest, { table: on.table, column: on.column, value: now[0], op: "in", values: now,
+      source: { card: key, field: p.by ?? "" }, label: p.label }] : rest);
+  } : undefined;
+  const picked = (on: { table: string; column: string }) =>
+    (focus ?? []).filter(f => f.table === on.table && f.column === on.column).flatMap(f => f.values ?? [f.value]);
   return (
     <Cell type="MetricBreakdown" props={p as Record<string, unknown>} size={p.size ?? "wide"} testid="dashboard-piece-cell">
-      {() => <MetricBreakdownPiece connectionId={connectionId} metric={p.metric} by={p.by} label={p.label} top={p.top} />}
+      {key => <MetricBreakdownPiece connectionId={connectionId} metric={p.metric} by={p.by} label={p.label} top={p.top}
+        focus={asked} onPick={key ? pickOn(key) : undefined} picked={picked} />}
     </Cell>
   );
 }

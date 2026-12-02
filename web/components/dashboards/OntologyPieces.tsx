@@ -51,7 +51,7 @@ import { choicesOf, doorConditions, isRefused, pieceSet, readSet, readsItself, t
 import { valuesFed } from "@/lib/dashboards/globalFilters";
 import { useMarkRead } from "@/components/dashboards/readSlot";
 import { queryValue, typedValue, valueFits, valueWords, valuesFor, valuesRead } from "@/lib/dashboards/values";
-import { queryMetric, runCard, type MetricQueryResult } from "@/lib/api";
+import { queryMetric, runCard, type MetricQueryAsk, type MetricQueryResult } from "@/lib/api";
 import { countNoun, formatCount, formatDateTime, formatFigure, isNumericType, pct } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { objectHref } from "@/lib/objectLinks";
@@ -1793,19 +1793,27 @@ export function ObjectChartPiece({ entity, set, label, time, days, agg, path, fo
 /** A metric grouped by one dimension its source reaches through the ontology's links (`POST /metrics/query`): the
  *  largest groups first, how many more beneath, and the links it joined through. A metric the engine cannot group —
  *  one whole query, or a source no entity stands on — says why. */
-export function MetricBreakdownPiece({ connectionId, metric, by, label, top }: {
+export function MetricBreakdownPiece({ connectionId, metric, by, label, top, focus, onPick, picked }: {
   connectionId?: string; metric: string; by?: string | null; label: string; top?: number | null;
+  /** Arc CA, CP-4 — the dashboard's filters, followed by the server from the metric's entity. */
+  focus?: MetricQueryAsk["focus"];
+  /** A click on a group filters the dashboard by its value — the table and column the server says it is. */
+  onPick?: (on: { table: string; column: string }, value: unknown) => void;
+  /** The values of this piece's own column the dashboard is filtered by now, drawn as chosen. */
+  picked?: (on: { table: string; column: string }) => unknown[];
 }) {
-  const key = `${connectionId ?? ""}|${metric}|${by ?? ""}`;
+  const focusKey = JSON.stringify(focus ?? []);
+  const key = `${connectionId ?? ""}|${metric}|${by ?? ""}|${focusKey}`;
   const [read, setRead] = useState<{ key: string; result: MetricQueryResult | null; failed: string }>({ key: "", result: null, failed: "" });
   useEffect(() => {
     if (!connectionId) return;
     let alive = true;
-    queryMetric({ metric, connection_id: connectionId, by: by ? [by] : [], limit: 1000 })
+    const followed = JSON.parse(focusKey) as NonNullable<MetricQueryAsk["focus"]>;
+    queryMetric({ metric, connection_id: connectionId, by: by ? [by] : [], limit: 1000, ...(followed.length ? { focus: followed } : {}) })
       .then((result) => { if (alive) setRead({ key, result, failed: "" }); })
       .catch((e: unknown) => { if (alive) setRead({ key, result: null, failed: e instanceof Error ? e.message : String(e) }); });
     return () => { alive = false; };
-  }, [connectionId, metric, by, key]);
+  }, [connectionId, metric, by, key, focusKey]);
   if (!connectionId) return <Unread what={label}>The dashboard names no connection to read the metric on.</Unread>;
   if (read.key === key && read.failed) return <Unread what={`${label} cannot be read`}>{read.failed}</Unread>;
   if (read.key !== key || !read.result) return <Reading what={label.toLowerCase()} />;
@@ -1818,12 +1826,39 @@ export function MetricBreakdownPiece({ connectionId, metric, by, label, top }: {
     const x = Number(v);
     return v == null || Number.isNaN(x) ? "—" : formatFigure(x, r.format, r.unit);   // its declared format (M4)
   };
+  const notFollowed = r.unfollowed?.length ? (
+    <div className="aug-fs-xs" data-testid="metric-breakdown-unfollowed" style={{ color: "var(--t3)" }}>
+      {r.unfollowed.map(u => `Not filtered by ${u.column}: ${u.why}.`).join(" ")}
+    </div>
+  ) : null;
+  // Arc CA — a governed metric with no grouping is one figure: drawn as a figure tile, never a list of one group
+  if (at === 0) {
+    return (
+      <Frame testid="metric-breakdown">
+        <Title title={label} />
+        <div data-testid="metric-figure" className="aug-fs-display" style={{ color: "var(--t1)", fontVariantNumeric: "tabular-nums", fontSize: 28, fontWeight: 600, lineHeight: 1.2 }}>
+          {rows.length ? show(rows[0][0]) : "—"}
+        </div>
+        {notFollowed}
+      </Frame>
+    );
+  }
+  const on = r.by_column ?? null;
+  const chosen = on && picked ? picked(on).map(String) : [];
   return (
     <Frame testid="metric-breakdown">
       <Title title={label} />
+      {notFollowed}
       <Body testid="metric-breakdown-rows">
         {rows.slice(0, n).map((x, i) => (
-          <div key={`${i}:${String(x[0])}`} data-testid="metric-breakdown-row" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8 }}>
+          <div key={`${i}:${String(x[0])}`} data-testid="metric-breakdown-row"
+            role={on && onPick ? "button" : undefined} tabIndex={on && onPick ? 0 : undefined}
+            aria-pressed={on && onPick ? chosen.includes(String(x[0])) : undefined}
+            onClick={on && onPick ? () => onPick(on, x[0]) : undefined}
+            onKeyDown={on && onPick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(on, x[0]); } } : undefined}
+            title={on && onPick ? "Filter the dashboard by this" : undefined}
+            style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8, cursor: on && onPick ? "pointer" : undefined,
+              opacity: chosen.length && !chosen.includes(String(x[0])) ? 0.55 : 1 }}>
             <span className="aug-fs-sm" style={{ color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {at === 0 ? r.label : (x.slice(0, at).map((c) => (c == null || c === "" ? "No value" : String(c))).join(" · "))}
             </span>
