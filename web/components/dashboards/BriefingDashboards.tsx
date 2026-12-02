@@ -939,6 +939,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // Arc CA — a custom app's Inspect, beside its page
   const [inspecting, setInspecting] = useState(false);
   const [newAppOpen, setNewAppOpen] = useState(false);
+  // Arc CA — a custom app's Edit: pick a part on the page and say what to change
+  const [appEditing, setAppEditing] = useState(false);
   // Arc AP-6 — building safely: what each element read (the checks chip), the group the builder previews the dashboard
   // as, the groups it may preview as, and what the object door said a preview withholds
   const [checks, setChecks] = useState<Record<string, ReadState>>({});
@@ -1747,9 +1749,14 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // page is written whole by a model, and changed by asking for it again.
   const customDoors = (
     <>
+      <Button size="xs" variant={appEditing ? "secondary" : "ghost"} data-testid="custom-app-edit-open" aria-pressed={appEditing}
+        title="Change the app: click a part of it, or say what to change about the whole of it"
+        onClick={() => { setAppEditing(v => !v); setInspecting(false); }}>
+        <Icon name="edit" /> Edit
+      </Button>
       <Button size="xs" variant={inspecting ? "secondary" : "ghost"} data-testid="custom-app-inspect-open" aria-pressed={inspecting}
         title="What the page asks the platform, its parts, its test and the prompt it was written from"
-        onClick={() => setInspecting(v => !v)}>
+        onClick={() => { setInspecting(v => !v); setAppEditing(false); }}>
         <Icon name="viewdetail" /> Inspect
       </Button>
       <Button size="xs" variant="default" disabled={busy} data-testid="dashboard-publish-view" aria-expanded={publishing}
@@ -1870,7 +1877,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           {retireConfirm}
           {composers}
           <CustomAppView connectionId={connectionId} appId={data.cockpit_id} kept={kept} history={data.history ?? []}
-            inspecting={inspecting} onCloseInspect={() => setInspecting(false)} onChanged={reload} />
+            inspecting={inspecting} onCloseInspect={() => setInspecting(false)} onChanged={reload}
+            editing={appEditing} onCloseEdit={() => setAppEditing(false)} />
         </>
       ) : drawn && data ? (
         <>

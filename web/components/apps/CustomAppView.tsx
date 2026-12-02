@@ -18,7 +18,7 @@ import { frameWords } from "@/components/apps/NewCustomApp";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { buildVegaConfig, readVegaTokens } from "@/components/charts/vega/config";
 import { watchTheme } from "@/components/charts/vega/themeWatch";
-import { appCall, appLineage, buildCustomApp, getAppsHost, testCustomApp, type AppLineage, type AppsHost, type CustomApp, type CustomAppPart,
+import { appBuilding, appCall, appLineage, buildCustomApp, followBuild, getAppsHost, stopBuild, testCustomApp, type AppLineage, type AppsHost, type CustomApp, type CustomAppPart,
          type DashboardVersion } from "@/lib/api";
 
 /** The page with its content policy and the SDK first, as its frame runs it — the same placing as `apps/sdk.py`. */
@@ -75,8 +75,10 @@ export interface PageLog {
 const EMPTY_LOG: PageLog = { queries: {}, errors: [], structure: [] };
 
 /** The frame and its bridge. `onLog` hears every change to what the page has done. */
-export function CustomAppFrame({ connectionId, html, title, onLog }: {
+export function CustomAppFrame({ connectionId, html, title, onLog, picking = false, picked = "", onPicked }: {
   connectionId: string; html: string; title: string; onLog?: (log: PageLog) => void;
+  /** Edit is open: a hover outlines a part, a click picks it (never pressing it). */
+  picking?: boolean; picked?: string; onPicked?: (part: { id: string; label: string }) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [host, setHost] = useState<AppsHost | null>(null);
@@ -90,6 +92,22 @@ export function CustomAppFrame({ connectionId, html, title, onLog }: {
   }, []);
 
   const tell = useCallback((next: PageLog) => { log.current = next; onLog?.(next); }, [onLog]);
+  const pickedRef = useRef(onPicked);
+  pickedRef.current = onPicked;
+
+  // Edit's picking, said to the page; and what it picked, heard back
+  useEffect(() => {
+    const say = () => frame.current?.contentWindow?.postMessage({ type: "pramanyx:pick", on: picking, picked }, "*");
+    say();
+    const onMessage = (event: MessageEvent) => {
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      const m = event.data as { type?: string; id?: string; label?: string } | null;
+      if (m?.type === "pramanyx:ready") say();
+      if (m?.type === "pramanyx:picked" && m.id) pickedRef.current?.({ id: m.id, label: m.label ?? "" });
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [picking, picked, html]);
 
   // the house: sent when the page is ready, and again whenever the app turns light or dark
   useEffect(() => {
@@ -142,7 +160,8 @@ export function CustomAppFrame({ connectionId, html, title, onLog }: {
 type InspectTab = "overview" | "queries" | "lineage" | "structure" | "prompt";
 
 /** The open custom app: its page, and beside it — when asked — Inspect. */
-export function CustomAppView({ connectionId, appId, kept, history, inspecting, onCloseInspect, onChanged }: {
+export function CustomAppView({ connectionId, appId, kept, history, inspecting, onCloseInspect, onChanged, editing = false,
+  onCloseEdit }: {
   connectionId: string;
   appId: string;
   kept: DashboardVersion;
@@ -150,6 +169,9 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
   inspecting: boolean;
   onCloseInspect: () => void;
   onChanged: () => void;
+  /** Edit is open: pick a part on the page, or none for the whole app, and say what to change. */
+  editing?: boolean;
+  onCloseEdit?: () => void;
 }) {
   const app = (kept.app ?? null) as CustomApp | null;
   const [pageLog, setPageLog] = useState<PageLog>(EMPTY_LOG);
@@ -158,6 +180,8 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
   const [testSaid, setTestSaid] = useState("");
   // a block picked in Structure, to ask a change of
   const [picked, setPicked] = useState("");
+  // a part picked on the page while Edit is open
+  const [editPick, setEditPick] = useState<{ id: string; label: string } | null>(null);
   if (!app?.html) {
     return <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>This app has no page.</div>;
   }
@@ -182,10 +206,15 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
           </div>
         )}
         <div style={{ flex: 1, minHeight: 0, borderRadius: "var(--r3)", overflow: "hidden", background: "var(--bg-1)" }}>
-          <CustomAppFrame connectionId={connectionId} html={app.html} title={app.title} onLog={setPageLog} />
+          <CustomAppFrame connectionId={connectionId} html={app.html} title={app.title} onLog={setPageLog}
+            picking={editing} picked={editPick?.id ?? ""} onPicked={setEditPick} />
         </div>
       </div>
-      {inspecting && (
+      {editing && (
+        <EditPanel connectionId={connectionId} appId={appId} picked={editPick} onClearPick={() => setEditPick(null)}
+          onClose={() => { setEditPick(null); onCloseEdit?.(); }} onChanged={onChanged} />
+      )}
+      {inspecting && !editing && (
         <aside data-testid="custom-app-inspect" aria-label="Inspect"
           style={{ flex: "none", width: 380, overflowY: "auto", background: "var(--bg-2)", border: "1px solid var(--card-edge)",
                    borderRadius: "var(--r3)", padding: "8px 12px" }}>
@@ -364,6 +393,78 @@ function LineageList({ connectionId, queries }: { connectionId: string; queries:
         );
       })}
     </>
+  );
+}
+
+/** Edit: what is picked on the page (or the whole app), what to change, and the change as the model makes it — a change runs
+ *  on the server until it is done or stopped, so a page that comes back picks it up where it is. */
+function EditPanel({ connectionId, appId, picked, onClearPick, onClose, onChanged }: {
+  connectionId: string; appId: string; picked: { id: string; label: string } | null; onClearPick: () => void;
+  onClose: () => void; onChanged: () => void;
+}) {
+  const [words, setWords] = useState("");
+  const [lines, setLines] = useState<string[]>([]);
+  const [buildId, setBuildId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState("");
+  const hear = useCallback((f: { type: string } & Record<string, unknown>) => {
+    if (f.type === "build" && typeof f.build_id === "string") setBuildId(f.build_id);
+    const w = frameWords(f as never);
+    if (w) setLines(l => [...l, w].slice(-8));
+  }, []);
+  const finished = useCallback((out: { built?: boolean; test?: string; findings?: string[]; sentences?: string[] } | null) => {
+    setBusy(false);
+    if (!out) return;
+    setSaid(out.test === "passed" ? "Changed, tested and kept as the next version."
+      : (out.findings ?? []).length ? `Kept as a draft; its test found: ${(out.findings ?? []).slice(0, 2).join(" ")}`
+        : (out.sentences ?? []).join(" ") || "Nothing was changed.");
+    if (out.built) { setWords(""); onChanged(); }
+  }, [onChanged]);
+  // a change already running on this app (asked before a reload, or elsewhere): pick it up
+  useEffect(() => {
+    let live = true;
+    const leave = new AbortController();
+    appBuilding(connectionId, appId).then(b => {
+      if (!live || !b.running || !b.build_id) return;
+      setBusy(true); setBuildId(b.build_id);
+      (b.frames ?? []).forEach(f => hear(f as never));
+      followBuild(b.build_id, (b.frames ?? []).length, f => hear(f as never), leave.signal).then(r => { if (live) finished(r); }, () => {});
+    });
+    return () => { live = false; leave.abort(); };
+  }, [connectionId, appId, hear, finished]);
+  const ask = async () => {
+    setBusy(true); setLines([]); setSaid("");
+    try { finished(await buildCustomApp(connectionId, words, { appId, target: picked?.id ?? "", hear: f => hear(f as never) })); }
+    catch (e) { setBusy(false); setSaid(e instanceof Error ? e.message : String(e)); }
+  };
+  return (
+    <aside data-testid="custom-app-edit" aria-label="Edit"
+      style={{ flex: "none", width: 380, overflowY: "auto", background: "var(--bg-2)", border: "1px solid var(--card-edge)",
+               borderRadius: "var(--r3)", padding: "8px 12px", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", alignItems: "center" }}>
+        <span className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>Edit</span>
+        <Button size="icon-xs" variant="ghost" aria-label="Close Edit" style={{ marginLeft: "auto" }} onClick={onClose}><Icon name="close" size={13} /></Button>
+      </div>
+      <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+        {picked ? <>Changing <span style={{ color: "var(--t1)" }}>{picked.label || picked.id}</span>{" "}
+          <Button size="xs" variant="ghost" onClick={onClearPick}>The whole app instead</Button></>
+          : "Click a part of the app to change it, or say what to change about the whole app."}
+      </div>
+      <Textarea data-testid="custom-app-edit-words" value={words} onChange={e => setWords(e.target.value)} rows={5} disabled={busy}
+        placeholder={picked ? "e.g. show this as a weekly line against last year, and let a click filter the page"
+          : "e.g. add a country filter, put returns beside revenue, make the shortlist the first thing on the page"} />
+      <div style={{ display: "flex", gap: 6 }}>
+        <Button size="xs" variant="default" data-testid="custom-app-edit-apply" disabled={busy || words.trim().length < 4} onClick={ask}>
+          <Icon name="wand" size={13} /> {busy ? "Changing…" : picked ? "Change this part" : "Change the app"}
+        </Button>
+        {busy && buildId && <Button size="xs" variant="ghost" onClick={() => void stopBuild(buildId)}>Stop</Button>}
+      </div>
+      {lines.length > 0 && (
+        <ol className="aug-fs-sm" style={{ color: "var(--t3)", margin: 0, paddingLeft: 18 }}>{lines.map((l, i) => <li key={`${i}-${l.slice(0, 20)}`}>{l}</li>)}</ol>
+      )}
+      {busy && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>It keeps going if you leave this page; come back to see it here.</div>}
+      {said && <div className="aug-fs-sm" style={{ color: "var(--t1)" }}>{said}</div>}
+    </aside>
   );
 }
 

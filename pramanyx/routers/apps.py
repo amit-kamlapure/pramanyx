@@ -134,26 +134,59 @@ class BuildBody(BaseModel):
 
 @router.post("/apps/custom/build/stream")
 def build_custom_app(request: Request, body: BuildBody):
-    """⚑ Spends model calls. A custom app written whole by the platform's model from the person's words, each page it writes
-    tested in a headless browser and kept as a draft with its verdict — told as it happens. Leaving stops the spending at
-    the next step; what was kept stays a draft, and reaches nobody until its page passed and the person publishes it."""
+    """⚑ Spends model calls. A custom app written whole by the platform's model from the person's words — or a change to one,
+    of the app or one block of it — each page it writes tested in a headless browser and kept as a draft with its verdict,
+    told as it happens. The build is the person's until it is done or they stop it: leaving the page stops the telling, not
+    the build (`apps/running.py`). A second ask while one runs on the same app joins it."""
     from fastapi.responses import StreamingResponse
 
+    from pramanyx.apps import running
     from pramanyx.apps.build import build
-    from pramanyx.dashboards.ask import stream_of
     from pramanyx.dashboards.home import person_of, valid_id
     from pramanyx.security.authz import acting_person, caller, get_principal
     if body.app_id and not valid_id(body.app_id):
         raise HTTPException(status_code=422, detail="An app's id is lowercase letters, digits and dashes, at most 48.")
     owner = person_of(request)
     approved_by = acting_person(get_principal(request)) or f"user:{caller()}"
-    return StreamingResponse(
-        # the model writes the whole page in the platform's house, and a change is asked for in words, of the app or one
-        # block of it (the user, 2026-12-02, after anfra: the model composes; the platform governs and tests)
-        stream_of(lambda hear, stop: build(body.connection_id, owner, body.prompt, approved_by=approved_by,
-                                           app_id=body.app_id or None, schema=body.schema_name, hear=hear, stop=stop,
-                                           target=body.target)),
-        media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    # the model writes the whole page in the platform's house, and a change is asked for in words, of the app or one
+    # block of it (the user, 2026-12-02, after anfra: the model composes; the platform governs and tests)
+    b = running.start(body.connection_id, owner, body.app_id, body.target,
+                      lambda hear, stop: build(body.connection_id, owner, body.prompt, approved_by=approved_by,
+                                               app_id=body.app_id or None, schema=body.schema_name, hear=hear, stop=stop,
+                                               target=body.target))
+    return StreamingResponse(running.told(b), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.get("/apps/custom/{app_id}/building")
+def app_building(request: Request, app_id: str, connection_id: str) -> dict:
+    """Whether this app is being written or changed now — its build, the frames so far — or how the last build ended."""
+    from pramanyx.apps import running
+    from pramanyx.dashboards.home import person_of
+    return running.said_now(running.of_app(connection_id, person_of(request), app_id))
+
+
+@router.get("/apps/custom/build/{build_id}/stream")
+def follow_build(build_id: str, since: int = 0):
+    """Follow a build already running — a page that came back picks up where it is."""
+    from fastapi.responses import StreamingResponse
+
+    from pramanyx.apps import running
+    b = running.get(build_id)
+    if b is None:
+        raise HTTPException(status_code=404, detail="No such build, or it ended a while ago.")
+    return StreamingResponse(running.told(b, since=since), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/apps/custom/build/{build_id}/stop")
+def stop_build(build_id: str) -> dict:
+    """Stop a build at its next step, at the person's word. What was kept stays as it was kept."""
+    from pramanyx.apps import running
+    b = running.get(build_id)
+    if b is None:
+        raise HTTPException(status_code=404, detail="No such build.")
+    return {"stopped": running.stop(b)}
 
 
 class LineageBody(BaseModel):

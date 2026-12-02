@@ -305,6 +305,33 @@
     structure: structure
   };
 
+  // Picking (Edit, 2026-12-02): while the host's Edit is open, hovering outlines a part and a click picks it — the click
+  // never reaches the page, so picking a button does not press it. The host asks the model to change what was picked.
+  addHead('style', { id: 'pramanyx-picking' },
+    '.px-picking [data-pramanyx-block]{cursor:crosshair}' +
+    '.px-picking [data-pramanyx-block]:hover{outline:2px dashed var(--accent);outline-offset:3px}' +
+    '[data-pramanyx-picked]{outline:2px solid var(--accent)!important;outline-offset:3px}');
+  var picking = false;
+  window.addEventListener('message', function (event) {
+    var m = event.data;
+    if (!m || m.type !== 'pramanyx:pick') return;
+    picking = !!m.on;
+    document.documentElement.classList.toggle('px-picking', picking);
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pramanyx-picked]'), function (el) {
+      if (!picking || el.getAttribute('data-pramanyx-block') !== m.picked) el.removeAttribute('data-pramanyx-picked');
+    });
+  });
+  document.addEventListener('click', function (event) {
+    if (!picking) return;
+    var el = event.target && event.target.closest && event.target.closest('[data-pramanyx-block]');
+    event.preventDefault();
+    event.stopPropagation();
+    if (!el) return;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pramanyx-picked]'), function (x) { x.removeAttribute('data-pramanyx-picked'); });
+    el.setAttribute('data-pramanyx-picked', '');
+    post({ type: 'pramanyx:picked', id: el.getAttribute('data-pramanyx-block'), label: el.getAttribute('data-pramanyx-label') || '' });
+  }, true);
+
   function ready() { post({ type: 'pramanyx:ready', structure: structure() }); }
   if (document.readyState === 'complete') setTimeout(ready, 0);
   else window.addEventListener('load', function () { setTimeout(ready, 0); });

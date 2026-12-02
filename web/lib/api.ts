@@ -3602,6 +3602,7 @@ export type AppBuildFrame =
   | { type: "tried"; op: string; ok: boolean; rows?: number; error?: string }
   | { type: "testing"; round: number; bytes: number }
   | { type: "tested"; round: number; status: string; findings: string[]; kept: string; version?: number; app_id: string }
+  | { type: "build"; build_id: string; app_id: string }
   | { type: "keeping"; round: number }
   | { type: "kept"; round: number; app_id: string; version?: number | null; points: number }
   | { type: "refused"; round?: number; points: number }
@@ -3654,6 +3655,34 @@ export async function appLineage(connectionId: string, calls: { name: string; op
   });
   if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The lineage could not be read"));
   return (await res.json()).lineage as AppLineage[];
+}
+
+/** Arc CA — the build running on an app, or how its last one ended; a page that comes back picks it up. */
+export interface AppBuilding { running: boolean; build_id?: string; app_id?: string; target?: string; frames?: AppBuildFrame[];
+  result?: AppBuilt | null }
+
+export async function appBuilding(connectionId: string, appId: string): Promise<AppBuilding> {
+  const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}/building?connection_id=${encodeURIComponent(connectionId)}`);
+  if (!res.ok) return { running: false };
+  return res.json();
+}
+
+/** Follow a build already running, from the frame `since`, until it ends. */
+export async function followBuild(buildId: string, since: number, hear: (frame: AppBuildFrame) => void, signal?: AbortSignal): Promise<AppBuilt | null> {
+  const res = await fetch(`${getApiBase()}/apps/custom/build/${encodeURIComponent(buildId)}/stream?since=${since}`, { signal });
+  if (!res.ok || !res.body) return null;
+  let built: AppBuilt | null = null;
+  for await (const { data } of readFrames(res.body, signal)) {
+    const frame = data as unknown as AppBuildFrame;
+    hear(frame);
+    if (frame.type === "done") built = frame.result;
+  }
+  return built;
+}
+
+/** Stop a build at its next step, at the person's word. */
+export async function stopBuild(buildId: string): Promise<void> {
+  await fetch(`${getApiBase()}/apps/custom/build/${encodeURIComponent(buildId)}/stop`, { method: "POST" });
 }
 
 export async function testCustomApp(connectionId: string, appId: string): Promise<CustomAppKept> {
