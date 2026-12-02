@@ -251,6 +251,20 @@
     ':where(td,th):not(.pmx-web *){padding:6px 8px;border-bottom:1px solid var(--card-edge)}'
   ].join('');
   var vegaConfig = null;
+  // Before the host's own theme arrives a chart is still drawn in the house — no background of its own, words and lines
+  // in the frame's tokens — never Vega's white page (2026-12-02: a page that wrote its axes in the house's light ink
+  // failed its test, light on white, because the test's frame — and the product's first paint — had no theme yet).
+  function houseVega() {
+    if (vegaConfig) return vegaConfig;
+    var root = getComputedStyle(document.documentElement);
+    var t = function (n) { return root.getPropertyValue(n).trim(); };
+    var ink = t('--t2'), line = t('--card-edge');
+    return { background: null, view: { stroke: null },
+             axis: { labelColor: ink, titleColor: ink, gridColor: line, domainColor: line, tickColor: line },
+             legend: { labelColor: ink, titleColor: ink }, header: { labelColor: ink, titleColor: ink },
+             title: { color: t('--t1'), subtitleColor: ink }, text: { color: t('--t1') },
+             range: { category: ['#8e7cf0', '#3dd68c', '#ffb224', '#ff6369', '#4cc3ff', '#f76b15'] } };
+  }
   var charts = [];
   var houseNow = null;          // the app's light or dark and the person's look, as the host last said them
 
@@ -425,7 +439,7 @@
           if (opts.select && chosen.length && vl.encoding) {
             vl.encoding.opacity = { condition: { test: 'indexof(' + JSON.stringify(chosen) + ', datum[' + JSON.stringify(opts.select) + ']) >= 0', value: 1 }, value: 0.3 };
           }
-          var compiled = window.vegaLite.compile(vl, { config: vegaConfig || {} }).spec;
+          var compiled = window.vegaLite.compile(vl, { config: houseVega() }).spec;
           if (view) view.finalize();
           view = new window.vega.View(window.vega.parse(compiled), { renderer: 'svg', container: el, hover: true });
           if (opts.select) {
@@ -581,7 +595,7 @@
       if (!vl.width) vl.width = 'container';
       vl.height = vl.height || 220;
       vl.autosize = vl.autosize || { type: 'fit', contains: 'padding' };
-      var compiled = window.vegaLite.compile(vl, { config: vegaConfig || {} }).spec;
+      var compiled = window.vegaLite.compile(vl, { config: houseVega() }).spec;
       var view = new window.vega.View(window.vega.parse(compiled), { renderer: 'svg', container: holder, hover: true });
       state.view = view;
       if (clicks) {

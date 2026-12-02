@@ -229,3 +229,23 @@ def test_a_run_overtaken_by_a_newer_one_answers_with_the_newer_answer_never_with
     verdict = app_test.run(CONN, OVERTAKEN)
     said = " ".join(verdict["findings"])
     assert verdict["status"] == app_test.PASSED, said
+
+
+INK = """<!doctype html><html><head><title>I</title></head><body>
+<div data-pramanyx-block="c" data-pramanyx-label="Orders by status" data-pramanyx-query="byStatus"><div id="c" style="width:400px"></div></div>
+<script>
+const ink = Pramanyx.token('--t1');
+const q = Pramanyx.query('byStatus', {object_type: 'Order', measures: [{agg: 'count', name: 'orders'}], by: ['status']});
+Pramanyx.chart(document.getElementById('c'), q, {width: 360, height: 160, config: {axis: {labelColor: ink, titleColor: ink}},
+  mark: 'bar', encoding: {x: {field: 'status', type: 'nominal'}, y: {field: 'orders', type: 'quantitative'}}});
+q.run();
+</script></body></html>"""
+
+
+@needs_browser
+def test_a_chart_drawn_before_the_hosts_theme_is_in_the_house_never_on_vegas_white(served):
+    """2026-12-02: Funnel Studio wrote its axes in the house's light ink and failed — light on white — because a chart
+    drawn before the host's theme arrived had Vega's own white background."""
+    verdict = app_test.run(CONN, INK)
+    said = " ".join(verdict["findings"])
+    assert "cannot be read" not in said, said
