@@ -368,3 +368,16 @@ def test_a_cohort_says_why_its_empty_cells_are_empty(graph, db, raw):
     shaped = J.shape_cohort(edge, *_run(db, edge.sql))
     young = sum(1 for r in shaped["rows"] if r[-1])
     assert young and shaped["said"] and f"{young} cell" in shaped["said"][0] and "left empty" in shaped["said"][0]
+
+
+def test_shares_are_written_as_shares_and_a_summed_measure_in_its_own_unit(graph, db, raw):
+    events = raw[2]
+    start, end = _range(events)
+    f = J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS,
+                          "start": start, "end": end}, graph)
+    assert J.shape_funnel(f, *_run(db, f.sql))["units"] == {"of_entered": "percent", "of_previous": "percent"}
+    c = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "cohorts": 2, "periods": 2,
+                          "end": "2023-03-01", "measures": [{"agg": "sum", "path": "total_amount", "name": "spend"},
+                                                            {"agg": "count", "name": "orders"}]}, graph)
+    units = J.shape_cohort(c, *_run(db, c.sql))["units"]
+    assert units["share"] == "percent" and "orders" not in units

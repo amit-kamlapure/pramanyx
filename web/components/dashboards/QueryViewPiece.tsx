@@ -32,6 +32,8 @@ export interface QueryAnswer {
   unfollowed: string[];
   /** What the platform said of the answer: a cohort's cells the data has not reached, left empty. */
   said?: string[];
+  /** Each column's unit as the platform knows it — a share, money — so the table writes 99.4%, never 0.994. */
+  units?: Record<string, string>;
 }
 
 type Arg = Record<string, unknown>;
@@ -64,9 +66,10 @@ export function useQueryAnswer(connectionId: string, def: DashboardQueryDef | nu
     appCall(conn, op, asked).then(out => {
       if (!live) return;
       if (!out.ok) { setGot({ key, answer: null, error: out.error ?? "The query was refused." }); return; }
-      const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[]; said?: unknown };
+      const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[]; said?: unknown;
+        units?: Record<string, string> };
       setGot({ key, error: "", answer: { columns: r.columns ?? [], rows: r.rows ?? [], byColumn: r.by_column ?? null, unfollowed: r.unfollowed ?? [],
-        said: Array.isArray(r.said) ? r.said.map(String) : [] } });
+        said: Array.isArray(r.said) ? r.said.map(String) : [], units: r.units ?? {} } });
     });
     return () => { live = false; };
   }, [key]);
@@ -138,7 +141,7 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
           const i = row && row.parentElement?.tagName === "TBODY" ? Array.prototype.indexOf.call(row.parentElement.children, row) : -1;
           if (i >= 0 && shaped.rows[i]) onClick(shaped.rows[i][0]);
         } : undefined} style={{ cursor: onClick ? "pointer" : undefined, minHeight: 0, flex: 1 }}>
-          <SqlResultTable columns={names} rows={shaped.rows} maxHeight={600} signals={viz.signals ?? null} />
+          <TableIn columns={names} rows={shaped.rows} signals={viz.signals ?? null} units={answer?.units ?? null} />
         </div>
         {foot}
       </div>
@@ -162,6 +165,20 @@ function EngineChartIn({ grid, viz, foot }: { grid: { columns: string[]; rows: u
           showLabels={!!viz.showLabels} fitHeight={height} title={String(viz.type ?? "chart")} />
       </div>
       {foot}
+    </div>
+  );
+}
+
+/** A table that scrolls inside the room its cell gives it — never past the piece's own edge (2026-12-02: a cohort's
+ *  rows ran over the canvas below a fixed 600px). */
+function TableIn({ columns, rows, signals, units }: {
+  columns: string[]; rows: (string | number | boolean | null)[][]; signals: VizConfig["signals"] | null; units: Record<string, string> | null;
+}) {
+  const [room, size] = useMeasured<HTMLDivElement>();
+  const height = Math.max(120, Math.floor(size.height || 320));
+  return (
+    <div ref={room} style={{ height: "100%", minHeight: 120, overflow: "hidden" }}>
+      <SqlResultTable columns={columns} rows={rows} maxHeight={height} signals={signals ?? null} columnUnits={units} />
     </div>
   );
 }

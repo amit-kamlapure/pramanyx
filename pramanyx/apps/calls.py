@@ -58,7 +58,7 @@ def _rows_of(out: Any) -> dict:
         "sql": str(out.get("sql") or ""),
     }
     for key in ("plan", "unit", "unit_why", "label", "format", "release", "object_type", "total", "caveats",
-                "completeness", "said", "masked", "withheld", "by_column", "kind", "funnel", "cohort"):
+                "completeness", "said", "masked", "withheld", "by_column", "kind", "funnel", "cohort", "units"):
         if out.get(key) not in (None, "", []):
             said[key] = out[key]
     return said

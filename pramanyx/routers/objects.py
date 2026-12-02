@@ -777,7 +777,7 @@ def _journey(kind: str, body: Any, connection_id: str, schema_name: Optional[str
             shaped = (J.shape_funnel(compiled, list(result.columns or []), list(result.rows or []),
                                      list(timing.rows or []) if timing is not None and not timing.error else None)
                       if kind == "funnel" else J.shape_cohort(compiled, list(result.columns or []), list(result.rows or [])))
-        out.update({"said": list(shaped.get("said") or []) + list(compiled.caveats),
+        out.update({"said": list(shaped.get("said") or []) + list(compiled.caveats), "units": shaped.get("units") or {},
                     "columns": shaped.get("columns") or [], "rows": shaped.get("rows") or [],
                     kind: shaped.get(kind), "row_count": len(shaped.get("rows") or []), "error": result.error,
                     "caveats": list(out.get("caveats") or []) + list(result.caveats or [])

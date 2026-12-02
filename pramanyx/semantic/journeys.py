@@ -290,7 +290,8 @@ def shape_funnel(compiled: CompiledJourney, columns: list, rows: list, timing_ro
     if timing_rows:
         median = quantile_cont([(float(m), int(c)) for m, c in timing_rows if m is not None], 0.5)
     columns_out = ([compiled.shape["by"]] if split else []) + ["step_index", "step", "journeys", "of_entered", "of_previous"]
-    return {"columns": columns_out, "rows": out_rows,
+    # a share is written as one (99.4%), never as the fraction it is held as (0.994)
+    return {"columns": columns_out, "rows": out_rows, "units": {"of_entered": "percent", "of_previous": "percent"},
             "funnel": {"steps": steps, "entered": totals[0], "converted": totals[-1],
                        "conversion": round(totals[-1] / totals[0], 6) if totals[0] else None,
                        "by_step": [{"step": s, "journeys": totals[i]} for i, s in enumerate(steps)],
@@ -393,9 +394,26 @@ def compile_cohort(query: CohortQuery | dict, graph: Any, *, dialect: str = "duc
             *([f"Each cell adds up {', '.join(names)} across the cohort's members."] if names else []),
             "Counted where the rows live, over all of them."]
     return CompiledJourney("cohort", sql, dialect, q.object_type, plan, inner,
-                           shape={"grain": q.grain, "periods": q.periods, "measures": names,
+                           shape={"grain": q.grain, "periods": q.periods, "measures": names, "units": _units_of(graph, q),
                                   "first": first_cohort.isoformat(), "last": last_cohort.isoformat(),
                                   "cohorts": q.cohorts})
+
+
+def _units_of(graph: Any, q: CohortQuery) -> dict:
+    """Each summed measure's unit, from the property it sums ("USD" → money in dollars); a count has none."""
+    from pramanyx.semantic.object_query import property_at
+    out: dict = {}
+    for m in q.measures:
+        if m.agg != "sum" or not m.path:
+            continue
+        try:
+            _, prop, _ = property_at(graph, q.object_type, m.path)
+        except ObjectQueryRefused:
+            continue
+        unit = str(getattr(prop, "unit", "") or "").strip()
+        if unit.upper() in ("USD", "EUR", "GBP", "INR", "JPY") or unit == "$":
+            out[m.name] = f"currency:{'USD' if unit == '$' else unit.upper()}"
+    return out
 
 
 def shape_cohort(compiled: CompiledJourney, columns: list, rows: list) -> dict:
@@ -453,7 +471,11 @@ def shape_cohort(compiled: CompiledJourney, columns: list, rows: list) -> dict:
             if young_cells else [])
     columns_out = (["cohort", "period_index", "period", "cohort_members", "members", "share"]
                    + names + [f"{n}_per_member" for n in names] + [f"{n}_per_member_to_date" for n in names] + ["young"])
-    return {"columns": columns_out, "rows": out_rows, "said": said,
+    units = {"share": "percent"}
+    for n, unit in (s.get("units") or {}).items():
+        for col in (n, f"{n}_per_member", f"{n}_per_member_to_date"):
+            units[col] = unit
+    return {"columns": columns_out, "rows": out_rows, "said": said, "units": units,
             "cohort": {"grain": grain, "periods": periods, "measures": names, "cohorts": summary,
                        "data_ends": last_seen.isoformat() if last_seen else None,
                        "last_period_finished": bool(finished)}}
