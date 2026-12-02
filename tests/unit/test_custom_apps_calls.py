@@ -177,3 +177,9 @@ def test_a_grouped_answer_the_platform_cut_off_fails_the_test_and_a_list_of_rows
                            "Pramanyx.rows('byStatus', {entity: 'Order', columns: ['status'], limit: 5});")
     assert listing != PAGE
     assert "returned only its first" not in " ".join(app_test.run(CONN, listing, call=cut)["findings"])
+    # the page's own limit, filled, is the same cut (Funnel Studio asked for limit 1000 and got 1000, "not truncated")
+    own_limit = PAGE.replace("by: ['status']});", "by: ['status'], limit: 1});")
+    assert own_limit != PAGE
+    assert "The query byStatus returned only its first" in " ".join(app_test.run(CONN, own_limit)["findings"])
+    ranked = PAGE.replace("by: ['status']});", "by: ['status'], limit: 1, order_by: 'orders', descending: true});")
+    assert "returned only its first" not in " ".join(app_test.run(CONN, ranked)["findings"])

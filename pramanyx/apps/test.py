@@ -269,7 +269,12 @@ def run(connection_id: str, html: str, *, schema_name: Optional[str] = None,
     # reads as the data and is not (2026-12-02: Funnel Studio said "Last 30 days" over one day's first 1,000 event rows,
     # and passed). A list of rows may be cut off — it says it shows the first rows.
     for q in last.values():
-        if q.get("status") == "done" and q.get("truncated") and q.get("op") != "rows":
+        asked = q.get("args") if isinstance(q.get("args"), dict) else {}
+        limit = asked.get("limit") if isinstance(asked.get("limit"), int) else None
+        # the page's own limit, filled, cuts off all the same — unless the query ranks (order_by): a top ten is the
+        # platform's own ranking over all the data
+        full = bool(limit) and (q.get("rows") or 0) >= limit and not asked.get("order_by")
+        if q.get("status") == "done" and (q.get("truncated") or full) and q.get("op") != "rows":
             verdict["findings"].append(
                 f"The query {q.get('name')} returned only its first {q.get('rows')} groups: the platform cut off the rest, "
                 "so anything the page works out from it is a sample of the data, not the data. Ask the platform for the "
