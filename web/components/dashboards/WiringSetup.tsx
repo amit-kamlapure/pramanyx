@@ -303,7 +303,7 @@ function ReadBy({ spec, name, onChange, onGone, cardReads, cardTitle }: {
   );
 }
 
-function useEntities(connectionId: string): { value: string; label: string }[] {
+export function useEntities(connectionId: string): { value: string; label: string }[] {
   const [list, setList] = useState<{ value: string; label: string }[]>([]);
   useEffect(() => {
     let alive = true;
@@ -590,7 +590,7 @@ function KeepAsSegment({ spec, name, connectionId, schema }: { spec: DashboardSp
   );
 }
 
-function Condition({ spec, c, fields, onChange, onDrop }: {
+export function Condition({ spec, c, fields, onChange, onDrop }: {
   spec: DashboardSpec; c: NonNullable<DashboardSetDef["where"]>[number]; fields: EntityField[];
   onChange: (next: NonNullable<DashboardSetDef["where"]>[number]) => void; onDrop: () => void;
 }) {

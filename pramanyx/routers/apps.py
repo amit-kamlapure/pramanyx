@@ -86,6 +86,43 @@ def keep_custom_app(request: Request, app_id: str, body: KeepAppBody) -> dict:
                  note=body.note)
 
 
+class EditsBody(BaseModel):
+    connection_id: str
+    #: What a person changed by hand in Edit (`pramanyx/apps/edits.py`): queries, charts, settings, added parts.
+    edits: dict
+    note: str = ""
+
+
+@router.post("/apps/custom/{app_id}/edits")
+def keep_app_edits(request: Request, app_id: str, body: EditsBody) -> dict:
+    """Keep what a person changed by hand in Edit as the app's next version — laid over its page as it stands, read,
+    tested as the person keeping it, and kept only when it passes. A change that fails is said, with what failed, and
+    nothing is kept: the version before stands."""
+    from pramanyx.apps import edits, page
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import Home, person_of
+    home = Home(body.connection_id, person_of(request), app_id)
+    kept = versions.latest(home)
+    if kept is None or kept.get("kind") != versions.CUSTOM_APP or kept.get("retired") or not (kept.get("app") or {}).get("html"):
+        raise HTTPException(status_code=404, detail="No such custom app")
+    said = edits.check(body.edits)
+    if said:
+        raise HTTPException(status_code=422, detail={"status": "refused", "sentences": said})
+    app = {k: v for k, v in kept["app"].items() if k in versions.APP_FIELDS}
+    html = edits.with_edits(app["html"], body.edits)
+    if html == app["html"]:
+        raise HTTPException(status_code=409, detail={"status": "unchanged", "sentences": ["Nothing was changed."]})
+    seen = page.read(html)
+    if not seen.accepted:
+        raise HTTPException(status_code=422, detail={"status": "refused", "sentences": list(seen.refused)})
+    verdict = _test(body.connection_id, html)
+    if verdict.get("status") != "passed":
+        raise HTTPException(status_code=422, detail={"status": "failed", "sentences": [
+            "The page with these changes did not pass its test, so nothing was kept."], "findings": verdict.get("findings") or []})
+    return _kept(request, home, {**app, "html": html, "test": verdict}, source="edited by hand",
+                 note=body.note or "changed by hand in Edit")
+
+
 class TestBody(BaseModel):
     connection_id: str
 

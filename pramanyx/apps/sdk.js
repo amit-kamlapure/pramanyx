@@ -69,11 +69,36 @@
   }
 
   function copy(o) { return JSON.parse(JSON.stringify(o || {})); }
+  // A query's kept edit is what a person changed of it, laid over the page's own arguments: what the page reckons as it
+  // runs (a period from today, a week a reader chose) stays the page's; only what was changed by hand is replaced.
+  function over(own, patch) { return Object.assign(copy(own), copy(patch || {})); }
+
+  // ── Edits (the user, 2026-12-02: "each and every component is editable just like a visualisation is") ───────────────
+  // What a person changed in Edit without the model is kept beside the page, in <script id="pramanyx-edits"
+  // type="application/json"> — never in the page's own code: a query's arguments by its name, a part drawn by the
+  // platform's own chart (its query, and the one chart editor's setup and settings), a setting's value, a part added to a
+  // board. The page as the model wrote it stays as it was; these are laid over it, here, the same way in the app, in its
+  // test, and in the editor's preview.
+  var edits = null;
+  function editsNow() {
+    if (edits) return edits;
+    var el = document.getElementById('pramanyx-edits');
+    try { edits = el ? JSON.parse(el.textContent || '{}') : {}; }
+    catch (err) {
+      edits = {};
+      post({ type: 'pramanyx:error', message: 'the kept edits could not be read: ' + err.message });
+    }
+    ['queries', 'charts', 'settings'].forEach(function (k) { if (!edits[k] || typeof edits[k] !== 'object') edits[k] = {}; });
+    if (!Array.isArray(edits.added)) edits.added = [];
+    return edits;
+  }
 
   function named(name, op, args) {
     if (!name || typeof name !== 'string') throw PramanyxError('a query needs a name of its own', op);
     if (queries[name]) throw PramanyxError('a query named "' + name + '" already exists on this page', op, name);
-    var q = { name: name, op: op, args: copy(args), focus: {}, status: 'idle', result: null, error: null };
+    var keptArgs = editsNow().queries[name];
+    var q = { name: name, op: op, args: over(args, keptArgs), own: copy(args), edited: !!keptArgs, focus: {},
+              status: 'idle', result: null, error: null };
     var listeners = [];
     var failures = [];
     var run = 0;
@@ -103,8 +128,9 @@
         q.result = withRecords(result);
         post({ type: 'pramanyx:query', name: name, op: op, args: asked, status: 'done', ms: Date.now() - started,
                rows: (result.rows || []).length, columns: result.columns || [], sql: result.sql || '',
-               governed: !!result.governed, truncated: !!result.truncated });
+               governed: !!result.governed, truncated: !!result.truncated, own: q.own, edited: q.edited });
         listeners.forEach(function (fn) { fn(q.result, q); });
+        redrawFor(name);
         return q.result;
       }, function (err) {
         if (mine !== run) return q.result;
@@ -121,7 +147,7 @@
       return q.run();
     };
     queries[name] = q;
-    post({ type: 'pramanyx:query', name: name, op: op, args: q.args, status: 'idle' });
+    post({ type: 'pramanyx:query', name: name, op: op, args: q.args, status: 'idle', own: q.own, edited: q.edited });
     return q;
   }
 
@@ -164,7 +190,10 @@
           queries: (el.getAttribute('data-pramanyx-query') || '').split(/\s+/).filter(Boolean),
           parent: parent ? (parent.getAttribute('data-pramanyx-block') || parent.getAttribute('data-pramanyx-container')) : '',
           width: Math.round(r.width), height: Math.round(r.height),
-          drawn: (el.innerText || '').trim().length > 0 || !!el.querySelector('canvas,svg,img,table,input,select,button')
+          drawn: (el.innerText || '').trim().length > 0 || !!el.querySelector('canvas,svg,img,table,input,select,button'),
+          chart: chartOf[el.getAttribute('data-pramanyx-block') || el.getAttribute('data-pramanyx-container')] || null,
+          platform: !!editsNow().charts[el.getAttribute('data-pramanyx-block') || el.getAttribute('data-pramanyx-container')],
+          added: el.hasAttribute('data-pramanyx-added')
         };
       });
   }
@@ -214,7 +243,12 @@
     var vars = m.vars || {};
     Object.keys(vars).forEach(function (k) { if (/^--[a-z0-9-]+$/.test(k)) document.documentElement.style.setProperty(k, vars[k]); });
     if (m.mode) document.documentElement.style.colorScheme = m.mode;
-    if (m.vega) { vegaConfig = m.vega; charts.forEach(function (c) { c.draw(); }); }
+    if (m.colours) houseColours = m.colours;
+    if (m.vega) {
+      vegaConfig = m.vega;
+      charts.forEach(function (c) { c.draw(); });
+      Object.keys(editsNow().charts).forEach(drawPlatformPart);
+    }
   });
 
   var vegaLoading = null;
@@ -242,9 +276,13 @@
     var chosen = [];
     var view = null;
     var records = null;
+    var owner = partOf(el);
+    var mark = spec && (typeof spec.mark === 'string' ? spec.mark : spec.mark && spec.mark.type);
+    if (owner) chartOf[partIdOf(owner)] = { query: query.name, select: opts.select || '', mark: mark || '' };
+    if (owner && opts.select) clickField[partIdOf(owner)] = { query: query.name, field: opts.select };
     var c = {
       draw: function () {
-        if (!records) return;
+        if (!records || platformDrawn(el)) return;
         loadVega().then(function () {
           var vl = JSON.parse(JSON.stringify(spec));
           vl.data = { values: records };
@@ -280,6 +318,209 @@
     return c;
   }
 
+  // ── Parts drawn by the platform (Edit): a part set up in the one chart editor is drawn as an answer's chart and a
+  //    dashboard card are — its query's rows shaped and drawn by the platform's own code (`PramanyxCharts`, bundled from
+  //    the web app), in its theme. The page's own drawing of that part stands aside, still running, never removed: its
+  //    code keeps writing to elements that are only hidden, so nothing it does breaks.
+  var clickField = {};          // part id → the field a click on the page's own chart chose by, and its query
+  var chartOf = {};             // part id → the page's own Pramanyx.chart in it: its query, and what a click chooses by
+  var drawnParts = {};          // part id → { chosen, view }
+  var watching = {};            // query names whose rows the host's editor reads
+  function partOf(el) { return el && el.closest ? el.closest('[data-pramanyx-block],[data-pramanyx-container]') : null; }
+  function partIdOf(el) { return el.getAttribute('data-pramanyx-block') || el.getAttribute('data-pramanyx-container') || ''; }
+  function partEl(id) {
+    var esc = String(id).replace(/["\\]/g, '\\$&');
+    return document.querySelector('[data-pramanyx-block="' + esc + '"],[data-pramanyx-container="' + esc + '"]');
+  }
+  function platformDrawn(el) {
+    var p = partOf(el);
+    return !!(p && editsNow().charts[partIdOf(p)]);
+  }
+  function esc(v) {
+    return String(v === null || v === undefined ? '' : v).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function colours() {
+    var range = (vegaConfig && vegaConfig.range && vegaConfig.range.category) || ['#8e7cf0', '#3dd68c', '#ffb224', '#ff6369', '#4cc3ff', '#f76b15'];
+    return { palette: range, other: houseColours.other || '#5c5f66' };
+  }
+  var houseColours = {};
+  function standAside(part, drawn) {
+    Array.prototype.forEach.call(part.children, function (child) {
+      if (child === drawn || /^H[1-6]$/.test(child.tagName)) return;
+      if (!child.hasAttribute('data-pramanyx-aside')) {
+        child.setAttribute('data-pramanyx-aside', child.style.display || '');
+        child.style.display = 'none';
+      }
+    });
+  }
+  function comeBack(part) {
+    Array.prototype.forEach.call(part.querySelectorAll(':scope > [data-pramanyx-aside]'), function (child) {
+      child.style.display = child.getAttribute('data-pramanyx-aside');
+      child.removeAttribute('data-pramanyx-aside');
+    });
+    var drawn = part.querySelector(':scope > [data-pramanyx-drawn]');
+    if (drawn) drawn.remove();
+  }
+  function drawPlatformPart(id) {
+    var setup = editsNow().charts[id];
+    var part = partEl(id);
+    if (!setup || !part) return;
+    var q = queries[setup.query];
+    var drawn = part.querySelector(':scope > [data-pramanyx-drawn]');
+    if (!drawn) {
+      drawn = document.createElement('div');
+      drawn.setAttribute('data-pramanyx-drawn', '');
+      drawn.style.minHeight = '120px';
+      part.appendChild(drawn);
+    }
+    standAside(part, drawn);
+    if (!q) { drawn.textContent = 'This part reads the query "' + setup.query + '", which the page does not ask.'; return; }
+    if (!q.result) { drawn.innerHTML = '<div class="px-meta">Loading…</div>'; return; }
+    if (!window.PramanyxCharts) { drawn.textContent = 'The platform\'s charts did not load.'; return; }
+    var state = drawnParts[id] || (drawnParts[id] = { chosen: [], view: null });
+    var click = clickField[id];
+    var clicks = !!(click && click.query === setup.query && setup.shown && setup.shown.x === click.field);
+    var out;
+    try {
+      out = window.PramanyxCharts.drawPart(q.result.columns || [], q.result.rows || [], setup.shown, setup.viz || {},
+                                           colours(), clicks && state.chosen.length ? state.chosen : null);
+    } catch (err) {
+      drawn.textContent = 'This part could not be drawn as set up: ' + err.message;
+      post({ type: 'pramanyx:error', message: 'part ' + id + ': ' + err.message, query: setup.query });
+      return;
+    }
+    var said = (out.said || []).length ? '<div class="px-meta" data-pramanyx-said>' + esc(out.said.join(' ')) + '</div>' : '';
+    if (state.view) { state.view.finalize(); state.view = null; }
+    if (out.as === 'figure') {
+      drawn.innerHTML = '<div class="px-figure">' + esc(out.text) + '</div><div class="px-meta">' + esc(out.label) + '</div>' + said;
+      return;
+    }
+    if (out.as === 'table') {
+      drawn.innerHTML = '<div style="overflow:auto;max-height:420px"><table><thead><tr>' +
+        out.columns.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        out.rows.map(function (r) {
+          return '<tr>' + r.map(function (v) { return '<td' + (typeof v === 'number' ? ' class="px-num"' : '') + '>' + esc(v) + '</td>'; }).join('') + '</tr>';
+        }).join('') + '</tbody></table></div>' + said;
+      return;
+    }
+    drawn.innerHTML = '<div data-pramanyx-chart style="width:100%;height:240px"></div>' + said;
+    var holder = drawn.firstChild;
+    loadVega().then(function () {
+      var vl = JSON.parse(JSON.stringify(out.spec));
+      if (!vl.width) vl.width = 'container';
+      vl.height = vl.height || 220;
+      vl.autosize = vl.autosize || { type: 'fit', contains: 'padding' };
+      var compiled = window.vegaLite.compile(vl, { config: vegaConfig || {} }).spec;
+      var view = new window.vega.View(window.vega.parse(compiled), { renderer: 'svg', container: holder, hover: true });
+      state.view = view;
+      if (clicks) {
+        view.addEventListener('click', function (_e, item) {
+          var d = item && item.datum;
+          var v = d && (d.xr !== undefined ? d.xr : d.x);
+          if (v === undefined) return;
+          state.chosen = state.chosen.indexOf(v) >= 0 ? state.chosen.filter(function (x) { return x !== v; }) : state.chosen.concat([v]);
+          try { select(q, state.chosen); }
+          catch (err) { post({ type: 'pramanyx:error', message: 'part ' + id + ': ' + err.message, query: setup.query }); }
+          drawPlatformPart(id);
+        });
+      }
+      return view.runAsync();
+    }).catch(function (err) {
+      holder.textContent = 'The chart could not be drawn: ' + err.message;
+      post({ type: 'pramanyx:error', message: 'part ' + id + ': ' + err.message, query: setup.query });
+    });
+  }
+  function redrawFor(name) {
+    var e = editsNow();
+    Object.keys(e.charts).forEach(function (id) { if (e.charts[id] && e.charts[id].query === name) drawPlatformPart(id); });
+    if (watching[name]) sendRecords(name);
+  }
+  function sendRecords(name) {
+    var q = queries[name];
+    if (!q) { post({ type: 'pramanyx:records', name: name, missing: true }); return; }
+    var r = q.result || {};
+    post({ type: 'pramanyx:records', name: name, op: q.op, args: q.args, own: q.own, status: q.status,
+           columns: r.columns || [], rows: (r.rows || []).slice(0, 2000), error: q.error ? q.error.message : '' });
+  }
+
+  // ── Settings (Pramanyx.setting): a number or a choice the page's own drawing reads — a top N, a threshold — said with
+  //    the part it belongs to, so Edit offers it beside that part and a person changes it without the model.
+  var settings = {};
+  function setting(name, fallback, meta) {
+    if (!name || typeof name !== 'string') throw PramanyxError('a setting needs a name of its own', 'setting');
+    meta = meta || {};
+    var kept = editsNow().settings[name];
+    var value = kept === undefined ? fallback : kept;
+    if (typeof fallback === 'number' && typeof value !== 'number') value = Number(value);
+    if (typeof value === 'number' && !isFinite(value)) value = fallback;
+    settings[name] = { name: name, value: value, fallback: fallback, part: meta.part || '', label: meta.label || name,
+                       min: meta.min, max: meta.max, step: meta.step, options: meta.options || null, unit: meta.unit || '' };
+    post({ type: 'pramanyx:setting', setting: settings[name] });
+    return value;
+  }
+
+  // ── Parts added in Edit: a figure, a chart or a table on a board, reading a query of its own, drawn by the platform.
+  function addParts() {
+    editsNow().added.forEach(function (a) {
+      if (!a || !a.id || partEl(a.id) || !a.query || !a.query.name) return;
+      var into = (a.into && partEl(a.into)) || document.querySelector('main') || document.body;
+      var el = document.createElement('div');
+      el.className = 'px-card';
+      el.setAttribute('data-pramanyx-block', a.id);
+      el.setAttribute('data-pramanyx-label', a.label || a.id);
+      el.setAttribute('data-pramanyx-query', a.query.name);
+      el.setAttribute('data-pramanyx-added', '');
+      if (a.label) { var h = document.createElement('h3'); h.textContent = a.label; el.appendChild(h); }
+      into.appendChild(el);
+      if (!queries[a.query.name]) {
+        try { named(a.query.name, a.query.op || 'query', a.query.args || {}).run().catch(function () {}); }
+        catch (err) { post({ type: 'pramanyx:error', message: 'added part ' + a.id + ': ' + err.message }); }
+      }
+      if (!editsNow().charts[a.id]) editsNow().charts[a.id] = { query: a.query.name, shown: a.shown, viz: a.viz || {} };
+      drawPlatformPart(a.id);
+    });
+  }
+
+  // ── What the host's Edit says while a person edits: a query's arguments, a part's setup — applied here at once;
+  //    anything else (a setting, a part added) the host shows by opening the page again with the edits it holds.
+  window.addEventListener('message', function (event) {
+    var m = event.data;
+    if (!m) return;
+    if (m.type === 'pramanyx:records?') { watching[m.name] = true; sendRecords(m.name); return; }
+    if (m.type === 'pramanyx:colours') { houseColours = m.colours || {}; return; }
+    if (m.type !== 'pramanyx:edit') return;
+    var e = editsNow();
+    var nextQueries = (m.edits && m.edits.queries) || {};
+    var nextCharts = (m.edits && m.edits.charts) || {};
+    Object.keys(queries).forEach(function (name) {
+      var q = queries[name];
+      var want = over(q.own, nextQueries[name]);
+      if (JSON.stringify(want) === JSON.stringify(q.args)) return;
+      q.args = want;
+      q.edited = !!nextQueries[name];
+      q.run().catch(function () {});
+    });
+    e.queries = copy(nextQueries);
+    var ids = {};
+    Object.keys(e.charts).concat(Object.keys(nextCharts)).forEach(function (id) { ids[id] = true; });
+    Object.keys(ids).forEach(function (id) {
+      var was = JSON.stringify(e.charts[id] || null);
+      var now = JSON.stringify(nextCharts[id] || null);
+      if (was === now) return;
+      if (nextCharts[id]) { e.charts[id] = copy(nextCharts[id]); drawPlatformPart(id); }
+      else {
+        delete e.charts[id];
+        var part = partEl(id);
+        if (part) comeBack(part);
+        if (drawnParts[id] && drawnParts[id].view) drawnParts[id].view.finalize();
+        delete drawnParts[id];
+        charts.forEach(function (c) { c.draw(); });
+      }
+    });
+  });
+
   window.Pramanyx = {
     version: 1,
     query: function (name, args) { return named(name, 'query', args); },
@@ -295,6 +536,7 @@
     },
     select: select,
     chart: chart,
+    setting: setting,
     // a series colour from the platform's chart palette, and a token's live value, for a visual drawn by hand
     color: function (i) {
       var range = (vegaConfig && vegaConfig.range && vegaConfig.range.category) || ['#8e7cf0', '#3dd68c', '#ffb224', '#ff6369', '#4cc3ff', '#f76b15'];
@@ -328,6 +570,9 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-pramanyx-picked]'), function (el) {
       if (!picking || partId(el) !== m.picked) el.removeAttribute('data-pramanyx-picked');
     });
+    // a part picked in Edit's own list is outlined as one picked on the page is
+    var chosen = picking && m.picked ? partEl(m.picked) : null;
+    if (chosen) chosen.setAttribute('data-pramanyx-picked', '');
   });
   document.addEventListener('mouseover', function (event) {
     if (!picking) return;
@@ -349,7 +594,11 @@
     post({ type: 'pramanyx:picked', id: partId(el), label: label });
   }, true);
 
-  function ready() { post({ type: 'pramanyx:ready', structure: structure() }); }
+  function ready() {
+    try { addParts(); } catch (err) { post({ type: 'pramanyx:error', message: 'added parts: ' + err.message }); }
+    Object.keys(editsNow().charts).forEach(drawPlatformPart);
+    post({ type: 'pramanyx:ready', structure: structure(), settings: Object.keys(settings).map(function (k) { return settings[k]; }) });
+  }
   if (document.readyState === 'complete') setTimeout(ready, 0);
   else window.addEventListener('load', function () { setTimeout(ready, 0); });
   window.addEventListener('message', function (event) {

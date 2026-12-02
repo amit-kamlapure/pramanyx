@@ -1,5 +1,6 @@
 import type { FigureFormat } from "@/lib/format";
 import type { DocumentAccess } from "@/lib/documentAccess";
+import type { AppEdits } from "@/lib/apps/edits";
 import type { EvalBasis } from "./agentEval";
 import { getActiveWorkspace } from "./workspace";
 import { getApiBase } from "./config";
@@ -3539,6 +3540,33 @@ export interface CustomAppPart {
   width: number;
   height: number;
   drawn: boolean;
+  /** The page's own `Pramanyx.chart` in it: the query it draws, and what a click on it chooses by. */
+  chart?: { query: string; select: string; mark: string } | null;
+  /** Drawn by the platform's chart, as set up in Edit. */
+  platform?: boolean;
+  /** Placed on its board in Edit. */
+  added?: boolean;
+}
+
+/** Arc CA — what a person changed in Edit was kept as the next version, or why not (each finding of its test said). */
+export class AppEditsNotKept extends Error {
+  constructor(message: string, readonly findings: string[]) { super(message); }
+}
+
+/** Arc CA — keep what a person changed by hand in Edit as the app's next version: laid over its page by the server, read,
+ *  tested as the person, and kept only when it passes (`POST /apps/custom/{id}/edits`). */
+export async function keepAppEdits(connectionId: string, appId: string, edits: AppEdits,
+  note = ""): Promise<CustomAppKept> {
+  const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}/edits?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId, edits, note }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({})) as { detail?: { sentences?: string[]; findings?: string[] } };
+    const d = body.detail;
+    if (d && typeof d === "object" && Array.isArray(d.sentences)) throw new AppEditsNotKept(d.sentences.join(" "), d.findings ?? []);
+    throw new AppEditsNotKept(fastApiError(body, "The changes were not kept"), []);
+  }
+  return res.json();
 }
 
 /** Arc CA — a custom app: one HTML page a model wrote whole, kept where dashboards are kept. */

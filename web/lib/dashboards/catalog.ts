@@ -348,9 +348,8 @@ const columnsLook = z.record(z.string().min(1).max(200), z.enum(COLUMN_LOOKS))
   .refine(r => Object.keys(r).length <= MAX_COLUMN_LOOKS, `At most ${MAX_COLUMN_LOOKS} columns may be drawn so.`)
   .nullable().optional();
 /** v17 — a value's colour on every card of the dashboard: a field's value to one of the six series colours. */
-export const SERIES_SLOTS = 6;
-export const MAX_COLOR_FIELDS = 8;
-export const MAX_COLOR_VALUES = 24;
+import { MAX_COLOR_FIELDS, MAX_COLOR_VALUES, SERIES_SLOTS } from "@/lib/dashboards/seriesSlots";
+export { MAX_COLOR_FIELDS, MAX_COLOR_VALUES, SERIES_SLOTS };
 const valueColors = z.record(z.string().min(1).max(200),
   z.record(z.string().max(200), z.number().int().min(1).max(SERIES_SLOTS))
     .refine(r => Object.keys(r).length <= MAX_COLOR_VALUES, `At most ${MAX_COLOR_VALUES} values of one field keep a colour.`))

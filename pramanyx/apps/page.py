@@ -79,10 +79,14 @@ def _host(url: str) -> str:
 
 def read(html: str) -> Read:
     """Read a page as it would be kept: every refusal at once, so the model that wrote it can fix them together."""
-    text = html or ""
+    from pramanyx.apps import edits
+    whole = html or ""
+    # what a person changed in Edit is kept beside the page as data (`apps/edits.py`), checked there: the page's own
+    # code is what is read here
+    text = edits.without(whole)
     refused: list[str] = []
     noted: list[str] = []
-    size = len(text.encode("utf-8"))
+    size = len(whole.encode("utf-8"))
     if not text.strip():
         return Read(refused=("The page is empty. A custom app is one whole HTML document.",))
     if size > MAX_BYTES:

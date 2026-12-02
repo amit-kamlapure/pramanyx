@@ -7,7 +7,7 @@
  * no kept value holds, in order, so two values never share one by accident. The colours are the CVD-checked series
  * (`palette.ts`); a person chooses a slot, never a hex.
  */
-import { SERIES_SLOTS } from "@/lib/dashboards/catalog";
+import { SERIES_SLOTS } from "@/lib/dashboards/seriesSlots";
 
 export type ValueColors = Record<string, Record<string, number>>;
 

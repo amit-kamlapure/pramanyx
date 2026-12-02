@@ -151,7 +151,7 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
   return p;
 }
 
-function useEntityFields(entity: string | undefined, connectionId: string, schema?: string): EntityFields | { problem: string } | null {
+export function useEntityFields(entity: string | undefined, connectionId: string, schema?: string): EntityFields | { problem: string } | null {
   // what was read is kept with what it was read for, so another entity chosen shows nothing until its own is read
   const id = entity ? `${connectionId}/${schema ?? ""}/${entity}` : "";
   const [got, setGot] = useState<{ id: string; out: EntityFields | { problem: string } } | null>(null);
@@ -168,7 +168,7 @@ function useEntityFields(entity: string | undefined, connectionId: string, schem
 
 // ── the fields a setup is made of ────────────────────────────────────────────────────────────────────────────────────
 
-function Row({ label, right, hint, children, testid }: { label: string; right?: ReactNode; hint?: ReactNode; children: ReactNode; testid?: string }) {
+export function Row({ label, right, hint, children, testid }: { label: string; right?: ReactNode; hint?: ReactNode; children: ReactNode; testid?: string }) {
   return (
     <div data-testid={testid} style={{ display: "flex", flexDirection: "column", gap: 6, padding: "10px 14px" }}>
       <div className="aug-label" style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
@@ -541,7 +541,7 @@ function GlobalFilterSetup({ p, connectionId, set, spec, onChange }: { p: Props;
   );
 }
 
-function Pick({ label, value, options, onPick, none, disabled }: {
+export function Pick({ label, value, options, onPick, none, disabled }: {
   label: string; value: string; options: { value: string; label: string }[]; onPick: (v: string) => void; none?: string; disabled?: boolean;
 }) {
   return (
@@ -570,9 +570,9 @@ export function fieldsFor(ef: EntityFields, chosen: (string | null | undefined)[
     return swap.has(pre) ? { ...f, path: `${swap.get(pre)}${f.path.slice(pre.length)}` } : f;
   });
 }
-const asOptions = (fs: EntityField[]) => fs.map(f => ({ value: f.path, label: fieldLabel(f) }));
+export const asOptions = (fs: EntityField[]) => fs.map(f => ({ value: f.path, label: fieldLabel(f) }));
 /** A path the setup names that the entity no longer offers is still shown, as itself, so nothing reads as lost. */
-const keeping = (opts: { value: string; label: string }[], ...paths: (string | null | undefined)[]) =>
+export const keeping = (opts: { value: string; label: string }[], ...paths: (string | null | undefined)[]) =>
   [...opts, ...paths.filter((p): p is string => !!p && !opts.some(o => o.value === p)).map(p => ({ value: p, label: words(p) }))];
 
 const TONE_WORDS: Record<string, string> = { good: "Good", warn: "Watch", bad: "Bad", info: "Note", neutral: "Plain" };
@@ -682,7 +682,7 @@ function TableSetup({ p, ef, set, noun }: { p: Props; ef: EntityFields; set: (pa
 }
 
 /** The measure of a figure or a chart: what it counts or adds up, of which property, and how it is written. */
-function MeasureRows({ p, ef, aggs, set, note }: {
+export function MeasureRows({ p, ef, aggs, set, note }: {
   p: Props; ef: EntityFields; aggs: readonly string[]; set: (patch: Props, note: string) => void; note: string;
 }) {
   const agg = String(p.agg ?? "count");

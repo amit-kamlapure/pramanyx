@@ -59,7 +59,11 @@ literal; font sizes only 11, 12, 13, 14, 15, 18, 22, 28 px.
 query's records are its data), drawn in the platform's theme. With select: "<field>", a click on a mark filters every \
 query linked from that query (Pramanyx.link) by that field, and the chosen marks stay lit. No other chart library. For a \
 bespoke visual drawn by hand (SVG or canvas), colour series with Pramanyx.color(i) and read tokens with \
-Pramanyx.token("--t2").
+Pramanyx.token("--t2"). Prefer Pramanyx.chart for every bar, line, area or scatter: a person edits it later in the \
+platform's chart editor; a visual drawn by hand can only be changed by asking.
+- Pramanyx.setting(name, fallback, {part, label, min?, max?, step?, options?, unit?}) returns a value the page draws \
+with — a top N, a threshold, a target — that a person may change later in Edit without asking for a change. Read every \
+such number through it (never a literal in the code), with `part` the data-pramanyx-block id it belongs to.
 
 Data comes ONLY through the `Pramanyx` object the platform injects (never import it). Every call runs as the person \
 reading the page, under their row policies. You write no SQL.
@@ -85,7 +89,8 @@ or unpkg.com at exact versions (none is needed for charts).
 2. No fetch, XMLHttpRequest, WebSocket, EventSource, sendBeacon, localStorage, sessionStorage or indexedDB.
 3. Mark every part: data-pramanyx-block="<id>" data-pramanyx-label="<what it shows>" data-pramanyx-query="<query \
 names>" on each figure, chart, table and control group; data-pramanyx-container="<id>" on groups of parts. A person \
-changes the app later by naming a block: keep ids stable and meaningful.
+changes the app later by picking a part: keep ids stable and meaningful, give each part the queries it reads by their \
+names, and read a query's columns by its measures' names (a person may change what a measure counts, never its name).
 4. Every block draws something: when a query returns no rows, write in the block what has none.
 5. Controls are real <button>, <select> or <input> inside a block; each must work when used.
 6. Figures are the platform's: format them, never recompute a governed figure in the page. A figure the page derives \
@@ -175,9 +180,10 @@ def app_id_for(title: str) -> str:
 
 def tools(connection_id: str, owner: str, *, prompt: str, approved_by: str, built_by: dict,
           app_id: Optional[str] = None, schema: Optional[str] = None, hear: Optional[Hear] = None,
-          stop: Optional[threading.Event] = None) -> tuple[list, dict]:
+          stop: Optional[threading.Event] = None, kept_edits: Optional[dict] = None) -> tuple[list, dict]:
     """The three tools, and the state they share (``state["app_id"]``, ``state["last"]``)."""
     from pramanyx.agent.tool_loop import ToolSpec
+    from pramanyx.apps import edits as _edits
     from pramanyx.apps import page as _page
     from pramanyx.apps import test as _test
     from pramanyx.apps.calls import dispatch
@@ -211,6 +217,8 @@ def tools(connection_id: str, owner: str, *, prompt: str, approved_by: str, buil
         check_stop()
         html, title = str(args.get("html") or ""), " ".join(str(args.get("title") or "").split())
         description = str(args.get("description") or "")
+        # what a person set by hand stays laid over the page wherever the new page keeps what it was set on
+        html = _edits.with_edits(html, _edits.still_reads(kept_edits or _edits.empty(), html))
         if state["writes"] >= MAX_WRITES:
             return {"kept": False, "said": f"{MAX_WRITES} pages were written already. Stop and say what is left to fix."}
         seen = _page.read(html)
@@ -285,6 +293,8 @@ def build(connection_id: str, owner: str, prompt: str, *, approved_by: str, app_
         provider = get_provider("coder")
     model = str(getattr(provider, "model", "") or "")
     kept_prompt = prompt
+    kept_edits: Optional[dict] = None
+    from pramanyx.apps import edits
     if app_id:
         from pramanyx.dashboards import versions
         from pramanyx.dashboards.home import Home
@@ -297,10 +307,15 @@ def build(connection_id: str, owner: str, prompt: str, *, approved_by: str, app_
                     else "data-pramanyx-block")
             aim = (f"Change the part {attr}=\"{target}\" (and what is inside it): {prompt}" if target
                    else f"Change the app: {prompt}")
+            kept_edits = edits.of(was["html"])
+            by_hand = edits.said(kept_edits)
             prompt = (f"{aim}\n\nThe app \"{was.get('title')}\" was asked to be:\n{was.get('prompt') or ''}\n\n"
-                      f"Its page as it stands (keep its title, ids and everything not asked about):\n{was['html']}")
+                      + (f"A person also set these by hand; they are laid over the page you write wherever it keeps the "
+                         f"same query names, part ids and setting names, so keep those unless asked otherwise:\n{by_hand}\n\n"
+                         if by_hand else "")
+                      + f"Its page as it stands (keep its title, ids and everything not asked about):\n{edits.without(was['html'])}")
     specs, state = tools(connection_id, owner, prompt=kept_prompt, approved_by=approved_by, app_id=app_id, schema=schema,
-                         hear=hear, stop=stop, built_by={"door": door, "model": model})
+                         hear=hear, stop=stop, built_by={"door": door, "model": model}, kept_edits=kept_edits)
     (hear or (lambda f: None))({"type": "started"})
     def on_step(_step: Any) -> None:
         # the loop's own cancellation seam: raised here it unwinds (a tool's own raise would be handed to the model)

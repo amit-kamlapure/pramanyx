@@ -15,10 +15,13 @@ import { Icon } from "@/components/ui/icon";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { Textarea } from "@/components/ui/textarea";
 import { frameWords } from "@/components/apps/NewCustomApp";
+import { AppEditPanel } from "@/components/apps/AppEditPanel";
+import type { AppRecords } from "@/components/apps/AppPartChart";
+import { editsOf, reopenKey, withEdits, type AppEdits, type AppSetting } from "@/lib/apps/edits";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { buildVegaConfig, readVegaTokens } from "@/components/charts/vega/config";
 import { watchTheme } from "@/components/charts/vega/themeWatch";
-import { appBuilding, appCall, appLineage, buildCustomApp, followBuild, getAppsHost, stopBuild, testCustomApp, type AppLineage, type AppsHost, type CustomApp, type CustomAppPart,
+import { appCall, appLineage, buildCustomApp, getAppsHost, testCustomApp, type AppLineage, type AppsHost, type CustomApp, type CustomAppPart,
          type DashboardVersion } from "@/lib/api";
 
 /** The page with its content policy and the SDK first, as its frame runs it — the same placing as `apps/sdk.py`. */
@@ -37,7 +40,7 @@ const HOUSE_VARS = ["--bg-0", "--bg-1", "--bg-2", "--bg-3", "--bg-4", "--t1", "-
   "--accent-text", "--r1", "--r2", "--r3"] as const;
 
 /** The house as the page should wear it now: the live token values, the sign pair, and the platform's Vega-Lite config. */
-export function houseNow(): { vars: Record<string, string>; vega: Record<string, unknown>; mode: string } {
+export function houseNow(): { vars: Record<string, string>; vega: Record<string, unknown>; mode: string; colours: { other: string } } {
   const root = getComputedStyle(document.documentElement);
   const vars: Record<string, string> = {};
   for (const name of HOUSE_VARS) {
@@ -48,7 +51,7 @@ export function houseNow(): { vars: Record<string, string>; vega: Record<string,
   vars["--good"] = tokens.sign.pos;
   vars["--bad"] = tokens.sign.neg;
   const mode = document.documentElement.classList.contains("light") || document.documentElement.dataset.theme === "light" ? "light" : "dark";
-  return { vars, vega: buildVegaConfig(tokens), mode };
+  return { vars, vega: buildVegaConfig(tokens), mode, colours: { other: tokens.deemph } };
 }
 
 /** One query the page made, as it last went. */
@@ -63,6 +66,9 @@ export interface QueryLine {
   error?: string;
   governed?: boolean;
   truncated?: boolean;
+  /** The arguments as the page gives them, before any kept edit. */
+  own?: Record<string, unknown>;
+  edited?: boolean;
 }
 
 /** What the open page has done: its queries by name, the errors it raised, its marked parts. */
@@ -70,15 +76,23 @@ export interface PageLog {
   queries: Record<string, QueryLine>;
   errors: string[];
   structure: CustomAppPart[];
+  /** The rows of the queries Edit reads, as last answered. */
+  records: Record<string, AppRecords>;
+  /** The values the page exposes through `Pramanyx.setting`. */
+  settings: AppSetting[];
 }
 
-const EMPTY_LOG: PageLog = { queries: {}, errors: [], structure: [] };
+const EMPTY_LOG: PageLog = { queries: {}, errors: [], structure: [], records: {}, settings: [] };
 
 /** The frame and its bridge. `onLog` hears every change to what the page has done. */
-export function CustomAppFrame({ connectionId, html, title, onLog, picking = false, picked = "", onPicked }: {
+export function CustomAppFrame({ connectionId, html, title, onLog, picking = false, picked = "", onPicked, edits = null, watch = [] }: {
   connectionId: string; html: string; title: string; onLog?: (log: PageLog) => void;
   /** Edit is open: a hover outlines a part, a click picks it (never pressing it). */
   picking?: boolean; picked?: string; onPicked?: (part: { id: string; label: string }) => void;
+  /** Edit's changes by hand, not yet kept: shown in the page as they are made (null: the page as kept). */
+  edits?: AppEdits | null;
+  /** The queries whose rows Edit reads (a picked part's). */
+  watch?: string[];
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [host, setHost] = useState<AppsHost | null>(null);
@@ -92,6 +106,30 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
   }, []);
 
   const tell = useCallback((next: PageLog) => { log.current = next; onLog?.(next); }, [onLog]);
+
+  // Edit's changes: a setting or an added part is shown by opening the page again with them; a query or a chart is
+  // changed in the open page, at once, by the SDK (`pramanyx:edit`)
+  // (`opened` null: the page as kept, whose own edits are `editsOf(html)`; opening Edit reloads nothing)
+  const kept = useMemo(() => editsOf(html), [html]);
+  const [opened, setOpened] = useState<AppEdits | null>(null);
+  const [openedFor, setOpenedFor] = useState(html);
+  const want = edits ?? kept;
+  if (openedFor !== html) { setOpenedFor(html); setOpened(null); }
+  else if (reopenKey(want) !== reopenKey(opened ?? kept)) setOpened(edits);
+  useEffect(() => {
+    frame.current?.contentWindow?.postMessage({ type: "pramanyx:edit", edits: want }, "*");
+  }, [want]);
+  const watched = watch.join("\n");
+  useEffect(() => {
+    const ask = () => watched.split("\n").filter(Boolean).forEach(name =>
+      frame.current?.contentWindow?.postMessage({ type: "pramanyx:records?", name }, "*"));
+    ask();
+    const onReady = (event: MessageEvent) => {
+      if (frame.current && event.source === frame.current.contentWindow && (event.data as { type?: string })?.type === "pramanyx:ready") ask();
+    };
+    window.addEventListener("message", onReady);
+    return () => window.removeEventListener("message", onReady);
+  }, [watched, html, opened]);
   const pickedRef = useRef(onPicked);
   pickedRef.current = onPicked;
 
@@ -107,7 +145,7 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [picking, picked, html]);
+  }, [picking, picked, html, opened]);
 
   // the house: sent when the page is ready, and again whenever the app turns light or dark
   useEffect(() => {
@@ -118,7 +156,7 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
     };
     window.addEventListener("message", onReady);
     return () => { stop(); window.removeEventListener("message", onReady); };
-  }, [html]);
+  }, [html, opened]);
 
   useEffect(() => {
     tell(EMPTY_LOG);
@@ -139,14 +177,21 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
       } else if (m.type === "pramanyx:error") {
         tell({ ...now, errors: [...now.errors, String(m.message)].slice(-50) });
       } else if (m.type === "pramanyx:ready" || m.type === "pramanyx:structure") {
-        tell({ ...now, structure: (m.structure as CustomAppPart[]) || [] });
+        tell({ ...now, structure: (m.structure as CustomAppPart[]) || [],
+               ...(Array.isArray(m.settings) ? { settings: m.settings as AppSetting[] } : {}) });
+      } else if (m.type === "pramanyx:records" && !m.missing) {
+        const r = { columns: (m.columns as string[]) || [], rows: (m.rows as unknown[][]) || [] };
+        tell({ ...now, records: { ...now.records, [String(m.name)]: r } });
+      } else if (m.type === "pramanyx:setting") {
+        const s = m.setting as AppSetting;
+        tell({ ...now, settings: [...now.settings.filter(x => x.name !== s.name), s] });
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [connectionId, html, tell]);
+  }, [connectionId, html, opened, tell]);
 
-  const doc = useMemo(() => (host ? framedPage(html, host) : ""), [host, html]);
+  const doc = useMemo(() => (host ? framedPage(opened ? withEdits(html, opened) : html, host) : ""), [host, html, opened]);
   if (failed) {
     return <div className="aug-fs-sm" data-testid="custom-app-host-failed" style={{ color: "var(--t2)" }}>The app could not be opened: {failed}</div>;
   }
@@ -182,6 +227,21 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
   const [picked, setPicked] = useState("");
   // a part picked on the page while Edit is open
   const [editPick, setEditPick] = useState<{ id: string; label: string } | null>(null);
+  // Edit's changes by hand, held until kept, each one undoable; a newly kept page starts them again from its own
+  const keptEdits = useMemo(() => editsOf(app?.html ?? ""), [app?.html]);
+  const [draft, setDraft] = useState<AppEdits>(keptEdits);
+  const [undo, setUndo] = useState<AppEdits[]>([]);
+  const [draftFor, setDraftFor] = useState(app?.html ?? "");
+  if (draftFor !== (app?.html ?? "")) { setDraftFor(app?.html ?? ""); setDraft(keptEdits); setUndo([]); }
+  const changeDraft = useCallback((next: AppEdits) => { setUndo(u => [...u, draft].slice(-50)); setDraft(next); }, [draft]);
+  const pickedPart = editPick ? pageLog.structure.find(p => p.id === editPick.id) : undefined;
+  const watch = useMemo(() => {
+    if (!pickedPart) return [];
+    const added = draft.added.find(a => a.id === pickedPart.id);
+    const inside = pickedPart.kind === "container" ? pageLog.structure.filter(p => p.parent === pickedPart.id).flatMap(p => p.queries) : [];
+    return [...new Set([...pickedPart.queries, ...inside, ...(added ? [added.query.name] : []),
+      ...(draft.charts[pickedPart.id] ? [draft.charts[pickedPart.id].query] : [])])];
+  }, [pickedPart, pageLog.structure, draft]);
   if (!app?.html) {
     return <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>This app has no page.</div>;
   }
@@ -207,12 +267,15 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
         )}
         <div style={{ flex: 1, minHeight: 0, borderRadius: "var(--r3)", overflow: "hidden", background: "var(--bg-1)" }}>
           <CustomAppFrame connectionId={connectionId} html={app.html} title={app.title} onLog={setPageLog}
-            picking={editing} picked={editPick?.id ?? ""} onPicked={setEditPick} />
+            picking={editing} picked={editPick?.id ?? ""} onPicked={setEditPick} edits={editing ? draft : null} watch={editing ? watch : []} />
         </div>
       </div>
       {editing && (
-        <EditPanel connectionId={connectionId} appId={appId} picked={editPick} onClearPick={() => setEditPick(null)}
-          onClose={() => { setEditPick(null); onCloseEdit?.(); }} onChanged={onChanged} />
+        <AppEditPanel connectionId={connectionId} appId={appId} version={kept.version ?? null} picked={editPick} onPick={setEditPick}
+          onClose={() => { setEditPick(null); onCloseEdit?.(); }} onChanged={onChanged}
+          parts={pageLog.structure} queries={pageLog.queries} records={pageLog.records} settings={pageLog.settings}
+          kept={keptEdits} draft={draft} onDraft={changeDraft} canUndo={undo.length > 0}
+          onUndo={() => { setDraft(undo[undo.length - 1] ?? keptEdits); setUndo(u => u.slice(0, -1)); }} />
       )}
       {inspecting && !editing && (
         <aside data-testid="custom-app-inspect" aria-label="Inspect"
@@ -393,78 +456,6 @@ function LineageList({ connectionId, queries }: { connectionId: string; queries:
         );
       })}
     </>
-  );
-}
-
-/** Edit: what is picked on the page (or the whole app), what to change, and the change as the model makes it — a change runs
- *  on the server until it is done or stopped, so a page that comes back picks it up where it is. */
-function EditPanel({ connectionId, appId, picked, onClearPick, onClose, onChanged }: {
-  connectionId: string; appId: string; picked: { id: string; label: string } | null; onClearPick: () => void;
-  onClose: () => void; onChanged: () => void;
-}) {
-  const [words, setWords] = useState("");
-  const [lines, setLines] = useState<string[]>([]);
-  const [buildId, setBuildId] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState("");
-  const hear = useCallback((f: { type: string } & Record<string, unknown>) => {
-    if (f.type === "build" && typeof f.build_id === "string") setBuildId(f.build_id);
-    const w = frameWords(f as never);
-    if (w) setLines(l => [...l, w].slice(-8));
-  }, []);
-  const finished = useCallback((out: { built?: boolean; test?: string; findings?: string[]; sentences?: string[] } | null) => {
-    setBusy(false);
-    if (!out) return;
-    setSaid(out.test === "passed" ? "Changed, tested and kept as the next version."
-      : (out.findings ?? []).length ? `Kept as a draft; its test found: ${(out.findings ?? []).slice(0, 2).join(" ")}`
-        : (out.sentences ?? []).join(" ") || "Nothing was changed.");
-    if (out.built) { setWords(""); onChanged(); }
-  }, [onChanged]);
-  // a change already running on this app (asked before a reload, or elsewhere): pick it up
-  useEffect(() => {
-    let live = true;
-    const leave = new AbortController();
-    appBuilding(connectionId, appId).then(b => {
-      if (!live || !b.running || !b.build_id) return;
-      setBusy(true); setBuildId(b.build_id);
-      (b.frames ?? []).forEach(f => hear(f as never));
-      followBuild(b.build_id, (b.frames ?? []).length, f => hear(f as never), leave.signal).then(r => { if (live) finished(r); }, () => {});
-    });
-    return () => { live = false; leave.abort(); };
-  }, [connectionId, appId, hear, finished]);
-  const ask = async () => {
-    setBusy(true); setLines([]); setSaid("");
-    try { finished(await buildCustomApp(connectionId, words, { appId, target: picked?.id ?? "", hear: f => hear(f as never) })); }
-    catch (e) { setBusy(false); setSaid(e instanceof Error ? e.message : String(e)); }
-  };
-  return (
-    <aside data-testid="custom-app-edit" aria-label="Edit"
-      style={{ flex: "none", width: 380, overflowY: "auto", background: "var(--bg-2)", border: "1px solid var(--card-edge)",
-               borderRadius: "var(--r3)", padding: "8px 12px", display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ display: "flex", alignItems: "center" }}>
-        <span className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>Edit</span>
-        <Button size="icon-xs" variant="ghost" aria-label="Close Edit" style={{ marginLeft: "auto" }} onClick={onClose}><Icon name="close" size={13} /></Button>
-      </div>
-      <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
-        {picked ? <>Changing <span style={{ color: "var(--t1)" }}>{picked.label || picked.id}</span>{" "}
-          <Button size="xs" variant="ghost" onClick={onClearPick}>The whole app instead</Button></>
-          : "Click a part of the app to change it, or say what to change about the whole app."}
-      </div>
-      <Textarea data-testid="custom-app-edit-words" value={words} onChange={e => setWords(e.target.value)} rows={5} disabled={busy}
-        placeholder={picked ? "e.g. show this as a weekly line against last year, and let a click filter the page"
-          : "e.g. add a country filter, put returns beside revenue, make the shortlist the first thing on the page"} />
-      <div style={{ display: "flex", gap: 6 }}>
-        <Button size="xs" variant="default" data-testid="custom-app-edit-apply" disabled={busy || words.trim().length < 4} onClick={ask}>
-          <Icon name="wand" size={13} /> {busy ? "Changing…" : picked ? "Change this part" : "Change the app"}
-        </Button>
-        {busy && buildId && <Button size="xs" variant="ghost" onClick={() => void stopBuild(buildId)}>Stop</Button>}
-      </div>
-      {lines.length > 0 && (
-        <ol className="aug-fs-sm" style={{ color: "var(--t3)", margin: 0, paddingLeft: 18 }}>{lines.map((l, i) => <li key={`${i}-${l.slice(0, 20)}`}>{l}</li>)}</ol>
-      )}
-      {busy && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>It keeps going if you leave this page; come back to see it here.</div>}
-      {said && <div className="aug-fs-sm" style={{ color: "var(--t1)" }}>{said}</div>}
-    </aside>
   );
 }
 
