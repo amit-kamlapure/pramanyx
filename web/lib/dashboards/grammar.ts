@@ -13,6 +13,8 @@
  * The server reads it through the validator bundle; it keeps no copy.
  */
 import {
+  BREAKDOWN_SHOWS, BREAKDOWN_TOPS, CHART_DAYS, CHART_TOPS, FIGURE_AGGS, FIGURE_FORMATS, GLOBAL_FILTER_KINDS, MAX_BREAKDOWN_MEASURES,
+  MAX_TABLE_COLUMNS, MULTI_SHOWS, SPLIT_AGGS,
   GRID, LAYOUTS, MAX_DEPTH,
   MAX_CAPTION, MAX_COLUMNS, MAX_LABEL, MAX_NOTE, MAX_TITLE, MAY_BE_CONDITIONAL, MAY_HOLD, SIZES, SPAN,
   STATIC, TONES, WRITTEN, type WrittenName,
@@ -91,7 +93,30 @@ function component(name: WrittenName, grid: boolean, structure: boolean): string
 /** The grammar. `grid` tells the writer of a dashboard about a section's grid (Arc AP-1), and `structure` about sections
  *  split into sections (Arc AP-4); the server asks for both (`pramanyx/dashboards/validate.py`). Without them the text is as
  *  it was before Arc AP. */
-export function grammar({ grid = false, structure = false }: { grid?: boolean; structure?: boolean } = {}): string {
+/** The pieces a composer may place (Arc CA, CP-2, 2026-12-02 — the user chose apps composed from the platform's own components,
+ *  each editable in the builder): what each reads and shows, its props, from the same constants the rules read. */
+const PIECES = [
+  "- ObjectFigure: one figure over an entity's objects, narrowed by the reader's filters. props: entity (an entity id), label "
+    + `(text), agg (one of: ${FIGURE_AGGS.join(", ")}), path (the property it aggregates; left out for a count), format (optional, `
+    + `one of: ${FIGURE_FORMATS.join(", ")}), and size or w/h.`,
+  "- MetricBreakdown: a GOVERNED metric, grouped by one dimension or, with no by, as one figure. props: metric (its name), label, "
+    + `by (optional: a property path of its source, or through to-one links, e.g. "order_item_to_product.category"), top (optional, `
+    + `one of: ${BREAKDOWN_TOPS.join(", ")}), and size or w/h. Prefer it whenever a governed metric measures what is asked.`,
+  "- ObjectBreakdown: an entity's objects grouped by one property, largest first, the rest as Other; a click on a group filters "
+    + `the dashboard. props: entity, label, by (a property path), measures (1 to ${MAX_BREAKDOWN_MEASURES} of {agg, path?, label?, `
+    + `format?}), top (optional, one of: ${BREAKDOWN_TOPS.join(", ")}), show (optional, one of: ${BREAKDOWN_SHOWS.join(", ")}), and size or w/h.`,
+  "- ObjectChart: an entity's objects per day over its last days, as bars, all of them as a line behind. props: entity, label, "
+    + `time (its timestamp property), days (optional, one of: ${CHART_DAYS.join(", ")}), agg (optional; one of: ${FIGURE_AGGS.join(", ")}) `
+    + `and path, format, split (optional: a property each bar is split by; only with agg ${SPLIT_AGGS.join(" or ")}), top (optional, `
+    + `one of: ${CHART_TOPS.join(", ")}), and size or w/h.`,
+  "- ObjectTable: an entity's objects (or a segment's) a page at a time: each object's key and the columns named. props: entity, "
+    + `segment (optional), columns (up to ${MAX_TABLE_COLUMNS} property paths), sort (optional path), descending (optional), and size or w/h.`,
+  `- GlobalFilter: a filter every card and piece over its table follows. props: title, kind (one of: ${GLOBAL_FILTER_KINDS.join(", ")}), `
+    + `table and column (the table and column it filters, as the catalog names them), show (optional for multi, one of: `
+    + `${MULTI_SHOWS.join(", ")}), and size or w/h. Placed in a section like a piece, or held by the root's GlobalFilters.`,
+];
+
+export function grammar({ grid = false, structure = false, pieces = false }: { grid?: boolean; structure?: boolean; pieces?: boolean } = {}): string {
   return [
     "A dashboard is one JSON object: {\"root\": <element key>, \"state\": {\"tab\": <tab name>}, \"elements\": {<key>: <element>}}.",
     "An element is {\"type\", \"props\", \"children\"} and, where allowed, \"visible\". \"children\" is a list of element keys, "
@@ -99,6 +124,16 @@ export function grammar({ grid = false, structure = false }: { grid?: boolean; s
     "",
     "The components:",
     ...WRITTEN.map(name => component(name, grid, structure)),
+    "",
+    ...(pieces ? [
+      "",
+      "Pieces. A Section also holds these, each read through the object door as the reader may see it, and each a person can "
+        + "move, resize, re-set or take off in the builder afterwards. Every entity, path, metric, table and column must be one "
+        + "the catalog names.",
+      ...PIECES,
+      "A piece holds nothing (children []). Compose the dashboard from pieces: figures across the top, breakdowns and charts "
+        + "beneath, a table of the objects at the bottom, filters where a reader narrows it.",
+    ] : []),
     "",
     "Every element but the root is held by exactly one other. \"state\" may seed \"tab\" with the name of the tab to open on, "
       + "and nothing else; it is left out when the dashboard has no tabs.",

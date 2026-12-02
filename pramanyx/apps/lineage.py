@@ -16,7 +16,7 @@ def _catalog(connection_id: str, schema: Optional[str]) -> dict:
     return (out.get("result") or {}) if out.get("ok") else {}
 
 
-def _tables(connection_id: str, schema: Optional[str]) -> dict[str, str]:
+def tables_of(connection_id: str, schema: Optional[str]) -> dict[str, str]:
     """Each entity's first source table, by its id."""
     try:
         from pramanyx.ontology.store import load_latest_ontology
@@ -35,7 +35,7 @@ class _Walker:
         self.types = cat.get("object_types") or []
         self.by_id = {t.get("id"): t for t in self.types}
         self.by_snake = {t.get("object_type"): t for t in self.types}
-        self.tables = _tables(connection_id, schema)
+        self.tables = tables_of(connection_id, schema)
 
     def entity(self, name: str) -> Optional[dict]:
         """An entity by its id, its snake name, or — as a metric names its source — a table it is built from."""

@@ -137,7 +137,7 @@ def build_custom_app(request: Request, body: BuildBody):
     the next step; what was kept stays a draft, and reaches nobody until its page passed and the person publishes it."""
     from fastapi.responses import StreamingResponse
 
-    from pramanyx.apps.build import build
+    from pramanyx.apps.build import compose
     from pramanyx.dashboards.ask import stream_of
     from pramanyx.dashboards.home import person_of, valid_id
     from pramanyx.security.authz import acting_person, caller, get_principal
@@ -146,8 +146,9 @@ def build_custom_app(request: Request, body: BuildBody):
     owner = person_of(request)
     approved_by = acting_person(get_principal(request)) or f"user:{caller()}"
     return StreamingResponse(
-        stream_of(lambda hear, stop: build(body.connection_id, owner, body.prompt, approved_by=approved_by,
-                                           app_id=body.app_id or None, schema=body.schema_name, hear=hear, stop=stop)),
+        # Arc CA, CP-2 (the user, 2026-12-02): an app is composed from the platform's own components, editable after
+        stream_of(lambda hear, stop: compose(body.connection_id, owner, body.prompt, approved_by=approved_by,
+                                             app_id=body.app_id or None, schema=body.schema_name, hear=hear, stop=stop)),
         media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 

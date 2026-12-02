@@ -1309,7 +1309,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // An open dashboard's way back to the home, named by where it goes: "‹ Dashboards" before its title.
   useChromeBack(newOpen ? () => { if (!newBusy) setNewOpen(false); } : chosen && !editing ? () => choose("") : null);
   usePageChrome(editing && inShell ? { bare: true, noScope: true } : {
-    title: newOpen ? "New dashboard" : newAppOpen ? "New custom app" : chosen ? openTitle : "Apps",
+    title: newOpen ? "New dashboard" : newAppOpen ? "New app" : chosen ? openTitle : "Apps",
     // an open dashboard takes the row under its title; the Metrics page keeps its period there
     ...(chosen && chosen !== METRICS_DASHBOARD ? { noScope: true } : {}),
     ...(chosen ? { trail: [openTitle ?? chosen] } : {}),
@@ -1680,8 +1680,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
       <ImportDashboard connectionId={connectionId} onRefused={setImportSaid}
         onImported={(id, title) => { setImportSaid([]); toast.success(`“${title}” read in.`); choose(id); reload(); }} />
       <Button size="sm" variant="secondary" data-testid="custom-app-new-open" onClick={() => setNewAppOpen(true)}
-        title="Describe an app; the model writes the whole page, tested before it is kept">
-        <Icon name="wand" size={14} /> New custom app
+        title="Describe an app; it is composed from the platform's own components, each editable afterwards">
+        <Icon name="wand" size={14} /> New app
       </Button>
       <Button size="sm" variant="default" data-testid="dashboard-new-open" onClick={openNew}><Icon name="plus" size={14} /> Create dashboard</Button>
     </span>

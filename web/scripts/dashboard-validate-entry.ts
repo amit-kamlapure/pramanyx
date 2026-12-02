@@ -35,7 +35,7 @@ async function main(): Promise<void> {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
   const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as
-    { op?: string; spec?: unknown; patches?: unknown; grid?: boolean; structure?: boolean; name?: string;
+    { op?: string; spec?: unknown; patches?: unknown; grid?: boolean; structure?: boolean; pieces?: boolean; name?: string;
       values?: unknown; chosen?: unknown };
   if (payload.op === "vocabulary") {
     process.stdout.write(JSON.stringify(vocabulary()));
@@ -59,7 +59,7 @@ async function main(): Promise<void> {
     return;
   }
   if (payload.op === "grammar") {
-    process.stdout.write(JSON.stringify({ text: grammar({ grid: payload.grid === true, structure: payload.structure === true }) }));
+    process.stdout.write(JSON.stringify({ text: grammar({ grid: payload.grid === true, structure: payload.structure === true, pieces: payload.pieces === true }) }));
     return;
   }
   throw new Error(`unknown op ${JSON.stringify(payload.op)}`);

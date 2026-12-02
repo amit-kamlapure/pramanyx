@@ -25,6 +25,7 @@ describe("a custom app's frame (Arc CA)", () => {
     expect(frameWords({ type: "tried", op: "metric", ok: true, rows: 6 })).toBe("Tried a metric: 6 rows.");
     expect(frameWords({ type: "tested", round: 2, status: "failed", findings: ["a", "b"], kept: "kept", app_id: "x" }))
       .toBe("Page 2 did not pass: 2 findings; fixing them.");
+    expect(frameWords({ type: "refused", round: 1, points: 2 })).toBe("The draft was refused on 2 points; fixing them.");
     expect(frameWords({ type: "end" })).toBe("");
   });
 });

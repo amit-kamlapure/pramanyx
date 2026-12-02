@@ -22,7 +22,9 @@ export function frameWords(frame: AppBuildFrame): string {
     case "started": return "Started.";
     case "reading": return `Reading ${frame.what}.`;
     case "tried": return frame.ok ? `Tried a ${frame.op}: ${frame.rows ?? 0} rows.` : `Tried a ${frame.op}: refused — ${frame.error ?? ""}`;
-    case "refused": return `The page was refused on ${frame.points} point${frame.points === 1 ? "" : "s"}; writing it again.`;
+    case "refused": return `The draft was refused on ${frame.points} point${frame.points === 1 ? "" : "s"}; fixing them.`;
+    case "keeping": return `Checking draft ${frame.round} against the ontology and the rules.`;
+    case "kept": return "Kept. Opening it — every part can be edited in the builder.";
     case "testing": return `Testing page ${frame.round} (${Math.round(frame.bytes / 1024)} KB) in a headless browser.`;
     case "tested": return frame.status === "passed" ? `Page ${frame.round} passed its test and was kept.`
       : `Page ${frame.round} did not pass: ${frame.findings.length} finding${frame.findings.length === 1 ? "" : "s"}; fixing them.`;
@@ -50,7 +52,7 @@ export function NewCustomApp({ connectionId, schema, onClose, onBuilt }: {
         hear: frame => { const said = frameWords(frame); if (said) setLines(l => [...l, said]); },
       });
       setOutcome(built);
-      if (built.built && built.app_id && built.test === "passed") onBuilt(built.app_id);
+      if (built.built && built.app_id) onBuilt(built.app_id);
     } catch (e) {
       if (!leave.current?.signal.aborted) setFailed(e instanceof Error ? e.message : String(e));
     } finally {
@@ -60,10 +62,10 @@ export function NewCustomApp({ connectionId, schema, onClose, onBuilt }: {
 
   return (
     <div data-testid="new-custom-app" style={{ display: "flex", flexDirection: "column", gap: 12, padding: "16px 24px", maxWidth: "none" }}>
-      <div className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>New custom app</div>
+      <div className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>New app</div>
       <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
-        Describe the app. The model writes the whole page; every figure on it comes from the platform, as each reader may see it,
-        and the page is tested in a browser before it is kept. It reaches nobody until it passes and you publish it.
+        Describe the app. It is composed from the platform&apos;s own figures, charts, breakdowns, tables and filters, every one
+        read as each reader may see it — and you can move, resize, change or add any part afterwards in the builder.
       </div>
       <Textarea data-testid="new-custom-app-words" value={words} onChange={e => setWords(e.target.value)} rows={9}
         placeholder={PLACEHOLDER} disabled={busy} maxLength={6000} />
@@ -82,9 +84,9 @@ export function NewCustomApp({ connectionId, schema, onClose, onBuilt }: {
           {lines.map((l, i) => <li key={`${i}-${l.slice(0, 24)}`}>{l}</li>)}
         </ol>
       )}
-      {outcome && outcome.test !== "passed" && (
+      {outcome && !outcome.built && (
         <div className="aug-fs-sm" data-testid="new-custom-app-outcome" style={{ color: "var(--t1)" }}>
-          {outcome.built ? `Kept as a draft that has not passed its test${outcome.findings.length ? ":" : "."}` : (outcome.sentences ?? []).join(" ")}
+          {(outcome.sentences ?? []).join(" ") || "Nothing was kept."}
           {outcome.findings.length > 0 && <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{outcome.findings.map(f => <li key={f}>{f}</li>)}</ul>}
           {outcome.built && outcome.app_id && (
             <div style={{ marginTop: 6 }}><Button size="xs" variant="secondary" onClick={() => onBuilt(outcome.app_id)}>Open the draft</Button></div>

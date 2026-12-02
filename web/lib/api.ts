@@ -3594,8 +3594,11 @@ export async function keepCustomApp(connectionId: string, appId: string, app: {
 export type AppBuildFrame =
   | { type: "started" } | { type: "reading"; what: string }
   | { type: "tried"; op: string; ok: boolean; rows?: number; error?: string }
-  | { type: "refused"; points: number } | { type: "testing"; round: number; bytes: number }
+  | { type: "testing"; round: number; bytes: number }
   | { type: "tested"; round: number; status: string; findings: string[]; kept: string; version?: number; app_id: string }
+  | { type: "keeping"; round: number }
+  | { type: "kept"; round: number; app_id: string; version?: number | null; points: number }
+  | { type: "refused"; round?: number; points: number }
   | { type: "done"; result: AppBuilt } | { type: "failed"; sentences: string[] } | { type: "end" };
 
 /** Arc CA — what became of a build: the app's id, its last verdict, and the model's closing sentence. */

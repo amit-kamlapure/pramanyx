@@ -81,12 +81,16 @@ def _graph_catalog(connection_id: str, schema: Optional[str]) -> dict:
 def catalog_words(connection_id: str, schema: Optional[str] = None) -> str:
     """What there is to ask for, compactly: each entity with its properties by role, its usable links (to-one first),
     its segments and the governed metrics keyed to it — with each metric's label and how it is defined."""
+    from pramanyx.apps.lineage import tables_of
     cat = _graph_catalog(connection_id, schema)
+    tables = tables_of(connection_id, schema)
     lines: list[str] = []
     for t in cat.get("object_types") or []:
         name = t.get("id") or t.get("object_type")
         props = t.get("properties") or {}
-        lines.append(f"## {name} ({t.get('display_name') or name}) — key {t.get('key')}, time {t.get('time') or '—'}")
+        table = tables.get(str(name), "")
+        lines.append(f"## {name} ({t.get('display_name') or name}) — key {t.get('key')}, time {t.get('time') or '—'}"
+                     + (f", table {table} (its properties are its columns)" if table else ""))
         for role, names in props.items():
             if names:
                 lines.append(f"  {role}: {', '.join(names)}")
@@ -280,3 +284,141 @@ def _said(state: dict) -> dict:
     test = last.get("test") or {}
     return {"app_id": state.get("app_id") or "", "version": last.get("version"), "title": last.get("title") or "",
             "test": test.get("status") or "", "findings": test.get("findings") or []}
+
+
+# ── CP-2 (the user's decision, 2026-12-02): an app is COMPOSED from the platform's own components ─────────────────────
+
+COMPOSE_SYSTEM = """You compose ONE app for a person as a DASHBOARD of the platform's own components — figures, governed \
+metric breakdowns, breakdowns that filter the page when clicked, charts, tables of objects and global filters — laid out \
+on sections. It is drawn in the platform's own style with its Vega-Lite charts, and the person can edit every part of it \
+afterwards: move, resize, re-set, add, take off, and filter the page from any breakdown.
+
+How to work: call app_catalog once — it gives the dashboard grammar (every component and its props) and what this \
+connection offers (entities, their properties and tables, links, segments, governed metrics). Call app_try for the \
+queries behind the pieces you plan, as the platform will run them (a MetricBreakdown is a metric with by; an \
+ObjectBreakdown is a query with by; a figure is a query with no by), and fix each until it answers. Then call app_keep \
+with the whole spec. If it is refused, fix EVERY point and call app_keep again. When it is kept, stop and say in one \
+sentence what the app shows.
+
+Compose for the person's purpose: a title naming it, figures across the top, breakdowns and charts beneath, the objects \
+at the bottom, and filters a reader uses to narrow it. Prefer a governed metric (MetricBreakdown) whenever one measures \
+what is asked. Use only entities, paths, metrics, tables and columns the catalog names. Use sections laid out in \
+columns to put things side by side. Titles and labels name things; they never state a figure. When the person asks for \
+something no component can show, compose the rest and say in your closing sentence what is missing."""
+
+
+def compose_tools(connection_id: str, owner: str, *, approved_by: str, built_by: dict, app_id: Optional[str] = None,
+                  schema: Optional[str] = None, hear: Optional[Hear] = None,
+                  stop: Optional[threading.Event] = None) -> tuple[list, dict]:
+    """The composer's tools — the catalog with the dashboard grammar, a call tried, the spec kept — and their state."""
+    from pramanyx.agent.tool_loop import ToolSpec
+    from pramanyx.apps.calls import dispatch
+    from pramanyx.dashboards import validate as _validate
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import Home
+    state: dict[str, Any] = {"app_id": app_id, "keeps": 0, "last": None}
+    say = hear or (lambda frame: None)
+
+    def catalog(_args: dict) -> dict:
+        say({"type": "reading", "what": "the catalog and the dashboard grammar"})
+        return {"grammar": _validate.grammar(pieces=True) or "", "catalog": catalog_words(connection_id, schema),
+                "today": date.today().isoformat()}
+
+    def try_call(args: dict) -> dict:
+        op, call_args = str(args.get("op") or ""), args.get("args") or {}
+        if isinstance(call_args, str):
+            try:
+                call_args = json.loads(call_args)
+            except ValueError:
+                return {"ok": False, "error": "args must be a JSON object"}
+        out = _tried(dispatch(connection_id, op, call_args, schema_name=schema))
+        say({"type": "tried", "op": op, "ok": out["ok"], "rows": out.get("row_count"), "error": out.get("error")})
+        return out
+
+    def keep(args: dict) -> dict:
+        spec = args.get("spec")
+        if isinstance(spec, str):
+            try:
+                spec = json.loads(spec)
+            except ValueError:
+                return {"kept": False, "refused": ["spec must be a JSON object"]}
+        if not isinstance(spec, dict):
+            return {"kept": False, "refused": ["spec must be the whole dashboard, a JSON object"]}
+        if state["keeps"] >= MAX_WRITES:
+            return {"kept": False, "said": f"{MAX_WRITES} drafts were refused already. Stop and say what is left to fix."}
+        state["keeps"] += 1
+        title = versions.title_of(spec) or "App"
+        state["app_id"] = state["app_id"] or app_id_for(title)
+        say({"type": "keeping", "round": state["keeps"]})
+        kept = versions.keep(Home(connection_id, owner, state["app_id"]), spec, approved_by=approved_by,
+                             source=f"composed by {built_by.get('door') or 'a model'}", written_by_model=True)
+        state["last"] = {"status": kept.status, "version": kept.version, "app_id": state["app_id"], "title": title,
+                         "sentences": list(kept.sentences)}
+        say({"type": "kept" if kept.status in (versions.KEPT, versions.UNCHANGED) else "refused",
+             "round": state["keeps"], "points": len(kept.sentences), "app_id": state["app_id"], "version": kept.version})
+        if kept.status in (versions.KEPT, versions.UNCHANGED):
+            return {"kept": True, "app_id": state["app_id"], "version": kept.version,
+                    "said": "Kept. Stop, and say in one sentence what the app shows."}
+        return {"kept": False, "refused": list(kept.sentences),
+                "said": "Not kept. Fix every point and call app_keep again with the whole spec."}
+
+    specs = [
+        ToolSpec(name="app_catalog", run=catalog,
+                 description="The dashboard grammar (every component and its props) and what this connection offers. "
+                             "Call it once, first.",
+                 parameters={"type": "object", "properties": {}}),
+        ToolSpec(name="app_try", run=try_call,
+                 description="Run one query behind a piece you plan (op: metric, query, rows or values), as the person, and "
+                             "see its columns and first rows — or the platform's reason.",
+                 parameters={"type": "object", "properties": {
+                     "op": {"type": "string", "enum": ["metric", "query", "rows", "values"]},
+                     "args": {"type": "object"}}, "required": ["op", "args"]}),
+        ToolSpec(name="app_keep", run=keep,
+                 description="Keep the whole dashboard spec as the person's app. Every piece is checked against the "
+                             "ontology and the rules; a refusal lists every point to fix.",
+                 parameters={"type": "object", "properties": {
+                     "spec": {"type": "object", "description": "The whole dashboard: {root, state?, elements}."}},
+                     "required": ["spec"]}),
+    ]
+    return specs, state
+
+
+def compose(connection_id: str, owner: str, prompt: str, *, approved_by: str, app_id: Optional[str] = None,
+            schema: Optional[str] = None, provider: Any = None, hear: Optional[Hear] = None,
+            stop: Optional[threading.Event] = None, door: str = "the Apps area") -> dict:
+    """Have a model compose an app — a dashboard of the platform's own components — for ``prompt``, kept as a draft version
+    the person can edit in the builder. With ``app_id`` the dashboard that stands is handed over and replaced whole."""
+    from pramanyx.agent.tool_loop import run_tool_loop
+    prompt = (prompt or "").strip()[:MAX_PROMPT]
+    if not prompt:
+        return {"built": False, "sentences": ["Say what the app should show and do."]}
+    if provider is None:
+        from pramanyx.llm.provider import get_provider
+        provider = get_provider("coder")
+    specs, state = compose_tools(connection_id, owner, approved_by=approved_by, app_id=app_id, schema=schema, hear=hear,
+                                 stop=stop, built_by={"door": door, "model": str(getattr(provider, "model", "") or "")})
+    if app_id:
+        from pramanyx.dashboards import versions
+        from pramanyx.dashboards.home import Home
+        live = versions.latest(Home(connection_id, owner, app_id))
+        if live and live.get("spec"):
+            prompt = f"{prompt}\n\nThis changes the app that stands. Its spec as it stands:\n{json.dumps(live['spec'])}"
+    (hear or (lambda f: None))({"type": "started"})
+
+    def on_step(_step: Any) -> None:
+        if stop is not None and stop.is_set():
+            raise _Left()
+
+    try:
+        result = run_tool_loop(provider, COMPOSE_SYSTEM, prompt, specs, max_steps=MAX_STEPS, conn_id=connection_id,
+                               site="apps.compose", on_step=on_step)
+    except _Left:
+        return {"built": False, "sentences": ["Stopped. Nothing more was kept."], **_composed(state)}
+    return {"built": bool(state.get("last") and state["last"]["status"] in ("kept", "unchanged")),
+            "answer": result.answer or "", "stop_reason": result.stop_reason, **_composed(state)}
+
+
+def _composed(state: dict) -> dict:
+    last = state.get("last") or {}
+    return {"app_id": state.get("app_id") or "", "version": last.get("version"), "title": last.get("title") or "",
+            "test": "", "findings": [] if last.get("status") in ("kept", "unchanged") else list(last.get("sentences") or [])}
