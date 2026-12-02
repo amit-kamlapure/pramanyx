@@ -194,13 +194,17 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
         {click?.do === "values" && (
           <div data-testid="query-view-click-values" style={{ display: "grid", gap: 4 }}>
             {values.slice(0, MAX_CLICK_VALUES).map(v => (
-              <Pick key={v.value} label={`${v.label} is set to`} value={click.set?.[v.value] ?? ""} none={`${v.label}: not set by a click`}
+              // each picker says the value it sets: a column alone ("cohort") left a person guessing which (2026-12-03)
+              <div key={v.value} style={{ display: "grid", gridTemplateColumns: "minmax(0, 0.8fr) minmax(0, 1.2fr)", gap: 6, alignItems: "center" }}>
+              <span className="aug-fs-sm" style={{ color: "var(--t2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.label} ←</span>
+              <Pick label={`${v.label} is set to`} value={click.set?.[v.value] ?? ""} none="Not set by a click"
                 options={keeping(columns, click.set?.[v.value])}
                 onPick={col => {
                   const next = { ...(click.set ?? {}) };
                   if (col) next[v.value] = col; else delete next[v.value];
                   if (Object.keys(next).length) set({ on_click: { do: "values", set: next } }, "the values a click sets, chosen by hand");
                 }} />
+              </div>
             ))}
           </div>
         )}
