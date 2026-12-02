@@ -249,3 +249,29 @@ def test_a_chart_drawn_before_the_hosts_theme_is_in_the_house_never_on_vegas_whi
     verdict = app_test.run(CONN, INK)
     said = " ".join(verdict["findings"])
     assert "cannot be read" not in said, said
+
+
+PARTS = """<!doctype html><html><head><title>P</title></head><body>
+<div data-pramanyx-block="out" data-pramanyx-label="Orders in parts" data-pramanyx-query="part"><p id="out">waiting</p></div>
+<script>
+const q = Pramanyx.query('part', {object_type: 'Order', measures: [{agg: 'count', name: 'orders'}], by: ['status']});
+(async () => {
+  const statuses = (await Pramanyx.values('Order.status')).records.map(r => r.status).slice(0, 3);
+  // one query, run at once in parts — each part must answer with its own rows
+  const parts = await Promise.all(statuses.map(s => q.run({filters: [{path: 'status', op: '=', value: s}]})));
+  parts.forEach((p, i) => {
+    const got = p.records.map(r => r.status);
+    if (got.length !== 1 || got[0] !== statuses[i]) throw new Error('part ' + statuses[i] + ' answered ' + JSON.stringify(got));
+  });
+  document.getElementById('out').textContent = 'parts ' + parts.length;
+})();
+</script></body></html>"""
+
+
+@needs_browser
+def test_one_query_run_at_once_in_parts_answers_each_part_with_its_own_rows(served):
+    """2026-12-02: Cohort Retention read its cohorts in parts; an overtaken run answered with the newest run's answer, and
+    every part showed the 2019 cohorts."""
+    verdict = app_test.run(CONN, PARTS)
+    said = " ".join(verdict["findings"])
+    assert "answered" not in said and verdict["status"] == app_test.PASSED, said

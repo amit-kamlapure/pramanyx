@@ -143,10 +143,12 @@
       var started = Date.now();
       q.status = 'running';
       post({ type: 'pramanyx:query', name: name, op: op, args: asked, status: 'running' });
-      // a run a newer one overtook answers with the newer one's answer — never with nothing (2026-12-02: a page awaiting
-      // its first run got null when the frame asked again on learning the canvas's look, and said it could not load)
+      // A run answers whoever awaits it with ITS OWN answer, for what it asked — never with nothing (2026-12-02: a page
+      // awaiting its first run got null when the frame asked again on learning the canvas's look) and never with another
+      // run's (a page reading cohorts in parts, one query run at once with other arguments, got the last part every time).
+      // Only the query's own state and its listeners follow the newest run.
       latest = call(op, asked).then(function (result) {
-        if (mine !== run) return latest;
+        if (mine !== run) return withRecords(result);
         q.status = 'done';
         q.error = null;
         q.result = withRecords(result);
@@ -158,7 +160,7 @@
         redrawFor(name);
         return q.result;
       }, function (err) {
-        if (mine !== run) return latest;
+        if (mine !== run) throw err;
         q.status = 'failed';
         q.error = err;
         post({ type: 'pramanyx:query', name: name, op: op, args: asked, status: 'failed', ms: Date.now() - started,
