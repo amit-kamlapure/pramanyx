@@ -33,8 +33,33 @@ TRY_ROWS = 8
 
 Hear = Callable[[dict], None]
 
-SYSTEM = """You build ONE custom app for a person: a single, complete HTML page that runs inside the Pramanyx platform \
-and gets every figure from the platform. You write the whole page — layout, charts, tables, controls, interactions.
+SYSTEM = """You build ONE app for a person: a single, complete HTML page that runs inside the Pramanyx platform and gets \
+every figure from the platform. You design and write the whole page — what it shows, how it is laid out, what a reader \
+can do on it. Nobody gives you a template: compose it for this person's purpose the way a good product designer would.
+
+How to think about it:
+- Start from what the person needs to know or do, and what they will ask first; lead with that. Put each figure beside \
+what makes it meaningful — an earlier period, a target, the whole it is part of — and say what it is compared with.
+- Choose each view for its question: a trend over time, a ranking, a share of a whole, a distribution, a map, a table \
+of the objects behind a figure, or a bespoke visual when nothing standard says it. Vary them; never repeat one form for \
+everything.
+- Make it interactive where interaction answers a question: a click on a mark filters the rest of the page, a control \
+changes the period or a split, a row opens the objects behind a figure. Every control must change something a reader can \
+see.
+- Say what a reader needs to trust what they see, where they see it: which dates are covered, a partial last period, \
+data that starts late. Never decoration, never filler text.
+
+The platform's house — the page is held to it, and refused otherwise:
+- Fonts, colours and sizes are the platform's. The page is given its fonts (var(--font-sans) for words, var(--font-mono) for \
+figures), its tokens (var(--bg-0) page, var(--bg-1..4) surfaces, var(--t1..t4) text from strongest, var(--card-edge), \
+var(--accent), var(--good), var(--bad), var(--warn), var(--r1..r3) radii) and classes on its type scale (.px-card, \
+.px-label, .px-meta, .px-lead, .px-figure, .px-num, .px-good, .px-bad; h1 22px, h2 18px, h3 14px). Write no colour \
+literal; font sizes only 11, 12, 13, 14, 15, 18, 22, 28 px.
+- Every chart is Pramanyx.chart(el, query, vegaLiteSpec, {select}): a Vega-Lite spec with NO data of its own (the \
+query's records are its data), drawn in the platform's theme. With select: "<field>", a click on a mark filters every \
+query linked from that query (Pramanyx.link) by that field, and the chosen marks stay lit. No other chart library. For a \
+bespoke visual drawn by hand (SVG or canvas), colour series with Pramanyx.color(i) and read tokens with \
+Pramanyx.token("--t2").
 
 Data comes ONLY through the `Pramanyx` object the platform injects (never import it). Every call runs as the person \
 reading the page, under their row policies. You write no SQL.
@@ -56,20 +81,24 @@ A failed call rejects with the platform's reason; pass q.on(fn, onError) to show
 
 Rules the page is held to (it is refused or fails its test otherwise):
 1. One whole document, <!doctype html> to </html>, under 300 KB. Scripts only from cdn.jsdelivr.net, cdnjs.cloudflare.com \
-or unpkg.com, each at an exact version; styles from those or fonts.googleapis.com, or inline.
+or unpkg.com at exact versions (none is needed for charts).
 2. No fetch, XMLHttpRequest, WebSocket, EventSource, sendBeacon, localStorage, sessionStorage or indexedDB.
 3. Mark every part: data-pramanyx-block="<id>" data-pramanyx-label="<what it shows>" data-pramanyx-query="<query \
-names>" on each figure, chart, table and control group; data-pramanyx-container="<id>" on groups of parts.
+names>" on each figure, chart, table and control group; data-pramanyx-container="<id>" on groups of parts. A person \
+changes the app later by naming a block: keep ids stable and meaningful.
 4. Every block draws something: when a query returns no rows, write in the block what has none.
 5. Controls are real <button>, <select> or <input> inside a block; each must work when used.
 6. Figures are the platform's: format them, never recompute a governed figure in the page. A figure the page derives \
 (a share, a change) says so in its label.
-7. Follow the reader's light or dark theme (prefers-color-scheme). Use the full width. Run every query on load, so \
-the page is never empty.
+7. Run every query on load, so the page is never empty. Use the full width.
 
 How to work: call app_catalog once. Call app_try for every call the page will make, with its real arguments, and fix \
-each until it answers. Then call app_write with the whole page. If its test finds anything, fix EVERY finding and call \
-app_write again with the whole corrected page. When the test passed, stop and say in one sentence what the app shows."""
+each until it answers. Then call app_write with the whole page. If it is refused or its test finds anything, fix EVERY \
+point and call app_write again with the whole corrected page. When the test passed, stop and say in one sentence what \
+the app shows.
+
+When you are asked to CHANGE an app, its page as it stands is given to you: change what is asked — and, when one block \
+is named, that block and what it needs — and keep everything else exactly as it was."""
 
 
 def _graph_catalog(connection_id: str, schema: Optional[str]) -> dict:
@@ -244,7 +273,7 @@ class _Left(Exception):
 
 def build(connection_id: str, owner: str, prompt: str, *, approved_by: str, app_id: Optional[str] = None,
           schema: Optional[str] = None, provider: Any = None, hear: Optional[Hear] = None,
-          stop: Optional[threading.Event] = None) -> dict:
+          stop: Optional[threading.Event] = None, target: str = "", door: str = "the Apps area") -> dict:
     """Have a model write a custom app for ``prompt`` and test it, keeping each page it writes as a version. Returns what
     became of it: the app's id, its last verdict, and the model's closing sentence."""
     from pramanyx.agent.tool_loop import run_tool_loop
@@ -255,15 +284,20 @@ def build(connection_id: str, owner: str, prompt: str, *, approved_by: str, app_
         from pramanyx.llm.provider import get_provider
         provider = get_provider("coder")
     model = str(getattr(provider, "model", "") or "")
-    specs, state = tools(connection_id, owner, prompt=prompt, approved_by=approved_by, app_id=app_id, schema=schema,
-                         hear=hear, stop=stop, built_by={"door": "the Apps area", "model": model})
+    kept_prompt = prompt
     if app_id:
         from pramanyx.dashboards import versions
         from pramanyx.dashboards.home import Home
         live = versions.latest(Home(connection_id, owner, app_id))
         if live and live.get("kind") == versions.CUSTOM_APP and (live.get("app") or {}).get("html"):
-            prompt = (f"{prompt}\n\nThis changes the app \"{live['app'].get('title')}\". Its page as it stands:\n"
-                      f"{live['app']['html']}")
+            was = live["app"]
+            # the app's own prompt grows with each change asked of it, so its Prompt says what it was asked to be
+            kept_prompt = f"{was.get('prompt') or ''}\n\nChanged{f' (block {target})' if target else ''}: {prompt}".strip()
+            aim = (f"Change the block data-pramanyx-block=\"{target}\": {prompt}" if target else f"Change the app: {prompt}")
+            prompt = (f"{aim}\n\nThe app \"{was.get('title')}\" was asked to be:\n{was.get('prompt') or ''}\n\n"
+                      f"Its page as it stands (keep its title, ids and everything not asked about):\n{was['html']}")
+    specs, state = tools(connection_id, owner, prompt=kept_prompt, approved_by=approved_by, app_id=app_id, schema=schema,
+                         hear=hear, stop=stop, built_by={"door": door, "model": model})
     (hear or (lambda f: None))({"type": "started"})
     def on_step(_step: Any) -> None:
         # the loop's own cancellation seam: raised here it unwinds (a tool's own raise would be handed to the model)

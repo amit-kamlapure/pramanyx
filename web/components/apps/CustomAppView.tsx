@@ -13,8 +13,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { TabStrip } from "@/components/ui/tab-strip";
+import { Textarea } from "@/components/ui/textarea";
+import { frameWords } from "@/components/apps/NewCustomApp";
 import { withUniqueKeys } from "@/lib/listKeys";
-import { appCall, appLineage, getAppsHost, testCustomApp, type AppLineage, type AppsHost, type CustomApp, type CustomAppPart,
+import { buildVegaConfig, readVegaTokens } from "@/components/charts/vega/config";
+import { watchTheme } from "@/components/charts/vega/themeWatch";
+import { appCall, appLineage, buildCustomApp, getAppsHost, testCustomApp, type AppLineage, type AppsHost, type CustomApp, type CustomAppPart,
          type DashboardVersion } from "@/lib/api";
 
 /** The page with its content policy and the SDK first, as its frame runs it — the same placing as `apps/sdk.py`. */
@@ -26,6 +30,25 @@ export function framedPage(page: string, host: AppsHost): string {
   const html = /<html\b[^>]*>/i.exec(page);
   if (html) return page.slice(0, html.index + html[0].length) + `<head>${first}</head>` + page.slice(html.index + html[0].length);
   return `<!doctype html><html><head>${first}</head><body>${page}</body></html>`;
+}
+
+/** The tokens a page is given, by the names it writes (`pramanyx/apps/sdk.js`'s house layer). */
+const HOUSE_VARS = ["--bg-0", "--bg-1", "--bg-2", "--bg-3", "--bg-4", "--t1", "--t2", "--t3", "--t4", "--card-edge", "--accent",
+  "--accent-text", "--r1", "--r2", "--r3"] as const;
+
+/** The house as the page should wear it now: the live token values, the sign pair, and the platform's Vega-Lite config. */
+export function houseNow(): { vars: Record<string, string>; vega: Record<string, unknown>; mode: string } {
+  const root = getComputedStyle(document.documentElement);
+  const vars: Record<string, string> = {};
+  for (const name of HOUSE_VARS) {
+    const v = root.getPropertyValue(name).trim();
+    if (v) vars[name] = v;
+  }
+  const tokens = readVegaTokens();
+  vars["--good"] = tokens.sign.pos;
+  vars["--bad"] = tokens.sign.neg;
+  const mode = document.documentElement.classList.contains("light") || document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  return { vars, vega: buildVegaConfig(tokens), mode };
 }
 
 /** One query the page made, as it last went. */
@@ -67,6 +90,17 @@ export function CustomAppFrame({ connectionId, html, title, onLog }: {
   }, []);
 
   const tell = useCallback((next: PageLog) => { log.current = next; onLog?.(next); }, [onLog]);
+
+  // the house: sent when the page is ready, and again whenever the app turns light or dark
+  useEffect(() => {
+    const send = () => frame.current?.contentWindow?.postMessage({ type: "pramanyx:house", ...houseNow() }, "*");
+    const stop = watchTheme(send);
+    const onReady = (event: MessageEvent) => {
+      if (frame.current && event.source === frame.current.contentWindow && (event.data as { type?: string })?.type === "pramanyx:ready") send();
+    };
+    window.addEventListener("message", onReady);
+    return () => { stop(); window.removeEventListener("message", onReady); };
+  }, [html]);
 
   useEffect(() => {
     tell(EMPTY_LOG);
@@ -122,6 +156,8 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
   const [tab, setTab] = useState<InspectTab>("overview");
   const [testing, setTesting] = useState(false);
   const [testSaid, setTestSaid] = useState("");
+  // a block picked in Structure, to ask a change of
+  const [picked, setPicked] = useState("");
   if (!app?.html) {
     return <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>This app has no page.</div>;
   }
@@ -217,9 +253,20 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
               </div>
             )) : <div>The page has made no query yet.</div>)}
             {tab === "lineage" && <LineageList connectionId={connectionId} queries={queries} />}
-            {tab === "structure" && <StructureTree parts={pageLog.structure.length ? pageLog.structure : test?.structure ?? []} />}
+            {tab === "structure" && (
+              <>
+                <StructureTree parts={pageLog.structure.length ? pageLog.structure : test?.structure ?? []} picked={picked}
+                  onPick={id => setPicked(p => (p === id ? "" : id))} />
+                {picked && (
+                  <AskChange key={picked} connectionId={connectionId} appId={appId} target={picked} onChanged={onChanged}
+                    placeholder={`What should change in “${picked}”? e.g. make it a weekly line against last year, and let a click filter the page`} />
+                )}
+              </>
+            )}
             {tab === "prompt" && (
               <>
+                <AskChange connectionId={connectionId} appId={appId} target="" onChanged={onChanged}
+                  placeholder="Ask for a change to the whole app, e.g. add a country filter, and show returns beside revenue" />
                 <div style={{ whiteSpace: "pre-wrap", color: "var(--t1)" }} data-testid="custom-app-prompt">{app.prompt || "No prompt was kept with this app."}</div>
                 {app.built_by && Object.keys(app.built_by).length > 0 && (
                   <div style={{ color: "var(--t3)" }}>
@@ -320,12 +367,54 @@ function LineageList({ connectionId, queries }: { connectionId: string; queries:
   );
 }
 
-function StructureTree({ parts }: { parts: CustomAppPart[] }) {
+/** Ask for a change — to the whole app, or to one block of it — written by the model, tested, kept as the next version. */
+function AskChange({ connectionId, appId, target, onChanged, placeholder }: {
+  connectionId: string; appId: string; target: string; onChanged: () => void; placeholder: string;
+}) {
+  const [words, setWords] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [lines, setLines] = useState<string[]>([]);
+  const [said, setSaid] = useState("");
+  const ask = async () => {
+    setBusy(true); setLines([]); setSaid("");
+    try {
+      const out = await buildCustomApp(connectionId, words, { appId, target,
+        hear: f => { const w = frameWords(f); if (w) setLines(l => [...l, w]); } });
+      if (out.built) { setWords(""); onChanged(); }
+      setSaid(out.test === "passed" ? "Changed, tested and kept as the next version."
+        : out.findings.length ? `Kept as a draft; its test found: ${out.findings.slice(0, 2).join(" ")}` : (out.sentences ?? []).join(" "));
+    } catch (e) {
+      setSaid(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div data-testid="custom-app-ask" style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+      <Textarea value={words} onChange={e => setWords(e.target.value)} rows={3} placeholder={placeholder} disabled={busy} />
+      <div>
+        <Button size="xs" variant="secondary" disabled={busy || words.trim().length < 4} onClick={ask}>
+          <Icon name="wand" size={13} /> {busy ? "Changing…" : target ? "Change this block" : "Change the app"}
+        </Button>
+      </div>
+      {lines.length > 0 && <div style={{ color: "var(--t3)" }}>{lines[lines.length - 1]}</div>}
+      {said && <div>{said}</div>}
+    </div>
+  );
+}
+
+function StructureTree({ parts, picked, onPick }: { parts: CustomAppPart[]; picked?: string; onPick?: (id: string) => void }) {
   if (!parts.length) return <div>The page marks no parts yet.</div>;
   const children = (parent: string) => parts.filter(p => (p.parent || "") === parent);
   const row = (p: CustomAppPart, depth: number): React.ReactNode => (
     <div key={`${p.kind}:${p.id}`}>
-      <div data-testid="custom-app-part" style={{ paddingLeft: depth * 14, display: "flex", gap: 6, alignItems: "baseline" }}>
+      <div data-testid="custom-app-part" role={onPick ? "button" : undefined} tabIndex={onPick ? 0 : undefined}
+        aria-pressed={onPick ? picked === p.id : undefined}
+        onClick={onPick ? () => onPick(p.id) : undefined}
+        onKeyDown={onPick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(p.id); } } : undefined}
+        title={onPick ? "Pick this part to ask for a change to it" : undefined}
+        style={{ paddingLeft: depth * 14, display: "flex", gap: 6, alignItems: "baseline", cursor: onPick ? "pointer" : undefined,
+          borderRadius: "var(--r2)", background: picked === p.id ? "var(--accent-a3)" : undefined }}>
         <span style={{ color: "var(--t3)", textTransform: "uppercase", fontSize: 11, letterSpacing: "0.04em" }}>{p.kind}</span>
         <span style={{ color: "var(--t1)" }}>{p.id}</span>
         <span>{p.label}</span>

@@ -64,8 +64,9 @@ export function NewCustomApp({ connectionId, schema, onClose, onBuilt }: {
     <div data-testid="new-custom-app" style={{ display: "flex", flexDirection: "column", gap: 12, padding: "16px 24px", maxWidth: "none" }}>
       <div className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>New app</div>
       <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
-        Describe the app. It is composed from the platform&apos;s own figures, charts, breakdowns, tables and filters, every one
-        read as each reader may see it — and you can move, resize, change or add any part afterwards in the builder.
+        Describe the app: who it is for, what they decide with it, what they click. The model designs and writes it in the
+        platform&apos;s own look and charts, every figure read as each reader may see it, and tests it before it is kept. Ask for
+        changes afterwards — to the whole app, or to any part of it from Inspect.
       </div>
       <Textarea data-testid="new-custom-app-words" value={words} onChange={e => setWords(e.target.value)} rows={9}
         placeholder={PLACEHOLDER} disabled={busy} maxLength={6000} />

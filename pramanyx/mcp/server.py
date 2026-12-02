@@ -645,12 +645,13 @@ async def app_build(
                                               "anything they settled with you since: figures, breakdowns, charts, tables, "
                                               "filters, what a click does.")],
     app_id: Annotated[str, Field(description="An app of theirs to change, by the id app_build returned; empty for a new app.")] = "",
+    block: Annotated[str, Field(description="When changing one part of it: that part's block id, as the app's Structure names it.")] = "",
 ) -> dict:
-    """When the person asks you to BUILD an app, a dashboard or an interactive view of their data: the platform composes it
-    from its own components — figures, governed metric breakdowns, breakdowns that filter the page, charts, tables, filters —
-    as an ordinary dashboard they can edit afterwards (move, resize, change, add any part). Takes minutes. Returns its id and
-    name, or what could not be composed; say what it shows and that it is in Apps under its name."""
-    return await _client.app_build(connection, request, app_id)
+    """When the person asks you to BUILD an app, a dashboard or an interactive view of their data — or to change one: the
+    platform's builder designs and writes the whole page in the platform's house (its fonts, tokens, Vega-Lite charts),
+    every figure from the platform, tested in a browser before it is kept. Takes minutes. Returns its id, name and test;
+    say what it shows and that it is in Apps under its name, where they can inspect it and ask for changes."""
+    return await _client.app_build(connection, request, app_id, block)
 
 
 @mcp.tool()

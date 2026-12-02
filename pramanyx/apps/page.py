@@ -41,6 +41,16 @@ _NETWORK = {
 }
 _STORAGE = re.compile(r"\b(localStorage|sessionStorage|indexedDB)\b")
 _BLOCK = re.compile(r"\bdata-pramanyx-block\s*=")
+#: The house (the user, 2026-12-02: "Our team design styles, font selections font sizes are not followed"; "The chart style
+#: is also not Vega Light"): charts through Pramanyx.chart in the platform's Vega-Lite theme, colours as tokens, the
+#: platform's two fonts, sizes on its type scale.
+_OTHER_CHARTS = re.compile(r"(echarts|chart\.js|chartjs|apexcharts|highcharts|plotly|recharts|nvd3|billboard|amcharts|"
+                           r"google\.visualization|frappe-charts|c3\.min|vega-embed)", re.I)
+_RAW_COLOR = re.compile(r"(#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|lab|lch)\(\s*[0-9.])")
+_FONT_FAMILY = re.compile(r"font-family\s*:\s*([^;\"'}]+)", re.I)
+_FONT_SIZE = re.compile(r"font-size\s*:\s*([0-9.]+)(px|rem|em|pt)\b", re.I)
+#: The type scale (`web/styles/type.css`): every size a page may set.
+TYPE_SCALE = (11, 12, 13, 14, 15, 18, 22, 28, 34, 40)
 _DOCUMENT = re.compile(r"<html\b", re.I)
 
 
@@ -109,6 +119,25 @@ def read(html: str) -> Read:
     if stored:
         refused.append(f"The page uses {', '.join(stored)}, which a custom app's frame does not have (it has no "
                        "origin of its own). Keep the page's state in its own variables.")
+    others = sorted({m.group(1).lower() for m in _OTHER_CHARTS.finditer(text)})
+    if others:
+        refused.append(f"The page uses another chart library ({', '.join(others)}). Draw every chart with "
+                       "Pramanyx.chart(el, query, vegaLiteSpec, {select}) — the platform's Vega-Lite, in its own theme.")
+    colors = sorted(set(m.group(1) for m in _RAW_COLOR.finditer(text)))
+    if colors:
+        refused.append(f"The page writes its own colours ({', '.join(colors[:5])}{'…' if len(colors) > 5 else ''}). Use the "
+                       "platform's tokens — var(--bg-0..4), var(--t1..t4), var(--card-edge), var(--accent), var(--good), "
+                       "var(--bad), var(--warn) — or Pramanyx.color(i) for a series a chart does not colour itself.")
+    families = sorted({f.strip() for f in _FONT_FAMILY.findall(text)
+                       if not re.fullmatch(r"(var\(--font-(sans|mono)\)|inherit)", f.strip())})
+    if families:
+        refused.append(f"The page sets its own fonts ({', '.join(families[:3])}). Use var(--font-sans) for words and "
+                       "var(--font-mono) for figures, or leave the house's.")
+    sizes = sorted({f"{n}{u}" for n, u in _FONT_SIZE.findall(text)
+                    if u.lower() != "px" or float(n) not in TYPE_SCALE})
+    if sizes:
+        refused.append(f"The page sets font sizes off the type scale ({', '.join(sizes[:5])}). Sizes are "
+                       f"{', '.join(str(n) for n in TYPE_SCALE)} px.")
     blocks = len(_BLOCK.findall(text))
     if not blocks:
         refused.append("No part of the page is marked. Put data-pramanyx-block=\"<id>\" and data-pramanyx-label=\"<what "

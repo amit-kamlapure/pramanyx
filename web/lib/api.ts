@@ -3615,11 +3615,12 @@ export interface AppBuilt {
 
 /** ⚑ Spends model calls. A custom app written whole by the platform's model from the person's words, each page tested
  *  before it is kept, heard as it happens. Leaving (the signal) stops the spending at the next step. */
-export async function buildCustomApp(connectionId: string, prompt: string, opts: { appId?: string; schema?: string;
+export async function buildCustomApp(connectionId: string, prompt: string, opts: { appId?: string; target?: string; schema?: string;
   signal?: AbortSignal; hear?: (frame: AppBuildFrame) => void } = {}): Promise<AppBuilt> {
   const res = await fetch(`${getApiBase()}/apps/custom/build/stream?connection_id=${encodeURIComponent(connectionId)}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, signal: opts.signal,
-    body: JSON.stringify({ connection_id: connectionId, prompt, app_id: opts.appId ?? "", schema_name: opts.schema || null }),
+    body: JSON.stringify({ connection_id: connectionId, prompt, app_id: opts.appId ?? "", target: opts.target ?? "",
+      schema_name: opts.schema || null }),
   });
   if (!res.ok || !res.body) throw new Error(fastApiError(await res.json().catch(() => ({})), "The app could not be built"));
   let built: AppBuilt | null = null;

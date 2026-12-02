@@ -13,7 +13,7 @@ from pramanyx.dashboards import sharing, versions
 from pramanyx.dashboards.home import Home
 
 PAGE = """<!doctype html><html><head><title>Orders</title>
-<script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js"></script></head>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script></head>
 <body><div data-pramanyx-block="orders" data-pramanyx-label="Orders this month" data-pramanyx-query="orders"></div>
 <script>Pramanyx.query('orders', {object_type: 'Order', measures: [{agg: 'count'}]}).run()</script></body></html>"""
 
@@ -150,3 +150,19 @@ def test_the_frame_has_no_network_and_loads_only_from_the_allowed_cdns():
     assert "https://cdn.jsdelivr.net" in policy and "form-action 'none'" in policy
     assert page.read(PAGE).accepted and page.read(PAGE).blocks == 1
     assert not page.read(PAGE.replace("Pramanyx.query", "window.query")).noted == ()
+
+
+def test_a_page_is_held_to_the_house_its_fonts_sizes_colours_and_charts():
+    """The user, 2026-12-02: "Our team design styles, font selections font sizes are not followed … The chart style is also
+    not Vega Light, which we have everywhere else."
+    """
+    off = PAGE.replace("<title>Orders</title>", "<title>Orders</title><style>h1{font-family:Georgia;font-size:17px;"
+                       "color:#ff0044}</style><script src='https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js'>"
+                       "</script>")
+    said = " ".join(page.read(off).refused)
+    for token in ("another chart library (echarts)", "its own colours (#ff0044)", "its own fonts (Georgia)",
+                  "off the type scale (17px)"):
+        assert token in said, token
+    house = PAGE.replace("<title>Orders</title>", "<title>Orders</title><style>h1{font-family:var(--font-mono);"
+                         "font-size:22px;color:var(--t1)}</style>")
+    assert page.read(house).accepted

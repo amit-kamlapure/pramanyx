@@ -127,6 +127,8 @@ class BuildBody(BaseModel):
     prompt: str
     #: An app to change: its page is handed to the model with the words. Empty for a new app.
     app_id: str = ""
+    #: One block of it the change is about, by its data-pramanyx-block id (picked in Inspect's Structure).
+    target: str = ""
     schema_name: Optional[str] = None
 
 
@@ -137,7 +139,7 @@ def build_custom_app(request: Request, body: BuildBody):
     the next step; what was kept stays a draft, and reaches nobody until its page passed and the person publishes it."""
     from fastapi.responses import StreamingResponse
 
-    from pramanyx.apps.build import compose
+    from pramanyx.apps.build import build
     from pramanyx.dashboards.ask import stream_of
     from pramanyx.dashboards.home import person_of, valid_id
     from pramanyx.security.authz import acting_person, caller, get_principal
@@ -146,9 +148,11 @@ def build_custom_app(request: Request, body: BuildBody):
     owner = person_of(request)
     approved_by = acting_person(get_principal(request)) or f"user:{caller()}"
     return StreamingResponse(
-        # Arc CA, CP-2 (the user, 2026-12-02): an app is composed from the platform's own components, editable after
-        stream_of(lambda hear, stop: compose(body.connection_id, owner, body.prompt, approved_by=approved_by,
-                                             app_id=body.app_id or None, schema=body.schema_name, hear=hear, stop=stop)),
+        # the model writes the whole page in the platform's house, and a change is asked for in words, of the app or one
+        # block of it (the user, 2026-12-02, after anfra: the model composes; the platform governs and tests)
+        stream_of(lambda hear, stop: build(body.connection_id, owner, body.prompt, approved_by=approved_by,
+                                           app_id=body.app_id or None, schema=body.schema_name, hear=hear, stop=stop,
+                                           target=body.target)),
         media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
@@ -170,13 +174,13 @@ def apps_lineage(body: LineageBody) -> dict:
 
 @router.post("/apps/compose")
 def compose_app(request: Request, body: BuildBody) -> dict:
-    """⚑ Spends model calls. The same composer as the Apps area's New app, answered once it is done — the Coworker's door
-    (`app_build`). What it composes is an ordinary dashboard of the platform's own pieces, kept as a draft, editable."""
-    from pramanyx.apps.build import compose
+    """⚑ Spends model calls. The same builder as the Apps area's New app, answered once it is done — the Coworker's door
+    (`app_build`): the page written whole in the platform's house, tested before it is kept, changed later by asking."""
+    from pramanyx.apps.build import build
     from pramanyx.dashboards.home import person_of, valid_id
     from pramanyx.security.authz import acting_person, caller, get_principal
     if body.app_id and not valid_id(body.app_id):
         raise HTTPException(status_code=422, detail="An app's id is lowercase letters, digits and dashes, at most 48.")
-    return compose(body.connection_id, person_of(request), body.prompt, schema=body.schema_name,
-                   approved_by=acting_person(get_principal(request)) or f"user:{caller()}", app_id=body.app_id or None,
-                   door="the Coworker")
+    return build(body.connection_id, person_of(request), body.prompt, schema=body.schema_name,
+                 approved_by=acting_person(get_principal(request)) or f"user:{caller()}", app_id=body.app_id or None,
+                 target=body.target, door="the Coworker")

@@ -169,6 +169,114 @@
       });
   }
 
+
+  // ── the house (Arc CA, 2026-12-02 — the user: "Our team design styles, font selections font sizes are not followed";
+  //    "The chart style is also not Vega Light, which we have everywhere else") ──────────────────────────────────────
+  // The page is given the platform's fonts, its tokens (live values sent by the host, re-sent when the theme flips) and a
+  // few classes on the type scale. Charts are drawn with the platform's own Vega-Lite theme. Composition stays the page's.
+  var HOUSE_CSS = [
+    ':root{--bg-0:#111113;--bg-1:#18191b;--bg-2:#1d1e21;--bg-3:#232428;--bg-4:#2b2d31;--t1:#ededef;--t2:#b0b4ba;--t3:#7c7f86;',
+    '--t4:#5c5f66;--card-edge:#2e3035;--accent:#8e7cf0;--accent-text:#b9adff;--good:#3dd68c;--bad:#ff6369;--warn:#ffb224;',
+    '--r1:3px;--r2:4px;--r3:8px;--font-sans:"Source Sans 3",system-ui,sans-serif;--font-mono:"JetBrains Mono",ui-monospace,monospace;',
+    'color-scheme:dark}',
+    'html,body{margin:0;background:var(--bg-0);color:var(--t1);font-family:var(--font-sans);font-size:13px;line-height:1.45}',
+    'h1{font-size:22px;font-weight:600;margin:0}h2{font-size:18px;font-weight:600;margin:0}h3{font-size:14px;font-weight:600;margin:0}',
+    '.px-card{background:var(--bg-2);border:1px solid var(--card-edge);border-radius:var(--r3);padding:14px 16px;min-width:0}',
+    '.px-label{font-size:12px;color:var(--t2)}.px-meta{font-size:11px;color:var(--t3)}.px-lead{font-size:14px;color:var(--t2)}',
+    '.px-figure{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:22px;font-weight:500}',
+    '.px-num{font-family:var(--font-mono);font-variant-numeric:tabular-nums}.px-good{color:var(--good)}.px-bad{color:var(--bad)}',
+    'button,select,input{font:inherit;font-size:12px;color:var(--t1);background:var(--bg-3);border:1px solid var(--card-edge);',
+    'border-radius:var(--r2);padding:5px 10px}button{cursor:pointer}button[aria-pressed="true"]{background:var(--accent);',
+    'border-color:var(--accent);color:var(--bg-0)}table{border-collapse:collapse;width:100%}th{font-weight:500;color:var(--t2);',
+    'font-size:12px;text-align:left}td,th{padding:6px 8px;border-bottom:1px solid var(--card-edge)}'
+  ].join('');
+  var vegaConfig = null;
+  var charts = [];
+
+  function addHead(tag, attrs, text) {
+    var el = document.createElement(tag);
+    Object.keys(attrs).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+    if (text) el.textContent = text;
+    (document.head || document.documentElement).appendChild(el);
+    return el;
+  }
+  addHead('link', { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap' });
+  var houseStyle = addHead('style', { id: 'pramanyx-house' }, HOUSE_CSS);
+  // the page's own styles come after the house's, so it composes on top of them
+  if (document.head && document.head.firstChild !== houseStyle) document.head.insertBefore(houseStyle, document.head.firstChild);
+
+  window.addEventListener('message', function (event) {
+    var m = event.data;
+    if (!m || m.type !== 'pramanyx:house') return;
+    var vars = m.vars || {};
+    Object.keys(vars).forEach(function (k) { if (/^--[a-z0-9-]+$/.test(k)) document.documentElement.style.setProperty(k, vars[k]); });
+    if (m.mode) document.documentElement.style.colorScheme = m.mode;
+    if (m.vega) { vegaConfig = m.vega; charts.forEach(function (c) { c.draw(); }); }
+  });
+
+  var vegaLoading = null;
+  function loadVega() {
+    if (window.vega && window.vegaLite) return Promise.resolve();
+    if (vegaLoading) return vegaLoading;
+    function script(src) {
+      return new Promise(function (resolve, reject) {
+        var el = document.createElement('script');
+        el.src = src; el.onload = resolve; el.onerror = function () { reject(new Error('could not load ' + src)); };
+        document.head.appendChild(el);
+      });
+    }
+    vegaLoading = script('https://cdn.jsdelivr.net/npm/vega@6.4.0/build/vega.min.js')
+      .then(function () { return script('https://cdn.jsdelivr.net/npm/vega-lite@6.5.0/build/vega-lite.min.js'); });
+    return vegaLoading;
+  }
+
+  // Pramanyx.chart(el, query, spec, {select: 'field'}) — the query's records drawn by a Vega-Lite spec (no data of its own:
+  // the records are its data), in the platform's theme. With `select`, a click on a mark filters the page by that field
+  // (the query must be linked: Pramanyx.link(query, [...others], path)); the chosen marks stay lit, the rest dim.
+  function chart(el, query, spec, opts) {
+    if (!el || !query || !spec) throw PramanyxError('chart needs an element, a query and a Vega-Lite spec', 'chart');
+    opts = opts || {};
+    var chosen = [];
+    var view = null;
+    var records = null;
+    var c = {
+      draw: function () {
+        if (!records) return;
+        loadVega().then(function () {
+          var vl = JSON.parse(JSON.stringify(spec));
+          vl.data = { values: records };
+          if (!vl.width) vl.width = 'container';
+          if (!vl.height) vl.height = Math.max(160, (el.clientHeight || 240) - 8);
+          vl.autosize = vl.autosize || { type: 'fit', contains: 'padding' };
+          if (opts.select && chosen.length && vl.encoding) {
+            vl.encoding.opacity = { condition: { test: 'indexof(' + JSON.stringify(chosen) + ', datum[' + JSON.stringify(opts.select) + ']) >= 0', value: 1 }, value: 0.3 };
+          }
+          var compiled = window.vegaLite.compile(vl, { config: vegaConfig || {} }).spec;
+          if (view) view.finalize();
+          view = new window.vega.View(window.vega.parse(compiled), { renderer: 'svg', container: el, hover: true });
+          if (opts.select) {
+            view.addEventListener('click', function (_e, item) {
+              var d = item && item.datum;
+              if (!d || d[opts.select] === undefined) return;
+              var v = d[opts.select];
+              chosen = chosen.indexOf(v) >= 0 ? chosen.filter(function (x) { return x !== v; }) : chosen.concat([v]);
+              select(query, chosen);
+              c.draw();
+            });
+          }
+          return view.runAsync();
+        }).catch(function (err) {
+          el.textContent = 'The chart could not be drawn: ' + err.message;
+          post({ type: 'pramanyx:error', message: 'chart: ' + err.message, query: query.name });
+        });
+      }
+    };
+    query.on(function (r) { records = r.records; c.draw(); });
+    if (query.result) { records = query.result.records; c.draw(); }
+    charts.push(c);
+    return c;
+  }
+
   window.Pramanyx = {
     version: 1,
     query: function (name, args) { return named(name, 'query', args); },
@@ -183,6 +291,13 @@
       return window.Pramanyx;
     },
     select: select,
+    chart: chart,
+    // a series colour from the platform's chart palette, and a token's live value, for a visual drawn by hand
+    color: function (i) {
+      var range = (vegaConfig && vegaConfig.range && vegaConfig.range.category) || ['#8e7cf0', '#3dd68c', '#ffb224', '#ff6369', '#4cc3ff', '#f76b15'];
+      return range[Math.abs(i | 0) % range.length];
+    },
+    token: function (name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); },
     queries: function () { return Object.keys(queries).map(function (k) { return queries[k]; }); },
     structure: structure
   };
