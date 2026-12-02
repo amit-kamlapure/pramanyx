@@ -475,9 +475,9 @@
       }
     });
   }
-  function headingOf(part) {
+  function headingOf(part, own) {
     var hd = part.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4');
-    return (hd && hd.textContent.trim()) || part.getAttribute('data-pramanyx-label') || '';
+    return (hd && hd.textContent.trim()) || (own ? '' : part.getAttribute('data-pramanyx-label') || '');
   }
   function comeBackHeadings(part) {
     Array.prototype.forEach.call(part.querySelectorAll(':scope > [data-pramanyx-aside]'), function (child) {
@@ -540,7 +540,9 @@
       }
       // the platform's figure says its own label: the part's heading stands aside with the rest of the page's drawing
       standAside(part, drawn, true);
-      figureInto(fig, out.shaped, headingOf(part));
+      // its name: as set in Edit, the part's own heading, the measure's own name (the answer's label), the part's label
+      figureInto(fig, out.shaped, (setup.shown && setup.shown.label) || headingOf(part, true) || q.result.label
+                                  || part.getAttribute('data-pramanyx-label') || '');
       return;
     }
     var heldFig = drawn.querySelector(':scope > [data-pramanyx-figure]');

@@ -333,6 +333,7 @@ WEEKS = {"columns": ["period", "units_sold"], "rows": [["2026-11-08", 1725], ["2
 FIGURE_PAGE = """<!doctype html><html><head><title>F</title></head><body>
 <div data-pramanyx-block="units" data-pramanyx-label="Units sold" data-pramanyx-query="units"><h3>Units sold</h3><div id="f"></div></div>
 <div data-pramanyx-block="own" data-pramanyx-label="Units, the page's way" data-pramanyx-query="units"><h3>Units</h3><b id="mine">x</b></div>
+<div data-pramanyx-block="bare" data-pramanyx-label="Units sold and week-over-week change" data-pramanyx-query="units"><b>y</b></div>
 <script>
   const q = Pramanyx.metric('units', { metric: 'units_sold', grain: 'week' });
   Pramanyx.figure(document.getElementById('f'), q, { label: 'Units sold' });
@@ -343,9 +344,9 @@ FIGURE_PAGE = """<!doctype html><html><head><title>F</title></head><body>
 
 @needs_browser
 def test_a_pages_figure_and_a_part_drawn_as_a_figure_in_edit_are_one_figure_the_platforms():
-    e = {**edits.empty(), "charts": {"own": {"query": "units", "shown": {**BAR, "as": "figure", "x": "",
-                                                                       "series": [{"column": "units_sold", "agg": "sum"}]}, "viz": {}}}}
-    pw, browser, pg, fr, asked = _open(edits.with_edits(FIGURE_PAGE, e), WEEKS)
+    fig = {"query": "units", "shown": {**BAR, "as": "figure", "x": "", "series": [{"column": "units_sold", "agg": "sum"}]}, "viz": {}}
+    e = {**edits.empty(), "charts": {"own": fig, "bare": fig}}
+    pw, browser, pg, fr, asked = _open(edits.with_edits(FIGURE_PAGE, e), {**WEEKS, "label": "Units sold"})
     try:
         fr.wait_for_selector("#f [data-testid='shaped-figure']", timeout=20000)
         fr.wait_for_selector("[data-pramanyx-block='own'] [data-testid='shaped-figure']", timeout=20000)
@@ -356,6 +357,11 @@ def test_a_pages_figure_and_a_part_drawn_as_a_figure_in_edit_are_one_figure_the_
         # the part's heading stands aside: the platform's figure says its own label
         assert fr.eval_on_selector("[data-pramanyx-block='own'] h3", "e => getComputedStyle(e).display") == "none"
         assert fr.eval_on_selector("#mine", "e => getComputedStyle(e).display") == "none"
+        # a part with no heading is named by its measure (the answer's label), never by its description (2026-12-02:
+        # the review's Revenue read "Revenue and week-over-week change")
+        fr.wait_for_selector("[data-pramanyx-block='bare'] [data-testid='shaped-figure']", timeout=20000)
+        bare = fr.eval_on_selector("[data-pramanyx-block='bare'] [data-testid='shaped-figure']", "e => e.innerText")
+        assert "Units sold" in bare and "week-over-week" not in bare, bare
     finally:
         browser.close()
         pw.stop()
