@@ -178,12 +178,13 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
           : click?.do === "value" ? "A click on a mark or a row sets the value to what was clicked: every query and piece reading it asks again."
             : click?.do === "values" ? "A click on a mark, a cell or a row sets each value to its column of what was clicked — a heatmap's cell, its cohort and its period at once."
               : "Nothing happens when it is clicked."}>
-        <Segmented label="On click" value={click?.do ?? "none"}
+        {/* a picker, not a row of buttons: five choices ran past the setup's edge (2026-12-03: "Set values" unseen) */}
+        <Pick label="On click" value={click?.do ?? "none"}
           options={[{ value: "none", label: "Nothing" }, { value: "filter", label: "Filter the canvas" },
             ...(values.length ? [{ value: "value", label: "Set a value" }] : []),
             ...(values.length > 1 && columns.length > 1 ? [{ value: "values", label: "Set values" }] : []),
             ...(pages.length > 1 ? [{ value: "page", label: "Open a page" }] : [])]}
-          onChange={v => set({ on_click: v === "none" ? null : v === "filter" ? { do: "filter" }
+          onPick={v => set({ on_click: v === "none" ? null : v === "filter" ? { do: "filter" }
             : v === "value" ? { do: "value", value: values[0].value }
               : v === "values" ? { do: "values", set: { [values[0].value]: columns[0].value } } : { do: "page", page: pages[0].value } },
             "what a click on a query view does, chosen by hand")} />

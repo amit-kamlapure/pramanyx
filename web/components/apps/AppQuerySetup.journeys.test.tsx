@@ -185,8 +185,8 @@ describe("a cohort heatmap's click, set up by hand", () => {
     const set = vi.fn();
     const p = { query: "cohorts", label: "Cohorts", shown: { as: "table", x: "", series: [] } };
     const { rerender } = render(<QueryViewSetup p={p} spec={spec} connectionId="c1" set={set} />);
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Set values" })).toBeTruthy());
-    fireEvent.click(screen.getByRole("radio", { name: "Set values" }));
+    await waitFor(() => expect(optionsOf(screen.getByLabelText("On click")).map(o => o.value)).toContain("values"));
+    await choose(screen.getByLabelText("On click"), "values");
     expect(set).toHaveBeenLastCalledWith({ on_click: { do: "values", set: { cohort: "cohort" } } }, expect.any(String));
     rerender(<QueryViewSetup p={{ ...p, on_click: { do: "values", set: { cohort: "cohort" } } }} spec={spec} connectionId="c1" set={set} />);
     await choose(screen.getByLabelText("Month is set to"), "period_index");
