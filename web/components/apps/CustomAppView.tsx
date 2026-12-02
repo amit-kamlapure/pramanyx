@@ -47,8 +47,11 @@ const HOUSE_VARS = ["--bg-0", "--bg-1", "--bg-2", "--bg-3", "--bg-4", "--t1", "-
   "--accent-text", "--r1", "--r2", "--r3"] as const;
 
 /** The house as the page should wear it now: the live token values, the sign pair, and the platform's Vega-Lite config. */
-export function houseNow(): { vars: Record<string, string>; vega: Record<string, unknown>; mode: string; colours: { other: string }; look: Look } {
-  const root = getComputedStyle(document.documentElement);
+export function houseNow(at?: Element | null): { vars: Record<string, string>; vega: Record<string, unknown>; mode: string; colours: { other: string }; look: Look } {
+  // the tokens where the frame sits, not the document's: a dashboard's ground sets its own surfaces (its ground, its
+  // cards), and a page read at the root painted the shell's darker ground inside it — a box inset under the title row
+  // (the user, 2026-12-02: "The header of the page is outside the boundry for the dashboard page")
+  const root = getComputedStyle(at ?? document.documentElement);
   const vars: Record<string, string> = {};
   for (const name of HOUSE_VARS) {
     const v = root.getPropertyValue(name).trim();
@@ -178,7 +181,7 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
 
   // the house: sent when the page is ready, and again whenever the app turns light or dark
   useEffect(() => {
-    const send = () => frame.current?.contentWindow?.postMessage({ type: "pramanyx:house", ...houseNow() }, "*");
+    const send = () => frame.current?.contentWindow?.postMessage({ type: "pramanyx:house", ...houseNow(frame.current) }, "*");
     const stop = watchTheme(send);
     const onReady = (event: MessageEvent) => {
       if (frame.current && event.source === frame.current.contentWindow && (event.data as { type?: string })?.type === "pramanyx:ready") send();
@@ -308,7 +311,7 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
             {failed.length} of the page&apos;s {queries.length} queries failed, so parts of it may be empty: {failed[0].error ?? ""}
           </div>
         )}
-        <div style={{ flex: 1, minHeight: 0, borderRadius: "var(--r3)", overflow: "hidden", background: "var(--bg-1)" }}>
+        <div style={{ flex: 1, minHeight: 0 }}>
           <CustomAppFrame connectionId={connectionId} html={app.html} title={app.title} onLog={setPageLog}
             picking={editing} picked={editPick?.id ?? ""} onPicked={setEditPick} edits={editing ? draft : null} watch={editing ? watch : []} />
         </div>

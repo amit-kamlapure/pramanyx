@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 
-import { framedPage } from "./CustomAppView";
+import { framedPage, houseNow } from "./CustomAppView";
 import { frameWords } from "./NewCustomApp";
 
 const host = { sdk: "window.Pramanyx={};", policy: "default-src 'none'; connect-src 'none'", sandbox: "allow-scripts" };
@@ -29,5 +30,17 @@ describe("a custom app's frame (Arc CA)", () => {
     expect(frameWords({ type: "refused", points: 1, said: ["The page writes its own colours (#fff)."] }))
       .toBe("The draft was refused on 1 point; fixing them. The page writes its own colours (#fff).");
     expect(frameWords({ type: "end" })).toBe("");
+  });
+});
+
+describe("the house a frame wears (2026-12-02: \"The header of the page is outside the boundry for the dashboard page\")", () => {
+  it("is read where the frame sits — a dashboard's ground and its own surfaces — not at the document's root", () => {
+    document.documentElement.style.setProperty("--bg-0", "#11171d");
+    const ground = document.createElement("div");
+    ground.style.setProperty("--bg-0", "#1f272d");
+    document.body.appendChild(ground);
+    expect(houseNow(ground).vars["--bg-0"]).toBe("#1f272d");
+    expect(houseNow().vars["--bg-0"]).toBe("#11171d");
+    ground.remove();
   });
 });
