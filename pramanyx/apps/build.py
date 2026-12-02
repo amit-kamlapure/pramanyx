@@ -62,8 +62,9 @@ bespoke visual drawn by hand (SVG or canvas), colour series with Pramanyx.color(
 Pramanyx.token("--t2"). Prefer Pramanyx.chart for every bar, line, area or scatter: a person edits it later in the \
 platform's chart editor; a visual drawn by hand can only be changed by asking.
 - Every table of a query's rows is Pramanyx.table(el, query, {name}): the platform's own result table, as every other \
-surface draws one — sort and a menu on each column, totals, Copy and CSV. Write no <table> of your own for a query's \
-rows; shape the rows in the query (its by, its measures, its order) instead.
+surface draws one — sort and a menu on each column, totals, Copy and CSV. Rows the page derives itself (a change, a \
+gap, a signal across queries) are drawn by the same table: t = Pramanyx.table(el, {columns, rows}, {name}), then \
+t.update({columns, rows}) when they change. Write no <table> of your own.
 - Pramanyx.setting(name, fallback, {part, label, min?, max?, step?, options?, unit?}) returns a value the page draws \
 with — a top N, a threshold, a target — that a person may change later in Edit without asking for a change. Read every \
 such number through it (never a literal in the code), with `part` the data-pramanyx-block id it belongs to.

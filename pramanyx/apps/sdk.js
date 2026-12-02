@@ -266,8 +266,15 @@
   // Pramanyx.table(el, query, {name}) — the query's rows as the platform's own result table: sort and ▾ on a head, the
   // hovered row lit, Σ Totals, Copy and CSV — the table every surface of the platform draws a result with.
   function table(el, query, opts) {
-    if (!el || !query) throw PramanyxError('table needs an element and a query', 'table');
+    if (!el || !query) throw PramanyxError('table needs an element, and a query or {columns, rows}', 'table');
     opts = opts || {};
+    // rows the page shaped itself — a figure it derived beside the platform's — drawn by the same table; `update` again
+    if (!query.on && Array.isArray(query.columns) && Array.isArray(query.rows)) {
+      var given = query;
+      var own = { update: function (next) { given = next || given; if (!platformDrawn(el)) tableInto(el, given.columns, given.rows, opts.name); } };
+      own.update(given);
+      return own;
+    }
     var owner = partOf(el);
     if (owner) chartOf[partIdOf(owner)] = { query: query.name, select: '', mark: 'table' };
     function drawn(r) {

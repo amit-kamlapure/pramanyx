@@ -277,3 +277,17 @@ def test_a_part_drawn_as_a_table_in_edit_is_the_platforms_table_too():
     finally:
         browser.close()
         pw.stop()
+
+
+@needs_browser
+def test_rows_a_page_derives_are_drawn_by_the_platforms_table_too_and_redrawn_when_they_change():
+    derived = TABLE_PAGE.replace("""  Pramanyx.table(document.getElementById('t'), q, { name: 'orders' });""",
+        """  const t = Pramanyx.table(document.getElementById('t'), { columns: ['status', 'share'], rows: [['a', 0.5]] }, { name: 'x' });
+  q.on(r => t.update({ columns: ['status', 'share'], rows: r.rows.map(x => [x[0], x[1] / 59]) }));""")
+    pw, browser, pg, fr, asked = _open(derived)
+    try:
+        fr.wait_for_function("document.querySelectorAll('#t .ant-table-tbody tr.ant-table-row').length === 3", timeout=20000)
+        assert "Shipped" in fr.eval_on_selector("#t", "e => e.innerText")
+    finally:
+        browser.close()
+        pw.stop()
