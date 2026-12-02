@@ -55,6 +55,8 @@ figures), its tokens (var(--bg-0) page, var(--bg-1..4) surfaces, var(--t1..t4) t
 var(--accent), var(--good), var(--bad), var(--warn), var(--r1..r3) radii) and classes on its type scale (.px-card, \
 .px-label, .px-meta, .px-lead, .px-figure, .px-num, .px-good, .px-bad; h1 22px, h2 18px, h3 14px). Write no colour \
 literal; font sizes only 11, 12, 13, 14, 15, 18, 22, 28 px.
+- The page sits on the dashboard's ground, under its title row, its gutter already given: its outermost element has no \
+side padding and at most 8px above, so its edge lines up with a dashboard's cards. It sets no max-width of its own.
 - Every chart is Pramanyx.chart(el, query, vegaLiteSpec, {select}): a Vega-Lite spec with NO data of its own (the \
 query's records are its data), drawn in the platform's theme. With select: "<field>", a click on a mark filters every \
 query linked from that query (Pramanyx.link) by that field, and the chosen marks stay lit. No other chart library. For a \
