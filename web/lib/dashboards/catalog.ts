@@ -64,7 +64,7 @@ import { z } from "zod";
  *  Apply, hold to one page, match words exactly and feed a value; a card's fixed filters and the filters it ignores (2026-11-19).
  *  21: the datasets a dashboard's charts are built on (`datasets` on the spec), and the one a placed card is built on
  *  (`dataset`); whether the filters panel is put away as a reader first sees it (`filters_shut` on the root; 2026-11-19). */
-export const DASHBOARD_VOCABULARY_VERSION = 22;
+export const DASHBOARD_VOCABULARY_VERSION = 23;
 /** v21 — a dataset's name, as the spec holds it and a placed card names it. */
 export const DATASET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 /** v19 — how a global filter is chosen from (the user, 2026-11-18). */
@@ -136,6 +136,7 @@ export const LIMITS = {
   ObjectChart: { w: [3, 12], h: [4, 14] },
   ObjectBreakdown: { w: [3, 12], h: [4, 16] },
   MetricBreakdown: { w: [3, 12], h: [4, 16] },
+  CustomApp: { w: [3, 12], h: [6, 60] },
   ActionButtons: { w: [2, 12], h: [2, 6] },
   ObjectList: { w: [3, 12], h: [4, 20] },
   ObjectMap: { w: [3, 12], h: [5, 20] },
@@ -720,6 +721,17 @@ export const dashboardCatalog = defineCatalog(schema, {
       }),
       description: "One global filter: multiple values, a single value, a date, a date range, text or a range of numbers, on one column. In the filters column, or placed on the canvas in a section.",
     },
+    // Arc CA, one canvas (the user, 2026-12-02: "Yes, one canvas") — a custom app (a page a model wrote, with what a
+    // person changed of it by hand) placed on the canvas as a piece: moved and sized as any piece is, read as its owner's
+    CustomApp: {
+      props: z.object({
+        /** the custom app's id, as the Apps area keeps it */
+        app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
+        label: z.string().min(1).max(MAX_LABEL),
+        size, w, h, x, y,
+      }),
+      description: "A custom app — a whole page a model wrote and tested, with what a person changed of it by hand — placed on the canvas, its newest kept version drawn in its own frame. Its parts are changed in the app's own Edit.",
+    },
   },
   actions: {},
 });
@@ -727,13 +739,13 @@ export const dashboardCatalog = defineCatalog(schema, {
 /** Arc OC-4 — the pieces bound to the ontology. A person places them by hand; a model may arrange one and is never
  *  told how to write one (`grammar.ts` teaches `WRITTEN`). */
 export type PieceName = "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButton" | "ObjectFilters" | "ObjectFigure"
-  | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline"
+  | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline"
   | "ChooseOne" | "ObjectSearch" | "Drawer" | "Question" | "QueryFilters" | "ScenarioInputs" | "AddRow" | "Period" | "GlobalFilters"
   | "GlobalFilter";
 export const PIECE_NAMES: readonly PieceName[] = [
   "ProcessBoard", "ObjectTable", "ObjectDetail", "ActionButton", "ObjectFilters", "ObjectFigure", "ObjectChart",
   "ObjectBreakdown", "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch",
-  "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter",
+  "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp",
 ];
 /** Arc AP-4 — what the picker adds — its pieces and the drawer — each placed by hand and held to the structure's flag on
  *  the server. */
@@ -758,7 +770,7 @@ export const COMPONENT_NAMES: readonly ComponentName[] = [...WRITTEN, ...PIECE_N
 export const PLACED: readonly ComponentName[] = [
   "Card", "Note", "Image", "ProcessBoard", "ObjectTable", "ObjectDetail", "ObjectFigure", "ObjectChart", "ObjectBreakdown",
   "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Question", "ScenarioInputs", "AddRow",
-  "Period",
+  "Period", "CustomApp",
 ];
 /** The two that are a person's own: a model arranges them and never makes one. */
 export const STATIC: readonly ComponentName[] = ["Note", "Image"];
@@ -783,6 +795,7 @@ export const MAY_HOLD: Record<ComponentName, readonly ComponentName[]> = {
   ObjectChart: [],
   ObjectBreakdown: [],
   MetricBreakdown: [],
+  CustomApp: [],
   ActionButtons: [],
   ObjectList: [],
   ObjectMap: [],

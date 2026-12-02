@@ -28,6 +28,7 @@ export const KIND_WORDS: Record<ComponentName, string> = {
   ObjectChart: "chart",
   ObjectBreakdown: "breakdown",
   MetricBreakdown: "metric breakdown",
+  CustomApp: "custom app",
   ActionButtons: "action buttons",
   ObjectList: "object list",
   ObjectMap: "map",

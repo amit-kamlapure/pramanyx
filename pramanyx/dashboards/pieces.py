@@ -44,6 +44,28 @@ _HOLDS = {"ObjectMap": {"lat": "number", "lng": "number"}, "ObjectTimeline": {"s
 SEGMENTED = ("ObjectTable", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne")
 
 
+#: Arc CA, one canvas — a custom app placed on a canvas as a piece (`web/lib/dashboards/catalog.ts` `CustomApp`): bound to
+#: no ontology, but to one of the person's own custom apps, which must stand.
+APP_PIECE = "CustomApp"
+
+
+def apps_not_held(connection_id: str, owner: str, spec: Any) -> list[str]:
+    """A sentence for each custom app a spec places that is not one of this person's standing custom apps here — what a
+    keep is refused with, so a canvas never places a page nobody can open."""
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import Home, valid_id
+    said: list[str] = []
+    for key, el in ((spec or {}).get("elements") or {}).items():
+        if not isinstance(el, dict) or el.get("type") != APP_PIECE:
+            continue
+        app = str((el.get("props") or {}).get("app") or "")
+        kept = versions.latest(Home(connection_id, owner, app)) if valid_id(app) else None
+        if not kept or kept.get("kind") != versions.CUSTOM_APP or kept.get("retired"):
+            said.append(f'The custom app piece "{key}" places "{app}", which is not one of your standing custom apps on '
+                        "this connection.")
+    return said
+
+
 def title_of(kind: str, props: dict) -> str:
     """A piece as a person approving an edit reads it, by what it names: "Process board · order fulfilment"."""
     named = {"ProcessBoard": props.get("process"), "ActionButton": props.get("action"),

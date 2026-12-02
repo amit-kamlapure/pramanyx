@@ -1,0 +1,57 @@
+"""One canvas (Arc CA, 2026-12-02 — the user: "Yes, one canvas"; "I would like a platform to be more like Appsmith when it
+comes to composability").
+
+A custom app is placed on the dashboards' canvas as a piece (`CustomApp`), moved and sized as any piece is. A canvas is
+kept only when every app it places is one of the person's standing custom apps; the canvas's filters reach the app's own
+queries, followed as a dashboard's pieces follow them, and one that cannot be followed is said.
+"""
+from __future__ import annotations
+
+import uuid
+
+from pramanyx.apps import calls
+from pramanyx.dashboards import versions
+from pramanyx.dashboards.compose import default_spec
+from pramanyx.dashboards.home import Home
+from tests.unit.test_custom_apps_calls import served  # noqa: F401 — fixture by name
+from tests.unit.test_custom_apps_store import PAGE
+from tests.unit.test_object_actions import CONN, _Borrowed, db, graph  # noqa: F401 — fixtures by name
+
+
+def _canvas(app: str) -> dict:
+    spec = default_spec("Weekly", [])
+    spec["elements"][spec["root"]]["children"] = ["s"]
+    spec["elements"].update({"s": {"type": "Section", "props": {"title": "Review", "grid": 12}, "children": ["a"]},
+                             "a": {"type": "CustomApp", "props": {"app": app, "label": "Merchandising", "w": 12, "h": 20,
+                                                                  "x": 1, "y": 1}, "children": []}})
+    return spec
+
+
+def test_a_canvas_places_only_an_app_the_person_has_standing():
+    owner, tag = f"u{uuid.uuid4().hex[:6]}", uuid.uuid4().hex[:6]
+    app_home = Home("thelook", owner, f"app-{tag}")
+    versions.keep_app(app_home, {"html": PAGE, "title": "Merchandising", "built_by": {"door": "test"}},
+                      approved_by="user1", source="a test")
+    canvas = Home("thelook", owner, f"canvas-{tag}")
+    kept = versions.keep(canvas, _canvas(f"app-{tag}"), approved_by="user1", source="a test")
+    assert kept.status == versions.KEPT, kept.sentences
+    refused = versions.keep(Home("thelook", owner, f"canvas2-{tag}"), _canvas("no-such-app"), approved_by="user1", source="a test")
+    assert refused.status == versions.REFUSED
+    assert any("not one of your standing custom apps" in s for s in refused.sentences)
+    # another person's app is not one of yours, though it stands
+    other = versions.keep(Home("thelook", f"x{tag}", f"canvas3-{tag}"), _canvas(f"app-{tag}"), approved_by="user1", source="a test")
+    assert other.status == versions.REFUSED
+
+
+def test_the_canvas_filters_are_followed_into_an_apps_object_query(served):  # noqa: F811
+    asked = {"object_type": "order", "measures": [{"agg": "count", "name": "orders"}], "by": ["status"]}
+    whole = calls.dispatch(CONN, "query", asked)
+    assert whole["ok"], whole
+    cut = calls.dispatch(CONN, "query", {**asked, "focus": [{"table": "orders", "column": "status", "op": "in",
+                                                             "values": ["shipped"]}]})
+    assert cut["ok"], cut
+    statuses = {r[0] for r in cut["result"]["rows"]}
+    assert statuses == {"shipped"} and len(whole["result"]["rows"]) > 1
+    # a filter no walk reaches is said, never dropped in silence
+    unreachable = calls.dispatch(CONN, "query", {**asked, "focus": [{"table": "no_such_table", "column": "x", "value": 1}]})
+    assert unreachable["ok"] and any("Not filtered by no_such_table.x" in s for s in unreachable["result"]["unfollowed"])

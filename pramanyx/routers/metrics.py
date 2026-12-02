@@ -1275,12 +1275,13 @@ def get_metric_dimensions(name: str, connection_id: str, schema: Optional[str] =
 
 def answer_metric(metric: str, connection_id: str, *, schema_name: Optional[str] = None, by: Optional[list] = None,
                   grain: Optional[str] = None, start: Optional[str] = None, end: Optional[str] = None,
-                  filters: Optional[list] = None, window: Optional[dict] = None, limit: int = 1000) -> dict:
+                  filters: Optional[list] = None, window: Optional[dict] = None, limit: int = 1000,
+                  focus: Optional[list] = None) -> dict:
     """`POST /metrics/query` for a caller in the platform (a custom app's call, Arc CA): the same answer, the same
-    refusals (an `HTTPException` saying why)."""
+    refusals (an `HTTPException` saying why). ``focus`` is the canvas's filters, followed as a dashboard's are."""
     return query_metric(_MetricQuery(metric=metric, connection_id=connection_id, schema_name=schema_name,
                                      by=list(by or []), grain=grain, start=start, end=end, filters=list(filters or []),
-                                     window=window, limit=limit))
+                                     window=window, limit=limit, focus=list(focus or [])))
 
 
 @router.post("/metrics/query")

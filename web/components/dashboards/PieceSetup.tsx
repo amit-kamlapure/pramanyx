@@ -30,7 +30,7 @@ import {
 } from "@/lib/dashboards/catalog";
 import { DATE_PRESETS, DAY_PRESETS, PRESET_WORDS, type DatePreset } from "@/lib/dashboards/datePresets";
 import { FILTER_TYPES, TEXT_MATCHES, canFeed, filterTypeOf, fits, propsOfType, type FilterOpening } from "@/lib/dashboards/globalFilters";
-import { dashboardFilterFields, getMetricDimensions, getMetrics, type FilterField, type MetricDimensions } from "@/lib/api";
+import { dashboardFilterFields, getMetricDimensions, getMetrics, listDashboards, type FilterField, type MetricDimensions } from "@/lib/api";
 import {
   editNote, freshWireName, moveCardTo, moveCardToNewSection, moveSectionTo, recaption, rename, sectionsOf, setProps, tabsOf,
   type DashboardSpec,
@@ -805,6 +805,27 @@ function MetricBreakdownSetup({ p, connectionId, schema, set }: {
   );
 }
 
+/** Arc CA, one canvas — a custom app placed as a piece: which of the person's apps it draws, and what it is called here.
+ *  Its parts are changed in the app's own Edit, which keeps it as its next version — this piece always draws the newest. */
+function CustomAppSetup({ p, connectionId, set }: { p: Props; connectionId: string; set: (patch: Props, note: string) => void }) {
+  const [apps, setApps] = useState<{ value: string; label: string }[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    listDashboards(connectionId).then(l => { if (alive) setApps(l.cockpits.filter(d => d.kind === "custom_app" && !d.retired)
+      .map(d => ({ value: d.cockpit_id, label: d.title || d.cockpit_id }))); }).catch(() => { if (alive) setApps([]); });
+    return () => { alive = false; };
+  }, [connectionId]);
+  return (
+    <>
+      <Row label="Label"><Words label="Label" value={String(p.label ?? "")} max={MAX_LABEL} onSave={v => set({ label: v }, "a custom app's label written by hand")} /></Row>
+      <Row label="App" hint="Its parts — their data, their charts, their settings — are changed in the app's own Edit, in the Apps area; this piece draws its newest kept version.">
+        <Pick label="App" value={String(p.app ?? "")} options={keeping(apps ?? [], p.app as string)}
+          onPick={v => set({ app: v, label: apps?.find(a => a.value === v)?.label ?? p.label }, "a custom app chosen by hand")} />
+      </Row>
+    </>
+  );
+}
+
 function BreakdownSetup({ p, ef, set }: { p: Props; ef: EntityFields; set: (patch: Props, note: string) => void }) {
   const fields = fieldsFor(ef, [p.by as string]);
   const categories = fields.filter(isCategory);
@@ -1382,6 +1403,7 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
       {needsFields && el.type === "ObjectChart" && fieldsBody(f => <ChartSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectBreakdown" && fieldsBody(f => <BreakdownSetup p={p} ef={f} set={set} />)}
       {el.type === "MetricBreakdown" && <MetricBreakdownSetup p={p} connectionId={connectionId} schema={schema} set={set} />}
+      {el.type === "CustomApp" && <CustomAppSetup p={p} connectionId={connectionId} set={set} />}
       {needsFields && el.type === "ObjectFilters" && fieldsBody(f => <FiltersSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectList" && fieldsBody(f => <ListSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectMap" && fieldsBody(f => <MapSetup p={p} ef={f} set={set} />)}

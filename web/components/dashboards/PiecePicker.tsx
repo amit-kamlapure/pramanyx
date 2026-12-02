@@ -28,14 +28,14 @@ import { choicesOf, isRefused, readSet } from "@/lib/dashboards/sets";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { cachedObjectCatalog, getDeclaredActions, type DeclaredAction } from "@/lib/objects";
 import { getProcesses } from "@/lib/objectTypes";
-import { getMetrics } from "@/lib/api";
+import { getMetrics, listDashboards } from "@/lib/api";
 
 /** A piece the page places with its own composer — a card from the store, a note in the person's words, an image they
  *  upload, a recorded finding — in the section the picker was opened for. */
 export type HandOff = "card" | "note" | "image" | "finding" | "query" | "question" | "ontology";
 const HANDED: readonly string[] = ["card", "note", "image", "finding", "query", "question", "ontology"];
 
-type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "ProcessBoard"
+type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "ProcessBoard"
   | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period";
 /** "Linked" places two things: a set of what the chosen object links to, and a table of it; a drawer is the dashboard's own,
  *  holding a detail of the object it opens on. */
@@ -62,6 +62,10 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
     { kind: "query", label: "Your own query", says: "SQL over any table, shown as a table, a figure or a chart." },
     { kind: "finding", label: "Finding", says: "A recorded finding, with its evidence." },
     { kind: "question", label: "Question", says: "Asked in words, answered by the agent on a rhythm." },
+  ] },
+  // Arc CA, one canvas — a page a model wrote, placed as a piece (the user, 2026-12-02: "Yes, one canvas")
+  { group: "Apps", pieces: [
+    { kind: "CustomApp", label: "Custom app", says: "A page a model wrote and tested, placed here: moved and sized as any piece, the canvas's filters reaching its queries." },
   ] },
   { group: "Filter", pieces: [
     { kind: "GlobalFilter", label: "Global filter", says: "Values, a date, a date range, text or a range of numbers, for every card." },
@@ -97,7 +101,7 @@ function firstEntity(spec: DashboardSpec): string {
 }
 
 /** Which of the groups a box offers: a chart's (what measures, and what shows objects), a filter's, or every one. */
-const ONLY: Record<"chart" | "filter", string[]> = { chart: ["Measure", "Show objects"], filter: ["Filter"] };
+const ONLY: Record<"chart" | "filter", string[]> = { chart: ["Measure", "Show objects", "Apps"], filter: ["Filter"] };
 
 /** A global filter, offered by its type — single value, multiple values, a date, a range… — as a filter box is set up. */
 const BY_TYPE: Entry[] = FILTER_TYPES.map(t => ({ kind: "GlobalFilter" as const, type: t.value, label: t.label,
@@ -126,6 +130,9 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   const [processes, setProcesses] = useState<{ id: string; entity: string }[] | null>(null);
   // the metric-views plan's M2 — the connection's metrics written as parts, which a metric breakdown may group
   const [groupable, setGroupable] = useState<{ name: string; label: string }[] | null>(null);
+  // the person's custom apps on this connection, standing — each one a piece a canvas may place
+  const [apps, setApps] = useState<{ id: string; title: string }[] | null>(null);
+  const [app, setApp] = useState("");
   useEffect(() => {
     let alive = true;
     cachedObjectCatalog(connectionId).then(c => {
@@ -139,6 +146,8 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
       .catch(() => { if (alive) setProcesses([]); });
     getMetrics(connectionId).then(ms => { if (alive) setGroupable(ms.filter(m => m.groupable && m.connection === connectionId)
       .map(m => ({ name: m.name, label: m.label || words(m.name) }))); }).catch(() => { if (alive) setGroupable([]); });
+    listDashboards(connectionId).then(l => { if (alive) setApps(l.cockpits.filter(d => d.kind === "custom_app" && !d.retired)
+      .map(d => ({ id: d.cockpit_id, title: d.title || d.cockpit_id }))); }).catch(() => { if (alive) setApps([]); });
     return () => { alive = false; };
   }, [connectionId, schema]);
   // what the piece reads: a set's entity when one is chosen, else the entity chosen
@@ -263,6 +272,12 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
         if (!m) return { why: "No metric here can be grouped yet — write one as parts in the Semantic Layer (Metrics ▸ Write as parts)." };
         return { why: "", props: { metric: m.name, label: upTo(m.label, MAX_LABEL) } };
       }
+      case "CustomApp": {
+        if (apps === null) return { why: "Reading your apps…" };
+        const a = apps.find(x => x.id === app) ?? apps[0];
+        if (!a) return { why: "You have no custom app on this connection yet. Make one with New app in the Apps area, then place it here." };
+        return { why: "", props: { app: a.id, label: upTo(a.title, MAX_LABEL) } };
+      }
       case "ProcessBoard": {
         if (processes === null) return { why: "Reading the declared processes…" };
         const p = processes.find(x => !of || words(x.entity).toLowerCase() === words(of).toLowerCase()) ?? processes[0];
@@ -318,7 +333,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
       // what it shows ("The chosen order"), a row of buttons by what they do
       const name = e.kind === "ObjectDetail" ? (chosen.length ? `The ${words(String(p.props.follows))}` : "The chosen one")
         : e.kind === "ActionButtons" ? "Actions" : e.kind === "ProcessBoard" ? words(String(p.props.process)).replace(/^./, c => c.toUpperCase())
-          : e.kind === "ObjectSearch" ? "Search" : e.kind === "Period" ? "Period" : e.kind === "MetricBreakdown" ? String(p.props.label) : e.kind === "ChooseOne" ? `Choose ${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun.toLowerCase()}` : label;
+          : e.kind === "ObjectSearch" ? "Search" : e.kind === "Period" ? "Period" : e.kind === "MetricBreakdown" || e.kind === "CustomApp" ? String(p.props.label) : e.kind === "ChooseOne" ? `Choose ${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun.toLowerCase()}` : label;
       next = target ? nameByPiece(placed.spec, target, name) : placed.spec;
     }
     onPlace(next, `${e.label.toLowerCase()} placed by hand`);
@@ -334,7 +349,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   const why = !chosenEntry ? "" : HANDED.includes(chosenEntry.kind) ? (target ? "" : "There is no section to place it in.")
     : plan(chosenEntry.kind as Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer").why;
   // what the piece reads is asked only of a piece that reads objects
-  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown"].includes(chosenEntry.kind);
+  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown", "CustomApp"].includes(chosenEntry.kind);
   return (
     <div data-testid="piece-picker" role="region" aria-label="What this box is"
       style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px" }}>
@@ -355,6 +370,11 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
             </SelectField>
           )}
         </div>
+      )}
+      {chosenEntry?.kind === "CustomApp" && apps && apps.length > 0 && (
+        <SelectField aria-label="Which app" data-testid="piece-picker-app" value={app || apps[0].id} onChange={e => setApp(e.target.value)}>
+          {withUniqueKeys(apps, x => x.id).map(([k, x]) => <option key={k} value={x.id}>{x.title}</option>)}
+        </SelectField>
       )}
       {chosenEntry && (
         <div className="aug-fs-sm" data-testid="piece-picker-says" style={{ color: why ? "var(--amb4)" : "var(--t2)", lineHeight: 1.45 }}>

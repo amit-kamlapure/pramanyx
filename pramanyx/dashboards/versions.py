@@ -487,7 +487,8 @@ def keep(home: Home, spec: Any, *, approved_by: str, source: str, note: str = ""
     from pramanyx.dashboards import pieces, questions, variables, wiring
     # Arc AP-2 — what each set reads, as the web reads it, once: the pieces that read a set are probed over it
     wired = wiring.read(spec)
-    unresolved = pieces.not_resolved(home.connection_id, spec, wiring=wired) \
+    unresolved = pieces.apps_not_held(home.connection_id, home.owner, spec) \
+        + pieces.not_resolved(home.connection_id, spec, wiring=wired) \
         + wiring.not_resolved(home.connection_id, spec, wiring=wired) \
         + variables.not_resolved(home.connection_id, spec, wiring=wired) + variables.unheld(spec, verdict.cards) \
         + questions.not_resolved(home.connection_id, spec) \

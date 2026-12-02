@@ -66,6 +66,8 @@ export interface QueryLine {
   error?: string;
   governed?: boolean;
   truncated?: boolean;
+  /** The canvas's filters this query could not be cut by, each with why. */
+  unfollowed?: string[];
   /** The arguments as the page gives them, before any kept edit. */
   own?: Record<string, unknown>;
   edited?: boolean;
@@ -85,7 +87,8 @@ export interface PageLog {
 const EMPTY_LOG: PageLog = { queries: {}, errors: [], structure: [], records: {}, settings: [] };
 
 /** The frame and its bridge. `onLog` hears every change to what the page has done. */
-export function CustomAppFrame({ connectionId, html, title, onLog, picking = false, picked = "", onPicked, edits = null, watch = [] }: {
+export function CustomAppFrame({ connectionId, html, title, onLog, picking = false, picked = "", onPicked, edits = null, watch = [],
+  focus = null, fill = false }: {
   connectionId: string; html: string; title: string; onLog?: (log: PageLog) => void;
   /** Edit is open: a hover outlines a part, a click picks it (never pressing it). */
   picking?: boolean; picked?: string; onPicked?: (part: { id: string; label: string }) => void;
@@ -93,6 +96,10 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
   edits?: AppEdits | null;
   /** The queries whose rows Edit reads (a picked part's). */
   watch?: string[];
+  /** Placed on a canvas: the filters its reader chose there, followed into every query the page asks. */
+  focus?: unknown[] | null;
+  /** Fill the room it is given (a piece on a canvas) rather than standing at least a page tall. */
+  fill?: boolean;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [host, setHost] = useState<AppsHost | null>(null);
@@ -119,6 +126,18 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
   useEffect(() => {
     frame.current?.contentWindow?.postMessage({ type: "pramanyx:edit", edits: want }, "*");
   }, [want]);
+  const focusSaid = JSON.stringify(focus ?? []);
+  const placed = focus !== null;
+  useEffect(() => {
+    if (!placed) return;
+    const send = () => frame.current?.contentWindow?.postMessage({ type: "pramanyx:focus", focus: JSON.parse(focusSaid) }, "*");
+    send();
+    const onReady = (event: MessageEvent) => {
+      if (frame.current && event.source === frame.current.contentWindow && (event.data as { type?: string })?.type === "pramanyx:ready") send();
+    };
+    window.addEventListener("message", onReady);
+    return () => window.removeEventListener("message", onReady);
+  }, [focusSaid, placed, html, opened]);
   const watched = watch.join("\n");
   useEffect(() => {
     const ask = () => watched.split("\n").filter(Boolean).forEach(name =>
@@ -198,7 +217,7 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
   if (!doc) return <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Opening the app…</div>;
   return (
     <iframe ref={frame} title={title} data-testid="custom-app-frame" sandbox="allow-scripts" srcDoc={doc}
-      style={{ border: 0, width: "100%", height: "100%", minHeight: 480, background: "var(--bg-0)", display: "block" }} />
+      style={{ border: 0, width: "100%", height: "100%", minHeight: fill ? 0 : 480, background: "var(--bg-0)", display: "block" }} />
   );
 }
 

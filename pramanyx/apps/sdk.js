@@ -27,6 +27,16 @@
   var seq = 0;
   var queries = {};
   var links = [];
+  // Arc CA, one canvas — the filters a reader chose on the canvas this app is placed on (a table, a column, values)
+  var canvasFocus = [];
+  window.addEventListener('message', function (event) {
+    var m = event.data;
+    if (!m || m.type !== 'pramanyx:focus') return;
+    var next = Array.isArray(m.focus) ? m.focus : [];
+    if (JSON.stringify(next) === JSON.stringify(canvasFocus)) return;
+    canvasFocus = JSON.parse(JSON.stringify(next));
+    Object.keys(queries).forEach(function (name) { queries[name].run().catch(function () {}); });
+  });
 
   function PramanyxError(message, op, name) {
     var e = new Error(message);
@@ -112,6 +122,8 @@
       var extra = [];
       Object.keys(q.focus).forEach(function (k) { extra = extra.concat(q.focus[k]); });
       if (extra.length) asked.filters = (asked.filters || []).concat(extra);
+      // the filters of the canvas the app is placed on, followed by the platform into what each call reads
+      if (canvasFocus.length && op !== 'values') asked.focus = copy(canvasFocus);
       return asked;
     };
     q.run = function (over) {
@@ -128,7 +140,8 @@
         q.result = withRecords(result);
         post({ type: 'pramanyx:query', name: name, op: op, args: asked, status: 'done', ms: Date.now() - started,
                rows: (result.rows || []).length, columns: result.columns || [], sql: result.sql || '',
-               governed: !!result.governed, truncated: !!result.truncated, own: q.own, edited: q.edited });
+               governed: !!result.governed, truncated: !!result.truncated, own: q.own, edited: q.edited,
+               unfollowed: result.unfollowed || [] });
         listeners.forEach(function (fn) { fn(q.result, q); });
         redrawFor(name);
         return q.result;

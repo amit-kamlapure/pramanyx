@@ -71,7 +71,32 @@ def dispatch(connection_id: str, op: str, args: Optional[dict], *, schema_name: 
         return {"ok": False, "error": str(detail if detail else f"{type(exc).__name__}: {exc}")[:600]}
 
 
+def _followed(connection_id: str, schema_name: Optional[str], entity: str, focus: list) -> tuple[list[dict], list[dict]]:
+    """The canvas's filters, followed from an object query's own entity across to-one links (`focus_paths`): the path
+    filters it adds, and the filters no walk reached, each with why."""
+    from pramanyx.dashboards import focus_paths as FP
+    paths = FP.Paths(connection_id, schema_name)
+    start = paths.entity_of(entity)
+    if not start:
+        return [], [{**f, "why": f"{entity} is not an entity of this connection"} for f in focus if isinstance(f, dict)]
+    return FP.filters_for(paths, start, [f for f in focus if isinstance(f, dict)])
+
+
 def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str]) -> Any:
+    # Arc CA, one canvas — the filters of the canvas an app is placed on, said as a table and a column: followed into
+    # each call the way a dashboard's own pieces follow them, and what could not be followed said in the answer
+    focus = args.pop("focus", None) if op in ("query", "rows", "metric") else None
+    focus = [f for f in focus if isinstance(f, dict)] if isinstance(focus, list) else []
+    if focus and op in ("query", "rows"):
+        added, unfollowed = _followed(connection_id, schema_name, str(args.get("object_type") or args.get("entity") or ""), focus)
+        args = {**args, "filters": list(args.get("filters") or []) + added}
+        out = _answer(connection_id, op, args, schema_name)
+        if unfollowed:
+            from pramanyx.dashboards.focus_paths import said
+            out["unfollowed"] = said(unfollowed)
+        return out
+    if op == "metric" and focus:
+        args = {**args, "_focus": focus}
     from pydantic import ValidationError
     if op == "catalog":
         from pramanyx.routers.objects import get_object_catalog
@@ -110,13 +135,17 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
     try:
         out = answer_metric(name, connection_id, schema_name=schema_name, by=args.get("by"), grain=args.get("grain"),
                             start=args.get("start"), end=args.get("end"), filters=args.get("filters"),
-                            window=args.get("window"), limit=int(args.get("limit") or 1000))
+                            window=args.get("window"), limit=int(args.get("limit") or 1000),
+                            focus=args.get("_focus"))
     except ValidationError as exc:
         raise CallRefused(_said(exc)) from exc
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, dict) else {"why": exc.detail}
         raise CallRefused(str(detail.get("why") or detail.get("detail") or detail)) from exc
     said = _rows_of(out)
+    if out.get("unfollowed"):
+        from pramanyx.dashboards.focus_paths import said as unfollowed_said
+        said["unfollowed"] = unfollowed_said(out["unfollowed"])
     said["metric"] = name
     said["governed"] = True
     return said

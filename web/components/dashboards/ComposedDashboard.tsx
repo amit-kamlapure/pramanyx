@@ -41,6 +41,7 @@ import {
 
 import type { CardState } from "@/components/brief/PinnedCardBody";
 import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from "@/components/dashboards/cellBox";
+import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
 import { QuestionPiece } from "@/components/dashboards/QuestionPiece";
 import { DashboardTile, Frame, SaidTile, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
 import { PlacementLookProvider, ValueColorsProvider, placementLookOf } from "@/components/dashboards/placementLook";
@@ -1672,6 +1673,20 @@ function DashboardMetricBreakdown({ element }: ComponentRenderProps<{
   );
 }
 
+/** Arc CA, one canvas — a custom app placed as a piece: its page in its own frame, the canvas's filters followed into it. */
+function DashboardCustomApp({ element }: ComponentRenderProps<{ app: string; label: string; size?: Size | null }>) {
+  const { connectionId, focus, dashboardId } = useDashboard();
+  const p = element.props;
+  // a canvas another person published is read as theirs, and so is the app it places (`shared:<owner>:<dashboard>`)
+  const owner = dashboardId?.startsWith("shared:") ? dashboardId.split(":")[1] ?? null : null;
+  const asked = (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
+  return (
+    <Cell type="CustomApp" props={p as Record<string, unknown>} size={p.size ?? "full"} testid="dashboard-piece-cell">
+      {() => <CustomAppPiece connectionId={connectionId ?? ""} appId={p.app} label={p.label} owner={owner} focus={asked} />}
+    </Cell>
+  );
+}
+
 function DashboardObjectChart({ element }: ComponentRenderProps<{
   entity?: string | null; label: string; time: string; days?: number | null; size?: Size | null;
   agg?: string | null; path?: string | null; format?: string | null; split?: string | null; top?: number | null; set?: string | null;
@@ -1863,6 +1878,7 @@ const REGISTRY = {
   ObjectChart: DashboardObjectChart,
   ObjectBreakdown: DashboardObjectBreakdown,
   MetricBreakdown: DashboardMetricBreakdown,
+  CustomApp: DashboardCustomApp,
   ActionButtons: DashboardActionButtons,
   ObjectList: DashboardObjectList,
   ObjectMap: DashboardObjectMap,
