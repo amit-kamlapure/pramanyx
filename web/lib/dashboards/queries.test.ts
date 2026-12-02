@@ -125,3 +125,21 @@ describe("a click that sets values, each to a column of what was clicked", () =>
     expect(rowOf(null, cols)).toBeNull();
   });
 });
+
+describe("a canvas view asks with what each value holds now", () => {
+  it("the value itself — never the pieces' answer about it — and nothing while it waits or is read", async () => {
+    const { heldNow } = await import("@/components/dashboards/QueryViewPiece");
+    const def = { label: "Who", op: "cohort" as const, args: { object_type: "Order", key: "user_id",
+      filters: [{ path: "status", op: "=", value_from: "status" }],
+      members: { cohort: { value_from: "cohort" }, period_index: { value_from: "month" } } } };
+    const now: Record<string, Parameters<typeof heldNow>[0]> = {
+      cohort: { value: "2026-06-01" }, month: { value: 1 }, status: { value: "Complete" } };
+    const asked = askedArgs(def, n => heldNow(now[n]), []);
+    expect(asked.args!.members).toEqual({ cohort: "2026-06-01", period_index: 1 });
+    expect(asked.args!.filters).toEqual([{ path: "status", op: "=", value: "Complete" }]);
+    now.month = { waiting: "a choice" };
+    expect(askedArgs(def, n => heldNow(now[n]), []).waiting).toEqual(["month"]);
+    now.month = { reading: true };
+    expect(askedArgs(def, n => heldNow(now[n]), []).args).toBeNull();
+  });
+});

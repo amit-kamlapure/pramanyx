@@ -39,6 +39,12 @@ export interface QueryAnswer {
 
 type Arg = Record<string, unknown>;
 
+/** What a canvas value holds now, as a query reads it — the value itself; nothing while it waits on a choice, is still
+ *  being read, or is refused (2026-12-03: a view handed the pieces' `{value}` itself to its query, so a cohort's cell
+ *  asked period `NaN` and a condition compared with an object). */
+export const heldNow = (now: { value: unknown } | { waiting: string } | { reading: true } | { refused: string }): unknown =>
+  "value" in now ? now.value : undefined;
+
 /** A query's arguments as asked now: each condition that reads a value given that value, or left out (and said) while
  *  the value has none; the canvas's filters beside them. */
 export function askedArgs(def: DashboardQueryDef, valueOf: (name: string) => unknown, focus: unknown[]):

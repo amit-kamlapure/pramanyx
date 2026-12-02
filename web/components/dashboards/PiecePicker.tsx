@@ -58,7 +58,7 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
     { kind: "ObjectChart", label: "Chart", says: "Bars across the days, split by a property if you like." },
     { kind: "ObjectBreakdown", label: "Breakdown", says: "Groups by a property, each with its count; they add up to the whole." },
     { kind: "MetricBreakdown", label: "Metric by a dimension", says: "A governed metric grouped by any dimension its source reaches." },
-    { kind: "QueryView", label: "View of a query", says: "One of the canvas's named queries as a table, a figure or a chart; a click on it may filter the canvas, set a value or open a page." },
+    { kind: "QueryView", label: "View of a query", says: "One of the canvas's named queries as a table, a figure or a chart; a click on it may filter the canvas, set a value or several (a heatmap cell's cohort and period), or open a page." },
     { kind: "ProcessBoard", label: "Process board", says: "A process's stages, its promises and what is overdue." },
     { kind: "card", label: "Card", says: "A measured card from the card store." },
     { kind: "query", label: "Your own query", says: "SQL over any table, shown as a table, a figure or a chart." },

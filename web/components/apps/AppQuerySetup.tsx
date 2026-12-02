@@ -428,7 +428,8 @@ function CohortRows({ connectionId, schema, args, put }: {
               <Row label={`Adds up · ${words(m.name)}`} right={(
                 <Button size="icon-xs" variant="ghost" aria-label={`Take ${words(m.name)} off`}
                   onClick={() => put({ measures: measures.filter((_, j) => j !== i) })}><Icon name="close" size={12} /></Button>
-              )} hint={i === 0 ? "Added up across each cohort's members, period by period; per member and to date beside it." : undefined}>
+              )} hint={i === 0 ? (cell ? "Added up for each member of the cell, in that period; the largest first."
+                : "Added up across each cohort's members, period by period; per member and to date beside it.") : undefined}>
                 <span />
               </Row>
               <MeasureRows p={{ agg: m.agg, path: m.path ?? null }} ef={fields} aggs={COHORT_AGGS} note=""

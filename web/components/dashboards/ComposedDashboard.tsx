@@ -42,7 +42,7 @@ import {
 import type { CardState } from "@/components/brief/PinnedCardBody";
 import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from "@/components/dashboards/cellBox";
 import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
-import { QueryViewPiece, askedArgs, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
+import { QueryViewPiece, askedArgs, heldNow, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
 import { QuestionPiece } from "@/components/dashboards/QuestionPiece";
 import { DashboardTile, Frame, SaidTile, Title, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
 import { PlacementLookProvider, ValueColorsProvider, placementLookOf } from "@/components/dashboards/placementLook";
@@ -1705,7 +1705,7 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   // what it is cut by: every filter of the canvas but the one its own click made, so what a reader picks from stays to pick
   const asked = (focus ?? []).filter(f => !key || f.source.card !== key)
     .map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
-  const { args, waiting } = def ? askedArgs(def, valueOf, asked) : { args: null, waiting: [] as string[] };
+  const { args, waiting } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked) : { args: null, waiting: [] as string[] };
   const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
   const by = Array.isArray(def?.args.by) ? String((def?.args.by as unknown[])[0] ?? "") : "";
   // a click cuts the canvas only by what the query is grouped by, when that is what runs along its bottom
