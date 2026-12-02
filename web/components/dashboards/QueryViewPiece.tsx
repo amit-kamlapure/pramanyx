@@ -17,7 +17,7 @@ import { readVegaTokens } from "@/components/charts/vega/config";
 import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { appCall, type QueryShown } from "@/lib/api";
 import { shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
-import { isOtherKind, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
+import { gridConfig, isOtherKind, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
 import { ResultChartCard } from "@/components/charts/ResultChartCard";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import { ShapedFigure } from "@/components/figures/ShapedFigure";
@@ -93,13 +93,14 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
   // any kind an answer's chart draws — a heatmap, a funnel — drawn as a dashboard card draws one (`DashboardTile`): its
   // points as a grid, every series kept (a cohort's grid is every cohort, never its largest five)
   const anyKind = !!shaped && shaped.as !== "table" && shaped.as !== "figure" && isOtherKind(viz.type);
-  const grid = useMemo(() => {
+  const every = useMemo(() => {
     if (!anyKind || !answer) return null;
     try {
       const all = shapeAnswer(typed, answer.rows, { ...shown, top: Number.MAX_SAFE_INTEGER }, { transform: viz.transform as never });
-      return all.as === "table" || all.as === "figure" ? null : queryGrid(all as QueryChart, shown);
+      return all.as === "table" || all.as === "figure" ? null : all as QueryChart;
     } catch { return null; }
   }, [anyKind, answer, typed, shown, viz]);
+  const grid = useMemo(() => (every ? queryGrid(every, shown) : null), [every, shown]);
   const spec = useMemo(() => {
     if (!shaped || shaped.as === "table" || shaped.as === "figure" || anyKind) return null;
     const t = readVegaTokens();
@@ -110,7 +111,8 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
     ...(answer?.said ?? []),
     ...(waiting.length ? [`Not cut by ${waiting.join(", ")} until a value is chosen.`] : []),
     ...(answer?.unfollowed ?? []),
-    ...(shaped && "said" in shaped ? shaped.said : []),
+    // what is said is of what is drawn: every series, when an answer's chart draws them all
+    ...(every ? every.said : shaped && "said" in shaped ? shaped.said : []),
   ];
   const foot = said.length > 0 && (
     <div className="aug-fs-xs" data-testid="query-view-said" style={{ color: "var(--t3)" }}>{said.join(" ")}</div>
@@ -152,7 +154,7 @@ function EngineChartIn({ grid, viz, foot }: { grid: { columns: string[]; rows: u
   return (
     <div data-testid="query-view-chart" data-kind={String(viz.type ?? "")} style={{ display: "flex", flexDirection: "column", gap: 4, height: "100%", minHeight: 0 }}>
       <div ref={room} style={{ flex: 1, minHeight: 160, overflow: "hidden" }}>
-        <ResultChartCard pencil={false} columns={grid.columns} rows={grid.rows} chartType={viz.type ?? null} config={viz} fillHeight={height} />
+        <ResultChartCard pencil={false} columns={grid.columns} rows={grid.rows} chartType={viz.type ?? null} config={gridConfig(grid, viz)} fillHeight={height} />
       </div>
       {foot}
     </div>

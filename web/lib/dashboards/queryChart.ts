@@ -20,6 +20,14 @@ import { colorsFor } from "@/lib/dashboards/valueColors";
 
 export type QueryChart = Extract<QueryShaped, { as: "bar" | "line" | "area" | "scatter" }>;
 
+/** The settings an answer's chart draws a query card's grid with: the grid's own measure named, so the chart never guesses
+ *  it — beside a second number (a cohort's months since), a guess coloured by the steps and set the value down the side
+ *  (2026-12-02). A measure the person chose in the settings, when the grid holds it, is kept. */
+export function gridConfig(grid: { columns: string[] }, viz: VizConfig | null | undefined): VizConfig {
+  const measure = grid.columns[grid.columns.length - 1];
+  return { ...(viz ?? {}), metric: viz?.metric && grid.columns.includes(viz.metric) ? viz.metric : measure };
+}
+
 /** A kind an answer's chart draws that a query card's own six do not (bar, line, area, scatter, a figure, a table). */
 const OWN_SIX = new Set(["auto", "bar", "line", "area", "scatter", "table", "figure"]);
 export function isOtherKind(type: string | null | undefined): boolean {

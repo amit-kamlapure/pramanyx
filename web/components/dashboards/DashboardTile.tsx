@@ -47,7 +47,7 @@ import { TONE_BADGE, withSignals, type TableSignal } from "@/lib/tableSignals";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { readMetricTrend, type BriefingRange, type CardRunPrevious, type DashboardCard, type QueryShaped, type QueryShown, type StatedRange } from "@/lib/api";
 import { readVegaTokens } from "@/components/charts/vega/config";
-import { isOtherKind, queryChartSpec, queryGrid, queryLookOf } from "@/lib/dashboards/queryChart";
+import { gridConfig, isOtherKind, queryChartSpec, queryGrid, queryLookOf } from "@/lib/dashboards/queryChart";
 import { cellText } from "@/lib/dashboards/objectView";
 import { SPAN, type Size } from "@/lib/dashboards/catalog";
 import { cardValue } from "@/lib/dashboards/hostStatus";
@@ -695,7 +695,7 @@ function QueryTile({ cs, doors, place, focus }: { cs: CardState & { card: Dashbo
             } : undefined} />}
           {grid && (
             // drawn afresh when its settings change: the card's panel sets them, and a chart reads its settings once
-            <ResultChartCard key={settingsKey(viz)} editorKey={card.id} pencil={false} columns={grid.columns} rows={grid.rows} chartType={viz?.type ?? null} config={viz ?? null}
+            <ResultChartCard key={settingsKey(viz)} editorKey={card.id} pencil={false} columns={grid.columns} rows={grid.rows} chartType={viz?.type ?? null} config={gridConfig(grid, viz)}
               onConfigChange={persistViz} fillHeight={height} exhibit={chosen ? { emphasis: chosen } : undefined} onChartReady={i => { chart.current = i; }}
               onPick={focus?.onPick ? (p) => focus.onPick?.(p) : undefined} />
           )}
