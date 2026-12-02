@@ -45,7 +45,9 @@ SYSTEM = (
     "You draft ONE dashboard for a person's Briefing, for the area of the business they name. "
     "Call draft_dashboard with op options first. Then call it with op new: the whole spec, and the "
     "cards it creates. Title the dashboard after the area in a few of the person's words. Choose only records "
-    "that bear on the area. When nothing the connection offers measures it, draft nothing and say "
+    "that bear on the area. Where no card fits, name queries over the catalog and draw them as views, and give the view a "
+    "reader picks from a filter click (how_to_write_one says how). When nothing the connection offers measures it, draft "
+    "nothing and say "
     "so in one sentence. When a draft is refused, repair every point and draft again. When one is "
     "staged, stop."
 )

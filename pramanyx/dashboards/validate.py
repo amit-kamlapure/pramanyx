@@ -122,11 +122,12 @@ def read_set(spec: Any, name: str, values: dict, chosen: dict) -> Optional[dict]
     return out if isinstance(out, dict) else None
 
 
-def grammar(*, pieces: bool = False) -> Optional[str]:
+def grammar(*, pieces: bool = False, queries: bool = True) -> Optional[str]:
     """What the writer of a dashboard is told, as the web writes it from its own catalog — or
     None when the rules cannot run. The server keeps no copy (CT-5). It tells of the grid (Arc AP-1) and of sections split
-    into sections (Arc AP-4); with ``pieces``, of the ontology's pieces a composer places (Arc CA, CP-2)."""
-    out, _why = _run({"op": "grammar", "grid": True, "structure": True, "pieces": pieces})
+    into sections (Arc AP-4); with ``pieces``, of the ontology's pieces a composer places (Arc CA, CP-2); with ``queries``,
+    of named queries, views of them, what a click does and a custom app placed as a piece (Arc CA, the model composes)."""
+    out, _why = _run({"op": "grammar", "grid": True, "structure": True, "pieces": pieces, "queries": queries})
     text = (out or {}).get("text")
     return text if isinstance(text, str) and text else None
 

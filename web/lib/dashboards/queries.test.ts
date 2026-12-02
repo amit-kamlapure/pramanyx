@@ -78,3 +78,14 @@ describe("a view asks its query", () => {
     expect(list.args.filters).toEqual([{ path: "order_item_to_product.brand", op: "in", values: ["A", "B"] }]);
   });
 });
+
+describe("what a drafting model is told of queries", () => {
+  it("is taught only when asked, and teaches what the rules accept", async () => {
+    const { grammar } = await import("@/lib/dashboards/grammar");
+    expect(grammar()).not.toContain("- QueryView:");
+    const text = grammar({ queries: true });
+    for (const said of ["named queries", "- QueryView:", "on_click", "- CustomApp:", "\"period\" column"]) expect(text).toContain(said);
+    // a canvas written as the text says — a query, a view of it with a filter click — is one the rules keep
+    expect(messages(withView({ do: "filter" }))).toEqual([]);
+  });
+});

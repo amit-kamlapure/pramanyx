@@ -17,7 +17,7 @@ import {
   MAX_TABLE_COLUMNS, MULTI_SHOWS, SPLIT_AGGS,
   GRID, LAYOUTS, MAX_DEPTH,
   MAX_CAPTION, MAX_COLUMNS, MAX_LABEL, MAX_NOTE, MAX_TITLE, MAY_BE_CONDITIONAL, MAY_HOLD, SIZES, SPAN,
-  STATIC, TONES, WRITTEN, type WrittenName,
+  STATIC, TONES, WRITTEN, type WrittenName, MAX_QUERIES, QUERY_OPS, ON_CLICK,
 } from "@/lib/dashboards/catalog";
 import { CARD_STATUSES, RANGE_STATUSES, RANGE_STATUS_PATH, TAB_PATH } from "@/lib/dashboards/hostState";
 import { MAX_PATCHES } from "@/lib/dashboards/patch";
@@ -116,7 +116,36 @@ const PIECES = [
     + `${MULTI_SHOWS.join(", ")}), and size or w/h. Placed in a section like a piece, or held by the root's GlobalFilters.`,
 ];
 
-export function grammar({ grid = false, structure = false, pieces = false }: { grid?: boolean; structure?: boolean; pieces?: boolean } = {}): string {
+/** Arc CA, the model composes (the user, 2026-12-02: "Model composes") — named queries, views of them and what a click on
+ *  one does; and a custom app placed as a piece. From the same constants the rules read. */
+const QUERIES = [
+  `Queries. A dashboard may hold up to ${MAX_QUERIES} named queries beside its elements: "queries": {<name>: {"label", "op", "args"}}. `
+    + "A name is lower-case letters, digits, \"-\" and \"_\", beginning with a letter.",
+  `- op ${QUERY_OPS[0]}: a GOVERNED metric. args: metric (its name, as the catalog lists it), by (optional: a list of one property path `
+    + `of its source or through to-one links, e.g. ["order_item_to_product.category"]), grain (optional: day, week, month, quarter, year — the `
+    + `rows then carry a "period" column), start and end (optional ISO days; end not included), limit (optional). Prefer it whenever a governed metric measures what is asked.`,
+  `- op ${QUERY_OPS[1]}: an entity's objects measured. args: object_type (an entity, as the catalog names it), measures (a list of `
+    + `{"name", "agg": one of ${FIGURE_AGGS.join(", ")}, "path" (left out for a count)}), by (optional list of property paths), time and `
+    + `grain (optional: a timestamp property, and day, week or month), filters (optional: [{"path", "op", "value"}]), order_by, descending, limit (optional).`,
+  "A query's rows carry one column per thing it groups by — named by the LAST part of its path (\"category\" for "
+    + "\"order_item_to_product.category\") — a \"period\" column when it has a grain, and one per measure: a metric's named by the "
+    + "metric, an object query's by each measure's name. Every query is run when the draft is checked; a column a view names "
+    + "that the query does not return is refused, with the columns it does return.",
+  "- QueryView: one named query drawn. props: query (its name), label (text), shown, on_click (optional), and size or w/h. "
+    + "shown is {\"as\": one of table, figure, bar, line, area, scatter, \"x\": the column along the bottom, \"series\": "
+    + "[{\"column\": a number column, \"agg\": \"sum\"}], \"split\": a column that colours it (optional, \"\" for none), "
+    + "\"summed\": false}. A table needs only {\"as\": \"table\"}; a figure is its first row's first series.",
+  `- on_click: what a click on a view's bar, point or row does: {"do": "${ON_CLICK[0]}"} cuts the whole dashboard — every view, `
+    + "card and custom app — by what was clicked, when the view's x is the column its query is grouped by; "
+    + `{"do": "${ON_CLICK[1]}", "value": <a value the dashboard holds>}; {"do": "${ON_CLICK[2]}", "page": <a Tab's element key>} `
+    + "opens that page cut by it. Give the view a reader picks from a filter click; leave the rest without one.",
+  "- CustomApp: a custom app the person has (\"custom_apps\" lists them), placed as a piece in its own frame; the dashboard's "
+    + "filters reach its queries. props: app (its id), label (its title), and size or w/h. Place one only when the person names "
+    + "it or what it does.",
+];
+
+export function grammar({ grid = false, structure = false, pieces = false, queries = false }:
+  { grid?: boolean; structure?: boolean; pieces?: boolean; queries?: boolean } = {}): string {
   return [
     "A dashboard is one JSON object: {\"root\": <element key>, \"state\": {\"tab\": <tab name>}, \"elements\": {<key>: <element>}}.",
     "An element is {\"type\", \"props\", \"children\"} and, where allowed, \"visible\". \"children\" is a list of element keys, "
@@ -134,6 +163,9 @@ export function grammar({ grid = false, structure = false, pieces = false }: { g
       "A piece holds nothing (children []). Compose the dashboard from pieces: figures across the top, breakdowns and charts "
         + "beneath, a table of the objects at the bottom, filters where a reader narrows it.",
     ] : []),
+    ...(queries ? ["", ...QUERIES,
+      "A view and a custom app hold nothing (children []). Compose a dashboard of views where no card fits: figures across "
+        + "the top, the view a reader picks from beside them with a filter click, the rest beneath."] : []),
     "",
     "Every element but the root is held by exactly one other. \"state\" may seed \"tab\" with the name of the tab to open on, "
       + "and nothing else; it is left out when the dashboard has no tabs.",

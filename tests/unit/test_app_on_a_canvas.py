@@ -93,3 +93,41 @@ def test_a_grouped_object_query_says_what_a_click_on_its_groups_filters_by(serve
     assert out["result"]["by_column"] == {"table": "orders", "column": "status"}
     ungrouped = calls.dispatch(CONN, "query", {"object_type": "order", "measures": [{"agg": "count", "name": "orders"}]})
     assert "by_column" not in ungrouped["result"]
+
+
+# ── the model composes (the user, 2026-12-02: "Model composes") ───────────────────────────────────────────────────────
+
+def test_a_drafts_queries_are_run_and_each_view_held_to_the_columns_its_query_returns(served):  # noqa: F811
+    from pramanyx.dashboards import canvas_queries
+    spec = _with_query({"label": "Orders by status", "op": "query",
+                        "args": {"object_type": "order", "measures": [{"agg": "count", "name": "orders"}], "by": ["status"]}})
+    spec["elements"]["v"]["props"]["shown"] = {"as": "bar", "x": "status", "series": [{"column": "orders", "agg": "sum"}]}
+    assert canvas_queries.check(CONN, spec) == []
+    spec["elements"]["v"]["props"]["shown"] = {"as": "bar", "x": "state", "series": [{"column": "n", "agg": "sum"}]}
+    said = canvas_queries.check(CONN, spec)
+    assert any('draws "state" along its bottom, which the query "orders" does not return. It returns: status, orders' in s
+               for s in said), said
+    assert any('draws "n" as a measure' in s for s in said), said
+    spec["queries"]["orders"]["args"]["object_type"] = "no_such_entity"
+    assert any(s.startswith('The query "orders" was refused:') for s in canvas_queries.check(CONN, spec))
+
+
+def test_a_condition_reading_a_value_is_asked_with_its_start_or_left_out():
+    from pramanyx.dashboards import canvas_queries
+    q = {"op": "query", "args": {"object_type": "order", "measures": [{"agg": "count", "name": "n"}],
+                                 "filters": [{"path": "status", "op": "=", "value_from": "status"}, {"path": "x", "op": "=", "value": 1}]}}
+    with_start = canvas_queries.asked({"values": {"status": {"value": "shipped"}}}, q)
+    assert with_start["filters"] == [{"path": "status", "op": "=", "value": "shipped"}, {"path": "x", "op": "=", "value": 1}]
+    assert canvas_queries.asked({"values": {"status": {}}}, q)["filters"] == [{"path": "x", "op": "=", "value": 1}]
+    assert with_start["limit"] == canvas_queries.PROBE_ROWS
+
+
+def test_the_grammar_a_drafting_model_reads_teaches_queries_views_clicks_and_apps():
+    from pramanyx.dashboards import validate
+    text = validate.grammar()
+    if text is None:
+        import pytest
+        pytest.skip("the rules cannot run here")
+    for said in ("Queries. A dashboard may hold up to 16 named queries", "- QueryView:", "on_click", '{"do": "filter"}',
+                 "- CustomApp:", "named by the LAST part of its path"):
+        assert said in text, said

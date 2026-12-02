@@ -33,7 +33,7 @@ _WORDS = {"ProcessBoard": "process board", "ObjectTable": "objects table", "Obje
           "ActionButton": "action button", "ObjectFilters": "filter column", "ObjectFigure": "figure",
           "ObjectChart": "chart", "ObjectBreakdown": "breakdown", "ActionButtons": "action buttons", "ObjectList": "object list", "ObjectMap": "map",
           "ObjectTimeline": "timeline", "ChooseOne": "choose-one", "ObjectSearch": "search", "Drawer": "drawer",
-          "MetricBreakdown": "metric breakdown"}
+          "MetricBreakdown": "metric breakdown", "QueryView": "view of a query", "CustomApp": "custom app"}
 #: Arc AP-4 — the pieces that list a set's objects as a table does: the props naming the properties each lists — a list's
 #: sort among them, since the object door sorts by a listed property only — and the prop it is ordered by.
 LISTED = {"ObjectList": (("title", "figure", "mark", "sort"), "sort"), "ObjectMap": (("lat", "lng", "label"), ""),
@@ -99,6 +99,7 @@ def title_of(kind: str, props: dict) -> str:
              "ObjectTable": ", ".join(str(v) for v in (props.get("entity") or props.get("set"), props.get("segment")) if v),
              "ObjectFilters": props.get("entity"), "ObjectFigure": props.get("label"),
              "ObjectChart": props.get("label"), "ObjectBreakdown": props.get("label"), "MetricBreakdown": props.get("label"),
+             "QueryView": props.get("label"), "CustomApp": props.get("label"),
              "ObjectSearch": props.get("label"), "Drawer": props.get("title"),
              **{k: props.get("entity") or props.get("set") for k in LISTED},
              "ActionButtons": ", ".join(str(b.get("label") or b.get("action")) for b in props.get("buttons") or []
