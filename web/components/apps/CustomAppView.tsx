@@ -21,13 +21,20 @@ import { editsOf, reopenKey, withEdits, type AppEdits, type AppSetting } from "@
 import { withUniqueKeys } from "@/lib/listKeys";
 import { buildVegaConfig, readVegaTokens } from "@/components/charts/vega/config";
 import { watchTheme } from "@/components/charts/vega/themeWatch";
+import { getLook, type Look } from "@/lib/look";
 import { appCall, appLineage, buildCustomApp, getAppsHost, testCustomApp, type AppLineage, type AppsHost, type CustomApp, type CustomAppPart,
          type DashboardVersion } from "@/lib/api";
 
-/** The page with its content policy and the SDK first, as its frame runs it — the same placing as `apps/sdk.py`. */
-export function framedPage(page: string, host: AppsHost): string {
+/** A page that draws the platform's table: through the SDK, or a part its kept edits draw as one (`apps/sdk.py`). */
+export const drawsTable = (page: string) => /Pramanyx\.table\s*\(|"as"\s*:\s*"table"/.test(page);
+
+/** The page with its content policy and the SDK first, as its frame runs it — the same placing as `apps/sdk.py`: the
+ *  platform's table before the SDK when the page draws one, or when `table` asks for it (Edit drew a part as one). */
+export function framedPage(page: string, host: AppsHost, table = false): string {
   const policy = host.policy.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-  const first = `<meta http-equiv="Content-Security-Policy" content="${policy}"><script>${host.sdk}</script>`;
+  const withTable = !!host.table && (table || drawsTable(page));
+  const first = `<meta http-equiv="Content-Security-Policy" content="${policy}">`
+    + (withTable ? `<script>${host.table}</script>` : "") + `<script>${host.sdk}</script>`;
   const head = /<head\b[^>]*>/i.exec(page);
   if (head) return page.slice(0, head.index + head[0].length) + first + page.slice(head.index + head[0].length);
   const html = /<html\b[^>]*>/i.exec(page);
@@ -40,7 +47,7 @@ const HOUSE_VARS = ["--bg-0", "--bg-1", "--bg-2", "--bg-3", "--bg-4", "--t1", "-
   "--accent-text", "--r1", "--r2", "--r3"] as const;
 
 /** The house as the page should wear it now: the live token values, the sign pair, and the platform's Vega-Lite config. */
-export function houseNow(): { vars: Record<string, string>; vega: Record<string, unknown>; mode: string; colours: { other: string } } {
+export function houseNow(): { vars: Record<string, string>; vega: Record<string, unknown>; mode: string; colours: { other: string }; look: Look } {
   const root = getComputedStyle(document.documentElement);
   const vars: Record<string, string> = {};
   for (const name of HOUSE_VARS) {
@@ -51,7 +58,8 @@ export function houseNow(): { vars: Record<string, string>; vega: Record<string,
   vars["--good"] = tokens.sign.pos;
   vars["--bad"] = tokens.sign.neg;
   const mode = document.documentElement.classList.contains("light") || document.documentElement.dataset.theme === "light" ? "light" : "dark";
-  return { vars, vega: buildVegaConfig(tokens), mode, colours: { other: tokens.deemph } };
+  // the person's look — typeface, scaling, corners, rows — which the platform's table in the frame is drawn in
+  return { vars, vega: buildVegaConfig(tokens), mode, colours: { other: tokens.deemph }, look: getLook() };
 }
 
 /** One query the page made, as it last went. */
@@ -123,6 +131,8 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
   const want = edits ?? kept;
   if (openedFor !== html) { setOpenedFor(html); setOpened(null); }
   else if (reopenKey(want) !== reopenKey(opened ?? kept)) setOpened(edits);
+  const wantRef = useRef(want);
+  wantRef.current = want;
   useEffect(() => {
     frame.current?.contentWindow?.postMessage({ type: "pramanyx:edit", edits: want }, "*");
   }, [want]);
@@ -210,7 +220,21 @@ export function CustomAppFrame({ connectionId, html, title, onLog, picking = fal
     return () => window.removeEventListener("message", onMessage);
   }, [connectionId, html, opened, tell]);
 
-  const doc = useMemo(() => (host ? framedPage(opened ? withEdits(html, opened) : html, host) : ""), [host, html, opened]);
+  // a part Edit drew as a table, on a page that drew none: the page is opened again with the platform's table
+  const [needsTable, setNeedsTable] = useState(false);
+  useEffect(() => {
+    const onAsk = (event: MessageEvent) => {
+      if (frame.current && event.source === frame.current.contentWindow && (event.data as { type?: string })?.type === "pramanyx:needs-table") {
+        setNeedsTable(true);
+        // opened again with what Edit holds now, so the part it drew as a table is drawn as one at once
+        setOpened(wantRef.current);
+      }
+    };
+    window.addEventListener("message", onAsk);
+    return () => window.removeEventListener("message", onAsk);
+  }, []);
+  const doc = useMemo(() => (host ? framedPage(opened ? withEdits(html, opened) : html, host, needsTable) : ""),
+    [host, html, opened, needsTable]);
   if (failed) {
     return <div className="aug-fs-sm" data-testid="custom-app-host-failed" style={{ color: "var(--t2)" }}>The app could not be opened: {failed}</div>;
   }

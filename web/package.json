@@ -19,6 +19,7 @@
     "lint:palette": "node scripts/check-chart-palette.mjs",
     "lint:icons": "node scripts/check-icons.mjs",
     "build:chart-ssr": "npx -y esbuild@0.25.5 scripts/chart-ssr-entry.ts --bundle --platform=node --format=esm --minify --alias:@=. --outfile=../pramanyx/export/chart_ssr.bundle.mjs",
+    "build:app-table": "sh scripts/build-app-table.sh",
     "build:app-charts": "npx -y esbuild@0.25.5 scripts/app-charts-entry.ts --bundle --platform=browser --format=iife --minify --alias:@=. --outfile=../pramanyx/apps/charts.bundle.js",
     "build:dashboard-validate": "npx -y esbuild@0.25.5 scripts/dashboard-validate-entry.ts --bundle --platform=node --format=esm --minify --alias:@=. --outfile=../pramanyx/dashboards/validate.bundle.mjs",
     "test": "vitest run",

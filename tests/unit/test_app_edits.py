@@ -226,3 +226,54 @@ def test_a_page_written_anew_keeps_what_was_set_by_hand_wherever_it_keeps_the_th
     assert list(kept["charts"]) == ["by-status"] and kept["settings"] == {"top_n": 3}
     assert [a["id"] for a in kept["added"]] == ["added-1"]
     assert "top_n" in edits.said(kept) and "by-status" in edits.said(kept)
+
+
+# ── the platform's own table (the user, 2026-12-02: "Isnt this table different than the table we have in the Viz lists?";
+#    "Yes, platform table") ─────────────────────────────────────────────────────────────────────────────────────────────
+
+TABLE_PAGE = """<!doctype html><html><head><title>T</title></head><body>
+<div data-pramanyx-block="rows" data-pramanyx-label="Orders by status" data-pramanyx-query="by_status"><div id="t"></div></div>
+<script>
+  const q = Pramanyx.query('by_status', { object_type: 'Order', measures: [{ agg: 'count', name: 'orders' }], by: ['status'] });
+  Pramanyx.table(document.getElementById('t'), q, { name: 'orders' });
+  q.run();
+</script></body></html>"""
+
+
+def test_a_frame_carries_the_platforms_table_only_when_its_page_draws_one():
+    from pramanyx.apps.sdk import draws_table, framed, table_source
+    assert table_source(), "the table bundle is built (npm run build:app-table)"
+    assert draws_table(TABLE_PAGE) and not draws_table(PAGE)
+    with_edit = edits.with_edits(PAGE, {**edits.empty(), "charts": {"by-status": {"query": "by_status", "shown": {**BAR, "as": "table"}}}})
+    assert draws_table(with_edit)
+    assert len(framed(TABLE_PAGE, page.content_policy())) > len(framed(PAGE, page.content_policy())) + 1_000_000
+
+
+@needs_browser
+def test_a_pages_table_is_the_platforms_own_with_its_sort_menu_totals_copy_and_csv():
+    pw, browser, pg, fr, asked = _open(TABLE_PAGE)
+    try:
+        fr.wait_for_selector("#t .pmx-web .ant-table", timeout=20000)
+        heads = fr.eval_on_selector_all("#t .ant-table-thead th", "els => els.map(e => e.innerText.trim())")
+        assert any("status" in h.lower() for h in heads) and any("orders" in h.lower() for h in heads), heads
+        assert fr.eval_on_selector_all("#t .ant-table-tbody tr.ant-table-row", "els => els.length") == 3
+        # the table's own actions, as in the app: Copy and CSV
+        words = fr.eval_on_selector("#t", "e => e.innerText")
+        assert "Copy" in words and "CSV" in words, words[:300]
+        errors = [m for m in pg.evaluate("window.__events") if m["type"] == "pramanyx:error"]
+        assert not errors, errors
+    finally:
+        browser.close()
+        pw.stop()
+
+
+@needs_browser
+def test_a_part_drawn_as_a_table_in_edit_is_the_platforms_table_too():
+    e = {**edits.empty(), "charts": {"by-status": {"query": "by_status", "shown": {**BAR, "as": "table"}, "viz": {}}}}
+    pw, browser, pg, fr, asked = _open(edits.with_edits(PAGE, e))
+    try:
+        fr.wait_for_selector('[data-pramanyx-block="by-status"] [data-pramanyx-table] .ant-table', timeout=20000)
+        assert fr.eval_on_selector("#own", "e => getComputedStyle(e).display") == "none"
+    finally:
+        browser.close()
+        pw.stop()

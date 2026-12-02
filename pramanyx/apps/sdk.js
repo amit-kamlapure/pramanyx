@@ -227,16 +227,57 @@
     '.px-label{font-size:12px;color:var(--t2)}.px-meta{font-size:11px;color:var(--t3)}.px-lead{font-size:14px;color:var(--t2)}',
     '.px-figure{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:22px;font-weight:500}',
     '.px-num{font-family:var(--font-mono);font-variant-numeric:tabular-nums}.px-good{color:var(--good)}.px-bad{color:var(--bad)}',
-    'button,select,input{font:inherit;font-size:12px;color:var(--t1);background:var(--bg-3);border:1px solid var(--card-edge);',
-    'border-radius:var(--r2);padding:5px 10px}button{cursor:pointer}',
+    // the page's own controls and tables wear the house; the platform's table (`.pmx-web`) wears the app's own, untouched
+    ':where(button,select,input):not(.pmx-web *){font:inherit;font-size:12px;color:var(--t1);background:var(--bg-3);',
+    'border:1px solid var(--card-edge);border-radius:var(--r2);padding:5px 10px}:where(button):not(.pmx-web *){cursor:pointer}',
     // a chosen control is a faint accent tint with the strong text colour: whatever colour a page gives its text, it stays
     // readable (a solid accent fill hid every label a page coloured with the accent, 2026-12-02)
-    'button[aria-pressed="true"],button.on{background:color-mix(in srgb,var(--accent) 22%,transparent);',
-    'border-color:var(--accent);color:var(--t1)}table{border-collapse:collapse;width:100%}th{font-weight:500;color:var(--t2);',
-    'font-size:12px;text-align:left}td,th{padding:6px 8px;border-bottom:1px solid var(--card-edge)}'
+    ':where(button[aria-pressed="true"],button.on):not(.pmx-web *){background:color-mix(in srgb,var(--accent) 22%,transparent);',
+    'border-color:var(--accent);color:var(--t1)}:where(table):not(.pmx-web *){border-collapse:collapse;width:100%}',
+    ':where(th):not(.pmx-web *){font-weight:500;color:var(--t2);font-size:12px;text-align:left}',
+    ':where(td,th):not(.pmx-web *){padding:6px 8px;border-bottom:1px solid var(--card-edge)}'
   ].join('');
   var vegaConfig = null;
   var charts = [];
+  var houseNow = null;          // the app's light or dark and the person's look, as the host last said them
+
+  // ── The platform's own result table (`PramanyxTable`, bundled from the web app's `SqlResultTable` with its stylesheet;
+  //    the host gives it to a frame whose page draws one). Without it a table is drawn plainly and the host is asked for it.
+  function tableInto(holder, columns, rows, name) {
+    if (window.PramanyxTable) {
+      if (houseNow && !holder.hasAttribute('data-pramanyx-worn')) {
+        window.PramanyxTable.wear(houseNow);
+        holder.setAttribute('data-pramanyx-worn', '');
+      }
+      window.PramanyxTable.draw(holder, { columns: columns, rows: rows, name: name || 'table' });
+      return;
+    }
+    post({ type: 'pramanyx:needs-table' });
+    holder.innerHTML = '<div style="overflow:auto;max-height:420px"><table><thead><tr>' +
+      columns.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr>' + r.map(function (v) { return '<td' + (typeof v === 'number' ? ' class="px-num"' : '') + '>' + esc(v) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  function tableOut(holder) {
+    if (window.PramanyxTable && holder) window.PramanyxTable.drop(holder);
+  }
+
+  // Pramanyx.table(el, query, {name}) — the query's rows as the platform's own result table: sort and ▾ on a head, the
+  // hovered row lit, Σ Totals, Copy and CSV — the table every surface of the platform draws a result with.
+  function table(el, query, opts) {
+    if (!el || !query) throw PramanyxError('table needs an element and a query', 'table');
+    opts = opts || {};
+    var owner = partOf(el);
+    if (owner) chartOf[partIdOf(owner)] = { query: query.name, select: '', mark: 'table' };
+    function drawn(r) {
+      if (platformDrawn(el)) return;
+      tableInto(el, (r && r.columns) || [], (r && r.rows) || [], opts.name || query.name);
+    }
+    query.on(drawn);
+    if (query.result) drawn(query.result);
+    return { draw: function () { if (query.result) drawn(query.result); } };
+  }
 
   function addHead(tag, attrs, text) {
     var el = document.createElement(tag);
@@ -257,6 +298,8 @@
     Object.keys(vars).forEach(function (k) { if (/^--[a-z0-9-]+$/.test(k)) document.documentElement.style.setProperty(k, vars[k]); });
     if (m.mode) document.documentElement.style.colorScheme = m.mode;
     if (m.colours) houseColours = m.colours;
+    if (window.PramanyxTable) window.PramanyxTable.wear({ mode: m.mode, look: m.look || null });
+    houseNow = { mode: m.mode, look: m.look || null };
     if (m.vega) {
       vegaConfig = m.vega;
       charts.forEach(function (c) { c.draw(); });
@@ -369,6 +412,8 @@
     });
   }
   function comeBack(part) {
+    var heldTable = part.querySelector(':scope > [data-pramanyx-drawn] > [data-pramanyx-table]');
+    if (heldTable) tableOut(heldTable);
     Array.prototype.forEach.call(part.querySelectorAll(':scope > [data-pramanyx-aside]'), function (child) {
       child.style.display = child.getAttribute('data-pramanyx-aside');
       child.removeAttribute('data-pramanyx-aside');
@@ -406,16 +451,23 @@
     }
     var said = (out.said || []).length ? '<div class="px-meta" data-pramanyx-said>' + esc(out.said.join(' ')) + '</div>' : '';
     if (state.view) { state.view.finalize(); state.view = null; }
-    if (out.as === 'figure') {
-      drawn.innerHTML = '<div class="px-figure">' + esc(out.text) + '</div><div class="px-meta">' + esc(out.label) + '</div>' + said;
+    var held = drawn.querySelector(':scope > [data-pramanyx-table]');
+    if (out.as === 'table') {
+      if (!held) {
+        tableOut(null);
+        drawn.innerHTML = '';
+        held = document.createElement('div');
+        held.setAttribute('data-pramanyx-table', '');
+        drawn.appendChild(held);
+      }
+      Array.prototype.forEach.call(drawn.querySelectorAll(':scope > [data-pramanyx-said]'), function (x) { x.remove(); });
+      tableInto(held, out.columns, out.rows, setup.query);
+      if (said) drawn.insertAdjacentHTML('beforeend', said);
       return;
     }
-    if (out.as === 'table') {
-      drawn.innerHTML = '<div style="overflow:auto;max-height:420px"><table><thead><tr>' +
-        out.columns.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-        out.rows.map(function (r) {
-          return '<tr>' + r.map(function (v) { return '<td' + (typeof v === 'number' ? ' class="px-num"' : '') + '>' + esc(v) + '</td>'; }).join('') + '</tr>';
-        }).join('') + '</tbody></table></div>' + said;
+    if (held) tableOut(held);
+    if (out.as === 'figure') {
+      drawn.innerHTML = '<div class="px-figure">' + esc(out.text) + '</div><div class="px-meta">' + esc(out.label) + '</div>' + said;
       return;
     }
     drawn.innerHTML = '<div data-pramanyx-chart style="width:100%;height:240px"></div>' + said;
@@ -558,6 +610,7 @@
     },
     select: select,
     chart: chart,
+    table: table,
     setting: setting,
     // a series colour from the platform's chart palette, and a token's live value, for a visual drawn by hand
     color: function (i) {

@@ -29,7 +29,7 @@ _STATUS_CODE = {"refused": 422, "not_checked": 503, "failed": 500}
 def apps_host() -> dict:
     """The SDK a host injects into every custom app's frame, and the content policy the frame runs under."""
     from pramanyx.apps import page, sdk
-    return {"sdk": sdk.source(), "policy": page.content_policy(), "sandbox": "allow-scripts"}
+    return {"sdk": sdk.source(), "table": sdk.table_source(), "policy": page.content_policy(), "sandbox": "allow-scripts"}
 
 
 @router.get("/apps/catalog")

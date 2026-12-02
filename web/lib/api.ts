@@ -3583,7 +3583,11 @@ export interface CustomApp {
 }
 
 /** Arc CA — what a host puts around a custom app's page: the SDK, the frame's content policy and its sandbox. */
-export interface AppsHost { sdk: string; policy: string; sandbox: string }
+export interface AppsHost {
+  sdk: string; policy: string; sandbox: string;
+  /** The platform's own result table, given to a frame whose page draws one (`pramanyx/apps/sdk.py` `framed`). */
+  table?: string;
+}
 
 let appsHost: Promise<AppsHost> | null = null;
 
