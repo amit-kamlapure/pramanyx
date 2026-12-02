@@ -186,8 +186,11 @@
     '.px-figure{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:22px;font-weight:500}',
     '.px-num{font-family:var(--font-mono);font-variant-numeric:tabular-nums}.px-good{color:var(--good)}.px-bad{color:var(--bad)}',
     'button,select,input{font:inherit;font-size:12px;color:var(--t1);background:var(--bg-3);border:1px solid var(--card-edge);',
-    'border-radius:var(--r2);padding:5px 10px}button{cursor:pointer}button[aria-pressed="true"]{background:var(--accent);',
-    'border-color:var(--accent);color:var(--bg-0)}table{border-collapse:collapse;width:100%}th{font-weight:500;color:var(--t2);',
+    'border-radius:var(--r2);padding:5px 10px}button{cursor:pointer}',
+    // a chosen control is a faint accent tint with the strong text colour: whatever colour a page gives its text, it stays
+    // readable (a solid accent fill hid every label a page coloured with the accent, 2026-12-02)
+    'button[aria-pressed="true"],button.on{background:color-mix(in srgb,var(--accent) 22%,transparent);',
+    'border-color:var(--accent);color:var(--t1)}table{border-collapse:collapse;width:100%}th{font-weight:500;color:var(--t2);',
     'font-size:12px;text-align:left}td,th{padding:6px 8px;border-bottom:1px solid var(--card-edge)}'
   ].join('');
   var vegaConfig = null;

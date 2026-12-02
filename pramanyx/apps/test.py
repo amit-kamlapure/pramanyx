@@ -118,6 +118,31 @@ _CONTROLS_JS = """() => {
   return out;
 }"""
 
+#: Text a reader cannot tell from what it sits on: its colour against the first opaque background behind it.
+_UNREADABLE_JS = """() => {
+  const rgb = c => { const m = (c || '').match(/rgba?\\(([^)]+)\\)/); if (!m) return null;
+    const p = m[1].split(',').map(x => parseFloat(x)); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
+  const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+  const behind = el => { for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor);
+    if (c && c.a > 0.5) return c; } return rgb(getComputedStyle(document.body).backgroundColor) || { r: 0, g: 0, b: 0, a: 1 }; };
+  const out = [];
+  document.querySelectorAll('[data-pramanyx-block] *').forEach(el => {
+    const own = Array.from(el.childNodes).some(n => n.nodeType === 3 && n.textContent.trim());
+    const r = el.getBoundingClientRect();
+    if (!own || r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === 'hidden') return;
+    const fg = rgb(getComputedStyle(el).color); if (!fg || fg.a < 0.1) return;
+    const bg = behind(el); const a = lum(fg), b = lum(bg);
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    if (ratio < 1.6 && out.length < 8) {
+      const block = el.closest('[data-pramanyx-block]');
+      out.push({ text: el.textContent.trim().slice(0, 40), block: block ? block.getAttribute('data-pramanyx-block') : '',
+                 ratio: Math.round(ratio * 100) / 100 });
+    }
+  });
+  return out;
+}"""
+
 _USE_JS = """(i) => {
   const el = document.querySelector('[data-pramanyx-test-control="' + i + '"]');
   if (!el) return 'gone';
@@ -194,6 +219,9 @@ def run(connection_id: str, html: str, *, schema_name: Optional[str] = None,
                 for s in structure:
                     if s.get("kind") == "block" and not s.get("drawn"):
                         verdict["findings"].append(f"The block {s['id']} ({s.get('label') or 'no label'}) drew nothing.")
+                for u in (app_frame.evaluate(_UNREADABLE_JS) if app_frame else []):
+                    verdict["findings"].append(f"The text “{u['text']}” in {u['block'] or 'the page'} cannot be read: it is "
+                                               f"almost the colour of what it sits on (contrast {u['ratio']}:1).")
                 controls = app_frame.evaluate(_CONTROLS_JS) if app_frame else []
                 left = max(0, len(controls) - MAX_CONTROLS)
                 for c in controls[:MAX_CONTROLS]:

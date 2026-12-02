@@ -107,3 +107,14 @@ def test_lineage_walks_each_path_to_its_property_and_says_what_it_cannot(served)
     assert "has no property named colour" in paths["filter"]["said"]
     unknown = lineage_for(CONN, [{"name": "m", "op": "metric", "args": {"metric": "no_such_metric"}}])
     assert "no metric of this name" in unknown[0]["metric"]["said"]
+
+
+@needs_browser
+def test_text_a_reader_cannot_tell_from_its_background_is_a_finding(served):
+    """2026-12-02: a page coloured its chosen buttons' text with the accent, and the house filled them with the accent — the
+    labels vanished, and the test passed. A label must be readable to pass."""
+    hidden = PAGE.replace("</body>", "<div data-pramanyx-block=\"note\" data-pramanyx-label=\"A note\">"
+                          "<span style=\"color:var(--t1);background:var(--t1)\">Invisible words</span></div></body>")
+    verdict = app_test.run(CONN, hidden)
+    assert any("“Invisible words” in note cannot be read" in f for f in verdict["findings"]), verdict["findings"]
+    assert verdict["status"] == app_test.FAILED
