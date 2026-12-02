@@ -16,7 +16,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Table, ConfigProvider, theme, type ThemeConfig } from "antd";
 import type { TableProps, TableColumnsType } from "antd";
-import { cleanLabel, formatMoney, formatTableNumber, formatPercent, displayCellValue, formatNumberAs,
+import { cleanLabel, formatMoney, formatTableNumber, formatPercent, formatPoints, displayCellValue, formatNumberAs,
   type NumberFormat } from "@/lib/format";
 import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn, currencySymbol, effectiveCurrencySymbol,
   unconfirmedCurrencyNote } from "@/lib/orgSettings";
@@ -128,12 +128,15 @@ function cellText(col: string, v: unknown, unit?: string): { text: string; figur
   const s = String(v);
   // What the answer SAYS a column is comes before any guess from its name (theLook's deep answer, 2026-11-30: a
   // `sale_total` column read "264,747.2" beside "44,948.15", with no sign — the name was not on the money list, and
-  // the answer knew it was dollars). `currency:XXX` and `percent`, as the coworker and the charts read them.
+  // the answer knew it was dollars). `currency:XXX` and `percent`, as the coworker and the charts read them, and `pp` — percentage points.
   if (unit && s.trim() !== "" && !isNaN(Number(v))) {
     if (unit.toLowerCase().startsWith("currency:")) {
       return { text: formatMoney(Number(v), currencySymbol(unit.slice("currency:".length).trim())), figure: true };
     }
     if (unit === "percent") return { text: formatPercent(Number(v), 1), figure: true };
+    // a gap between two percentages, in percentage points (`pp`): signed, never summed (2026-12-02, the user)
+    // the value is the points themselves (2.2), written as the platform writes a rate's move: "+2.2 pts"
+    if (unit === "pp") return { text: formatPoints(0, Number(v) / 100, 1), figure: true };
   }
   // Percentage columns: stored ratio (|v|≤1) ×100, else already a percentage.
   if (SHARE_COL.test(col)) {
@@ -264,7 +267,7 @@ export function SqlResultTable({
     () =>
       columns.map((col, idx) => {
         if (ORDINAL_COL.test(col) || SHARE_COL.test(col) || DIMENSION_KEY_COL.test(col)) return false;
-        if (columnUnits?.[col] === "percent") return false;                   // a share adds up to nothing
+        if (columnUnits?.[col] === "percent" || columnUnits?.[col] === "pp") return false;   // a share, or a gap between two, adds up to nothing
         let saw = false;
         for (const r of rows) {
           const v = (r as unknown[])[idx];

@@ -403,3 +403,17 @@ describe("what the answer says a column is comes before a guess from its name", 
     expect(col(2)).toEqual(["10.0%", "12.5%"]);
   });
 });
+
+describe("a `pp` column is a gap between two percentages (2026-12-02, the user: \"add a pp unit to the platform table\")", () => {
+  it("writes each signed in percentage points, and never sums them", () => {
+    render(<SqlResultTable columns={["category", "revenue", "vs_store"]} name="signals" columnUnits={{ vs_store: "pp" }}
+      rows={[["Jeans", 21659, 0.3], ["Swim", 10929, -3.4], ["Socks", 1200, 0]]} />);
+    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+    expect(col(2)).toEqual(["+0.3 pts", "-3.4 pts", "+0.0 pts"]);
+    // Totals sum the revenue, and leave the gaps unsummed
+    fireEvent.click(screen.getByRole("button", { name: /Totals/ }));
+    const foot = Array.from(document.querySelectorAll(".ant-table-summary td")).map(td => td.textContent?.trim());
+    expect(foot.some(t => t?.includes("33,788"))).toBe(true);
+    expect(foot.some(t => t?.includes("pts"))).toBe(false);
+  });
+});
