@@ -122,7 +122,7 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
           const i = row && row.parentElement?.tagName === "TBODY" ? Array.prototype.indexOf.call(row.parentElement.children, row) : -1;
           if (i >= 0 && shaped.rows[i]) onClick(shaped.rows[i][0]);
         } : undefined} style={{ cursor: onClick ? "pointer" : undefined, minHeight: 0, flex: 1 }}>
-          <SqlResultTable columns={names} rows={shaped.rows} maxHeight={600} />
+          <SqlResultTable columns={names} rows={shaped.rows} maxHeight={600} signals={viz.signals ?? null} />
         </div>
         {foot}
       </div>

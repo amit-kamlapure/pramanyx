@@ -39,7 +39,7 @@ VIZ_WORDS = {
     "lineWidth": "Line width", "lineShape": "Line shape", "markers": "Points on the line", "numberFormat": "Number format",
     "yMin": "Value axis from", "yMax": "Value axis to", "yLog": "Log scale", "sortBy": "Bars ordered by", "top": "Only the largest",
     "legend": "Legend", "xTitle": "X axis title", "yTitle": "Y axis title", "tooltipOff": "Tooltip off", "orient": "Bars run",
-    "refLines": "Reference lines", "dateFormat": "Dates written as",
+    "refLines": "Reference lines", "dateFormat": "Dates written as", "signals": "Signals",
 }
 
 #: Everything a chart's look can be changed in, said once to a model whose change was refused, so it stops guessing.
@@ -48,7 +48,7 @@ CAN_SET = ("kind (bar, line, area, scatter, table, figure); along the bottom and
            "how many colours; stacked, side by side or shares; running total; labels; bars sideways; a table's columns and "
            "sort; line width (1-6) and shape; points on a line; number format; dates written as "
            f"({', '.join(DATE_FORMATS)}); value axis range and log scale; bar order; only the largest; legend; axis titles; "
-           "tooltip on or off; reference lines")
+           "tooltip on or off; reference lines; a table's signals")
 AS_WORDS = {"table": "Table", "figure": "Figure", "bar": "Bar", "line": "Line", "area": "Area", "scatter": "Scatter"}
 
 
@@ -96,12 +96,47 @@ def _viz_problem(key: str, v: Any) -> Optional[str]:
         return None if v in ("vertical", "horizontal") else f"{word} vertical or horizontal."
     if key == "dateFormat":
         return None if v in DATE_FORMATS else f"{word} is one of {', '.join(DATE_FORMATS)}."
+    if key == "signals":
+        return None if _signals_ok(v) else (f"{word} are at most 4, each a name and either a column whose values it colours "
+                                            "or rules (when a column compares with a value, a word and a tone).")
     if key == "refLines":
         ok = isinstance(v, list) and len(v) <= MAX_REF_LINES and all(
             isinstance(r, dict) and _number(r.get("value")) and isinstance(r.get("label", ""), str) and len(str(r.get("label", ""))) <= 60
             and set(r) <= {"value", "label", "kind"} for r in v)
         return None if ok else f"{word} are at most {MAX_REF_LINES}, each a value and a label."
     return f"“{key}” is not something the chart editor sets."
+
+
+_TONES = ("good", "warn", "bad", "info", "neutral")
+_SIGNAL_OPS = (">", ">=", "<", "<=", "=", "!=", "contains")
+
+
+def _signals_ok(v: Any) -> bool:
+    """A table's signals as the chart editor writes them (`web/lib/tableSignals.ts`)."""
+    if not isinstance(v, list) or len(v) > 4:
+        return False
+    for s in v:
+        if not isinstance(s, dict) or not isinstance(s.get("name"), str) or not s["name"].strip() or len(s["name"]) > 60:
+            return False
+        if s.get("from"):
+            tones = s.get("tones") or {}
+            if not isinstance(tones, dict) or any(t not in _TONES for t in tones.values()):
+                return False
+            continue
+        rules = s.get("rules")
+        if not isinstance(rules, list) or not 1 <= len(rules) <= 6:
+            return False
+        for r in rules:
+            if not isinstance(r, dict) or r.get("tone") not in _TONES or not isinstance(r.get("label"), str):
+                return False
+            when = r.get("when")
+            if not isinstance(when, list) or not when or any(
+                    not isinstance(c, dict) or c.get("op") not in _SIGNAL_OPS or not isinstance(c.get("column"), str) for c in when):
+                return False
+        other = s.get("otherwise")
+        if other is not None and (not isinstance(other, dict) or other.get("tone") not in _TONES):
+            return False
+    return True
 
 
 def _said(key: str, v: Any) -> str:
@@ -117,6 +152,8 @@ def _said(key: str, v: Any) -> str:
                          for s in v if isinstance(s, dict)) or "none"
     if key == "refLines":
         return ", ".join(f"{r.get('label') or r.get('value')}" for r in v if isinstance(r, dict))
+    if key == "signals":
+        return ", ".join(str(s.get("name")) for s in v if isinstance(s, dict))
     if isinstance(v, list):
         return ", ".join(str(x) for x in v)
     return str(v)

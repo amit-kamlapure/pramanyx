@@ -455,7 +455,7 @@ function SetUp({ draft, shaped, columns, rows, chartConfig, exhibit, custom, col
     const dated = new Set(shaped.columns.filter((c) => /DATE|TIME/i.test(c.type)).map((c) => c.name));
     const names = shaped.columns.map((c) => c.name);
     const cells = fmt ? shaped.rows.map((r) => r.map((v, j) => (dated.has(names[j]) ? formatDateAs(v, fmt) ?? v : v))) : shaped.rows;
-    return <>{<SqlResultTable columns={names} rows={cells} maxHeight={height ?? 340} columnUnits={columnUnits} />}{said}</>;
+    return <>{<SqlResultTable columns={names} rows={cells} maxHeight={height ?? 340} columnUnits={columnUnits} signals={viz.signals ?? null} />}{said}</>;
   }
   if (shaped.as === "figure") {
     return (

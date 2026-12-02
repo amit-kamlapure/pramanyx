@@ -24,6 +24,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { withUniqueKeys } from "@/lib/listKeys";
+import { SignalsEditor } from "@/components/charts/SignalsEditor";
+import type { TableSignal } from "@/lib/tableSignals";
 import { Select as UiSelect, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 /** What a field holds, as its glyph says it and the field list groups it: a measure is a number. */
@@ -178,6 +180,11 @@ export interface VizEditorModel {
   setSortField?: (v: string) => void;
   sortDescending?: boolean;
   setSortDescending?: (b: boolean) => void;
+  /** A table's signals, the columns a signal may read, and a column's values as drawn (for the tones a column gives). */
+  signals?: TableSignal[];
+  setSignals?: (v: TableSignal[]) => void;
+  signalColumns?: VizSelectOption[];
+  signalValues?: (column: string) => string[];
   // A figure: the one value, and the words under it
   figureLabel?: string;
   setFigureLabel?: (v: string) => void;
@@ -776,6 +783,13 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
                 onRemove={() => model.setTableColumns?.((model.tableColumns ?? []).filter((x) => x !== c))} />
             ))}
             {!model.tableColumns?.length && <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Every column, as the query returns them. + chooses some.</div>}
+          </Channel>
+        )}
+
+        {table && model.setSignals && (
+          <Channel title="Signals" testid="viz-channel-signals">
+            <SignalsEditor signals={model.signals ?? []} columns={model.signalColumns ?? []} valuesOf={model.signalValues ?? (() => [])}
+              onChange={model.setSignals} />
           </Channel>
         )}
 

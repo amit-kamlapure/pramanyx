@@ -417,3 +417,31 @@ describe("a `pp` column is a gap between two percentages (2026-12-02, the user: 
     expect(foot.some(t => t?.includes("pts"))).toBe(false);
   });
 });
+
+describe("a table's signals (2026-12-02, the user: \"add signal column to any table\" — both levels)", () => {
+  const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+  it("draws a column whose values are signals as badges, each in the tone it is given", () => {
+    render(<SqlResultTable columns={["category", "signal"]} name="s" rows={[["Jeans", "Watch"], ["Swim", "Promote"], ["Active", "Investigate"]]}
+      signals={[{ name: "signal", from: "signal", tones: { Promote: "good", Investigate: "bad" } }]} />);
+    const badges = Array.from(document.querySelectorAll("[data-testid='table-signal']"));
+    expect(badges.map(b => b.textContent)).toEqual(["Watch", "Promote", "Investigate"]);
+    expect(badges.map(b => b.getAttribute("data-accent-color"))).toEqual(["gray", "green", "red"]);
+  });
+
+  it("adds a column worked out by rules over the others, and reads it as any column", () => {
+    render(<SqlResultTable columns={["category", "revenue_change", "gap"]} name="s"
+      rows={[["Jeans", 0.75, 0.3], ["Swim", 0.55, -3.4], ["Active", 0.96, 2.2]]}
+      signals={[{ name: "Signal", rules: [
+        { when: [{ column: "gap", op: ">=", value: 2 }], label: "Investigate", tone: "bad" },
+        { when: [{ column: "revenue_change", op: ">", value: 0 }, { column: "gap", op: "<=", value: 0 }], label: "Promote", tone: "good" },
+      ], otherwise: { label: "Watch", tone: "neutral" } }]} />);
+    expect(screen.getAllByRole("columnheader").map(h => h.textContent?.trim())).toContain("Signal");
+    expect(col(3)).toEqual(["Watch", "Promote", "Investigate"]);
+  });
+
+  it("says a rule that reads a column the table does not hold, rather than drawing a signal of nothing", () => {
+    render(<SqlResultTable columns={["category"]} name="s" rows={[["Jeans"], ["Swim"]]}
+      signals={[{ name: "Signal", rules: [{ when: [{ column: "gap", op: ">", value: 1 }], label: "Investigate", tone: "bad" }] }]} />);
+    expect(screen.getByTestId("table-signal-said").textContent).toContain("reads gap, which this table does not hold");
+  });
+});

@@ -243,13 +243,14 @@
 
   // ── The platform's own result table (`PramanyxTable`, bundled from the web app's `SqlResultTable` with its stylesheet;
   //    the host gives it to a frame whose page draws one). Without it a table is drawn plainly and the host is asked for it.
-  function tableInto(holder, columns, rows, name, units) {
+  function tableInto(holder, columns, rows, name, units, signals) {
     if (window.PramanyxTable) {
       if (houseNow && !holder.hasAttribute('data-pramanyx-worn')) {
         window.PramanyxTable.wear(houseNow);
         holder.setAttribute('data-pramanyx-worn', '');
       }
-      window.PramanyxTable.draw(holder, { columns: columns, rows: rows, name: name || 'table', units: units || null });
+      window.PramanyxTable.draw(holder, { columns: columns, rows: rows, name: name || 'table', units: units || null,
+                                          signals: signals || null });
       return;
     }
     post({ type: 'pramanyx:needs-table' });
@@ -271,7 +272,7 @@
     // rows the page shaped itself — a figure it derived beside the platform's — drawn by the same table; `update` again
     if (!query.on && Array.isArray(query.columns) && Array.isArray(query.rows)) {
       var given = query;
-      var own = { update: function (next) { given = next || given; if (!platformDrawn(el)) tableInto(el, given.columns, given.rows, opts.name, opts.units); } };
+      var own = { update: function (next) { given = next || given; if (!platformDrawn(el)) tableInto(el, given.columns, given.rows, opts.name, opts.units, opts.signals); } };
       own.update(given);
       return own;
     }
@@ -279,7 +280,7 @@
     if (owner) chartOf[partIdOf(owner)] = { query: query.name, select: '', mark: 'table' };
     function drawn(r) {
       if (platformDrawn(el)) return;
-      tableInto(el, (r && r.columns) || [], (r && r.rows) || [], opts.name || query.name, opts.units);
+      tableInto(el, (r && r.columns) || [], (r && r.rows) || [], opts.name || query.name, opts.units, opts.signals);
     }
     query.on(drawn);
     if (query.result) drawn(query.result);
@@ -468,7 +469,7 @@
         drawn.appendChild(held);
       }
       Array.prototype.forEach.call(drawn.querySelectorAll(':scope > [data-pramanyx-said]'), function (x) { x.remove(); });
-      tableInto(held, out.columns, out.rows, setup.query);
+      tableInto(held, out.columns, out.rows, setup.query, null, (setup.viz || {}).signals);
       if (said) drawn.insertAdjacentHTML('beforeend', said);
       return;
     }

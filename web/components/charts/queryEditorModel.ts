@@ -26,6 +26,7 @@ import { SERIES_SLOTS } from "@/lib/dashboards/catalog";
 import { isOtherKind, queryGrid, seriesColours, xText } from "@/lib/dashboards/queryChart";
 import { NEEDS_ASKING, rowsOnly } from "@/lib/dashboards/answerShape";
 import { DATE_FORMATS, DATE_FORMAT_WORDS, type DateFormat } from "@/lib/format";
+import { readSignals, type TableSignal } from "@/lib/tableSignals";
 
 export const OWN_KINDS: ChartType[] = ["bar", "line", "area", "scatter"];
 const BUCKET_FN: Record<string, string> = { day: "DAILY", week: "WEEKLY", month: "MONTHLY", quarter: "QUARTERLY", year: "YEARLY" };
@@ -97,6 +98,14 @@ function drawnDateWords(shaped: QueryShaped | null): string {
   const manyYears = temporal && new Set(points.map(p => String(p.x ?? "").slice(0, 4))).size > 1;
   const example = xText(first.x, x.kind, wholeMonths ? "month" : x.bucket, manyYears);
   return example === null || example === "" ? "Default" : `Default · ${example}`;
+}
+
+/** A table's distinct values in one column, as drawn now — what a signal from that column gives tones to. */
+function valuesOf(shaped: QueryShaped | null, column: string): string[] {
+  if (!shaped || shaped.as !== "table") return [];
+  const at = shaped.columns.findIndex(c => c.name === column);
+  if (at < 0) return [];
+  return [...new Set(shaped.rows.map(r => r[at]).filter(v => v !== null && v !== undefined && v !== "").map(v => String(v)))].slice(0, 24);
 }
 
 export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
@@ -286,6 +295,9 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
       tableColumns: shown.columns, columnOptions: columns.map(opt), setTableColumns: (v: string[]) => put({ columns: v }),
       sortField: shown.sort, setSortField: (v: string) => put({ sort: v }),
       sortDescending: shown.descending, setSortDescending: (b: boolean) => put({ descending: b }),
+      // its signals: a column's values as badges, or a column by rules (the user, 2026-12-02: "add signal column to any table")
+      signals: readSignals(viz.signals), setSignals: (v: TableSignal[]) => style({ signals: v.length ? v : undefined }),
+      signalColumns: columns.map(opt), signalValues: (column: string) => valuesOf(shaped, column),
     } : {}),
     ...(shown.as === "figure" && !pivot ? { figureLabel: shown.label, setFigureLabel: (v: string) => put({ label: v.slice(0, 60) }) } : {}),
     onDownload: ro?.onDownload ?? null,

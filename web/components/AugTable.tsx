@@ -35,6 +35,8 @@ import {
 import { ColumnFilterButton, ColumnFilterMenu } from "@/components/query/ColumnFilterMenu";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { Badge } from "@/components/ui/badge";
+import { TONE_BADGE, withSignals, type TableSignal } from "@/lib/tableSignals";
 
 // ── Pramanyx tokens for Ant Design — READ from the live token sheet ────────────
 // Ant's theme tokens must be real colours (it derives shades in script), so it cannot be
@@ -211,21 +213,28 @@ interface SqlResultTableProps {
   name?: string;
   /** What the answer says each column is — `{sale_total: "currency:USD", share: "percent"}` — before any name guess. */
   columnUnits?: Record<string, string> | null;
+  /** The table's signals (`lib/tableSignals.ts`): a column's values drawn as badges, or a new column worked out by rules
+   *  over the others — added to the rows before anything reads them, so sort, the ▾ menu, Copy and CSV read them too. */
+  signals?: TableSignal[] | null;
 }
 
 /** The column position a data key names: "c3" → 3. */
 const colOfKey = (key: React.Key | undefined) => Number(String(key ?? "").slice(1));
 
 export function SqlResultTable({
-  columns,
-  rows,
+  columns: givenColumns,
+  rows: givenRows,
   maxHeight = 320,
   columnOverrides = {},
   totals = true,
   maxColWidth = 320,
   name = "table",
   columnUnits,
+  signals = null,
 }: SqlResultTableProps) {
+  const signed = useMemo(() => withSignals(givenColumns, givenRows as unknown[][], signals), [givenColumns, givenRows, signals]);
+  const columns = signed.columns;
+  const rows = signed.rows as SqlResultTableProps["rows"];
   // Re-render when org settings change (currency/date) so the inline cell formatting
   // below re-reads them — tables previously read at render but never subscribed.
   useOrgSettings();
@@ -356,7 +365,10 @@ export function SqlResultTable({
       sorter: true,
       sortOrder: sorted === "asc" ? "ascend" : sorted === "desc" ? "descend" : null,
       sortIcon: () => null,
-      render: (val: unknown) => (
+      render: (val: unknown) => signed.tones[col] && val !== null && val !== undefined && val !== "" ? (
+        // a signal: its word in the platform's badge, in the tone it is given — neutral when it is given none
+        <Badge data-testid="table-signal" variant={TONE_BADGE[signed.tones[col][String(val)] ?? "neutral"]}>{String(val)}</Badge>
+      ) : (
         <span
           title={val == null ? undefined : String(val)}
           style={{
@@ -472,10 +484,15 @@ export function SqlResultTable({
       )}
       {/* Said once, beside the amounts it is about: a money column whose dataset's currency no person has
           confirmed prints plain, never under a default "$" (2026-10-23, the Olist study's Gap 14). */}
-      {rows.length > 0 && columns.some(c => isMoneyColumn(c) && !currencyFromColumn(c)) && unconfirmedCurrencyNote() && (
+      {/* a column the answer or the page says is in a currency is not a guess, and needs no note */}
+      {rows.length > 0 && columns.some(c => isMoneyColumn(c) && !currencyFromColumn(c) && !columnUnits?.[c]?.toLowerCase().startsWith("currency:"))
+        && unconfirmedCurrencyNote() && (
         <span className="aug-fs-xs" data-testid="table-currency-note" style={{ color: "var(--t3)" }}>
           {unconfirmedCurrencyNote()}
         </span>
+      )}
+      {signed.said.length > 0 && (
+        <span className="aug-fs-xs" data-testid="table-signal-said" style={{ color: "var(--t3)" }}>{signed.said.join(" ")}</span>
       )}
     </div>
   );

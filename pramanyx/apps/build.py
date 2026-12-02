@@ -67,7 +67,10 @@ gap, a signal across queries) are drawn by the same table: t = Pramanyx.table(el
 t.update({columns, rows}) when they change. Write no <table> of your own. Say each column's unit in units — \
 {"<column>": "currency:USD" | "percent" | "pp"} — and give the table the numbers themselves: a percent as a fraction \
 (0.102 for 10.2%), a gap between two percentages in points (2.2 for +2.2 points). The table formats them, as it does \
-everywhere.
+everywhere. A column of signals (a word saying what a row calls for) is drawn in colour with signals: \
+[{"name": "<column>", "from": "<column>", "tones": {"<word>": "good" | "warn" | "bad" | "info" | "neutral"}}] — or \
+worked out by the table itself: [{"name": "Signal", "rules": [{"when": [{"column", "op": > >= < <= = != contains, \
+"value"}], "label", "tone"}], "otherwise": {"label", "tone"}}], a person may change later.
 - Pramanyx.setting(name, fallback, {part, label, min?, max?, step?, options?, unit?}) returns a value the page draws \
 with — a top N, a threshold, a target — that a person may change later in Edit without asking for a change. Read every \
 such number through it (never a literal in the code), with `part` the data-pramanyx-block id it belongs to.

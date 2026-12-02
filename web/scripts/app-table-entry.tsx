@@ -20,6 +20,7 @@ import { setHostRoot } from "@/lib/hostRoot";
 import { cleanLook, getLook, setLook, useLook, type Look } from "@/lib/look";
 import { LOOK_ATTRIBUTE } from "@/lib/themeBoot";
 import WEB_CSS from "pramanyx-web-css";
+import type { TableSignal } from "@/lib/tableSignals";
 
 const SCOPE = "pmx-web";
 let mode: "light" | "dark" = "dark";
@@ -27,7 +28,11 @@ let started = false;
 let host: HTMLElement | null = null;
 const roots = new Map<HTMLElement, { root: Root; props: TableProps }>();
 
-interface TableProps { columns: string[]; rows: unknown[][]; name?: string; maxHeight?: number; units?: Record<string, string> | null }
+interface TableProps {
+  columns: string[]; rows: unknown[][]; name?: string; maxHeight?: number; units?: Record<string, string> | null;
+  /** The table's signals (`lib/tableSignals.ts`), as every table of the platform draws them. */
+  signals?: TableSignal[] | null;
+}
 
 /** What a Radix Theme root writes on its element — written on the host the table's menus mount in. */
 function stamp(el: HTMLElement, look: Look) {
@@ -63,7 +68,7 @@ function Table(props: TableProps) {
     panelBackground: "solid", hasBackground: false, className: SCOPE, "data-theme": mode,
     style: { colorScheme: mode, minWidth: 0 }, ...attrs,
   } as never, h(SqlResultTable, { columns: props.columns, rows: props.rows as never, name: props.name ?? "table",
-    maxHeight: props.maxHeight ?? 420, columnUnits: props.units ?? null }));
+    maxHeight: props.maxHeight ?? 420, columnUnits: props.units ?? null, signals: props.signals ?? null }));
 }
 
 function draw(el: HTMLElement, props: TableProps) {

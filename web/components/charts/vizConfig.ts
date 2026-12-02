@@ -21,6 +21,7 @@ import type { ChartType } from "@/components/charts/chartTypeInference";
 import type { ExhibitRefLine } from "@/components/charts/exhibit";
 import type { PostprocOp, QueryShown } from "@/lib/api";
 import type { DateFormat } from "@/lib/format";
+import type { TableSignal } from "@/lib/tableSignals";
 
 export type VizAgg = "sum" | "avg" | "count" | "min" | "max";
 export type VizView = "chart" | "table" | "pivot";
@@ -68,6 +69,8 @@ export interface VizConfig {
    *  measures, what splits it — a dashboard card's setup, drawn from the answer's own rows (`answerShape.ts`). Absent:
    *  the chart is drawn as it was answered, with the fields above. */
   shown?:       QueryShown;
+  /** A table's signals (`lib/tableSignals.ts`): a column's values drawn as badges, or a column worked out by rules. */
+  signals?:     TableSignal[];
 }
 
 /** True when the config carries no user intent — nothing to persist, nothing to restore.
@@ -87,6 +90,7 @@ export function isEmptyVizConfig(c: VizConfig | null | undefined): boolean {
     !c.sortBy && !c.top &&
     !(c.refLines && c.refLines.length) &&
     (c.transform === undefined || c.transform === "none") &&
+    !(c.signals && c.signals.length) &&
     !c.shown
   );
 }

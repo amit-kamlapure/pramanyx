@@ -293,3 +293,34 @@ def test_rows_a_page_derives_are_drawn_by_the_platforms_table_too_and_redrawn_wh
     finally:
         browser.close()
         pw.stop()
+
+
+# ── a table's signals (the user, 2026-12-02: "add signal column to any table" — both levels) ───────────────────────────
+
+def test_the_chart_look_rules_hold_a_tables_signals_to_what_the_editor_writes():
+    from pramanyx.dashboards.chart_look import _viz_problem
+    good = [{"name": "Signal", "rules": [{"when": [{"column": "gap", "op": ">=", "value": 2}], "label": "Investigate", "tone": "bad"}],
+             "otherwise": {"label": "Watch", "tone": "neutral"}},
+            {"name": "status", "from": "status", "tones": {"Shipped": "good"}}]
+    assert _viz_problem("signals", good) is None
+    assert _viz_problem("signals", [{"name": "S", "rules": [{"when": [{"column": "gap", "op": "~", "value": 2}], "label": "x", "tone": "bad"}]}])
+    assert _viz_problem("signals", [{"name": "S", "from": "c", "tones": {"a": "purple"}}])
+    assert _viz_problem("signals", good * 3)
+
+
+@needs_browser
+def test_a_pages_table_draws_its_signals_in_the_platforms_badge_both_from_a_column_and_by_rules():
+    signed = TABLE_PAGE.replace("""  Pramanyx.table(document.getElementById('t'), q, { name: 'orders' });""",
+        """  Pramanyx.table(document.getElementById('t'), q, { name: 'orders', signals: [
+    { name: 'status', from: 'status', tones: { Shipped: 'good', Returned: 'bad' } },
+    { name: 'Volume', rules: [{ when: [{ column: 'orders', op: '>=', value: 20 }], label: 'High', tone: 'good' }],
+      otherwise: { label: 'Low', tone: 'warn' } }] });""")
+    pw, browser, pg, fr, asked = _open(signed)
+    try:
+        fr.wait_for_selector("#t [data-testid='table-signal']", timeout=20000)
+        badges = fr.eval_on_selector_all("#t [data-testid='table-signal']", "els => els.map(e => [e.textContent, e.getAttribute('data-accent-color')])")
+        assert ["Shipped", "green"] in badges and ["Returned", "red"] in badges, badges
+        assert ["High", "green"] in badges and ["Low", "amber"] in badges, badges
+    finally:
+        browser.close()
+        pw.stop()
