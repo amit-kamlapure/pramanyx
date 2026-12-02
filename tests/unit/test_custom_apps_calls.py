@@ -183,3 +183,5 @@ def test_a_grouped_answer_the_platform_cut_off_fails_the_test_and_a_list_of_rows
     assert "The query byStatus returned only its first" in " ".join(app_test.run(CONN, own_limit)["findings"])
     ranked = PAGE.replace("by: ['status']});", "by: ['status'], limit: 1, order_by: 'orders', descending: true});")
     assert "returned only its first" not in " ".join(app_test.run(CONN, ranked)["findings"])
+    by_key = PAGE.replace("by: ['status']});", "by: ['status'], limit: 1, order_by: 'status'});")
+    assert "The query byStatus returned only its first" in " ".join(app_test.run(CONN, by_key)["findings"])
