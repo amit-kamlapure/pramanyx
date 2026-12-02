@@ -63,8 +63,10 @@ Pramanyx.token("--t2"). Prefer Pramanyx.chart for every bar, line, area or scatt
 platform's chart editor; a visual drawn by hand can only be changed by asking.
 - Every table of a query's rows is Pramanyx.table(el, query, {name}): the platform's own result table, as every other \
 surface draws one — sort and a menu on each column, totals, Copy and CSV. Rows the page derives itself (a change, a \
-gap, a signal across queries) are drawn by the same table: t = Pramanyx.table(el, {columns, rows}, {name}), then \
-t.update({columns, rows}) when they change. Write no <table> of your own.
+gap, a signal across queries) are drawn by the same table: t = Pramanyx.table(el, {columns, rows}, {name, units}), then \
+t.update({columns, rows}) when they change. Write no <table> of your own. Say each column's unit in units — \
+{"<column>": "currency:USD" | "percent"} — and give the table the numbers themselves, a percent as a fraction \
+(0.102 for 10.2%): the table formats them, as it does everywhere.
 - Pramanyx.setting(name, fallback, {part, label, min?, max?, step?, options?, unit?}) returns a value the page draws \
 with — a top N, a threshold, a target — that a person may change later in Edit without asking for a change. Read every \
 such number through it (never a literal in the code), with `part` the data-pramanyx-block id it belongs to.
