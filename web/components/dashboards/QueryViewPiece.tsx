@@ -104,7 +104,16 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
       return all.as === "table" || all.as === "figure" ? null : all as QueryChart;
     } catch { return null; }
   }, [anyKind, answer, typed, shown, viz]);
-  const grid = useMemo(() => (every ? queryGrid(every, shown) : null), [every, shown]);
+  // rows drawn as the platform returned them keep the platform's order — a funnel's steps in the order a journey takes
+  // them, never by name (2026-12-02: cart, department, product, purchase); summed or reshaped, the shaped points
+  const grid = useMemo(() => {
+    if (!every || !answer) return null;
+    const at = (n: string) => answer.columns.indexOf(n);
+    const cols = [shown.x, ...(shown.split ? [shown.split] : []), shown.series[0]?.column ?? ""];
+    const plain = !shown.summed && !shown.running && (!viz.transform || viz.transform === "none")
+      && shown.series.length === 1 && cols.every(c => c && at(c) >= 0);
+    return plain ? { columns: cols, rows: answer.rows.map(r => cols.map(c => r[at(c)])) } : queryGrid(every, shown);
+  }, [every, answer, shown, viz]);
   const spec = useMemo(() => {
     if (!shaped || shaped.as === "table" || shaped.as === "figure" || anyKind) return null;
     const t = readVegaTokens();
