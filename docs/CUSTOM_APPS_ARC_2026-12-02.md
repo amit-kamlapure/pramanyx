@@ -174,3 +174,34 @@ What changes:
 5. **CP-5. Lineage as a diagram**: query → metric or fields → entity → table, drawn, not written. The same diagram serves a card's
    Inspect.
 6. **CP-6. Move the three custom apps into dashboards**: each becomes a dashboard with one full-width custom piece.
+
+## Edit by hand (2026-12-02, after "It cannot just be a prompt right?")
+
+The user: each part of an app is editable "just like a visualisation is", built from "the existing components that I
+used in visualisation edit", with "the wiring … perfect". Picking a part in Edit opens, in this order:
+
+- **Data** — each query the part reads (`data-pramanyx-query`), in `components/apps/AppQuerySetup.tsx`, composed only of
+  the dashboards' own controls: the piece setup's `Row` / `Pick` / `MeasureRows` / `Words` (`PieceSetup.tsx`), the set
+  editor's `Condition` and entity list (`WiringSetup.tsx`), the metric breakdown's metric and dimension lists. A query is
+  the page's, not the part's: a part sharing it is named beside it.
+- **Visualization** — the one chart editor (`VizEditorPanel` + `queryEditorModel`, rows only, as an answer's chart), in
+  `AppPartChart.tsx`. Its setup is drawn in the page by the platform's own `shapeAnswer` + `queryChartSpec`, bundled into
+  the frame (`npm run build:app-charts` → `pramanyx/apps/charts.bundle.js`, served with the SDK). The page's own drawing
+  of the part stands aside (hidden, never removed — its code still writes to it) and comes back on "Back to the page's
+  own drawing". A part the page draws by hand can be drawn instead as a chart, a table or a figure of its rows.
+- **Settings** — values the page reads through `Pramanyx.setting(name, fallback, {part, …})` (the builder is told to read
+  every top N and threshold that way).
+- **A board** — its parts, and a chart, a figure or a table added to it, reading what the board reads.
+- **Asking the model** — for whatever the controls do not say, scoped to the part.
+
+What is changed by hand is kept beside the page, never in its code: one JSON block in `<head>`
+(`<script type="application/json" id="pramanyx-edits">`, `pramanyx/apps/edits.py`): a query's edit is a patch over the
+page's own arguments (a period the page reckons from today stays the page's), a part's chart setup, settings, added parts.
+The SDK lays it over the page wherever it runs; Edit's preview changes queries and charts in place and reopens the page
+only for a setting or a part added, removed or renamed. `POST /apps/custom/{id}/edits` lays the edits over the latest
+page, reads it, tests it as the person, and keeps it as the next version only when it passes. A model asked to change the
+app gets the page without the block and a line per edit, and the edits are laid back over its page wherever it keeps the
+query names, part ids and setting names they were set on (`edits.still_reads`).
+
+Not done: a filter added to a board that reaches every part (the dashboards' global filter needs the focus translation
+for object queries, which the dispatcher does not do yet); moving parts by dragging (layout stays the model's).
