@@ -292,8 +292,11 @@ def build(connection_id: str, owner: str, prompt: str, *, approved_by: str, app_
         if live and live.get("kind") == versions.CUSTOM_APP and (live.get("app") or {}).get("html"):
             was = live["app"]
             # the app's own prompt grows with each change asked of it, so its Prompt says what it was asked to be
-            kept_prompt = f"{was.get('prompt') or ''}\n\nChanged{f' (block {target})' if target else ''}: {prompt}".strip()
-            aim = (f"Change the block data-pramanyx-block=\"{target}\": {prompt}" if target else f"Change the app: {prompt}")
+            kept_prompt = f"{was.get('prompt') or ''}\n\nChanged{f' ({target})' if target else ''}: {prompt}".strip()
+            attr = ("data-pramanyx-container" if f'data-pramanyx-container="{target}"' in (was.get("html") or "")
+                    else "data-pramanyx-block")
+            aim = (f"Change the part {attr}=\"{target}\" (and what is inside it): {prompt}" if target
+                   else f"Change the app: {prompt}")
             prompt = (f"{aim}\n\nThe app \"{was.get('title')}\" was asked to be:\n{was.get('prompt') or ''}\n\n"
                       f"Its page as it stands (keep its title, ids and everything not asked about):\n{was['html']}")
     specs, state = tools(connection_id, owner, prompt=kept_prompt, approved_by=approved_by, app_id=app_id, schema=schema,

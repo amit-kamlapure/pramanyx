@@ -118,3 +118,43 @@ def test_text_a_reader_cannot_tell_from_its_background_is_a_finding(served):
     verdict = app_test.run(CONN, hidden)
     assert any("“Invisible words” in note cannot be read" in f for f in verdict["findings"]), verdict["findings"]
     assert verdict["status"] == app_test.FAILED
+
+
+@needs_browser
+def test_edit_picks_the_innermost_part_under_a_click_a_board_or_a_block_and_never_presses_it():
+    """2026-12-02, live: Edit was open and a click on the shortlist's heading picked nothing — the heading sits in a board
+    (a container of blocks), not in a block. A click picks the innermost part under it, block or container, and the click
+    never reaches the page."""
+    import json
+
+    from playwright.sync_api import sync_playwright
+
+    from pramanyx.apps import page as app_page
+    from pramanyx.apps.sdk import framed
+    doc = ("<!doctype html><html><head></head><body>"
+           "<section data-pramanyx-container=\"board\"><h2>Shortlist</h2>"
+           "<div data-pramanyx-block=\"promote\" data-pramanyx-label=\"Promote\">"
+           "<button onclick=\"window.pressed = true\">Suits</button></div></section></body></html>")
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=app_test.browser_path())
+        try:
+            pg = browser.new_page()
+            pg.expose_function("pramanyxCall", lambda op, args: json.dumps({"ok": False, "error": "offline"}))
+            pg.set_content(app_test._HARNESS)
+            pg.evaluate("(d) => { document.getElementById('app').srcdoc = d; }", framed(doc, app_page.content_policy()))
+            pg.wait_for_function("window.__events.some(e => e.type === 'pramanyx:ready')", timeout=10000)
+            pg.evaluate("document.getElementById('app').contentWindow.postMessage({type: 'pramanyx:pick', on: true}, '*')")
+            fr = next(f for f in pg.frames if f != pg.main_frame)
+            fr.wait_for_function("document.documentElement.classList.contains('px-picking')")
+
+            def picked() -> list:
+                return [(e["id"], e["label"]) for e in pg.evaluate("window.__events") if e.get("type") == "pramanyx:picked"]
+            fr.click("h2")
+            pg.wait_for_function("window.__events.some(e => e.type === 'pramanyx:picked')")
+            fr.click("button")
+            pg.wait_for_function("window.__events.filter(e => e.type === 'pramanyx:picked').length === 2")
+            assert picked() == [("board", "Shortlist"), ("promote", "Promote")]
+            assert fr.evaluate("window.pressed === undefined"), "picking pressed the button"
+            assert fr.evaluate("document.querySelector('[data-pramanyx-picked]').getAttribute('data-pramanyx-block')") == "promote"
+        finally:
+            browser.close()

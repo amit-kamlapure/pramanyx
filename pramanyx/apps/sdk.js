@@ -307,29 +307,46 @@
 
   // Picking (Edit, 2026-12-02): while the host's Edit is open, hovering outlines a part and a click picks it — the click
   // never reaches the page, so picking a button does not press it. The host asks the model to change what was picked.
+  // A part is a block or a container of blocks (a click on a board's heading picks the board); the innermost under the
+  // pointer is outlined, so a block inside a container is outlined alone.
+  var PART = '[data-pramanyx-block],[data-pramanyx-container]';
   addHead('style', { id: 'pramanyx-picking' },
-    '.px-picking [data-pramanyx-block]{cursor:crosshair}' +
-    '.px-picking [data-pramanyx-block]:hover{outline:2px dashed var(--accent);outline-offset:3px}' +
+    '.px-picking [data-pramanyx-block],.px-picking [data-pramanyx-container]{cursor:crosshair}' +
+    '.px-picking [data-pramanyx-hover]{outline:2px dashed var(--accent);outline-offset:3px}' +
     '[data-pramanyx-picked]{outline:2px solid var(--accent)!important;outline-offset:3px}');
   var picking = false;
+  function partId(el) { return el.getAttribute('data-pramanyx-block') || el.getAttribute('data-pramanyx-container') || ''; }
+  function unmark(name) {
+    Array.prototype.forEach.call(document.querySelectorAll('[' + name + ']'), function (x) { x.removeAttribute(name); });
+  }
   window.addEventListener('message', function (event) {
     var m = event.data;
     if (!m || m.type !== 'pramanyx:pick') return;
     picking = !!m.on;
     document.documentElement.classList.toggle('px-picking', picking);
+    if (!picking) unmark('data-pramanyx-hover');
     Array.prototype.forEach.call(document.querySelectorAll('[data-pramanyx-picked]'), function (el) {
-      if (!picking || el.getAttribute('data-pramanyx-block') !== m.picked) el.removeAttribute('data-pramanyx-picked');
+      if (!picking || partId(el) !== m.picked) el.removeAttribute('data-pramanyx-picked');
     });
   });
+  document.addEventListener('mouseover', function (event) {
+    if (!picking) return;
+    var el = event.target && event.target.closest && event.target.closest(PART);
+    if (el && el.hasAttribute('data-pramanyx-hover')) return;
+    unmark('data-pramanyx-hover');
+    if (el) el.setAttribute('data-pramanyx-hover', '');
+  }, true);
   document.addEventListener('click', function (event) {
     if (!picking) return;
-    var el = event.target && event.target.closest && event.target.closest('[data-pramanyx-block]');
+    var el = event.target && event.target.closest && event.target.closest(PART);
     event.preventDefault();
     event.stopPropagation();
     if (!el) return;
-    Array.prototype.forEach.call(document.querySelectorAll('[data-pramanyx-picked]'), function (x) { x.removeAttribute('data-pramanyx-picked'); });
+    unmark('data-pramanyx-picked');
     el.setAttribute('data-pramanyx-picked', '');
-    post({ type: 'pramanyx:picked', id: el.getAttribute('data-pramanyx-block'), label: el.getAttribute('data-pramanyx-label') || '' });
+    var label = el.getAttribute('data-pramanyx-label') || '';
+    if (!label) { var h = el.querySelector('h1,h2,h3'); label = h ? h.textContent.trim() : ''; }
+    post({ type: 'pramanyx:picked', id: partId(el), label: label });
   }, true);
 
   function ready() { post({ type: 'pramanyx:ready', structure: structure() }); }
