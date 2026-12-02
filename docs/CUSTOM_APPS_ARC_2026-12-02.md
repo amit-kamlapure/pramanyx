@@ -129,3 +129,48 @@ Behind two doors:
 5. **CA-5.** The builders: tools, the Coworker skill, the in-app box.
 6. **CA-6.** The rename to Apps: the rail, copy, `docs/GLOSSARY.md` and the vocabulary ratchet.
 7. **CA-7.** Shown working: custom apps built on theLook and LuxExperience, tested, opened and inspected in the browser.
+
+## Revised the same day: apps are composed, with custom pieces
+
+The user, after seeing the first custom apps (2026-12-02):
+
+> Its good, but: 1. Our team design styles, font selections font sizes are not followed 2. The dashboard is not editable. The chart
+> style is also not Vega Light, which we have everywhere else. No new components or filters can be added. Structure of the dashboard
+> or apps cannot be changed. The lineage is … load of Text and cannot be read. Also, there is no possibility to make certain
+> component filter after the dashboard created. … we lost the flexibility of dashboard or App Creation. We need it back.
+
+Chosen: **an app is a dashboard spec again.**
+
+- The model composes it from our components: cards, Vega-Lite charts, figures, tables, filters, ontology pieces.
+- It writes a sandboxed **custom piece** only where no component fits: a floor plan, a game, a bespoke visual.
+- Every part stays editable in the builder: add, move, resize, rewire, and make any chart a filter.
+- Whole-page custom apps are not the product's shape. The three made today are moved into dashboards, one custom piece each.
+
+What stands from CA-1..6:
+
+- the SDK and its one dispatcher (`apps/calls.py`);
+- the headless test (`apps/test.py`);
+- the sandboxed frame;
+- the builders' doors;
+- Inspect's queries and structure;
+- the name Apps.
+
+What changes:
+
+1. **CP-1. The custom piece** (`CustomPiece`) is an element of the dashboard catalog. Its HTML lives in the spec.
+   - It is tested when kept: once per page hash, and refused until it passed.
+   - It is drawn in the sandboxed frame with the platform's design tokens, fonts and type scale injected, and the page is
+     held to them.
+   - `Pramanyx.chart(el, vegaLiteSpec)` draws with the platform's own Vega-Lite theme; another chart library is refused.
+   - It hears the dashboard's focus (its queries are cut by it) and can set it (a click in the piece filters the other
+     cards).
+2. **CP-2. The model composes.** The builder drafts a dashboard spec: cards from approved records, ontology pieces, global filters,
+   and custom pieces. For this builder, a model adds pieces (the user's decision of 2026-12-02 overrides `pieces.py`'s law
+   here). What it drafts is kept as a draft version and stays editable in the builder.
+3. **CP-3. One door for both builders.** The Coworker's tool asks the platform's composer (`app_build`, the person's words) rather
+   than writing a page itself.
+4. **CP-4. Any chart a filter after the fact.** Every chart-like element can be marked "filters the others" in the builder, with
+   focus as the mechanism.
+5. **CP-5. Lineage as a diagram**: query → metric or fields → entity → table, drawn, not written. The same diagram serves a card's
+   Inspect.
+6. **CP-6. Move the three custom apps into dashboards**: each becomes a dashboard with one full-width custom piece.
