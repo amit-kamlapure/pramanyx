@@ -27,7 +27,7 @@ ID = "pramanyx-edits"
 #: The most a page's edits may hold — a person's changes by hand, never a second page.
 MAX_BYTES = 200_000
 MAX_ADDED = 12
-_OPS = ("query", "metric", "rows")
+_OPS = ("query", "metric", "rows", "funnel", "cohort")
 _NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _BLOCK = re.compile(r"<script\b[^>]*\bid\s*=\s*[\"']" + ID + r"[\"'][^>]*>(.*?)</script\s*>", re.I | re.S)
 _HEAD = re.compile(r"<head\b[^>]*>", re.I)

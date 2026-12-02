@@ -53,7 +53,7 @@ def check(connection_id: str, spec: Any, *, schema: Optional[str] = None) -> lis
     said: list[str] = []
     columns: dict[str, list[str]] = {}
     for name, q in spec["queries"].items():
-        if not isinstance(q, dict) or q.get("op") not in ("metric", "query"):
+        if not isinstance(q, dict) or q.get("op") not in ("metric", "query", "funnel", "cohort"):
             continue                                  # the rules say what a query must be
         out = dispatch(connection_id, str(q["op"]), asked(spec, q), schema_name=schema)
         if not out.get("ok"):

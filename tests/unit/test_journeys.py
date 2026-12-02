@@ -1,0 +1,370 @@
+"""Funnels and cohorts worked out where the rows live (`semantic/journeys.py`; the user, 2026-12-02: "Build the funnel and
+cohort primitives").
+
+Each answer is checked against the same question answered a second, independent way: in plain Python over every raw row
+of the sample store, with the rules the module states. A statement that only runs proves nothing; one that agrees with
+the rows, on every cell, does.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import random
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from pramanyx.db.connection import open_connection
+from pramanyx.demo.setup import _seed_ecommerce
+from pramanyx.semantic import journeys as J
+from pramanyx.semantic.object_query import ObjectQueryRefused
+from pramanyx.ontology.models import OntologyGraph
+
+CONN = "journeys-t"
+GRAPH = Path(__file__).resolve().parents[2] / "evals" / "ablation_samples_ecommerce_ontology_measured.json"
+STEPS = ["home", "product", "cart", "purchase"]
+SOURCES = ["Search", "Email", "Organic"]
+
+
+def _events() -> list[tuple]:
+    """Sessions through a store, in an order a funnel must read with care: most go home → product → cart → purchase and
+    stop somewhere, some reach the cart BEFORE the product, some repeat a step, a few have two rows at the same moment."""
+    rnd = random.Random(7)
+    out, eid = [], 0
+    start = datetime(2026, 9, 1)
+    for s in range(600):
+        t = start + timedelta(minutes=rnd.randrange(0, 60 * 24 * 60))
+        source = SOURCES[s % 3]
+        path = ["home"]
+        for step in STEPS[1:]:
+            if rnd.random() < 0.62:
+                path.append(step)
+            else:
+                break
+        if rnd.random() < 0.08 and len(path) >= 3:
+            path[1], path[2] = path[2], path[1]                       # the cart before the product
+        if rnd.random() < 0.1:
+            path.insert(1, "product")                                 # a step seen twice
+        for i, step in enumerate(path):
+            if not (i and rnd.random() < 0.03):                      # now and then, two rows at one moment
+                t = t + timedelta(seconds=rnd.randrange(5, 3600))
+            eid += 1
+            out.append((eid, f"S{s:04d}", step, t, source))
+    return out
+
+
+@pytest.fixture(scope="module")
+def raw(tmp_path_factory):
+    """The sample store with web events added, and every order and event in it — read straight from the file."""
+    path = tmp_path_factory.mktemp("journeys") / "samples.duckdb"
+    con = duckdb.connect(str(path))
+    _seed_ecommerce(con)
+    con.execute("CREATE TABLE ecommerce.events (event_id BIGINT, session_id VARCHAR, event_type VARCHAR, "
+                "created_at TIMESTAMP, traffic_source VARCHAR)")
+    events = _events()
+    con.executemany("INSERT INTO ecommerce.events VALUES (?, ?, ?, ?, ?)", events)
+    orders = con.execute("SELECT customer_id, status, order_date, total_amount FROM ecommerce.orders").fetchall()
+    con.close()
+    return path, orders, events
+
+
+def _prop(name, data_type, semantic_type, key=False):
+    return {"name": name, "display_name": name, "data_type": data_type, "semantic_type": semantic_type,
+            "description": name, "is_primary_key": key, "is_foreign_key": False, "is_nullable": False}
+
+
+@pytest.fixture(scope="module")
+def graph():
+    """The sample graph, with the web events declared as an entity of their own."""
+    doc = json.loads(GRAPH.read_text())
+    event = copy.deepcopy(doc["entities"]["Review"])
+    event.update({"id": "Event", "display_name": "Event", "description": "A visitor's step on the store's site.",
+                  "source_tables": ["events"], "identity_key": "event_id", "created_at_col": "created_at",
+                  "segments": {}, "properties": {
+                      "event_id": _prop("event_id", "BIGINT", "key", key=True),
+                      "session_id": _prop("session_id", "VARCHAR", "key"),
+                      "event_type": _prop("event_type", "VARCHAR", "dimension"),
+                      "created_at": _prop("created_at", "TIMESTAMP", "timestamp"),
+                      "traffic_source": _prop("traffic_source", "VARCHAR", "dimension")}})
+    for k in ("relationships", "links", "metrics"):
+        if isinstance(event.get(k), list):
+            event[k] = []
+    doc["entities"]["Event"] = event
+    return OntologyGraph.model_validate(doc)
+
+
+@pytest.fixture(scope="module")
+def db(raw):
+    conn = open_connection("duckdb", str(raw[0]), schema_name="ecommerce", connection_id=CONN)
+    yield conn
+    conn.close()
+
+
+def _run(db, sql):
+    result = db.execute("journeys-test", sql)
+    assert not result.error, result.error
+    assert int(result.row_count or 0) <= len(result.rows), "the read was cut"
+    return list(result.columns), list(result.rows)
+
+
+def _moment(v):
+    return v if isinstance(v, datetime) else datetime.combine(v, datetime.min.time())
+
+
+def _funnel_by_hand(events, steps, start, end, within_hours=None, by=None):
+    """Journeys = sessions; each enters at its first steps[0] in [start, end); reaches step k at the first steps[k]
+    strictly after it reached step k-1 (within the window of entering, else before end). Split by the entering row."""
+    lo, hi = datetime.fromisoformat(start), datetime.fromisoformat(end)
+    reach_hi = hi + timedelta(hours=within_hours) if within_hours else hi
+    sessions = defaultdict(list)
+    for _, sid, step, t, source in events:
+        if lo <= t < reach_hi and step in steps:
+            sessions[sid].append((t, step, source))
+    counts: dict = defaultdict(lambda: [0] * len(steps))
+    for rows in sessions.values():
+        firsts = [r for r in rows if r[1] == steps[0] and r[0] < hi]
+        if not firsts:
+            continue
+        t1 = min(r[0] for r in firsts)
+        label = min(r[2] for r in firsts if r[0] == t1) if by else None
+        prev = t1
+        counts[label][0] += 1
+        for k in range(1, len(steps)):
+            later = [r[0] for r in rows if r[1] == steps[k] and r[0] > prev
+                     and (not within_hours or (r[0] - t1).total_seconds() <= within_hours * 3600)]
+            if not later:
+                break
+            prev = min(later)
+            counts[label][k] += 1
+    return dict(counts) if by else counts[None]
+
+
+def _span(orders):
+    moments = sorted(_moment(t) for _, _, t, _ in orders)
+    return moments[0], moments[-1]
+
+
+def _range(events):
+    moments = sorted(e[3] for e in events)
+    return moments[0].date().isoformat(), (moments[-1].date() + timedelta(days=1)).isoformat()
+
+
+def test_a_funnel_counts_each_step_reached_in_order_exactly_as_the_rows_say(graph, db, raw):
+    events = raw[2]
+    start, end = _range(events)
+    compiled = J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS,
+                                 "start": start, "end": end}, graph)
+    columns, rows = _run(db, compiled.sql)
+    _, timing = _run(db, compiled.timing_sql)
+    shaped = J.shape_funnel(compiled, columns, rows, timing)
+    expected = _funnel_by_hand(events, STEPS, start, end)
+    assert [r[2] for r in shaped["rows"]] == expected, (shaped["rows"], expected)
+    assert expected[0] > expected[1] > expected[2] > expected[3] > 0, "the sample must drop at every step"
+    f = shaped["funnel"]
+    assert f["entered"] == expected[0] and f["converted"] == expected[-1]
+    assert f["conversion"] == round(expected[-1] / expected[0], 6)
+    assert f["biggest_drop"]["from"] in STEPS and f["median_minutes_to_convert"] is not None
+    assert shaped["rows"][1][3] == round(expected[1] / expected[0], 6) and shaped["rows"][2][4] == round(expected[2] / expected[1], 6)
+    # in order is not "ever": counting each step anywhere in the session gives more — the cart reached before the product
+    anywhere = len({e[1] for e in events if e[2] == "cart"})
+    assert expected[2] < anywhere
+
+
+def test_a_funnel_range_counts_journeys_that_entered_in_it(graph, db, raw):
+    events = raw[2]
+    compiled = J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS,
+                                 "start": "2026-09-15", "end": "2026-10-15"}, graph)
+    shaped = J.shape_funnel(compiled, *_run(db, compiled.sql))
+    assert [r[2] for r in shaped["rows"]] == _funnel_by_hand(events, STEPS, "2026-09-15", "2026-10-15")
+
+
+def test_a_funnel_split_adds_back_to_the_whole_and_a_window_only_ever_narrows_it(graph, db, raw):
+    events = raw[2]
+    start, end = _range(events)
+    base = {"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS, "start": start, "end": end}
+    whole_c = J.compile_funnel(base, graph)
+    whole = J.shape_funnel(whole_c, *_run(db, whole_c.sql))
+    split_c = J.compile_funnel({**base, "by": "traffic_source"}, graph)
+    split = J.shape_funnel(split_c, *_run(db, split_c.sql))
+    assert split["columns"][0] == "traffic_source"
+    by_hand = _funnel_by_hand(events, STEPS, start, end, by="traffic_source")
+    for source, counts in by_hand.items():
+        assert [r[3] for r in split["rows"] if r[0] == source] == counts, source
+    for i, step in enumerate(STEPS):
+        assert sum(r[3] for r in split["rows"] if r[2] == step) == whole["funnel"]["by_step"][i]["journeys"]
+    windowed_c = J.compile_funnel({**base, "within_hours": 1}, graph)
+    windowed = J.shape_funnel(windowed_c, *_run(db, windowed_c.sql))
+    assert [r[2] for r in windowed["rows"]] == _funnel_by_hand(events, STEPS, start, end, within_hours=1)
+    assert all(w[2] <= a[2] for w, a in zip(windowed["rows"], whole["rows"]))
+    assert windowed["rows"][-1][2] < whole["rows"][-1][2], "an hour must cut some journeys the sample spreads over hours"
+
+
+def test_a_funnel_refuses_what_it_cannot_answer_in_words(graph):
+    with pytest.raises(ObjectQueryRefused, match="start .* and end"):
+        J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": ["a", "b"]}, graph)
+    with pytest.raises(ObjectQueryRefused, match="named once"):
+        J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": ["a", "a"],
+                          "start": "2025-01-01", "end": "2025-02-01"}, graph)
+    with pytest.raises(ObjectQueryRefused):
+        J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "no_such_property", "steps": ["a", "b"],
+                          "start": "2025-01-01", "end": "2025-02-01"}, graph)
+
+
+def _month(d):
+    return date(d.year, d.month, 1)
+
+
+def _months(a, b):
+    return (b.year - a.year) * 12 + b.month - a.month
+
+
+def test_a_cohort_follows_each_customer_from_their_first_month_exactly_as_the_rows_say(graph, db, raw):
+    orders = raw[1]
+    first, last = _span(orders)
+    end = (_month(first.date()) + timedelta(days=200)).replace(day=1).isoformat()   # the first six months' cohorts
+    cohorts, periods = 6, 5
+    compiled = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "grain": "month",
+                                 "cohorts": cohorts, "periods": periods, "end": end,
+                                 "measures": [{"agg": "count", "name": "orders"},
+                                              {"agg": "sum", "path": "total_amount", "name": "spend"}]}, graph)
+    shaped = J.shape_cohort(compiled, *_run(db, compiled.sql))
+    # by hand: each customer's first month over ALL their orders; then who ordered, how often and how much, month by month
+    firsts = {}
+    for c, _, t, _ in orders:
+        m = _month(_moment(t).date())
+        firsts[c] = min(firsts.get(c, m), m)
+    cell_members, cell_orders, cell_spend = defaultdict(set), defaultdict(int), defaultdict(float)
+    for c, _, t, amount in orders:
+        idx = _months(firsts[c], _month(_moment(t).date()))
+        cell_members[(firsts[c], idx)].add(c)
+        cell_orders[(firsts[c], idx)] += 1
+        cell_spend[(firsts[c], idx)] += float(amount or 0)
+    col = {name: i for i, name in enumerate(shaped["columns"])}
+    checked = 0
+    for r in shaped["rows"]:
+        key = (date.fromisoformat(r[col["cohort"]]), r[col["period_index"]])
+        if r[col["young"]]:
+            assert r[col["members"]] is None and r[col["share"]] is None, "a young cell says so, with no value"
+            continue
+        assert r[col["members"]] == len(cell_members.get(key, ())), (r, key)
+        assert r[col["orders"]] == cell_orders.get(key, 0)
+        assert abs(r[col["spend"]] - cell_spend.get(key, 0.0)) < 1e-6
+        size = len(cell_members.get((key[0], 0), ()))
+        assert r[col["cohort_members"]] == size
+        if size:
+            assert r[col["share"]] == round(len(cell_members.get(key, ())) / size, 6)
+        checked += 1
+    assert checked >= cohorts, "the sample must reach real cells"
+    assert len({r[col["cohort"]] for r in shaped["rows"]}) == cohorts
+    assert all(r[col["period_index"]] <= periods for r in shaped["rows"])
+    # month 0 is every member of its cohort
+    assert all(r[col["share"]] == 1.0 for r in shaped["rows"] if r[col["period_index"]] == 0 and r[col["cohort_members"]])
+    assert shaped["cohort"]["data_ends"] == last.date().isoformat()
+    # cohorts after the customers began have no members — and still an end to the data: their cells are not "young"
+    late = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "cohorts": 3,
+                             "periods": 2, "end": "2024-10-01"}, graph)
+    later = J.shape_cohort(late, *_run(db, late.sql))
+    assert later["cohort"]["data_ends"] == last.date().isoformat()
+    assert all(r[3] == 0 for r in later["rows"])
+    # and a cell after the data's last month IS young, with no value — never zero
+    edge = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "cohorts": 2,
+                             "periods": 3, "end": (last.date() + timedelta(days=1)).isoformat()}, graph)
+    edged = J.shape_cohort(edge, *_run(db, edge.sql))
+    young = [r for r in edged["rows"] if r[-1]]
+    assert young and all(date.fromisoformat(r[2]) > _month(last.date()) or not edged["cohort"]["last_period_finished"]
+                         for r in young) and all(r[4] is None for r in young)
+
+
+def test_a_cohort_running_value_per_member_is_the_sum_of_the_months_so_far(graph, db, raw):
+    first, last = _span(raw[1])
+    compiled = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "cohorts": 3,
+                                 "periods": 4, "end": (last.date() + timedelta(days=1)).isoformat(),
+                                 "measures": [{"agg": "sum", "path": "total_amount", "name": "spend"}]}, graph)
+    shaped = J.shape_cohort(compiled, *_run(db, compiled.sql))
+    col = {name: i for i, name in enumerate(shaped["columns"])}
+    by_cohort = defaultdict(list)
+    for r in shaped["rows"]:
+        if not r[col["young"]]:
+            by_cohort[r[col["cohort"]]].append(r)
+    for rows in by_cohort.values():
+        running = 0.0
+        for r in rows:
+            running += r[col["spend_per_member"]] or 0
+            assert abs((r[col["spend_per_member_to_date"]] or 0) - running) < 1e-4
+
+
+def test_a_cohort_refuses_what_it_cannot_add_up(graph):
+    with pytest.raises(ObjectQueryRefused, match="count or a sum"):
+        J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date",
+                          "measures": [{"agg": "avg", "path": "total_amount", "name": "aov"}]}, graph)
+    with pytest.raises(ObjectQueryRefused, match="at most 480"):
+        J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "cohorts": 36,
+                          "periods": 36}, graph)
+
+
+def test_seconds_between_is_each_declared_engines_own_or_said_missing():
+    from pramanyx.connectors.declarations import by_dialect
+    declared = by_dialect()
+    written = [d for d, e in declared.items() if e.seconds_between]
+    assert {"duckdb", "bigquery", "postgres", "snowflake"} <= set(written)
+    for d in written:
+        assert "{a}" not in J.seconds_between("x", "y", d) and "x" in J.seconds_between("x", "y", d), d
+    missing = [d for d, e in declared.items() if not e.seconds_between]
+    assert all(J.seconds_between("x", "y", d) is None for d in missing)
+
+
+def test_a_page_a_canvas_and_a_view_ask_for_a_funnel_and_a_cohort_through_the_one_door(graph, db, raw, monkeypatch):
+    """`apps/calls.dispatch` — the door a custom app's page, a canvas's query and a query view all go through."""
+    from pramanyx.apps import calls
+    monkeypatch.setattr("pramanyx.routers.objects._served_graph", lambda conn, schema: graph)
+    monkeypatch.setattr("pramanyx.routers.objects._open_scoped", lambda conn, schema, g: _Kept(db))
+    monkeypatch.setattr("pramanyx.routers.objects._accepted_edits", lambda conn: [])
+    monkeypatch.setattr("pramanyx.semantic.object_query.keyed_metrics_for", lambda conn, schema=None: [])
+    events = raw[2]
+    start, end = _range(events)
+    out = calls.dispatch(CONN, "funnel", {"object_type": "Event", "journey": "session_id", "step": "event_type",
+                                          "steps": STEPS, "start": start, "end": end})
+    assert out["ok"], out
+    r = out["result"]
+    assert r["columns"][:3] == ["step_index", "step", "journeys"] and "WITH base AS" in r["sql"]
+    assert [row[2] for row in r["rows"]] == _funnel_by_hand(events, STEPS, start, end)
+    assert r["funnel"]["entered"] == r["rows"][0][2]
+    out = calls.dispatch(CONN, "cohort", {"object_type": "Order", "key": "customer_id", "time": "order_date",
+                                          "cohorts": 3, "periods": 3, "end": "2023-04-01"})
+    assert out["ok"], out
+    assert out["result"]["cohort"]["grain"] == "month" and out["result"]["rows"]
+    refused = calls.dispatch(CONN, "cohort", {"object_type": "Order", "key": "customer_id", "time": "order_date",
+                                              "measures": [{"agg": "avg", "path": "total_amount", "name": "aov"}]})
+    assert not refused["ok"] and "count or a sum" in refused["error"]
+
+
+class _Kept:
+    """The test's connection, lent to the door without the door closing it."""
+    def __init__(self, db):
+        self._db = db
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    def close(self):
+        pass
+
+
+def test_an_argument_a_funnel_or_a_cohort_does_not_know_is_refused_by_name(graph):
+    with pytest.raises(ObjectQueryRefused, match="limit"):
+        J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS,
+                          "start": "2026-09-01", "end": "2026-10-01", "limit": 1000}, graph)
+    with pytest.raises(ObjectQueryRefused, match="periodz"):
+        J.compile_cohort({"object_type": "Order", "key": "customer_id", "periodz": 3}, graph)
+
+
+def test_a_cohort_says_why_its_empty_cells_are_empty(graph, db, raw):
+    _, last = _span(raw[1])
+    edge = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "cohorts": 2,
+                             "periods": 3, "end": (last.date() + timedelta(days=1)).isoformat()}, graph)
+    shaped = J.shape_cohort(edge, *_run(db, edge.sql))
+    young = sum(1 for r in shaped["rows"] if r[-1])
+    assert young and shaped["said"] and f"{young} cell" in shaped["said"][0] and "left empty" in shaped["said"][0]

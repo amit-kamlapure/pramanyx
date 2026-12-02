@@ -178,7 +178,9 @@ export const MAX_VALUES = 8;
  *  queries: each a governed metric or an object query, asked through the door a custom app's call goes through, read by
  *  any query view; a condition of one may read a value by name (`value_from`), so a reader's choice runs it again. */
 export const MAX_QUERIES = 16;
-export const QUERY_OPS = ["metric", "query"] as const;
+/** A governed metric; an entity's objects measured; journeys through ordered steps; members followed from their first
+ *  period (`pramanyx/semantic/journeys.py`) — each worked out where the rows live. */
+export const QUERY_OPS = ["metric", "query", "funnel", "cohort"] as const;
 export const dashboardQuery = z.object({
   label: z.string().min(1).max(MAX_LABEL),
   op: z.enum(QUERY_OPS),

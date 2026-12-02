@@ -1560,6 +1560,257 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/apps/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apps Call
+         * @description Answer one call a page made: ``{"ok": true, "result"}`` or ``{"ok": false, "error"}`` — a page is never sent an
+         *     HTTP error for a call it got wrong, it is told what was wrong.
+         */
+        post: operations["apps_call_apps_call_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Apps Catalog
+         * @description What a model writing a custom app reads first: the page's contract (how to ask the platform, the rules a page is held
+         *     to, how to work) and what this connection offers — entities, properties, links, segments, governed metrics. One text
+         *     for both builders: the in-app box hands it to the platform's model, the Coworker reads it through `app_catalog`.
+         */
+        get: operations["apps_catalog_apps_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/compose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compose App
+         * @description ⚑ Spends model calls. The same builder as the Apps area's New app, answered once it is done — the Coworker's door
+         *     (`app_build`): the page written whole in the platform's house, tested before it is kept, changed later by asking.
+         */
+        post: operations["compose_app_apps_compose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/custom/build/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Build Custom App
+         * @description ⚑ Spends model calls. A custom app written whole by the platform's model from the person's words — or a change to one,
+         *     of the app or one block of it — each page it writes tested in a headless browser and kept as a draft with its verdict,
+         *     told as it happens. The build is the person's until it is done or they stop it: leaving the page stops the telling, not
+         *     the build (`apps/running.py`). A second ask while one runs on the same app joins it.
+         */
+        post: operations["build_custom_app_apps_custom_build_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/custom/build/{build_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Build
+         * @description Stop a build at its next step, at the person's word. What was kept stays as it was kept.
+         */
+        post: operations["stop_build_apps_custom_build__build_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/custom/build/{build_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Follow Build
+         * @description Follow a build already running — a page that came back picks up where it is.
+         */
+        get: operations["follow_build_apps_custom_build__build_id__stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/custom/{app_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep Custom App
+         * @description Keep a custom app's page as the next version, or say why not. A test's verdict is never taken from a caller: the
+         *     platform's own test writes it.
+         */
+        put: operations["keep_custom_app_apps_custom__app_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/custom/{app_id}/building": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * App Building
+         * @description Whether this app is being written or changed now — its build, the frames so far — or how the last build ended.
+         */
+        get: operations["app_building_apps_custom__app_id__building_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/custom/{app_id}/edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep App Edits
+         * @description Keep what a person changed by hand in Edit as the app's next version — laid over its page as it stands, read,
+         *     tested as the person keeping it, and kept only when it passes. A change that fails is said, with what failed, and
+         *     nothing is kept: the version before stands.
+         */
+        post: operations["keep_app_edits_apps_custom__app_id__edits_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/custom/{app_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Custom App
+         * @description Test the app's page as it stands, as the person asking, and keep the verdict with it.
+         */
+        post: operations["test_custom_app_apps_custom__app_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/host": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Apps Host
+         * @description The SDK a host injects into every custom app's frame, and the content policy the frame runs under.
+         */
+        get: operations["apps_host_apps_host_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/apps/lineage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apps Lineage
+         * @description Inspect's Lineage for the calls a custom app's page made: each governed metric's own definition, and every path a
+         *     call names walked across the ontology's links to the table and column it is read from.
+         */
+        post: operations["apps_lineage_apps_lineage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/areas/{conn_id}": {
         parameters: {
             query?: never;
@@ -13556,6 +13807,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/objects/cohort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Object Cohort
+         * @description A cohort table (`semantic/journeys.CohortQuery`): the objects of a key grouped by the period of their first row,
+         *     followed period by period — members active, their share, each count or sum, per member and to date; a period the data
+         *     has not reached said as such. Worked out where the rows live, over all of them. No model call.
+         */
+        post: operations["post_object_cohort_objects_cohort_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/objects/find": {
         parameters: {
             query?: never;
@@ -13574,6 +13847,28 @@ export interface paths {
          *     with more matches than shown. No model call.
          */
         post: operations["post_object_find_objects_find_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/objects/funnel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Object Funnel
+         * @description A funnel over an entity's rows (`semantic/journeys.FunnelQuery`): journeys — a session, a customer — counted at each
+         *     of an ordered list of steps, each reached after the one before; split by one property when asked. Worked out where
+         *     the rows live, over all of them. No model call.
+         */
+        post: operations["post_object_funnel_objects_funnel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -21984,6 +22279,25 @@ export interface components {
              */
             spend_unit: string;
         };
+        /** BuildBody */
+        BuildBody: {
+            /**
+             * App Id
+             * @default
+             */
+            app_id: string;
+            /** Connection Id */
+            connection_id: string;
+            /** Prompt */
+            prompt: string;
+            /** Schema Name */
+            schema_name?: string | null;
+            /**
+             * Target
+             * @default
+             */
+            target: string;
+        };
         /** BundleUpload */
         BundleUpload: {
             /**
@@ -22010,6 +22324,19 @@ export interface components {
              * @default
              */
             yaml_text: string;
+        };
+        /** CallBody */
+        CallBody: {
+            /** Args */
+            args?: {
+                [key: string]: unknown;
+            };
+            /** Connection Id */
+            connection_id: string;
+            /** Op */
+            op: string;
+            /** Schema Name */
+            schema_name?: string | null;
         };
         /** CanvasInstructionsRequest */
         CanvasInstructionsRequest: {
@@ -23556,6 +23883,20 @@ export interface components {
              */
             deliver: boolean;
         };
+        /** EditsBody */
+        EditsBody: {
+            /** Connection Id */
+            connection_id: string;
+            /** Edits */
+            edits: {
+                [key: string]: unknown;
+            };
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
         /**
          * Effect
          * @description What to do when the conditions hold — a reference to an existing primitive.
@@ -24489,6 +24830,34 @@ export interface components {
              */
             skip_cache: boolean;
         };
+        /** KeepAppBody */
+        KeepAppBody: {
+            /** Built By */
+            built_by?: {
+                [key: string]: unknown;
+            };
+            /** Connection Id */
+            connection_id: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Html */
+            html: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Prompt
+             * @default
+             */
+            prompt: string;
+            /** Title */
+            title: string;
+        };
         /** KeepRequest */
         KeepRequest: {
             /**
@@ -24570,6 +24939,17 @@ export interface components {
              * @default
              */
             table: string;
+        };
+        /** LineageBody */
+        LineageBody: {
+            /** Calls */
+            calls?: {
+                [key: string]: unknown;
+            }[];
+            /** Connection Id */
+            connection_id: string;
+            /** Schema Name */
+            schema_name?: string | null;
         };
         /** LinkCodeBody */
         LinkCodeBody: {
@@ -27035,6 +27415,11 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** TestBody */
+        TestBody: {
+            /** Connection Id */
+            connection_id: string;
+        };
         /**
          * ThreadMembersRequest
          * @description The people a thread's owner adds: each by the email they sign in with.
@@ -28405,6 +28790,13 @@ export interface components {
              * @default []
              */
             filters: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Focus
+             * @default []
+             */
+            focus: {
                 [key: string]: unknown;
             }[];
             /** Grain */
@@ -32053,6 +32445,412 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apps_call_apps_call_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apps_catalog_apps_catalog_get: {
+        parameters: {
+            query: {
+                connection_id: string;
+                schema_name?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compose_app_apps_compose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    build_custom_app_apps_custom_build_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_build_apps_custom_build__build_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                build_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    follow_build_apps_custom_build__build_id__stream_get: {
+        parameters: {
+            query?: {
+                since?: number;
+            };
+            header?: never;
+            path: {
+                build_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keep_custom_app_apps_custom__app_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepAppBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    app_building_apps_custom__app_id__building_get: {
+        parameters: {
+            query: {
+                connection_id: string;
+            };
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keep_app_edits_apps_custom__app_id__edits_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_custom_app_apps_custom__app_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apps_host_apps_host_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_lineage_apps_lineage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineageBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -52129,6 +52927,47 @@ export interface operations {
             };
         };
     };
+    post_object_cohort_objects_cohort_post: {
+        parameters: {
+            query?: {
+                connection_id?: string;
+                schema_name?: string | null;
+                execute?: boolean;
+                /** @description Arc AP-6 — read as you and a member of this group would: only ever less */
+                as_group?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_object_find_objects_find_post: {
         parameters: {
             query?: {
@@ -52144,6 +52983,47 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["_FindRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_object_funnel_objects_funnel_post: {
+        parameters: {
+            query?: {
+                connection_id?: string;
+                schema_name?: string | null;
+                execute?: boolean;
+                /** @description Arc AP-6 — read as you and a member of this group would: only ever less */
+                as_group?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
             };
         };
         responses: {

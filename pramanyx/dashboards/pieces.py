@@ -59,16 +59,18 @@ def queries_not_resolved(spec: Any) -> list[str]:
     that compares with a value is checked without it: the value is the reader's."""
     from pydantic import ValidationError
 
+    from pramanyx.semantic.journeys import CohortQuery, FunnelQuery
     from pramanyx.semantic.object_query import ObjectQuery
+    models = {"query": ObjectQuery, "funnel": FunnelQuery, "cohort": CohortQuery}
     said: list[str] = []
     for name, q in ((spec or {}).get("queries") or {}).items():
-        if not isinstance(q, dict) or q.get("op") != "query" or not isinstance(q.get("args"), dict):
+        if not isinstance(q, dict) or q.get("op") not in models or not isinstance(q.get("args"), dict):
             continue
         args = dict(q["args"])
         args["filters"] = [{k: v for k, v in f.items() if k != "value_from"} for f in args.get("filters") or []
                            if isinstance(f, dict)]
         try:
-            ObjectQuery.model_validate(args)
+            models[str(q["op"])].model_validate(args)
         except ValidationError as exc:
             first = exc.errors()[0] if exc.errors() else {}
             said.append(f'The query "{name}" cannot be read as written: {".".join(str(x) for x in first.get("loc", ()))} '

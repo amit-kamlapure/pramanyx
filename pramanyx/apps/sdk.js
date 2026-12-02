@@ -700,6 +700,10 @@
     query: function (name, args) { return named(name, 'query', args); },
     metric: function (name, args) { return named(name, 'metric', args); },
     rows: function (name, args) { return named(name, 'rows', args); },
+    // worked out where the rows live, over all of them (`semantic/journeys.py`): journeys through ordered steps, and
+    // members followed from the period of their first row
+    funnel: function (name, args) { return named(name, 'funnel', args); },
+    cohort: function (name, args) { return named(name, 'cohort', args); },
     values: function (path, opts) {
       return call('values', Object.assign({ path: path }, opts || {})).then(withRecords);
     },

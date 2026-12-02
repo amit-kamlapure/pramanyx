@@ -13,7 +13,8 @@ import { useMemo, useState } from "react";
 
 import { VizEditorPanel } from "@/components/charts/VizEditorPanel";
 import { queryEditorModel, type QueryDraft } from "@/components/charts/queryEditorModel";
-import type { ChartType } from "@/components/charts/chartTypeInference";
+import { availableChartTypes, type ChartType } from "@/components/charts/chartTypeInference";
+import { queryGrid, type QueryChart } from "@/lib/dashboards/queryChart";
 import { kindOf } from "@/lib/dashboards/queryShown";
 import { openingDraft, shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
 import { cleanLabel } from "@/lib/format";
@@ -41,8 +42,11 @@ export function openingSetup(records: AppRecords, opts: { select?: string; mark?
   return opts.as === "figure" ? { ...draft, shown: { ...draft.shown, as: "figure" } } : draft;
 }
 
-export function AppPartChart({ title, query, records, setup, onSetup }: {
+export function AppPartChart({ title, query, records, setup, onSetup, anyKind = false }: {
   title: string;
+  /** Offer every kind an answer's chart draws from these rows — a heatmap, a funnel — as a dashboard card's editor does.
+   *  A canvas's query view draws them; a custom app's part is drawn inside its page by the page's own kinds. */
+  anyKind?: boolean;
   query: string;
   records: AppRecords | null;
   /** The part's setup as kept or drafted; null while the page draws it its own way. */
@@ -62,7 +66,9 @@ export function AppPartChart({ title, query, records, setup, onSetup }: {
   const model = queryEditorModel({
     title, draft, columns: typed, shaped, texts, setText: (which, text) => setTexts(t => ({ ...t, [which]: text })),
     commit: next => onSetup({ query, shown: next.shown, viz: next.viz }),
-    rowsOnly: { otherKinds: [], canPivot: false, label: cleanLabel },
+    rowsOnly: { otherKinds: anyKind && shaped && shaped.as !== "table" && shaped.as !== "figure"
+      ? (() => { const g = queryGrid(shaped as QueryChart, draft.shown); return availableChartTypes(g.columns, g.rows); })() : [],
+      canPivot: false, label: cleanLabel },
     dataset: <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Its rows: <span style={{ fontFamily: "var(--font-mono)" }}>{query}</span>, as Data sets it.</span>,
   });
   return <div data-testid="app-part-chart"><VizEditorPanel model={model} docked onClose={() => {}} /></div>;

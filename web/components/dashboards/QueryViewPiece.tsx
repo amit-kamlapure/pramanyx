@@ -17,7 +17,8 @@ import { readVegaTokens } from "@/components/charts/vega/config";
 import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { appCall, type QueryShown } from "@/lib/api";
 import { shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
-import { queryChartSpec, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
+import { isOtherKind, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
+import { ResultChartCard } from "@/components/charts/ResultChartCard";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import { ShapedFigure } from "@/components/figures/ShapedFigure";
 import { useMeasured } from "@/components/dashboards/cellBox";
@@ -28,6 +29,8 @@ export interface QueryAnswer {
   rows: unknown[][];
   byColumn: { table: string; column: string } | null;
   unfollowed: string[];
+  /** What the platform said of the answer: a cohort's cells the data has not reached, left empty. */
+  said?: string[];
 }
 
 type Arg = Record<string, unknown>;
@@ -60,8 +63,9 @@ export function useQueryAnswer(connectionId: string, def: DashboardQueryDef | nu
     appCall(conn, op, asked).then(out => {
       if (!live) return;
       if (!out.ok) { setGot({ key, answer: null, error: out.error ?? "The query was refused." }); return; }
-      const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[] };
-      setGot({ key, error: "", answer: { columns: r.columns ?? [], rows: r.rows ?? [], byColumn: r.by_column ?? null, unfollowed: r.unfollowed ?? [] } });
+      const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[]; said?: unknown };
+      setGot({ key, error: "", answer: { columns: r.columns ?? [], rows: r.rows ?? [], byColumn: r.by_column ?? null, unfollowed: r.unfollowed ?? [],
+        said: Array.isArray(r.said) ? r.said.map(String) : [] } });
     });
     return () => { live = false; };
   }, [key]);
@@ -86,13 +90,24 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
     if (!answer) return null;
     try { return shapeAnswer(typed, answer.rows, shown, { transform: viz.transform as never }); } catch { return null; }
   }, [answer, typed, shown, viz]);
+  // any kind an answer's chart draws — a heatmap, a funnel — drawn as a dashboard card draws one (`DashboardTile`): its
+  // points as a grid, every series kept (a cohort's grid is every cohort, never its largest five)
+  const anyKind = !!shaped && shaped.as !== "table" && shaped.as !== "figure" && isOtherKind(viz.type);
+  const grid = useMemo(() => {
+    if (!anyKind || !answer) return null;
+    try {
+      const all = shapeAnswer(typed, answer.rows, { ...shown, top: Number.MAX_SAFE_INTEGER }, { transform: viz.transform as never });
+      return all.as === "table" || all.as === "figure" ? null : queryGrid(all as QueryChart, shown);
+    } catch { return null; }
+  }, [anyKind, answer, typed, shown, viz]);
   const spec = useMemo(() => {
-    if (!shaped || shaped.as === "table" || shaped.as === "figure") return null;
+    if (!shaped || shaped.as === "table" || shaped.as === "figure" || anyKind) return null;
     const t = readVegaTokens();
     return queryChartSpec(shaped as QueryChart, shown, { palette: t.palette, other: t.deemph }, emphasis, undefined,
       chartOptionsOf(viz), queryLookOf(viz));
-  }, [shaped, shown, viz, emphasis]);
+  }, [shaped, shown, viz, emphasis, anyKind]);
   const said = [
+    ...(answer?.said ?? []),
     ...(waiting.length ? [`Not cut by ${waiting.join(", ")} until a value is chosen.`] : []),
     ...(answer?.unfollowed ?? []),
     ...(shaped && "said" in shaped ? shaped.said : []),
@@ -126,7 +141,22 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
       </div>
     );
   }
+  if (grid) return <EngineChartIn grid={grid} viz={viz} foot={foot} />;
   return <ChartIn spec={spec} foot={foot} onClick={onClick} />;
+}
+
+/** An answer's chart kind, in the room its cell gives it. */
+function EngineChartIn({ grid, viz, foot }: { grid: { columns: string[]; rows: unknown[][] }; viz: VizConfig; foot: React.ReactNode }) {
+  const [room, size] = useMeasured<HTMLDivElement>();
+  const height = Math.max(160, Math.floor(size.height || 260));
+  return (
+    <div data-testid="query-view-chart" data-kind={String(viz.type ?? "")} style={{ display: "flex", flexDirection: "column", gap: 4, height: "100%", minHeight: 0 }}>
+      <div ref={room} style={{ flex: 1, minHeight: 160, overflow: "hidden" }}>
+        <ResultChartCard pencil={false} columns={grid.columns} rows={grid.rows} chartType={viz.type ?? null} config={viz} fillHeight={height} />
+      </div>
+      {foot}
+    </div>
+  );
 }
 
 /** A chart that takes the room its cell gives it — never a fixed height that spills over the piece below. */

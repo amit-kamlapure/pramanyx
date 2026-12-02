@@ -740,6 +740,73 @@ def post_object_listing(
         db.close()
 
 
+def _journey(kind: str, body: Any, connection_id: str, schema_name: Optional[str], execute: bool) -> dict:
+    """A funnel or a cohort (`semantic/journeys.py`): compiled over the served graph as an object query is — the reader's
+    row policies, accepted edits and keyed metrics with it — run through the guard battery, and shaped into the answer a
+    reader reads. A refusal is an answer, with its reason, as the object door's is."""
+    from pramanyx.kernel.registries.execution_hooks import collect_guard_receipts
+    from pramanyx.semantic import journeys as J
+    from pramanyx.semantic.completeness import Clock
+    from pramanyx.semantic.object_query import ObjectQueryRefused, keyed_metrics_for
+    from pramanyx.sql.executor import execute_guarded
+    clock = Clock()
+    graph = _served_graph(connection_id, schema_name)
+    db = _open_scoped(connection_id, schema_name, graph)
+    try:
+        dialect = getattr(db, "dialect", "") or "duckdb"
+        try:
+            compile_ = J.compile_funnel if kind == "funnel" else J.compile_cohort
+            compiled = compile_(body, graph, dialect=dialect, overlay=_accepted_edits(connection_id),
+                                metrics=keyed_metrics_for(connection_id, graph.schema_name))
+        except ObjectQueryRefused as exc:
+            _outside_grant(exc)
+            return _complete({"path": "refused", "refused": exc.reason, "available": exc.available,
+                              "connection_id": connection_id, "schema_name": graph.schema_name}, clock)
+        if compiled.inner.cross_source is not None:
+            return _complete({"path": "refused", "refused": f"a {kind} reads one connection's rows; this one reads sources "
+                              "on more than one", "connection_id": connection_id, "schema_name": graph.schema_name}, clock)
+        out = {"connection_id": connection_id, "schema_name": graph.schema_name, **compiled.to_dict()}
+        if not execute:
+            return out
+        with collect_guard_receipts() as receipts:
+            result = execute_guarded(db, compiled.sql, query_id=f"objects.{kind}")
+            timing = (execute_guarded(db, compiled.timing_sql, query_id=f"objects.{kind}")
+                      if compiled.timing_sql and not result.error else None)
+        shaped: dict = {}
+        if not result.error:
+            shaped = (J.shape_funnel(compiled, list(result.columns or []), list(result.rows or []),
+                                     list(timing.rows or []) if timing is not None and not timing.error else None)
+                      if kind == "funnel" else J.shape_cohort(compiled, list(result.columns or []), list(result.rows or [])))
+        out.update({"said": list(shaped.get("said") or []) + list(compiled.caveats),
+                    "columns": shaped.get("columns") or [], "rows": shaped.get("rows") or [],
+                    kind: shaped.get(kind), "row_count": len(shaped.get("rows") or []), "error": result.error,
+                    "caveats": list(out.get("caveats") or []) + list(result.caveats or [])
+                               + ([f"Time to convert could not be read: {timing.error}"] if timing is not None and timing.error else []),
+                    "guard_receipts": list(receipts)})
+        # a connection that cut the read cut the answer: said, never shaped into a smaller truth
+        return _complete(_truthful(out, result), clock, **_read_facts(graph, compiled, result, len(out["rows"])))
+    finally:
+        db.close()
+
+
+@router.post("/objects/funnel", dependencies=[Depends(preview_from_request)])
+def post_object_funnel(body: dict, connection_id: str = BUILTIN_ID, schema_name: Optional[str] = Query(default=None),
+                       execute: bool = Query(default=True)):
+    """A funnel over an entity's rows (`semantic/journeys.FunnelQuery`): journeys — a session, a customer — counted at each
+    of an ordered list of steps, each reached after the one before; split by one property when asked. Worked out where
+    the rows live, over all of them. No model call."""
+    return _journey("funnel", body, connection_id, schema_name, execute)
+
+
+@router.post("/objects/cohort", dependencies=[Depends(preview_from_request)])
+def post_object_cohort(body: dict, connection_id: str = BUILTIN_ID, schema_name: Optional[str] = Query(default=None),
+                       execute: bool = Query(default=True)):
+    """A cohort table (`semantic/journeys.CohortQuery`): the objects of a key grouped by the period of their first row,
+    followed period by period — members active, their share, each count or sum, per member and to date; a period the data
+    has not reached said as such. Worked out where the rows live, over all of them. No model call."""
+    return _journey("cohort", body, connection_id, schema_name, execute)
+
+
 def _domain_object_query(query: ObjectQuery, domain: str, execute: bool, clock: Any = None) -> dict:
     """ON-8 — `POST /objects/query` over an organisation's ontology. The anchor type's connection is where the query
     runs; a query that reads nothing on another connection runs there as one statement through the guard battery, and

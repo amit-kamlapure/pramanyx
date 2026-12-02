@@ -127,6 +127,14 @@ const QUERIES = [
   `- op ${QUERY_OPS[1]}: an entity's objects measured. args: object_type (an entity, as the catalog names it), measures (a list of `
     + `{"name", "agg": one of ${FIGURE_AGGS.join(", ")}, "path" (left out for a count)}), by (optional list of property paths), time and `
     + `grain (optional: a timestamp property, and day, week or month), filters (optional: [{"path", "op", "value"}]), order_by, descending, limit (optional).`,
+  `- op ${QUERY_OPS[2]}: a funnel — journeys through ordered steps, counted over every row. args: object_type, journey (the property `
+    + `whose value is one journey: a session, a customer), step (the property whose values are the steps), steps (2 to 8 of its values, `
+    + `in order), start and end (ISO days, required), by (optional: one property to split by), within_hours (optional). Rows: step_index, `
+    + `step, journeys, of_entered, of_previous (the split's value first). Every funnel is one; never assemble one from an object query.`,
+  `- op ${QUERY_OPS[3]}: a cohort table — each key's objects in the cohort of their FIRST period, followed after it. args: object_type, `
+    + `key (whose objects are followed: a customer's id), time, grain (month by default), cohorts and periods (how many; at most 480 cells), `
+    + `measures (optional: counts and sums only), filters. Rows: cohort, period_index, period, cohort_members, members, share, each measure `
+    + `and its _per_member and _per_member_to_date, young (a period not yet reached: no value). Every retention table is one.`,
   "A query's rows carry one column per thing it groups by — named by the LAST part of its path (\"category\" for "
     + "\"order_item_to_product.category\") — a \"period\" column when it has a grain, and one per measure: a metric's named by the "
     + "metric, an object query's by each measure's name. Every query is run when the draft is checked; a column a view names "

@@ -240,6 +240,14 @@ function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
     if (JSON.stringify(args).length > 8000) issues.push({ code: "too_large", message: `The query ${q(name)} says more than 8,000 characters.` });
     if (parsed.data.op === "metric" && typeof args.metric !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no metric.` });
     if (parsed.data.op === "query" && typeof args.object_type !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
+    if (parsed.data.op === "funnel" || parsed.data.op === "cohort") {
+      if (typeof args.object_type !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
+      if (parsed.data.op === "funnel" && (typeof args.journey !== "string" || typeof args.step !== "string"
+        || !Array.isArray(args.steps) || args.steps.length < 2)) {
+        issues.push({ code: "bad_prop", message: `The funnel ${q(name)} needs what makes one journey, the property its steps are values of, and two steps or more in order.` });
+      }
+      if (parsed.data.op === "cohort" && typeof args.key !== "string") issues.push({ code: "bad_prop", message: `The cohort ${q(name)} names no property whose objects it follows.` });
+    }
     for (const f of Array.isArray(args.filters) ? args.filters : []) {
       const from = isObj(f) ? (f as Obj).value_from : null;
       if (typeof from === "string" && !values.includes(from)) {

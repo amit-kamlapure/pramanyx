@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-OPS = ("query", "metric", "rows", "values", "catalog")
+OPS = ("query", "metric", "rows", "values", "catalog", "funnel", "cohort")
 
 #: The most rows one call returns: a page draws figures, it does not export a table (`rows` pages for more).
 MAX_ROWS = 5000
@@ -58,7 +58,7 @@ def _rows_of(out: Any) -> dict:
         "sql": str(out.get("sql") or ""),
     }
     for key in ("plan", "unit", "unit_why", "label", "format", "release", "object_type", "total", "caveats",
-                "completeness", "said", "masked", "withheld", "by_column"):
+                "completeness", "said", "masked", "withheld", "by_column", "kind", "funnel", "cohort"):
         if out.get(key) not in (None, "", []):
             said[key] = out[key]
     return said
@@ -95,9 +95,9 @@ def _followed(connection_id: str, schema_name: Optional[str], entity: str, focus
 def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str]) -> Any:
     # Arc CA, one canvas — the filters of the canvas an app is placed on, said as a table and a column: followed into
     # each call the way a dashboard's own pieces follow them, and what could not be followed said in the answer
-    focus = args.pop("focus", None) if op in ("query", "rows", "metric") else None
+    focus = args.pop("focus", None) if op in ("query", "rows", "metric", "funnel", "cohort") else None
     focus = [f for f in focus if isinstance(f, dict)] if isinstance(focus, list) else []
-    if focus and op in ("query", "rows"):
+    if focus and op in ("query", "rows", "funnel", "cohort"):
         added, unfollowed = _followed(connection_id, schema_name, str(args.get("object_type") or args.get("entity") or ""), focus)
         args = {**args, "filters": list(args.get("filters") or []) + added}
         out = _answer(connection_id, op, args, schema_name)
@@ -138,6 +138,13 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             column = paths.column_of(start, query.by[0]) if start else None
             if column:
                 out["by_column"] = column
+        return out
+    if op in ("funnel", "cohort"):
+        # Funnels and cohorts (`semantic/journeys.py`): worked out where the rows live, over all of them — a page, a
+        # canvas query and a query view ask for one the same way, and read the same answer
+        from pramanyx.routers.objects import post_object_cohort, post_object_funnel
+        door = post_object_funnel if op == "funnel" else post_object_cohort
+        out = _rows_of(door(dict(args), connection_id=connection_id, schema_name=schema_name, execute=True))
         return out
     if op == "rows":
         from pramanyx.routers.objects import post_object_listing

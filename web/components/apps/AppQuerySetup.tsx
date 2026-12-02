@@ -18,12 +18,12 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import {
-  MeasureRows, Pick, Row, asOptions, fieldsFor, isCategory, isTime, keeping, useEntityFields, type EntityField,
+  MeasureRows, Pick, Row, asOptions, fieldsFor, isCategory, isText, isTime, keeping, useEntityFields, type EntityField,
 } from "@/components/dashboards/PieceSetup";
 import { Condition, useEntities } from "@/components/dashboards/WiringSetup";
 import { FIGURE_AGGS, SET_OPS, type DashboardSetDef } from "@/lib/dashboards/catalog";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
-import { getMetricDimensions, getMetrics, type MetricDimensions } from "@/lib/api";
+import { appCall, getMetricDimensions, getMetrics, type MetricDimensions } from "@/lib/api";
 import type { AppQueryOp } from "@/lib/apps/edits";
 
 type Args = Record<string, unknown>;
@@ -75,6 +75,8 @@ export function AppQuerySetup({ connectionId, schema, name, op, own, patch, onPa
       <WithSpec.Provider value={spec}>
         {op === "metric" ? <MetricRows connectionId={connectionId} schema={schema} args={args} put={put} changed={changed} />
           : op === "rows" ? <ListingRows connectionId={connectionId} schema={schema} args={args} put={put} />
+          : op === "funnel" ? <FunnelRows connectionId={connectionId} schema={schema} args={args} put={put} />
+          : op === "cohort" ? <CohortRows connectionId={connectionId} schema={schema} args={args} put={put} />
             : <ObjectRows connectionId={connectionId} schema={schema} args={args} put={put} />}
       </WithSpec.Provider>
     </div>
@@ -239,6 +241,191 @@ function ListingRows({ connectionId, schema, args, put }: {
       )}
       {fields && <Conditions fields={fields.fields} args={args} put={put} />}
       <LimitRow args={args} put={put} sortable={columns} />
+    </>
+  );
+}
+
+// ── a funnel: journeys through ordered steps (`pramanyx/semantic/journeys.py`) ─────────────────────────────────────
+
+/** What makes one journey, or one member of a cohort: an object's own key, or a category or words it carries. */
+const isWho = (f: EntityField) => !isTime(f) && (f.role === "key" || isCategory(f) || isText(f));
+
+/** A property's values, the most common first — what a funnel's steps are chosen from. Asked through the door a page's
+ *  `Pramanyx.values` goes through, as the reader. */
+function useValues(connectionId: string, entity: string, path: string): string[] | null {
+  const key = entity && path ? `${entity}.${path}` : "";
+  const [got, setGot] = useState<{ key: string; values: string[] | null }>({ key: "", values: null });
+  useEffect(() => {
+    if (!key) return;
+    let alive = true;
+    appCall(connectionId, "values", { path: key }).then(a => {
+      const r = (a.ok ? a.result : null) as { rows?: unknown[][] } | null;
+      if (alive) setGot({ key, values: r?.rows ? r.rows.map(x => String(x[0] ?? "")).filter(Boolean) : [] });
+    });
+    return () => { alive = false; };
+  }, [connectionId, key]);
+  return got.key === key ? got.values : null;
+}
+
+function FunnelRows({ connectionId, schema, args, put }: {
+  connectionId: string; schema?: string; args: Args; put: (c: Args) => void;
+}) {
+  const entity = String(args.object_type ?? "");
+  const entities = useEntities(connectionId);
+  const ef = useEntityFields(entity, connectionId, schema);
+  const fields = ef && "fields" in ef ? ef : null;
+  const step = String(args.step ?? "");
+  const steps = (Array.isArray(args.steps) ? args.steps : []).map(String);
+  const values = useValues(connectionId, entity, step);
+  const offered = fields ? fieldsFor(fields, [String(args.journey ?? ""), step, String(args.by ?? ""), String(args.time ?? "")]) : [];
+  const within = args.within_hours == null ? "" : String(args.within_hours);
+  const [hours, setHours] = useState(within);
+  const [seenHours, setSeenHours] = useState(within);
+  if (seenHours !== within) { setSeenHours(within); setHours(within); }
+  const keepHours = () => {
+    const n = Number(hours);
+    if (hours.trim() === "") put({ within_hours: null });
+    else if (Number.isInteger(n) && n >= 1 && n <= 24 * 90) put({ within_hours: n });
+    else setHours(within);
+  };
+  const move = (i: number, d: number) => {
+    const next = [...steps];
+    [next[i], next[i + d]] = [next[i + d], next[i]];
+    put({ steps: next });
+  };
+  return (
+    <>
+      <Row label="Reads" hint="The rows that record what happened: an event, a visit, an order.">
+        <Pick label="Reads" value={entity} options={keeping(entities, entity)}
+          onPick={v => put({ object_type: v, journey: "", step: "", steps: [], by: "", time: "", filters: [] })} />
+      </Row>
+      {ef && "problem" in ef && <Said>{ef.problem}</Said>}
+      {fields && (
+        <>
+          <Row label="One journey is" hint="The rows sharing this value are one journey through the steps: a session, a customer.">
+            <Pick label="One journey is" value={String(args.journey ?? "")} options={keeping(asOptions(offered.filter(isWho)), String(args.journey ?? ""))}
+              onPick={v => put({ journey: v })} />
+          </Row>
+          <Row label="Steps are" hint="The property whose values are the steps: an event's type.">
+            <Pick label="Steps are" value={step} options={keeping(asOptions(offered.filter(f => isCategory(f) || isText(f))), step)}
+              onPick={v => put({ step: v, steps: [] })} />
+          </Row>
+          {step && (
+            <Row label="Steps, in order" testid="funnel-steps"
+              hint={steps.length < 2 ? "Two steps or more. A journey reaches each one after the step before." : "A journey reaches each step after the one before it."}>
+              {steps.map((v, i) => (
+                <div key={`${v}-${i}`} data-testid="funnel-step" style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                  <span className="aug-fs-xs" style={{ color: "var(--t3)", width: 16 }}>{i + 1}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Pick label={`Step ${i + 1}`} value={v} options={keeping((values ?? []).map(x => ({ value: x, label: x })), v)}
+                      onPick={x => put({ steps: steps.map((y, j) => (j === i ? x : y)) })} />
+                  </div>
+                  <Button size="icon-xs" variant="ghost" aria-label={`Move step ${i + 1} earlier`} disabled={i === 0} onClick={() => move(i, -1)}>
+                    <Icon name="chevu" size={12} />
+                  </Button>
+                  <Button size="icon-xs" variant="ghost" aria-label={`Move step ${i + 1} later`} disabled={i === steps.length - 1} onClick={() => move(i, 1)}>
+                    <Icon name="chevd" size={12} />
+                  </Button>
+                  <Button size="icon-xs" variant="ghost" aria-label={`Take step ${i + 1} off`} onClick={() => put({ steps: steps.filter((_, j) => j !== i) })}>
+                    <Icon name="close" size={12} />
+                  </Button>
+                </div>
+              ))}
+              {steps.length < 8 && (
+                <Pick label="Add a step" value="" none={values === null ? "Reading its values…" : "+ A step"}
+                  options={(values ?? []).filter(x => !steps.includes(x)).map(x => ({ value: x, label: x }))}
+                  onPick={x => { if (x) put({ steps: [...steps, x] }); }} />
+              )}
+            </Row>
+          )}
+          <Row label="In the order of" hint="The moment that orders a journey's steps. Left empty, the entity's own time.">
+            <Pick label="In the order of" value={String(args.time ?? "")} none="Its own time" options={keeping(asOptions(offered.filter(isTime)), String(args.time ?? ""))}
+              onPick={v => put({ time: v })} />
+          </Row>
+          <Row label="Split by" hint="One property, read on the row each journey entered at: a traffic source, a device.">
+            <Pick label="Split by" value={String(args.by ?? "")} none="Not split" options={keeping(asOptions(offered.filter(isCategory)), String(args.by ?? ""))}
+              onPick={v => put({ by: v })} />
+          </Row>
+          <Row label="Converts within" hint="Hours from entering. Left empty, any step reached before the period ends counts.">
+            <Input aria-label="Converts within, in hours" inputMode="numeric" value={hours} placeholder="Any time in the period"
+              onChange={e => setHours(e.target.value)} onBlur={keepHours} onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+          </Row>
+          <PeriodRow args={args} put={put} />
+          <Conditions fields={fields.fields} args={args} put={put} />
+        </>
+      )}
+    </>
+  );
+}
+
+// ── a cohort table: members followed from the period of their first row ────────────────────────────────────────────
+
+const COHORT_GRAINS = GRAINS.filter(g => g.value);
+const COHORT_AGGS = ["count", "sum"] as const;
+
+function CohortRows({ connectionId, schema, args, put }: {
+  connectionId: string; schema?: string; args: Args; put: (c: Args) => void;
+}) {
+  const entity = String(args.object_type ?? "");
+  const entities = useEntities(connectionId);
+  const ef = useEntityFields(entity, connectionId, schema);
+  const fields = ef && "fields" in ef ? ef : null;
+  const measures = (Array.isArray(args.measures) ? args.measures : []) as Measure[];
+  const offered = fields ? fieldsFor(fields, [String(args.key ?? ""), String(args.time ?? "")]) : [];
+  const setMeasure = (i: number, m: Partial<Measure>) => put({ measures: measures.map((x, j) => (j === i ? { ...x, ...m } : x)) });
+  const cohorts = Number(args.cohorts ?? 12);
+  const periods = Number(args.periods ?? 12);
+  return (
+    <>
+      <Row label="Reads" hint="The rows its members are followed through: orders, visits.">
+        <Pick label="Reads" value={entity} options={keeping(entities, entity)}
+          onPick={v => put({ object_type: v, key: "", time: "", measures: [], filters: [] })} />
+      </Row>
+      {ef && "problem" in ef && <Said>{ef.problem}</Said>}
+      {fields && (
+        <>
+          <Row label="Follows each" hint="Whose rows are followed: a customer's id on their orders. Each is in the cohort of its first row.">
+            <Pick label="Follows each" value={String(args.key ?? "")} options={keeping(asOptions(offered.filter(isWho)), String(args.key ?? ""))}
+              onPick={v => put({ key: v })} />
+          </Row>
+          <Row label="First by" hint="The moment that says when a member began. Left empty, the entity's own time.">
+            <Pick label="First by" value={String(args.time ?? "")} none="Its own time" options={keeping(asOptions(offered.filter(isTime)), String(args.time ?? ""))}
+              onPick={v => put({ time: v })} />
+          </Row>
+          <Row label="Cohorts by" hint="Members who began in the same period are one cohort, followed period by period after.">
+            <Segmented label="Cohorts by" value={String(args.grain ?? "month")} options={COHORT_GRAINS} onChange={v => put({ grain: v })} />
+          </Row>
+          <Row label="How many" hint={`${cohorts} cohorts, each followed ${periods} periods after its first — at most 480 cells.`}>
+            <div style={{ display: "flex", gap: 6 }}>
+              <Pick label="Cohorts" value={String(cohorts)} options={[3, 6, 9, 12, 18, 24].map(n => ({ value: String(n), label: `${n} cohorts` }))}
+                onPick={v => put({ cohorts: Number(v) })} />
+              <Pick label="Periods after" value={String(periods)} options={[3, 6, 9, 12, 18, 24].map(n => ({ value: String(n), label: `${n} after` }))}
+                onPick={v => put({ periods: Number(v) })} />
+            </div>
+          </Row>
+          {measures.map((m, i) => (
+            <div key={`${m.name}-${i}`} data-testid="cohort-measure">
+              <Row label={`Adds up · ${words(m.name)}`} right={(
+                <Button size="icon-xs" variant="ghost" aria-label={`Take ${words(m.name)} off`}
+                  onClick={() => put({ measures: measures.filter((_, j) => j !== i) })}><Icon name="close" size={12} /></Button>
+              )} hint={i === 0 ? "Added up across each cohort's members, period by period; per member and to date beside it." : undefined}>
+                <span />
+              </Row>
+              <MeasureRows p={{ agg: m.agg, path: m.path ?? null }} ef={fields} aggs={COHORT_AGGS} note=""
+                set={patch => setMeasure(i, { agg: String(patch.agg ?? m.agg), ...(patch.path !== undefined ? { path: patch.path ? String(patch.path) : undefined } : {}) })} />
+            </div>
+          ))}
+          {measures.length < 4 && (
+            <div style={{ padding: "0 14px 6px" }}>
+              <Button size="xs" variant="outline" data-testid="cohort-add-measure"
+                onClick={() => put({ measures: [...measures, { name: freshName(measures.map(x => x.name), "measure"), agg: "sum" }] })}>
+                Add something to add up
+              </Button>
+            </div>
+          )}
+          <Conditions fields={fields.fields} args={args} put={put} />
+        </>
+      )}
     </>
   );
 }

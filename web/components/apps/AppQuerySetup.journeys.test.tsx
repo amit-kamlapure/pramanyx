@@ -1,0 +1,94 @@
+/**
+ * A funnel and a cohort table, set up by a person with the platform's own controls (the user, 2026-12-02: "Always ask -
+ * is this something a human can do on platform… build capabilities that will let users build what you want them to
+ * build. Example: Cohort table").
+ */
+import { choose, fireEvent, optionsOf, render, screen, waitFor } from "@/lib/testing";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
+import { firstArgs, queryWords } from "@/components/dashboards/CanvasQueries";
+import { checkDashboardSpec } from "@/lib/dashboards/rules";
+import { cardsDashboardSpec } from "@/lib/dashboards/start";
+
+const api = vi.hoisted(() => ({ appCall: vi.fn() }));
+vi.mock("@/lib/api", async original => ({ ...(await original<typeof import("@/lib/api")>()), ...api }));
+vi.mock("@/lib/objects", async original => ({
+  ...(await original<typeof import("@/lib/objects")>()),
+  cachedObjectCatalog: vi.fn(async () => ({ object_types: [
+    { object_type: "Event", display_name: "Event" }, { object_type: "Order", display_name: "Order" }] })),
+}));
+const prop = (name: string, role: string, data_type: string) =>
+  ({ name, display_name: name, role, data_type, unit: "", is_key: false, null_rate: 0, description: "", source: "column" });
+vi.mock("@/lib/objectTypes", async original => ({
+  ...(await original<typeof import("@/lib/objectTypes")>()),
+  getProcesses: vi.fn(async () => ({ processes: [] })),
+  getObjectType: vi.fn(async (name: string) => ({
+    path: "object_type", id: name, object_type: name, links: [], segments: [],
+    properties: name === "Event"
+      ? [prop("session_id", "key", "VARCHAR"), prop("event_type", "dimension", "VARCHAR"), prop("traffic_source", "dimension", "VARCHAR"),
+         prop("created_at", "timestamp", "TIMESTAMP")]
+      : [prop("user_id", "key", "BIGINT"), prop("status", "dimension", "VARCHAR"), prop("revenue", "measure", "DOUBLE"),
+         prop("created_at", "timestamp", "TIMESTAMP")],
+  })),
+}));
+
+beforeEach(() => {
+  api.appCall.mockReset();
+  api.appCall.mockResolvedValue({ ok: true, result: { columns: ["event_type", "count"],
+    rows: [["product", 19279], ["department", 16913], ["cart", 16824], ["purchase", 13455], ["home", 6821]] } });
+});
+
+describe("a funnel, set up by hand", () => {
+  it("is what makes a journey, the property its steps are values of, and its steps picked from those values, in order", async () => {
+    const onPatch = vi.fn();
+    const args = { object_type: "Event", journey: "session_id", step: "event_type", steps: ["home", "product"], start: "2026-11-01", end: "2026-12-01" };
+    render(<AppQuerySetup connectionId="c1" name="journeys" op="funnel" own={{}} patch={args} onPatch={onPatch} resettable={false} />);
+    // the steps are offered from the property's own values, asked through the door a page's Pramanyx.values goes through
+    await waitFor(() => expect(api.appCall).toHaveBeenCalledWith("c1", "values", { path: "Event.event_type" }));
+    expect(await screen.findAllByTestId("funnel-step")).toHaveLength(2);
+    await choose(await screen.findByLabelText("Add a step"), "cart");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ steps: ["home", "product", "cart"] }));
+    fireEvent.click(screen.getByLabelText("Move step 2 earlier"));
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ steps: ["product", "home"] }));
+    await choose(screen.getByLabelText("Split by"), "traffic_source");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ by: "traffic_source" }));
+    // what makes one journey is a key or a category — never a moment
+    const offered = optionsOf(screen.getByLabelText("One journey is")).map(o => o.value);
+    expect(offered).toContain("session_id");
+    expect(offered).not.toContain("created_at");
+  });
+
+  it("starts over the last thirty days, says what it asks, and a canvas holds it only when it can be read", () => {
+    const first = firstArgs("funnel", new Date(Date.UTC(2026, 11, 2)));
+    expect(first).toEqual({ steps: [], start: "2026-11-03", end: "2026-12-03" });
+    expect(queryWords({ label: "J", op: "funnel", args: { object_type: "Event", steps: ["home", "cart"], by: "traffic_source" } }))
+      .toBe("Event funnel · home → cart · by traffic source");
+    const spec = (args: Record<string, unknown>) => ({ ...cardsDashboardSpec("T", []),
+      queries: { journeys: { label: "Journeys", op: "funnel" as const, args } } });
+    const said = (args: Record<string, unknown>) => checkDashboardSpec(spec(args)).issues.map(i => i.message).join(" ");
+    expect(said({ object_type: "Event", journey: "session_id", step: "event_type", steps: ["home"] })).toMatch(/two steps or more/);
+    expect(said({ object_type: "Event", journey: "session_id", step: "event_type", steps: ["home", "cart"] })).not.toMatch(/funnel/);
+  });
+});
+
+describe("a cohort table, set up by hand", () => {
+  it("follows each member from the period they began, and adds up only counts and sums", async () => {
+    const onPatch = vi.fn();
+    const args = { object_type: "Order", key: "user_id", grain: "month", cohorts: 12, periods: 12,
+      measures: [{ name: "revenue", agg: "sum", path: "revenue" }] };
+    render(<AppQuerySetup connectionId="c1" name="cohorts" op="cohort" own={{}} patch={args} onPatch={onPatch} resettable={false} />);
+    await screen.findByLabelText("Follows each");
+    expect(optionsOf(screen.getByLabelText("Follows each")).map(o => o.value)).toContain("user_id");
+    await choose(screen.getByLabelText("Cohorts"), "6");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ cohorts: 6 }));
+    // an average is not added up across members: it is worked out from the sums
+    const aggs = screen.getAllByRole("combobox").flatMap(el => optionsOf(el).map(o => o.value));
+    expect(aggs).toContain("sum");
+    expect(aggs).not.toContain("avg");
+    fireEvent.click(screen.getByTestId("cohort-add-measure"));
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      measures: [{ name: "revenue", agg: "sum", path: "revenue" }, { name: "measure_2", agg: "sum" }] }));
+    expect(firstArgs("cohort")).toEqual({ grain: "month", cohorts: 12, periods: 12, measures: [] });
+  });
+});

@@ -92,6 +92,16 @@ filters?, time?, grain?, start?, end?, segment?, order_by?, descending?, limit?}
 metric for. `time` names the timestamp a grain or a period reads.
 - Pramanyx.rows(name, {entity, columns?, filters?, segment?, order_by?, descending?, limit?, offset?}) — the objects \
 behind a figure (the first column is the key).
+- Pramanyx.funnel(name, {object_type, journey, step, steps:[…2 to 8 values, in order], start, end, time?, by?, \
+within_hours?, filters?, segment?}) — journeys (rows sharing a `journey` value: a session, a customer) counted at each \
+step, each reached strictly after the one before, over every row in the range. Answer: rows (step_index, step, journeys, \
+of_entered, of_previous; `by`'s value first when split) and result.funnel {entered, converted, conversion, by_step, \
+biggest_drop {from, to, share_lost}, median_minutes_to_convert}. Every funnel is this — never worked out in the page.
+- Pramanyx.cohort(name, {object_type, key, time?, grain?: day|week|month|quarter|year, cohorts?, periods?, end?, \
+measures?: [{agg: count|sum, path?, name}], filters?, segment?}) — each `key` (a customer) in the cohort of its FIRST \
+row's period, read over all its history, followed `periods` after. Answer rows: cohort, period_index, period, \
+cohort_members, members, share, each measure, <measure>_per_member, <measure>_per_member_to_date, young (true: a period \
+the data has not reached or not finished — no value, said as such). Every cohort and retention table is this.
 - Pramanyx.values("Entity.path") — a property's values with counts, for a control's choices.
 - q.on(fn) hears every answer: fn(result) with result.columns, result.rows, result.records (rows as objects keyed by \
 column), result.sql. q.run(overrides?) runs it; q.where(filters) replaces its own filters and runs it. Make each \
@@ -283,7 +293,7 @@ def tools(connection_id: str, owner: str, *, prompt: str, approved_by: str, buil
                  description="Run one call the page will make (op: metric, query, rows or values; args exactly as the page "
                              "passes them), as the person, and see its columns and first rows — or the platform's reason.",
                  parameters={"type": "object", "properties": {
-                     "op": {"type": "string", "enum": ["metric", "query", "rows", "values"]},
+                     "op": {"type": "string", "enum": ["metric", "query", "rows", "values", "funnel", "cohort"]},
                      "args": {"type": "object", "description": "The call's arguments, as the page passes them."}},
                      "required": ["op", "args"]}),
         # A written page's "no" is a draft to fix, never the end (`tool_loop`'s refusal stop): on 2026-12-02 two refused
@@ -448,7 +458,7 @@ def compose_tools(connection_id: str, owner: str, *, approved_by: str, built_by:
                  description="Run one query behind a piece you plan (op: metric, query, rows or values), as the person, and "
                              "see its columns and first rows — or the platform's reason.",
                  parameters={"type": "object", "properties": {
-                     "op": {"type": "string", "enum": ["metric", "query", "rows", "values"]},
+                     "op": {"type": "string", "enum": ["metric", "query", "rows", "values", "funnel", "cohort"]},
                      "args": {"type": "object"}}, "required": ["op", "args"]}),
         ToolSpec(name="app_keep", run=keep, concludes=True,
                  description="Keep the whole dashboard spec as the person's app. Every piece is checked against the "

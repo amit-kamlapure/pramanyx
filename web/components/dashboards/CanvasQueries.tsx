@@ -32,10 +32,36 @@ const words = (id: string) => id.replace(/[_-]+/g, " ");
 /** What a query asks, in a few words: "Revenue · by category · weekly". */
 export function queryWords(def: DashboardQueryDef): string {
   const a = def.args;
+  if (def.op === "funnel") {
+    const steps = Array.isArray(a.steps) ? (a.steps as unknown[]).map(String) : [];
+    return `${words(String(a.object_type ?? ""))} funnel · ${steps.length ? steps.join(" → ") : "no steps yet"}${a.by ? ` · by ${words(String(a.by).split(".").pop() ?? "")}` : ""}`;
+  }
+  if (def.op === "cohort") {
+    return `${words(String(a.object_type ?? ""))} cohorts · each ${words(String(a.key ?? "…").split(".").pop() ?? "")} · by ${String(a.grain ?? "month")}`;
+  }
   const what = def.op === "metric" ? words(String(a.metric ?? "")) : `${words(String(a.object_type ?? ""))} objects`;
   const by = Array.isArray(a.by) && a.by.length ? ` · by ${(a.by as string[]).map(b => words(b.split(".").pop() ?? b)).join(", ")}` : "";
   const grain = a.grain ? ` · ${a.grain}ly`.replace("dayly", "daily") : "";
   return `${what}${by}${grain}`;
+}
+
+const ASKS_HINT: Record<DashboardQueryDef["op"], string> = {
+  metric: "A governed metric, as the Semantic Layer defines it.",
+  query: "An entity's objects, measured and grouped.",
+  funnel: "Journeys — a session, a customer — through steps in order: how many reach each, worked out over every row.",
+  cohort: "Members followed from the period they began: how many come back, and what they add up to, period by period.",
+};
+
+/** What a query asks as it starts, for each kind: a funnel over the last thirty days, twelve monthly cohorts. */
+export function firstArgs(op: DashboardQueryDef["op"], today: Date = new Date()): Record<string, unknown> {
+  if (op === "metric") return { grain: "week" };
+  if (op === "funnel") {
+    const day = (d: Date) => d.toISOString().slice(0, 10);
+    const end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 1));
+    return { steps: [], start: day(new Date(end.getTime() - 30 * 86400000)), end: day(end) };
+  }
+  if (op === "cohort") return { grain: "month", cohorts: 12, periods: 12, measures: [] };
+  return { measures: [{ name: "count", agg: "count" }] };
 }
 
 /** A first query for a canvas: the connection's first governed metric, by week — the person sets it up from there. */
@@ -63,12 +89,12 @@ export function CanvasQuerySetup({ spec, name, onChange, onGone, connectionId, s
         <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{def.label}</div>
       </div>
       <Row label="Name"><Words label="The query's name" value={def.label} max={MAX_LABEL} onSave={v => put({ ...def, label: v }, "a query renamed by hand")} /></Row>
-      <Row label="Asks" hint="A governed metric, as the Semantic Layer defines it, or an entity's objects measured and grouped.">
-        <Segmented label="Asks" value={def.op} options={[{ value: "metric", label: "A metric" }, { value: "query", label: "Objects" }]}
+      <Row label="Asks" hint={ASKS_HINT[def.op]}>
+        <Segmented label="Asks" value={def.op} options={[{ value: "metric", label: "A metric" }, { value: "query", label: "Objects" },
+          { value: "funnel", label: "A funnel" }, { value: "cohort", label: "Cohorts" }]}
           onChange={v => {
             if (v === def.op) return;
-            put({ ...def, op: v as DashboardQueryDef["op"], args: v === "metric" ? { grain: "week" } : { measures: [{ name: "count", agg: "count" }] } },
-              "what a query asks, chosen by hand");
+            put({ ...def, op: v as DashboardQueryDef["op"], args: firstArgs(v as DashboardQueryDef["op"]) }, "what a query asks, chosen by hand");
           }} />
       </Row>
       <AppQuerySetup connectionId={connectionId} schema={schema} name={name} op={def.op} own={{}} patch={def.args} resettable={false}
@@ -113,7 +139,7 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
       </Row>
       {def && (
         <div data-testid="query-view-chart-setup" style={{ borderTop: "1px solid var(--b0)" }}>
-          <AppPartChart title={String(p.label ?? name)} query={name} records={records}
+          <AppPartChart anyKind title={String(p.label ?? name)} query={name} records={records}
             setup={{ query: name, shown, viz }}
             onSetup={next => set({ shown: next.shown, viz: Object.keys(next.viz ?? {}).length ? next.viz : null }, "a query view's chart set up by hand")} />
         </div>

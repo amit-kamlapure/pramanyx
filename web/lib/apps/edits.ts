@@ -6,7 +6,7 @@
 import type { QueryShown } from "@/lib/api";
 import type { VizConfig } from "@/components/charts/vizConfig";
 
-export type AppQueryOp = "query" | "metric" | "rows";
+export type AppQueryOp = "query" | "metric" | "rows" | "funnel" | "cohort";
 
 /** A part drawn by the platform: its query, and the one chart editor's setup and settings over that query's rows. */
 export interface AppPartSetup { query: string; shown: QueryShown; viz: VizConfig }
