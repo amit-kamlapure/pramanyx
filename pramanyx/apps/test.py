@@ -265,6 +265,16 @@ def run(connection_id: str, html: str, *, schema_name: Optional[str] = None,
     for q in last.values():
         if q.get("status") == "failed":
             verdict["findings"].insert(0, f"The query {q.get('name')} failed: {str(q.get('error') or '')[:300]}")
+    # A grouped answer the platform cut off is a sample: whatever the page adds up from it (a total, a rate, a funnel)
+    # reads as the data and is not (2026-12-02: Funnel Studio said "Last 30 days" over one day's first 1,000 event rows,
+    # and passed). A list of rows may be cut off — it says it shows the first rows.
+    for q in last.values():
+        if q.get("status") == "done" and q.get("truncated") and q.get("op") != "rows":
+            verdict["findings"].append(
+                f"The query {q.get('name')} returned only its first {q.get('rows')} groups: the platform cut off the rest, "
+                "so anything the page works out from it is a sample of the data, not the data. Ask the platform for the "
+                "numbers themselves — measures (count, count_distinct, sum) by the few groups the page shows, over the "
+                "whole period it says — or narrow what is grouped.")
     if not last:
         verdict["findings"].append("The page made no query: nothing on it comes from the platform.")
     core = lambda text: text.rsplit(": ", 1)[-1].strip()  # noqa: E731 — "error: Uncaught Error: boom" is "boom"

@@ -112,6 +112,11 @@ names, and read a query's columns by its measures' names (a person may change wh
 6. Figures are the platform's: format them, never recompute a governed figure in the page. A figure the page derives \
 (a share, a change) says so in its label.
 7. Run every query on load, so the page is never empty. Use the full width.
+8. Every number is worked out by the platform over all the data it covers, never by the page over rows it was handed: \
+the platform returns at most 1,000 rows or groups and cuts off the rest, so a total, a rate, a count or a funnel added up \
+in the page from them is a sample. Ask for the numbers themselves — measures (count, count_distinct, sum, avg) by the few \
+groups the page shows (a step, a week, a centre), over the period the page says. A query the platform cut off fails the \
+test. A list of rows (Pramanyx.rows) may be cut off; the table then says it shows the first rows.
 
 How to work: call app_catalog once. Call app_try for every call the page will make, with its real arguments, and fix \
 each until it answers. Then call app_write with the whole page. If it is refused or its test finds anything, fix EVERY \

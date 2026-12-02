@@ -158,3 +158,22 @@ def test_edit_picks_the_innermost_part_under_a_click_a_board_or_a_block_and_neve
             assert fr.evaluate("document.querySelector('[data-pramanyx-picked]').getAttribute('data-pramanyx-block')") == "promote"
         finally:
             browser.close()
+
+
+@needs_browser
+def test_a_grouped_answer_the_platform_cut_off_fails_the_test_and_a_list_of_rows_does_not(served):
+    """2026-12-02: Funnel Studio said "Last 30 days" over one day's first 1,000 event rows, worked its funnel out in the
+    page, and passed. A grouped answer that was cut off is a sample; a list of rows may be, and says so."""
+    def cut(op, args):
+        out = calls.dispatch(CONN, op, args)
+        if out.get("ok"):
+            out["result"]["truncated"] = True
+        return out
+    verdict = app_test.run(CONN, PAGE, call=cut)
+    said = " ".join(verdict["findings"])
+    assert verdict["status"] == app_test.FAILED and "The query byStatus returned only its first" in said, said
+    listing = PAGE.replace("Pramanyx.query('byStatus', {object_type: 'Order', measures: [{agg: 'count', name: 'orders'}],\n"
+                           "                                             by: ['status']});",
+                           "Pramanyx.rows('byStatus', {entity: 'Order', columns: ['status'], limit: 5});")
+    assert listing != PAGE
+    assert "returned only its first" not in " ".join(app_test.run(CONN, listing, call=cut)["findings"])
