@@ -2,7 +2,7 @@
  * A figure drafted from a file, written as its statement says it is: money, a percent, or a plain number
  * (`pramanyx/dashboards/queries.py`, `Shown.format` and `Beside.format`).
  */
-import { formatCount, formatWholeMoney, pct } from "@/lib/format";
+import { formatCount, formatPoints, formatWholeMoney, pct } from "@/lib/format";
 import { effectiveCurrencySymbol } from "@/lib/orgSettings";
 import { isPlainLook, writeNumber, type NumberLook } from "@/lib/dashboards/numberLook";
 
@@ -27,6 +27,8 @@ export function figureWords(f: { value: number | null; format?: string; prior?: 
   const p = f.prior;
   if (!p || p.value === null || p.value === undefined || f.value === null) return { value, sub: "" };
   const change = p.value !== 0 ? (f.value - p.value) / Math.abs(p.value) : null;
-  const moved = change === null ? "" : `${change >= 0 ? "+" : "−"}${pct(Math.abs(change), 1)} · `;
+  // a share moves in points ("+1.8 pts"), as the platform writes a rate's change everywhere; anything else in percent
+  const moved = f.format === "percent" ? `${formatPoints(p.value, f.value)} · `
+    : change === null ? "" : `${change >= 0 ? "+" : "−"}${pct(Math.abs(change), 1)} · `;
   return { value, sub: `${moved}Prior ${p.period} ${draftedFigure(p.value, f.format)}` };
 }

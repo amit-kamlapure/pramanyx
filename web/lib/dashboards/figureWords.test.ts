@@ -17,6 +17,8 @@ describe("a figure (2026-12-02, the user: \"Two different Figure modules on the 
     expect(figureWords({ value: 3536, prior: { value: 2337, period: "week" } })).toEqual({ value: "3,536", sub: "+51.3% · Prior week 2,337" });
     expect(figureWords({ value: 211, prior: { value: 240, period: "week" } }).sub).toBe("−12.1% · Prior week 240");
     expect(figureWords({ value: 5 }).sub).toBe("");
+    // a share moves in points, never a percent of a percent
+    expect(figureWords({ value: 0.099, format: "percent", prior: { value: 0.081, period: "week" } }).sub).toBe("+1.8 pts · Prior week 8.1%");
   });
 
   it("reads no series when a period repeats (the answer is split by something else): its first row, said", () => {
