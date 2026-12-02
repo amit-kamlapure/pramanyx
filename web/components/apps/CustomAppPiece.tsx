@@ -30,8 +30,8 @@ export function CustomAppPiece({ connectionId, appId, label, owner, focus }: {
     const read = owner ? getSharedDashboard(connectionId, owner, appId) : getDashboard(connectionId, appId);
     read.then(d => {
       if (!live) return;
-      const kept = (d as { cockpit?: { kind?: string; app?: CustomApp | null } }).cockpit;
-      if (kept?.kind === "custom_app" && kept.app?.html) setApp({ id: key, app: kept.app });
+      const { kind, app: kept } = d.cockpit;
+      if (kind === "custom_app" && kept?.html) setApp({ id: key, app: kept });
       else setProblem({ id: key, words: `“${appId}” is not a custom app.` });
     }, e => { if (live) setProblem({ id: key, words: e instanceof Error ? e.message : String(e) }); });
     return () => { live = false; };

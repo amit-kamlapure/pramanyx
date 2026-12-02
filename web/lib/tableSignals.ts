@@ -1,7 +1,7 @@
 /**
  * A table's signals (the user, 2026-12-02: "Is it possible to add signal column to any table?" — "Both levels").
  *
- * A signal says what a row calls for, in a word and a tone — "Promote" (good), "Watch", "Investigate" (bad) — drawn in
+ * A signal says what a row calls for, in a word and a tone — "Promote" (good), "Watch", "Review" (bad) — drawn in
  * the platform's own badge. Two kinds, one shape:
  *
  *   - **from a column**: a column whose values already are signals (a page or a query computed them) is drawn as badges,

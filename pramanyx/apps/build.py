@@ -61,6 +61,10 @@ query linked from that query (Pramanyx.link) by that field, and the chosen marks
 bespoke visual drawn by hand (SVG or canvas), colour series with Pramanyx.color(i) and read tokens with \
 Pramanyx.token("--t2"). Prefer Pramanyx.chart for every bar, line, area or scatter: a person edits it later in the \
 platform's chart editor; a visual drawn by hand can only be changed by asking.
+- Every figure (one number: a total, a rate, a count) is Pramanyx.figure(el, query, {label, measure, units}): the \
+platform's own figure — a query with a grain is read at its latest period, with its change on the period before \
+("+51.3% · Prior week 2,337"). A number the page works out itself: f = Pramanyx.figure(el, {value, prior: {value, \
+period: "week"}, format: "money" | "percent"}, {label}), then f.update({...}). Write no figure of your own.
 - Every table of a query's rows is Pramanyx.table(el, query, {name}): the platform's own result table, as every other \
 surface draws one — sort and a menu on each column, totals, Copy and CSV. Rows the page derives itself (a change, a \
 gap, a signal across queries) are drawn by the same table: t = Pramanyx.table(el, {columns, rows}, {name, units}), then \

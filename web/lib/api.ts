@@ -3123,7 +3123,9 @@ export interface QueryChartPoint { x: string | number | null; s: string; v: numb
 
 /** A run of a query card, shaped as it is shown — what was left out said in `said`. */
 export type QueryShaped =
-  | { as: "figure"; value: number | null; label: string; said: string[]; beside?: { value: number | null; words: string; format: string } | null; format?: string }
+  | { as: "figure"; value: number | null; label: string; said: string[]; beside?: { value: number | null; words: string; format: string } | null; format?: string;
+      /** A series over time read at its latest period: the period before it, and its grain (week, month…). */
+      prior?: { value: number | null; period: string } | null }
   | { as: "table"; columns: TypedColumn[]; rows: (string | number | boolean | null)[][]; more: boolean; said: string[] }
   | { as: "bar" | "line" | "area" | "scatter"; x: { name: string; kind: "number" | "date" | "time" | "text"; bucket: QueryBucket };
       series: string[]; points: QueryChartPoint[]; other: boolean; said: string[]; tones?: Record<string, string>; format?: string;
@@ -3585,8 +3587,8 @@ export interface CustomApp {
 /** Arc CA — what a host puts around a custom app's page: the SDK, the frame's content policy and its sandbox. */
 export interface AppsHost {
   sdk: string; policy: string; sandbox: string;
-  /** The platform's own result table, given to a frame whose page draws one (`pramanyx/apps/sdk.py` `framed`). */
-  table?: string;
+  /** The platform's own result table and figure, given to a frame whose page draws one (`pramanyx/apps/sdk.py` `framed`). */
+  web?: string;
 }
 
 let appsHost: Promise<AppsHost> | null = null;
@@ -3908,6 +3910,11 @@ export async function listDashboards(connectionId: string): Promise<DashboardLis
  *  each places. The server's field names are the stored ones (GLOSSARY, frozen names): read once, here. */
 export function standingDashboards(list: DashboardList): { id: string; title: string; cards: string[] }[] {
   return list.cockpits.filter(d => !d.retired).map(d => ({ id: d.cockpit_id, title: d.title || d.cockpit_id, cards: d.cards ?? [] }));
+}
+
+/** The person's custom apps still standing, by id and title — what a canvas places as a piece. Read once, here. */
+export function standingApps(list: DashboardList): { id: string; title: string }[] {
+  return list.cockpits.filter(d => d.kind === "custom_app" && !d.retired).map(({ cockpit_id: id, title }) => ({ id, title: title || id }));
 }
 
 /** One of the asker's dashboards as it stands, read for a range when one is chosen. */
@@ -8601,7 +8608,7 @@ export interface BriefingPeriodBlock {
 export type RangePreset =
   | "yesterday" | "last_week" | "last_month" | "last_year"
   | "month_to_date" | "year_to_date" | "custom"
-  /** The Cockpit's periods: the one under way and the one before, read to where the data ends. */
+  /** The dashboard's periods: the one under way and the one before, read to where the data ends. */
   | "current_day" | "current_week" | "current_month" | "current_year"
   | "previous_week" | "previous_month" | "previous_year";
 

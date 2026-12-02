@@ -19,8 +19,8 @@ describe("the one chart editor's Signals (2026-12-02)", () => {
   it("gives each value of a coloured column a tone", async () => {
     const onChange = vi.fn();
     render(<SignalsEditor signals={[{ name: "category", from: "category", tones: {} }]} columns={COLUMNS}
-      valuesOf={() => ["Promote", "Investigate"]} onChange={onChange} />);
-    await choose(screen.getByLabelText("The colour of Investigate"), "bad");
-    expect(onChange.mock.calls[0][0][0].tones).toEqual({ Investigate: "bad" });
+      valuesOf={() => ["Promote", "Review"]} onChange={onChange} />);
+    await choose(screen.getByLabelText("The colour of Review"), "bad");
+    expect(onChange.mock.calls[0][0][0].tones).toEqual({ Review: "bad" });
   });
 });

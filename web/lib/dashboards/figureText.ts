@@ -17,3 +17,16 @@ export function draftedFigure(value: number | null | undefined, format?: string,
   if (format === "percent") return pct(value, 1);
   return formatCount(value);
 }
+
+/** A figure's words as the platform writes one: its value, and — for a series over time — its change on the period before,
+ *  with that period's own value ("+51.3% · Prior week 2,337"). One home, so a figure reads the same on a canvas, in an
+ *  answer and in a custom app (2026-12-02, the user: "Two different Figure modules on the same app?"). */
+export function figureWords(f: { value: number | null; format?: string; prior?: { value: number | null; period: string } | null }):
+  { value: string; sub: string } {
+  const value = draftedFigure(f.value, f.format);
+  const p = f.prior;
+  if (!p || p.value === null || p.value === undefined || f.value === null) return { value, sub: "" };
+  const change = p.value !== 0 ? (f.value - p.value) / Math.abs(p.value) : null;
+  const moved = change === null ? "" : `${change >= 0 ? "+" : "−"}${pct(Math.abs(change), 1)} · `;
+  return { value, sub: `${moved}Prior ${p.period} ${draftedFigure(p.value, f.format)}` };
+}

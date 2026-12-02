@@ -28,7 +28,7 @@ import { choicesOf, isRefused, readSet } from "@/lib/dashboards/sets";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { cachedObjectCatalog, getDeclaredActions, type DeclaredAction } from "@/lib/objects";
 import { getProcesses } from "@/lib/objectTypes";
-import { getMetrics, listDashboards } from "@/lib/api";
+import { getMetrics, listDashboards, standingApps } from "@/lib/api";
 import { FIRST_SHOWN, firstQuery } from "@/components/dashboards/CanvasQueries";
 
 /** A piece the page places with its own composer — a card from the store, a note in the person's words, an image they
@@ -148,8 +148,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
       .catch(() => { if (alive) setProcesses([]); });
     getMetrics(connectionId).then(ms => { if (alive) setGroupable(ms.filter(m => m.groupable && m.connection === connectionId)
       .map(m => ({ name: m.name, label: m.label || words(m.name) }))); }).catch(() => { if (alive) setGroupable([]); });
-    listDashboards(connectionId).then(l => { if (alive) setApps(l.cockpits.filter(d => d.kind === "custom_app" && !d.retired)
-      .map(d => ({ id: d.cockpit_id, title: d.title || d.cockpit_id }))); }).catch(() => { if (alive) setApps([]); });
+    listDashboards(connectionId).then(l => { if (alive) setApps(standingApps(l)); }).catch(() => { if (alive) setApps([]); });
     return () => { alive = false; };
   }, [connectionId, schema]);
   // what the piece reads: a set's entity when one is chosen, else the entity chosen

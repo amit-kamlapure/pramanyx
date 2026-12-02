@@ -19,7 +19,7 @@ import { appCall, type QueryShown } from "@/lib/api";
 import { shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
 import { queryChartSpec, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
-import { formatMetricValue } from "@/lib/format";
+import { ShapedFigure } from "@/components/figures/ShapedFigure";
 import { useMeasured } from "@/components/dashboards/cellBox";
 
 /** A query's answer: its columns and rows, and what a click on its groups cuts a canvas by. */
@@ -106,10 +106,8 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
   if (shaped.as === "figure") {
     return (
       <div data-testid="query-view-figure" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-        <span className="aug-fs-display" style={{ lineHeight: 1.1, fontWeight: 600, color: "var(--t1)", fontVariantNumeric: "tabular-nums" }}>
-          {formatMetricValue(shaped.value)}
-        </span>
-        {foot}
+        <ShapedFigure shaped={shaped} label={label} />
+        {(waiting.length > 0 || (answer?.unfollowed ?? []).length > 0) && foot}
       </div>
     );
   }

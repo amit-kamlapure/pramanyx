@@ -75,8 +75,8 @@ def test_a_pages_reading_is_of_its_own_code_not_of_the_edits_beside_it():
 
 # ── laid over the page by the SDK ────────────────────────────────────────────────────────────────────────────────────
 
-def _open(html: str):
-    """The page in the test's harness, every call answered with ROWS and recorded."""
+def _open(html: str, answer: dict = None):
+    """The page in the test's harness, every call answered with ``answer`` (ROWS when none) and recorded."""
     from playwright.sync_api import sync_playwright
 
     from pramanyx.apps.sdk import framed
@@ -84,7 +84,7 @@ def _open(html: str):
 
     def call(op, args):
         asked.append({"op": op, **json.loads(args)})
-        return json.dumps({"ok": True, "result": ROWS})
+        return json.dumps({"ok": True, "result": answer or ROWS})
     pw = sync_playwright().start()
     browser = pw.chromium.launch(executable_path=app_test.browser_path())
     pg = browser.new_page()
@@ -122,13 +122,13 @@ def test_kept_edits_are_what_the_page_asks_draws_and_reads():
         # the setting reached the page's own drawing
         assert fr.eval_on_selector("#list", "e => e.children.length") == 3
         # the added part is placed on its board and drawn by the platform, as a figure
-        fr.wait_for_selector('[data-pramanyx-block="added-1"] .px-figure')
+        fr.wait_for_selector('[data-pramanyx-block="added-1"] [data-testid="shaped-figure"]', timeout=20000)
         assert fr.eval_on_selector('[data-pramanyx-block="added-1"]', "e => e.closest('[data-pramanyx-container]').getAttribute('data-pramanyx-container')") == "board"
-        assert fr.eval_on_selector('[data-pramanyx-block="added-1"] .px-figure', "e => e.textContent").strip() == "40"
+        assert "40" in fr.eval_on_selector('[data-pramanyx-block="added-1"] [data-testid="shaped-figure"]', "e => e.innerText").split()
         # the host's live edit message (sent on every change) leaves an added part drawn: its setup is its own
         _post(pg, {"type": "pramanyx:edit", "edits": {**e, "charts": dict(e["charts"])}})
         pg.wait_for_timeout(600)
-        assert fr.eval_on_selector('[data-pramanyx-block="added-1"]', "e => !!e.querySelector('[data-pramanyx-drawn] .px-figure')")
+        assert fr.eval_on_selector('[data-pramanyx-block="added-1"]', "e => !!e.querySelector('[data-pramanyx-drawn] [data-testid=\"shaped-figure\"]')")
         # and its data and its chart change in place: asked again with its own new arguments, drawn as now set up
         before = len(asked)
         moved = {**e["added"][0], "query": {**e["added"][0]["query"], "args": {**e["added"][0]["query"]["args"], "limit": 7}},
@@ -240,12 +240,13 @@ TABLE_PAGE = """<!doctype html><html><head><title>T</title></head><body>
 </script></body></html>"""
 
 
-def test_a_frame_carries_the_platforms_table_only_when_its_page_draws_one():
-    from pramanyx.apps.sdk import draws_table, framed, table_source
-    assert table_source(), "the table bundle is built (npm run build:app-table)"
-    assert draws_table(TABLE_PAGE) and not draws_table(PAGE)
+def test_a_frame_carries_the_platforms_table_and_figure_only_when_its_page_draws_one():
+    from pramanyx.apps.sdk import draws_web, framed, web_source
+    assert web_source(), "the web bundle is built (npm run build:app-web)"
+    assert draws_web(TABLE_PAGE) and not draws_web(PAGE)
+    assert draws_web(PAGE.replace("Pramanyx.chart(", "Pramanyx.figure("))
     with_edit = edits.with_edits(PAGE, {**edits.empty(), "charts": {"by-status": {"query": "by_status", "shown": {**BAR, "as": "table"}}}})
-    assert draws_table(with_edit)
+    assert draws_web(with_edit)
     assert len(framed(TABLE_PAGE, page.content_policy())) > len(framed(PAGE, page.content_policy())) + 1_000_000
 
 
@@ -321,6 +322,40 @@ def test_a_pages_table_draws_its_signals_in_the_platforms_badge_both_from_a_colu
         badges = fr.eval_on_selector_all("#t [data-testid='table-signal']", "els => els.map(e => [e.textContent, e.getAttribute('data-accent-color')])")
         assert ["Shipped", "green"] in badges and ["Returned", "red"] in badges, badges
         assert ["High", "green"] in badges and ["Low", "amber"] in badges, badges
+    finally:
+        browser.close()
+        pw.stop()
+
+
+# ── one figure (the user, 2026-12-02: "Two different Figure modules on the same app?") ───────────────────────────────
+
+WEEKS = {"columns": ["period", "units_sold"], "rows": [["2026-11-08", 1725], ["2026-11-15", 2337], ["2026-11-22", 3536]]}
+FIGURE_PAGE = """<!doctype html><html><head><title>F</title></head><body>
+<div data-pramanyx-block="units" data-pramanyx-label="Units sold" data-pramanyx-query="units"><h3>Units sold</h3><div id="f"></div></div>
+<div data-pramanyx-block="own" data-pramanyx-label="Units, the page's way" data-pramanyx-query="units"><h3>Units</h3><b id="mine">x</b></div>
+<script>
+  const q = Pramanyx.metric('units', { metric: 'units_sold', grain: 'week' });
+  Pramanyx.figure(document.getElementById('f'), q, { label: 'Units sold' });
+  q.on(r => { document.getElementById('mine').textContent = String(r.rows[0][1]); });
+  q.run();
+</script></body></html>"""
+
+
+@needs_browser
+def test_a_pages_figure_and_a_part_drawn_as_a_figure_in_edit_are_one_figure_the_platforms():
+    e = {**edits.empty(), "charts": {"own": {"query": "units", "shown": {**BAR, "as": "figure", "x": "",
+                                                                       "series": [{"column": "units_sold", "agg": "sum"}]}, "viz": {}}}}
+    pw, browser, pg, fr, asked = _open(edits.with_edits(FIGURE_PAGE, e), WEEKS)
+    try:
+        fr.wait_for_selector("#f [data-testid='shaped-figure']", timeout=20000)
+        fr.wait_for_selector("[data-pramanyx-block='own'] [data-testid='shaped-figure']", timeout=20000)
+        page_fig = fr.eval_on_selector("#f [data-testid='shaped-figure']", "e => e.innerText")
+        edit_fig = fr.eval_on_selector("[data-pramanyx-block='own'] [data-testid='shaped-figure']", "e => e.innerText")
+        for text in (page_fig, edit_fig):
+            assert "3,536" in text and "+51.3% · Prior week 2,337" in text, text      # the latest week, never the first
+        # the part's heading stands aside: the platform's figure says its own label
+        assert fr.eval_on_selector("[data-pramanyx-block='own'] h3", "e => getComputedStyle(e).display") == "none"
+        assert fr.eval_on_selector("#mine", "e => getComputedStyle(e).display") == "none"
     finally:
         browser.close()
         pw.stop()

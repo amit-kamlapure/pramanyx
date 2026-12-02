@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { holds, signalOf, withSignals, type TableSignal } from "@/lib/tableSignals";
 
 const DESK: TableSignal = { name: "Signal", rules: [
-  { when: [{ column: "gap", op: ">=", value: 2 }], label: "Investigate", tone: "bad" },
+  { when: [{ column: "gap", op: ">=", value: 2 }], label: "Review", tone: "bad" },
   { when: [{ column: "change", op: ">", value: 0 }, { column: "gap", op: "<=", value: 0 }], label: "Promote", tone: "good" },
 ], otherwise: { label: "Watch", tone: "neutral" } };
 
@@ -18,7 +18,7 @@ describe("a table's signals", () => {
   });
 
   it("gives the first rule whose every condition holds, else otherwise", () => {
-    expect(signalOf(DESK, { change: 0.9, gap: 2.2 })?.label).toBe("Investigate");
+    expect(signalOf(DESK, { change: 0.9, gap: 2.2 })?.label).toBe("Review");
     expect(signalOf(DESK, { change: 0.5, gap: -3.4 })).toEqual({ label: "Promote", tone: "good" });
     expect(signalOf(DESK, { change: 0.5, gap: 0.3 })?.label).toBe("Watch");
     expect(signalOf({ name: "S", rules: DESK.rules }, { change: 0.5, gap: 0.3 })).toBeNull();
@@ -29,7 +29,7 @@ describe("a table's signals", () => {
       [DESK, { name: "category", from: "category", tones: { Swim: "info" } }]);
     expect(out.columns).toEqual(["category", "change", "gap", "Signal"]);
     expect(out.rows.map(r => r[3])).toEqual(["Watch", "Promote"]);
-    expect(out.tones).toEqual({ category: { Swim: "info" }, Signal: { Investigate: "bad", Promote: "good", Watch: "neutral" } });
+    expect(out.tones).toEqual({ category: { Swim: "info" }, Signal: { Review: "bad", Promote: "good", Watch: "neutral" } });
     expect(out.said).toEqual([]);
   });
 

@@ -10,17 +10,17 @@
 import { chartOptionsOf } from "@/components/charts/vizConfig";
 import { shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
 import { queryChartSpec, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
-import { formatMetricValue } from "@/lib/format";
 import type { QueryShown } from "@/lib/api";
 import type { VizConfig } from "@/components/charts/vizConfig";
 
 /** What the frame draws for a part: a Vega-Lite spec, a figure, a table — or why it cannot. */
 export function drawPart(columns: string[], rows: unknown[][], shown: QueryShown, viz: VizConfig,
-  colours: { palette: string[]; other: string }, emphasis: unknown[] | null) {
+  colours: { palette: string[]; other: string }, emphasis: unknown[] | null, units: Record<string, string> | null = null) {
   const typed = typedColumns(columns, rows);
-  const shaped = shapeAnswer(typed, rows, shown, { transform: viz.transform as never });
+  const shaped = shapeAnswer(typed, rows, shown, { transform: viz.transform as never, units });
   if (shaped.as === "figure") {
-    return { as: "figure" as const, text: formatMetricValue(shaped.value), label: shaped.label, said: shaped.said };
+    // drawn by the platform's own figure (the web bundle's `PramanyxWeb.figure`): handed back shaped, never as text
+    return { as: "figure" as const, shaped, said: [] as string[] };
   }
   if (shaped.as === "table") {
     return { as: "table" as const, columns: shaped.columns.map(c => c.name), rows: shaped.rows, said: shaped.said };

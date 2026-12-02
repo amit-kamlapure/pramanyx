@@ -72,7 +72,7 @@ export function SignalsEditor({ signals, columns, valuesOf, onChange }: {
       ))}
       {!signals.length && (
         <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>
-          None. A signal says what a row calls for — Promote, Watch, Investigate — in a word and a colour.
+          None. A signal says what a row calls for — Promote, Watch, Review — in a word and a colour.
         </div>
       )}
       {signals.length < MAX_SIGNALS && first && (

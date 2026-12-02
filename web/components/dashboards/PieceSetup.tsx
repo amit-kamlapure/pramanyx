@@ -30,7 +30,7 @@ import {
 } from "@/lib/dashboards/catalog";
 import { DATE_PRESETS, DAY_PRESETS, PRESET_WORDS, type DatePreset } from "@/lib/dashboards/datePresets";
 import { FILTER_TYPES, TEXT_MATCHES, canFeed, filterTypeOf, fits, propsOfType, type FilterOpening } from "@/lib/dashboards/globalFilters";
-import { dashboardFilterFields, getMetricDimensions, getMetrics, listDashboards, type FilterField, type MetricDimensions } from "@/lib/api";
+import { dashboardFilterFields, getMetricDimensions, getMetrics, listDashboards, standingApps, type FilterField, type MetricDimensions } from "@/lib/api";
 import {
   editNote, freshWireName, moveCardTo, moveCardToNewSection, moveSectionTo, recaption, rename, sectionsOf, setProps, tabsOf,
   type DashboardSpec,
@@ -812,8 +812,7 @@ function CustomAppSetup({ p, connectionId, set }: { p: Props; connectionId: stri
   const [apps, setApps] = useState<{ value: string; label: string }[] | null>(null);
   useEffect(() => {
     let alive = true;
-    listDashboards(connectionId).then(l => { if (alive) setApps(l.cockpits.filter(d => d.kind === "custom_app" && !d.retired)
-      .map(d => ({ value: d.cockpit_id, label: d.title || d.cockpit_id }))); }).catch(() => { if (alive) setApps([]); });
+    listDashboards(connectionId).then(l => { if (alive) setApps(standingApps(l).map(a => ({ value: a.id, label: a.title }))); }).catch(() => { if (alive) setApps([]); });
     return () => { alive = false; };
   }, [connectionId]);
   return (

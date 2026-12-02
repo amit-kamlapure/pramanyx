@@ -17,10 +17,10 @@ from typing import Optional
 
 _SOURCE = Path(__file__).with_name("sdk.js")
 _CHARTS = Path(__file__).with_name("charts.bundle.js")
-#: The platform's own result table (`npm run build:app-table`), given only to a frame whose page draws one.
-_TABLE = Path(__file__).with_name("table.bundle.js")
-#: A page that draws the platform's table: through the SDK, or a part its kept edits draw as one.
-_DRAWS_TABLE = re.compile(r'Pramanyx\.table\s*\(|"as"\s*:\s*"table"')
+#: The platform's own result table and figure (`npm run build:app-web`), given only to a frame whose page draws one.
+_WEB = Path(__file__).with_name("web.bundle.js")
+#: A page that draws the platform's table or figure: through the SDK, or a part its kept edits draw as one.
+_DRAWS_WEB = re.compile(r'Pramanyx\.(?:table|figure)\s*\(|"as"\s*:\s*"(?:table|figure)"')
 _HEAD = re.compile(r"<head\b[^>]*>", re.I)
 _HTML = re.compile(r"<html\b[^>]*>", re.I)
 
@@ -31,21 +31,21 @@ def source() -> str:
 
 
 @functools.lru_cache(maxsize=1)
-def table_source() -> str:
-    """The platform's table for a frame, written so nothing in it closes the script it is placed in."""
-    return _TABLE.read_text(encoding="utf-8").replace("</script", "<\\/script") if _TABLE.exists() else ""
+def web_source() -> str:
+    """The platform's table and figure for a frame, written so nothing in it closes the script it is placed in."""
+    return _WEB.read_text(encoding="utf-8").replace("</script", "<\\/script") if _WEB.exists() else ""
 
 
-def draws_table(page: str) -> bool:
-    return bool(_DRAWS_TABLE.search(page or ""))
+def draws_web(page: str) -> bool:
+    return bool(_DRAWS_WEB.search(page or ""))
 
 
-def framed(page: str, policy: str, *, table: Optional[bool] = None) -> str:
+def framed(page: str, policy: str, *, web: Optional[bool] = None) -> str:
     """The page with its content policy and the SDK placed before anything of its own, as its frame runs it — and the
-    platform's table before the SDK when the page draws one (``table`` None: when it does, read off the page)."""
-    with_table = draws_table(page) if table is None else table
+    platform's table and figure before the SDK when the page draws one (``web`` None: when it does, read off the page)."""
+    with_web = draws_web(page) if web is None else web
     first = (f'<meta http-equiv="Content-Security-Policy" content="{_html.escape(policy, quote=True)}">'
-             + (f"<script>{table_source()}</script>" if with_table and table_source() else "")
+             + (f"<script>{web_source()}</script>" if with_web and web_source() else "")
              + f"<script>{source()}</script>")
     m = _HEAD.search(page)
     if m:

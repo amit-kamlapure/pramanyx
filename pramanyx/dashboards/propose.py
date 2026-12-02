@@ -601,7 +601,7 @@ def options(home: Home, schema: Optional[str] = None) -> dict:
         # Arc CA, the model composes — what a named query may read (the custom app builder's own catalog), and the
         # custom apps the person has, which a dashboard may place
         "catalog": _catalog_words(home.connection_id, schema),
-        "custom_apps": [{"id": a["cockpit_id"], "title": a["title"]} for a in _versions.of_person(home.connection_id, home.owner)
+        "custom_apps": [{"id": a["dashboard_id"], "title": a["title"]} for a in _versions.of_person(home.connection_id, home.owner)
                         if a.get("kind") == _versions.CUSTOM_APP and not a.get("retired")],
         "how_to_write_one": text,
         "summary": HOW_TO_DRAFT,

@@ -241,27 +241,73 @@
   var charts = [];
   var houseNow = null;          // the app's light or dark and the person's look, as the host last said them
 
-  // ── The platform's own result table (`PramanyxTable`, bundled from the web app's `SqlResultTable` with its stylesheet;
+  // ── The platform's own result table (`PramanyxWeb`, bundled from the web app's `SqlResultTable` with its stylesheet;
   //    the host gives it to a frame whose page draws one). Without it a table is drawn plainly and the host is asked for it.
   function tableInto(holder, columns, rows, name, units, signals) {
-    if (window.PramanyxTable) {
+    if (window.PramanyxWeb) {
       if (houseNow && !holder.hasAttribute('data-pramanyx-worn')) {
-        window.PramanyxTable.wear(houseNow);
+        window.PramanyxWeb.wear(houseNow);
         holder.setAttribute('data-pramanyx-worn', '');
       }
-      window.PramanyxTable.draw(holder, { columns: columns, rows: rows, name: name || 'table', units: units || null,
+      window.PramanyxWeb.draw(holder, { columns: columns, rows: rows, name: name || 'table', units: units || null,
                                           signals: signals || null });
       return;
     }
-    post({ type: 'pramanyx:needs-table' });
+    post({ type: 'pramanyx:needs-web' });
     holder.innerHTML = '<div style="overflow:auto;max-height:420px"><table><thead><tr>' +
       columns.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
       rows.map(function (r) {
         return '<tr>' + r.map(function (v) { return '<td' + (typeof v === 'number' ? ' class="px-num"' : '') + '>' + esc(v) + '</td>'; }).join('') + '</tr>';
       }).join('') + '</tbody></table></div>';
   }
+  // the platform's own figure (`PramanyxWeb.figure`): the value, its label, its change on the period before
+  function figureInto(holder, shaped, label) {
+    if (window.PramanyxWeb) {
+      if (houseNow && !holder.hasAttribute('data-pramanyx-worn')) {
+        window.PramanyxWeb.wear(houseNow);
+        holder.setAttribute('data-pramanyx-worn', '');
+      }
+      window.PramanyxWeb.figure(holder, { shaped: shaped, label: label || shaped.label });
+      return;
+    }
+    post({ type: 'pramanyx:needs-web' });
+    holder.textContent = shaped.value === null || shaped.value === undefined ? '—' : String(shaped.value);
+  }
   function tableOut(holder) {
-    if (window.PramanyxTable && holder) window.PramanyxTable.drop(holder);
+    if (window.PramanyxWeb && holder) window.PramanyxWeb.drop(holder);
+  }
+
+  // Pramanyx.figure(el, query, {label, measure, units}) — one number as the platform's own figure: a series over time read
+  // at its latest period with its change on the period before; or {value, prior, format} a page worked out itself.
+  function figure(el, query, opts) {
+    if (!el || !query) throw PramanyxError('figure needs an element, and a query or {value}', 'figure');
+    opts = opts || {};
+    var owner = partOf(el);
+    if (!query.on) {
+      var given = query;
+      var mine = { update: function (next) {
+        given = next || given;
+        if (platformDrawn(el)) return;
+        figureInto(el, { as: 'figure', value: given.value, label: opts.label || '', said: [], format: given.format,
+                         prior: given.prior || null }, opts.label);
+      } };
+      mine.update(given);
+      return mine;
+    }
+    if (owner) chartOf[partIdOf(owner)] = { query: query.name, select: '', mark: 'figure' };
+    function drawn(r) {
+      if (platformDrawn(el) || !window.PramanyxCharts) return;
+      var cols = (r && r.columns) || [];
+      var measure = opts.measure || cols.filter(function (c) { return c !== 'period'; }).slice(-1)[0] || '';
+      var shown = { as: 'figure', summed: false, x: '', bucket: '', series: [{ column: measure, agg: 'sum' }], split: '',
+                    top: 5, segments: 'stacked', running: false, labels: false, columns: [], sort: '', descending: true,
+                    label: opts.label || '' };
+      var out = window.PramanyxCharts.drawPart(cols, (r && r.rows) || [], shown, {}, colours(), null, opts.units || null);
+      figureInto(el, out.shaped, opts.label);
+    }
+    query.on(drawn);
+    if (query.result) drawn(query.result);
+    return { draw: function () { if (query.result) drawn(query.result); } };
   }
 
   // Pramanyx.table(el, query, {name}) — the query's rows as the platform's own result table: sort and ▾ on a head, the
@@ -306,7 +352,7 @@
     Object.keys(vars).forEach(function (k) { if (/^--[a-z0-9-]+$/.test(k)) document.documentElement.style.setProperty(k, vars[k]); });
     if (m.mode) document.documentElement.style.colorScheme = m.mode;
     if (m.colours) houseColours = m.colours;
-    if (window.PramanyxTable) window.PramanyxTable.wear({ mode: m.mode, look: m.look || null });
+    if (window.PramanyxWeb) window.PramanyxWeb.wear({ mode: m.mode, look: m.look || null });
     houseNow = { mode: m.mode, look: m.look || null };
     if (m.vega) {
       vegaConfig = m.vega;
@@ -410,16 +456,29 @@
     return { palette: range, other: houseColours.other || '#5c5f66' };
   }
   var houseColours = {};
-  function standAside(part, drawn) {
+  function standAside(part, drawn, headings) {
     Array.prototype.forEach.call(part.children, function (child) {
-      if (child === drawn || /^H[1-6]$/.test(child.tagName)) return;
+      if (child === drawn || (!headings && /^H[1-6]$/.test(child.tagName))) return;
       if (!child.hasAttribute('data-pramanyx-aside')) {
         child.setAttribute('data-pramanyx-aside', child.style.display || '');
         child.style.display = 'none';
       }
     });
   }
+  function headingOf(part) {
+    var hd = part.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4');
+    return (hd && hd.textContent.trim()) || part.getAttribute('data-pramanyx-label') || '';
+  }
+  function comeBackHeadings(part) {
+    Array.prototype.forEach.call(part.querySelectorAll(':scope > [data-pramanyx-aside]'), function (child) {
+      if (!/^H[1-6]$/.test(child.tagName)) return;
+      child.style.display = child.getAttribute('data-pramanyx-aside');
+      child.removeAttribute('data-pramanyx-aside');
+    });
+  }
   function comeBack(part) {
+    var heldFigure = part.querySelector(':scope > [data-pramanyx-drawn] > [data-pramanyx-figure]');
+    if (heldFigure) tableOut(heldFigure);
     var heldTable = part.querySelector(':scope > [data-pramanyx-drawn] > [data-pramanyx-table]');
     if (heldTable) tableOut(heldTable);
     Array.prototype.forEach.call(part.querySelectorAll(':scope > [data-pramanyx-aside]'), function (child) {
@@ -460,6 +519,22 @@
     var said = (out.said || []).length ? '<div class="px-meta" data-pramanyx-said>' + esc(out.said.join(' ')) + '</div>' : '';
     if (state.view) { state.view.finalize(); state.view = null; }
     var held = drawn.querySelector(':scope > [data-pramanyx-table]');
+    if (out.as === 'figure') {
+      var fig = drawn.querySelector(':scope > [data-pramanyx-figure]');
+      if (!fig) {
+        if (held) tableOut(held);
+        drawn.innerHTML = '';
+        fig = document.createElement('div');
+        fig.setAttribute('data-pramanyx-figure', '');
+        drawn.appendChild(fig);
+      }
+      // the platform's figure says its own label: the part's heading stands aside with the rest of the page's drawing
+      standAside(part, drawn, true);
+      figureInto(fig, out.shaped, headingOf(part));
+      return;
+    }
+    var heldFig = drawn.querySelector(':scope > [data-pramanyx-figure]');
+    if (heldFig) { tableOut(heldFig); heldFig.remove(); comeBackHeadings(part); }
     if (out.as === 'table') {
       if (!held) {
         tableOut(null);
@@ -474,10 +549,6 @@
       return;
     }
     if (held) tableOut(held);
-    if (out.as === 'figure') {
-      drawn.innerHTML = '<div class="px-figure">' + esc(out.text) + '</div><div class="px-meta">' + esc(out.label) + '</div>' + said;
-      return;
-    }
     drawn.innerHTML = '<div data-pramanyx-chart style="width:100%;height:240px"></div>' + said;
     var holder = drawn.firstChild;
     loadVega().then(function () {
@@ -619,6 +690,7 @@
     select: select,
     chart: chart,
     table: table,
+    figure: figure,
     setting: setting,
     // a series colour from the platform's chart palette, and a token's live value, for a visual drawn by hand
     color: function (i) {

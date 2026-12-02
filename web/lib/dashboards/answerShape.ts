@@ -11,7 +11,7 @@ import type { QueryChartPoint, QueryShaped, QueryShown, TypedColumn } from "@/li
 import type { VizConfig } from "@/components/charts/vizConfig";
 import type { ChartType } from "@/components/charts/chartTypeInference";
 import { classifyColumns } from "@/components/charts/columnRoles";
-import { cleanLabel } from "@/lib/format";
+import { cleanLabel, detectGranularity } from "@/lib/format";
 import { isNumberPeriod } from "@/components/charts/columnRoles";
 import { QUERY_DEFAULT, kindOf } from "@/lib/dashboards/queryShown";
 import type { DrawnFields } from "@/components/charts/drawn";
@@ -105,8 +105,25 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
   const first = s.series[0];
   if (s.as === "figure") {
     const ci = first?.column ? at(first.column) : -1;
+    const label = s.label || (first?.column ? cleanLabel(first.column) : "");
+    const unit = String(opts.units?.[first?.column ?? ""] ?? "").toLowerCase();
+    const fmt = unit === "percent" ? "percent" : unit.startsWith("currency") ? "money" : undefined;
+    // A series over time is read at its latest period, beside the one before it (2026-12-02, the user, of a figure that
+    // read a weekly series' FIRST week: "Two different Figure modules on the same app?") — the period said by its grain.
+    const di = columns.findIndex(c => kindOf(c.type) === "date" || kindOf(c.type) === "time" || /^period$/i.test(c.name));
+    // Periods that repeat (the answer is split by something else as well) are not one series: the first row, said.
+    const periods = di >= 0 ? rows.map(r => String(r[di])) : [];
+    if (ci >= 0 && di >= 0 && rows.length > 1 && new Set(periods).size === periods.length) {
+      const dated = rows.filter(r => r[di] !== null && r[di] !== undefined && num(r[ci]) !== null)
+        .sort((a, b) => order(a[di], b[di]));
+      const last = dated[dated.length - 1];
+      const prev = dated[dated.length - 2];
+      const period = detectGranularity(columns[di].name, dated.map(r => r[di]));
+      return { as: "figure", value: last ? num(last[ci]) : null, label, said, ...(fmt ? { format: fmt } : {}),
+        prior: prev ? { value: num(prev[ci]), period } : null };
+    }
     if (rows.length > 1) said.push("The answer returns more than one row; the figure is its first.");
-    return { as: "figure", value: ci >= 0 && rows.length ? num(rows[0][ci]) : null, label: s.label || first?.column || "", said };
+    return { as: "figure", value: ci >= 0 && rows.length ? num(rows[0][ci]) : null, label, said, ...(fmt ? { format: fmt } : {}) };
   }
   const xi = at(s.x);
   const si = s.split ? at(s.split) : -1;

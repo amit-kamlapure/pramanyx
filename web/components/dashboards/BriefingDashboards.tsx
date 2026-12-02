@@ -1876,7 +1876,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           )}
           {retireConfirm}
           {composers}
-          <CustomAppView connectionId={connectionId} appId={data.cockpit_id} kept={kept} history={data.history ?? []}
+          <CustomAppView connectionId={connectionId} appId={chosen} kept={kept} history={data.history ?? []}
             inspecting={inspecting} onCloseInspect={() => setInspecting(false)} onChanged={reload}
             editing={appEditing} onCloseEdit={() => setAppEditing(false)} />
         </>
