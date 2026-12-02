@@ -1650,7 +1650,9 @@ function DashboardMetricBreakdown({ element }: ComponentRenderProps<{
   const { connectionId, focus, setFocus } = useDashboard();
   const p = element.props;
   // Arc CA, CP-4 — the dashboard's filters reach a governed metric, and a click on one of its groups filters the dashboard
-  const asked = (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
+  // what it is filtered by: every filter but its own pick, so the groups a reader picks from stay to pick from
+  const askedBy = (key: string | null) => (focus ?? []).filter(f => !key || f.source.card !== key)
+    .map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
   const pickOn = (key: string) => setFocus ? (on: { table: string; column: string }, value: unknown) => {
     const fv = value as DashboardFocus["value"];
     const here = (focus ?? []).find(f => f.table === on.table && f.column === on.column && f.source.card === key);
@@ -1665,7 +1667,7 @@ function DashboardMetricBreakdown({ element }: ComponentRenderProps<{
   return (
     <Cell type="MetricBreakdown" props={p as Record<string, unknown>} size={p.size ?? "wide"} testid="dashboard-piece-cell">
       {key => <MetricBreakdownPiece connectionId={connectionId} metric={p.metric} by={p.by} label={p.label} top={p.top}
-        focus={asked} onPick={key ? pickOn(key) : undefined} picked={picked} />}
+        focus={askedBy(key)} onPick={key ? pickOn(key) : undefined} picked={picked} />}
     </Cell>
   );
 }
