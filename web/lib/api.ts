@@ -3639,7 +3639,7 @@ export type AppBuildFrame =
   | { type: "build"; build_id: string; app_id: string }
   | { type: "keeping"; round: number }
   | { type: "kept"; round: number; app_id: string; version?: number | null; points: number }
-  | { type: "refused"; round?: number; points: number }
+  | { type: "refused"; round?: number; points: number; said?: string[] }
   | { type: "done"; result: AppBuilt } | { type: "failed"; sentences: string[] } | { type: "end" };
 
 /** Arc CA — what became of a build: the app's id, its last verdict, and the model's closing sentence. */

@@ -237,7 +237,7 @@ def tools(connection_id: str, owner: str, *, prompt: str, approved_by: str, buil
             return {"kept": False, "said": f"{MAX_WRITES} pages were written already. Stop and say what is left to fix."}
         seen = _page.read(html)
         if not seen.accepted:
-            say({"type": "refused", "points": len(seen.refused)})
+            say({"type": "refused", "points": len(seen.refused), "said": list(seen.refused)})
             return {"kept": False, "refused": list(seen.refused),
                     "said": "The page was not kept. Fix every point and call app_write again with the whole page."}
         state["writes"] += 1
@@ -277,7 +277,9 @@ def tools(connection_id: str, owner: str, *, prompt: str, approved_by: str, buil
                      "op": {"type": "string", "enum": ["metric", "query", "rows", "values"]},
                      "args": {"type": "object", "description": "The call's arguments, as the page passes them."}},
                      "required": ["op", "args"]}),
-        ToolSpec(name="app_write", run=write,
+        # A written page's "no" is a draft to fix, never the end (`tool_loop`'s refusal stop): on 2026-12-02 two refused
+        # pages silenced app_write, and the model wrote the whole page fifteen times more, none of them read.
+        ToolSpec(name="app_write", run=write, concludes=True,
                  description="Keep the whole page: it is read, opened in a headless browser and tested, and kept with the "
                              "verdict. Returns every finding to fix.",
                  parameters={"type": "object", "properties": {
@@ -439,7 +441,7 @@ def compose_tools(connection_id: str, owner: str, *, approved_by: str, built_by:
                  parameters={"type": "object", "properties": {
                      "op": {"type": "string", "enum": ["metric", "query", "rows", "values"]},
                      "args": {"type": "object"}}, "required": ["op", "args"]}),
-        ToolSpec(name="app_keep", run=keep,
+        ToolSpec(name="app_keep", run=keep, concludes=True,
                  description="Keep the whole dashboard spec as the person's app. Every piece is checked against the "
                              "ontology and the rules; a refusal lists every point to fix.",
                  parameters={"type": "object", "properties": {

@@ -22,7 +22,8 @@ export function frameWords(frame: AppBuildFrame): string {
     case "started": return "Started.";
     case "reading": return `Reading ${frame.what}.`;
     case "tried": return frame.ok ? `Tried a ${frame.op}: ${frame.rows ?? 0} rows.` : `Tried a ${frame.op}: refused — ${frame.error ?? ""}`;
-    case "refused": return `The draft was refused on ${frame.points} point${frame.points === 1 ? "" : "s"}; fixing them.`;
+    case "refused": return `The draft was refused on ${frame.points} point${frame.points === 1 ? "" : "s"}; fixing them.`
+      + (frame.said?.length ? ` ${frame.said.join(" ")}` : "");
     case "keeping": return `Checking draft ${frame.round} against the ontology and the rules.`;
     case "kept": return "Kept. Opening it — every part can be edited in the builder.";
     case "testing": return `Testing page ${frame.round} (${Math.round(frame.bytes / 1024)} KB) in a headless browser.`;
