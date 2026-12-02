@@ -135,10 +135,19 @@ function PartSection(props: EditPanelProps & { part: CustomAppPart }) {
         {names.map(name => {
           const q = added && name === added.query.name ? { op: added.query.op, own: added.query.args } : queries[name];
           if (!q?.own) return <div key={name} className="aug-fs-sm" style={{ padding: "6px 14px", color: "var(--t3)" }}>Reading {name}…</div>;
+          // a query is the page's, not the part's: another part reading it changes with it, and says so here
+          const shared = props.parts.filter(p => p.id !== part.id && p.queries.includes(name)).map(p => p.label || p.id);
           return (
-            <AppQuerySetup key={name} connectionId={props.connectionId} schema={props.schema} name={name} op={q.op as AppQueryOp}
+            <div key={name}>
+            {shared.length > 0 && (
+              <div className="aug-fs-xs" data-testid="app-query-shared" style={{ padding: "6px 14px 0", color: "var(--amb4)" }}>
+                Also read by {shared.join(", ")}: a change to its data changes {shared.length === 1 ? "it" : "them"} too.
+              </div>
+            )}
+            <AppQuerySetup connectionId={props.connectionId} schema={props.schema} name={name} op={q.op as AppQueryOp}
               own={added && name === added.query.name ? {} : q.own} patch={added && name === added.query.name ? added.query.args : draft.queries[name] ?? null}
               resettable={!(added && name === added.query.name)} onPatch={p => putQuery(name, p)} />
+            </div>
           );
         })}
       </div>

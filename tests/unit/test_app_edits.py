@@ -125,6 +125,17 @@ def test_kept_edits_are_what_the_page_asks_draws_and_reads():
         fr.wait_for_selector('[data-pramanyx-block="added-1"] .px-figure')
         assert fr.eval_on_selector('[data-pramanyx-block="added-1"]', "e => e.closest('[data-pramanyx-container]').getAttribute('data-pramanyx-container')") == "board"
         assert fr.eval_on_selector('[data-pramanyx-block="added-1"] .px-figure', "e => e.textContent").strip() == "40"
+        # the host's live edit message (sent on every change) leaves an added part drawn: its setup is its own
+        _post(pg, {"type": "pramanyx:edit", "edits": {**e, "charts": dict(e["charts"])}})
+        pg.wait_for_timeout(600)
+        assert fr.eval_on_selector('[data-pramanyx-block="added-1"]', "e => !!e.querySelector('[data-pramanyx-drawn] .px-figure')")
+        # and its data and its chart change in place: asked again with its own new arguments, drawn as now set up
+        before = len(asked)
+        moved = {**e["added"][0], "query": {**e["added"][0]["query"], "args": {**e["added"][0]["query"]["args"], "limit": 7}},
+                 "shown": {**BAR, "as": "table"}}
+        _post(pg, {"type": "pramanyx:edit", "edits": {**e, "added": [moved]}})
+        fr.wait_for_selector('[data-pramanyx-block="added-1"] [data-pramanyx-drawn] table')
+        assert any(a.get("limit") == 7 for a in asked[before:]), asked[before:]
         ready = next(m for m in pg.evaluate("window.__events") if m["type"] == "pramanyx:ready")
         parts = {p["id"]: p for p in ready["structure"]}
         assert parts["by-status"]["platform"] and parts["by-status"]["chart"] == {"query": "by_status", "select": "", "mark": "arc"}

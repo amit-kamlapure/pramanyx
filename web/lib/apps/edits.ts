@@ -88,5 +88,7 @@ export function changesBetween(kept: AppEdits, draft: AppEdits): number {
     + differ(added(kept.added), added(draft.added));
 }
 
-/** Only what Edit draws by reopening the page: settings and added parts (a query or a chart is changed in place). */
-export const reopenKey = (e: AppEdits) => JSON.stringify({ settings: e.settings, added: e.added });
+/** Only what Edit draws by reopening the page: a setting, and a part added, taken off or renamed. A query's arguments
+ *  and a part's chart — an added part's included — are changed in the open page, which keeps where the reader is. */
+export const reopenKey = (e: AppEdits) =>
+  JSON.stringify({ settings: e.settings, added: e.added.map(a => ({ id: a.id, into: a.into, label: a.label })) });

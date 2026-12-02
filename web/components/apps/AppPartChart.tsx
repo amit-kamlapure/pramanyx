@@ -31,9 +31,12 @@ export function openingSetup(records: AppRecords, opts: { select?: string; mark?
   const has = (c?: string) => (c && records.columns.includes(c) ? c : null);
   const x = has(opts.select) ?? typed.find(c => kindOf(c.type) === "date")?.name ?? typed.find(c => kindOf(c.type) === "text")?.name ?? null;
   const measure = typed.find(c => kindOf(c.type) === "number" && c.name !== x)?.name;
+  // rows over time that also name a category are a series per category, never stacked into one unnamed bar
+  const dated = !!x && kindOf(typed.find(c => c.name === x)?.type ?? "") === "date";
+  const color = dated ? typed.find(c => kindOf(c.type) === "text" && c.name !== x)?.name ?? null : null;
   const draft = openingDraft({
-    columns: typed, view: opts.as === "table" ? "table" : "chart", type: MARK_KIND[opts.mark ?? ""] ?? "bar", across: false,
-    fields: { x, measures: measure ? [measure] : [], color: null }, seed: {}, labels: false,
+    columns: typed, view: opts.as === "table" ? "table" : "chart", type: MARK_KIND[opts.mark ?? ""] ?? (color ? "line" : "bar"),
+    across: false, fields: { x, measures: measure ? [measure] : [], color }, seed: {}, labels: false,
   });
   return opts.as === "figure" ? { ...draft, shown: { ...draft.shown, as: "figure" } } : draft;
 }

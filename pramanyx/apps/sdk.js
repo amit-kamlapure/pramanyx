@@ -493,10 +493,19 @@
     if (m.type !== 'pramanyx:edit') return;
     var e = editsNow();
     var nextQueries = (m.edits && m.edits.queries) || {};
-    var nextCharts = (m.edits && m.edits.charts) || {};
+    var nextCharts = copy((m.edits && m.edits.charts) || {});
+    // an added part is drawn by its own setup, kept with it (never in `charts`): it is not undone by being absent there
+    (Array.isArray(m.edits && m.edits.added) ? m.edits.added : e.added).forEach(function (a) {
+      if (a && a.id && a.query && partEl(a.id)) nextCharts[a.id] = { query: a.query.name, shown: a.shown, viz: a.viz || {} };
+    });
+    var addedQueries = {};
+    (Array.isArray(m.edits && m.edits.added) ? m.edits.added : []).forEach(function (a) {
+      if (a && a.query && a.query.name) addedQueries[a.query.name] = a.query.args || {};
+    });
     Object.keys(queries).forEach(function (name) {
       var q = queries[name];
-      var want = over(q.own, nextQueries[name]);
+      // an added part's query is its own: its arguments are the ones kept with it, whole
+      var want = addedQueries[name] ? copy(addedQueries[name]) : over(q.own, nextQueries[name]);
       if (JSON.stringify(want) === JSON.stringify(q.args)) return;
       q.args = want;
       q.edited = !!nextQueries[name];
