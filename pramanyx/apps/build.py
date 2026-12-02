@@ -94,7 +94,9 @@ metric for. `time` names the timestamp a grain or a period reads.
 behind a figure (the first column is the key).
 - Pramanyx.values("Entity.path") — a property's values with counts, for a control's choices.
 - q.on(fn) hears every answer: fn(result) with result.columns, result.rows, result.records (rows as objects keyed by \
-column), result.sql. q.run(overrides?) runs it; q.where(filters) replaces its own filters and runs it.
+column), result.sql. q.run(overrides?) runs it; q.where(filters) replaces its own filters and runs it. Make each \
+named query once, at the top of the page: to read in parts (a range of ids at a time) or again for another scope, run \
+the same query with other arguments — a second query of the same name is refused.
 - Pramanyx.link(fromQuery, [toQueries], path) then Pramanyx.select(fromQuery, [values]) — a reader's pick on one \
 query filters the others by that path, applied by the platform; select(fromQuery, []) clears it.
 A failed call rejects with the platform's reason; pass q.on(fn, onError) to show it in the block instead.

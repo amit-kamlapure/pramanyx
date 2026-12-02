@@ -103,9 +103,18 @@
     return edits;
   }
 
+  // A page that uses the platform wrongly is told — and so are its test and Inspect, even when the page catches the
+  // error and prints it (2026-12-02: Cohort Retention made a query of the same name per chunk, caught the refusal, wrote
+  // it in its blocks, and passed: a block with an error in it had "drawn something").
+  function misused(message, op, name) {
+    post({ type: 'pramanyx:error', message: message, query: name || '' });
+    return PramanyxError(message, op, name);
+  }
+
   function named(name, op, args) {
-    if (!name || typeof name !== 'string') throw PramanyxError('a query needs a name of its own', op);
-    if (queries[name]) throw PramanyxError('a query named "' + name + '" already exists on this page', op, name);
+    if (!name || typeof name !== 'string') throw misused('a query needs a name of its own', op);
+    if (queries[name]) throw misused('a query named "' + name + '" already exists on this page: make each query once, '
+                                     + 'and run it again with other arguments (q.run({filters}))', op, name);
     var keptArgs = editsNow().queries[name];
     var q = { name: name, op: op, args: over(args, keptArgs), own: copy(args), edited: !!keptArgs, focus: {},
               status: 'idle', result: null, error: null };

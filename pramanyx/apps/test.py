@@ -270,15 +270,10 @@ def run(connection_id: str, html: str, *, schema_name: Optional[str] = None,
     # and passed). A list of rows may be cut off — it says it shows the first rows.
     for q in last.values():
         asked = q.get("args") if isinstance(q.get("args"), dict) else {}
-        limit = asked.get("limit") if isinstance(asked.get("limit"), int) else None
-        # the page's own limit, filled, cuts off all the same — unless the query ranks by one of its measures: a top ten
-        # is the platform's own ranking over all the data. Sorting by a key (order_id) ranks nothing (Cohort Retention,
-        # 2026-12-02: the first 1,000 orders by id, every cohort worked out in the page).
-        names = {str(m.get("name") or m.get("metric") or "") for m in asked.get("measures") or [] if isinstance(m, dict)}
-        ranks = bool(asked.get("order_by")) and (asked.get("order_by") in names or (q.get("op") == "metric"
-                                                                                      and asked.get("order_by") == asked.get("metric")))
-        full = bool(limit) and (q.get("rows") or 0) >= limit and not ranks
-        if q.get("status") == "done" and (q.get("truncated") or full) and q.get("op") != "rows":
+        # a ranking by one of its own measures is a top N over all the data, not a sample; sorting by a key ranks nothing
+        names = {str(m.get("name") or "") for m in asked.get("measures") or [] if isinstance(m, dict)} | {asked.get("metric")}
+        ranks = bool(asked.get("order_by")) and asked.get("order_by") in names
+        if q.get("status") == "done" and q.get("truncated") and q.get("op") != "rows" and not ranks:
             verdict["findings"].append(
                 f"The query {q.get('name')} returned only its first {q.get('rows')} groups: the platform cut off the rest, "
                 "so anything the page works out from it is a sample of the data, not the data. Ask the platform for the "

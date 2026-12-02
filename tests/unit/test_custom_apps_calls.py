@@ -185,3 +185,25 @@ def test_a_grouped_answer_the_platform_cut_off_fails_the_test_and_a_list_of_rows
     assert "returned only its first" not in " ".join(app_test.run(CONN, ranked)["findings"])
     by_key = PAGE.replace("by: ['status']});", "by: ['status'], limit: 1, order_by: 'status'});")
     assert "The query byStatus returned only its first" in " ".join(app_test.run(CONN, by_key)["findings"])
+
+
+@needs_browser
+def test_a_query_made_twice_under_one_name_fails_the_test_even_when_the_page_catches_it(served):
+    """2026-12-02: Cohort Retention made 'order-history' once per chunk, caught the refusal, printed it, and passed."""
+    twice = PAGE.replace("byStatus.run();", "byStatus.run();\ntry { Pramanyx.query('byStatus', {object_type: 'Order', "
+                         "measures: [{agg: 'count', name: 'orders'}], by: ['status']}); } catch (e) { /* shown, not raised */ }")
+    assert twice != PAGE
+    said = " ".join(app_test.run(CONN, twice)["findings"])
+    assert 'a query named "byStatus" already exists' in said, said
+
+
+def test_the_platform_says_an_answer_was_cut_at_the_pages_own_limit_and_only_then(served):
+    """Whether there was more is known, not guessed: one row past the limit is asked for and trimmed."""
+    args = {"object_type": "Order", "measures": [{"agg": "count", "name": "orders"}], "by": ["status"]}
+    every = calls.dispatch(CONN, "query", args)["result"]
+    groups = len(every["rows"])
+    assert groups >= 2 and not every.get("truncated")
+    cut = calls.dispatch(CONN, "query", {**args, "limit": groups - 1})["result"]
+    assert len(cut["rows"]) == groups - 1 and cut["truncated"] is True
+    exact = calls.dispatch(CONN, "query", {**args, "limit": groups})["result"]
+    assert len(exact["rows"]) == groups and not exact.get("truncated")

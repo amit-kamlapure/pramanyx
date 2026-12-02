@@ -24,6 +24,16 @@ OPS = ("query", "metric", "rows", "values", "catalog")
 MAX_ROWS = 5000
 
 
+def _cut(said: dict, asked: Optional[int]) -> dict:
+    """An answer asked for one row more than its limit, trimmed back: truncated exactly when there was more. A page's own
+    limit is the platform's to keep honest — a grouped answer cut at it is a sample (2026-12-02: Funnel Studio's funnel was
+    worked out from one day's first 1,000 event rows, which the platform never said were cut)."""
+    if asked and len(said.get("rows") or []) > asked:
+        said["rows"] = said["rows"][:asked]
+        said["truncated"] = True
+    return said
+
+
 class CallRefused(ValueError):
     """A call the page made that cannot be answered as asked — said back to the page in these words."""
 
@@ -115,8 +125,11 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             query = ObjectQuery.model_validate(args)
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
-        out = _rows_of(post_object_query(query, connection_id=connection_id, schema_name=schema_name,
-                                         execute=True, domain=None))
+        asked = query.limit
+        if asked:                                  # one more than asked: whether there was more is known, not guessed
+            query = query.model_copy(update={"limit": asked + 1})
+        out = _cut(_rows_of(post_object_query(query, connection_id=connection_id, schema_name=schema_name,
+                                              execute=True, domain=None)), asked)
         if op == "query" and query.by:
             # what a click on one of its groups cuts a canvas by: the table and the column its first grouping ends on
             from pramanyx.dashboards import focus_paths as FP
@@ -133,7 +146,11 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             listing = ObjectListing.model_validate(args)
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
-        return _rows_of(post_object_listing(listing, connection_id=connection_id, schema_name=schema_name, execute=True))
+        asked = getattr(listing, "limit", None)
+        if asked:
+            listing = listing.model_copy(update={"limit": asked + 1})
+        return _cut(_rows_of(post_object_listing(listing, connection_id=connection_id, schema_name=schema_name,
+                                                 execute=True)), asked)
     # metric
     from fastapi import HTTPException
 
@@ -144,14 +161,14 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
     try:
         out = answer_metric(name, connection_id, schema_name=schema_name, by=args.get("by"), grain=args.get("grain"),
                             start=args.get("start"), end=args.get("end"), filters=args.get("filters"),
-                            window=args.get("window"), limit=int(args.get("limit") or 1000),
+                            window=args.get("window"), limit=int(args.get("limit") or 1000) + 1,
                             focus=args.get("_focus"))
     except ValidationError as exc:
         raise CallRefused(_said(exc)) from exc
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, dict) else {"why": exc.detail}
         raise CallRefused(str(detail.get("why") or detail.get("detail") or detail)) from exc
-    said = _rows_of(out)
+    said = _cut(_rows_of(out), int(args.get("limit") or 1000))
     if out.get("unfollowed"):
         from pramanyx.dashboards.focus_paths import said as unfollowed_said
         said["unfollowed"] = unfollowed_said(out["unfollowed"])
