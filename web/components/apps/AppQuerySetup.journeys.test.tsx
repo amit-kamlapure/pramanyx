@@ -128,3 +128,15 @@ describe("a cohort's measure, set up by hand", () => {
     expect(checkDashboardSpec(spec).issues.map(i => i.message).join(" ")).toMatch(/a sum of nothing/);
   });
 });
+
+describe("a cohort's rows, drawn", () => {
+  it("can be a heatmap — the kinds are read off its rows, as an answer's chart reads them", async () => {
+    const { availableChartTypes } = await import("@/components/charts/chartTypeInference");
+    const columns = ["cohort", "period_index", "period", "cohort_members", "members", "share", "revenue", "young"];
+    const rows: unknown[][] = [];
+    for (const c of ["2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01"]) {
+      for (let i = 0; i < 6; i++) rows.push([c, i, c, 1600, i ? 70 : 1600, i ? 0.044 : 1, 1000, false]);
+    }
+    expect(availableChartTypes(columns, rows)).toContain("heatmap");
+  });
+});

@@ -409,6 +409,20 @@ export function mapHintFor(question: string, columns: string[], rows: unknown[][
   return null;
 }
 
+/** Whether a numeric column counts steps of a period: whole numbers from 0, few of them. */
+function isPeriodStep(rows: unknown[][], i: number): boolean {
+  const seen = new Set<number>();
+  for (const r of rows) {
+    const v = r[i];
+    if (v === null || v === undefined || v === "") continue;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 120) return false;
+    seen.add(n);
+    if (seen.size > 60) return false;
+  }
+  return seen.size >= 2 && seen.has(0);
+}
+
 export function availableChartTypes(columns: string[], rows: unknown[][]): ChartType[] {
   if (!columns.length || rows.length < 2) return [];
   const { dateIdxs, numericIdxs, catIdxs } = classifyColumns(columns, rows);
@@ -430,9 +444,16 @@ export function availableChartTypes(columns: string[], rows: unknown[][]): Chart
 
   if (!nNum) return out;   // the standard charts below all need a measure
 
+  // A step that counts periods — whole numbers from 0, a few dozen at most ("months since a first order") — is a second
+  // dimension beside a date, never a measure to add up: a cohort's grid is a date down the side and its steps across
+  // (2026-12-02: a cohort table built by hand could not be drawn as a heatmap).
+  const steps = hasDate && numericIdxs.some((i) => isPeriodStep(rows, i));
   if (hasDate && hasCat) {
     // time × category — one series per category value
     add("multi-line"); add("small-multiples"); add("stacked-bar"); add("heatmap");
+  } else if (hasDate && (dateIdxs.length >= 2 || steps) && nNum >= (steps ? 2 : 1)) {
+    add("heatmap");
+    add("line"); add("area"); add("bar");
   } else if (hasDate) {
     // pure time series
     add("line"); add("area"); add("bar");

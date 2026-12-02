@@ -14,7 +14,6 @@ import { useMemo, useState } from "react";
 import { VizEditorPanel } from "@/components/charts/VizEditorPanel";
 import { queryEditorModel, type QueryDraft } from "@/components/charts/queryEditorModel";
 import { availableChartTypes, type ChartType } from "@/components/charts/chartTypeInference";
-import { queryGrid, type QueryChart } from "@/lib/dashboards/queryChart";
 import { kindOf } from "@/lib/dashboards/queryShown";
 import { openingDraft, shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
 import { cleanLabel } from "@/lib/format";
@@ -66,8 +65,9 @@ export function AppPartChart({ title, query, records, setup, onSetup, anyKind = 
   const model = queryEditorModel({
     title, draft, columns: typed, shaped, texts, setText: (which, text) => setTexts(t => ({ ...t, [which]: text })),
     commit: next => onSetup({ query, shown: next.shown, viz: next.viz }),
-    rowsOnly: { otherKinds: anyKind && shaped && shaped.as !== "table" && shaped.as !== "figure"
-      ? (() => { const g = queryGrid(shaped as QueryChart, draft.shown); return availableChartTypes(g.columns, g.rows); })() : [],
+    // the kinds its rows can be drawn as, read off the rows themselves (as an answer's chart offers them) — whatever it is
+    // drawn as now, a table included, so a cohort's rows reach a heatmap from the table every view starts as
+    rowsOnly: { otherKinds: anyKind ? availableChartTypes(records.columns, records.rows) : [],
       canPivot: false, label: cleanLabel },
     dataset: <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Its rows: <span style={{ fontFamily: "var(--font-mono)" }}>{query}</span>, as Data sets it.</span>,
   });
