@@ -260,10 +260,10 @@ function SettingsSection({ settings, draft, onDraft }: { settings: AppSetting[];
   return (
     <div style={SECTION} data-testid="app-settings">
       <div className="aug-fs-sm" style={HEAD}>Settings</div>
-      {settings.map(s => {
+      {withUniqueKeys(settings, s => s.name).map(([k, s]) => {
         const value = s.name in draft.settings ? draft.settings[s.name] : s.fallback;
         return (
-          <Row key={s.name} label={s.label} hint={s.unit ? `In ${s.unit}.` : undefined}>
+          <Row key={k} label={s.label} hint={s.unit ? `In ${s.unit}.` : undefined}>
             {s.options?.length ? (
               <SelectField aria-label={s.label} value={String(value)}
                 onChange={e => put(s, typeof s.fallback === "number" ? Number(e.target.value) : e.target.value)}>

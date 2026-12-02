@@ -14,7 +14,7 @@
  * No model, no figure. A title a person types is theirs; the server keeps it as theirs.
  */
 import { MAX_GLOBAL_FILTERS,
-  FILTER_WIDTH, GRID, LIMITS, MAX_CAPTION, MAX_GRID_ROW, MAX_LABEL, MAX_NOTE, MAX_TITLE, PLACED, SPAN, type DashboardSetDef, type DashboardValueDef,
+  FILTER_WIDTH, GRID, LIMITS, MAX_CAPTION, MAX_GRID_ROW, MAX_LABEL, MAX_NOTE, MAX_TITLE, PLACED, SPAN, type DashboardQueryDef, type DashboardSetDef, type DashboardValueDef,
   type GridKind, type Layout, type Size,
 } from "@/lib/dashboards/catalog";
 import { choicesOf, readersOf } from "@/lib/dashboards/sets";
@@ -35,6 +35,8 @@ export interface DashboardSpec {
   values?: Record<string, DashboardValueDef>;
   /** The data the dashboard's charts are built on, by name (the user, 2026-11-19, of a peer product's Data section). */
   datasets?: Record<string, DashboardDataset>;
+  /** Arc CA — the canvas's named queries, read by its query views (`catalog.ts` `dashboardQuery`). */
+  queries?: Record<string, DashboardQueryDef>;
 }
 
 /** A dataset a dashboard holds: a table of the connection, or a person's own statement. A chart set up on it reads it,
@@ -83,13 +85,13 @@ const AUTO_COLUMNS = 4;
 /** The size an element draws at when it says none, by kind — as `ComposedDashboard` draws it. */
 const DEFAULT_SIZE: Record<GridKind, Size> = {
   Card: "small", Note: "small", Image: "small", ProcessBoard: "full", ObjectTable: "wide", ObjectDetail: "small",
-  ObjectFigure: "small", ObjectChart: "full", ObjectBreakdown: "wide", MetricBreakdown: "wide", CustomApp: "full", ActionButtons: "small",
+  ObjectFigure: "small", ObjectChart: "full", ObjectBreakdown: "wide", MetricBreakdown: "wide", CustomApp: "full", QueryView: "wide", ActionButtons: "small",
   ObjectList: "wide", ObjectMap: "wide", ObjectTimeline: "full", ChooseOne: "wide", ObjectSearch: "wide", Question: "wide", ScenarioInputs: "full", AddRow: "full",
   Period: "small", GlobalFilter: "small",
 };
 /** The rows a kind takes on the grid when nothing measured it: about the room one row of its size gave it. */
 const ROWS: Record<GridKind, number> = {
-  Card: 4, Note: 3, Image: 5, ProcessBoard: 7, ObjectTable: 8, ObjectDetail: 7, ObjectFigure: 3, ObjectChart: 6, ObjectBreakdown: 8, MetricBreakdown: 8, CustomApp: 20,
+  Card: 4, Note: 3, Image: 5, ProcessBoard: 7, ObjectTable: 8, ObjectDetail: 7, ObjectFigure: 3, ObjectChart: 6, ObjectBreakdown: 8, MetricBreakdown: 8, CustomApp: 20, QueryView: 8,
   ActionButtons: 2, ObjectList: 8, ObjectMap: 9, ObjectTimeline: 7, ChooseOne: 7, ObjectSearch: 3, Question: 14, ScenarioInputs: 4, AddRow: 2,
   Period: 2, GlobalFilter: 2,
 };
@@ -386,7 +388,7 @@ export function placeImage(spec: unknown, objectId: string, caption: string, sec
  *  (`addAction`), never in a section. */
 export function placePiece(
   spec: unknown, type: "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButtons" | "ObjectFigure" | "ObjectChart"
-    | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period",
+    | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period",
   props: Record<string, unknown>, sectionKey?: string,
 ): { spec: DashboardSpec; key: string | null } {
   const s = copy(spec);
@@ -398,6 +400,7 @@ export function placePiece(
         : type === "ObjectBreakdown" ? `breakdown-${props.set || props.entity}`
         : type === "MetricBreakdown" ? `metric-${props.metric}`
         : type === "CustomApp" ? `app-${props.app}`
+        : type === "QueryView" ? `view-${props.query}`
         : type === "ObjectDetail" ? `detail-${props.follows}`
           : `${type.replace(/^Object/, "").replace(/^ChooseOne$/, "choose").toLowerCase()}-${props.set || props.entity}`;
   const key = freshKey(s, String(base));
@@ -753,7 +756,7 @@ export function outline(spec: unknown): OutlineLine[] {
  *  never one the dashboard already uses for anything. */
 export function freshWireName(spec: unknown, label: string): string {
   const s = spec as DashboardSpec;
-  const used = new Set([...Object.keys(s.sets ?? {}), ...Object.keys(s.values ?? {}), ...choicesOf(s).keys()]);
+  const used = new Set([...Object.keys(s.sets ?? {}), ...Object.keys(s.values ?? {}), ...Object.keys(s.queries ?? {}), ...choicesOf(s).keys()]);
   const base = (label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/^[^a-z]+/, "") || "set").slice(0, 32);
   if (!used.has(base)) return base;
   for (let i = 2; ; i++) if (!used.has(`${base}-${i}`)) return `${base}-${i}`;
@@ -836,6 +839,29 @@ export function renameValue(spec: unknown, from: string, label: string, read: bo
   const name = read ? from : freshWireName(others, label);
   s.values = Object.fromEntries(Object.entries(s.values ?? {}).map(([k, v]) => (k === from ? [name, { ...v, label }] : [k, v])));
   return { spec: s, name };
+}
+
+/** Arc CA — the canvas's query `name` added, or changed to `def`: every view that reads it reads the change. */
+export function putQuery(spec: unknown, name: string, def: DashboardQueryDef): DashboardSpec {
+  const s = copy(spec);
+  s.queries = { ...(s.queries ?? {}), [name]: def };
+  return s;
+}
+
+/** The elements that read the canvas's query `name` — its views. */
+export function queryReaders(spec: unknown, name: string): string[] {
+  const s = spec as DashboardSpec;
+  return Object.entries(s.elements ?? {}).filter(([, el]) => el?.type === "QueryView" && el.props?.query === name).map(([k]) => k);
+}
+
+/** Take a query away — only one nothing reads; one a view reads is left as it is. A canvas left with none carries no
+ *  empty map. */
+export function dropQuery(spec: unknown, name: string): DashboardSpec {
+  const s = copy(spec);
+  if (queryReaders(s, name).length || !s.queries?.[name]) return s;
+  delete s.queries[name];
+  if (!Object.keys(s.queries).length) delete s.queries;
+  return s;
 }
 
 /** Take a set or a value away — only one nothing reads; one something reads is left as it is, and `readersOf` says

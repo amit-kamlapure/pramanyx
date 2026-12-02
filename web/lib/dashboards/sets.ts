@@ -20,6 +20,8 @@ type El = { type?: string; props?: Record<string, unknown>; children?: string[] 
 export interface WireSpec {
   sets?: Record<string, DashboardSetDef> | null;
   values?: Record<string, DashboardValueDef> | null;
+  /** Arc CA — the canvas's named queries, whose conditions may read a value by name. */
+  queries?: Record<string, { args: Record<string, unknown> }> | null;
   elements: Record<string, El | undefined>;
 }
 
@@ -306,7 +308,12 @@ export function readersOf(spec: WireSpec, name: string): { elements: string[]; s
   const elements: string[] = [];
   for (const [key, el] of Object.entries(spec.elements)) {
     const p = el?.props ?? {};
-    const named = [p.set, p.of, p.set_from, p.follows].includes(name)
+    // Arc CA — a view reads a value when its query's conditions compare with it, and its click may set it
+    const query = el?.type === "QueryView" && typeof p.query === "string" ? spec.queries?.[p.query] : undefined;
+    const viaQuery = !!query && (Array.isArray(query.args.filters) ? query.args.filters as { value_from?: string }[] : [])
+      .some(f => f?.value_from === name);
+    const setsIt = el?.type === "QueryView" && (p.on_click as { do?: string; value?: string } | undefined)?.value === name;
+    const named = [p.set, p.of, p.set_from, p.follows].includes(name) || viaQuery || setsIt
       || (el?.type === "ActionButtons" && ((p.buttons as ActionButtonDef[] | undefined) ?? []).some(b =>
         Object.values(b.params ?? {}).some(s => ("from" in s && s.from === name) || ("set" in s && s.set === name))
         || (b.after?.read ?? []).includes(name)));

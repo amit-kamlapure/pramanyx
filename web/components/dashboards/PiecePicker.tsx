@@ -22,20 +22,21 @@ import { SelectField } from "@/components/ui/select";
 import { FILTER_TYPES, propsOfType } from "@/lib/dashboards/globalFilters";
 import { CHART_DAYS, MAX_FILTERS, MAX_LABEL, MAX_TABLE_COLUMNS } from "@/lib/dashboards/catalog";
 import {
-  addDrawer, addGlobalFilter, freshWireName, nameByPiece, placeFilterColumn, placeGlobalFilterIn, placePiece, putSet, sectionsOf, type DashboardSpec,
+  addDrawer, addGlobalFilter, freshWireName, nameByPiece, placeFilterColumn, placeGlobalFilterIn, placePiece, putQuery, putSet, sectionsOf, type DashboardSpec,
 } from "@/lib/dashboards/edit";
 import { choicesOf, isRefused, readSet } from "@/lib/dashboards/sets";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { cachedObjectCatalog, getDeclaredActions, type DeclaredAction } from "@/lib/objects";
 import { getProcesses } from "@/lib/objectTypes";
 import { getMetrics, listDashboards } from "@/lib/api";
+import { FIRST_SHOWN, firstQuery } from "@/components/dashboards/CanvasQueries";
 
 /** A piece the page places with its own composer — a card from the store, a note in the person's words, an image they
  *  upload, a recorded finding — in the section the picker was opened for. */
 export type HandOff = "card" | "note" | "image" | "finding" | "query" | "question" | "ontology";
 const HANDED: readonly string[] = ["card", "note", "image", "finding", "query", "question", "ontology"];
 
-type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "ProcessBoard"
+type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ProcessBoard"
   | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period";
 /** "Linked" places two things: a set of what the chosen object links to, and a table of it; a drawer is the dashboard's own,
  *  holding a detail of the object it opens on. */
@@ -57,6 +58,7 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
     { kind: "ObjectChart", label: "Chart", says: "Bars across the days, split by a property if you like." },
     { kind: "ObjectBreakdown", label: "Breakdown", says: "Groups by a property, each with its count; they add up to the whole." },
     { kind: "MetricBreakdown", label: "Metric by a dimension", says: "A governed metric grouped by any dimension its source reaches." },
+    { kind: "QueryView", label: "View of a query", says: "One of the canvas's named queries as a table, a figure or a chart; a click on it may filter the canvas, set a value or open a page." },
     { kind: "ProcessBoard", label: "Process board", says: "A process's stages, its promises and what is overdue." },
     { kind: "card", label: "Card", says: "A measured card from the card store." },
     { kind: "query", label: "Your own query", says: "SQL over any table, shown as a table, a figure or a chart." },
@@ -272,6 +274,13 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
         if (!m) return { why: "No metric here can be grouped yet — write one as parts in the Semantic Layer (Metrics ▸ Write as parts)." };
         return { why: "", props: { metric: m.name, label: upTo(m.label, MAX_LABEL) } };
       }
+      case "QueryView": {
+        // the canvas's first query, or a first one made for it on placing (`place`)
+        const first = Object.entries(spec.queries ?? {})[0];
+        if (first) return { why: "", props: { query: first[0], label: upTo(first[1].label, MAX_LABEL), shown: FIRST_SHOWN } };
+        if (groupable === null) return { why: "Reading the metrics…" };
+        return { why: "", props: { query: "", label: "Query", shown: FIRST_SHOWN } };
+      }
       case "CustomApp": {
         if (apps === null) return { why: "Reading your apps…" };
         const a = apps.find(x => x.id === app) ?? apps[0];
@@ -326,6 +335,18 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
       const placed = placePiece(withSet, "ObjectTable", { set: name }, target ?? undefined);
       if (!placed.key) return;
       next = target ? nameByPiece(placed.spec, target, said) : placed.spec;
+    } else if (e.kind === "QueryView" && !p.props.query) {
+      // a canvas with no query yet: its first is made for the view — the connection's first governed metric, by week
+      void (async () => {
+        const def = await firstQuery(connectionId);
+        if (!def) return;
+        const name = freshWireName(spec, def.label);
+        const placed = placePiece(putQuery(spec, name, def), "QueryView", { query: name, label: upTo(def.label, MAX_LABEL), shown: FIRST_SHOWN }, target ?? undefined);
+        if (!placed.key) return;
+        onPlace(target ? nameByPiece(placed.spec, target, def.label) : placed.spec, "a view of a query placed by hand");
+        onClose();
+      })();
+      return;
     } else {
       const placed = placePiece(spec, e.kind as Placed, p.props, target ?? undefined);
       if (!placed.key) return;
@@ -333,7 +354,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
       // what it shows ("The chosen order"), a row of buttons by what they do
       const name = e.kind === "ObjectDetail" ? (chosen.length ? `The ${words(String(p.props.follows))}` : "The chosen one")
         : e.kind === "ActionButtons" ? "Actions" : e.kind === "ProcessBoard" ? words(String(p.props.process)).replace(/^./, c => c.toUpperCase())
-          : e.kind === "ObjectSearch" ? "Search" : e.kind === "Period" ? "Period" : e.kind === "MetricBreakdown" || e.kind === "CustomApp" ? String(p.props.label) : e.kind === "ChooseOne" ? `Choose ${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun.toLowerCase()}` : label;
+          : e.kind === "ObjectSearch" ? "Search" : e.kind === "Period" ? "Period" : e.kind === "MetricBreakdown" || e.kind === "CustomApp" || e.kind === "QueryView" ? String(p.props.label) : e.kind === "ChooseOne" ? `Choose ${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun.toLowerCase()}` : label;
       next = target ? nameByPiece(placed.spec, target, name) : placed.spec;
     }
     onPlace(next, `${e.label.toLowerCase()} placed by hand`);
@@ -349,7 +370,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   const why = !chosenEntry ? "" : HANDED.includes(chosenEntry.kind) ? (target ? "" : "There is no section to place it in.")
     : plan(chosenEntry.kind as Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer").why;
   // what the piece reads is asked only of a piece that reads objects
-  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown", "CustomApp"].includes(chosenEntry.kind);
+  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown", "CustomApp", "QueryView"].includes(chosenEntry.kind);
   return (
     <div data-testid="piece-picker" role="region" aria-label="What this box is"
       style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px" }}>

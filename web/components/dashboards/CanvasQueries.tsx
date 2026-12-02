@@ -1,0 +1,147 @@
+"use client";
+
+/**
+ * A canvas's named queries, and a query view's setup (Arc CA, queries and events — the user, 2026-12-02, after Appsmith:
+ * "Queries and events first").
+ *
+ *   - A query is named once on the canvas — a governed metric, or an entity's objects measured and grouped — and read by
+ *     any number of query views; changed here, every view that reads it reads the change. Its data is set up with the
+ *     data editor a custom app's parts use (`AppQuerySetup`: the dashboards' own pickers and conditions), whose
+ *     conditions may compare with the canvas's values, so a reader's choice asks it again.
+ *   - A query view says which query it draws, is set up in the one chart editor (`AppPartChart`, rows only), and says what
+ *     a click on it does — its event: cut the canvas by what was clicked, set a value to it, or open a page filtered to it.
+ */
+import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
+import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
+import { AppPartChart } from "@/components/apps/AppPartChart";
+import { Pick, Row, Words } from "@/components/dashboards/PieceSetup";
+import { pagesOf } from "@/components/dashboards/dataTab";
+import { askedArgs, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
+import { getMetrics, type QueryShown } from "@/lib/api";
+import type { VizConfig } from "@/components/charts/vizConfig";
+import { MAX_LABEL, type DashboardQueryDef } from "@/lib/dashboards/catalog";
+import { dropQuery, putQuery, queryReaders, type DashboardSpec } from "@/lib/dashboards/edit";
+import { QUERY_DEFAULT } from "@/lib/dashboards/queryShown";
+
+type Change = (next: DashboardSpec, note: string) => void;
+type Props = Record<string, unknown>;
+
+const words = (id: string) => id.replace(/[_-]+/g, " ");
+
+/** What a query asks, in a few words: "Revenue · by category · weekly". */
+export function queryWords(def: DashboardQueryDef): string {
+  const a = def.args;
+  const what = def.op === "metric" ? words(String(a.metric ?? "")) : `${words(String(a.object_type ?? ""))} objects`;
+  const by = Array.isArray(a.by) && a.by.length ? ` · by ${(a.by as string[]).map(b => words(b.split(".").pop() ?? b)).join(", ")}` : "";
+  const grain = a.grain ? ` · ${a.grain}ly`.replace("dayly", "daily") : "";
+  return `${what}${by}${grain}`;
+}
+
+/** A first query for a canvas: the connection's first governed metric, by week — the person sets it up from there. */
+export async function firstQuery(connectionId: string): Promise<DashboardQueryDef | null> {
+  const ms = await getMetrics(connectionId).catch(() => []);
+  const m = ms.find(x => !x.connection || x.connection === connectionId);
+  return m ? { label: m.label || words(m.name), op: "metric", args: { metric: m.name, grain: "week" } } : null;
+}
+
+/** A view of a query as it starts: its rows as a table, set up from there in the one chart editor. */
+export const FIRST_SHOWN: QueryShown = { ...QUERY_DEFAULT, as: "table", summed: false };
+
+/** The canvas's query `name`: its label, what it asks, the views that read it, and the door that takes it away. */
+export function CanvasQuerySetup({ spec, name, onChange, onGone, connectionId, schema }: {
+  spec: DashboardSpec; name: string; onChange: Change; onGone: () => void; connectionId: string; schema?: string;
+}) {
+  const def = spec.queries?.[name];
+  if (!def) return null;
+  const readers = queryReaders(spec, name);
+  const put = (next: DashboardQueryDef, note: string) => onChange(putQuery(spec, name, next), note);
+  return (
+    <div data-testid="canvas-query-setup" data-name={name}>
+      <div style={{ padding: "12px 14px 10px" }}>
+        <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Query</div>
+        <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{def.label}</div>
+      </div>
+      <Row label="Name"><Words label="The query's name" value={def.label} max={MAX_LABEL} onSave={v => put({ ...def, label: v }, "a query renamed by hand")} /></Row>
+      <Row label="Asks" hint="A governed metric, as the Semantic Layer defines it, or an entity's objects measured and grouped.">
+        <Segmented label="Asks" value={def.op} options={[{ value: "metric", label: "A metric" }, { value: "query", label: "Objects" }]}
+          onChange={v => {
+            if (v === def.op) return;
+            put({ ...def, op: v as DashboardQueryDef["op"], args: v === "metric" ? { grain: "week" } : { measures: [{ name: "count", agg: "count" }] } },
+              "what a query asks, chosen by hand");
+          }} />
+      </Row>
+      <AppQuerySetup connectionId={connectionId} schema={schema} name={name} op={def.op} own={{}} patch={def.args} resettable={false}
+        spec={spec} onPatch={next => put({ ...def, args: next ?? {} }, "a query's data set up by hand")} />
+      <Row label="Read by" hint={readers.length ? undefined : "No view reads it yet: place a query view and choose it."}>
+        <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+          {readers.length ? readers.map(k => String(spec.elements[k]?.props?.label ?? k)).join(", ") : "Nothing"}
+        </div>
+        {!readers.length && (
+          <div><Button size="xs" variant="ghost" data-testid="canvas-query-drop" onClick={() => { onChange(dropQuery(spec, name), "a query taken off by hand"); onGone(); }}>
+            Take this query off
+          </Button></div>
+        )}
+      </Row>
+    </div>
+  );
+}
+
+/** A query view's setup: the query it draws, its chart in the one chart editor, and its event. */
+export function QueryViewSetup({ p, spec, connectionId, set }: {
+  p: Props; spec: DashboardSpec; connectionId: string; set: (patch: Props, note: string) => void;
+}) {
+  const name = String(p.query ?? "");
+  const def = spec.queries?.[name] ?? null;
+  const queries = Object.entries(spec.queries ?? {}).map(([value, d]) => ({ value, label: d.label }));
+  // the rows the chart editor sets up: the query as asked with its values as they start, no canvas filter
+  const { args } = def ? askedArgs(def, () => undefined, []) : { args: null };
+  const { answer } = useQueryAnswer(connectionId, def, args);
+  const records = answer ? { columns: answer.columns, rows: answer.rows } : null;
+  const shown = (p.shown ?? FIRST_SHOWN) as QueryShown;
+  const viz = (p.viz ?? {}) as VizConfig;
+  const click = (p.on_click ?? null) as { do: string; value?: string; page?: string } | null;
+  const values = Object.entries(spec.values ?? {}).map(([value, v]) => ({ value, label: v.label }));
+  const pages = pagesOf(spec.elements, false).map(t => ({ value: t.key, label: t.label }));
+  const by = def && Array.isArray(def.args.by) ? String((def.args.by as unknown[])[0] ?? "") : "";
+  const cuts = !!by && shown.x === by.split(".").pop();
+  return (
+    <>
+      <Row label="Label"><Words label="Label" value={String(p.label ?? "")} max={MAX_LABEL} onSave={v => set({ label: v }, "a query view's label written by hand")} /></Row>
+      <Row label="Query" hint="One of the canvas's named queries, set up in Variables ▸ Queries. Changed there, every view that reads it changes.">
+        <Pick label="Query" value={name} options={queries} onPick={v => set({ query: v, shown: FIRST_SHOWN, viz: null }, "a query view's query chosen by hand")} />
+      </Row>
+      {def && (
+        <div data-testid="query-view-chart-setup" style={{ borderTop: "1px solid var(--b0)" }}>
+          <AppPartChart title={String(p.label ?? name)} query={name} records={records}
+            setup={{ query: name, shown, viz }}
+            onSetup={next => set({ shown: next.shown, viz: Object.keys(next.viz ?? {}).length ? next.viz : null }, "a query view's chart set up by hand")} />
+        </div>
+      )}
+      <Row label="On click" testid="query-view-on-click"
+        hint={click?.do === "filter" || click?.do === "page"
+          ? cuts ? "A click on a mark or a row cuts the canvas by it; a second click on it lets go."
+            : "Only a view drawn along what its query is grouped by can cut the canvas: group the query, and draw it along that."
+          : click?.do === "value" ? "A click on a mark or a row sets the value to what was clicked: every query and piece reading it asks again."
+            : "Nothing happens when it is clicked."}>
+        <Segmented label="On click" value={click?.do ?? "none"}
+          options={[{ value: "none", label: "Nothing" }, { value: "filter", label: "Filter the canvas" },
+            ...(values.length ? [{ value: "value", label: "Set a value" }] : []), ...(pages.length > 1 ? [{ value: "page", label: "Open a page" }] : [])]}
+          onChange={v => set({ on_click: v === "none" ? null : v === "filter" ? { do: "filter" }
+            : v === "value" ? { do: "value", value: values[0].value } : { do: "page", page: pages[0].value } },
+            "what a click on a query view does, chosen by hand")} />
+        {click?.do === "value" && (
+          <Pick label="The value" value={click.value ?? ""} options={values} onPick={v => set({ on_click: { do: "value", value: v } }, "the value a click sets, chosen by hand")} />
+        )}
+        {click?.do === "page" && (
+          <Pick label="The page" value={click.page ?? ""} options={pages} onPick={v => set({ on_click: { do: "page", page: v } }, "the page a click opens, chosen by hand")} />
+        )}
+        {(!values.length || pages.length < 2) && (
+          <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>
+            {!values.length ? "To set a value on click, add one in Variables ▸ Values. " : ""}{pages.length < 2 ? "To open a page on click, add a second page." : ""}
+          </div>
+        )}
+      </Row>
+    </>
+  );
+}

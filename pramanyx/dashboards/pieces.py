@@ -49,6 +49,33 @@ SEGMENTED = ("ObjectTable", "ObjectList", "ObjectMap", "ObjectTimeline", "Choose
 APP_PIECE = "CustomApp"
 
 
+#: Arc CA, queries and events — a view of one of the canvas's named queries (`web/lib/dashboards/catalog.ts` `QueryView`).
+QUERY_PIECE = "QueryView"
+
+
+def queries_not_resolved(spec: Any) -> list[str]:
+    """A sentence for each of a canvas's named queries an object query could not read as written — what a keep is
+    refused with. A governed metric is read by its name when it is drawn, and says there if it is refused. A condition
+    that compares with a value is checked without it: the value is the reader's."""
+    from pydantic import ValidationError
+
+    from pramanyx.semantic.object_query import ObjectQuery
+    said: list[str] = []
+    for name, q in ((spec or {}).get("queries") or {}).items():
+        if not isinstance(q, dict) or q.get("op") != "query" or not isinstance(q.get("args"), dict):
+            continue
+        args = dict(q["args"])
+        args["filters"] = [{k: v for k, v in f.items() if k != "value_from"} for f in args.get("filters") or []
+                           if isinstance(f, dict)]
+        try:
+            ObjectQuery.model_validate(args)
+        except ValidationError as exc:
+            first = exc.errors()[0] if exc.errors() else {}
+            said.append(f'The query "{name}" cannot be read as written: {".".join(str(x) for x in first.get("loc", ()))} '
+                        f'{first.get("msg", "is not what an object query takes")}.')
+    return said
+
+
 def apps_not_held(connection_id: str, owner: str, spec: Any) -> list[str]:
     """A sentence for each custom app a spec places that is not one of this person's standing custom apps here — what a
     keep is refused with, so a canvas never places a page nobody can open."""

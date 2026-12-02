@@ -64,7 +64,7 @@ import { z } from "zod";
  *  Apply, hold to one page, match words exactly and feed a value; a card's fixed filters and the filters it ignores (2026-11-19).
  *  21: the datasets a dashboard's charts are built on (`datasets` on the spec), and the one a placed card is built on
  *  (`dataset`); whether the filters panel is put away as a reader first sees it (`filters_shut` on the root; 2026-11-19). */
-export const DASHBOARD_VOCABULARY_VERSION = 23;
+export const DASHBOARD_VOCABULARY_VERSION = 24;
 /** v21 — a dataset's name, as the spec holds it and a placed card names it. */
 export const DATASET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 /** v19 — how a global filter is chosen from (the user, 2026-11-18). */
@@ -137,6 +137,7 @@ export const LIMITS = {
   ObjectBreakdown: { w: [3, 12], h: [4, 16] },
   MetricBreakdown: { w: [3, 12], h: [4, 16] },
   CustomApp: { w: [3, 12], h: [6, 60] },
+  QueryView: { w: [2, 12], h: [2, 30] },
   ActionButtons: { w: [2, 12], h: [2, 6] },
   ObjectList: { w: [3, 12], h: [4, 20] },
   ObjectMap: { w: [3, 12], h: [5, 20] },
@@ -173,6 +174,20 @@ export const WIRE_NAME = /^[a-z][a-z0-9_-]{0,39}$/;
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 export const MAX_SETS = 12;
 export const MAX_VALUES = 8;
+/** Arc CA, queries and events (the user, 2026-12-02, after Appsmith: "Queries and events first") — a canvas's named
+ *  queries: each a governed metric or an object query, asked through the door a custom app's call goes through, read by
+ *  any query view; a condition of one may read a value by name (`value_from`), so a reader's choice runs it again. */
+export const MAX_QUERIES = 16;
+export const QUERY_OPS = ["metric", "query"] as const;
+export const dashboardQuery = z.object({
+  label: z.string().min(1).max(MAX_LABEL),
+  op: z.enum(QUERY_OPS),
+  args: z.record(z.string(), z.unknown()),
+}).strict();
+export type DashboardQueryDef = z.infer<typeof dashboardQuery>;
+/** What a click on a query view does (its event): cut the canvas by what was clicked, set a value to it, or open a page
+ *  of the canvas filtered to it. */
+export const ON_CLICK = ["filter", "value", "page"] as const;
 /** The conditions a set keeps of its own, beside the set it starts from. */
 export const MAX_WHERE = 6;
 export const MAX_BUTTONS = 6;
@@ -732,6 +747,26 @@ export const dashboardCatalog = defineCatalog(schema, {
       }),
       description: "A custom app — a whole page a model wrote and tested, with what a person changed of it by hand — placed on the canvas, its newest kept version drawn in its own frame. Its parts are changed in the app's own Edit.",
     },
+    // Arc CA, queries and events — one of the canvas's named queries, drawn as the one chart editor sets it up (a table,
+    // a figure, a bar, a line, an area, a scatter), and what a click on it does
+    QueryView: {
+      props: z.object({
+        /** the canvas's query it draws, by name */
+        query: z.string().regex(WIRE_NAME),
+        label: z.string().min(1).max(MAX_LABEL),
+        /** the one chart editor's setup over the query's rows, and its chart settings */
+        shown: z.object({ as: z.enum(["table", "figure", "bar", "line", "area", "scatter"]) }).passthrough(),
+        viz: z.record(z.string(), z.unknown()).nullable().optional(),
+        /** its event: what a click on one of its marks or rows does */
+        on_click: z.union([
+          z.object({ do: z.literal("filter") }).strict(),
+          z.object({ do: z.literal("value"), value: z.string().regex(WIRE_NAME) }).strict(),
+          z.object({ do: z.literal("page"), page: z.string().min(1).max(64) }).strict(),
+        ]).nullable().optional(),
+        size, w, h, x, y,
+      }),
+      description: "One of the canvas's named queries, drawn as a table, a figure or a chart set up in the one chart editor; a click on it may cut the canvas by what was clicked, set a value, or open a page filtered to it.",
+    },
   },
   actions: {},
 });
@@ -739,13 +774,13 @@ export const dashboardCatalog = defineCatalog(schema, {
 /** Arc OC-4 — the pieces bound to the ontology. A person places them by hand; a model may arrange one and is never
  *  told how to write one (`grammar.ts` teaches `WRITTEN`). */
 export type PieceName = "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButton" | "ObjectFilters" | "ObjectFigure"
-  | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline"
+  | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline"
   | "ChooseOne" | "ObjectSearch" | "Drawer" | "Question" | "QueryFilters" | "ScenarioInputs" | "AddRow" | "Period" | "GlobalFilters"
   | "GlobalFilter";
 export const PIECE_NAMES: readonly PieceName[] = [
   "ProcessBoard", "ObjectTable", "ObjectDetail", "ActionButton", "ObjectFilters", "ObjectFigure", "ObjectChart",
   "ObjectBreakdown", "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch",
-  "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp",
+  "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp", "QueryView",
 ];
 /** Arc AP-4 — what the picker adds — its pieces and the drawer — each placed by hand and held to the structure's flag on
  *  the server. */
@@ -770,7 +805,7 @@ export const COMPONENT_NAMES: readonly ComponentName[] = [...WRITTEN, ...PIECE_N
 export const PLACED: readonly ComponentName[] = [
   "Card", "Note", "Image", "ProcessBoard", "ObjectTable", "ObjectDetail", "ObjectFigure", "ObjectChart", "ObjectBreakdown",
   "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Question", "ScenarioInputs", "AddRow",
-  "Period", "CustomApp",
+  "Period", "CustomApp", "QueryView",
 ];
 /** The two that are a person's own: a model arranges them and never makes one. */
 export const STATIC: readonly ComponentName[] = ["Note", "Image"];
@@ -796,6 +831,7 @@ export const MAY_HOLD: Record<ComponentName, readonly ComponentName[]> = {
   ObjectBreakdown: [],
   MetricBreakdown: [],
   CustomApp: [],
+  QueryView: [],
   ActionButtons: [],
   ObjectList: [],
   ObjectMap: [],

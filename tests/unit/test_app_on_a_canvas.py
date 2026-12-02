@@ -55,3 +55,41 @@ def test_the_canvas_filters_are_followed_into_an_apps_object_query(served):  # n
     # a filter no walk reaches is said, never dropped in silence
     unreachable = calls.dispatch(CONN, "query", {**asked, "focus": [{"table": "no_such_table", "column": "x", "value": 1}]})
     assert unreachable["ok"] and any("Not filtered by no_such_table.x" in s for s in unreachable["result"]["unfollowed"])
+
+
+# ── queries and events (the user, 2026-12-02: "Queries and events first") ────────────────────────────────────────────
+
+def _with_query(query: dict) -> dict:
+    spec = default_spec("Weekly", [])
+    spec["elements"][spec["root"]]["children"] = ["s"]
+    spec["queries"] = {"orders": query}
+    spec["elements"].update({"s": {"type": "Section", "props": {"title": "Review", "grid": 12}, "children": ["v"]},
+                             "v": {"type": "QueryView", "props": {"query": "orders", "label": "Orders",
+                                                                  "shown": {"as": "table"}, "on_click": {"do": "filter"},
+                                                                  "w": 6, "h": 8, "x": 1, "y": 1}, "children": []}})
+    return spec
+
+
+def test_a_canvas_keeps_its_named_queries_and_refuses_one_an_object_query_cannot_read():
+    owner, tag = f"u{uuid.uuid4().hex[:6]}", uuid.uuid4().hex[:6]
+    good = {"label": "Orders by status", "op": "query",
+            "args": {"object_type": "order", "measures": [{"agg": "count", "name": "orders"}], "by": ["status"],
+                     "filters": [{"path": "status", "op": "=", "value_from": "status"}]}}
+    spec = _with_query(good)
+    spec["values"] = {"status": {"label": "Status", "kind": "text", "value": "shipped", "from": {"by": "reader"}}}
+    kept = versions.keep(Home("thelook", owner, f"q-{tag}"), spec, approved_by="user1", source="a test")
+    assert kept.status == versions.KEPT, kept.sentences
+    assert (versions.latest(Home("thelook", owner, f"q-{tag}"))["spec"]["queries"]["orders"]) == good
+    bad = _with_query({"label": "Orders", "op": "query", "args": {"object_type": "order", "measures": []}})
+    refused = versions.keep(Home("thelook", owner, f"q2-{tag}"), bad, approved_by="user1", source="a test")
+    assert refused.status == versions.REFUSED
+    assert any('The query "orders" cannot be read as written' in s for s in refused.sentences), refused.sentences
+
+
+def test_a_grouped_object_query_says_what_a_click_on_its_groups_filters_by(served):  # noqa: F811
+    out = calls.dispatch(CONN, "query", {"object_type": "order", "measures": [{"agg": "count", "name": "orders"}],
+                                         "by": ["status"]})
+    assert out["ok"], out
+    assert out["result"]["by_column"] == {"table": "orders", "column": "status"}
+    ungrouped = calls.dispatch(CONN, "query", {"object_type": "order", "measures": [{"agg": "count", "name": "orders"}]})
+    assert "by_column" not in ungrouped["result"]

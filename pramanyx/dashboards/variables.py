@@ -53,6 +53,12 @@ def unread(spec: Any, card_ids: Any) -> list[str]:
         for c in (s.get("where") if isinstance(s, dict) and isinstance(s.get("where"), list) else ()):
             if isinstance(c, dict) and c.get("value_from"):
                 read.add(str(c["value_from"]))
+    # Arc CA — a canvas's named query reads a value through a condition that compares with it, as a set does
+    for q in _named(spec, "queries").values():
+        args = q.get("args") if isinstance(q, dict) and isinstance(q.get("args"), dict) else {}
+        for c in (args.get("filters") if isinstance(args.get("filters"), list) else ()):
+            if isinstance(c, dict) and c.get("value_from"):
+                read.add(str(c["value_from"]))
     said: list[str] = []
     for name, v in _named(spec, "values").items():
         source = v.get("from") if isinstance(v, dict) and isinstance(v.get("from"), dict) else {}

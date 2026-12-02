@@ -20,7 +20,8 @@ import type { z } from "zod";
 
 import { MAX_GLOBAL_FILTERS,
   CHOOSERS, DASHBOARD_VOCABULARY_VERSION, DATASET_NAME, COMPONENT_NAMES, GRADE, GRID, LIMITS, MAX_DEPTH, MAX_SETS, MAX_VALUES, MAY_BE_CONDITIONAL, MAY_HOLD,
-  ISO_DAY, MAX_LIST, PLACED, READER_TEXT, SET_READERS, SPLIT_AGGS, SIZES, SWITCHED, TONES, VALUE_OPS, dashboardCatalog, dashboardSet, dashboardValue,
+  ISO_DAY, MAX_LIST, MAX_QUERIES, PLACED, READER_TEXT, SET_READERS, SPLIT_AGGS, SIZES, SWITCHED, TONES, VALUE_OPS, WIRE_NAME, dashboardCatalog,
+  dashboardQuery, dashboardSet, dashboardValue,
   type ActionButtonDef,
   type ComponentName, type GridKind, type Layout, type PieceName,
 } from "@/lib/dashboards/catalog";
@@ -216,6 +217,49 @@ function checkDatasets(raw: unknown, issues: DashboardIssue[]): void {
       && ((d as Obj).table == null || (typeof (d as Obj).table === "string" && ((d as Obj).table as string).length <= 200))
       && Object.keys(d as Obj).every(k => ["label", "sql", "table"].includes(k));
     if (!ok) issues.push({ code: "bad_prop", message: `The dataset ${q(name)} is not a label and the statement it reads.` });
+  }
+}
+
+/** Arc CA, queries and events — the canvas's named queries (each a governed metric or an object query, with a condition
+ *  that may read a value by name), and every query view's query, value and page one the canvas holds. */
+function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
+  const raw = spec.queries;
+  const elements = spec.elements as Record<string, unknown>;
+  if (raw != null && !isObj(raw)) { issues.push({ code: "bad_prop", message: "The spec's \"queries\" is not a map of named queries." }); return; }
+  const queries = (raw ?? {}) as Record<string, unknown>;
+  const names = Object.keys(queries);
+  const values = isObj(spec.values) ? Object.keys(spec.values as Obj) : [];
+  if (names.length > MAX_QUERIES) issues.push({ code: "too_large", message: `The canvas holds ${names.length} queries. It holds at most ${MAX_QUERIES}.` });
+  for (const name of names) {
+    const parsed = dashboardQuery.safeParse(queries[name]);
+    if (!WIRE_NAME.test(name) || !parsed.success) {
+      issues.push({ code: "bad_prop", message: `The query ${q(name)} is not a label, what it asks (a metric or an object query) and its arguments.` });
+      continue;
+    }
+    const args = parsed.data.args;
+    if (JSON.stringify(args).length > 8000) issues.push({ code: "too_large", message: `The query ${q(name)} says more than 8,000 characters.` });
+    if (parsed.data.op === "metric" && typeof args.metric !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no metric.` });
+    if (parsed.data.op === "query" && typeof args.object_type !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
+    for (const f of Array.isArray(args.filters) ? args.filters : []) {
+      const from = isObj(f) ? (f as Obj).value_from : null;
+      if (typeof from === "string" && !values.includes(from)) {
+        issues.push({ code: "bad_prop", message: `The query ${q(name)} compares with the value ${q(from)}, which the canvas does not hold.` });
+      }
+    }
+  }
+  for (const [key, el] of Object.entries(elements)) {
+    if (!isObj(el) || (el as Obj).type !== "QueryView" || !isObj((el as Obj).props)) continue;
+    const p = (el as Obj).props as Obj;
+    if (typeof p.query === "string" && !names.includes(p.query)) {
+      issues.push({ code: "bad_prop", elementKey: key, message: `The query view ${q(key)} draws the query ${q(p.query)}, which the canvas does not hold.` });
+    }
+    const click = isObj(p.on_click) ? p.on_click as Obj : null;
+    if (click?.do === "value" && typeof click.value === "string" && !values.includes(click.value)) {
+      issues.push({ code: "bad_prop", elementKey: key, message: `A click on ${q(key)} sets the value ${q(click.value)}, which the canvas does not hold.` });
+    }
+    if (click?.do === "page" && typeof click.page === "string" && (elements[click.page] as Obj | undefined)?.type !== "Tab") {
+      issues.push({ code: "bad_prop", elementKey: key, message: `A click on ${q(key)} opens the page ${q(click.page)}, which the canvas does not hold.` });
+    }
   }
 }
 
@@ -585,12 +629,13 @@ export function checkDashboardSpec(spec: unknown): DashboardCheck {
       message: "A dashboard spec is an object with a \"root\" and a map of \"elements\"." });
     return done();
   }
-  const extra = Object.keys(spec).filter(k => !["root", "elements", "state", "sets", "values", "datasets"].includes(k));
+  const extra = Object.keys(spec).filter(k => !["root", "elements", "state", "sets", "values", "datasets", "queries"].includes(k));
   if (extra.length) {
     issues.push({ code: "not_a_spec",
-      message: `The spec carries ${list(extra.map(q))}. It holds "root", "elements", "state", the "sets" and "values" its pieces read, and the "datasets" its charts are built on.` });
+      message: `The spec carries ${list(extra.map(q))}. It holds "root", "elements", "state", the "sets" and "values" its pieces read, the "datasets" its charts are built on and the "queries" its views draw.` });
   }
   checkDatasets(spec.datasets, issues);
+  checkQueries(spec, issues);
   const elements = spec.elements as Record<string, unknown>;
   // v21 — a chart is built on a dataset the dashboard holds
   const heldData = isObj(spec.datasets) ? Object.keys(spec.datasets as Obj) : [];

@@ -48,7 +48,7 @@ def _rows_of(out: Any) -> dict:
         "sql": str(out.get("sql") or ""),
     }
     for key in ("plan", "unit", "unit_why", "label", "format", "release", "object_type", "total", "caveats",
-                "completeness", "said", "masked", "withheld"):
+                "completeness", "said", "masked", "withheld", "by_column"):
         if out.get(key) not in (None, "", []):
             said[key] = out[key]
     return said
@@ -115,8 +115,17 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             query = ObjectQuery.model_validate(args)
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
-        return _rows_of(post_object_query(query, connection_id=connection_id, schema_name=schema_name,
-                                          execute=True, domain=None))
+        out = _rows_of(post_object_query(query, connection_id=connection_id, schema_name=schema_name,
+                                         execute=True, domain=None))
+        if op == "query" and query.by:
+            # what a click on one of its groups cuts a canvas by: the table and the column its first grouping ends on
+            from pramanyx.dashboards import focus_paths as FP
+            paths = FP.Paths(connection_id, schema_name)
+            start = paths.entity_of(query.object_type)
+            column = paths.column_of(start, query.by[0]) if start else None
+            if column:
+                out["by_column"] = column
+        return out
     if op == "rows":
         from pramanyx.routers.objects import post_object_listing
         from pramanyx.semantic.object_query import ObjectListing

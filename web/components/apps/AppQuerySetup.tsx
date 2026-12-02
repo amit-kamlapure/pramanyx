@@ -11,7 +11,7 @@
  * page reckons as it runs stays the page's, unless the person sets one here. A measure keeps its name, which is how the
  * page's own code reads its column.
  */
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -32,13 +32,15 @@ type Measure = { name: string; agg: string; path?: string };
 
 /** No dashboard holds these conditions: none of a dashboard's variables is offered to compare with. */
 const NO_SPEC: DashboardSpec = { root: "", elements: {} };
+/** The canvas a query belongs to, whose values its conditions may compare with. */
+const WithSpec = createContext<DashboardSpec>(NO_SPEC);
 const GRAINS = [{ value: "", label: "None" }, { value: "day", label: "Day" }, { value: "week", label: "Week" },
   { value: "month", label: "Month" }, { value: "quarter", label: "Quarter" }, { value: "year", label: "Year" }];
 const OBJECT_GRAINS = GRAINS.filter(g => ["", "day", "week", "month"].includes(g.value));
 const words = (id: string) => id.replace(/_/g, " ");
 const isEditableCondition = (f: Args): f is Where => (SET_OPS as readonly string[]).includes(String(f.op ?? "="));
 
-export function AppQuerySetup({ connectionId, schema, name, op, own, patch, onPatch, resettable = true }: {
+export function AppQuerySetup({ connectionId, schema, name, op, own, patch, onPatch, resettable = true, spec = NO_SPEC }: {
   connectionId: string; schema?: string;
   /** The query's name on the page: what its code and its parts read it by. */
   name: string; op: AppQueryOp;
@@ -47,6 +49,8 @@ export function AppQuerySetup({ connectionId, schema, name, op, own, patch, onPa
   onPatch: (next: Args | null) => void;
   /** False for a query a part added in Edit reads: it has no page's own arguments to go back to. */
   resettable?: boolean;
+  /** A canvas's query: its conditions may compare with the canvas's values, as a set's do. */
+  spec?: DashboardSpec;
 }) {
   const args: Args = { ...own, ...(patch ?? {}) };
   // a key set back to what the page says is no change at all
@@ -68,9 +72,11 @@ export function AppQuerySetup({ connectionId, schema, name, op, own, patch, onPa
             data-testid="app-query-reset">As the page asks it</Button>
         )}
       </div>
-      {op === "metric" ? <MetricRows connectionId={connectionId} schema={schema} args={args} put={put} changed={changed} />
-        : op === "rows" ? <ListingRows connectionId={connectionId} schema={schema} args={args} put={put} />
-          : <ObjectRows connectionId={connectionId} schema={schema} args={args} put={put} />}
+      <WithSpec.Provider value={spec}>
+        {op === "metric" ? <MetricRows connectionId={connectionId} schema={schema} args={args} put={put} changed={changed} />
+          : op === "rows" ? <ListingRows connectionId={connectionId} schema={schema} args={args} put={put} />
+            : <ObjectRows connectionId={connectionId} schema={schema} args={args} put={put} />}
+      </WithSpec.Provider>
     </div>
   );
 }
@@ -240,13 +246,14 @@ function ListingRows({ connectionId, schema, args, put }: {
 // ── rows every kind shares ──────────────────────────────────────────────────────────────────────────────────────────
 
 function Conditions({ fields, args, put }: { fields: EntityField[]; args: Args; put: (c: Args) => void }) {
+  const spec = useContext(WithSpec);
   const filters = (Array.isArray(args.filters) ? args.filters : []) as Args[];
   const setAt = (i: number, next: Args | null) =>
     put({ filters: next ? filters.map((x, j) => (j === i ? next : x)) : filters.filter((_, j) => j !== i) });
   return (
     <Row label="Only where" testid="app-query-conditions" hint={filters.length ? undefined : "Every object it reads."}>
       {filters.map((f, i) => isEditableCondition(f) ? (
-        <Condition key={`${String(f.path)}-${i}`} spec={NO_SPEC} c={f} fields={fields}
+        <Condition key={`${String(f.path)}-${i}`} spec={spec} c={f} fields={fields}
           onChange={next => setAt(i, next as Args)} onDrop={() => setAt(i, null)} />
       ) : (
         // a condition no editor here says (a range, a set, a comparison with another property) is kept as the page wrote it

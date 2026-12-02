@@ -42,6 +42,7 @@ import {
 import type { CardState } from "@/components/brief/PinnedCardBody";
 import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from "@/components/dashboards/cellBox";
 import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
+import { QueryViewPiece, askedArgs, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
 import { QuestionPiece } from "@/components/dashboards/QuestionPiece";
 import { DashboardTile, Frame, SaidTile, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
 import { PlacementLookProvider, ValueColorsProvider, placementLookOf } from "@/components/dashboards/placementLook";
@@ -70,10 +71,12 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Refusal } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { runCard, traceField, type BriefingRange, type CardRunResult, type DashboardCard, type DashboardRange, type QueryNarrowing } from "@/lib/api";
+import { runCard, traceField, type BriefingRange, type CardRunResult, type DashboardCard, type DashboardRange, type QueryNarrowing, type QueryShown } from "@/lib/api";
+import type { VizConfig } from "@/components/charts/vizConfig";
 import {
   FILTER_DEFAULT_PX, FILTER_WIDTH, GRADE, GRID, LIMITS, SPAN, rowsTall, sizeOf, type ActionButtonDef, type ComponentName,
   type GridKind, type Layout, type Size, type Tone,
+  type DashboardQueryDef,
 } from "@/lib/dashboards/catalog";
 import { boxOf, clampBox, type Box } from "@/lib/dashboards/edit";
 import { stateModel, type DashboardHostState } from "@/lib/dashboards/hostState";
@@ -1687,6 +1690,53 @@ function DashboardCustomApp({ element }: ComponentRenderProps<{ app: string; lab
   );
 }
 
+/** Arc CA, queries and events — one of the canvas's named queries, drawn as set up, and its click: cut the canvas by what
+ *  was clicked, set a value to it, or open a page filtered to it. */
+function DashboardQueryView({ element }: ComponentRenderProps<{
+  query: string; label: string; shown: QueryShown; viz?: VizConfig | null; size?: Size | null;
+  on_click?: { do: "filter" } | { do: "value"; value: string } | { do: "page"; page: string } | null;
+}>) {
+  const { connectionId, focus, setFocus, spec, elements } = useDashboard();
+  const { valueOf, setValue, wire } = usePieces();
+  const { set } = useStateStore();
+  const p = element.props;
+  const key = useElementKey("QueryView", p);
+  const def = (spec as { queries?: Record<string, DashboardQueryDef> } | null)?.queries?.[p.query] ?? null;
+  // what it is cut by: every filter of the canvas but the one its own click made, so what a reader picks from stays to pick
+  const asked = (focus ?? []).filter(f => !key || f.source.card !== key)
+    .map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
+  const { args, waiting } = def ? askedArgs(def, valueOf, asked) : { args: null, waiting: [] as string[] };
+  const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
+  const by = Array.isArray(def?.args.by) ? String((def?.args.by as unknown[])[0] ?? "") : "";
+  // a click cuts the canvas only by what the query is grouped by, when that is what runs along its bottom
+  const cuts = !!answer?.byColumn && !!by && p.shown.x === by.split(".").pop();
+  const pick = (value: unknown) => {
+    const on = p.on_click;
+    if (!on || !key) return;
+    if (on.do === "value") { setValue(on.value, value); return; }
+    if (!cuts || !answer?.byColumn || !setFocus) return;
+    const next = chooseIn(focus ?? [], { table: answer.byColumn.table, column: answer.byColumn.column, value: value as DashboardFocus["value"],
+      source: { card: key, field: p.shown.x }, label: p.label, ...(on.do === "page" ? { page: on.page } : {}) });
+    setFocus(next);
+    if (on.do === "page") {
+      const page = pagesOf(elements, false).find(t => t.key === on.page);
+      if (page) set("/tab", page.name);
+    }
+  };
+  const picked = cuts && answer?.byColumn
+    ? (focus ?? []).filter(f => key && f.source.card === key).flatMap(f => f.values ?? [f.value]) : [];
+  return (
+    <Cell type="QueryView" props={p as Record<string, unknown>} size={p.size ?? "wide"} testid="dashboard-piece-cell">
+      {() => (
+        <QueryViewPiece label={p.label} answer={answer} error={error} reading={reading}
+          waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={p.shown} viz={(p.viz ?? {}) as VizConfig}
+          emphasis={picked.length ? picked : null}
+          onClick={p.on_click && (p.on_click.do === "value" || cuts) ? pick : undefined} />
+      )}
+    </Cell>
+  );
+}
+
 function DashboardObjectChart({ element }: ComponentRenderProps<{
   entity?: string | null; label: string; time: string; days?: number | null; size?: Size | null;
   agg?: string | null; path?: string | null; format?: string | null; split?: string | null; top?: number | null; set?: string | null;
@@ -1879,6 +1929,7 @@ const REGISTRY = {
   ObjectBreakdown: DashboardObjectBreakdown,
   MetricBreakdown: DashboardMetricBreakdown,
   CustomApp: DashboardCustomApp,
+  QueryView: DashboardQueryView,
   ActionButtons: DashboardActionButtons,
   ObjectList: DashboardObjectList,
   ObjectMap: DashboardObjectMap,

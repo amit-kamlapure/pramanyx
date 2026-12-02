@@ -1,0 +1,136 @@
+"use client";
+
+/**
+ * A query view (Arc CA, queries and events — the user, 2026-12-02, after Appsmith: "Queries and events first").
+ *
+ * One of the canvas's named queries — a governed metric or an object query — asked through the door a custom app's call
+ * goes through (`POST /apps/call`, as the reader, under their row policies), with the canvas's filters followed into it
+ * and any value its conditions read; drawn as the one chart editor set it up, by the very code an answer's chart and a
+ * dashboard card are drawn by (`shapeAnswer`, `queryChartSpec`). A click on a mark or a row is its event, handed to the
+ * canvas, which cuts itself, sets a value or opens a page.
+ */
+import { useEffect, useMemo, useState } from "react";
+
+import { SqlResultTable } from "@/components/AugTable";
+import { VegaChart } from "@/components/charts/vega/VegaChart";
+import { readVegaTokens } from "@/components/charts/vega/config";
+import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
+import { appCall, type QueryShown } from "@/lib/api";
+import { shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
+import { queryChartSpec, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
+import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
+import { formatMetricValue } from "@/lib/format";
+
+/** A query's answer: its columns and rows, and what a click on its groups cuts a canvas by. */
+export interface QueryAnswer {
+  columns: string[];
+  rows: unknown[][];
+  byColumn: { table: string; column: string } | null;
+  unfollowed: string[];
+}
+
+type Arg = Record<string, unknown>;
+
+/** A query's arguments as asked now: each condition that reads a value given that value, or left out (and said) while
+ *  the value has none; the canvas's filters beside them. */
+export function askedArgs(def: DashboardQueryDef, valueOf: (name: string) => unknown, focus: unknown[]):
+  { args: Arg; waiting: string[] } {
+  const waiting: string[] = [];
+  const filters = (Array.isArray(def.args.filters) ? def.args.filters as Arg[] : []).flatMap(f => {
+    if (typeof f.value_from !== "string") return [f];
+    const v = valueOf(f.value_from);
+    if (v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length)) { waiting.push(f.value_from); return []; }
+    const { value_from: _from, ...rest } = f;
+    void _from;
+    return [Array.isArray(v) ? { ...rest, op: rest.op === "not_in" ? "not_in" : "in", values: v } : { ...rest, value: v }];
+  });
+  return { args: { ...def.args, filters, ...(focus.length ? { focus } : {}) }, waiting };
+}
+
+/** Ask a named query, again whenever what it is asked with changes. */
+export function useQueryAnswer(connectionId: string, def: DashboardQueryDef | null, args: Arg | null):
+  { answer: QueryAnswer | null; error: string; reading: boolean } {
+  const key = def && args ? JSON.stringify([connectionId, def.op, args]) : "";
+  const [got, setGot] = useState<{ key: string; answer: QueryAnswer | null; error: string } | null>(null);
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    const [conn, op, asked] = JSON.parse(key) as [string, string, Arg];
+    appCall(conn, op, asked).then(out => {
+      if (!live) return;
+      if (!out.ok) { setGot({ key, answer: null, error: out.error ?? "The query was refused." }); return; }
+      const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[] };
+      setGot({ key, error: "", answer: { columns: r.columns ?? [], rows: r.rows ?? [], byColumn: r.by_column ?? null, unfollowed: r.unfollowed ?? [] } });
+    });
+    return () => { live = false; };
+  }, [key]);
+  const now = got && got.key === key ? got : null;
+  return { answer: now?.answer ?? null, error: now?.error ?? "", reading: !!key && !now };
+}
+
+export function QueryViewPiece({ label, answer, error, reading, waiting, shown, viz, emphasis, onClick }: {
+  label: string;
+  answer: QueryAnswer | null; error: string; reading: boolean;
+  /** The values its query waits for, by label. */
+  waiting: string[];
+  shown: QueryShown; viz: VizConfig;
+  /** The values a reader picked on it, lit while the rest dim. */
+  emphasis: unknown[] | null;
+  /** Its event, when it has one: what a click on a mark or a row hands the canvas — the value along its bottom or in its
+   *  first column. */
+  onClick?: (value: unknown) => void;
+}) {
+  const typed = useMemo(() => (answer ? typedColumns(answer.columns, answer.rows) : []), [answer]);
+  const shaped = useMemo(() => {
+    if (!answer) return null;
+    try { return shapeAnswer(typed, answer.rows, shown, { transform: viz.transform as never }); } catch { return null; }
+  }, [answer, typed, shown, viz]);
+  const spec = useMemo(() => {
+    if (!shaped || shaped.as === "table" || shaped.as === "figure") return null;
+    const t = readVegaTokens();
+    return queryChartSpec(shaped as QueryChart, shown, { palette: t.palette, other: t.deemph }, emphasis, undefined,
+      chartOptionsOf(viz), queryLookOf(viz));
+  }, [shaped, shown, viz, emphasis]);
+  const said = [
+    ...(waiting.length ? [`Not cut by ${waiting.join(", ")} until a value is chosen.`] : []),
+    ...(answer?.unfollowed ?? []),
+    ...(shaped && "said" in shaped ? shaped.said : []),
+  ];
+  const foot = said.length > 0 && (
+    <div className="aug-fs-xs" data-testid="query-view-said" style={{ color: "var(--t3)" }}>{said.join(" ")}</div>
+  );
+  if (error) return <div className="aug-fs-sm" data-testid="query-view-error" style={{ color: "var(--t2)" }}>{label} could not be read: {error}</div>;
+  if (reading && !answer) return <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Reading {label}…</div>;
+  if (!shaped) return <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>{label} has nothing to draw.</div>;
+  if (shaped.as === "figure") {
+    return (
+      <div data-testid="query-view-figure" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <span className="aug-fs-display" style={{ lineHeight: 1.1, fontWeight: 600, color: "var(--t1)", fontVariantNumeric: "tabular-nums" }}>
+          {formatMetricValue(shaped.value)}
+        </span>
+        {foot}
+      </div>
+    );
+  }
+  if (shaped.as === "table") {
+    const names = shaped.columns.map(c => c.name);
+    return (
+      <div data-testid="query-view-table" style={{ display: "flex", flexDirection: "column", gap: 4, minHeight: 0, height: "100%" }}>
+        <div onClick={onClick ? e => {
+          const row = (e.target as HTMLElement).closest("tr");
+          const i = row && row.parentElement?.tagName === "TBODY" ? Array.prototype.indexOf.call(row.parentElement.children, row) : -1;
+          if (i >= 0 && shaped.rows[i]) onClick(shaped.rows[i][0]);
+        } : undefined} style={{ cursor: onClick ? "pointer" : undefined, minHeight: 0, flex: 1 }}>
+          <SqlResultTable columns={names} rows={shaped.rows} maxHeight={600} />
+        </div>
+        {foot}
+      </div>
+    );
+  }
+  return (
+    <div data-testid="query-view-chart" style={{ display: "flex", flexDirection: "column", gap: 4, height: "100%", minHeight: 0 }}>
+      {spec && <VegaChart spec={spec} height={220} onSelect={onClick ? d => onClick(d.xr ?? d.x) : undefined} />}
+      {foot}
+    </div>
+  );
+}

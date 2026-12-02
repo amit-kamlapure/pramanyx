@@ -78,7 +78,7 @@ def test_the_first_spec_kept_is_version_one(desk):
     assert latest["approved_by"] == "user1"
     assert latest["source"] == "a person's own hand"
     assert latest["note"] == "the first cut"
-    assert latest["vocabulary_version"] == 23                    # 23: a custom app as a piece; 22: a metric breakdown (M2); 21: datasets; 17: column looks and kept colours; 16: a placed card's own look; 15: the period as a piece; 14: free placement (x, y)
+    assert latest["vocabulary_version"] == 24                    # 24: named queries and their views; 23: a custom app as a piece; 22: a metric breakdown (M2); 21: datasets; 17: column looks and kept colours; 16: a placed card's own look; 15: the period as a piece; 14: free placement (x, y)
     assert latest["cards"] == [desk.rate, desk.net]
     assert latest["changes"] == {"added": sorted(desk.spec()["elements"]), "removed": [], "changed": []}
     assert latest["kept_at"]

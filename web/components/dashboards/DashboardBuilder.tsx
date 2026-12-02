@@ -29,6 +29,7 @@ import { DataTabShown, pagesOf, type DataTab } from "@/components/dashboards/dat
 import { PieceSetup, type CardDate } from "@/components/dashboards/PieceSetup";
 import type { CardHolds } from "@/lib/dashboards/cardHolds";
 import { ChoiceSetup, DataPane, SetSetup, ValueSetup, readingElements } from "@/components/dashboards/WiringSetup";
+import { CanvasQuerySetup } from "@/components/dashboards/CanvasQueries";
 import { BrandSpark } from "@/components/ui/brand";
 import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
@@ -197,7 +198,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
     setDataView(true); setDataOpen(o => ({ name, n: (o?.n ?? 0) + 1 }));
   }, []);
   const dataTab = useMemo<DataTab>(() => ({ show: () => setDataView(true), page: askedPage }), [askedPage]);
-  // a set, a value or a choice chosen in the Data tab: `set:<name>`, `value:<name>`, `choice:<name>`
+  // a set, a value, a choice or a query chosen in the Data tab: `set:<name>`, `value:<name>`, `choice:<name>`, `query:<name>`
   const [wire, setWire] = useState<string | null>(null);
   const wireName = wire ? wire.slice(wire.indexOf(":") + 1) : "";
   const wireKind = wire ? wire.slice(0, wire.indexOf(":")) : "";
@@ -537,6 +538,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
               connectionId={connectionId} schema={schema} cardReads={cardReads} cardTitle={cardTitle}
               onRenamed={n => setWire(`value:${n}`)} queryCards={queryCards} />
               : wireKind === "choice" ? <ChoiceSetup spec={spec} name={wireName} />
+              : wireKind === "query" ? <CanvasQuerySetup spec={spec} name={wireName} onChange={apply} onGone={() => setWire(null)} connectionId={connectionId} schema={schema} />
                 : <><PieceSetup spec={spec} selected={selected} onChange={apply} connectionId={connectionId} schema={schema} cardTitle={cardTitle}
                   entityTitle={entityTitle} cardSetup={cardSetup} cardChart={cardChart} cardSql={cardSql}
                   onOpenLayout={() => openPane("layout")} cardDates={cardDates} cardHolds={cardHolds} release={release} /></>)}

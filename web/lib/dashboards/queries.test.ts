@@ -1,0 +1,80 @@
+/**
+ * Arc CA, queries and events (the user, 2026-12-02, after Appsmith: "Queries and events first") — a canvas's named
+ * queries and its query views, as the rules hold them and as a view asks its query.
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { askedArgs } from "@/components/dashboards/QueryViewPiece";
+import { checkDashboardSpec } from "@/lib/dashboards/rules";
+import { dropQuery, putQuery, queryReaders, type DashboardSpec } from "@/lib/dashboards/edit";
+
+const premise = (): DashboardSpec => JSON.parse(readFileSync(resolve(process.cwd(), "lib/dashboards/premise.fixture.json"), "utf8"));
+const REVENUE = { label: "Revenue by category", op: "metric" as const,
+  args: { metric: "revenue", by: ["order_item_to_product.category"], grain: "week",
+    filters: [{ path: "order_item_to_product.brand", op: "=", value_from: "brand" }] } };
+
+/** The premise with a query, a value it reads, and a view of it in the first section. */
+function withView(onClick: unknown = { do: "filter" }): DashboardSpec {
+  const s = putQuery(premise(), "revenue", REVENUE);
+  s.values = { brand: { label: "Brand", kind: "text", value: "Levi's", from: { by: "reader" } } };
+  const section = Object.entries(s.elements).find(([, el]) => el.type === "Section")![0];
+  s.elements.view = { type: "QueryView", props: { query: "revenue", label: "Revenue", shown: { as: "bar", x: "category", series: [] },
+    ...(onClick ? { on_click: onClick } : {}) }, children: [] };
+  s.elements[section].children.push("view");
+  return s;
+}
+
+const messages = (s: unknown) => checkDashboardSpec(s).issues.map(i => i.message);
+
+describe("a canvas's named queries and its views", () => {
+  it("keeps a query, a view of it and its click", () => {
+    expect(messages(withView())).toEqual([]);
+    expect(messages(withView({ do: "value", value: "brand" }))).toEqual([]);
+  });
+
+  it("refuses a view of a query the canvas does not hold, a click on a value or a page it does not hold", () => {
+    const s = withView();
+    s.elements.view.props.query = "gone";
+    expect(messages(s).join(" ")).toContain('draws the query "gone", which the canvas does not hold');
+    expect(messages(withView({ do: "value", value: "nope" })).join(" ")).toContain('sets the value "nope", which the canvas does not hold');
+    expect(messages(withView({ do: "page", page: "view" })).join(" ")).toContain('opens the page "view", which the canvas does not hold');
+  });
+
+  it("refuses a condition that compares with a value the canvas does not hold, and a query that names no metric", () => {
+    const s = withView();
+    delete s.values;
+    expect(messages(s).join(" ")).toContain('compares with the value "brand", which the canvas does not hold');
+    const t = putQuery(withView(), "revenue", { ...REVENUE, args: { grain: "week" } });
+    expect(messages(t).join(" ")).toContain('The query "revenue" names no metric');
+  });
+
+  it("takes a query away only once no view reads it", () => {
+    const s = withView();
+    expect(queryReaders(s, "revenue")).toEqual(["view"]);
+    expect(dropQuery(s, "revenue").queries?.revenue).toBeDefined();
+    delete s.elements.view;
+    expect(dropQuery(s, "revenue").queries).toBeUndefined();
+  });
+});
+
+describe("a view asks its query", () => {
+  it("with the value a condition reads, and the canvas's filters beside it", () => {
+    const focus = [{ table: "products", column: "category", op: "in", values: ["Jeans"] }];
+    const { args, waiting } = askedArgs(REVENUE, n => (n === "brand" ? "Levi's" : undefined), focus);
+    expect(waiting).toEqual([]);
+    expect(args.filters).toEqual([{ path: "order_item_to_product.brand", op: "=", value: "Levi's" }]);
+    expect(args.focus).toEqual(focus);
+  });
+
+  it("leaves a condition out, and says so, while the value it reads has none; a list is asked as one of them", () => {
+    const none = askedArgs(REVENUE, () => undefined, []);
+    expect(none.args.filters).toEqual([]);
+    expect(none.waiting).toEqual(["brand"]);
+    expect("focus" in none.args).toBe(false);
+    const list = askedArgs(REVENUE, () => ["A", "B"], []);
+    expect(list.args.filters).toEqual([{ path: "order_item_to_product.brand", op: "in", values: ["A", "B"] }]);
+  });
+});
