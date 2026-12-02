@@ -294,27 +294,16 @@ class PramanyxClient:
                         continue
 
     # ── governed tools ──────────────────────────────────────────────────────────
-    # ── Arc CA — custom apps: the catalog and contract, one call tried as the person, a page kept (tested first) ──
-    async def app_catalog(self, connection: str) -> dict:
-        return await self._get("/apps/catalog", {"connection_id": connection})
-
-    async def app_call(self, connection: str, op: str, args: dict) -> dict:
-        return await self._post("/apps/call", {"connection_id": connection, "op": op, "args": args or {}},
-                                params={"connection_id": connection})
-
-    async def app_keep(self, connection: str, app_id: str, body: dict) -> dict:
-        # the page is opened in a headless browser before it is kept: minutes, on a warehouse that is slow
-        async with self._mk_client(timeout=600.0) as c:
+    # ── Arc CA, CP-3 — an app composed by the platform's composer, the same one the Apps area's New app uses ──
+    async def app_build(self, connection: str, request: str, app_id: str = "") -> dict:
+        # the composer tries its queries and checks its draft: minutes, on a warehouse that is slow
+        async with self._mk_client(timeout=900.0) as c:
             try:
-                r = await c.put(f"/apps/custom/{app_id}", json={"connection_id": connection, **body},
-                                params={"connection_id": connection})
+                r = await c.post("/apps/compose", json={"connection_id": connection, "prompt": request, "app_id": app_id},
+                                 params={"connection_id": connection})
             except httpx.HTTPError as e:
-                raise PramanyxError(f"PUT /apps/custom/{app_id} failed — is the Pramanyx API running at {self.base_url}? "
-                                    f"({e})") from e
-        if r.status_code == 422:
-            detail = (r.json() or {}).get("detail") if r.headers.get("content-type", "").startswith("application/json") else None
-            return {"kept": False, "refused": (detail or {}).get("sentences") if isinstance(detail, dict) else [str(detail)]}
-        return self._unwrap(r, f"/apps/custom/{app_id}")
+                raise PramanyxError(f"POST /apps/compose failed — is the Pramanyx API running at {self.base_url}? ({e})") from e
+        return self._unwrap(r, "/apps/compose")
 
     async def list_connections(self) -> list[dict]:
         conns = await self._get("/connections")

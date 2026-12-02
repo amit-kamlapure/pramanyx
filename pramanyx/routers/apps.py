@@ -165,3 +165,18 @@ def apps_lineage(body: LineageBody) -> dict:
     call names walked across the ontology's links to the table and column it is read from."""
     from pramanyx.apps.lineage import lineage_for
     return {"lineage": lineage_for(body.connection_id, body.calls, schema=body.schema_name)}
+
+
+
+@router.post("/apps/compose")
+def compose_app(request: Request, body: BuildBody) -> dict:
+    """⚑ Spends model calls. The same composer as the Apps area's New app, answered once it is done — the Coworker's door
+    (`app_build`). What it composes is an ordinary dashboard of the platform's own pieces, kept as a draft, editable."""
+    from pramanyx.apps.build import compose
+    from pramanyx.dashboards.home import person_of, valid_id
+    from pramanyx.security.authz import acting_person, caller, get_principal
+    if body.app_id and not valid_id(body.app_id):
+        raise HTTPException(status_code=422, detail="An app's id is lowercase letters, digits and dashes, at most 48.")
+    return compose(body.connection_id, person_of(request), body.prompt, schema=body.schema_name,
+                   approved_by=acting_person(get_principal(request)) or f"user:{caller()}", app_id=body.app_id or None,
+                   door="the Coworker")

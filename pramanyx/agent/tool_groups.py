@@ -34,8 +34,8 @@ GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
                 ("table_popularity", "table_origin", "table_dependents")),
     "knowledge": ("notes for others, industry packs, and moves the platform missed",
                   ("propose_context_note", "review_missed_move", "read_pack", "list_packs")),
-    "apps": ("building a custom app: a page written whole on the person's data, tested before it is kept",
-             ("app_catalog", "app_try", "app_write")),
+    "apps": ("building an app: a dashboard of the platform's own components composed from the person's words",
+             ("app_build",)),
     "record": ("the Record: its claims and what was restated, the contract every agent is held to, and writing a claim "
                "with its warrant",
                ("read_claims", "read_restatements", "read_contract", "post_claim")),

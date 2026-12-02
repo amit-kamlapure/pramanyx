@@ -639,56 +639,18 @@ async def search_my_drive(
 
 
 @mcp.tool()
-async def app_catalog(
+async def app_build(
     connection: Annotated[str, Field(description="A connection id from list_connections.")],
+    request: Annotated[str, Field(description="What the person asked the app to show and do, in their own words, with "
+                                              "anything they settled with you since: figures, breakdowns, charts, tables, "
+                                              "filters, what a click does.")],
+    app_id: Annotated[str, Field(description="An app of theirs to change, by the id app_build returned; empty for a new app.")] = "",
 ) -> dict:
-    """When the person asks you to BUILD an app, a dashboard page, a tool or a game on their data: read this first. It
-    returns the custom app's contract — how a page asks the platform for figures (the `Pramanyx` SDK), the rules a page is
-    held to and how to work — and what the connection offers: entities, properties, links, segments, governed metrics.
-    Then try each call with app_try and keep the whole page with app_write."""
-    return await _client.app_catalog(connection)
-
-
-@mcp.tool()
-async def app_try(
-    connection: Annotated[str, Field(description="A connection id from list_connections.")],
-    op: Annotated[str, Field(description="metric, query, rows or values — as the page will call it.")],
-    args: Annotated[dict, Field(description="The call's arguments, exactly as the page will pass them.")],
-) -> dict:
-    """Run one call a custom app's page will make, as the person, and see its columns and first rows — or the platform's
-    reason it refused. Try every call the page makes before writing it."""
-    out = await _client.app_call(connection, op, args)
-    if not out.get("ok"):
-        return {"ok": False, "error": out.get("error")}
-    r = out.get("result") or {}
-    rows = r.get("rows") or []
-    return {"ok": True, "columns": r.get("columns"), "rows": rows[:8], "row_count": len(rows)}
-
-
-@mcp.tool()
-async def app_write(
-    connection: Annotated[str, Field(description="A connection id from list_connections.")],
-    title: Annotated[str, Field(description="The app's name, a few words.")],
-    html: Annotated[str, Field(description="The whole page, <!doctype html> to </html>, as app_catalog's contract says.")],
-    prompt: Annotated[str, Field(description="What the person asked for, in their own words.")],
-    description: Annotated[str, Field(description="One line on what the app is for.")] = "",
-    app_id: Annotated[str, Field(description="The app's id to keep a new version of it; empty for a new app.")] = "",
-) -> dict:
-    """Keep a custom app's whole page: it is read, opened in a headless browser and tested as the person, and kept as a
-    draft with the verdict. Returns the app's id and every finding to fix — when it did not pass, fix every finding and
-    call app_write again with the same app_id and the whole page. It reaches nobody until it passed and the person
-    publishes it from the Apps area; tell them it is there, by its name."""
-    from pramanyx.apps.build import app_id_for
-    target = app_id or app_id_for(title)
-    out = await _client.app_keep(connection, target, {
-        "html": html, "title": title, "description": description, "prompt": prompt,
-        "built_by": {"door": "the Coworker"}})
-    if out.get("kept") is False:
-        return {"kept": False, "app_id": target, "refused": out.get("refused") or []}
-    test = out.get("test") or {}
-    return {"kept": True, "app_id": target, "version": out.get("version"), "test": test.get("status"),
-            "findings": test.get("findings") or [],
-            "where": f"Apps area, under its name “{title}” — a draft until it passed and is published"}
+    """When the person asks you to BUILD an app, a dashboard or an interactive view of their data: the platform composes it
+    from its own components — figures, governed metric breakdowns, breakdowns that filter the page, charts, tables, filters —
+    as an ordinary dashboard they can edit afterwards (move, resize, change, add any part). Takes minutes. Returns its id and
+    name, or what could not be composed; say what it shows and that it is in Apps under its name."""
+    return await _client.app_build(connection, request, app_id)
 
 
 @mcp.tool()

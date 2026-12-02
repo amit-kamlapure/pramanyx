@@ -57,7 +57,7 @@ GOES_AHEAD_BECAUSE: dict[str, str] = {
     "set_preference": "a cosmetic setting of the person's own, applied and undone the same way (ROADMAP §3.11)",
     "propose_context_note": "only a high-confidence note on one column, with its evidence, applies; anything else is staged",
     "ask_in_parallel": "it answers the questions the person's request asks, side by side, through the governed pipeline",
-    "app_write": "it keeps the app the person asked for as their own draft, tested first; nobody reads it until they publish it",
+    "app_build": "it composes the app the person asked for as their own draft dashboard; nobody reads it until they publish it",
 }
 
 _ROWS: tuple[Ability, ...] = (
@@ -123,9 +123,7 @@ _ROWS: tuple[Ability, ...] = (
             only_when="some tools are held back until the conversation needs them"),
     Ability("list_jobs", "Listed the jobs", "read", COWORKER_ONLY),
     # ── a custom app (Arc CA, 2026-12-02): built by the Coworker with the same tools the Apps area's box uses ─────────
-    Ability("app_catalog", "Read what an app can ask for", "read", COWORKER_ONLY),
-    Ability("app_try", "Tried a query for the app", "read", COWORKER_ONLY, which=("op",)),
-    Ability("app_write", "Wrote and tested the app", "act", COWORKER_ONLY, which=("title",), about_to="Write and test the app"),
+    Ability("app_build", "Built the app", "act", COWORKER_ONLY, which=("request",), about_to="Build the app"),
     Ability("get_job", "Checked on a job", "read", COWORKER_ONLY, which=("job_id", "id")),
     Ability("list_runs", "Listed recent runs", "read", COWORKER_ONLY),
     Ability("inspect_run", "Looked into a run", "read", COWORKER_ONLY, which=("trace_id",)),

@@ -29,6 +29,6 @@ def test_nothing_that_changes_something_goes_ahead_without_asking_or_a_card():
     goes = {a.name for a in abilities.ABILITIES.values() if abilities.allowed(a) == "goes_ahead"}
     acts = {a.name for a in abilities.ABILITIES.values() if a.needs == "act"}
     # a file the person attached becomes their own private sheet: the attaching was the asking; a cosmetic setting of
-    # their own is applied and undone the same way; a high-confidence note on one column carries its evidence; a custom
-    # app the person asked for is kept as their own draft, tested first, read by nobody until they publish it (Arc CA)
-    assert goes & acts == {"bring_in_file", "set_preference", "propose_context_note", "app_write"}
+    # their own is applied and undone the same way; a high-confidence note on one column carries its evidence; an app the
+    # person asked for is composed as their own draft dashboard, read by nobody until they publish it (Arc CA)
+    assert goes & acts == {"bring_in_file", "set_preference", "propose_context_note", "app_build"}

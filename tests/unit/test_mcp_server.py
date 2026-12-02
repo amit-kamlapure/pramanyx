@@ -60,7 +60,7 @@ def test_server_registers_the_governed_tools():
         # 2026-12-02 — the tools held back until a conversation needs them, added by group (a read).
         "more_tools",
         # Arc CA — a custom app built by the Coworker: its catalog and contract, a call tried, the page kept (tested first).
-        "app_catalog", "app_try", "app_write",
+        "app_build",
         # Wave S6 — knowledge reads over the stores the L→G→O→Q program built. Added to
         # this exact set deliberately: the assertion exists so growing the external agent
         # surface is a decision somebody made, not a thing that happened.
