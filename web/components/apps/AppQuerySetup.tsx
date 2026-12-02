@@ -372,7 +372,18 @@ function CohortRows({ connectionId, schema, args, put }: {
   const fields = ef && "fields" in ef ? ef : null;
   const measures = (Array.isArray(args.measures) ? args.measures : []) as Measure[];
   const offered = fields ? fieldsFor(fields, [String(args.key ?? ""), String(args.time ?? "")]) : [];
-  const setMeasure = (i: number, m: Partial<Measure>) => put({ measures: measures.map((x, j) => (j === i ? { ...x, ...m } : x)) });
+  // a measure is named for what it adds up, once that is chosen: its columns read "revenue_per_member", never
+  // "measure_2_per_member" — a name a person set is kept
+  const setMeasure = (i: number, m: Partial<Measure>) => put({ measures: measures.map((x, j) => {
+    if (j !== i) return x;
+    const next = { ...x, ...m };
+    if (m.path && /^measure(_\d+)?$/.test(x.name)) {
+      const stem = (m.path.split(".").pop() || "measure").replace(/[^a-z0-9_]/gi, "_").toLowerCase();
+      const taken = measures.filter((_, k) => k !== i).map(y => y.name);
+      next.name = taken.includes(stem) ? freshName(taken, stem) : stem;
+    }
+    return next;
+  }) });
   const cohorts = Number(args.cohorts ?? 12);
   const periods = Number(args.periods ?? 12);
   return (

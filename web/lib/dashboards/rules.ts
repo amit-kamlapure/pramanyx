@@ -248,6 +248,10 @@ function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
         issues.push({ code: "bad_prop", message: `The funnel ${q(name)} needs what makes one journey, the property its steps are values of, and two steps or more in order.` });
       }
       if (parsed.data.op === "cohort" && !named(args.key)) issues.push({ code: "bad_prop", message: `The cohort ${q(name)} names no property whose objects it follows.` });
+      if (parsed.data.op === "cohort" && Array.isArray(args.measures)
+        && args.measures.some(m => isObj(m) && (m as Obj).agg === "sum" && !named((m as Obj).path))) {
+        issues.push({ code: "bad_prop", message: `The cohort ${q(name)} adds up a sum of nothing: choose what it sums.` });
+      }
     }
     for (const f of Array.isArray(args.filters) ? args.filters : []) {
       const from = isObj(f) ? (f as Obj).value_from : null;

@@ -3,7 +3,7 @@
  * is this something a human can do on platform… build capabilities that will let users build what you want them to
  * build. Example: Cohort table").
  */
-import { choose, fireEvent, optionsOf, render, screen, waitFor } from "@/lib/testing";
+import { choose, fireEvent, optionsOf, render, screen, waitFor, within } from "@/lib/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
@@ -111,5 +111,20 @@ describe("a canvas query switched to another kind, by hand", () => {
     const [next] = onChange.mock.calls[0];
     expect(next.queries.revenue).toMatchObject({ op: "cohort", args: { object_type: "Order", key: "user_id", grain: "month" } });
     expect(screen.queryByTestId("canvas-query-unfinished")).toBeNull();
+  });
+});
+
+describe("a cohort's measure, set up by hand", () => {
+  it("is named for what it adds up, and a sum of nothing is not kept", async () => {
+    const onPatch = vi.fn();
+    const args = { object_type: "Order", key: "user_id", grain: "month", cohorts: 12, periods: 12, measures: [{ name: "measure_2", agg: "sum" }] };
+    render(<AppQuerySetup connectionId="c1" name="cohorts" op="cohort" own={{}} patch={args} onPatch={onPatch} resettable={false} />);
+    const measure = await screen.findByTestId("cohort-measure");
+    const pickers = within(measure).getAllByRole("combobox").filter(el => optionsOf(el).some(o => o.value === "revenue"));
+    await choose(pickers[0], "revenue");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ measures: [{ name: "revenue", agg: "sum", path: "revenue" }] }));
+    const spec = { ...cardsDashboardSpec("T", []), queries: { c: { label: "C", op: "cohort" as const,
+      args: { object_type: "Order", key: "user_id", measures: [{ name: "m", agg: "sum" }] } } } };
+    expect(checkDashboardSpec(spec).issues.map(i => i.message).join(" ")).toMatch(/a sum of nothing/);
   });
 });
