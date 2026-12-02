@@ -243,6 +243,16 @@
 
   // ── The platform's own result table (`PramanyxWeb`, bundled from the web app's `SqlResultTable` with its stylesheet;
   //    the host gives it to a frame whose page draws one). Without it a table is drawn plainly and the host is asked for it.
+  // The unit an answer carries (a metric's: "$", "ratio") for the columns a part shows, so its figure or chart is written
+  // in money or as a share as the platform writes that metric everywhere.
+  function unitsOf(result, shown) {
+    var unit = result && result.unit;
+    if (!unit) return null;
+    var out = {};
+    ((shown && shown.series) || []).forEach(function (s) { if (s && s.column) out[s.column] = unit; });
+    return out;
+  }
+
   function tableInto(holder, columns, rows, name, units, signals) {
     if (window.PramanyxWeb) {
       if (houseNow && !holder.hasAttribute('data-pramanyx-worn')) {
@@ -302,7 +312,7 @@
       var shown = { as: 'figure', summed: false, x: '', bucket: '', series: [{ column: measure, agg: 'sum' }], split: '',
                     top: 5, segments: 'stacked', running: false, labels: false, columns: [], sort: '', descending: true,
                     label: opts.label || '' };
-      var out = window.PramanyxCharts.drawPart(cols, (r && r.rows) || [], shown, {}, colours(), null, opts.units || null);
+      var out = window.PramanyxCharts.drawPart(cols, (r && r.rows) || [], shown, {}, colours(), null, opts.units || unitsOf(r, shown));
       figureInto(el, out.shaped, opts.label);
     }
     query.on(drawn);
@@ -510,7 +520,7 @@
     var out;
     try {
       out = window.PramanyxCharts.drawPart(q.result.columns || [], q.result.rows || [], setup.shown, setup.viz || {},
-                                           colours(), clicks && state.chosen.length ? state.chosen : null);
+                                           colours(), clicks && state.chosen.length ? state.chosen : null, unitsOf(q.result, setup.shown));
     } catch (err) {
       drawn.textContent = 'This part could not be drawn as set up: ' + err.message;
       post({ type: 'pramanyx:error', message: 'part ' + id + ': ' + err.message, query: setup.query });

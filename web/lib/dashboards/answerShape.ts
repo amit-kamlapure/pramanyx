@@ -12,11 +12,22 @@ import type { VizConfig } from "@/components/charts/vizConfig";
 import type { ChartType } from "@/components/charts/chartTypeInference";
 import { classifyColumns } from "@/components/charts/columnRoles";
 import { cleanLabel, detectGranularity } from "@/lib/format";
+import { unitKind } from "@/lib/home";
 import { isNumberPeriod } from "@/components/charts/columnRoles";
 import { QUERY_DEFAULT, kindOf } from "@/lib/dashboards/queryShown";
 import type { DrawnFields } from "@/components/charts/drawn";
 
 /** The most points drawn from an answer's rows — the server's own limit for a chart drawn as it returns. */
+
+/** How a column's unit is written: the table's own ("currency:USD", "percent" — a fraction) or a metric's as its answer
+ *  says it ("$", "ratio"), read by the platform's one reader of a unit's words. */
+function formatOfUnit(unit: string | null | undefined): "money" | "percent" | undefined {
+  const u = String(unit ?? "").trim().toLowerCase();
+  if (u.startsWith("currency")) return "money";
+  const kind = unitKind(u);
+  return kind === "money" ? "money" : kind === "percent" || kind === "ratio" ? "percent" : undefined;
+}
+
 export const MAX_POINTS = 2000;
 
 /** What a re-query alone could honour, said where the control would be. */
@@ -106,8 +117,7 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
   if (s.as === "figure") {
     const ci = first?.column ? at(first.column) : -1;
     const label = s.label || (first?.column ? cleanLabel(first.column) : "");
-    const unit = String(opts.units?.[first?.column ?? ""] ?? "").toLowerCase();
-    const fmt = unit === "percent" ? "percent" : unit.startsWith("currency") ? "money" : undefined;
+    const fmt = formatOfUnit(opts.units?.[first?.column ?? ""]);
     // A series over time is read at its latest period, beside the one before it (2026-12-02, the user, of a figure that
     // read a weekly series' FIRST week: "Two different Figure modules on the same app?") — the period said by its grain.
     const di = columns.findIndex(c => kindOf(c.type) === "date" || kindOf(c.type) === "time" || /^period$/i.test(c.name));
@@ -172,8 +182,7 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
   }
   points = transformed(points, opts.transform);
   const share = opts.transform === "pop" || opts.transform === "contribution";
-  const unit = String(opts.units?.[first?.column ?? ""] ?? "").toLowerCase();
-  const format = share || unit === "percent" ? "percent" : unit.startsWith("currency") ? "money" : undefined;
+  const format = share ? "percent" : formatOfUnit(opts.units?.[first?.column ?? ""]);
   const xType = columns[xi]?.type ?? "";
   return { as: s.as, x: { name: s.x, kind: kindOf(xType), bucket: "" }, series, points, other: false, said, tones: {},
     ...(format ? { format } : {}),

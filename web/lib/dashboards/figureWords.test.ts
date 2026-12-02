@@ -31,4 +31,14 @@ describe("a figure (2026-12-02, the user: \"Two different Figure modules on the 
     const shaped = shapeAnswer(typedColumns(["k", "units_sold"], rows), rows, FIG);
     expect(shaped).toMatchObject({ value: 1, said: ["The answer returns more than one row; the figure is its first."] });
   });
+
+  it("writes a metric's own unit as the platform does everywhere: \"$\" in money, \"ratio\" as a share", () => {
+    const rows = [["2026-11-15", 117387.94], ["2026-11-22", 179911.09]];
+    const cols = typedColumns(["period", "revenue"], rows);
+    const money = { ...FIG, series: [{ column: "revenue", agg: "sum" as const }] };
+    expect(shapeAnswer(cols, rows, money, { units: { revenue: "$" } })).toMatchObject({ format: "money", value: 179911.09 });
+    expect(shapeAnswer(cols, rows, money, { units: { revenue: "ratio" } })).toMatchObject({ format: "percent" });
+    expect(shapeAnswer(cols, rows, money, { units: { revenue: "currency:USD" } })).toMatchObject({ format: "money" });
+    expect(shapeAnswer(cols, rows, money)).not.toHaveProperty("format");
+  });
 });
