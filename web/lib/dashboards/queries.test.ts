@@ -65,17 +65,17 @@ describe("a view asks its query", () => {
     const focus = [{ table: "products", column: "category", op: "in", values: ["Jeans"] }];
     const { args, waiting } = askedArgs(REVENUE, n => (n === "brand" ? "Levi's" : undefined), focus);
     expect(waiting).toEqual([]);
-    expect(args.filters).toEqual([{ path: "order_item_to_product.brand", op: "=", value: "Levi's" }]);
-    expect(args.focus).toEqual(focus);
+    expect(args!.filters).toEqual([{ path: "order_item_to_product.brand", op: "=", value: "Levi's" }]);
+    expect(args!.focus).toEqual(focus);
   });
 
   it("leaves a condition out, and says so, while the value it reads has none; a list is asked as one of them", () => {
     const none = askedArgs(REVENUE, () => undefined, []);
-    expect(none.args.filters).toEqual([]);
+    expect(none.args!.filters).toEqual([]);
     expect(none.waiting).toEqual(["brand"]);
-    expect("focus" in none.args).toBe(false);
+    expect("focus" in none.args!).toBe(false);
     const list = askedArgs(REVENUE, () => ["A", "B"], []);
-    expect(list.args.filters).toEqual([{ path: "order_item_to_product.brand", op: "in", values: ["A", "B"] }]);
+    expect(list.args!.filters).toEqual([{ path: "order_item_to_product.brand", op: "in", values: ["A", "B"] }]);
   });
 });
 
@@ -87,5 +87,41 @@ describe("what a drafting model is told of queries", () => {
     for (const said of ["named queries", "- QueryView:", "on_click", "- CustomApp:", "\"period\" column"]) expect(text).toContain(said);
     // a canvas written as the text says — a query, a view of it with a filter click — is one the rules keep
     expect(messages(withView({ do: "filter" }))).toEqual([]);
+  });
+
+  it("waits for a cohort's cell, never asking another one: each value of the cell put in place once chosen", () => {
+    const def = { label: "Who", op: "cohort" as const, args: { object_type: "Order", key: "user_id",
+      members: { cohort: { value_from: "picked_cohort" }, period_index: { value_from: "picked_month" } } } };
+    const none = askedArgs(def, () => undefined, []);
+    expect(none.args).toBeNull();
+    expect(none.waiting).toEqual(["picked_cohort", "picked_month"]);
+    const half = askedArgs(def, n => (n === "picked_cohort" ? "2026-10-01" : undefined), []);
+    expect(half.args).toBeNull();
+    expect(half.waiting).toEqual(["picked_month"]);
+    const both = askedArgs(def, n => (n === "picked_cohort" ? "2026-10-01" : "1"), []);
+    expect(both.args!.members).toEqual({ cohort: "2026-10-01", period_index: 1 });
+  });
+});
+
+describe("a click that sets values, each to a column of what was clicked", () => {
+  it("is kept for values the canvas holds, and each value it sets is read by the view", async () => {
+    const { readersOf } = await import("@/lib/dashboards/sets");
+    const s = withView({ do: "values", set: { brand: "category" } });
+    expect(messages(s)).toEqual([]);
+    expect(readersOf(s as never, "brand").elements).toContain("view");
+    expect(messages(withView({ do: "values", set: { brand: "category", gone: "x" } })).join(" "))
+      .toContain('sets the value "gone", which the canvas does not hold');
+    expect(messages(withView({ do: "values", set: {} })).length).toBeGreaterThan(0);
+  });
+
+  it("reads a heatmap's cell by the grid's own columns, a day as its day; an axis or a legend is no cell", async () => {
+    const { rowOf } = await import("@/components/dashboards/QueryViewPiece");
+    const cols = ["period_index", "cohort", "share"];
+    expect(rowOf({ period_index: 2, cohort: new Date(Date.UTC(2026, 2, 1)), share: 0.05 }, cols))
+      .toEqual({ period_index: 2, cohort: "2026-03-01", share: 0.05 });
+    expect(rowOf({ period_index: 2, cohort: "2026-03-01", share: 0.05, __extra: 1 }, cols))
+      .toEqual({ period_index: 2, cohort: "2026-03-01", share: 0.05 });
+    expect(rowOf({ value: "2026-03-01" }, cols)).toBeNull();
+    expect(rowOf(null, cols)).toBeNull();
   });
 });

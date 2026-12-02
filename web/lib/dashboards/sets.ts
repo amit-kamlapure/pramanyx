@@ -11,6 +11,7 @@
  * the validator bundle and compiles each set before a dashboard is kept (`pramanyx/dashboards/pieces.py`), so the two cannot
  * come to read a set differently.
  */
+import { argRefs } from "@/lib/dashboards/argRefs";
 import {
   CHOOSERS, MAX_SET_DEPTH, TICKERS, type ActionButtonDef, type DashboardSetDef, type DashboardValueDef, type PieceName, type SetOp,
 } from "@/lib/dashboards/catalog";
@@ -310,9 +311,10 @@ export function readersOf(spec: WireSpec, name: string): { elements: string[]; s
     const p = el?.props ?? {};
     // Arc CA — a view reads a value when its query's conditions compare with it, and its click may set it
     const query = el?.type === "QueryView" && typeof p.query === "string" ? spec.queries?.[p.query] : undefined;
-    const viaQuery = !!query && (Array.isArray(query.args.filters) ? query.args.filters as { value_from?: string }[] : [])
-      .some(f => f?.value_from === name);
-    const setsIt = el?.type === "QueryView" && (p.on_click as { do?: string; value?: string } | undefined)?.value === name;
+    const viaQuery = !!query && ((Array.isArray(query.args.filters) ? query.args.filters as { value_from?: string }[] : [])
+      .some(f => f?.value_from === name) || argRefs(query.args).includes(name));
+    const click = p.on_click as { do?: string; value?: string; set?: Record<string, string> } | undefined;
+    const setsIt = el?.type === "QueryView" && (click?.value === name || (click?.do === "values" && !!click.set && name in click.set));
     const named = [p.set, p.of, p.set_from, p.follows].includes(name) || viaQuery || setsIt
       || (el?.type === "ActionButtons" && ((p.buttons as ActionButtonDef[] | undefined) ?? []).some(b =>
         Object.values(b.params ?? {}).some(s => ("from" in s && s.from === name) || ("set" in s && s.set === name))

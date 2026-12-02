@@ -776,10 +776,13 @@ def _journey(kind: str, body: Any, connection_id: str, schema_name: Optional[str
         if not result.error:
             shaped = (J.shape_funnel(compiled, list(result.columns or []), list(result.rows or []),
                                      list(timing.rows or []) if timing is not None and not timing.error else None)
-                      if kind == "funnel" else J.shape_cohort(compiled, list(result.columns or []), list(result.rows or [])))
+                      if kind == "funnel"
+                      else (J.shape_members if compiled.shape.get("members") else J.shape_cohort)(
+                          compiled, list(result.columns or []), list(result.rows or [])))
         out.update({"said": list(shaped.get("said") or []) + list(compiled.caveats), "units": shaped.get("units") or {},
                     "columns": shaped.get("columns") or [], "rows": shaped.get("rows") or [],
                     kind: shaped.get(kind), "row_count": len(shaped.get("rows") or []), "error": result.error,
+                    **({"truncated": True} if shaped.get("truncated") else {}),
                     "caveats": list(out.get("caveats") or []) + list(result.caveats or [])
                                + ([f"Time to convert could not be read: {timing.error}"] if timing is not None and timing.error else []),
                     "guard_receipts": list(receipts)})

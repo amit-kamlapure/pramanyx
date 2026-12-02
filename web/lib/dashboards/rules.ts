@@ -15,6 +15,7 @@
  * an expression in any prop but the tabs' own binding, a state the spec seeds beyond `/tab`,
  * and a condition that reads anything the host does not publish.
  */
+import { argRefs, isValueRef } from "@/lib/dashboards/argRefs";
 import { validateSpec, type Spec } from "@json-render/core";
 import type { z } from "zod";
 
@@ -252,12 +253,22 @@ function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
         && args.measures.some(m => isObj(m) && (m as Obj).agg === "sum" && !named((m as Obj).path))) {
         issues.push({ code: "bad_prop", message: `The cohort ${q(name)} adds up a sum of nothing: choose what it sums.` });
       }
+      if (parsed.data.op === "cohort" && isObj(args.members)) {
+        const cell = args.members as Obj;
+        const given = (v: unknown) => isValueRef(v) || (typeof v === "string" ? v.trim() !== "" : typeof v === "number");
+        if (!given(cell.cohort) || !given(cell.period_index)) {
+          issues.push({ code: "bad_prop", message: `The cohort ${q(name)} lists one cell's members: choose its cohort and its period, here or from a value.` });
+        }
+      }
     }
     for (const f of Array.isArray(args.filters) ? args.filters : []) {
       const from = isObj(f) ? (f as Obj).value_from : null;
       if (typeof from === "string" && !values.includes(from)) {
         issues.push({ code: "bad_prop", message: `The query ${q(name)} compares with the value ${q(from)}, which the canvas does not hold.` });
       }
+    }
+    for (const from of argRefs(args)) {
+      if (!values.includes(from)) issues.push({ code: "bad_prop", message: `The cohort ${q(name)} reads its cell from the value ${q(from)}, which the canvas does not hold.` });
     }
   }
   for (const [key, el] of Object.entries(elements)) {
@@ -269,6 +280,11 @@ function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
     const click = isObj(p.on_click) ? p.on_click as Obj : null;
     if (click?.do === "value" && typeof click.value === "string" && !values.includes(click.value)) {
       issues.push({ code: "bad_prop", elementKey: key, message: `A click on ${q(key)} sets the value ${q(click.value)}, which the canvas does not hold.` });
+    }
+    if (click?.do === "values" && isObj(click.set)) {
+      for (const v of Object.keys(click.set as Obj)) {
+        if (!values.includes(v)) issues.push({ code: "bad_prop", elementKey: key, message: `A click on ${q(key)} sets the value ${q(v)}, which the canvas does not hold.` });
+      }
     }
     if (click?.do === "page" && typeof click.page === "string" && (elements[click.page] as Obj | undefined)?.type !== "Tab") {
       issues.push({ code: "bad_prop", elementKey: key, message: `A click on ${q(key)} opens the page ${q(click.page)}, which the canvas does not hold.` });

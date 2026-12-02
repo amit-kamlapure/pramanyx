@@ -17,12 +17,12 @@ import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
 import { AppPartChart } from "@/components/apps/AppPartChart";
-import { Pick, Row, Words } from "@/components/dashboards/PieceSetup";
+import { Pick, Row, Words, keeping } from "@/components/dashboards/PieceSetup";
 import { pagesOf } from "@/components/dashboards/dataTab";
 import { askedArgs, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
 import { getMetrics, type QueryShown } from "@/lib/api";
 import type { VizConfig } from "@/components/charts/vizConfig";
-import { MAX_LABEL, type DashboardQueryDef } from "@/lib/dashboards/catalog";
+import { MAX_CLICK_VALUES, MAX_LABEL, type DashboardQueryDef } from "@/lib/dashboards/catalog";
 import { dropQuery, putQuery, queryReaders, type DashboardSpec } from "@/lib/dashboards/edit";
 import { checkDashboardSpec } from "@/lib/dashboards/rules";
 import { QUERY_DEFAULT } from "@/lib/dashboards/queryShown";
@@ -145,12 +145,15 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
   const def = spec.queries?.[name] ?? null;
   const queries = Object.entries(spec.queries ?? {}).map(([value, d]) => ({ value, label: d.label }));
   // the rows the chart editor sets up: the query as asked with its values as they start, no canvas filter
-  const { args } = def ? askedArgs(def, () => undefined, []) : { args: null };
+  // set up over the rows as the canvas starts: each value at its start (a cell's cohort and month as first chosen)
+  const start = (n: string) => (spec.values?.[n] as { value?: unknown } | undefined)?.value;
+  const { args } = def ? askedArgs(def, start, []) : { args: null };
   const { answer } = useQueryAnswer(connectionId, def, args);
   const records = answer ? { columns: answer.columns, rows: answer.rows } : null;
   const shown = (p.shown ?? FIRST_SHOWN) as QueryShown;
   const viz = (p.viz ?? {}) as VizConfig;
-  const click = (p.on_click ?? null) as { do: string; value?: string; page?: string } | null;
+  const click = (p.on_click ?? null) as { do: string; value?: string; page?: string; set?: Record<string, string> } | null;
+  const columns = (records?.columns ?? []).map(c => ({ value: c, label: c.replace(/_/g, " ") }));
   const values = Object.entries(spec.values ?? {}).map(([value, v]) => ({ value, label: v.label }));
   const pages = pagesOf(spec.elements, false).map(t => ({ value: t.key, label: t.label }));
   const by = def && Array.isArray(def.args.by) ? String((def.args.by as unknown[])[0] ?? "") : "";
@@ -173,15 +176,32 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
           ? cuts ? "A click on a mark or a row cuts the canvas by it; a second click on it lets go."
             : "Only a view drawn along what its query is grouped by can cut the canvas: group the query, and draw it along that."
           : click?.do === "value" ? "A click on a mark or a row sets the value to what was clicked: every query and piece reading it asks again."
-            : "Nothing happens when it is clicked."}>
+            : click?.do === "values" ? "A click on a mark, a cell or a row sets each value to its column of what was clicked — a heatmap's cell, its cohort and its period at once."
+              : "Nothing happens when it is clicked."}>
         <Segmented label="On click" value={click?.do ?? "none"}
           options={[{ value: "none", label: "Nothing" }, { value: "filter", label: "Filter the canvas" },
-            ...(values.length ? [{ value: "value", label: "Set a value" }] : []), ...(pages.length > 1 ? [{ value: "page", label: "Open a page" }] : [])]}
+            ...(values.length ? [{ value: "value", label: "Set a value" }] : []),
+            ...(values.length > 1 && columns.length > 1 ? [{ value: "values", label: "Set values" }] : []),
+            ...(pages.length > 1 ? [{ value: "page", label: "Open a page" }] : [])]}
           onChange={v => set({ on_click: v === "none" ? null : v === "filter" ? { do: "filter" }
-            : v === "value" ? { do: "value", value: values[0].value } : { do: "page", page: pages[0].value } },
+            : v === "value" ? { do: "value", value: values[0].value }
+              : v === "values" ? { do: "values", set: { [values[0].value]: columns[0].value } } : { do: "page", page: pages[0].value } },
             "what a click on a query view does, chosen by hand")} />
         {click?.do === "value" && (
           <Pick label="The value" value={click.value ?? ""} options={values} onPick={v => set({ on_click: { do: "value", value: v } }, "the value a click sets, chosen by hand")} />
+        )}
+        {click?.do === "values" && (
+          <div data-testid="query-view-click-values" style={{ display: "grid", gap: 4 }}>
+            {values.slice(0, MAX_CLICK_VALUES).map(v => (
+              <Pick key={v.value} label={`${v.label} is set to`} value={click.set?.[v.value] ?? ""} none={`${v.label}: not set by a click`}
+                options={keeping(columns, click.set?.[v.value])}
+                onPick={col => {
+                  const next = { ...(click.set ?? {}) };
+                  if (col) next[v.value] = col; else delete next[v.value];
+                  if (Object.keys(next).length) set({ on_click: { do: "values", set: next } }, "the values a click sets, chosen by hand");
+                }} />
+            ))}
+          </div>
         )}
         {click?.do === "page" && (
           <Pick label="The page" value={click.page ?? ""} options={pages} onPick={v => set({ on_click: { do: "page", page: v } }, "the page a click opens, chosen by hand")} />

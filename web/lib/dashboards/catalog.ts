@@ -187,9 +187,12 @@ export const dashboardQuery = z.object({
   args: z.record(z.string(), z.unknown()),
 }).strict();
 export type DashboardQueryDef = z.infer<typeof dashboardQuery>;
-/** What a click on a query view does (its event): cut the canvas by what was clicked, set a value to it, or open a page
- *  of the canvas filtered to it. */
-export const ON_CLICK = ["filter", "value", "page"] as const;
+/** What a click on a query view does (its event): cut the canvas by what was clicked, set a value to it, open a page
+ *  of the canvas filtered to it, or (2026-12-03) set several values, each to a column of what was clicked — a heatmap's
+ *  cell is a cohort and a period, both set by one click. */
+export const ON_CLICK = ["filter", "value", "page", "values"] as const;
+/** The values one click may set. */
+export const MAX_CLICK_VALUES = 4;
 /** The conditions a set keeps of its own, beside the set it starts from. */
 export const MAX_WHERE = 6;
 export const MAX_BUTTONS = 6;
@@ -764,6 +767,10 @@ export const dashboardCatalog = defineCatalog(schema, {
           z.object({ do: z.literal("filter") }).strict(),
           z.object({ do: z.literal("value"), value: z.string().regex(WIRE_NAME) }).strict(),
           z.object({ do: z.literal("page"), page: z.string().min(1).max(64) }).strict(),
+          // each value, by name, set to the column of what was clicked it names
+          z.object({ do: z.literal("values"), set: z.record(z.string().regex(WIRE_NAME), z.string().min(1).max(128))
+            .refine(m => Object.keys(m).length >= 1 && Object.keys(m).length <= MAX_CLICK_VALUES,
+              `sets one value or more, at most ${MAX_CLICK_VALUES}`) }).strict(),
         ]).nullable().optional(),
         size, w, h, x, y,
       }),

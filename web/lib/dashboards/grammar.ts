@@ -145,7 +145,9 @@ const QUERIES = [
     + "\"summed\": false}. A table needs only {\"as\": \"table\"}; a figure is its first row's first series.",
   `- on_click: what a click on a view's bar, point or row does: {"do": "${ON_CLICK[0]}"} cuts the whole dashboard — every view, `
     + "card and custom app — by what was clicked, when the view's x is the column its query is grouped by; "
-    + `{"do": "${ON_CLICK[1]}", "value": <a value the dashboard holds>}; {"do": "${ON_CLICK[2]}", "page": <a Tab's element key>} `
+    + `{"do": "${ON_CLICK[1]}", "value": <a value the dashboard holds>}; {"do": "${ON_CLICK[3]}", "set": {<a value>: <a column of the query>, …}} `
+    + "sets each value to that column of the cell or row clicked (a cohort heatmap's cohort and period, read by a cohort query listing "
+    + `who is in that cell); {"do": "${ON_CLICK[2]}", "page": <a Tab's element key>} `
     + "opens that page cut by it. Give the view a reader picks from a filter click; leave the rest without one.",
   "- CustomApp: a custom app the person has (\"custom_apps\" lists them), placed as a piece in its own frame; the dashboard's "
     + "filters reach its queries. props: app (its id), label (its title), and size or w/h. Place one only when the person names "

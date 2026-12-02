@@ -108,6 +108,13 @@ def test_a_drafts_queries_are_run_and_each_view_held_to_the_columns_its_query_re
     assert any('draws "state" along its bottom, which the query "orders" does not return. It returns: status, orders' in s
                for s in said), said
     assert any('draws "n" as a measure' in s for s in said), said
+    # a click setting values to columns of what was clicked: each column one the query returns
+    spec["elements"]["v"]["props"]["shown"] = {"as": "bar", "x": "status", "series": [{"column": "orders", "agg": "sum"}]}
+    spec["elements"]["v"]["props"]["on_click"] = {"do": "values", "set": {"which": "status", "how_many": "count"}}
+    assert canvas_queries.check(CONN, spec) == [
+        'A click on "v" sets "how_many" to "count", which the query "orders" does not return. It returns: status, orders.']
+    spec["elements"]["v"]["props"]["on_click"] = {"do": "values", "set": {"which": "status", "how_many": "orders"}}
+    assert canvas_queries.check(CONN, spec) == []
     spec["queries"]["orders"]["args"]["object_type"] = "no_such_entity"
     assert any(s.startswith('The query "orders" was refused:') for s in canvas_queries.check(CONN, spec))
 
@@ -128,6 +135,6 @@ def test_the_grammar_a_drafting_model_reads_teaches_queries_views_clicks_and_app
     if text is None:
         import pytest
         pytest.skip("the rules cannot run here")
-    for said in ("Queries. A dashboard may hold up to 16 named queries", "- QueryView:", "on_click", '{"do": "filter"}',
+    for said in ("Queries. A dashboard may hold up to 16 named queries", "- QueryView:", "on_click", '{"do": "filter"}', '{"do": "values", "set":',
                  "- CustomApp:", "named by the LAST part of its path"):
         assert said in text, said

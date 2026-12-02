@@ -381,3 +381,66 @@ def test_shares_are_written_as_shares_and_a_summed_measure_in_its_own_unit(graph
                                                             {"agg": "count", "name": "orders"}]}, graph)
     units = J.shape_cohort(c, *_run(db, c.sql))["units"]
     assert units["share"] == "percent" and "orders" not in units
+
+
+def test_who_is_in_one_cell_is_exactly_the_customers_the_rows_say(graph, db, raw):
+    """2026-12-02: a page paged a month's every order to find who came back; the cohort says it itself."""
+    orders = raw[1]
+    firsts, spend = {}, defaultdict(float)
+    for c, _, t, _ in orders:
+        m = _month(_moment(t).date())
+        firsts[c] = min(firsts.get(c, m), m)
+    cohort = sorted(set(firsts.values()))[0]
+    idx = 3
+    at = _month(date(cohort.year + (cohort.month - 1 + idx) // 12, (cohort.month - 1 + idx) % 12 + 1, 1))
+    by_hand = set()
+    for c, _, t, amount in orders:
+        if firsts[c] == cohort and _month(_moment(t).date()) == at:
+            by_hand.add(c)
+            spend[c] += float(amount or 0)
+    assert by_hand, "the sample must reach the cell"
+    compiled = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date",
+                                 "measures": [{"agg": "sum", "path": "total_amount", "name": "spend"}],
+                                 "members": {"cohort": cohort.isoformat(), "period_index": idx}}, graph)
+    shaped = J.shape_members(compiled, *_run(db, compiled.sql))
+    assert shaped["columns"] == ["customer_id", "spend", "last_seen"]
+    assert {r[0] for r in shaped["rows"]} == by_hand
+    for r in shaped["rows"]:
+        assert abs(r[1] - spend[r[0]]) < 1e-6
+    spends = [r[1] for r in shaped["rows"]]
+    assert spends == sorted(spends, reverse=True), "the largest first"
+    assert shaped["cohort"]["members_of"] == {"cohort": cohort.isoformat(), "period_index": idx, "period": at.isoformat(),
+                                              "grain": "month"}
+    # the table's own cell says the same count
+    table = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "cohorts": 1,
+                              "periods": idx, "end": (cohort + timedelta(days=40)).replace(day=1).isoformat()}, graph)
+    cells = J.shape_cohort(table, *_run(db, table.sql))
+    cell = next(r for r in cells["rows"] if r[0] == cohort.isoformat() and r[1] == idx)
+    assert cell[4] == len(by_hand)
+
+
+def test_a_cell_read_from_the_canvas_values_is_asked_with_them_and_waits_while_one_holds_nothing():
+    from pramanyx.dashboards import canvas_queries as CQ
+    from pramanyx.dashboards.pieces import queries_not_resolved
+    from pramanyx.dashboards.variables import unread
+    args = {"object_type": "Order", "key": "user_id",
+            "members": {"cohort": {"value_from": "cohort"}, "period_index": {"value_from": "month"}}}
+    assert CQ.cell_refs(args) == ["cohort", "month"]
+    held = {"cohort": "2026-03-01", "month": "2"}
+    assert CQ.with_cell(args, held.get)["members"] == {"cohort": "2026-03-01", "period_index": 2}
+    # a value that holds nothing: the cell is not asked as some other cell
+    assert CQ.with_cell(args, {"cohort": "2026-03-01"}.get) is None
+    fixed = {"object_type": "Order", "key": "user_id", "members": {"cohort": "2026-03-01", "period_index": 1}}
+    assert CQ.with_cell(fixed, lambda _: None) == fixed and CQ.cell_refs(fixed) == []
+    spec = {"values": {"cohort": {"label": "Cohort", "from": {"by": "reader"}},
+                       "month": {"label": "Month", "from": {"by": "reader"}}},
+            "queries": {"who": {"label": "Who", "op": "cohort", "args": args}}}
+    # while the values hold nothing a draft is checked as the table, never as a cell it did not pick
+    assert "members" not in CQ.asked(spec, spec["queries"]["who"])
+    spec["values"]["cohort"]["value"], spec["values"]["month"]["value"] = "2026-03-01", 2
+    assert CQ.asked(spec, spec["queries"]["who"])["members"] == {"cohort": "2026-03-01", "period_index": 2}
+    # the two values are read, and the query is whole as written
+    assert unread(spec, ()) == []
+    assert queries_not_resolved(spec) == []
+    del spec["queries"]["who"]
+    assert len(unread(spec, ())) == 2

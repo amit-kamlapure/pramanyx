@@ -1694,7 +1694,7 @@ function DashboardCustomApp({ element }: ComponentRenderProps<{ app: string; lab
  *  was clicked, set a value to it, or open a page filtered to it. */
 function DashboardQueryView({ element }: ComponentRenderProps<{
   query: string; label: string; shown: QueryShown; viz?: VizConfig | null; size?: Size | null;
-  on_click?: { do: "filter" } | { do: "value"; value: string } | { do: "page"; page: string } | null;
+  on_click?: { do: "filter" } | { do: "value"; value: string } | { do: "page"; page: string } | { do: "values"; set: Record<string, string> } | null;
 }>) {
   const { connectionId, focus, setFocus, spec, elements } = useDashboard();
   const { valueOf, setValue, wire } = usePieces();
@@ -1710,10 +1710,15 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   const by = Array.isArray(def?.args.by) ? String((def?.args.by as unknown[])[0] ?? "") : "";
   // a click cuts the canvas only by what the query is grouped by, when that is what runs along its bottom
   const cuts = !!answer?.byColumn && !!by && p.shown.x === by.split(".").pop();
-  const pick = (value: unknown) => {
+  const pick = (value: unknown, row: Record<string, unknown>) => {
     const on = p.on_click;
     if (!on || !key) return;
     if (on.do === "value") { setValue(on.value, value); return; }
+    // each value to its column of what was clicked: a heatmap's cell sets its cohort and its period at once
+    if (on.do === "values") {
+      for (const [name, column] of Object.entries(on.set)) if (column in row) setValue(name, row[column]);
+      return;
+    }
     if (!cuts || !answer?.byColumn || !setFocus) return;
     const next = chooseIn(focus ?? [], { table: answer.byColumn.table, column: answer.byColumn.column, value: value as DashboardFocus["value"],
       source: { card: key, field: p.shown.x }, label: p.label, ...(on.do === "page" ? { page: on.page } : {}) });
@@ -1736,7 +1741,7 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
             <QueryViewPiece label={p.label} answer={answer} error={error} reading={reading}
               waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={p.shown} viz={(p.viz ?? {}) as VizConfig}
               emphasis={picked.length ? picked : null}
-              onClick={p.on_click && (p.on_click.do === "value" || cuts) ? pick : undefined} />
+              onClick={p.on_click && (p.on_click.do === "value" || p.on_click.do === "values" || cuts) ? pick : undefined} />
           </div>
         </div>
       )}

@@ -23,6 +23,31 @@ def _start_of(spec: dict, name: str) -> Any:
     return v.get("value") if isinstance(v, dict) else None
 
 
+def cell_refs(args: dict) -> list[str]:
+    """The values a query reads outside its conditions — a cohort's cell, its cohort and its periods since, each a fixed
+    value or ``{"value_from": name}`` (`web/lib/dashboards/argRefs.ts`), each once."""
+    cell = args.get("members") if isinstance(args.get("members"), dict) else {}
+    return list(dict.fromkeys(str(v["value_from"]) for v in cell.values() if isinstance(v, dict) and v.get("value_from")))
+
+
+def with_cell(args: dict, value_of) -> Optional[dict]:
+    """The arguments with a cell's values put in place, or None while one holds nothing — never asked as another cell."""
+    cell = args.get("members") if isinstance(args.get("members"), dict) else None
+    if cell is None:
+        return args
+    out: dict = {}
+    for k, v in cell.items():
+        if not (isinstance(v, dict) and v.get("value_from")):
+            out[k] = v
+            continue
+        got = value_of(str(v["value_from"]))
+        got = got[0] if isinstance(got, list) and got else got
+        if got in (None, "", []):
+            return None
+        out[k] = int(got) if k == "period_index" else str(got)
+    return {**args, "members": out}
+
+
 def asked(spec: dict, q: dict) -> dict:
     """A query's arguments as a draft is checked with: each condition that reads a value given its start, or left out."""
     args = dict(q.get("args") or {})
@@ -39,6 +64,7 @@ def asked(spec: dict, q: dict) -> dict:
         rest = {k: v for k, v in f.items() if k != "value_from"}
         filters.append({**rest, "op": "in", "values": start} if isinstance(start, list) else {**rest, "value": start})
     args["filters"] = filters
+    args = with_cell(args, lambda name: _start_of(spec, name)) or {k: v for k, v in args.items() if k != "members"}
     if q.get("op") == "query":
         args["limit"] = min(int(args.get("limit") or PROBE_ROWS), PROBE_ROWS)
     return args
@@ -66,6 +92,11 @@ def check(connection_id: str, spec: Any, *, schema: Optional[str] = None) -> lis
         p = el.get("props") or {}
         have = columns.get(str(p.get("query") or ""))
         shown = p.get("shown") if isinstance(p.get("shown"), dict) else {}
+        click = p.get("on_click") if isinstance(p.get("on_click"), dict) else {}
+        for value, column in ((click.get("set") or {}).items() if click.get("do") == "values" and have is not None else ()):
+            if column not in have:
+                said.append(f'A click on "{key}" sets "{value}" to "{column}", which the query "{p.get("query")}" does not '
+                            f'return. It returns: {", ".join(have) or "no columns"}.')
         if have is None or shown.get("as") == "table":
             continue
         named = []

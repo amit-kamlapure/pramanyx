@@ -69,6 +69,10 @@ def queries_not_resolved(spec: Any) -> list[str]:
         args = dict(q["args"])
         args["filters"] = [{k: v for k, v in f.items() if k != "value_from"} for f in args.get("filters") or []
                            if isinstance(f, dict)]
+        if isinstance(args.get("members"), dict):
+            # a cell read from the canvas's values is checked as a cell: its values are the reader's
+            args["members"] = {k: (0 if k == "period_index" else "2000-01-01") if isinstance(v, dict) else v
+                               for k, v in args["members"].items()}
         try:
             models[str(q["op"])].model_validate(args)
         except ValidationError as exc:

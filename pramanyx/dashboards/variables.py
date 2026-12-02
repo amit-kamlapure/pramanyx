@@ -59,6 +59,9 @@ def unread(spec: Any, card_ids: Any) -> list[str]:
         for c in (args.get("filters") if isinstance(args.get("filters"), list) else ()):
             if isinstance(c, dict) and c.get("value_from"):
                 read.add(str(c["value_from"]))
+        # and through a cohort's cell, read from the canvas's values (a click on its heatmap sets them)
+        from pramanyx.dashboards.canvas_queries import cell_refs
+        read.update(cell_refs(args))
     said: list[str] = []
     for name, v in _named(spec, "values").items():
         source = v.get("from") if isinstance(v, dict) and isinstance(v.get("from"), dict) else {}

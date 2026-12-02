@@ -16,6 +16,7 @@ import { VegaChart } from "@/components/charts/vega/VegaChart";
 import { readVegaTokens } from "@/components/charts/vega/config";
 import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { appCall, type QueryShown } from "@/lib/api";
+import { withArgRefs } from "@/lib/dashboards/argRefs";
 import { shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
 import { isOtherKind, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
 import { Chart } from "@/components/Chart";
@@ -41,7 +42,7 @@ type Arg = Record<string, unknown>;
 /** A query's arguments as asked now: each condition that reads a value given that value, or left out (and said) while
  *  the value has none; the canvas's filters beside them. */
 export function askedArgs(def: DashboardQueryDef, valueOf: (name: string) => unknown, focus: unknown[]):
-  { args: Arg; waiting: string[] } {
+  { args: Arg | null; waiting: string[] } {
   const waiting: string[] = [];
   const filters = (Array.isArray(def.args.filters) ? def.args.filters as Arg[] : []).flatMap(f => {
     if (typeof f.value_from !== "string") return [f];
@@ -51,7 +52,9 @@ export function askedArgs(def: DashboardQueryDef, valueOf: (name: string) => unk
     void _from;
     return [Array.isArray(v) ? { ...rest, op: rest.op === "not_in" ? "not_in" : "in", values: v } : { ...rest, value: v }];
   });
-  return { args: { ...def.args, filters, ...(focus.length ? { focus } : {}) }, waiting };
+  // a cohort's cell read from the canvas's values: not asked at all until each is chosen — never as another cell
+  const cell = withArgRefs({ ...def.args, filters, ...(focus.length ? { focus } : {}) }, valueOf);
+  return { args: cell.waiting.length ? null : cell.args, waiting: [...waiting, ...cell.waiting] };
 }
 
 /** Ask a named query, again whenever what it is asked with changes. */
@@ -86,8 +89,8 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
   /** The values a reader picked on it, lit while the rest dim. */
   emphasis: unknown[] | null;
   /** Its event, when it has one: what a click on a mark or a row hands the canvas — the value along its bottom or in its
-   *  first column. */
-  onClick?: (value: unknown) => void;
+   *  first column, and each column of what was clicked (a heatmap's cell: its cohort and its period). */
+  onClick?: (value: unknown, row: Record<string, unknown>) => void;
 }) {
   const typed = useMemo(() => (answer ? typedColumns(answer.columns, answer.rows) : []), [answer]);
   const shaped = useMemo(() => {
@@ -132,6 +135,11 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
   );
   if (error) return <div className="aug-fs-sm" data-testid="query-view-error" style={{ color: "var(--t2)" }}>{label} could not be read: {error}</div>;
   if (reading && !answer) return <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Reading {label}…</div>;
+  if (!answer && waiting.length) {
+    return <div className="aug-fs-sm" data-testid="query-view-waiting" style={{ color: "var(--t3)" }}>
+      {label} waits for {waiting.join(" and ")}: choose {waiting.length > 1 ? "them" : "it"} — a click on the chart that sets {waiting.length > 1 ? "them" : "it"}, or the control.
+    </div>;
+  }
   if (!shaped) return <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>{label} has nothing to draw.</div>;
   if (shaped.as === "figure") {
     return (
@@ -148,7 +156,7 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
         <div onClick={onClick ? e => {
           const row = (e.target as HTMLElement).closest("tr");
           const i = row && row.parentElement?.tagName === "TBODY" ? Array.prototype.indexOf.call(row.parentElement.children, row) : -1;
-          if (i >= 0 && shaped.rows[i]) onClick(shaped.rows[i][0]);
+          if (i >= 0 && shaped.rows[i]) onClick(shaped.rows[i][0], Object.fromEntries(names.map((n, j) => [n, shaped.rows[i][j]])));
         } : undefined} style={{ cursor: onClick ? "pointer" : undefined, minHeight: 0, flex: 1 }}>
           <TableIn columns={names} rows={shaped.rows} signals={viz.signals ?? null} units={answer?.units ?? null} />
         </div>
@@ -156,12 +164,25 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
       </div>
     );
   }
-  if (grid) return <EngineChartIn grid={grid} viz={viz} foot={foot} />;
-  return <ChartIn spec={spec} foot={foot} onClick={onClick} />;
+  if (grid) return <EngineChartIn grid={grid} viz={viz} foot={foot} onClick={onClick} />;
+  return <ChartIn spec={spec} foot={foot} x={shown.x} onClick={onClick} />;
+}
+
+/** What a click on a grid's mark stands for, by the grid's own columns — a day as its ISO day, whatever the chart made of
+ *  it; null for a mark that is no cell of the grid (an axis, a legend). */
+export function rowOf(datum: Record<string, unknown> | null | undefined, columns: string[]): Record<string, unknown> | null {
+  if (!datum || !columns.length || !columns.every(c => c in datum)) return null;
+  return Object.fromEntries(columns.map(c => {
+    const v = datum[c];
+    return [c, v instanceof Date ? v.toISOString().slice(0, 10) : v];
+  }));
 }
 
 /** An answer's chart kind, in the room its cell gives it. */
-function EngineChartIn({ grid, viz, foot }: { grid: { columns: string[]; rows: unknown[][] }; viz: VizConfig; foot: React.ReactNode }) {
+function EngineChartIn({ grid, viz, foot, onClick }: {
+  grid: { columns: string[]; rows: unknown[][] }; viz: VizConfig; foot: React.ReactNode;
+  onClick?: (value: unknown, row: Record<string, unknown>) => void;
+}) {
   const [room, size] = useMeasured<HTMLDivElement>();
   const height = Math.max(160, Math.floor(size.height || 260));
   return (
@@ -171,7 +192,8 @@ function EngineChartIn({ grid, viz, foot }: { grid: { columns: string[]; rows: u
             would (2026-12-02: a cohort's grid collapsed to one line); what an answer's card draws another kind with */}
         <Chart columns={grid.columns} rows={grid.rows} measure={grid.columns[grid.columns.length - 1]}
           chartType={TYPE_TO_HINT[String(viz.type) as ChartType] ?? String(viz.type)} chrome={false}
-          showLabels={!!viz.showLabels} fitHeight={height} title={String(viz.type ?? "chart")} />
+          showLabels={!!viz.showLabels} fitHeight={height} title={String(viz.type ?? "chart")}
+          onSelect={onClick ? d => { const row = rowOf(d, grid.columns); if (row) onClick(row[grid.columns[0]], row); } : undefined} />
       </div>
       {foot}
     </div>
@@ -193,13 +215,15 @@ function TableIn({ columns, rows, signals, units }: {
 }
 
 /** A chart that takes the room its cell gives it — never a fixed height that spills over the piece below. */
-function ChartIn({ spec, foot, onClick }: { spec: Record<string, unknown> | null; foot: React.ReactNode; onClick?: (value: unknown) => void }) {
+function ChartIn({ spec, foot, x, onClick }: {
+  spec: Record<string, unknown> | null; foot: React.ReactNode; x: string; onClick?: (value: unknown, row: Record<string, unknown>) => void;
+}) {
   const [room, size] = useMeasured<HTMLDivElement>();
   const height = Math.max(120, Math.floor(size.height || 220));
   return (
     <div data-testid="query-view-chart" style={{ display: "flex", flexDirection: "column", gap: 4, height: "100%", minHeight: 0 }}>
       <div ref={room} style={{ flex: 1, minHeight: 120, overflow: "hidden" }}>
-        {spec && <VegaChart spec={spec} height={height} onSelect={onClick ? d => onClick(d.xr ?? d.x) : undefined} />}
+        {spec && <VegaChart spec={spec} height={height} onSelect={onClick ? d => onClick(d.xr ?? d.x, { [x]: d.xr ?? d.x }) : undefined} />}
       </div>
       {foot}
     </div>

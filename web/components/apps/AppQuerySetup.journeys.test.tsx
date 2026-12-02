@@ -140,3 +140,56 @@ describe("a cohort's rows, drawn", () => {
     expect(availableChartTypes(columns, rows)).toContain("heatmap");
   });
 });
+
+describe("who is in one cell of a cohort table, set up by hand", () => {
+  const args = { object_type: "Order", key: "user_id", grain: "month", cohorts: 12, periods: 6, measures: [] };
+  it("reads its cohort and its period from the canvas's values, or picked here", async () => {
+    const spec = { ...cardsDashboardSpec("T", []), values: {
+      cohort: { label: "Cohort", kind: "date" as const, from: { by: "reader" as const } },
+      month: { label: "Month", kind: "number" as const, from: { by: "reader" as const } } } };
+    const onPatch = vi.fn();
+    const { rerender } = render(<AppQuerySetup connectionId="c1" name="who" op="cohort" own={{}} patch={args} onPatch={onPatch} resettable={false} spec={spec} />);
+    fireEvent.click(await screen.findByRole("radio", { name: "Who is in one cell" }));
+    // a canvas holding a day and a number a click can set: the cell reads them
+    const cell = { cohort: { value_from: "cohort" }, period_index: { value_from: "month" } };
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ members: cell }));
+    rerender(<AppQuerySetup connectionId="c1" name="who" op="cohort" own={{}} patch={{ ...args, members: cell }} onPatch={onPatch} resettable={false} spec={spec} />);
+    await choose(screen.getByLabelText("Period from"), "");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ members: { ...cell, period_index: 0 } }));
+    rerender(<AppQuerySetup connectionId="c1" name="who" op="cohort" own={{}} patch={{ ...args, members: { ...cell, period_index: 0 } }} onPatch={onPatch} resettable={false} spec={spec} />);
+    await choose(screen.getByLabelText("The cell's period"), "2");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ members: { ...cell, period_index: 2 } }));
+    // back to the table: no cell at all
+    fireEvent.click(screen.getByRole("radio", { name: "The table" }));
+    expect(onPatch.mock.lastCall![0].members ?? null).toBeNull();
+  });
+
+  it("is kept only once it has a cohort and a period, and only from values the canvas holds", () => {
+    const said = (members: unknown, values = {}) => checkDashboardSpec({ ...cardsDashboardSpec("T", []), values,
+      queries: { who: { label: "Who", op: "cohort" as const, args: { ...args, members } } } }).issues.map(i => i.message).join(" ");
+    expect(said({ cohort: "", period_index: 0 })).toMatch(/choose its cohort and its period/);
+    expect(said({ cohort: "2026-03-01", period_index: 2 })).not.toMatch(/cohort/);
+    expect(said({ cohort: { value_from: "gone" }, period_index: 1 })).toMatch(/which the canvas does not hold/);
+  });
+});
+
+describe("a cohort heatmap's click, set up by hand", () => {
+  it("sets each value to its column of the cell clicked: the cohort and the period at once", async () => {
+    api.appCall.mockResolvedValue({ ok: true, result: { columns: ["cohort", "period_index", "share"],
+      rows: [["2026-03-01", 0, 1], ["2026-03-01", 1, 0.05]] } });
+    const { QueryViewSetup } = await import("@/components/dashboards/CanvasQueries");
+    const spec = { ...cardsDashboardSpec("T", []),
+      values: { cohort: { label: "Cohort", kind: "date" as const, from: { by: "reader" as const } },
+        month: { label: "Month", kind: "number" as const, from: { by: "reader" as const } } },
+      queries: { cohorts: { label: "Cohorts", op: "cohort" as const, args: { object_type: "Order", key: "user_id" } } } };
+    const set = vi.fn();
+    const p = { query: "cohorts", label: "Cohorts", shown: { as: "table", x: "", series: [] } };
+    const { rerender } = render(<QueryViewSetup p={p} spec={spec} connectionId="c1" set={set} />);
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Set values" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("radio", { name: "Set values" }));
+    expect(set).toHaveBeenLastCalledWith({ on_click: { do: "values", set: { cohort: "cohort" } } }, expect.any(String));
+    rerender(<QueryViewSetup p={{ ...p, on_click: { do: "values", set: { cohort: "cohort" } } }} spec={spec} connectionId="c1" set={set} />);
+    await choose(screen.getByLabelText("Month is set to"), "period_index");
+    expect(set).toHaveBeenLastCalledWith({ on_click: { do: "values", set: { cohort: "cohort", month: "period_index" } } }, expect.any(String));
+  });
+});

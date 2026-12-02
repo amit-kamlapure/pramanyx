@@ -25,6 +25,7 @@ import { FIGURE_AGGS, SET_OPS, type DashboardSetDef } from "@/lib/dashboards/cat
 import type { DashboardSpec } from "@/lib/dashboards/edit";
 import { appCall, getMetricDimensions, getMetrics, type MetricDimensions } from "@/lib/api";
 import type { AppQueryOp } from "@/lib/apps/edits";
+import { isValueRef, type ValueRef } from "@/lib/dashboards/argRefs";
 
 type Args = Record<string, unknown>;
 type Where = NonNullable<DashboardSetDef["where"]>[number];
@@ -386,6 +387,8 @@ function CohortRows({ connectionId, schema, args, put }: {
   }) });
   const cohorts = Number(args.cohorts ?? 12);
   const periods = Number(args.periods ?? 12);
+  const spec = useContext(WithSpec);
+  const cell = args.members && typeof args.members === "object" && !Array.isArray(args.members) ? args.members as Cell : null;
   return (
     <>
       <Row label="Reads" hint="The rows its members are followed through: orders, visits.">
@@ -414,6 +417,12 @@ function CohortRows({ connectionId, schema, args, put }: {
                 onPick={v => put({ periods: Number(v) })} />
             </div>
           </Row>
+          <Row label="Shows" hint={cell ? "The members of one cell, each with what they added up there — the cell picked here, or by a click on the cohort's heatmap." : "Every cohort, period by period."}>
+            <Segmented label="Shows" value={cell ? "cell" : "table"}
+              options={[{ value: "table", label: "The table" }, { value: "cell", label: "Who is in one cell" }]}
+              onChange={v => put({ members: v === "cell" ? firstCell(spec) : null })} />
+          </Row>
+          {cell && <CellRows cell={cell} periods={periods} grain={String(args.grain ?? "month")} put={next => put({ members: next })} />}
           {measures.map((m, i) => (
             <div key={`${m.name}-${i}`} data-testid="cohort-measure">
               <Row label={`Adds up · ${words(m.name)}`} right={(
@@ -437,6 +446,53 @@ function CohortRows({ connectionId, schema, args, put }: {
           <Conditions fields={fields.fields} args={args} put={put} />
         </>
       )}
+    </>
+  );
+}
+
+type Cell = { cohort?: string | ValueRef; period_index?: number | ValueRef };
+const COHORT_FROM = (k: string) => k === "date" || k === "text";
+
+/** A cell first asked: read from the canvas's values when it holds a day and a number a click can set, else picked here. */
+function firstCell(spec: DashboardSpec): Cell {
+  const values = Object.entries(spec.values ?? {});
+  const day = values.find(([, v]) => COHORT_FROM(v.kind));
+  const n = values.find(([, v]) => v.kind === "number");
+  return { cohort: day ? { value_from: day[0] } : "", period_index: n ? { value_from: n[0] } : 0 };
+}
+
+/** One cell of a cohort table: its cohort and its periods after, each fixed here or read from a canvas value — so a click
+ *  on the heatmap (which sets those two values) lists who is in the cell clicked. */
+function CellRows({ cell, periods, grain, put }: { cell: Cell; periods: number; grain: string; put: (next: Cell) => void }) {
+  const spec = useContext(WithSpec);
+  const values = Object.entries(spec.values ?? {});
+  const fromValue = (kinds: (k: string) => boolean) => values.filter(([, v]) => kinds(v.kind))
+    .map(([n, v]) => ({ value: n, label: `The value ${v.label}${v.from?.by === "reader" ? " · the reader's" : ""}` }));
+  const cohort = cell.cohort;
+  const at = cell.period_index;
+  const steps = Array.from({ length: Math.max(1, periods) }, (_, i) => ({ value: String(i), label: i === 0 ? `Its first ${grain}` : `${i} ${grain}${i === 1 ? "" : "s"} after` }));
+  return (
+    <>
+      <Row label="Cohort" hint={`Members whose first ${grain} began on this day.`} testid="cohort-cell-cohort">
+        {fromValue(COHORT_FROM).length > 0 && (
+          <Pick label="Cohort from" value={isValueRef(cohort) ? cohort.value_from : ""} none="A day picked here"
+            options={fromValue(COHORT_FROM)} onPick={v => put({ ...cell, cohort: v ? { value_from: v } : "" })} />
+        )}
+        {!isValueRef(cohort) && (
+          <Input type="date" aria-label="The cohort's first day" value={String(cohort ?? "").slice(0, 10)}
+            onChange={e => put({ ...cell, cohort: e.target.value })} />
+        )}
+      </Row>
+      <Row label="Period" hint="How many periods after its first the members are listed in." testid="cohort-cell-period">
+        {fromValue(k => k === "number").length > 0 && (
+          <Pick label="Period from" value={isValueRef(at) ? at.value_from : ""} none="A period picked here"
+            options={fromValue(k => k === "number")} onPick={v => put({ ...cell, period_index: v ? { value_from: v } : 0 })} />
+        )}
+        {!isValueRef(at) && (
+          <Pick label="The cell's period" value={String(at ?? 0)} options={keeping(steps, String(at ?? 0))}
+            onPick={v => put({ ...cell, period_index: Number(v) })} />
+        )}
+      </Row>
     </>
   );
 }

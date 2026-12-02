@@ -74,6 +74,17 @@ class FunnelQuery(BaseModel):
     within_hours: Optional[int] = None
 
 
+#: The most members one cell lists — a connection hands back at most 500 rows.
+MAX_MEMBERS = 480
+
+
+class CohortCell(BaseModel):
+    """One cell of a cohort table: the cohort (a day in its first period) and the periods since."""
+    model_config = ConfigDict(extra="forbid")
+    cohort: str
+    period_index: int = Field(ge=0, le=MAX_PERIODS)
+
+
 class CohortQuery(BaseModel):
     """``objects(object_type).filter(…)`` grouped by each ``key``'s first ``grain`` — followed for ``periods`` after."""
     model_config = ConfigDict(extra="forbid")
@@ -91,6 +102,10 @@ class CohortQuery(BaseModel):
     filters: list[ObjectFilter] = Field(default_factory=list)
     #: What each cell adds up beside its members: counts and sums only — each is added across the cohort's members.
     measures: list[ObjectMeasure] = Field(default_factory=list)
+    #: Who is in one cell, instead of the table: the members of that cohort active in that period, with what they added
+    #: up there — a person's click on a cell, read where the rows live (2026-12-02: a page paged a month's every order to
+    #: find them).
+    members: Optional[CohortCell] = None
 
 
 @dataclass
@@ -380,6 +395,8 @@ def compile_cohort(query: CohortQuery | dict, graph: Any, *, dialect: str = "duc
     sums = "".join(f", SUM(per.m{i}) AS m{i}" for i in range(len(M)))
     lo, hi = sql_literal(first_cohort.isoformat(), time), sql_literal(_shift(last_cohort, q.grain, 1).isoformat(), time)
     until = sql_literal(upto.isoformat(), time)
+    if q.members is not None:
+        return _compile_members(graph, q, inner, P, K, M, L, names, time, dialect)
     nulls = "".join(f", NULL AS m{i}" for i in range(len(M)))
     # one row more, with no cohort: where the data ends, read over every row — a cohort with no members still has an end
     sql = (f"WITH per AS (SELECT {per} FROM ({inner.sql}) AS q), "
@@ -414,6 +431,49 @@ def _units_of(graph: Any, q: CohortQuery) -> dict:
         if unit.upper() in ("USD", "EUR", "GBP", "INR", "JPY") or unit == "$":
             out[m.name] = f"currency:{'USD' if unit == '$' else unit.upper()}"
     return out
+
+
+def _compile_members(graph: Any, q: CohortQuery, inner: Any, P: str, K: str, M: list[str], L: str, names: list[str], time: str,
+                     dialect: str) -> CompiledJourney:
+    """The members of one cell: whose first period is the cohort's and who were active ``period_index`` periods later,
+    each with what they added up in that period — the largest first (by the first measure, else by when they were last
+    seen), one row more than shown, so a cut is known, not guessed."""
+    cell = q.members
+    assert cell is not None
+    cohort = _period_start(_parse(cell.cohort).date(), q.grain)
+    at = _shift(cohort, q.grain, cell.period_index)
+    lit = lambda d: sql_literal(d.isoformat(), time)  # noqa: E731
+    per = ", ".join([f"q.{P} AS p", f"q.{K} AS k"] + [f"q.{c} AS m{i}" for i, c in enumerate(M)] + [f"q.{L} AS last_seen"])
+    sums = "".join(f", SUM(per.m{i}) AS m{i}" for i in range(len(M)))
+    order = "m0 DESC, member" if M else "last_seen DESC, member"
+    sql = (f"WITH per AS (SELECT {per} FROM ({inner.sql}) AS q), "
+           "firsts AS (SELECT k, MIN(p) AS c FROM per GROUP BY k) "
+           f"SELECT per.k AS member{sums}, MAX(per.last_seen) AS last_seen FROM per JOIN firsts AS f ON f.k = per.k "
+           f"WHERE f.c >= {lit(cohort)} AND f.c < {lit(_shift(cohort, q.grain, 1))} "
+           f"AND per.p >= {lit(at)} AND per.p < {lit(_shift(at, q.grain, 1))} "
+           f"GROUP BY per.k ORDER BY {order} LIMIT {MAX_MEMBERS + 1}")
+    plan = [f"Who is in one cell: each {q.key} whose first row by {time} was in the {q.grain} of {cohort.isoformat()}, active "
+            f"{cell.period_index} {q.grain}{'s' if cell.period_index != 1 else ''} later ({at.isoformat()}).",
+            *([f"With what each added up then: {', '.join(names)}; the largest first."] if names else []),
+            "Read where the rows live, over all of them."]
+    return CompiledJourney("cohort", sql, dialect, q.object_type, plan, inner,
+                           shape={"members": True, "key": q.key.split(".")[-1], "measures": names, "cohort": cohort.isoformat(),
+                                  "period": at.isoformat(), "period_index": cell.period_index, "grain": q.grain,
+                                  "units": _units_of(graph, q)})
+
+
+def shape_members(compiled: CompiledJourney, columns: list, rows: list) -> dict:
+    """The members of one cell, as a reader reads them: each with what they added up and when last seen; a cut said."""
+    s = compiled.shape
+    names = list(s["measures"])
+    cut = len(rows) > MAX_MEMBERS
+    out_rows = [[r[0]] + [round(float(v or 0), 6) for v in list(r)[1:1 + len(names)]]
+                + [(_as_day(r[1 + len(names)]) or "") and _as_day(r[1 + len(names)]).isoformat()] for r in rows[:MAX_MEMBERS]]
+    said = [f"The {MAX_MEMBERS} largest are listed; the cell holds more."] if cut else []
+    return {"columns": [s["key"], *names, "last_seen"], "rows": out_rows, "said": said, "truncated": cut,
+            "units": s.get("units") or {},
+            "cohort": {"members_of": {"cohort": s["cohort"], "period_index": s["period_index"], "period": s["period"],
+                                      "grain": s["grain"]}, "listed": len(out_rows)}}
 
 
 def shape_cohort(compiled: CompiledJourney, columns: list, rows: list) -> dict:

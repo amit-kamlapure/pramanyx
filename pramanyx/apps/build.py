@@ -101,7 +101,9 @@ biggest_drop {from, to, share_lost}, median_minutes_to_convert}. Every funnel is
 measures?: [{agg: count|sum, path?, name}], filters?, segment?}) — each `key` (a customer) in the cohort of its FIRST \
 row's period, read over all its history, followed `periods` after. Answer rows: cohort, period_index, period, \
 cohort_members, members, share, each measure, <measure>_per_member, <measure>_per_member_to_date, young (true: a period \
-the data has not reached or not finished — no value, said as such). Every cohort and retention table is this.
+the data has not reached or not finished — no value, said as such). Every cohort and retention table is this. With \
+members: {cohort: a cohort's first day, period_index: n} it lists WHO is in that one cell instead — rows <key>, each \
+measure, last_seen; at most 480, largest first, said when cut. A click on a cohort cell that shows its members asks this.
 - Pramanyx.values("Entity.path") — a property's values with counts, for a control's choices.
 - q.on(fn) hears every answer: fn(result) with result.columns, result.rows, result.records (rows as objects keyed by \
 column), result.sql. q.run(overrides?) runs it; q.where(filters) replaces its own filters and runs it. Make each \
