@@ -292,13 +292,3 @@ describe("a query card's chart, dressed in the one editor (the user, 2026-11-19)
   });
 });
 
-describe("a query card's grid, drawn by an answer's chart (2026-12-02: a cohort heatmap coloured by its steps)", () => {
-  it("names the grid's own measure, keeping one the person chose that the grid holds", async () => {
-    const { gridConfig } = await import("@/lib/dashboards/queryChart");
-    const grid = { columns: ["cohort", "period_index", "share"] };
-    expect(gridConfig(grid, { type: "heatmap" }).metric).toBe("share");
-    expect(gridConfig(grid, { type: "heatmap", metric: "period_index" }).metric).toBe("period_index");
-    expect(gridConfig(grid, { type: "heatmap", metric: "gone" }).metric).toBe("share");
-    expect(gridConfig(grid, null)).toEqual({ metric: "share" });
-  });
-});

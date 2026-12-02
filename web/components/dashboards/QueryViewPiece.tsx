@@ -17,8 +17,9 @@ import { readVegaTokens } from "@/components/charts/vega/config";
 import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { appCall, type QueryShown } from "@/lib/api";
 import { shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
-import { gridConfig, isOtherKind, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
-import { ResultChartCard } from "@/components/charts/ResultChartCard";
+import { isOtherKind, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
+import { Chart } from "@/components/Chart";
+import { TYPE_TO_HINT, type ChartType } from "@/components/charts/chartTypeInference";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import { ShapedFigure } from "@/components/figures/ShapedFigure";
 import { useMeasured } from "@/components/dashboards/cellBox";
@@ -154,7 +155,11 @@ function EngineChartIn({ grid, viz, foot }: { grid: { columns: string[]; rows: u
   return (
     <div data-testid="query-view-chart" data-kind={String(viz.type ?? "")} style={{ display: "flex", flexDirection: "column", gap: 4, height: "100%", minHeight: 0 }}>
       <div ref={room} style={{ flex: 1, minHeight: 160, overflow: "hidden" }}>
-        <ResultChartCard pencil={false} columns={grid.columns} rows={grid.rows} chartType={viz.type ?? null} config={gridConfig(grid, viz)} fillHeight={height} />
+        {/* the engine draws the grid with its measure named — never re-aggregated, as a chart's settings with a measure
+            would (2026-12-02: a cohort's grid collapsed to one line); what an answer's card draws another kind with */}
+        <Chart columns={grid.columns} rows={grid.rows} measure={grid.columns[grid.columns.length - 1]}
+          chartType={TYPE_TO_HINT[String(viz.type) as ChartType] ?? String(viz.type)} chrome={false}
+          showLabels={!!viz.showLabels} fitHeight={height} title={String(viz.type ?? "chart")} />
       </div>
       {foot}
     </div>
