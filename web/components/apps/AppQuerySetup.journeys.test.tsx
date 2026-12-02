@@ -92,3 +92,24 @@ describe("a cohort table, set up by hand", () => {
     expect(firstArgs("cohort")).toEqual({ grain: "month", cohorts: 12, periods: 12, measures: [] });
   });
 });
+
+describe("a canvas query switched to another kind, by hand", () => {
+  it("is held in its form, saying what it lacks, and kept to the canvas the moment it is whole", async () => {
+    const { CanvasQuerySetup } = await import("@/components/dashboards/CanvasQueries");
+    const spec = { ...cardsDashboardSpec("T", []), queries: { revenue: { label: "Revenue", op: "metric" as const, args: { metric: "revenue", grain: "week" } } } };
+    const onChange = vi.fn();
+    render(<CanvasQuerySetup spec={spec} name="revenue" onChange={onChange} onGone={() => {}} connectionId="c1" />);
+    fireEvent.click(screen.getByRole("radio", { name: "Cohorts" }));
+    // nothing the canvas cannot read is kept: the cohort waits in its form, with what it lacks
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId("canvas-query-unfinished")).toHaveTextContent(/names no entity/);
+    await choose(await screen.findByLabelText("Reads"), "Order");
+    expect(onChange).not.toHaveBeenCalled();
+    await choose(await screen.findByLabelText("Follows each"), "user_id");
+    // whole now: kept, and the form says nothing is waiting
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const [next] = onChange.mock.calls[0];
+    expect(next.queries.revenue).toMatchObject({ op: "cohort", args: { object_type: "Order", key: "user_id", grain: "month" } });
+    expect(screen.queryByTestId("canvas-query-unfinished")).toBeNull();
+  });
+});

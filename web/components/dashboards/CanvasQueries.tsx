@@ -11,6 +11,8 @@
  *   - A query view says which query it draws, is set up in the one chart editor (`AppPartChart`, rows only), and says what
  *     a click on it does — its event: cut the canvas by what was clicked, set a value to it, or open a page filtered to it.
  */
+import { useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
@@ -22,6 +24,7 @@ import { getMetrics, type QueryShown } from "@/lib/api";
 import type { VizConfig } from "@/components/charts/vizConfig";
 import { MAX_LABEL, type DashboardQueryDef } from "@/lib/dashboards/catalog";
 import { dropQuery, putQuery, queryReaders, type DashboardSpec } from "@/lib/dashboards/edit";
+import { checkDashboardSpec } from "@/lib/dashboards/rules";
 import { QUERY_DEFAULT } from "@/lib/dashboards/queryShown";
 
 type Change = (next: DashboardSpec, note: string) => void;
@@ -78,16 +81,37 @@ export const FIRST_SHOWN: QueryShown = { ...QUERY_DEFAULT, as: "table", summed: 
 export function CanvasQuerySetup({ spec, name, onChange, onGone, connectionId, schema }: {
   spec: DashboardSpec; name: string; onChange: Change; onGone: () => void; connectionId: string; schema?: string;
 }) {
-  const def = spec.queries?.[name];
-  if (!def) return null;
+  // A query set up by hand is unfinished for a while — a cohort chosen has nothing to follow yet. The canvas never holds
+  // a query it cannot read, so an unfinished one is held here, said with what it lacks, and kept the moment it is whole
+  // (2026-12-02: choosing Cohorts, or Objects, was refused outright — "names no entity" — and could never be set up).
+  const [pending, setPending] = useState<{ name: string; def: DashboardQueryDef; lacks: string[] } | null>(null);
+  const kept = spec.queries?.[name];
+  if (!kept) return null;
+  const held = pending && pending.name === name ? pending : null;
+  const def = held?.def ?? kept;
   const readers = queryReaders(spec, name);
-  const put = (next: DashboardQueryDef, note: string) => onChange(putQuery(spec, name, next), note);
+  const put = (next: DashboardQueryDef, note: string) => {
+    const before = new Set(checkDashboardSpec(spec).issues.map(i => i.message));
+    const lacks = checkDashboardSpec(putQuery(spec, name, next)).issues.map(i => i.message).filter(m => !before.has(m));
+    if (lacks.length) { setPending({ name, def: next, lacks }); return; }
+    setPending(null);
+    onChange(putQuery(spec, name, next), note);
+  };
   return (
     <div data-testid="canvas-query-setup" data-name={name}>
       <div style={{ padding: "12px 14px 10px" }}>
         <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Query</div>
         <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{def.label}</div>
       </div>
+      {held && (
+        <div role="status" data-testid="canvas-query-unfinished" className="aug-fs-sm"
+          style={{ margin: "0 14px", padding: "8px 10px", borderRadius: "var(--r2)", background: "var(--amber-3)", color: "var(--t1)" }}>
+          Not kept yet — {held.lacks.join(" ")} The canvas keeps it as soon as it is set up.
+          <div style={{ marginTop: 6 }}>
+            <Button size="xs" variant="ghost" data-testid="canvas-query-unfinished-back" onClick={() => setPending(null)}>Back to what is kept</Button>
+          </div>
+        </div>
+      )}
       <Row label="Name"><Words label="The query's name" value={def.label} max={MAX_LABEL} onSave={v => put({ ...def, label: v }, "a query renamed by hand")} /></Row>
       <Row label="Asks" hint={ASKS_HINT[def.op]}>
         <Segmented label="Asks" value={def.op} options={[{ value: "metric", label: "A metric" }, { value: "query", label: "Objects" },

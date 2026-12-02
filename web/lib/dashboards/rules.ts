@@ -241,12 +241,13 @@ function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
     if (parsed.data.op === "metric" && typeof args.metric !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no metric.` });
     if (parsed.data.op === "query" && typeof args.object_type !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
     if (parsed.data.op === "funnel" || parsed.data.op === "cohort") {
-      if (typeof args.object_type !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
-      if (parsed.data.op === "funnel" && (typeof args.journey !== "string" || typeof args.step !== "string"
+      const named = (v: unknown) => typeof v === "string" && v.trim() !== "";
+      if (!named(args.object_type)) issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
+      if (parsed.data.op === "funnel" && (!named(args.journey) || !named(args.step)
         || !Array.isArray(args.steps) || args.steps.length < 2)) {
         issues.push({ code: "bad_prop", message: `The funnel ${q(name)} needs what makes one journey, the property its steps are values of, and two steps or more in order.` });
       }
-      if (parsed.data.op === "cohort" && typeof args.key !== "string") issues.push({ code: "bad_prop", message: `The cohort ${q(name)} names no property whose objects it follows.` });
+      if (parsed.data.op === "cohort" && !named(args.key)) issues.push({ code: "bad_prop", message: `The cohort ${q(name)} names no property whose objects it follows.` });
     }
     for (const f of Array.isArray(args.filters) ? args.filters : []) {
       const from = isObj(f) ? (f as Obj).value_from : null;
