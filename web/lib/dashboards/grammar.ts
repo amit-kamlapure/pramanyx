@@ -165,7 +165,8 @@ export function grammar({ grid = false, structure = false, pieces = false, queri
     ] : []),
     ...(queries ? ["", ...QUERIES,
       "A view and a custom app hold nothing (children []). Compose a dashboard of views where no card fits: figures across "
-        + "the top, the view a reader picks from beside them with a filter click, the rest beneath."] : []),
+        + "the top, the view a reader picks from beside them with a filter click, the rest beneath. On a grid, a figure takes "
+        + "h 3 or more, a chart or a table h 8 or more, a custom app h 20 or more — a smaller box cuts what it draws."] : []),
     "",
     "Every element but the root is held by exactly one other. \"state\" may seed \"tab\" with the name of the tab to open on, "
       + "and nothing else; it is left out when the dashboard has no tabs.",

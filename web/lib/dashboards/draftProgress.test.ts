@@ -68,3 +68,13 @@ describe("a dashboard being drafted, as a person watches it", () => {
     expect(w.steps.filter(s => s.state === "doing")).toHaveLength(1);
   });
 });
+
+describe("two drafts sent in one step (2026-12-02)", () => {
+  it("are two steps with ids of their own", () => {
+    let w = heardFrame(startWatch(), { type: "read", metrics: 3, trusted_queries: 0, findings: 0 });
+    w = heardFrame(w, { type: "checking", round: 1, cards: 0, outline: [] });
+    w = heardFrame(w, { type: "checking", round: 1, cards: 0, outline: [] });
+    const ids = w.steps.map(s => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});

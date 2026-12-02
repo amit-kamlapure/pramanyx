@@ -20,6 +20,7 @@ import { shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
 import { queryChartSpec, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import { formatMetricValue } from "@/lib/format";
+import { useMeasured } from "@/components/dashboards/cellBox";
 
 /** A query's answer: its columns and rows, and what a click on its groups cuts a canvas by. */
 export interface QueryAnswer {
@@ -127,9 +128,18 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
       </div>
     );
   }
+  return <ChartIn spec={spec} foot={foot} onClick={onClick} />;
+}
+
+/** A chart that takes the room its cell gives it — never a fixed height that spills over the piece below. */
+function ChartIn({ spec, foot, onClick }: { spec: Record<string, unknown> | null; foot: React.ReactNode; onClick?: (value: unknown) => void }) {
+  const [room, size] = useMeasured<HTMLDivElement>();
+  const height = Math.max(120, Math.floor(size.height || 220));
   return (
     <div data-testid="query-view-chart" style={{ display: "flex", flexDirection: "column", gap: 4, height: "100%", minHeight: 0 }}>
-      {spec && <VegaChart spec={spec} height={220} onSelect={onClick ? d => onClick(d.xr ?? d.x) : undefined} />}
+      <div ref={room} style={{ flex: 1, minHeight: 120, overflow: "hidden" }}>
+        {spec && <VegaChart spec={spec} height={height} onSelect={onClick ? d => onClick(d.xr ?? d.x) : undefined} />}
+      </div>
       {foot}
     </div>
   );
