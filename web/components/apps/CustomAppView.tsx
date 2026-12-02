@@ -241,7 +241,32 @@ export function CustomAppView({ connectionId, appId, kept, history, inspecting, 
   );
 }
 
-/** Where each query's figures come from, read when the tab opens and again when the page's queries change. */
+/** One node of a lineage chain: what it is (a small kind word) and its name. */
+function Node({ kind, name, tone }: { kind: string; name: string; tone?: "metric" | "warn" }) {
+  return (
+    <span data-testid="lineage-node" style={{
+      display: "inline-flex", flexDirection: "column", gap: 1, padding: "4px 8px", borderRadius: "var(--r2)", minWidth: 0,
+      background: tone === "metric" ? "var(--accent-a3)" : tone === "warn" ? "var(--amber-3)" : "var(--bg-3)",
+    }}>
+      <span style={{ color: "var(--t3)", fontSize: 11, lineHeight: 1.2 }}>{kind}</span>
+      <span style={{ color: "var(--t1)", lineHeight: 1.3, overflowWrap: "anywhere" }}>{name}</span>
+    </span>
+  );
+}
+
+const ARROW = <span aria-hidden style={{ color: "var(--t3)", padding: "0 2px" }}>→</span>;
+
+/** A row of nodes joined by arrows, wrapping when the panel is narrow. */
+function Chain({ children }: { children: React.ReactNode[] }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 4, margin: "4px 0" }}>
+      {children.flatMap((c, i) => (i ? [<span key={`a${i}`}>{ARROW}</span>, <span key={`n${i}`}>{c}</span>] : [<span key={`n${i}`}>{c}</span>]))}
+    </div>
+  );
+}
+
+/** Where each query's figures come from, drawn as chains: the query, the governed metric it reads (and its definition, a
+ *  click away), its entity and table; every field it groups or filters by walked to the entity and column it is read from. */
 function LineageList({ connectionId, queries }: { connectionId: string; queries: QueryLine[] }) {
   const [lineage, setLineage] = useState<AppLineage[] | null>(null);
   const [failed, setFailed] = useState("");
@@ -258,31 +283,39 @@ function LineageList({ connectionId, queries }: { connectionId: string; queries:
   if (!lineage.length) return <div>The page has made no query yet.</div>;
   return (
     <>
-      {withUniqueKeys(lineage, l => l.name).map(([key, l]) => (
-        <div key={key} data-testid="custom-app-lineage" style={{ borderTop: "1px solid var(--card-edge)", paddingTop: 8 }}>
-          <div style={{ color: "var(--t1)", fontWeight: 600 }}>{l.name} <span style={{ color: "var(--t3)", fontWeight: 400 }}>· {l.op}</span></div>
-          {[l.metric, ...(l.metrics ?? [])].filter(Boolean).map(m => m && (
-            <div key={`metric:${m.name}`}>
-              {m.said ? `${m.name}: ${m.said}` : (
-                <>
-                  <div><span style={{ color: "var(--t1)" }}>{m.label || m.name}</span> · governed metric{m.status ? `, ${m.status}` : ""}</div>
-                  {m.definition && <pre style={{ whiteSpace: "pre-wrap", margin: "2px 0" }}>{m.definition}</pre>}
-                  {m.tables?.length ? <div style={{ color: "var(--t3)" }}>from {m.tables.join(", ")}</div> : null}
-                  {m.filters?.length ? <div style={{ color: "var(--t3)" }}>always where {m.filters.join(" and ")}</div> : null}
-                  {m.caveats ? <div style={{ color: "var(--t3)" }}>{m.caveats}</div> : null}
-                </>
-              )}
-            </div>
-          ))}
-          {l.entity && !l.metric && <div style={{ color: "var(--t3)" }}>reads {l.entity}{l.table ? ` (${l.table})` : ""}</div>}
-          {withUniqueKeys(l.paths, p => `${p.as}:${p.path}`).map(([pk, p]) => (
-            <div key={pk} style={{ paddingLeft: 10 }}>
-              {p.as ?? "path"} <span style={{ color: "var(--t1)" }}>{p.path}</span>
-              {p.said ? ` — ${p.said}` : ` → ${(p.steps ?? []).join(" · ")}${p.property ? ` · ${p.property}` : ""}${p.column ? ` (${p.column})` : ""}`}
-            </div>
-          ))}
-        </div>
-      ))}
+      {withUniqueKeys(lineage, l => l.name).map(([key, l]) => {
+        const metrics = [l.metric, ...(l.metrics ?? [])].filter((m): m is NonNullable<typeof m> => !!m);
+        return (
+          <div key={key} data-testid="custom-app-lineage" style={{ borderTop: "1px solid var(--card-edge)", paddingTop: 8 }}>
+            <Chain>{[
+              <Node key="q" kind={l.op} name={l.name} />,
+              ...metrics.map(m => <Node key={`m:${m.name}`} kind={m.said ? "metric · not found" : `governed metric${m.status ? ` · ${m.status}` : ""}`}
+                name={m.label || m.name} tone={m.said ? "warn" : "metric"} />),
+              ...(l.entity ? [<Node key="e" kind="entity" name={l.entity} />] : []),
+              ...(l.table ? [<Node key="t" kind="table" name={l.table} />] : []),
+            ]}</Chain>
+            {metrics.filter(m => m.definition).map(m => (
+              <details key={`d:${m.name}`}>
+                <summary style={{ cursor: "pointer", color: "var(--t3)" }}>How {m.label || m.name} is defined</summary>
+                <pre style={{ whiteSpace: "pre-wrap", margin: "2px 0" }}>{m.definition}</pre>
+                {m.filters?.length ? <div style={{ color: "var(--t3)" }}>always where {m.filters.join(" and ")}</div> : null}
+                {m.caveats ? <div style={{ color: "var(--t3)" }}>{m.caveats}</div> : null}
+              </details>
+            ))}
+            {withUniqueKeys(l.paths, p => `${p.as}:${p.path}`).map(([pk, p]) => (
+              <div key={pk} style={{ paddingLeft: 12 }}>
+                <Chain>{[
+                  <Node key="f" kind={p.as ?? "field"} name={p.path} />,
+                  ...(p.said ? [<Node key="x" kind="not found" name={p.said} tone="warn" />] : [
+                    ...(p.entity ? [<Node key="e" kind={(p.steps?.length ?? 0) > 1 ? `entity · via ${p.steps!.length - 1} link${p.steps!.length > 2 ? "s" : ""}` : "entity"} name={p.entity} />] : []),
+                    ...(p.column ? [<Node key="c" kind={p.role ? `column · ${p.role}` : "column"} name={p.column} />] : []),
+                  ]),
+                ]}</Chain>
+              </div>
+            ))}
+          </div>
+        );
+      })}
     </>
   );
 }
