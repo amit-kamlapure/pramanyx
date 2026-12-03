@@ -305,7 +305,13 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     // its rows under its SQL, in the results grid the SQL editor draws
     expect(screen.getByTestId("data-query-rows")).toHaveTextContent("1,234.5");
     expect(screen.getByTestId("data-query-rows-count")).toHaveTextContent("1 columns · 1 row");
-    // no setup of its own here: the SQL is the thing (the user, 2026-12-03: "I don't need Visual section in here")
+    // no setup open at first: the SQL is the thing (the user, 2026-12-03: "I don't need Visual section in here") — what it
+    // asks is changed by hand, folded under its words, in the one query editor (2026-12-03, rebuilding Metrics by hand)
+    expect(screen.queryByTestId("canvas-query-setup")).toBeNull();
+    fireEvent.click(screen.getByTestId("data-query-asks"));
+    expect(screen.getByTestId("canvas-query-setup")).toHaveAttribute("data-name", "history");
+    expect(screen.getByLabelText("The query's name")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Done changing what it asks/ }));
     expect(screen.queryByTestId("canvas-query-setup")).toBeNull();
     fireEvent.click(screen.getAllByTestId("data-query-item")[1]);
     await waitFor(() => expect(screen.getByTestId("data-query")).toHaveAttribute("data-name", "fit"));
