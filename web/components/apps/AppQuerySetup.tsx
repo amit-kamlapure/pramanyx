@@ -164,6 +164,57 @@ function ObjectRows({ connectionId, schema, args, put }: {
   );
 }
 
+type Count = { name: string; object_type: string; agg: string; path?: string; time?: string; label?: string };
+
+/** Objects counted beside a set's metrics, on the same groups and period (2026-12-03, Fulfilment Ops Command: each
+ *  centre's orders shipped beside its rates) — each an entity, how it is counted, and the moment it is counted on. */
+function CountsBeside({ connectionId, schema, args, put }: { connectionId: string; schema?: string; args: Args; put: (c: Args) => void }) {
+  const counts = (Array.isArray(args.counts) ? args.counts : []) as Count[];
+  const entities = useEntities(connectionId);
+  const setCounts = (next: Count[]) => put({ counts: next.length ? next : null });
+  const fresh = (entity: string) => {
+    const base = `${words(entity).toLowerCase().replace(/\s+/g, "_")}_count`;
+    let name = base;
+    for (let n = 2; counts.some(c => c.name === name); n++) name = `${base}_${n}`;
+    return name;
+  };
+  return (
+    <Row label="Counted beside it" testid="metric-counts"
+      hint={counts.length ? "Counted on the same groups and period as the metrics, each group's path followed to its objects." : "Objects counted in the same rows: each centre's orders shipped beside its rates."}>
+      {counts.map((c, i) => (
+        <CountItem key={`${c.name}-${i}`} c={c} connectionId={connectionId} schema={schema}
+          set={next => setCounts(counts.map((x, j) => (j === i ? next : x)))} gone={() => setCounts(counts.filter((_, j) => j !== i))} />
+      ))}
+      <Pick label="Count objects beside it" value="" none="+ Objects counted beside it" options={entities}
+        onPick={v => { if (v) setCounts([...counts, { name: fresh(v), object_type: v, agg: "count" }]); }} />
+    </Row>
+  );
+}
+
+function CountItem({ c, connectionId, schema, set, gone }: {
+  c: Count; connectionId: string; schema?: string; set: (c: Count) => void; gone: () => void;
+}) {
+  const ef = useEntityFields(c.object_type, connectionId, schema);
+  const fields = ef && "fields" in ef ? ef : null;
+  const times = fields ? fieldsFor(fields, [c.time ?? ""]).filter(isTime) : [];
+  return (
+    <div data-testid="metric-count" style={{ display: "flex", flexDirection: "column", gap: 4, padding: "4px 0" }}>
+      <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+        <span className="aug-fs-sm" style={{ flex: 1, minWidth: 0 }}>{words(c.object_type)} · {words(c.name)}</span>
+        <Button size="icon-xs" variant="ghost" aria-label={`Take ${words(c.name)} off`} onClick={gone}><Icon name="close" size={12} /></Button>
+      </div>
+      {fields && (
+        <MeasureRows p={{ agg: c.agg, path: c.path ?? null }} ef={fields} aggs={FIGURE_AGGS} note=""
+          set={patch => set({ ...c, agg: String(patch.agg ?? c.agg), ...(patch.path !== undefined ? { path: patch.path ? String(patch.path) : undefined } : {}) })} />
+      )}
+      {fields && (
+        <Pick label="Counted on" value={c.time ?? ""} none="Any time — the period does not cut it" options={keeping(asOptions(times), c.time ?? "")}
+          onPick={v => set({ ...c, time: v || undefined })} />
+      )}
+    </div>
+  );
+}
+
 /** What a query's period is compared with: nothing, the period just before, or the same days a year earlier — a metric's
  *  and an object query's alike (2026-12-03: orders placed in a month, against the month before). */
 function CompareRow({ args, put, testid, what }: { args: Args; put: (c: Args) => void; testid: string; what: string }) {
@@ -232,11 +283,26 @@ function MetricRows({ connectionId, schema, args, put, changed }: {
         <Pick label="Add a metric beside it" value="" none="+ A metric beside it"
           options={metrics.filter(x => x.value !== metric && !beside.includes(x.value))} onPick={v => { if (v) setBeside([...beside, v]); }} />
       </Row>
-      <Row label="Grouped by" hint={splitFrom ? "The property the value names — the reader chooses it on the page." : d && !d.groupable ? d.why : by.length > 1 ? "Grouped by more than one: the first is chosen here, the rest kept." : undefined}>
+      <Row label="Grouped by" hint={splitFrom ? "The property the value names — the reader chooses it on the page." : d && !d.groupable ? d.why : undefined}>
         <Pick label="Grouped by" value={splitFrom ? `${VALUE_SPLIT}${splitFrom}` : by[0] ?? ""} none="Nothing — its one figure"
           options={[...keeping(options, by[0]), ...words_.map(w => ({ ...w, value: `${VALUE_SPLIT}${w.value}` }))]}
           onPick={v => (v.startsWith(VALUE_SPLIT) ? put({ by: { value_from: v.slice(VALUE_SPLIT.length) } }) : put({ by: v ? [v, ...by.slice(1)] : by.slice(1) }))} />
+        {/* and by more of the same thing — a centre's name, its latitude and its longitude, for a map (2026-12-03) */}
+        {!splitFrom && by.slice(1).map((b, i) => (
+          <div key={`${b}-${i}`} data-testid="metric-by-more" style={{ display: "flex", gap: 4 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Pick label={`And by ${i + 1}`} value={b} options={keeping(options, b)} onPick={v => put({ by: by.map((x, j) => (j === i + 1 ? v : x)) })} />
+            </div>
+            <Button size="icon-xs" variant="ghost" aria-label={`Stop grouping by ${words(b)}`}
+              onClick={() => put({ by: by.filter((_, j) => j !== i + 1) })}><Icon name="close" size={12} /></Button>
+          </div>
+        ))}
+        {!splitFrom && by.length > 0 && by.length < 3 && (
+          <Pick label="And by" value="" none="+ And by" options={options.filter(o => !by.includes(o.value))}
+            onPick={v => { if (v) put({ by: [...by, v] }); }} />
+        )}
       </Row>
+      <CountsBeside connectionId={connectionId} schema={schema} args={args} put={put} />
       <Row label="Grain" hint={changed("grain") ? undefined : "Its figure for each day, week or month of the period."}>
         <Segmented label="Grain" value={String(args.grain ?? "")} options={GRAINS} onChange={v => put({ grain: v })} />
       </Row>

@@ -249,3 +249,24 @@ describe("governed metrics side by side, set up by hand (2026-12-03)", () => {
     expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ end: { value_from: "week" } }));
   });
 });
+
+describe("a map's metric set, set up by hand (2026-12-03, Fulfilment Ops Command)", () => {
+  it("groups by more than one thing, and counts objects beside the metrics on a moment of their own", async () => {
+    const mod = await import("@/lib/api");
+    vi.spyOn(mod, "getMetrics").mockResolvedValue([{ name: "return_rate", label: "Return rate" }] as never);
+    vi.spyOn(mod, "getMetricDimensions").mockResolvedValue({ groupable: true, why: "", dimensions: [
+      { path: "centre.name", label: "Name", via: "", type: "VARCHAR" }, { path: "centre.latitude", label: "Latitude", via: "", type: "DOUBLE" },
+      { path: "centre.longitude", label: "Longitude", via: "", type: "DOUBLE" }] } as never);
+    const onPatch = vi.fn();
+    const { rerender } = render(<AppQuerySetup connectionId="c1" name="centres" op="metric" own={{}} patch={{ metric: "return_rate", by: ["centre.name"] }}
+      onPatch={onPatch} resettable={false} spec={cardsDashboardSpec("T", [])} />);
+    await choose(await screen.findByLabelText("And by"), "centre.latitude");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ by: ["centre.name", "centre.latitude"] }));
+    await choose(screen.getByLabelText("Count objects beside it"), "Order");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ counts: [{ name: "order_count", object_type: "Order", agg: "count" }] }));
+    rerender(<AppQuerySetup connectionId="c1" name="centres" op="metric" own={{}} onPatch={onPatch} resettable={false} spec={cardsDashboardSpec("T", [])}
+      patch={{ metric: "return_rate", by: ["centre.name"], counts: [{ name: "order_count", object_type: "Order", agg: "count" }] }} />);
+    await choose(await within(await screen.findByTestId("metric-count")).findByLabelText("Counted on"), "created_at");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ counts: [{ name: "order_count", object_type: "Order", agg: "count", time: "created_at" }] }));
+  });
+});
