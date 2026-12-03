@@ -74,7 +74,9 @@ function holds(v: unknown, c: RowCondition): boolean {
     return c.op === "=" ? a === b : c.op === "!=" ? a !== b : c.op === ">" ? a > b : c.op === ">=" ? a >= b : c.op === "<" ? a < b : a <= b;
   }
   const as = v === null || v === undefined ? "" : String(v).toLowerCase();
-  const bs = String(c.value).toLowerCase();
+  // a yes-or-no column is compared with yes or no as a person types it, or true or false
+  const typed = String(c.value).toLowerCase();
+  const bs = typeof v === "boolean" ? (typed === "yes" ? "true" : typed === "no" ? "false" : typed) : typed;
   return c.op === "=" ? as === bs : c.op === "!=" ? as !== bs : c.op === ">" ? as > bs : c.op === ">=" ? as >= bs : c.op === "<" ? as < bs : as <= bs;
 }
 

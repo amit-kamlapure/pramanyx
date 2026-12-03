@@ -264,24 +264,29 @@ function RowsWhere({ conditions, columns, values, onChange }: {
       ) : undefined}>
       {conditions.length === 0 && <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Every row the query returns.</span>}
       {conditions.map((c, i) => (
-        <div key={`${c.column}-${i}`} data-testid="viz-row-condition" style={{ display: "grid", gridTemplateColumns: "minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) auto", gap: 4, alignItems: "center" }}>
+        // the column and how it compares on one line, the value on the next — typed, or a value the canvas holds (a step
+        // a click chose): three across left the typed box no width at all in the panel (2026-12-03)
+        <div key={`${c.column}-${i}`} data-testid="viz-row-condition" style={{ display: "grid", gridTemplateColumns: "minmax(0,1.2fr) minmax(0,1fr) auto", gap: 4, alignItems: "center" }}>
           <Select label="The column" value={c.column} options={columns} onChange={(v) => put(i, { column: v })} />
           <Select label="How it compares" value={c.op} options={ROW_OPS} onChange={(v) => put(i, { op: v })} />
-          {values?.length ? (
-            // a value the canvas holds — a step a click chose — or one typed here
-            c.value.startsWith(ROW_VALUE) ? (
-              <Select label="The value it compares with" value={c.value} options={[{ v: "", t: "Typed here" }, ...values]}
-                onChange={(v) => put(i, { value: v })} />
-            ) : (
-              <div style={{ display: "flex", gap: 2, minWidth: 0 }}>
-                <RowValue value={c.value} onChange={(v) => put(i, { value: v })} />
-                <Select label="Or a value of the canvas" value="" options={[{ v: "", t: "…" }, ...values]} onChange={(v) => { if (v) put(i, { value: v }); }} />
-              </div>
-            )
-          ) : <RowValue value={c.value} onChange={(v) => put(i, { value: v })} />}
           <Button variant="ghost" size="icon-sm" aria-label={`Take the condition on ${c.column} off`} onClick={() => onChange(conditions.filter((_, j) => j !== i))}>
             <Icon name="close" size={12} />
           </Button>
+          <div style={{ gridColumn: "1 / 3", display: "flex", gap: 4, minWidth: 0 }}>
+            {values?.length && c.value.startsWith(ROW_VALUE) ? (
+              <Select label="The value it compares with" value={c.value} options={[{ v: "", t: "Typed here" }, ...values]}
+                onChange={(v) => put(i, { value: v })} />
+            ) : (
+              <>
+                <div style={{ flex: 1, minWidth: 0 }}><RowValue value={c.value} onChange={(v) => put(i, { value: v })} /></div>
+                {values?.length ? (
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Select label="Or a value of the canvas" value="" options={[{ v: "", t: "Or a value…" }, ...values]} onChange={(v) => { if (v) put(i, { value: v }); }} />
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
         </div>
       ))}
     </Channel>

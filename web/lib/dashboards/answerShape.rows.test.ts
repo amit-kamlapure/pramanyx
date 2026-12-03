@@ -24,6 +24,10 @@ describe("a view's own rows", () => {
     expect(keepRows(columns, rows, [{ column: "period_index", op: "=", value: 3 }])).toHaveLength(3);
     expect(keepRows(columns, rows, [{ column: "period_index", op: "=", value: "3" }, { column: "young", op: "=", value: false }])).toHaveLength(2);
     expect(keepRows(columns, rows, [{ column: "cohort_members", op: ">=", value: 2000 }])).toHaveLength(3);
+    // a yes-or-no column, as a person types it in the editor's box
+    expect(keepRows(columns, rows, [{ column: "young", op: "=", value: "yes" }])).toHaveLength(1);
+    expect(keepRows(columns, rows, [{ column: "young", op: "=", value: "true" }])).toHaveLength(1);
+    expect(keepRows(columns, rows, [{ column: "young", op: "=", value: "No" }])).toHaveLength(4);
     // a condition on a column the query does not return keeps nothing — never every row
     expect(keepRows(columns, rows, [{ column: "gone", op: "=", value: 1 }])).toEqual([]);
   });
