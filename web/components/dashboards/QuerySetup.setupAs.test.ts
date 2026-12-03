@@ -21,4 +21,15 @@ describe("a view's first chart", () => {
     const s = setupAs({ ...QUERY_DEFAULT, as: "table" }, "figure", [{ name: "period_index", type: "BIGINT" }] as never);
     expect(s.series[0].column).toBe("period_index");
   });
+
+  it("keeps what the view works out, the rows it keeps and adds up, and its label (2026-12-03)", () => {
+    const worked = [{ name: "scn_sales", op: "formula", column: "", expr: "units * 2" }];
+    const where = [{ column: "ahead", op: "<=", value: { value_from: "horizon" } }];
+    const s = setupAs({ ...QUERY_DEFAULT, as: "table", worked, where, totals_by: ["category"], label: "By category" } as never, "figure", columns as never);
+    expect(s.as).toBe("figure");
+    expect(s.worked).toEqual(worked);
+    expect(s.where).toEqual(where);
+    expect(s.totals_by).toEqual(["category"]);
+    expect(s.label).toBe("By category");
+  });
 });
