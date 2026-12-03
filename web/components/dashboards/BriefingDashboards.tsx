@@ -1340,6 +1340,15 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // a favourite, as the Apps list keeps it (`useAppStars`)
   const { stars: starredApps, toggleStar } = useAppStars(connectionId);
   const starred = !!chosen && starredApps.includes(chosen);
+  const appName = titleOfSpec(data?.cockpit?.spec) || (data?.cockpit as { app?: { title?: string } } | undefined)?.app?.title || chosen;
+  // a favourite, as in the Apps list — the reference's star beside the name, on a canvas and on a written page alike
+  const starDoor = (
+    <Button size="icon-xs" variant="ghost" data-testid="dashboard-star" aria-pressed={starred}
+      aria-label={starred ? `Take ${appName} off your favorites` : `Add ${appName} to your favorites`}
+      title={starred ? "In your favorites" : "Add to your favorites"} onClick={() => toggleStar(chosen)}>
+      <Icon name={starred ? "starred" : "star"} size={14} />
+    </Button>
+  );
   // the person's picture of this app as they see it, once every piece has read and nothing is chosen (2026-12-03) — what
   // its card in the Apps list shows, to them alone
   const viewed = useRef<HTMLDivElement>(null);
@@ -1893,12 +1902,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           {inShell ? (
             <>
               <ChromeFacts>
-                {/* a favourite, as in the Apps list — the reference's star beside the name */}
-                <Button size="icon-xs" variant="ghost" data-testid="dashboard-star" aria-pressed={starred}
-                  aria-label={starred ? `Take ${titleOfSpec(kept.spec) || chosen} off your favorites` : `Add ${titleOfSpec(kept.spec) || chosen} to your favorites`}
-                  title={starred ? "In your favorites" : "Add to your favorites"} onClick={() => toggleStar(chosen)}>
-                  <Icon name={starred ? "starred" : "star"} size={14} />
-                </Button>
+                {starDoor}
                 <span data-testid="dashboard-facts" title={`Version ${kept.version}`}>Custom app · updated {keptWords(kept.kept_at)}</span>
               </ChromeFacts>
               <ChromeActions>{customDoors}</ChromeActions>
@@ -1919,6 +1923,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           {inShell ? (
             <>
               <ChromeFacts>
+                {starDoor}
                 <span data-testid="dashboard-facts"
                   title={`Owner ${data.owner === "default" || data.owner === "local" ? "you" : person(data.owner)} · version ${kept.version}${readAt ? ` · last read ${utcDayWords(readAt, true)}` : ""}`}>
                   Updated {keptWords(kept.kept_at)}

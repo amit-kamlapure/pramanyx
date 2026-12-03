@@ -181,3 +181,17 @@ describe("a card's preview", () => {
     await waitFor(() => expect(screen.getAllByTestId("dashboard-preview").length).toBe(1));
   });
 });
+
+// 2026-12-03 — the star beside an open app's name and the Apps list's stars are one list (the app screens' reference)
+describe("an app's star", () => {
+  it("is the person's favourite, kept for them, whichever star is pressed", async () => {
+    prefs.getMyPreferences.mockResolvedValue({ user: "local", preferences: { dashboard_stars: ["thelook:pricing-1", "other:x"] } });
+    const { useAppStars } = await import("@/components/dashboards/DashboardHome");
+    let seen: { stars: string[]; toggleStar: (id: string) => void } | null = null;
+    function Probe() { seen = useAppStars("thelook"); return null; }
+    render(<Probe />);
+    await waitFor(() => expect(seen!.stars).toEqual(["pricing-1"]));
+    seen!.toggleStar("returns-1");
+    expect(prefs.putMyPreference).toHaveBeenLastCalledWith("dashboard_stars", ["thelook:pricing-1", "other:x", "thelook:returns-1"]);
+  });
+});
