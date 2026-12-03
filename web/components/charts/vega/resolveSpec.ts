@@ -425,11 +425,12 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
   const ratePercent = percentRates(columns, rows, numericIdxs);
   const measureIsPercent = (col: string): boolean => {
     const unit = String(columnUnits?.[col] ?? "").toLowerCase();
-    return unit === "percent" || (!unit && (ratePercent.has(col)
+    return unit === "percent" || unit === "ratio" || (!unit && (ratePercent.has(col)
       || (CHANGE_METRIC_COL.test(col) && PERCENT_CHANGE_COL.test(col))));    // `pct_change`, `growth_rate`
   };
   const percentAlreadyScaled = (col: string): boolean => {
     if (!columnUnits?.[col] && ratePercent.has(col)) return ratePercent.get(col) === true;
+    if (String(columnUnits?.[col] ?? "").toLowerCase() === "ratio") return false;     // a fraction said to be one, at any size
     const i = columns.indexOf(col);
     if (i < 0) return false;
     const vals = rows.map((r) => Number(r[i])).filter((v) => Number.isFinite(v));

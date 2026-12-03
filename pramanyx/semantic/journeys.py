@@ -357,9 +357,9 @@ def shape_funnel(compiled: CompiledJourney, columns: list, rows: list, timing_ro
         columns_out.append("median_minutes_to_convert")
         out_rows = [r + [round(median, 2) if median is not None and r[0] == n else None] for r in out_rows]
     # a share is written as one (99.4%), never as the fraction it is held as (0.994)
-    units = {"of_entered": "percent", "of_previous": "percent", "lost_from_previous": "percent"}
+    units = {"of_entered": "ratio", "of_previous": "ratio", "lost_from_previous": "ratio"}
     if split:
-        units |= {"share_of_step": "percent", "vs_all": "percent"}
+        units |= {"share_of_step": "ratio", "vs_all": "ratio"}
     return {"columns": columns_out, "rows": out_rows, "units": units,
             "funnel": {"steps": steps, "entered": totals[0], "converted": totals[-1],
                        "conversion": round(totals[-1] / totals[0], 6) if totals[0] else None,
@@ -585,7 +585,7 @@ def shape_cohort(compiled: CompiledJourney, columns: list, rows: list) -> dict:
             if young_cells else [])
     columns_out = (["cohort", "period_index", "period", "cohort_members", "members", "share"]
                    + names + [f"{n}_per_member" for n in names] + [f"{n}_per_member_to_date" for n in names] + ["young"])
-    units = {"share": "percent"}
+    units = {"share": "ratio"}
     for n, unit in (s.get("units") or {}).items():
         for col in (n, f"{n}_per_member", f"{n}_per_member_to_date"):
             units[col] = unit

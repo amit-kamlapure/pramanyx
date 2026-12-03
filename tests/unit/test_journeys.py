@@ -375,13 +375,13 @@ def test_shares_are_written_as_shares_and_a_summed_measure_in_its_own_unit(graph
     start, end = _range(events)
     f = J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS,
                           "start": start, "end": end}, graph)
-    assert J.shape_funnel(f, *_run(db, f.sql))["units"] == {"of_entered": "percent", "of_previous": "percent",
-                                                            "lost_from_previous": "percent"}
+    assert J.shape_funnel(f, *_run(db, f.sql))["units"] == {"of_entered": "ratio", "of_previous": "ratio",
+                                                            "lost_from_previous": "ratio"}
     c = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "cohorts": 2, "periods": 2,
                           "end": "2023-03-01", "measures": [{"agg": "sum", "path": "total_amount", "name": "spend"},
                                                             {"agg": "count", "name": "orders"}]}, graph)
     units = J.shape_cohort(c, *_run(db, c.sql))["units"]
-    assert units["share"] == "percent" and "orders" not in units
+    assert units["share"] == "ratio" and "orders" not in units
 
 
 def test_who_is_in_one_cell_is_exactly_the_customers_the_rows_say(graph, db, raw):
@@ -526,7 +526,7 @@ def test_a_funnels_rows_say_the_final_step_the_share_lost_and_a_group_against_th
             vs = r[sc["of_entered"]] - by_step[step] / entered
             assert r[sc["vs_all"]] == pytest.approx(vs, abs=1e-5)
             assert r[sc["standing"]] == ("above" if r[sc["vs_all"]] > 0 else "below" if r[sc["vs_all"]] < -0.02 else "typical")
-    assert split["units"]["vs_all"] == "percent" and "median_minutes_to_convert" not in split["columns"]
+    assert split["units"]["vs_all"] == "ratio" and "median_minutes_to_convert" not in split["columns"]
 
 
 def test_any_argument_reads_a_canvas_value_as_the_web_does_and_a_draft_is_checked_with_stand_ins():

@@ -16,7 +16,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Table, ConfigProvider, theme, type ThemeConfig } from "antd";
 import type { TableProps, TableColumnsType } from "antd";
-import { cleanLabel, formatMoney, formatTableNumber, formatPercent, formatPoints, displayCellValue, formatNumberAs,
+import { cleanLabel, formatMoney, formatTableNumber, formatPercent, formatPoints, pct, displayCellValue, formatNumberAs,
   type NumberFormat } from "@/lib/format";
 import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn, currencySymbol, effectiveCurrencySymbol,
   unconfirmedCurrencyNote } from "@/lib/orgSettings";
@@ -135,6 +135,9 @@ function cellText(col: string, v: unknown, unit?: string): { text: string; figur
     if (unit.toLowerCase().startsWith("currency:")) {
       return { text: formatMoney(Number(v), currencySymbol(unit.slice("currency:".length).trim())), figure: true };
     }
+    // a fraction said to be one (`ratio`): always ×100 — a change of 1.7 is +170%, never "1.7%" (2026-12-03: a category's
+    // revenue up 170% read "1.7%" beside "36.7%" in the same column, its scale guessed cell by cell)
+    if (unit === "ratio") return { text: pct(Number(v), 1), figure: true };
     if (unit === "percent") return { text: formatPercent(Number(v), 1), figure: true };
     // a gap between two percentages, in percentage points (`pp`): signed, never summed (2026-12-02, the user)
     // the value is the points themselves (2.2), written as the platform writes a rate's move: "+2.2 pts"
@@ -276,7 +279,7 @@ export function SqlResultTable({
     () =>
       columns.map((col, idx) => {
         if (ORDINAL_COL.test(col) || SHARE_COL.test(col) || DIMENSION_KEY_COL.test(col)) return false;
-        if (columnUnits?.[col] === "percent" || columnUnits?.[col] === "pp") return false;   // a share, or a gap between two, adds up to nothing
+        if (columnUnits?.[col] === "percent" || columnUnits?.[col] === "ratio" || columnUnits?.[col] === "pp") return false;   // a share, or a gap between two, adds up to nothing
         let saw = false;
         for (const r of rows) {
           const v = (r as unknown[])[idx];

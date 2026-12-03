@@ -402,6 +402,13 @@ describe("what the answer says a column is comes before a guess from its name", 
     expect(col(1)).toEqual(["$44,948.15", "$264,747.20"]);
     expect(col(2)).toEqual(["10.0%", "12.5%"]);
   });
+
+  it("writes a `ratio` column as a fraction at any size: a change of 1.7 is +170%, beside 0.367 (2026-12-03)", () => {
+    render(<SqlResultTable columns={["category", "revenue_change"]} name="groups" columnUnits={{ revenue_change: "ratio" }}
+      rows={[["Jeans", 0.367], ["Blazers & Jackets", 1.7], ["Leggings", -0.285]]} />);
+    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+    expect(col(1)).toEqual(["36.7%", "170.0%", "-28.5%"]);
+  });
 });
 
 describe("a `pp` column is a gap between two percentages (2026-12-02, the user: \"add a pp unit to the platform table\")", () => {

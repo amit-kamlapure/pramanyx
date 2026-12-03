@@ -71,8 +71,8 @@ period: "week"}, format: "money" | "percent"}, {label}), then f.update({...}). W
 surface draws one — sort and a menu on each column, totals, Copy and CSV. Rows the page derives itself (a change, a \
 gap, a signal across queries) are drawn by the same table: t = Pramanyx.table(el, {columns, rows}, {name, units}), then \
 t.update({columns, rows}) when they change. Write no <table> of your own. Say each column's unit in units — \
-{"<column>": "currency:USD" | "percent" | "pp"} — and give the table the numbers themselves: a percent as a fraction \
-(0.102 for 10.2%), a gap between two percentages in points (2.2 for +2.2 points). The table formats them, as it does \
+{"<column>": "currency:USD" | "ratio" | "pp"} — and give the table the numbers themselves: a percent as a fraction, \
+"ratio" (0.102 for 10.2%, 1.7 for +170%), a gap between two percentages in points (2.2 for +2.2 points). The table formats them, as it does \
 everywhere. A column of signals (a word saying what a row calls for) is drawn in colour with signals: \
 [{"name": "<column>", "from": "<column>", "tones": {"<word>": "good" | "warn" | "bad" | "info" | "neutral"}}] — or \
 worked out by the table itself: [{"name": "Signal", "rules": [{"when": [{"column", "op": > >= < <= = != contains, \

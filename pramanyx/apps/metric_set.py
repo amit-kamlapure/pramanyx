@@ -53,12 +53,13 @@ def _rate(unit: str) -> bool:
 
 
 def unit_of(unit: str) -> Optional[str]:
-    """A metric's unit as a canvas table writes it: money in dollars, a rate as a share; a count as a number."""
+    """A metric's unit as a canvas table writes it: money in dollars, a rate as a fraction (``ratio`` — 0.124 is 12.4%,
+    and 1.7 is 170%, never guessed from its size); a count as a number."""
     u = (unit or "").strip().lower()
     if u == "$" or u.startswith("usd") or u.startswith("currency"):
         return "currency:USD"
     if _rate(u):
-        return "percent"
+        return "ratio"
     return None
 
 
@@ -163,7 +164,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) 
                     move[k] = round((now - then) / then, 6) if then else None
             cname = f"{name}_change_pts" if _rate(unit) else f"{name}_change"
             cols[cname] = move
-            units[cname] = "pp" if _rate(unit) else "percent"
+            units[cname] = "pp" if _rate(unit) else "ratio"
         if whole:
             all_out = got[("all", name)]
             alls = {(_key(r, 1, None, True) if grain else ()): _num(r[1 if grain else 0])
@@ -182,7 +183,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) 
                     vs[k] = round(now / a, 6) if a else None
             vname = f"{name}_vs_all_pts" if _rate(unit) else f"{name}_share"
             cols[vname] = vs
-            units[vname] = "pp" if _rate(unit) else "percent"
+            units[vname] = "pp" if _rate(unit) else "ratio"
     order = list(cols)
     rows = [[*k, *[cols[c].get(k) for c in order]] for k in keys]
     return {"columns": [*head, *order], "rows": rows, "units": units, "labels": labels,

@@ -49,8 +49,8 @@ def test_metrics_side_by_side_against_the_week_before_and_the_store():
     assert jeans["revenue_share"] == pytest.approx(200 / 300)
     # a group of the week before only is not a row of this week's
     assert "Shorts" not in rows
-    assert out["units"]["revenue"] == "currency:USD" and out["units"]["return_rate"] == "percent"
-    assert out["units"]["return_rate_change_pts"] == "pp" and out["units"]["revenue_change"] == "percent"
+    assert out["units"]["revenue"] == "currency:USD" and out["units"]["return_rate"] == "ratio"
+    assert out["units"]["return_rate_change_pts"] == "pp" and out["units"]["revenue_change"] == "ratio"
     # each other metric reads the category through its own links; the whole is read without a split
     assert ("return_rate", ("return_rate_path.category",), None, "2026-11-22", "2026-11-29") in asked
     assert ("return_rate", (), None, "2026-11-22", "2026-11-29") in asked
