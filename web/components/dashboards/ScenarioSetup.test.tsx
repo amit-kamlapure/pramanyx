@@ -9,7 +9,7 @@ import { ScenarioCompareSetup } from "@/components/dashboards/ScenarioSetup";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
 
 const spec = {
-  root: "c", elements: { c: { type: "Cockpit", props: { title: "What-if" }, children: [] } },
+  elements: {},
   values: {
     price: { label: "List price change (%)", kind: "number", value: 0, from: { by: "reader", slider: { min: -20, max: 20, step: 1, unit: "number" } } },
     horizon: { label: "Months ahead", kind: "number", value: 6, from: { by: "reader", options: [1, 3, 6, 12] } },
