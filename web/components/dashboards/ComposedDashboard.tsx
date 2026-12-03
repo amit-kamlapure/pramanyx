@@ -555,6 +555,30 @@ function PageName({ label, onDone }: { label: string; onDone: (next: string | nu
   );
 }
 
+/** What is drawn at its own size on a canvas the builder draws smaller (`Fit · 60%`): the row of pages, so it reads — and
+ *  sits — as the Data view's does, at any fit (2026-12-03, the user: the move between the two "a bit off… on the upper
+ *  side"; a peer product's tabs never shrink). Undone around it, with the room it takes kept below it. */
+function FullSize({ children }: { children: React.ReactNode }) {
+  const scale = useContext(CanvasScale);
+  const inner = useRef<HTMLDivElement>(null);
+  const [h, setH] = useState(0);
+  useEffect(() => {
+    const el = inner.current;
+    if (!el || !(scale < 1)) return;
+    const measure = () => setH(el.offsetHeight);
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [scale]);
+  if (!(scale < 1)) return <>{children}</>;
+  return (
+    <div data-testid="full-size" style={{ height: h ? h / scale : undefined }}>
+      <div ref={inner} style={{ transform: `scale(${1 / scale})`, transformOrigin: "0 0", width: `${scale * 100}%` }}>{children}</div>
+    </div>
+  );
+}
+
 /** The builder's Data tab, first in the row of pages (2026-11-19): the data that backs the dashboard, on a view of its own —
  *  a tab as the pages are, the same one the Data view draws, so moving between the two moves nothing above them
  *  (2026-12-03, the user, of a peer product's: "absolutely clean"). */
@@ -587,6 +611,7 @@ function DashboardTabs({ element, children, bindings }: ComponentRenderProps<{ v
   if (asked && asked.n !== took) { setTook(asked.n); if (tabs.some(t => t.name === asked.name)) setOpen(asked.name); }
   return (
     <Tabs value={shown} onValueChange={v => { if (v !== DATA_TAB) setOpen(String(v)); }}>
+      <FullSize>
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
         <TabsList>
           <DataTabDoor />
@@ -622,6 +647,7 @@ function DashboardTabs({ element, children, bindings }: ComponentRenderProps<{ v
           </DropdownMenu.Root>
         )}
       </div>
+      </FullSize>
       <FiltersShutStrip under="pages" hasPages />
       {readerHere && <div style={{ margin: "8px 0" }}><ReaderBar /></div>}
       {children}
@@ -638,6 +664,7 @@ function FirstPageDoor() {
   // "Overview") — 2026-12-03, the app screens' reference: "Data | Summary | +": the way to its data, the page, + for another
   return (
     <Tabs value="overview">
+      <FullSize>
       <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
         <TabsList>
           <DataTabDoor />
@@ -648,6 +675,7 @@ function FirstPageDoor() {
           <Icon name="plus" size={13} />
         </Button>
       </div>
+      </FullSize>
     </Tabs>
   );
 }
