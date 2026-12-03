@@ -17,7 +17,7 @@ import { readVegaTokens } from "@/components/charts/vega/config";
 import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { appCall, type QueryShown } from "@/lib/api";
 import { withArgRefs } from "@/lib/dashboards/argRefs";
-import { shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
+import { keepRows, shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
 import { isOtherKind, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
 import { Chart } from "@/components/Chart";
 import { TYPE_TO_HINT, type ChartType } from "@/components/charts/chartTypeInference";
@@ -121,7 +121,9 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
     const cols = [shown.x, ...(shown.split ? [shown.split] : []), shown.series[0]?.column ?? ""];
     const plain = !shown.summed && !shown.running && (!viz.transform || viz.transform === "none")
       && shown.series.length === 1 && cols.every(c => c && at(c) >= 0);
-    return plain ? { columns: cols, rows: answer.rows.map(r => cols.map(c => r[at(c)])) } : queryGrid(every, shown);
+    // the rows the view keeps, as every other way it is drawn keeps them
+    const kept = keepRows(answer.columns, answer.rows, shown.where);
+    return plain ? { columns: cols, rows: kept.map(r => cols.map(c => r[at(c)])) } : queryGrid(every, shown);
   }, [every, answer, shown, viz]);
   const spec = useMemo(() => {
     if (!shaped || shaped.as === "table" || shaped.as === "figure" || anyKind) return null;

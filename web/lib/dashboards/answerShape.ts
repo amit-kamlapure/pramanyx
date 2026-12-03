@@ -7,7 +7,7 @@
  * measure, a split's top few values, a running total — and what only a new query could say (another date bucket, a
  * calculation over the rows, the rows summed) is not pretended: the editor says it needs the question asked again.
  */
-import type { QueryChartPoint, QueryShaped, QueryShown, TypedColumn } from "@/lib/api";
+import type { FigureFrom, QueryChartPoint, QueryShaped, QueryShown, RowCondition, TypedColumn } from "@/lib/api";
 import type { VizConfig } from "@/components/charts/vizConfig";
 import type { ChartType } from "@/components/charts/chartTypeInference";
 import { classifyColumns } from "@/components/charts/columnRoles";
@@ -65,6 +65,39 @@ function order(a: unknown, b: unknown): number {
 
 type Transform = VizConfig["transform"];
 
+/** Whether a row's value holds a condition: numbers compared as numbers, a day as its day, yes/no and words as written. */
+function holds(v: unknown, c: RowCondition): boolean {
+  const a = num(v), b = num(c.value);
+  if (a !== null && b !== null) {
+    return c.op === "=" ? a === b : c.op === "!=" ? a !== b : c.op === ">" ? a > b : c.op === ">=" ? a >= b : c.op === "<" ? a < b : a <= b;
+  }
+  const as = v === null || v === undefined ? "" : String(v).toLowerCase();
+  const bs = String(c.value).toLowerCase();
+  return c.op === "=" ? as === bs : c.op === "!=" ? as !== bs : c.op === ">" ? as > bs : c.op === ">=" ? as >= bs : c.op === "<" ? as < bs : as <= bs;
+}
+
+/** The rows a view keeps: each condition on one of its query's columns holds (one naming a column the query does not
+ *  return keeps nothing — never every row as if it held). */
+export function keepRows(names: string[], rows: unknown[][], where: RowCondition[] | undefined): unknown[][] {
+  if (!where?.length) return rows;
+  const at = where.map(c => names.indexOf(c.column));
+  if (at.some(i => i < 0)) return [];
+  return rows.filter(r => where.every((c, k) => holds(r[at[k]], c)));
+}
+
+/** A figure's value from its rows' values (nulls left out): summed, averaged — by a weight when one is given — the
+ *  smallest, the largest, or how many rows. */
+export function figureOf(values: (number | null)[], from: Exclude<FigureFrom, "first">, weights?: (number | null)[]): number | null {
+  const kept = values.map((v, i) => ({ v, w: weights ? weights[i] : 1 })).filter((x): x is { v: number; w: number } => x.v !== null && x.w !== null);
+  if (from === "count") return kept.length;
+  if (!kept.length) return null;
+  if (from === "sum") return kept.reduce((a, x) => a + x.v, 0);
+  if (from === "min") return Math.min(...kept.map(x => x.v));
+  if (from === "max") return Math.max(...kept.map(x => x.v));
+  const w = kept.reduce((a, x) => a + x.w, 0);
+  return w === 0 ? null : kept.reduce((a, x) => a + x.v * x.w, 0) / w;
+}
+
 /** A transform an answer's chart offered (`resolveSpec.ts` `transformBlocks`), over each series' points in order, with
  *  the same edges: a change is null where the place before is missing or zero, a share null on a zero total, a rolling
  *  mean null until its three are there, a cumulative total carries on over a gap. */
@@ -104,6 +137,9 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
   const names = columns.map(c => c.name);
   const at = (n: string) => names.indexOf(n);
   const said: string[] = [];
+  const missing = (s.where ?? []).filter(c => at(c.column) < 0).map(c => c.column);
+  if (missing.length) said.push(`It keeps only rows where ${missing.join(", ")} holds, which the query does not return: nothing is kept.`);
+  rows = keepRows(names, rows, s.where);
   if (s.as === "table") {
     const picked = s.columns.filter(c => at(c) >= 0);
     const shown = picked.length ? picked : names;
@@ -122,8 +158,14 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
     // read a weekly series' FIRST week: "Two different Figure modules on the same app?") — the period said by its grain.
     const di = columns.findIndex(c => kindOf(c.type) === "date" || kindOf(c.type) === "time" || /^period$/i.test(c.name));
     // Periods that repeat (the answer is split by something else as well) are not one series: the first row, said.
+    // its rows added up, as the person chose (2026-12-03)
+    if (s.from && s.from !== "first" && (ci >= 0 || s.from === "count")) {
+      const wi = s.weight ? at(s.weight) : -1;
+      const value = figureOf(rows.map(r => (ci >= 0 ? num(r[ci]) : 0)), s.from, s.from === "avg" && wi >= 0 ? rows.map(r => num(r[wi])) : undefined);
+      return { as: "figure", value, label, said, ...(fmt && s.from !== "count" ? { format: fmt } : {}) };
+    }
     const periods = di >= 0 ? rows.map(r => String(r[di])) : [];
-    if (ci >= 0 && di >= 0 && rows.length > 1 && new Set(periods).size === periods.length) {
+    if (s.from !== "first" && ci >= 0 && di >= 0 && rows.length > 1 && new Set(periods).size === periods.length) {
       const dated = rows.filter(r => r[di] !== null && r[di] !== undefined && num(r[ci]) !== null)
         .sort((a, b) => order(a[di], b[di]));
       const last = dated[dated.length - 1];

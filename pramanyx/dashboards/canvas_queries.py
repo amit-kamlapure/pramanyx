@@ -97,6 +97,11 @@ def check(connection_id: str, spec: Any, *, schema: Optional[str] = None) -> lis
             if column not in have:
                 said.append(f'A click on "{key}" sets "{value}" to "{column}", which the query "{p.get("query")}" does not '
                             f'return. It returns: {", ".join(have) or "no columns"}.')
+        for c in (shown.get("where") or []) if have is not None else ():
+            column = c.get("column") if isinstance(c, dict) else None
+            if column not in have:
+                said.append(f'The view "{key}" keeps only rows where "{column}" holds, which the query "{p.get("query")}" does '
+                            f'not return. It returns: {", ".join(have) or "no columns"}.')
         if have is None or shown.get("as") == "table":
             continue
         named = []

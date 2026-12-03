@@ -3117,7 +3117,19 @@ export interface QueryShown {
   beside?: { column: string; words: string; format: string } | null;
   /** How a figure's value is written: money, percent or number. */
   format?: string;
+  /** Only the rows where each holds — a view's own narrowing of its query's rows, before anything is drawn (2026-12-03:
+   *  a cohort's "best month-3 retention" is the month-3 rows' largest share). */
+  where?: RowCondition[];
+  /** A figure from its rows: the first, the latest period's (unset), or them added up — summed, averaged, the smallest,
+   *  the largest, or counted. */
+  from?: FigureFrom;
+  /** An average weighted by this column: a per-customer value weighted by the customers it is of. */
+  weight?: string;
 }
+
+export type RowOp = "=" | "!=" | ">" | ">=" | "<" | "<=";
+export interface RowCondition { column: string; op: RowOp; value: string | number | boolean }
+export type FigureFrom = "first" | "sum" | "avg" | "min" | "max" | "count";
 
 export interface QueryChartPoint { x: string | number | null; s: string; v: number | null }
 

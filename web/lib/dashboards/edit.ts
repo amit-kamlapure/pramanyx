@@ -987,6 +987,22 @@ export function duplicate(spec: unknown, key: string): { spec: DashboardSpec; ke
   const made = clone(key);
   const at = s.elements[parent].children.indexOf(key);
   s.elements[parent].children.splice(at + 1, 0, made);
+  // on a grid, the copy is set down under the original, in the first rows free there (2026-12-03: a copy with no place
+  // fell below everything, out of sight)
+  const o = s.elements[key].props;
+  if (typeof o.x === "number" && typeof o.y === "number" && typeof o.w === "number" && typeof o.h === "number") {
+    const box = { x: o.x, y: o.y, w: o.w, h: o.h };
+    const others = s.elements[parent].children.filter(k => k !== made).map(k => s.elements[k]?.props ?? {})
+      .filter(p => typeof p.x === "number" && typeof p.y === "number" && typeof p.w === "number" && typeof p.h === "number") as
+      { x: number; y: number; w: number; h: number }[];
+    let y = box.y + box.h;
+    for (let guard = 0; guard < 500; guard++) {
+      const hit = others.filter(b => b.x < box.x + box.w && box.x < b.x + b.w && b.y < y + box.h && y < b.y + b.h);
+      if (!hit.length) break;
+      y = Math.max(...hit.map(b => b.y + b.h));
+    }
+    s.elements[made].props = { ...s.elements[made].props, x: box.x, y };
+  }
   return { spec: s, key: made };
 }
 

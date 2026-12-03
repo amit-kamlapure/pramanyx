@@ -11,9 +11,11 @@
  */
 import { useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { PIECE_GROUPS } from "@/components/dashboards/PiecePicker";
+import { withUniqueKeys } from "@/lib/listKeys";
 import { CARRIED_TYPE, boxKindOf, carry, type Carried } from "@/lib/dashboards/placing";
 
 const ICON: Record<string, IconName> = {
@@ -39,24 +41,23 @@ export function PiecePalette({ onPickUp }: {
     <div data-testid="piece-palette" style={{ display: "flex", flexDirection: "column", gap: 10, padding: "8px 10px" }}>
       <Input aria-label="Find a piece" placeholder="Find a piece" value={find} onChange={e => setFind(e.target.value)} />
       <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Drag a piece onto the canvas, or click it, then click where it goes.</div>
-      {groups.map(g => (
-        <div key={g.group} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      {withUniqueKeys(groups, g => g.group).map(([gk, g]) => (
+        <div key={gk} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <div className="aug-label" style={{ color: "var(--t3)" }}>{g.group}</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-            {g.pieces.map(p => {
+            {withUniqueKeys(g.pieces, p => p.kind).map(([pk, p]) => {
               const c = carriedOf(p.kind, g.group);
               return (
-                <button key={p.kind} type="button" draggable data-testid="palette-piece" data-piece={p.kind} title={p.says}
+                <Button key={pk} variant="outline" draggable data-testid="palette-piece" data-piece={p.kind} title={p.says}
                   aria-label={`${p.label}: drag onto the canvas, or click and then click where it goes`}
                   onDragStart={e => { carry(c); e.dataTransfer.setData(CARRIED_TYPE, p.kind); e.dataTransfer.effectAllowed = "copy"; }}
                   onClick={() => { carry(c); onPickUp?.(c); }}
                   className="aug-fs-sm"
-                  style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4, padding: "8px 8px 7px", minHeight: 54,
-                    background: "var(--bg-2)", border: "1px solid var(--card-edge)", borderRadius: "var(--r3)", color: "var(--t1)",
-                    cursor: "grab", textAlign: "left", font: "inherit" }}>
+                  style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "flex-start", gap: 4,
+                    padding: "8px 8px 7px", height: "auto", minHeight: 54, whiteSpace: "normal", cursor: "grab", textAlign: "left" }}>
                   <Icon name={ICON[p.kind] ?? "plus"} size={15} />
                   <span style={{ lineHeight: 1.2 }}>{p.label}</span>
-                </button>
+                </Button>
               );
             })}
           </div>

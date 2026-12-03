@@ -1181,8 +1181,10 @@ function MoveGrip({ cell, elementKey, onMove, place }: {
       <span data-testid="move-grip" title={place ? "Drag to place it on the grid, or beside a piece in another section" : "Drag to move it beside another piece"}
         onPointerDown={down}
         style={{ position: "absolute", left: 0, top: 0, right: 112, height: 34, zIndex: 2, cursor: "grab", touchAction: "none" }}>
-        <span aria-hidden="true" className="aug-fs-xs" style={{ position: "absolute", left: 4, top: 4, lineHeight: 1, letterSpacing: -1,
-          color: "var(--t3)", border: "1px solid var(--b1)", borderRadius: "var(--r2)", padding: "1px 2px", background: "var(--bg-2)" }}>⋮⋮</span>
+        {/* a slim handle at the top centre, as a selected piece's edges are drawn — never over the title's first letters
+            (2026-12-03: "hort heatmap", "stomer cohorts") */}
+        <span aria-hidden="true" data-testid="move-grip-handle" style={{ position: "absolute", left: "calc(50% + 56px)", top: 3, transform: "translateX(-50%)",
+          width: 28, height: 5, borderRadius: 3, background: "var(--b2, var(--b1))" }} />
       </span>
       {landing && typeof document !== "undefined" && createPortal(
         <span data-testid="move-marker" aria-hidden="true" style={{ position: "fixed", zIndex: 50, pointerEvents: "none", width: 3, borderRadius: 2,

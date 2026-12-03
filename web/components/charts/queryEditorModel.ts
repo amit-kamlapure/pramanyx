@@ -21,7 +21,7 @@ import type { VizEditorModel, VizFieldKind, VizSelectOption, VizValueColor } fro
 import type { VizConfig } from "@/components/charts/vizConfig";
 import { readVegaTokens } from "@/components/charts/vega/config";
 import { AGGS, BUCKETS, MAX_SERIES, MAX_TOP, kindOf, setupAs } from "@/components/dashboards/QuerySetup";
-import type { QueryAgg, QueryBucket, QueryShaped, QueryShown, QueryShownAs, QuerySegments, TypedColumn } from "@/lib/api";
+import type { FigureFrom, QueryAgg, QueryBucket, QueryShaped, QueryShown, QueryShownAs, QuerySegments, RowOp, TypedColumn } from "@/lib/api";
 import { SERIES_SLOTS } from "@/lib/dashboards/catalog";
 import { isOtherKind, queryGrid, seriesColours, xText } from "@/lib/dashboards/queryChart";
 import { NEEDS_ASKING, rowsOnly } from "@/lib/dashboards/answerShape";
@@ -108,6 +108,27 @@ function valuesOf(shaped: QueryShaped | null, column: string): string[] {
   return [...new Set(shaped.rows.map(r => r[at]).filter(v => v !== null && v !== undefined && v !== "").map(v => String(v)))].slice(0, 24);
 }
 
+/** How a figure is read from its rows: the latest period's (or the first row), or the rows added up. */
+const FIGURE_FROM: VizSelectOption[] = [
+  { v: "", t: "The latest period's, else the first row" }, { v: "first", t: "The first row" }, { v: "sum", t: "Their sum" },
+  { v: "avg", t: "Their average" }, { v: "min", t: "The smallest" }, { v: "max", t: "The largest" }, { v: "count", t: "How many rows" },
+];
+
+const PERIOD_STEP = /(^|_)(period_index|period|age|month_number|week_number|months_since|weeks_since|days_since|index|tenure)(_|$)/i;
+const SHARE = /(^|_)(share|rate|retention|pct|percent|ratio)(_|$)/i;
+
+/** A grid's roles read off its columns (2026-12-03: "Cohorts" chosen drew Cohort along the bottom, Period Index as the
+ *  value, nothing coloured): the steps since a start along the bottom, the start (a cohort's day) as what splits it,
+ *  a share — else the last number — as the value. Roles the columns do not offer are left as they were. */
+export function gridRoles(shown: QueryShown, columns: TypedColumn[]): QueryShown {
+  const numbers = columns.filter(c => kindOf(c.type) === "number");
+  const step = numbers.find(c => PERIOD_STEP.test(c.name) && !/^period$/i.test(c.name));
+  const start = columns.find(c => kindOf(c.type) === "date" && !/^period$/i.test(c.name)) ?? columns.find(c => kindOf(c.type) === "text");
+  const value = numbers.find(c => c !== step && SHARE.test(c.name)) ?? [...numbers].reverse().find(c => c !== step);
+  if (!step || !start || !value) return shown;
+  return { ...shown, x: step.name, bucket: "", split: start.name, series: [{ column: value.name, agg: shown.series[0]?.agg ?? "sum" }] };
+}
+
 export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
   const { draft, columns, shaped, commit, texts, setText, colors = null, dataset, title } = input;
   const ro = input.rowsOnly ?? null;
@@ -147,7 +168,8 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
       commit({ shown: settle(setupAs(shown, v as QueryShownAs, columns)), viz: kept });
     } else {
       const { view: _v, ...kept } = viz;
-      commit({ shown: chart ? shown : settle(setupAs(shown, "bar", columns)), viz: { ...kept, type: v as ChartType } });
+      const base = chart ? shown : settle(setupAs(shown, "bar", columns));
+      commit({ shown: v === "cohort" || v === "heatmap" ? gridRoles(base, columns) : base, viz: { ...kept, type: v as ChartType } });
     }
   };
 
@@ -300,6 +322,21 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
       signalColumns: columns.map(opt), signalValues: (column: string) => valuesOf(shaped, column),
     } : {}),
     ...(shown.as === "figure" && !pivot ? { figureLabel: shown.label, setFigureLabel: (v: string) => put({ label: v.slice(0, 60) }) } : {}),
+    // a figure from its rows, and the rows a view keeps (2026-12-03) — read off the rows drawn, nothing asked again
+    ...(shown.as === "figure" && !pivot ? {
+      figureFromValue: shown.from ?? "", figureFromOptions: FIGURE_FROM,
+      setFigureFrom: (v: string) => put({ from: (v || undefined) as FigureFrom | undefined, ...(v === "avg" ? {} : { weight: undefined }) }),
+      weightValue: shown.weight ?? "", setWeight: (v: string) => put({ weight: v || undefined }),
+      weightOptions: [{ v: "", t: "Each row alike" }, ...columns.filter(c => kindOf(c.type) === "number").map(opt)],
+    } : {}),
+    rowConditions: (shown.where ?? []).map(c => ({ column: c.column, op: c.op, value: String(c.value) })),
+    rowColumns: columns.map(opt),
+    setRowConditions: (v: { column: string; op: string; value: string }[]) => put({
+      where: v.length ? v.map(c => ({ column: c.column, op: c.op as RowOp,
+        // a number typed for a number column is kept as a number; yes and no as yes and no
+        value: kindOf(typeOf(c.column)) === "number" && c.value.trim() !== "" && Number.isFinite(Number(c.value)) ? Number(c.value)
+          : /^(true|false)$/i.test(c.value.trim()) ? c.value.trim().toLowerCase() === "true" : c.value })) : undefined,
+    }),
     onDownload: ro?.onDownload ?? null,
   };
 }

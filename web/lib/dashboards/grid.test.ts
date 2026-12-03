@@ -235,12 +235,16 @@ describe("free placement on a section's grid", () => {
     expect(placed(s, "chart")).toEqual({ x: undefined, y: undefined, w: 10, h: 6 });
   });
 
-  it("a duplicate, or an element moved to another section, arrives without a place and flows into the first room", async () => {
+  it("a duplicate is set down under its original, clear of every placed piece; one moved elsewhere flows into the first room", async () => {
     const { duplicate, moveCardToNewSection } = await import("@/lib/dashboards/edit");
     const s = regrid(objectDashboard(), "figure-0", { w: 3, h: 3, x: 1, y: 1 }, drawn);
     const copy = duplicate(s, "figure-0");
-    expect(placed(copy.spec, copy.key!).x).toBeUndefined();
+    // 2026-12-03: a copy with no place fell below everything, out of sight
+    expect(placed(copy.spec, copy.key!)).toMatchObject({ x: 1, y: 4, w: 3, h: 3 });
     expect(issues(copy.spec)).toEqual([]);
+    const blocked: Spec = JSON.parse(JSON.stringify(s));
+    blocked.elements.chart.props = { ...blocked.elements.chart.props, x: 1, y: 4, w: 6, h: 5 };
+    expect(placed(duplicate(blocked, "figure-0").spec, "figure-0-2").y).toBe(15);   // under the chart, then the table
     const moved = moveCardToNewSection(s, "figure-0", "Elsewhere");
     expect(placed(moved, "figure-0").x).toBeUndefined();
   });

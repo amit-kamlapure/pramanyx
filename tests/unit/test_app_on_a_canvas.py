@@ -115,6 +115,11 @@ def test_a_drafts_queries_are_run_and_each_view_held_to_the_columns_its_query_re
         'A click on "v" sets "how_many" to "count", which the query "orders" does not return. It returns: status, orders.']
     spec["elements"]["v"]["props"]["on_click"] = {"do": "values", "set": {"which": "status", "how_many": "orders"}}
     assert canvas_queries.check(CONN, spec) == []
+    # a view's own rows: each condition on a column the query returns
+    spec["elements"]["v"]["props"]["shown"]["where"] = [{"column": "state", "op": "=", "value": "x"}]
+    assert any('keeps only rows where "state" holds' in s for s in canvas_queries.check(CONN, spec))
+    spec["elements"]["v"]["props"]["shown"]["where"] = [{"column": "status", "op": "=", "value": "Complete"}]
+    assert canvas_queries.check(CONN, spec) == []
     spec["queries"]["orders"]["args"]["object_type"] = "no_such_entity"
     assert any(s.startswith('The query "orders" was refused:') for s in canvas_queries.check(CONN, spec))
 

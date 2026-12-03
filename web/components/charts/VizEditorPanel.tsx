@@ -188,6 +188,17 @@ export interface VizEditorModel {
   // A figure: the one value, and the words under it
   figureLabel?: string;
   setFigureLabel?: (v: string) => void;
+  /** A figure from its rows: the first, the latest period's, or them added up; an average's weight. */
+  figureFromValue?: string;
+  figureFromOptions?: VizSelectOption[];
+  setFigureFrom?: (v: string) => void;
+  weightValue?: string;
+  weightOptions?: VizSelectOption[];
+  setWeight?: (v: string) => void;
+  /** Only the rows where each condition holds, on the query's own columns (2026-12-03). */
+  rowConditions?: { column: string; op: string; value: string }[];
+  rowColumns?: VizSelectOption[];
+  setRowConditions?: (v: { column: string; op: string; value: string }[]) => void;
   // Export
   onDownload?: (() => void) | null;
 }
@@ -220,6 +231,46 @@ function Select({ value, options, onChange, leading, label }: {
 /** Words typed into the panel: kept as they are typed, where the caller saves each change; on leaving the field otherwise. */
 function TextInput({ value, placeholder, onChange, label }: { value: string; placeholder?: string; onChange: (v: string) => void; label?: string }) {
   return <Input aria-label={label} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
+}
+
+const ROW_OPS: VizSelectOption[] = [{ v: "=", t: "is" }, { v: "!=", t: "is not" }, { v: ">", t: "is over" },
+  { v: ">=", t: "is at least" }, { v: "<", t: "is under" }, { v: "<=", t: "is at most" }];
+
+/** Only the rows where each condition holds — a view's own narrowing of its query's rows (2026-12-03): a figure of the
+ *  month-3 rows' largest share, a table of one cohort. Each condition a column, how it compares, and the value. */
+function RowsWhere({ conditions, columns, onChange }: {
+  conditions: { column: string; op: string; value: string }[]; columns: VizSelectOption[];
+  onChange: (v: { column: string; op: string; value: string }[]) => void;
+}) {
+  const put = (i: number, patch: Partial<{ column: string; op: string; value: string }>) =>
+    onChange(conditions.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+  return (
+    <Channel title="Only rows where" testid="viz-rows-where"
+      add={columns.length ? (
+        <AddField title="Only rows where" options={columns} onPick={(v) => onChange([...conditions, { column: v, op: "=", value: "" }])} />
+      ) : undefined}>
+      {conditions.length === 0 && <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Every row the query returns.</span>}
+      {conditions.map((c, i) => (
+        <div key={`${c.column}-${i}`} data-testid="viz-row-condition" style={{ display: "grid", gridTemplateColumns: "minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) auto", gap: 4, alignItems: "center" }}>
+          <Select label="The column" value={c.column} options={columns} onChange={(v) => put(i, { column: v })} />
+          <Select label="How it compares" value={c.op} options={ROW_OPS} onChange={(v) => put(i, { op: v })} />
+          <RowValue value={c.value} onChange={(v) => put(i, { value: v })} />
+          <Button variant="ghost" size="icon-sm" aria-label={`Take the condition on ${c.column} off`} onClick={() => onChange(conditions.filter((_, j) => j !== i))}>
+            <Icon name="close" size={12} />
+          </Button>
+        </div>
+      ))}
+    </Channel>
+  );
+}
+
+/** A condition's value: kept when the person leaves the field, so the view is not drawn again per letter. */
+function RowValue({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) { setSeen(value); setText(value); }
+  return <Input aria-label="The value it compares with" value={text} placeholder="value" onChange={(e) => setText(e.target.value)}
+    onBlur={() => { if (text !== value) onChange(text); }} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />;
 }
 
 /** A label above its control (the stacked layout the properties use). */
@@ -724,6 +775,16 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
             {figure && model.setFigureLabel && (
               <Field label="Said under it"><TextInput label="Said under the figure" value={model.figureLabel ?? ""} placeholder="The figure's label" onChange={model.setFigureLabel} /></Field>
             )}
+            {figure && model.figureFromOptions && model.setFigureFrom && (
+              <Field label="From its rows">
+                <Select label="A figure from its rows" value={model.figureFromValue ?? ""} options={model.figureFromOptions} onChange={model.setFigureFrom} />
+              </Field>
+            )}
+            {figure && model.figureFromValue === "avg" && model.weightOptions && model.setWeight && (
+              <Field label="Weighted by">
+                <Select label="The average weighted by" value={model.weightValue ?? ""} options={model.weightOptions} onChange={model.setWeight} />
+              </Field>
+            )}
           </Channel>
         )}
 
@@ -846,6 +907,10 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
               options={[["", "Auto"], ["value", "Largest first"], ["label", "By name"]]} />
             <Field label="Show"><Select label="How many bars" value={model.topValue} options={model.topOptions} onChange={model.setTop} /></Field>
           </Channel>
+        )}
+
+        {model.rowConditions && model.setRowConditions && model.rowColumns && model.view !== "pivot" && (
+          <RowsWhere conditions={model.rowConditions} columns={model.rowColumns} onChange={model.setRowConditions} />
         )}
 
         {model.view !== "pivot" && model.transformOptions.length > 0 && (
