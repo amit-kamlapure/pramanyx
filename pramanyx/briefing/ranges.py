@@ -163,6 +163,36 @@ def _year_on(d: date) -> date:
         return d.replace(year=d.year + 1, day=28)
 
 
+def _whole_months(start: date, end: date) -> int:
+    """How many whole calendar months ``[start, end)`` is — 0 when it is not whole months (it starts or ends mid-month)."""
+    if start.day != 1 or end.day != 1 or end <= start:
+        return 0
+    return (end.year - start.year) * 12 + end.month - start.month
+
+
+def _months_back(first: date, n: int) -> date:
+    """The 1st of the month ``n`` months before ``first`` (a 1st)."""
+    y, m = divmod(first.year * 12 + first.month - 1 - n, 12)
+    return date(y, m + 1, 1)
+
+
+def _before(start: date, end: date) -> tuple[date, date, Optional[date], Optional[date], str]:
+    """What a custom range ``[start, end)`` is compared with, and the period word it is read as.
+
+    Back to back, as the user set it (2026-10-08): the span just before it, with no day between. A range of whole
+    calendar months — November, or January to March, marked by two of a canvas's days — is compared with the same number
+    of whole months just before it (October; October to December) and the same months a year earlier, as a month
+    picked by name is (2026-12-04: the Metrics app's From / Up to read November against 2–31 October). Any other range is
+    compared with the same number of days just before it, and the same weekdays 52 weeks earlier."""
+    months = _whole_months(start, end)
+    if months:
+        year_ago = (None, None) if months == 12 else (_year_back(start), _year_back(end))
+        return _months_back(start, months), start, year_ago[0], year_ago[1], "month" if months == 1 else "range"
+    shift = end - start
+    year = timedelta(days=364)
+    return start - shift, end - shift, start - year, end - year, "range"
+
+
 def _unit_start(unit: str, d: date, fiscal: int) -> date:
     """The first day of the day, week (Monday), month or (fiscal) year holding ``d``."""
     if unit == "day":
@@ -345,6 +375,13 @@ def _phrases(spec: RangeSpec) -> dict:
     elif spec.preset == "year_to_date":
         covers = f"the year to date, {_span(spec.start, spec.end)}"
         against = f"the same span a year earlier, {_span(spec.previous_start, spec.previous_end)}"
+    elif months := _whole_months(spec.start, spec.end):
+        if months == 1:
+            covers = f"{spec.start.strftime('%B %Y')}, {_span(spec.start, spec.end)}"
+            against = f"{spec.previous_start.strftime('%B %Y')}, {_span(spec.previous_start, spec.previous_end)}"
+        else:
+            covers = f"{_span(spec.start, spec.end)} ({months} months)"
+            against = f"the {months} months before, {_span(spec.previous_start, spec.previous_end)}"
     else:
         days = f"{spec.days} day{'s' if spec.days != 1 else ''}"
         covers = f"{_span(spec.start, spec.end)} ({days})"
@@ -379,6 +416,12 @@ def compared_word(spec: RangeSpec) -> str:
         return f"the same days of {spec.previous_start.strftime('%B')}"
     if spec.preset == "year_to_date":
         return "the same span a year earlier"
+    months = _whole_months(spec.start, spec.end)
+    if months == 1:
+        same_year = spec.previous_start.year == spec.start.year
+        return spec.previous_start.strftime("%B" if same_year else "%B %Y")
+    if months:
+        return f"the {months} months before"
     return "the span before it"
 
 
@@ -464,9 +507,8 @@ def resolve_range(preset: Optional[str] = None, *, start: Optional[date] = None,
         # ends 2 days before today because of a 2-day settling lag", of a range ending in 2018).
         if start <= ended < e - timedelta(days=1):
             e = ended + timedelta(days=1)
-        shift = e - start
-        year = timedelta(days=364)
-        return RangeSpec("custom", start, e, start - shift, e - shift, start - year, e - year, as_of=today,
+        ps, pe, ly_s, ly_e, period = _before(start, e)
+        return RangeSpec("custom", start, e, ps, pe, ly_s, ly_e, as_of=today, period=period,
                          lag_days=0, lag_source="data_ended", data_through=ended, data_ended=True,
                          data_from=edge.get("from"), still_moving=tuple(still_moving), rewrites=tuple(rewrites), horizon=horizon,
                          edge_note=_ended_note(ended, edge, asked_to=end if e <= end else None)), ""
@@ -479,9 +521,8 @@ def resolve_range(preset: Optional[str] = None, *, start: Optional[date] = None,
                               held_by=tuple(edge.get("held_by") or ()), tables=dict(edge.get("tables") or {}),
                               fell_back=None, asked_to=end)
             e = complete + timedelta(days=1)
-    shift = e - start                               # back to back: the same days just before
-    year = timedelta(days=364)
-    return RangeSpec("custom", start, e, start - shift, e - shift, start - year, e - year,
+    ps, pe, ly_s, ly_e, period = _before(start, e)  # back to back: the same days, or whole months, just before
+    return RangeSpec("custom", start, e, ps, pe, ly_s, ly_e, period=period,
                      data_through=through, edge_note=note, **common), ""
 
 
@@ -1382,11 +1423,15 @@ def earlier_ranges(spec: RangeSpec, n: int) -> list[tuple[date, date]]:
     monthly = spec.period == "month" or spec.preset == "month_to_date"
     yearly = spec.period == "year" or spec.preset == "year_to_date"
     whole_month = spec.period == "month" and not spec.under_way
+    # a custom range of whole months (a quarter marked by two days) steps back by whole months, staying on the 1st
+    months = _whole_months(spec.start, spec.end) if spec.preset == "custom" and not monthly else 0
     step = spec.start - spec.previous_start
     out = [(spec.start, spec.end)]
     s, e = spec.start, spec.end
     for _ in range(max(0, n - 1)):
-        if yearly:
+        if months:
+            s, e = _months_back(s, months), s
+        elif yearly:
             s, e = _year_back(s), _year_back(e)
         elif monthly:
             before = (s - timedelta(days=1)).replace(day=1)
@@ -1416,6 +1461,10 @@ def later_spec(spec: RangeSpec) -> Optional[RangeSpec]:
             end = start.replace(year=start.year + 1, day=28)
     elif spec.period == "month":
         end = (start + timedelta(days=32)).replace(day=1)
+    elif spec.preset == "custom" and (months := _whole_months(spec.start, spec.end)):
+        end = _months_back(start, -months)
+        return replace(spec, start=start, end=end, previous_start=spec.start, previous_end=spec.end,
+                       last_year_start=None, last_year_end=None, as_of=end + (spec.as_of - spec.end), edge_note="")
     else:
         end = start + (spec.end - spec.start)
     step = spec.start - spec.previous_start
