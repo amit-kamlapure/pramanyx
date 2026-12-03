@@ -80,4 +80,27 @@ describe("a view's click", () => {
     render(<ComposedDashboard spec={s} cards={[]} host={HOST} connectionId="thelook" dashboardId="thelook:groups" doors={{ onRefresh: vi.fn() }} />);
     expect(clicks.shown).toMatchObject({ columns: ["brand", "revenue"], sort: "brand", where: [{ column: "brand", op: "!=", value: "" }] });
   });
+
+  it("lets a selection go on a second click on what it holds; a value of the author's own is always held (2026-12-03)", () => {
+    const s = spec() as unknown as { values: Record<string, unknown>; elements: Record<string, { props: Record<string, unknown> }> };
+    // a shortlist's click picks a candidate, and the view keeps only its rows — the Weekly Merchandising Review's table
+    s.values = { ...s.values, focus: { label: "Focus", kind: "text", value: "", from: { by: "reader" } } };
+    s.elements.bars.props.on_click = { do: "value", value: "focus" };
+    s.elements.bars.props.shown = { ...(s.elements.bars.props.shown as object), where: [{ column: "step", op: "=", value: { value_from: "focus" } }] };
+    clicks.shown = null;
+    render(<ComposedDashboard spec={s} cards={[]} host={HOST} connectionId="thelook" dashboardId="thelook:focus" doors={{ onRefresh: vi.fn() }} />);
+    const where = () => (clicks.shown as { where: unknown[] }).where;
+    expect(where()).toEqual([]);                                     // nothing picked: every row
+    fireEvent.click(screen.getByTestId("a-bar"));
+    expect(where()).toEqual([{ column: "step", op: "=", value: "cart" }]);
+    fireEvent.click(screen.getByTestId("a-bar"));
+    expect(where()).toEqual([]);                                       // picked again: let go
+  });
+
+  it("keeps a value of the author's own on a second click", () => {
+    render(<ComposedDashboard spec={spec()} cards={[]} host={HOST} connectionId="thelook" dashboardId="thelook:funnel-w" doors={{ onRefresh: vi.fn() }} />);
+    fireEvent.click(screen.getByTestId("a-bar"));
+    fireEvent.click(screen.getByTestId("a-bar"));
+    expect(held()).toMatch(/^Cart/);
+  });
 });

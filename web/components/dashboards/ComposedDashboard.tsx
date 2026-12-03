@@ -1799,7 +1799,17 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
     if (!on || !key || !clickActs()) return;
     // a value that holds a day takes the day a period was clicked on — never the period's moment and zone
     const asHeld = (name: string, v: unknown) => (wire.values?.[name]?.kind === "date" && typeof v === "string" ? v.slice(0, 10) : v);
-    if (on.do === "value") { setValue(on.value, asHeld(on.value, value)); return; }
+    if (on.do === "value") {
+      const next = asHeld(on.value, value);
+      // a value its author left empty is a reader's selection: a click on what it holds lets it go (2026-12-03, the
+      // Weekly Merchandising Review: "select a candidate to filter the table… select it again to clear"); one with a
+      // value of its own (a review week) is always held
+      const own = wire.values?.[on.value]?.value;
+      const selection = own === undefined || own === null || own === "" || (Array.isArray(own) && !own.length);
+      const now = heldNow(valueOf(on.value));
+      setValue(on.value, selection && now !== undefined && now !== null && String(now) === String(next) ? null : next);
+      return;
+    }
     // each value to its column of what was clicked: a heatmap's cell sets its cohort and its period at once
     if (on.do === "values") {
       for (const [name, column] of Object.entries(on.set)) if (column in row) setValue(name, asHeld(name, row[column]));
