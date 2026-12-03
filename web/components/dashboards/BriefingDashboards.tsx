@@ -1361,7 +1361,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const viewed = useRef<HTMLDivElement>(null);
   const settled = !!data && !editing && !draft && !reading && !(fx.focus?.length) && Object.keys(checks).length > 0
     && Object.values(checks).every(c => c.status !== "reading");
-  useKeepPreview(viewed, connectionId, openId, data?.cockpit?.version ?? null, settled);
+  useKeepPreview(viewed, connectionId, openId, kept?.version ?? null, settled);
 
   if (list === null) {
     return <div className="aug-fs-sm" data-testid="dashboards-loading" style={{ color: "var(--t3)", padding: "24px 32px" }}>Reading your apps…</div>;
@@ -1905,7 +1905,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           onStarted={id => { choose(id); reload(); }}
           onDraft={list && chosen.slice("shared:".length, chosen.lastIndexOf("/")) === list.person
             ? () => choose(chosen.slice(chosen.lastIndexOf("/") + 1)) : undefined} />
-      ) : data && kept && kept.kind === "custom_app" && !kept.retired && data.cockpit_id === chosen ? (
+      ) : data && kept && kept.kind === "custom_app" && !kept.retired && openId === chosen ? (
         <>
           {inShell ? (
             <>
