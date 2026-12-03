@@ -197,7 +197,9 @@ export function Title({ title, right, muted = false }: { title: string; right?: 
   return (
     <>
       {(look.showTitle || right) && (
-        <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0, paddingRight: 64 }}>
+        // no room kept for the doors: they stand over the title's end, on the card's own fill, only while pointed at —
+        // a figure two columns wide named "Order…" for the 64 px they kept (2026-12-03, Fulfilment ops)
+        <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0 }}>
           {look.showTitle ? (
             <div className={muted ? "aug-fs-chrome" : "aug-fs-ui"} title={title} data-testid="tile-title" style={{
               flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
