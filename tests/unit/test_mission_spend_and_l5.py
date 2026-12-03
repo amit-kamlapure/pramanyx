@@ -252,5 +252,8 @@ def test_the_l5_agent_is_held_at_the_gate_without_a_standing_grant_and_runs_unde
     assert RA.authority_l5_check("refund", connection_id=conn)["can_grant"] is True
     assert RA.authority_table(connection_id=conn)["l5_n"] == A.L5_N
     monkeypatch.setattr("pramanyx.ontology.store.load_latest_ontology", lambda c, s: type("G", (), {"declared_actions": lambda self: [refund]})())
+    # the door's turn read on the test's own clock: the real one left the period the agent acted in (2026-12-03 — a
+    # month on, the agent may act again, and this asserted against the calendar rather than the code)
+    monkeypatch.setattr("pramanyx.actions.autonomy._now", lambda: NOW)
     turn = RR.act_record_mission(m.id)
     assert turn["acted"] is False and "already acted on" in turn["why"]
