@@ -400,7 +400,10 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   const why = !chosenEntry ? "" : HANDED.includes(chosenEntry.kind) ? (target ? "" : "There is no section to place it in.")
     : plan(chosenEntry.kind as Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer").why;
   // what the piece reads is asked only of a piece that reads objects
-  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown", "CustomApp", "QueryView"].includes(chosenEntry.kind);
+  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown", "CustomApp", "QueryView",
+    // nor what reads the canvas's values or the governed metrics, never an entity (2026-12-03: placing a Metrics ledger asked
+    // which entity it read, and offered "Case")
+    "ScenarioInputs", "ScenarioCompare", "MetricsLedger"].includes(chosenEntry.kind);
   // a box opened on a piece already known — dragged in from the palette, or a filter from the toolbar's — that asks nothing
   // more is placed at once, set up from there: never a second click on "Place it here" (2026-12-03). One that asks what
   // it reads, or which app, waits for that choice here.
