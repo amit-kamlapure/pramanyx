@@ -163,6 +163,9 @@ interface DashboardContextValue {
   /** The board study — the reader's focus, and where a click on a card's mark goes. */
   focus: DashboardFocus[];
   pick: ((cardId: string, p: ChartPick) => void) | null;
+  /** Whether a click on a piece acts as a reader's would: always when read; in the builder only with Alt — a click there
+   *  chooses the piece and reshapes nothing (the study's R4; 2026-12-03, choosing a funnel set its Step). */
+  clickActs: () => boolean;
   /** v20 — a right click on a mark, and the pages it offers to open already filtered to it. */
   drilling: Drilling | null;
   drill: ((next: Drilling | null) => void) | null;
@@ -1221,8 +1224,9 @@ function MoveGrip({ cell, elementKey, onMove, place }: {
         onPointerDown={down}
         style={{ position: "absolute", left: 0, top: 0, right: 112, height: 34, zIndex: 2, cursor: "grab", touchAction: "none" }}>
         {/* a slim handle at the top centre, as a selected piece's edges are drawn — never over the title's first letters
-            (2026-12-03: "hort heatmap", "stomer cohorts") */}
-        <span aria-hidden="true" data-testid="move-grip-handle" style={{ position: "absolute", left: "calc(50% + 56px)", top: 3, transform: "translateX(-50%)",
+            (2026-12-03: "hort heatmap", "stomer cohorts"), and clear of the top edge's resize bar above it (−4 to 3 px): a
+            handle touching it was a resize as often as a move at the canvas's zoom (2026-12-03) */}
+        <span aria-hidden="true" data-testid="move-grip-handle" style={{ position: "absolute", left: "calc(50% + 56px)", top: GRIP_TOP, transform: "translateX(-50%)",
           width: 28, height: 5, borderRadius: 3, background: "var(--b2, var(--b1))" }} />
       </span>
       {landing && typeof document !== "undefined" && createPortal(
@@ -1237,6 +1241,9 @@ function MoveGrip({ cell, elementKey, onMove, place }: {
     </>
   );
 }
+
+/** Where the move handle is drawn: below the top edge's resize bar, which reaches 3 px into the piece, with room between. */
+export const GRIP_TOP = 9;
 
 /** Alt+arrows: one grade wider, narrower, taller or shorter. */
 const STEP: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
@@ -1692,13 +1699,14 @@ function DashboardObjectBreakdown({ element }: ComponentRenderProps<{
 function DashboardMetricBreakdown({ element }: ComponentRenderProps<{
   metric: string; label: string; by?: string | null; top?: number | null; size?: Size | null;
 }>) {
-  const { connectionId, focus, setFocus } = useDashboard();
+  const { connectionId, focus, setFocus, clickActs } = useDashboard();
   const p = element.props;
   // Arc CA, CP-4 — the dashboard's filters reach a governed metric, and a click on one of its groups filters the dashboard
   // what it is filtered by: every filter but its own pick, so the groups a reader picks from stay to pick from
   const askedBy = (key: string | null) => (focus ?? []).filter(f => !key || f.source.card !== key)
     .map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
   const pickOn = (key: string) => setFocus ? (on: { table: string; column: string }, value: unknown) => {
+    if (!clickActs()) return;
     const fv = value as DashboardFocus["value"];
     const here = (focus ?? []).find(f => f.table === on.table && f.column === on.column && f.source.card === key);
     const rest = (focus ?? []).filter(f => f !== here);
@@ -1737,7 +1745,7 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   query: string; label: string; shown: QueryShown; viz?: VizConfig | null; size?: Size | null;
   on_click?: { do: "filter" } | { do: "value"; value: string } | { do: "page"; page: string } | { do: "values"; set: Record<string, string> } | null;
 }>) {
-  const { connectionId, focus, setFocus, spec, elements } = useDashboard();
+  const { connectionId, focus, setFocus, spec, elements, clickActs } = useDashboard();
   const { valueOf, setValue, wire } = usePieces();
   const { set } = useStateStore();
   const p = element.props;
@@ -1773,7 +1781,7 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   const cuts = !!answer?.byColumn && !!by && p.shown.x === by.split(".").pop();
   const pick = (value: unknown, row: Record<string, unknown>) => {
     const on = p.on_click;
-    if (!on || !key) return;
+    if (!on || !key || !clickActs()) return;
     if (on.do === "value") { setValue(on.value, value); return; }
     // each value to its column of what was clicked: a heatmap's cell sets its cohort and its period at once
     if (on.do === "values") {
@@ -2222,6 +2230,7 @@ export function ComposedDashboard({ spec, cards, host, doors, sym = "$", images 
     drilling,
     drill: onFocus ? setDrilling : null,
     filtersMenu,
+    clickActs: () => !doors.onSelect || altClick.current,
     pick: onFocus ? (cardId: string, p: ChartPick) => {
       // in the builder a click chooses the piece and reshapes nothing; Alt and a click tries the filter (the study's R4)
       if (doors.onSelect && !altClick.current) return;

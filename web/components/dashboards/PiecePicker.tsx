@@ -11,7 +11,7 @@
  * a table's first properties, a chart across the entity's date, a figure's count. Every placement is a spec the rules
  * accept; a piece that cannot be placed here says why, and is not offered as if it could. The setup changes the rest.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   entityFields, isCategory, isNumber, isText, isTime, nameField, placesOf, ranked, timesOf, type EntityFields,
@@ -376,6 +376,17 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
     : plan(chosenEntry.kind as Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer").why;
   // what the piece reads is asked only of a piece that reads objects
   const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown", "CustomApp", "QueryView"].includes(chosenEntry.kind);
+  // a box opened on a piece already known — dragged in from the palette, or a filter from the toolbar's — that asks nothing
+  // more is placed at once, set up from there: never a second click on "Place it here" (2026-12-03). One that asks what
+  // it reads, or which app, waits for that choice here.
+  const placedOnce = useRef(false);
+  const ready = !!chosenEntry && (!!start || only === "filter") && !readsObjects && !HANDED.includes(chosenEntry.kind)
+    && chosenEntry.kind !== "CustomApp" && !why;
+  useEffect(() => {
+    if (!ready || placedOnce.current || !chosenEntry) return;
+    placedOnce.current = true;
+    place(chosenEntry);
+  });
   return (
     <div data-testid="piece-picker" role="region" aria-label="What this box is"
       style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px" }}>

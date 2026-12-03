@@ -214,3 +214,18 @@ describe("a canvas query copied by hand, and said with the values it reads", () 
     expect(queryWords({ ...spec.queries.funnel, args: { ...args, grain: "week" } }, spec.values)).toBe("Event funnel · steps from Steps · by the week entered");
   });
 });
+
+describe("a view switched to another query", () => {
+  it("keeps its setup for a query of the same kind, the split's column renamed; another kind starts from its rows", async () => {
+    const { carriedShown } = await import("@/components/dashboards/CanvasQueries");
+    const funnel = (by: string) => ({ label: "F", op: "funnel" as const, args: { object_type: "Event", steps: ["a", "b"], by } });
+    const shown = { as: "table", summed: false, x: "", bucket: "", series: [], split: "", top: 10, segments: "stacked", running: false,
+      labels: false, columns: ["traffic_source", "journeys", "share_of_step"], sort: "journeys", descending: true, label: "",
+      where: [{ column: "step", op: "=", value: { value_from: "step" } }] } as never;
+    const carried = carriedShown(shown, funnel("traffic_source"), funnel("browser"));
+    expect(carried?.columns).toEqual(["browser", "journeys", "share_of_step"]);
+    expect(carried?.where).toEqual([{ column: "step", op: "=", value: { value_from: "step" } }]);
+    expect(carried?.sort).toBe("journeys");
+    expect(carriedShown(shown, funnel("traffic_source"), { label: "R", op: "metric", args: { metric: "revenue" } })).toBeNull();
+  });
+});

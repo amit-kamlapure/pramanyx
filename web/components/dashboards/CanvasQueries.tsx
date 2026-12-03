@@ -148,6 +148,26 @@ export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, conne
   );
 }
 
+/** A split's column, as a funnel's or a cohort's rows name it: the property's last part. */
+const splitColumn = (d: DashboardQueryDef | null): string => {
+  const by = d?.args.by;
+  const one = Array.isArray(by) ? by[0] : by;
+  return typeof one === "string" ? one.split(".").pop() ?? "" : "";
+};
+
+/** A view's setup carried to another query of the same kind — its columns, conditions and chart kept, the split's column
+ *  renamed to the new query's (the traffic source's table becomes the browser's) — or null: another kind of query
+ *  returns other columns, and starts from its rows (2026-12-03: switching a table from one funnel to its copy lost its
+ *  columns and its row condition). */
+export function carriedShown(shown: QueryShown, from: DashboardQueryDef | null, to: DashboardQueryDef | null): QueryShown | null {
+  if (!from || !to || from.op !== to.op) return null;
+  const was = splitColumn(from), now = splitColumn(to);
+  if (!was || !now || was === now) return shown;
+  const swap = (c: string) => (c === was ? now : c);
+  return { ...shown, x: swap(shown.x), split: swap(shown.split), sort: swap(shown.sort), columns: shown.columns.map(swap),
+    series: shown.series.map(x => ({ ...x, column: swap(x.column) })), ...(shown.where ? { where: shown.where.map(c => ({ ...c, column: swap(c.column) })) } : {}) };
+}
+
 /** A query view's setup: the query it draws, its chart in the one chart editor, and its event. */
 export function QueryViewSetup({ p, spec, connectionId, set }: {
   p: Props; spec: DashboardSpec; connectionId: string; set: (patch: Props, note: string) => void;
@@ -173,7 +193,10 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
     <>
       <Row label="Label"><Words label="Label" value={String(p.label ?? "")} max={MAX_LABEL} onSave={v => set({ label: v }, "a query view's label written by hand")} /></Row>
       <Row label="Query" hint="One of the canvas's named queries, set up in Variables ▸ Queries. Changed there, every view that reads it changes.">
-        <Pick label="Query" value={name} options={queries} onPick={v => set({ query: v, shown: FIRST_SHOWN, viz: null }, "a query view's query chosen by hand")} />
+        <Pick label="Query" value={name} options={queries} onPick={v => {
+          const carried = carriedShown(shown, def, spec.queries?.[v] ?? null);
+          set(carried ? { query: v, shown: carried } : { query: v, shown: FIRST_SHOWN, viz: null }, "a query view's query chosen by hand");
+        }} />
       </Row>
       {def && (
         <div data-testid="query-view-chart-setup" style={{ borderTop: "1px solid var(--b0)" }}>

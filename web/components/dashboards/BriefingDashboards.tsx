@@ -205,7 +205,9 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
 }) {
   // a chart is built on the dashboard's data (the user, 2026-11-19); every other piece a chart box may be is one click away
   // a piece dragged in from the palette opens on that piece; only a chart of the dashboard's data opens on its data
-  const [others, setOthers] = useState(!!box.piece);
+  // a canvas of queries and no data sets: a chart is a view of one of its queries, placed at once (2026-12-03)
+  const ofQueries = box.kind === "chart" && !box.piece && Object.keys(spec.queries ?? {}).length > 0 && !Object.keys(spec.datasets ?? {}).length;
+  const [others, setOthers] = useState(!!box.piece || ofQueries);
   return (
     <div data-testid="place-setup" data-kind={box.kind} style={{ display: "flex", flexDirection: "column" }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "12px 14px 4px" }}>
@@ -236,7 +238,8 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
               </Button>
             </div>
           )}
-          <PiecePicker key={`${box.section}:${box.x}:${box.y}:${box.kind}:${box.piece ?? ""}`} spec={spec} section={box.section} only={box.piece ? "all" : box.kind} start={box.piece}
+          <PiecePicker key={`${box.section}:${box.x}:${box.y}:${box.kind}:${box.piece ?? ""}`} spec={spec} section={box.section} only={box.piece ? "all" : box.kind}
+            start={box.piece ?? (ofQueries ? "QueryView" : undefined)}
             connectionId={connectionId} schema={schema} onPlace={onPlace} onHandOff={onHandOff} onClose={onCancel} />
         </>
       ) : (

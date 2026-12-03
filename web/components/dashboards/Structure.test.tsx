@@ -401,12 +401,30 @@ describe("the piece picker", () => {
     const kinds = optionsOf(screen.getByLabelText("What it is")).map(o => o.value);
     expect(kinds.filter(k => k.startsWith("GlobalFilter:")).length).toBeGreaterThan(3);
     expect(kinds.slice(-3)).toEqual(["ObjectFilters", "ObjectSearch", "ChooseOne"]);
+    // the toolbar's filter is placed as it opens — several values, its type changed in its own setup — never a second click
+    expect(onPlace.mock.calls[0][0].elements[onPlace.mock.calls[0][0].elements.right.children.at(-1)]).toMatchObject({ type: "GlobalFilter", props: { kind: "multi" } });
     place("GlobalFilter:single");
-    const next = onPlace.mock.calls[0][0];
+    const next = onPlace.mock.calls.at(-1)![0];
     const key = next.elements.right.children.at(-1);
     expect(next.elements[key]).toMatchObject({ type: "GlobalFilter", props: { kind: "single", title: "Filter" } });
     expect(checkDashboardSpec(next).issues).toEqual([]);
     await act(async () => {});
+  });
+
+  it("places a piece dragged in from the palette at once when it asks nothing more; one that asks what it reads waits (2026-12-03)", async () => {
+    const spec = { ...desk(), queries: { funnel: { label: "Funnel", op: "funnel" as const, args: { object_type: "Event", steps: ["a", "b"], in_last: 30 } } } };
+    const onPlace = vi.fn(), onClose = vi.fn();
+    const { unmount } = render(<PiecePicker spec={spec} section="right" connectionId="thelook" onPlace={onPlace} onHandOff={vi.fn()} onClose={onClose} only="all" start="QueryView" />);
+    await waitFor(() => expect(onPlace).toHaveBeenCalledTimes(1));
+    const next = onPlace.mock.calls[0][0];
+    expect(next.elements[next.elements.right.children.at(-1)]).toMatchObject({ type: "QueryView", props: { query: "funnel" } });
+    expect(onClose).toHaveBeenCalled();
+    unmount();
+    const waits = vi.fn();
+    render(<PiecePicker spec={spec} section="right" connectionId="thelook" onPlace={waits} onHandOff={vi.fn()} onClose={vi.fn()} only="all" start="ObjectTable" />);
+    await act(async () => {});
+    expect(waits).not.toHaveBeenCalled();
+    expect(screen.getByTestId("piece-picker-place")).toBeInTheDocument();
   });
 
   it("offers a query of your own, and hands it to the page for the same section (Arc AP-7)", async () => {

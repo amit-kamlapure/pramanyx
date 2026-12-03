@@ -252,6 +252,15 @@ describe("the filter column's width", () => {
 });
 
 describe("in the builder (Arc AP-1)", () => {
+  it("draws a piece's move handle clear of its top edge's resize bar, so a grab there moves it (2026-12-03)", () => {
+    render(<ComposedDashboard spec={gridded()} cards={CARDS} host={HOST} doors={{ ...owner(), onSelect: vi.fn(), onMove: vi.fn() }} />);
+    const cell = cellOf("card-net");
+    const handle = within(cell).getByTestId("move-grip-handle");
+    const bar = within(cell).getByTestId("grid-handle-top");
+    const barBottom = parseFloat(bar.style.top) + parseFloat(bar.style.height);
+    expect(parseFloat(handle.style.top) - barBottom).toBeGreaterThanOrEqual(4);
+  });
+
   it("a piece pointed at is the one chosen, and a click in a section's gap chooses the section", () => {
     const onSelect = vi.fn();
     render(<ComposedDashboard spec={gridded()} cards={CARDS} host={HOST} doors={{ ...owner(), onSelect }} />);
