@@ -11,6 +11,7 @@
  * the validator bundle and compiles each set before a dashboard is kept (`pramanyx/dashboards/pieces.py`), so the two cannot
  * come to read a set differently.
  */
+import { workedValues, type WorkedColumn } from "@/lib/dashboards/worked";
 import { argRefs, isValueRef, offsetDay } from "@/lib/dashboards/argRefs";
 import {
   CHOOSERS, MAX_SET_DEPTH, TICKERS, type ActionButtonDef, type DashboardSetDef, type DashboardValueDef, type PieceName, type SetOp,
@@ -318,7 +319,14 @@ export function readersOf(spec: WireSpec, name: string): { elements: string[]; s
     // and a view reads a value when its rows are kept by a condition comparing with it (2026-12-03)
     const keptBy = el?.type === "QueryView" && ((p.shown as { where?: { value?: unknown }[] } | undefined)?.where ?? [])
       .some(c => isValueRef(c?.value) && c.value.value_from === name);
-    const named = [p.set, p.of, p.set_from, p.follows].includes(name) || viaQuery || setsIt || keptBy
+    // …and when a column it works out reads it — a formula's @name, a day counted up to it (2026-12-03, Pricing What-if:
+    // every slider read by the scenario's formulas was said "not used yet")
+    const worked = el?.type === "QueryView" ? ((p.shown as { worked?: WorkedColumn[] } | undefined)?.worked ?? []) : [];
+    const workedBy = workedValues(worked).includes(name) || worked.some(w => isValueRef(w.to) && w.to.value_from === name);
+    // the sliders that move it, and the scenarios compared with its values
+    const moved = (el?.type === "ScenarioInputs" || el?.type === "ScenarioCompare")
+      && ((el?.type === "ScenarioInputs" ? p.values : p.inputs) as string[] | undefined ?? []).includes(name);
+    const named = [p.set, p.of, p.set_from, p.follows].includes(name) || viaQuery || setsIt || keptBy || workedBy || moved
       || (el?.type === "ActionButtons" && ((p.buttons as ActionButtonDef[] | undefined) ?? []).some(b =>
         Object.values(b.params ?? {}).some(s => ("from" in s && s.from === name) || ("set" in s && s.set === name))
         || (b.after?.read ?? []).includes(name)));

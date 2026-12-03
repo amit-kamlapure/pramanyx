@@ -50,7 +50,10 @@ export function queryWords(def: DashboardQueryDef, values?: DashboardSpec["value
     : `${words(String(a.object_type ?? ""))} objects`;
   const by = Array.isArray(a.by) && a.by.length ? ` · by ${(a.by as string[]).map(b => words(b.split(".").pop() ?? b)).join(", ")}` : "";
   const grain = a.grain ? ` · ${a.grain}ly`.replace("dayly", "daily") : "";
-  return `${what}${by}${grain}`;
+  // a query fitted says what it fits (2026-12-03): "fitted: units with the share of sales off retail"
+  const fit = def.op === "query" && a.fit && typeof a.fit === "object" ? a.fit as { y?: string; x?: string; per?: string } : null;
+  const fitted = fit?.y && fit.x ? ` · fitted: ${words(fit.y)} with ${fit.per ? `the share of ${words(fit.x)} off ${words(fit.per)}` : words(fit.x)}` : "";
+  return `${what}${by}${grain}${fitted}`;
 }
 
 const ASKS_HINT: Record<DashboardQueryDef["op"], string> = {

@@ -67,11 +67,13 @@ export function QueryData({ spec, name, connectionId, onChange, onGone }: {
     void navigator.clipboard?.writeText(read.sql).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
   };
   return (
-    <div data-testid="data-query" data-name={name} style={{ display: "grid", gridTemplateColumns: "minmax(280px, 340px) minmax(0, 1fr)", gap: 18, alignItems: "start" }}>
-      <div style={{ background: "var(--bg-2)", borderRadius: "var(--r3)", minWidth: 0 }}>
+    // its statement and rows first and widest; its setup beside them where there is room, under them where there is not
+    // (2026-12-03: beside a 340px setup, with the side panel open, the SQL was squeezed to a word a line)
+    <div data-testid="data-query" data-name={name} style={{ display: "flex", flexWrap: "wrap-reverse", gap: 18, alignItems: "flex-start" }}>
+      <div style={{ flex: "1 1 300px", maxWidth: 360, background: "var(--bg-2)", borderRadius: "var(--r3)", minWidth: 0 }}>
         <CanvasQuerySetup spec={spec} name={name} onChange={onChange} onGone={onGone} connectionId={connectionId} />
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
+      <div style={{ flex: "100 1 460px", display: "flex", flexDirection: "column", gap: 12, minWidth: 0 }}>
         <div>
           <div className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>{def.label}</div>
           <div className="aug-fs-sm" data-testid="data-query-words" style={{ color: "var(--t2)", marginTop: 2 }}>{queryWords(def, spec.values)}</div>

@@ -275,7 +275,8 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     s.queries = {
       history: { label: "Sales history", op: "query", args: { object_type: "OrderItem", measures: [{ agg: "sum", path: "sale_price", name: "sales" }],
         filters: [{ path: "status", op: "=", value_from: "status" }] } },
-      fit: { label: "Price response", op: "query", args: { object_type: "OrderItem", measures: [{ agg: "count", name: "units" }] } },
+      fit: { label: "Price response", op: "query", args: { object_type: "OrderItem", by: ["product_id"], grain: "month",
+        measures: [{ agg: "count", name: "units" }, { agg: "sum", path: "sale_price", name: "sales" }], fit: { y: "units", x: "sales", per: "retail" } } },
     };
     s.values = { status: { label: "Status", kind: "text", value: "Complete", from: { by: "reader" } } };
     return s;
@@ -296,6 +297,7 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     expect(screen.getByTestId("canvas-query-setup")).toHaveAttribute("data-name", "history");
     fireEvent.click(screen.getAllByTestId("data-query-item")[1]);
     await waitFor(() => expect(screen.getByTestId("data-query")).toHaveAttribute("data-name", "fit"));
+    expect(screen.getByTestId("data-query-words")).toHaveTextContent("OrderItem objects · by product id · monthly · fitted: units with the share of sales off retail");
   });
 
   it("says why a query cannot be read, never an empty statement", async () => {

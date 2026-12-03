@@ -62,3 +62,19 @@ describe("saved scenarios compared", () => {
     expect(t.rows[1].map(v => (typeof v === "number" ? Math.round(v * 100) / 100 : v))).toEqual(["Scenario 2", -10, 369, -41, 199, -41]);
   });
 });
+
+describe("what reads a value", () => {
+  it("counts a view whose formulas read it, and the sliders that move it (2026-12-03: every slider was said “not used yet”)", async () => {
+    const { readersOf } = await import("@/lib/dashboards/sets");
+    const spec = {
+      values: {}, sets: {}, queries: {},
+      elements: {
+        sales: { type: "QueryView", props: { query: "q", shown: { worked: [{ name: "s", op: "formula", column: "", expr: "sales * (1 + @price / 100)" }] } }, children: [] },
+        sliders: { type: "ScenarioInputs", props: { values: ["price", "growth"] }, children: [] },
+      },
+    };
+    expect(readersOf(spec as never, "price").elements).toEqual(["sales", "sliders"]);
+    expect(readersOf(spec as never, "growth").elements).toEqual(["sliders"]);
+    expect(readersOf(spec as never, "horizon").elements).toEqual([]);
+  });
+});
