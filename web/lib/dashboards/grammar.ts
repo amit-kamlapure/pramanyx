@@ -136,6 +136,8 @@ const QUERIES = [
     + `key (whose objects are followed: a customer's id), time, grain (month by default), cohorts and periods (how many; at most 480 cells), `
     + `measures (optional: counts and sums only), filters. Rows: cohort, period_index, period, cohort_members, members, share, each measure `
     + `and its _per_member and _per_member_to_date, young (a period not yet reached: no value). Every retention table is one.`,
+  `- op ${QUERY_OPS[4]}: the objects themselves, each a row. args: entity, columns (property paths), filters (a value read `
+    + `with value_from may be moved offset_days), order_by, descending, limit. Rows: the key first, then each column.`,
   "A query's rows carry one column per thing it groups by — named by the LAST part of its path (\"category\" for "
     + "\"order_item_to_product.category\") — a \"period\" column when it has a grain, and one per measure: a metric's named by the "
     + "metric, an object query's by each measure's name. Every query is run when the draft is checked; a column a view names "

@@ -104,8 +104,9 @@ def asked(spec: dict, q: dict) -> dict:
         start = _start_of(spec, str(f.get("value_from")))
         if start in (None, "", []):
             continue
-        rest = {k: v for k, v in f.items() if k != "value_from"}
-        filters.append({**rest, "op": "in", "values": start} if isinstance(start, list) else {**rest, "value": start})
+        rest = {k: v for k, v in f.items() if k not in ("value_from", "offset_days")}
+        filters.append({**rest, "op": "in", "values": start} if isinstance(start, list)
+                       else {**rest, "value": _offset(start, f.get("offset_days"))})
     args["filters"] = filters
     # a value that holds nothing: a cell is left out (the table is checked), any other argument reading it too
     args = with_cell(args, lambda name: _start_of(spec, name)) or {
@@ -124,7 +125,7 @@ def check(connection_id: str, spec: Any, *, schema: Optional[str] = None) -> lis
     said: list[str] = []
     columns: dict[str, list[str]] = {}
     for name, q in spec["queries"].items():
-        if not isinstance(q, dict) or q.get("op") not in ("metric", "query", "funnel", "cohort"):
+        if not isinstance(q, dict) or q.get("op") not in ("metric", "query", "funnel", "cohort", "rows"):
             continue                                  # the rules say what a query must be
         out = dispatch(connection_id, str(q["op"]), asked(spec, q), schema_name=schema)
         if not out.get("ok"):

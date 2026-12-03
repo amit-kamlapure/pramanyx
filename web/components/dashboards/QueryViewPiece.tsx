@@ -16,7 +16,7 @@ import { VegaChart } from "@/components/charts/vega/VegaChart";
 import { readVegaTokens } from "@/components/charts/vega/config";
 import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { appCall, type QueryShown } from "@/lib/api";
-import { withArgRefs } from "@/lib/dashboards/argRefs";
+import { offsetDay, withArgRefs } from "@/lib/dashboards/argRefs";
 import { keepRows, shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
 import { pickOf } from "@/components/charts/selection";
 import { isOtherKind, keepsTop, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
@@ -59,9 +59,9 @@ export function askedArgs(def: DashboardQueryDef, valueOf: (name: string) => unk
     if (typeof f.value_from !== "string") return [f];
     const v = valueOf(f.value_from);
     if (v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length)) { waiting.push(f.value_from); return []; }
-    const { value_from: _from, ...rest } = f;
+    const { value_from: _from, offset_days: days, ...rest } = f;
     void _from;
-    return [Array.isArray(v) ? { ...rest, op: rest.op === "not_in" ? "not_in" : "in", values: v } : { ...rest, value: v }];
+    return [Array.isArray(v) ? { ...rest, op: rest.op === "not_in" ? "not_in" : "in", values: v } : { ...rest, value: offsetDay(v, days as number | undefined) }];
   });
   // a cohort's cell read from the canvas's values: not asked at all until each is chosen — never as another cell
   const cell = withArgRefs({ ...def.args, filters, ...(focus.length ? { focus } : {}) }, valueOf);

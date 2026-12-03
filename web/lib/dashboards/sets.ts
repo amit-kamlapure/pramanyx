@@ -11,7 +11,7 @@
  * the validator bundle and compiles each set before a dashboard is kept (`pramanyx/dashboards/pieces.py`), so the two cannot
  * come to read a set differently.
  */
-import { argRefs, isValueRef } from "@/lib/dashboards/argRefs";
+import { argRefs, isValueRef, offsetDay } from "@/lib/dashboards/argRefs";
 import {
   CHOOSERS, MAX_SET_DEPTH, TICKERS, type ActionButtonDef, type DashboardSetDef, type DashboardValueDef, type PieceName, type SetOp,
 } from "@/lib/dashboards/catalog";
@@ -153,7 +153,7 @@ function walkSet(spec: WireSpec, name: string, valueOf: ((value: string) => Valu
         if ("refused" in now) return { refused: `The set ${q(at)} reads the value ${q(c.value_from)}, which cannot be read: ${now.refused}` };
         if ("value" in now) {
           if (among) cond.values = Array.isArray(now.value) ? now.value : now.value === null || now.value === undefined ? [] : [now.value];
-          else cond.value = now.value;
+          else cond.value = offsetDay(now.value, c.offset_days) as typeof cond.value;
         } else pending = pending ?? now;
       } else if (c.op === "in" || c.op === "not_in") {
         cond.values = c.values ?? [];

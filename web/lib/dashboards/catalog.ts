@@ -179,8 +179,9 @@ export const MAX_VALUES = 8;
  *  any query view; a condition of one may read a value by name (`value_from`), so a reader's choice runs it again. */
 export const MAX_QUERIES = 16;
 /** A governed metric; an entity's objects measured; journeys through ordered steps; members followed from their first
- *  period (`pramanyx/semantic/journeys.py`) — each worked out where the rows live. */
-export const QUERY_OPS = ["metric", "query", "funnel", "cohort"] as const;
+ *  period (`pramanyx/semantic/journeys.py`) — each worked out where the rows live; (2026-12-03) the objects themselves,
+ *  each a row — the oldest orders waiting to ship. */
+export const QUERY_OPS = ["metric", "query", "funnel", "cohort", "rows"] as const;
 export const dashboardQuery = z.object({
   label: z.string().min(1).max(MAX_LABEL),
   op: z.enum(QUERY_OPS),
@@ -233,6 +234,8 @@ export const setCondition = z.object({
   value: literal.nullable().optional(),
   values: z.array(z.union([z.string().max(120), z.number().finite()])).max(30).nullable().optional(),
   value_from: z.string().regex(WIRE_NAME).nullable().optional(),
+  /** A day read from the value, moved this many days — orders placed before the day after a period's last (2026-12-03). */
+  offset_days: z.number().int().min(-3660).max(3660).nullable().optional(),
 }).strict();
 
 /** A named set of objects pieces read (Arc AP-2): an entity, or another set it starts from, kept to one segment and

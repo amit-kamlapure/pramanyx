@@ -47,7 +47,8 @@ export function queryWords(def: DashboardQueryDef, values?: DashboardSpec["value
   if (def.op === "cohort") {
     return `${words(String(a.object_type ?? ""))} cohorts · each ${words(String(a.key ?? "…").split(".").pop() ?? "")} · by ${String(a.grain ?? "month")}`;
   }
-  const what = def.op === "metric" ? words(String(a.metric ?? "")) : `${words(String(a.object_type ?? ""))} objects`;
+  const what = def.op === "metric" ? words(String(a.metric ?? "")) : def.op === "rows" ? `${words(String(a.entity ?? ""))}, each one`
+    : `${words(String(a.object_type ?? ""))} objects`;
   const by = Array.isArray(a.by) && a.by.length ? ` · by ${(a.by as string[]).map(b => words(b.split(".").pop() ?? b)).join(", ")}` : "";
   const grain = a.grain ? ` · ${a.grain}ly`.replace("dayly", "daily") : "";
   return `${what}${by}${grain}`;
@@ -58,6 +59,7 @@ const ASKS_HINT: Record<DashboardQueryDef["op"], string> = {
   query: "An entity's objects, measured and grouped.",
   funnel: "Journeys — a session, a customer — through steps in order: how many reach each, worked out over every row.",
   cohort: "Members followed from the period they began: how many come back, and what they add up to, period by period.",
+  rows: "The objects themselves, each a row: their properties, in an order, a page of them — the oldest orders waiting.",
 };
 
 /** What a query asks as it starts, for each kind: a funnel over the last thirty days, twelve monthly cohorts. */
@@ -66,6 +68,7 @@ export function firstArgs(op: DashboardQueryDef["op"]): Record<string, unknown> 
   // the last thirty days up to whenever it is read — never two fixed days that go stale on a canvas (2026-12-03)
   if (op === "funnel") return { steps: [], in_last: 30 };
   if (op === "cohort") return { grain: "month", cohorts: 12, periods: 12, measures: [] };
+  if (op === "rows") return { columns: [], limit: 50 };
   return { measures: [{ name: "count", agg: "count" }] };
 }
 
@@ -117,7 +120,7 @@ export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, conne
       <Row label="Name"><Words label="The query's name" value={def.label} max={MAX_LABEL} onSave={v => put({ ...def, label: v }, "a query renamed by hand")} /></Row>
       <Row label="Asks" hint={ASKS_HINT[def.op]}>
         <Segmented label="Asks" value={def.op} options={[{ value: "metric", label: "A metric" }, { value: "query", label: "Objects" },
-          { value: "funnel", label: "A funnel" }, { value: "cohort", label: "Cohorts" }]}
+          { value: "funnel", label: "A funnel" }, { value: "cohort", label: "Cohorts" }, { value: "rows", label: "Each one" }]}
           onChange={v => {
             if (v === def.op) return;
             put({ ...def, op: v as DashboardQueryDef["op"], args: firstArgs(v as DashboardQueryDef["op"]) }, "what a query asks, chosen by hand");

@@ -691,6 +691,10 @@ export function Condition({ spec, c, fields, onChange, onDrop }: {
             if (op === "in_last") { setText("14"); keep({ path: c.path, op, value: 14 }); } else { setDraft(op); setText(""); }
           }} />
       )}
+      {/* a day read from a value, moved some days: placed before the day after the period's last (2026-12-03) */}
+      {op === c.op && c.value_from && spec.values?.[c.value_from]?.kind === "date" && (
+        <ConditionDays value={c.offset_days ?? 0} onDays={n => keep({ path: c.path, op: c.op, value_from: c.value_from, ...(n ? { offset_days: n } : {}) })} />
+      )}
       {!["is_null", "not_null"].includes(op) && !(op === c.op && c.value_from) && (
         <Input aria-label={`What ${words(c.path)} ${OP_WORDS[op]}`} value={text} onChange={e => setText(e.target.value)} onBlur={commit}
           autoFocus={draft !== null} inputMode={number || op === "in_last" ? "decimal" : undefined}
@@ -702,6 +706,22 @@ export function Condition({ spec, c, fields, onChange, onDrop }: {
           Give it what it {OP_WORDS[draft]} to keep it — Escape leaves it as it was.
         </span>
       )}
+    </div>
+  );
+}
+
+/** The days a condition's day value is moved, kept when the person leaves the field. */
+function ConditionDays({ value, onDays }: { value: number; onDays: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) { setSeen(value); setText(String(value)); }
+  return (
+    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+      <Input aria-label="Days from the value" inputMode="numeric" value={text} style={{ width: 64 }}
+        title="Days after the value's day; before it, less than nothing (−7)" onChange={e => setText(e.target.value)}
+        onBlur={() => { const n = Number(text); if (Number.isInteger(n) && Math.abs(n) <= 3660) { if (n !== value) onDays(n); } else setText(String(value)); }}
+        onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+      <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>days from it</span>
     </div>
   );
 }
