@@ -148,8 +148,11 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
     const picked = s.columns.filter(c => at(c) >= 0);
     const shown = picked.length ? picked : names;
     const si = s.sort ? at(s.sort) : -1;
+    // a row missing the value sorts last either way: largest first never leads with a brand that sold nothing (2026-12-03)
+    const missing = (v: unknown) => v === null || v === undefined || v === "";
     const sorted = si >= 0
-      ? [...rows].sort((a, b) => (s.descending ? -1 : 1) * order(num(a[si]) ?? a[si], num(b[si]) ?? b[si])) : rows;
+      ? [...rows].sort((a, b) => (Number(missing(a[si])) - Number(missing(b[si])))
+        || (s.descending ? -1 : 1) * order(num(a[si]) ?? a[si], num(b[si]) ?? b[si])) : rows;
     return { as: "table", columns: shown.map(n => columns[at(n)]), more: false, said,
       rows: sorted.map(r => shown.map(n => r[at(n)] as string | number | boolean | null)) };
   }

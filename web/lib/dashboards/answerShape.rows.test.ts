@@ -68,3 +68,12 @@ describe("a grid chosen for a cohort's rows", () => {
     expect(gridRoles(shown({ as: "bar", x: "status" }), plain)).toMatchObject({ x: "status" });
   });
 });
+
+describe("a table's sort", () => {
+  it("puts a row missing the value last, largest first or smallest (2026-12-03: brands with no revenue led the table)", () => {
+    const t = (descending: boolean) => shapeAnswer(typed, rows, shown({ as: "table", columns: ["cohort", "share"], sort: "share", descending }));
+    const firstCol = (x: ReturnType<typeof shapeAnswer>) => (x as { rows: unknown[][] }).rows.map(r => r[1]);
+    expect(firstCol(t(true))).toEqual([0.06, 0.05, 0.04, 0.03, null]);
+    expect(firstCol(t(false))).toEqual([0.03, 0.04, 0.05, 0.06, null]);
+  });
+});
