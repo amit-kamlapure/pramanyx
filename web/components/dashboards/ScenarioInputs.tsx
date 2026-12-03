@@ -20,8 +20,8 @@ export interface ScenarioPreset { label: string; values: Record<string, number> 
 const AS_IT_IS = "As it is";
 const said = (v: number, unit: string) => (unit === "percent" ? pct(v, Math.abs(v * 100 - Math.round(v * 100)) < 1e-9 ? 0 : 1) : formatCount(v));
 
-export function ScenarioInputsPiece({ values, presets }: { values: string[]; presets: ScenarioPreset[] }) {
-  const { wire, valueOf, setValue } = usePieces();
+export function ScenarioInputsPiece({ values, presets, saves = 0 }: { values: string[]; presets: ScenarioPreset[]; saves?: number }) {
+  const { wire, valueOf, setValue, scenarios, saveScenario, removeScenario } = usePieces();
   const inputs = values.map(name => {
     const def = wire.values?.[name];
     const slider = def?.from?.by === "reader" ? (def.from as { slider?: Slider | null }).slider ?? null : null;
@@ -30,7 +30,9 @@ export function ScenarioInputsPiece({ values, presets }: { values: string[]; pre
     return { name, label: def?.label ?? name, slider, start, value: "value" in now && typeof now.value === "number" ? now.value : start };
   }).filter(i => i.slider);
   const asItIs: ScenarioPreset = { label: AS_IT_IS, values: Object.fromEntries(inputs.map(i => [i.name, i.start])) };
-  const all = [asItIs, ...presets.filter(p => p.label !== AS_IT_IS)];
+  // a reader's own saved scenarios after the author's, while the piece lets them save (2026-12-03, Pricing What-if)
+  const saved: ScenarioPreset[] = saves > 0 ? scenarios.map(x => ({ label: x.name, values: x.values })) : [];
+  const all = [asItIs, ...presets.filter(p => p.label !== AS_IT_IS), ...saved.filter(p => p.label !== AS_IT_IS && !presets.some(q => q.label === p.label))];
   const matches = (p: ScenarioPreset) => inputs.every(i => (p.values[i.name] ?? i.start) === i.value);
   const on = all.find(matches)?.label ?? "";
   const apply = (label: string) => {
@@ -40,9 +42,17 @@ export function ScenarioInputsPiece({ values, presets }: { values: string[]; pre
   };
   return (
     <div data-testid="scenario-inputs" style={{ background: "var(--bg-2)", border: "1px solid var(--card-edge)", borderRadius: "var(--r3)", padding: "12px 16px" }}>
-      {all.length > 1 && (
-        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
-          <Segmented label="Scenarios" value={on} options={all.map(p => ({ value: p.label, label: p.label }))} onChange={apply} />
+      {(all.length > 1 || saves > 0) && (
+        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+          {all.length > 1 && <Segmented label="Scenarios" value={on} options={all.map(p => ({ value: p.label, label: p.label }))} onChange={apply} />}
+          {saves > 0 && saved.some(p => p.label === on) && (
+            <Button size="xs" variant="ghost" aria-label={`Remove ${on}`} onClick={() => removeScenario(on)}>Remove</Button>
+          )}
+          {saves > 0 && (
+            <Button size="xs" variant="secondary" disabled={!!on || saved.length >= saves}
+              title={saved.length >= saves ? `Up to ${saves} saved: remove one to save another.` : on ? `These are ${on} already.` : "Keep these values as a scenario to compare"}
+              onClick={() => saveScenario(Object.fromEntries(inputs.map(i => [i.name, i.value])))}>Save scenario</Button>
+          )}
         </div>
       )}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>

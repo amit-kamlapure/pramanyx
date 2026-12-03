@@ -43,6 +43,7 @@ import { propertyLabel } from "@/lib/dashboards/objectView";
 import { choicesOf, isRefused, pieceSet, readSet } from "@/lib/dashboards/sets";
 import { ButtonsSetup } from "@/components/dashboards/ButtonsSetup";
 import { QueryViewSetup } from "@/components/dashboards/CanvasQueries";
+import { ScenarioCompareSetup, ScenarioInputsSetup } from "@/components/dashboards/ScenarioSetup";
 import { Checkbox as Tick } from "@/components/ui/checkbox";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { getDeclaredActions, type DeclaredAction } from "@/lib/objects";
@@ -1447,6 +1448,8 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
       {el.type === "MetricBreakdown" && <MetricBreakdownSetup p={p} connectionId={connectionId} schema={schema} set={set} />}
       {el.type === "CustomApp" && <CustomAppSetup p={p} connectionId={connectionId} set={set} />}
       {el.type === "QueryView" && <QueryViewSetup p={p} spec={spec} connectionId={connectionId} set={set} />}
+      {el.type === "ScenarioInputs" && <ScenarioInputsSetup p={p} set={patch => set(patch as Props, "how many scenarios a reader saves")} />}
+      {el.type === "ScenarioCompare" && <ScenarioCompareSetup p={p} spec={spec} set={patch => set(patch as Props, "what the scenarios are compared on")} />}
       {needsFields && el.type === "ObjectFilters" && fieldsBody(f => <FiltersSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectList" && fieldsBody(f => <ListSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectMap" && fieldsBody(f => <MapSetup p={p} ef={f} set={set} />)}

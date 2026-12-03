@@ -39,6 +39,7 @@ export const KIND_WORDS: Record<ComponentName, string> = {
   Question: "question",
   QueryFilters: "filter column",
   ScenarioInputs: "scenario",
+  ScenarioCompare: "scenario comparison",
   AddRow: "add a row",
   Drawer: "drawer",
   Period: "period",

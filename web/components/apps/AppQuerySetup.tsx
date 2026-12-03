@@ -165,7 +165,40 @@ function ObjectRows({ connectionId, schema, args, put }: {
       <CompareRow args={args} put={put} testid="query-compare" what="Each measure" />
       {fields && <Conditions fields={[...fields.fields, ...(fields.members ?? [])]} args={args} put={put} />}
       <LimitRow args={args} put={put} sortable={measures.map(m => m.name)} />
+      {fields && <FitRow args={args} put={put} measures={measures.map(m => m.name)} within={by[0] ?? ""} />}
     </>
+  );
+}
+
+type Fit = { y: string; x: string; per?: string };
+
+/** The query fitted (2026-12-03, Pricing What-if: "the response of units to price is fitted from history"): how one of
+ *  its measures moves with another within each of its first group, read over every period — one row, its slope, R² and
+ *  the fit in words (`pramanyx/apps/fit.py`). The other moves as itself, or as the share it is short of a third: a sale's
+ *  discount off its list price. */
+function FitRow({ args, put, measures, within }: { args: Args; put: (c: Args) => void; measures: string[]; within: string }) {
+  const fit = (args.fit && typeof args.fit === "object" ? args.fit : null) as Fit | null;
+  const options = measures.map(m => ({ value: m, label: words(m) }));
+  const set = (patch: Partial<Fit>) => {
+    const next = { ...(fit ?? { y: "", x: "" }), ...patch };
+    put({ fit: next.y ? { y: next.y, x: next.x, ...(next.per ? { per: next.per } : {}) } : null });
+  };
+  return (
+    <Row label="Fitted" hint={!fit ? "Not fitted: its rows, as asked." : !within || !args.grain
+      ? "A fit reads each group over time: group the query by what it is fitted within, and count it over time."
+      : `One row: how ${words(fit.y)} moves with ${fit.per ? `the share of ${words(fit.x)} off ${words(fit.per)}` : words(fit.x)} within each ${words(within)}, its slope and R².`}>
+      <div data-testid="query-fit" style={{ display: "grid", gap: 4 }}>
+        <Pick label="What moves" value={fit?.y ?? ""} none="Not fitted" options={options}
+          onPick={v => set({ y: v, x: fit?.x || measures.find(m => m !== v) || "" })} />
+        {fit && (
+          <>
+            <Pick label="Moves with" value={fit.x} options={options.filter(o => o.value !== fit.y)} onPick={v => set({ x: v })} />
+            <Pick label="As the share it is short of" value={fit.per ?? ""} none={`${words(fit.x)} itself`}
+              options={options.filter(o => o.value !== fit.y && o.value !== fit.x)} onPick={v => set({ per: v || undefined })} />
+          </>
+        )}
+      </div>
+    </Row>
   );
 }
 

@@ -44,6 +44,9 @@ import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from
 import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
 import { QueryViewPiece, askedArgs, heldNow, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
 import { isValueRef, offsetDay } from "@/lib/dashboards/argRefs";
+import { workedValues } from "@/lib/dashboards/worked";
+import { scenarioTable, type Compared, type ScenarioInput } from "@/lib/dashboards/scenarioCompare";
+import { currentDataCurrency } from "@/lib/orgSettings";
 import { ROW_VALUE } from "@/components/charts/VizEditorPanel";
 import { QuestionPiece } from "@/components/dashboards/QuestionPiece";
 import { DashboardTile, Frame, SaidTile, Title, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
@@ -1569,11 +1572,56 @@ function DashboardQueryFilters({ element }: ComponentRenderProps<{ table: string
   return <QueryFiltersPiece connectionId={connectionId ?? ""} table={element.props.table} columns={element.props.columns} />;
 }
 
-function DashboardScenarioInputs({ element }: ComponentRenderProps<{ values: string[]; presets?: ScenarioPreset[] | null; size?: Size | null }>) {
+function DashboardScenarioInputs({ element }: ComponentRenderProps<{ values: string[]; presets?: ScenarioPreset[] | null; saves?: number | null; size?: Size | null }>) {
   return (
     <Cell type="ScenarioInputs" props={element.props as Record<string, unknown>} size={element.props.size ?? "full"} testid="dashboard-scenario-inputs"
       extra={{ style: { gridColumn: "1 / -1" } }}>
-      {() => <ScenarioInputsPiece values={element.props.values} presets={element.props.presets ?? []} />}
+      {() => <ScenarioInputsPiece values={element.props.values} presets={element.props.presets ?? []} saves={element.props.saves ?? 0} />}
+    </Cell>
+  );
+}
+
+/** Each scenario a reader saved, worked out on a view's rows and compared (2026-12-03, Pricing What-if on a canvas): the
+ *  view's own answer, asked as the view asks it, read again with each scenario's values (`lib/dashboards/scenarioCompare.ts`). */
+function DashboardScenarioCompare({ element }: ComponentRenderProps<{
+  label: string; view: string; inputs?: string[] | null; compare: Compared[]; viz?: VizConfig | null; size?: Size | null;
+}>) {
+  const { connectionId, focus, spec } = useDashboard();
+  const { valueOf, scenarios, wire } = usePieces();
+  const p = element.props;
+  const view = (spec as { elements?: Record<string, { type: string; props: Record<string, unknown> }> } | null)?.elements?.[p.view];
+  const vp = view?.type === "QueryView" ? view.props as { query: string; shown: QueryShown } : null;
+  const def = vp ? (spec as { queries?: Record<string, DashboardQueryDef> } | null)?.queries?.[vp.query] ?? null : null;
+  const asked = (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
+  const { args } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked) : { args: null };
+  const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
+  const inputs: ScenarioInput[] = (p.inputs ?? []).map(n => {
+    const v = wire.values?.[n];
+    const slider = v?.from?.by === "reader" ? (v.from as { slider?: { unit?: "percent" | "number" } | null }).slider : null;
+    return { name: n, label: v?.label ?? n, unit: slider?.unit ?? "number" };
+  });
+  const table = useMemo(() => {
+    if (!answer || !vp) return null;
+    const t = scenarioTable(answer, vp.shown, scenarios, p.compare, inputs, n => heldNow(valueOf(n)), currentDataCurrency()?.code ?? "");
+    return { ...answer, columns: t.columns, rows: t.rows, units: t.units, said: [], unfollowed: [], byColumn: null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again when what it reads changes
+  }, [answer, vp, scenarios, p.compare, JSON.stringify(inputs), valueOf]);
+  const shown: QueryShown = { as: "table", summed: false, x: "", bucket: "", series: [], split: "", top: 5, segments: "stacked",
+    running: false, labels: false, columns: [], sort: "", descending: false, label: "" };
+  return (
+    <Cell type="ScenarioCompare" props={p as Record<string, unknown>} size={p.size ?? "full"} testid="dashboard-scenario-compare">
+      {() => (
+        <Frame testid="dashboard-scenario-compare-frame" shape="rows">
+          <Title title={p.label} />
+          <div style={{ flex: 1, minHeight: 0 }}>
+            {!vp ? <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>It compares the scenarios on a view of a query: choose one in its setup.</div>
+              : !scenarios.length && !reading ? <div className="aug-fs-sm" data-testid="scenario-compare-none" style={{ color: "var(--t3)" }}>
+                No scenarios saved yet. Save one on the sliders, and it is compared here.</div>
+              : <QueryViewPiece label={p.label} answer={table} error={error} reading={reading} waiting={[]} shown={shown}
+                  viz={(p.viz ?? {}) as VizConfig} emphasis={null} />}
+          </div>
+        </Frame>
+      )}
     </Cell>
   );
 }
@@ -1783,9 +1831,11 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   } : p.shown;
   // a worked column's day read from its value, moved its days (an order's wait as of the day after the period's last);
   // one holding nothing yet counts up to now
-  const shownNow: QueryShown = withRowValues.worked?.some(w => w.to && typeof w.to === "object") ? {
+  // a formula reads the canvas's values as they hold now (a scenario's price, its months ahead)
+  const shownNow: QueryShown = withRowValues.worked?.some(w => (w.to && typeof w.to === "object") || w.op === "formula") ? {
     ...withRowValues,
     worked: withRowValues.worked.map(w => {
+      if (w.op === "formula") return { ...w, bound: Object.fromEntries(workedValues([w]).map(n => [n, heldNow(valueOf(n))])) };
       if (!w.to || typeof w.to !== "object") return w;
       const got = heldNow(valueOf(w.to.value_from));
       const one = Array.isArray(got) ? got[0] : got;
@@ -2075,6 +2125,7 @@ const REGISTRY = {
   Question: DashboardQuestion,
   QueryFilters: DashboardQueryFilters,
   ScenarioInputs: DashboardScenarioInputs,
+  ScenarioCompare: DashboardScenarioCompare,
   AddRow: DashboardAddRow,
   Period: DashboardPeriod,
   GlobalFilters: DashboardGlobalFilters,

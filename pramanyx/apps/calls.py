@@ -147,10 +147,27 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
                     "measures": [{"agg": "count", "name": "count"}], "order_by": "count", "descending": True,
                     "limit": int(args.get("limit") or 200)}
         compare = args.pop("compare", None) if op == "query" else None
+        fitted = args.pop("fit", None) if op == "query" else None
         try:
             query = ObjectQuery.model_validate(args)
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
+        if isinstance(fitted, dict):
+            # how one measure moves with another within each of its first group, over every row (`apps/fit.py`)
+            from pramanyx.apps import fit as F
+            if not query.by or not query.grain:
+                raise CallRefused("a fit reads each group over time: group the query by what it is fitted within, and count it over time")
+            out = post_object_query(query.model_copy(update={"limit": None}), connection_id=connection_id,
+                                    schema_name=schema_name, execute=True, domain=None)
+            if not isinstance(out, dict) or out.get("path") == "refused" or out.get("error"):
+                _rows_of(out)                        # says why, in its words
+            try:
+                names = [c if isinstance(c, str) else str((c or {}).get("name") or c) for c in (out.get("names") or out.get("columns") or [])]
+                said = F.answer(names, list(out.get("rows") or []),
+                                fitted, within=query.by[0])
+            except F.FitRefused as exc:
+                raise CallRefused(str(exc)) from exc
+            return {**said, "sql": str(out.get("sql") or "")}
         if compare:
             return _compared_query(query, compare, connection_id, schema_name)
         asked = query.limit

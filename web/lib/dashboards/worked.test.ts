@@ -60,3 +60,20 @@ describe("a view reads its worked columns as any column", () => {
     expect((t as { rows: unknown[][] }).rows).toEqual([[8, 7], [7, 2]]);
   });
 });
+
+describe("a formula worked out on each row (2026-12-03, Pricing What-if)", () => {
+  it("reads the row's columns, the values bound to it, and the worked columns before it", async () => {
+    const { withWorked, workedColumns } = await import("@/lib/dashboards/worked");
+    const worked = [
+      { name: "ahead", op: "formula" as const, column: "", expr: 'months_between("2025-12-01", period) + 1' },
+      { name: "scn_sales", op: "formula" as const, column: "", expr: "sales * (1 + @price / 100) * (1 + @growth / 100) ^ ahead", bound: { price: 10, growth: 0 } },
+      { name: "month", op: "formula" as const, column: "", expr: "add_months(period, 12)" },
+      { name: "lost", op: "formula" as const, column: "", expr: "nowhere * 2" },
+    ];
+    const got = withWorked(["period", "sales"], [["2025-12-01", 100], ["2026-01-01", 50]], worked);
+    expect(got.names).toEqual(["period", "sales", "ahead", "scn_sales", "month"]);
+    expect(got.rows[1]).toEqual(["2026-01-01", 50, 2, 55.00000000000001, "2027-01-01"]);
+    expect(workedColumns([{ name: "period", type: "DATE" }, { name: "sales", type: "DOUBLE" }], worked).map(c => c.type))
+      .toEqual(["DATE", "DOUBLE", "DOUBLE", "DOUBLE", "DATE"]);
+  });
+});

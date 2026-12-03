@@ -52,6 +52,10 @@ APP_PIECE = "CustomApp"
 #: Arc CA, queries and events — a view of one of the canvas's named queries (`web/lib/dashboards/catalog.ts` `QueryView`).
 QUERY_PIECE = "QueryView"
 
+#: 2026-12-03, Pricing What-if on a canvas — the scenarios a reader saved, worked out on one of the canvas's views and
+#: compared (`web/lib/dashboards/catalog.ts` `ScenarioCompare`): it reads a view, never the ontology or a file.
+SCENARIO_PIECE = "ScenarioCompare"
+
 
 def queries_not_resolved(spec: Any) -> list[str]:
     """A sentence for each of a canvas's named queries an object query could not read as written — what a keep is

@@ -90,6 +90,37 @@ export function keepRows(names: string[], rows: unknown[][], where: RowCondition
   return rows.filter(r => where.every((c, k) => holds(r[at[k]], c)));
 }
 
+/** A view's rows as everything it draws reads them: its worked columns after the answer's own, only the rows its
+ *  conditions keep, added up as it says — one home, so a chart drawn from its rows and one drawn from its points agree. */
+export function viewRows(names: string[], rows: unknown[][], s: Pick<QueryShown, "worked" | "where" | "totals_by">):
+  { names: string[]; rows: unknown[][] } {
+  const w = s.worked?.length ? withWorked(names, rows, s.worked as WorkedColumn[]) : { names, rows };
+  const kept = keepRows(w.names, w.rows, s.where);
+  return { names: w.names, rows: s.totals_by?.length ? addedUp(w.names, kept, s.totals_by) : kept };
+}
+
+/** The rows added up by some of their columns: one row a group, in the order each group first comes, each other column
+ *  summed where it holds numbers and its first value kept where it does not (a word, a day). A column missing is said
+ *  by the view's checks, and the rows are kept as they are. */
+export function addedUp(names: string[], rows: unknown[][], by: string[]): unknown[][] {
+  const keys = by.map(c => names.indexOf(c));
+  if (keys.some(k => k < 0)) return rows;
+  const groups = new Map<string, unknown[]>();
+  const numeric = names.map((_, i) => rows.some(r => num(r[i]) !== null && typeof r[i] !== "boolean")
+    && rows.every(r => r[i] === null || r[i] === undefined || r[i] === "" || num(r[i]) !== null));
+  for (const r of rows) {
+    const key = JSON.stringify(keys.map(k => r[k]));
+    const held = groups.get(key);
+    if (!held) { groups.set(key, names.map((_, i) => (keys.includes(i) || !numeric[i] ? r[i] : num(r[i])))); continue; }
+    names.forEach((_, i) => {
+      if (keys.includes(i) || !numeric[i]) return;
+      const v = num(r[i]);
+      if (v !== null) held[i] = ((held[i] as number | null) ?? 0) + v;
+    });
+  }
+  return [...groups.values()];
+}
+
 /** A figure's value from its rows' values (nulls left out): summed, averaged — by a weight when one is given — the
  *  smallest, the largest, or how many rows. */
 export function figureOf(values: (number | null)[], from: Exclude<FigureFrom, "first">, weights?: (number | null)[]): number | null {
@@ -150,6 +181,7 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
   const missing = (s.where ?? []).filter(c => at(c.column) < 0).map(c => c.column);
   if (missing.length) said.push(`It keeps only rows where ${missing.join(", ")} holds, which the query does not return: nothing is kept.`);
   rows = keepRows(names, rows, s.where);
+  if (s.totals_by?.length) rows = addedUp(names, rows, s.totals_by);
   if (s.as === "table") {
     const picked = s.columns.filter(c => at(c) >= 0);
     const shown = picked.length ? picked : names;
@@ -176,8 +208,12 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
     // its rows added up, as the person chose (2026-12-03)
     if (s.from && s.from !== "first" && (ci >= 0 || s.from === "count")) {
       const wi = s.weight ? at(s.weight) : -1;
-      const value = figureOf(rows.map(r => (ci >= 0 ? num(r[ci]) : 0)), s.from, s.from === "avg" && wi >= 0 ? rows.map(r => num(r[wi])) : undefined);
-      return { as: "figure", value, label, said, ...(fmt && s.from !== "count" ? { format: fmt } : {}) };
+      const weights = s.from === "avg" && wi >= 0 ? rows.map(r => num(r[wi])) : undefined;
+      const value = figureOf(rows.map(r => (ci >= 0 ? num(r[ci]) : 0)), s.from, weights);
+      // read against another column added up the same way: a scenario against its baseline
+      const ai = s.against ? at(s.against) : -1;
+      const prior = ai >= 0 && s.from !== "count" ? { value: figureOf(rows.map(r => num(r[ai])), s.from, weights), period: "baseline" } : null;
+      return { as: "figure", value, label, said, ...(fmt && s.from !== "count" ? { format: fmt } : {}), ...(prior ? { prior } : {}) };
     }
     // a query compared with the period before answers one row with the column's prior beside it (`<m>_prior`): the
     // figure is read against it (2026-12-03, Fulfilment Ops Command: orders placed in a month, against the month before)

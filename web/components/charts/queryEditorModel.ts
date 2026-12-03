@@ -339,6 +339,14 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
       setFigureFrom: (v: string) => put({ from: (v || undefined) as FigureFrom | undefined, ...(v === "avg" ? {} : { weight: undefined }) }),
       weightValue: shown.weight ?? "", setWeight: (v: string) => put({ weight: v || undefined }),
       weightOptions: [{ v: "", t: "Each row alike" }, ...columns.filter(c => kindOf(c.type) === "number").map(opt)],
+      // read against another column added up the same way — a scenario against its baseline (2026-12-03)
+      againstValue: shown.against ?? "", setAgainst: (v: string) => put({ against: v || undefined }),
+      againstOptions: [{ v: "", t: "Nothing" }, ...columns.filter(c => kindOf(c.type) === "number").map(opt)],
+    } : {}),
+    // its rows added up by some of their columns, after they are worked out and kept (2026-12-03, Pricing What-if)
+    ...(!pivot ? {
+      totalsBy: shown.totals_by ?? [], totalsByOptions: columns.map(opt),
+      setTotalsBy: (v: string[]) => put({ totals_by: v.length ? v : undefined }),
     } : {}),
     rowConditions: (shown.where ?? []).map(c => ({ column: c.column, op: c.op,
       value: c.value !== null && typeof c.value === "object" ? `${ROW_VALUE}${c.value.value_from}` : String(c.value) })),
@@ -355,12 +363,14 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
     // the hour of a time (2026-12-03, Fulfilment Ops Command: an order's wait; a replay's hour)
     worked: (shown.worked ?? []).map(w => ({ name: w.name, op: w.op, column: w.column,
       to: w.to && typeof w.to === "object" ? `${ROW_VALUE}${w.to.value_from}` : String(w.to ?? ""),
-      days: w.to && typeof w.to === "object" && w.to.offset_days ? String(w.to.offset_days) : "" })),
+      days: w.to && typeof w.to === "object" && w.to.offset_days ? String(w.to.offset_days) : "", expr: w.expr ?? "" })),
     workedFrom: input.columns.filter(c => kindOf(c.type) === "date" || kindOf(c.type) === "time" || /(_at|date|period|time)$/i.test(c.name)).map(opt),
     workedOps: WORKED_OPS,
     ...(input.values?.length ? { workedTo: [{ v: "", t: "Now" }, ...input.values.map(v => ({ v: `${ROW_VALUE}${v.value}`, t: `The value ${v.label}` }))] } : {}),
-    setWorked: (v: { name: string; op: string; column: string; to: string; days: string }[]) => put({
-      worked: v.length ? v.map(w => ({ name: w.name, op: w.op as WorkedOp, column: w.column,
+    setWorked: (v: { name: string; op: string; column: string; to: string; days: string; expr?: string }[]) => put({
+      worked: v.length ? v.map(w => ({ name: w.name, op: w.op as WorkedOp, column: w.op === "formula" ? "" : w.column,
+        // a formula's own words; the values it reads are put in by the canvas as they hold
+        ...(w.op === "formula" ? { expr: w.expr ?? "" } : {}),
         ...(w.op === "days_since" && w.to ? { to: w.to.startsWith(ROW_VALUE)
           ? { value_from: w.to.slice(ROW_VALUE.length), ...(Number(w.days) ? { offset_days: Number(w.days) } : {}) } : w.to } : {}) })) : undefined,
     }),

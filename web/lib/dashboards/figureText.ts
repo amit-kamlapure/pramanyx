@@ -30,5 +30,6 @@ export function figureWords(f: { value: number | null; format?: string; prior?: 
   // a share moves in points ("+1.8 pts"), as the platform writes a rate's change everywhere; anything else in percent
   const moved = f.format === "percent" ? `${formatPoints(p.value, f.value)} · `
     : change === null ? "" : `${change >= 0 ? "+" : "−"}${pct(Math.abs(change), 1)} · `;
-  return { value, sub: `${moved}Prior ${p.period} ${draftedFigure(p.value, f.format)}` };
+  // a scenario read against its baseline says so ("+4.0% · Baseline $412,300"), not a period before it
+  return { value, sub: `${moved}${p.period === "baseline" ? "Baseline" : `Prior ${p.period}`} ${draftedFigure(p.value, f.format)}` };
 }

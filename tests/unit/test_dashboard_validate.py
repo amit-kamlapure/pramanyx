@@ -194,15 +194,16 @@ def test_the_server_reads_the_vocabulary_the_web_declares():
     assert vocab["components"] == ["Cockpit", "Tabs", "Tab", "Section", "Card", "Note", "Image",
                                    "ProcessBoard", "ObjectTable", "ObjectDetail", "ActionButton",
                                    "ObjectFilters", "ObjectFigure", "ObjectChart", "ObjectBreakdown", "MetricBreakdown", "ActionButtons",
-                                   "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp", "QueryView"]
+                                   "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp", "QueryView",
+                                   "ScenarioCompare"]
     # the server's own lists of pieces are the web's, read from it — a piece the web adds is checked here or refused
     from pramanyx.dashboards import app_pieces, pieces, questions
     # every piece is the ontology's (or the picker's) or a person's Question (PENDING 54), each held to its own rules
     # ... and the period, the dashboard's own (v15): it reads nothing of the ontology, a file or a question
     # ... and a custom app placed as a piece (Arc CA, one canvas): bound to one of the person's own apps, not the ontology
     assert list(pieces.PIECES) + [questions.KIND] + list(pieces.FILE_PIECES) + ["Period", "GlobalFilters", "GlobalFilter"] \
-        + [pieces.APP_PIECE, pieces.QUERY_PIECE] == vocab["components"][7:]
-    assert list(app_pieces.PIECES) == vocab["components"][-15:-9]
+        + [pieces.APP_PIECE, pieces.QUERY_PIECE, pieces.SCENARIO_PIECE] == vocab["components"][7:]
+    assert list(app_pieces.PIECES) == vocab["components"][-16:-10]
     assert vocab["sizes"] == ["small", "wide", "tall", "large", "full", "hero"]
     assert vocab["range_statuses"] == ["standing", "final", "provisional", "to_date"]
     assert vocab["card_statuses"] == ["within", "over", "unmeasured", "withheld"]

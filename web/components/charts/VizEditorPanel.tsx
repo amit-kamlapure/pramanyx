@@ -27,6 +27,7 @@ import { withUniqueKeys } from "@/lib/listKeys";
 import { SignalsEditor } from "@/components/charts/SignalsEditor";
 import { ROWS_SHOWN } from "@/components/charts/vizOptions";
 import type { TableSignal } from "@/lib/tableSignals";
+import { readFormula } from "@/lib/dashboards/formula";
 import { Select as UiSelect, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 /** What a field holds, as its glyph says it and the field list groups it: a measure is a number. */
@@ -197,6 +198,14 @@ export interface VizEditorModel {
   setFigureFormat?: (v: string) => void;
   figureFromOptions?: VizSelectOption[];
   setFigureFrom?: (v: string) => void;
+  /** A figure read against another column added up the same way: a scenario against its baseline. */
+  againstValue?: string;
+  againstOptions?: VizSelectOption[];
+  setAgainst?: (v: string) => void;
+  /** The rows added up by some of their columns before anything is drawn. */
+  totalsBy?: string[];
+  totalsByOptions?: VizSelectOption[];
+  setTotalsBy?: (v: string[]) => void;
   weightValue?: string;
   weightOptions?: VizSelectOption[];
   setWeight?: (v: string) => void;
@@ -305,7 +314,10 @@ function RowsWhere({ conditions, columns, values, onChange }: {
   );
 }
 
-export interface WorkedRow { name: string; op: string; column: string; to: string; days: string }
+export interface WorkedRow { name: string; op: string; column: string; to: string; days: string; expr?: string }
+
+/** What + offers first: a formula, before the dates one is worked out from. */
+const A_FORMULA = "\u0000formula";
 
 /** Columns worked out from the rows' own (2026-12-03, Fulfilment Ops Command on a canvas): each named, what it is — the
  *  days since a date, up to now or a value of the canvas moved some days; or the hour of a time — and of which column. */
@@ -314,22 +326,25 @@ function WorkedOut({ worked, from, ops, to, onChange }: {
 }) {
   const put = (i: number, patch: Partial<WorkedRow>) => onChange(worked.map((w, j) => (j === i ? { ...w, ...patch } : w)));
   const fresh = (op: string) => {
-    const base = op === "hour_of" ? "hour" : "days_waited";
+    const base = op === "hour_of" ? "hour" : op === "formula" ? "worked" : "days_waited";
     let name = base;
     for (let n = 2; worked.some(w => w.name === name); n++) name = `${base}_${n}`;
     return name;
   };
   return (
     <Channel title="Worked out" testid="viz-worked"
-      add={from.length ? (
-        <AddField title="Worked out" options={from} onPick={(v) => onChange([...worked, { name: fresh("days_since"), op: "days_since", column: v, to: "", days: "" }])} />
-      ) : undefined}>
-      {worked.length === 0 && <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>The query's own columns. + works one out from a date.</span>}
+      add={(
+        <AddField title="Worked out" options={[{ v: A_FORMULA, t: "A formula" }, ...from]} onPick={(v) => onChange([...worked, v === A_FORMULA
+          ? { name: fresh("formula"), op: "formula", column: "", to: "", days: "", expr: "" }
+          : { name: fresh("days_since"), op: "days_since", column: v, to: "", days: "" }])} />
+      )}>
+      {worked.length === 0 && <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>The query's own columns. + works one out: a formula, or from a date.</span>}
       {worked.map((w, i) => (
         <div key={`${w.name}-${i}`} data-testid="viz-worked-column" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) auto", gap: 4, alignItems: "center" }}>
           <Select label="What it works out" value={w.op} options={ops}
-            onChange={(v) => put(i, { op: v, ...(w.name === fresh(w.op) || /^(hour|days_waited)(_\d+)?$/.test(w.name) ? { name: fresh(v) } : {}) })} />
-          <Select label="Of the column" value={w.column} options={from} onChange={(v) => put(i, { column: v })} />
+            onChange={(v) => put(i, { op: v, ...(v !== "formula" && !w.column && from[0] ? { column: from[0].v } : {}),
+              ...(w.name === fresh(w.op) || /^(hour|days_waited|worked)(_\d+)?$/.test(w.name) ? { name: fresh(v) } : {}) })} />
+          {w.op === "formula" ? <span /> : <Select label="Of the column" value={w.column} options={from} onChange={(v) => put(i, { column: v })} />}
           <Button variant="ghost" size="icon-sm" aria-label={`Take ${w.name} off`} onClick={() => onChange(worked.filter((_, j) => j !== i))}>
             <Icon name="close" size={12} />
           </Button>
@@ -344,7 +359,26 @@ function WorkedOut({ worked, from, ops, to, onChange }: {
               <div style={{ width: 56 }}><WorkedDays value={w.days} onChange={(v) => put(i, { days: v })} /></div>
             ) : null}
           </div>
+          {w.op === "formula" && (
+            <div style={{ gridColumn: "1 / 3" }}><WorkedFormula value={w.expr ?? ""} onChange={(v) => put(i, { expr: v })} /></div>
+          )}
         </div>
+      ))}
+    </Channel>
+  );
+}
+
+/** The rows added up by some of their columns (2026-12-03, Pricing What-if: each category's months of a scenario, one
+ *  row): each group one row, its numbers summed, its words kept. */
+function TotalsBy({ by, options, onChange }: { by: string[]; options: VizSelectOption[]; onChange: (v: string[]) => void }) {
+  const left = options.filter(o => !by.includes(o.v));
+  return (
+    <Channel title="Added up by" testid="viz-totals-by"
+      add={left.length ? <AddField title="Added up by" options={left} onPick={(v) => onChange([...by, v])} /> : undefined}>
+      {by.length === 0 && <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Each row as the query returns it. + adds them up by a column.</span>}
+      {by.map((c, i) => (
+        <FieldPill key={c} title="Added up by" kind={options.find(o => o.v === c)?.k} text={options.find(o => o.v === c)?.t ?? c} options={options} value={c}
+          onPick={(v) => onChange(by.map((x, j) => (j === i ? v : x)))} onRemove={() => onChange(by.filter((_, j) => j !== i))} />
       ))}
     </Channel>
   );
@@ -358,6 +392,24 @@ function WorkedName({ value, onChange }: { value: string; onChange: (v: string) 
   const keep = () => { const t = text.trim().replace(/\s+/g, "_"); if (t && t !== value) onChange(t); else setText(value); };
   return <Input aria-label="The column's name" value={text} onChange={(e) => setText(e.target.value)}
     onBlur={keep} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />;
+}
+
+/** A formula over the row's columns and the canvas's values (`lib/dashboards/formula.ts`), kept when the person leaves
+ *  the field — and why it cannot be read, said under it, never kept in silence. */
+function WorkedFormula({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) { setSeen(value); setText(value); }
+  const read = text.trim() ? readFormula(text) : null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      <Input aria-label="The formula" title="Columns by name, canvas values as @name: sales * (1 + @price / 100)" value={text}
+        placeholder="sales * (1 + @price / 100)" style={{ fontFamily: "var(--font-mono)" }}
+        onChange={(e) => setText(e.target.value)} onBlur={() => { if (text !== value) onChange(text); }}
+        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+      {read && "problem" in read && <span className="aug-fs-xs" data-testid="viz-formula-problem" style={{ color: "var(--red-11)" }}>{read.problem}</span>}
+    </div>
+  );
 }
 
 /** The days a value is moved before a "days since" counts up to it — the day after a period's last, 1. */
@@ -891,6 +943,11 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
                 <Select label="A figure from its rows" value={model.figureFromValue ?? ""} options={model.figureFromOptions} onChange={model.setFigureFrom} />
               </Field>
             )}
+            {figure && model.figureFromValue && model.figureFromValue !== "first" && model.figureFromValue !== "count" && model.againstOptions && model.setAgainst && (
+              <Field label="Against">
+                <Select label="The figure read against" value={model.againstValue ?? ""} options={model.againstOptions} onChange={model.setAgainst} />
+              </Field>
+            )}
             {figure && model.figureFromValue === "avg" && model.weightOptions && model.setWeight && (
               <Field label="Weighted by">
                 <Select label="The average weighted by" value={model.weightValue ?? ""} options={model.weightOptions} onChange={model.setWeight} />
@@ -1025,6 +1082,10 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
 
         {model.worked && model.setWorked && model.workedFrom && model.workedOps && model.view !== "pivot" && (
           <WorkedOut worked={model.worked} from={model.workedFrom} ops={model.workedOps} to={model.workedTo} onChange={model.setWorked} />
+        )}
+
+        {model.totalsBy && model.setTotalsBy && model.totalsByOptions && model.view !== "pivot" && (
+          <TotalsBy by={model.totalsBy} options={model.totalsByOptions} onChange={model.setTotalsBy} />
         )}
 
         {model.rowConditions && model.setRowConditions && model.rowColumns && model.view !== "pivot" && (

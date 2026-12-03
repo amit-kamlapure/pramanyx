@@ -3129,7 +3129,14 @@ export interface QueryShown {
   weight?: string;
   /** Columns worked out from the rows' own before anything else (`lib/dashboards/worked.ts`): the days since a date, up
    *  to a day or a canvas value (an order's wait as of the period's end), or the hour of a time. */
-  worked?: { name: string; op: "days_since" | "hour_of"; column: string; to?: string | { value_from: string; offset_days?: number | null } | null }[];
+  worked?: { name: string; op: "days_since" | "hour_of" | "formula"; column: string; to?: string | { value_from: string; offset_days?: number | null } | null;
+    /** A formula's own words (`lib/dashboards/formula.ts`), and the canvas values it reads as they hold now. */
+    expr?: string | null; bound?: Record<string, unknown> | null }[];
+  /** The rows added up by these columns once worked out and kept — each group one row, its numbers summed (2026-12-03,
+   *  Pricing What-if: each category's months of a scenario, added up). */
+  totals_by?: string[];
+  /** A figure read against this column, added up as it is: a scenario against its baseline. */
+  against?: string;
 }
 
 export type RowOp = "=" | "!=" | ">" | ">=" | "<" | "<=";

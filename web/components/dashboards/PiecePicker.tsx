@@ -37,7 +37,7 @@ export type HandOff = "card" | "note" | "image" | "finding" | "query" | "questio
 const HANDED: readonly string[] = ["card", "note", "image", "finding", "query", "question", "ontology"];
 
 type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ProcessBoard"
-  | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period" | "ScenarioInputs";
+  | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period" | "ScenarioInputs" | "ScenarioCompare";
 /** "Linked" places two things: a set of what the chosen object links to, and a table of it; a drawer is the dashboard's own,
  *  holding a detail of the object it opens on. */
 type Kind = Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer" | HandOff;
@@ -75,6 +75,7 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
     { kind: "ObjectSearch", label: "Search", says: "Words that narrow every piece over the same objects." },
     { kind: "ChooseOne", label: "Choose one", says: "One object found by name, for the pieces that follow it." },
     { kind: "ScenarioInputs", label: "Sliders", says: "The canvas's values on a slider, each moved by hand — or played, a step a second, as a day's hours replay." },
+    { kind: "ScenarioCompare", label: "Scenario comparison", says: "Each scenario a reader saved on the sliders, worked out on a view and compared, Better or Worse by its rules." },
   ] },
   { group: "Act", pieces: [
     { kind: "ActionButtons", label: "Action buttons", says: "Declared actions, run on what is chosen or ticked." },
@@ -231,6 +232,18 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
           .filter(([, v]) => v.from?.by === "reader" && !!(v.from as { slider?: unknown }).slider).map(([n]) => n);
         if (!sliders.length) return { why: "No value moves on a slider yet. In Variables, make a number the reader sets, on a slider." };
         return { why: "", props: { values: sliders.slice(0, 6) } };
+      }
+      case "ScenarioCompare": {
+        // the first view that works a formula out from the canvas's values: what each saved scenario is read again on
+        const views = Object.entries(spec.elements).filter(([, el]) => el.type === "QueryView"
+          && ((el.props as { shown?: { worked?: { op: string }[] } }).shown?.worked ?? []).some(w => w.op === "formula"));
+        if (!views.length) return { why: "No view works a formula out from the canvas's values yet. In a view's setup, + under Worked out adds one." };
+        const [view, el] = views[0];
+        const formulas = ((el.props as { shown: { worked: { op: string; name: string }[] } }).shown.worked).filter(w => w.op === "formula");
+        const sliders = Object.entries(spec.values ?? {})
+          .filter(([, v]) => v.from?.by === "reader" && !!(v.from as { slider?: unknown }).slider).map(([n]) => n);
+        return { why: "", props: { label: "Saved scenarios", view, inputs: sliders.slice(0, 6),
+          compare: [{ column: formulas[formulas.length - 1].name, label: words(formulas[formulas.length - 1].name) }] } };
       }
       case "Period":
         // v15 — the dashboard's one period, placed as a piece; it reads no entity

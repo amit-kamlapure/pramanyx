@@ -114,6 +114,25 @@ interface PiecesValue {
   /** The values a reader set on the page, by name — kept in their browser, never in the dashboard. */
   readerValues: Record<string, unknown>;
   setValue: (name: string, value: unknown) => void;
+  /** Scenarios a reader saved — their sliders' values, named — kept in their browser, as their values are (2026-12-03,
+   *  Pricing What-if: "save up to four scenarios and compare them"). */
+  scenarios: SavedScenario[];
+  saveScenario: (values: Record<string, number>) => string;
+  removeScenario: (name: string) => void;
+}
+
+export interface SavedScenario { name: string; values: Record<string, number> }
+
+/** Where the scenarios a reader saved on one canvas are kept: their browser, and only theirs. */
+const scenariosKey = (id: string) => `pramanyx:app-scenarios:${id}`;
+
+function rememberedScenarios(id?: string): SavedScenario[] {
+  if (!id) return [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(scenariosKey(id)) ?? "[]") as unknown;
+    return Array.isArray(raw) ? raw.filter((x): x is SavedScenario => !!x && typeof (x as SavedScenario).name === "string"
+      && !!(x as SavedScenario).values && typeof (x as SavedScenario).values === "object") : [];
+  } catch { return []; }
 }
 
 const PiecesContext = createContext<PiecesValue | null>(null);
@@ -272,6 +291,23 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
     setPicked({});
     setTicked({});
   }, [dashboardId]);
+  const [scenarios, setScenarios] = useState<SavedScenario[]>(() => rememberedScenarios(dashboardId));
+  useEffect(() => { setScenarios(rememberedScenarios(dashboardId)); }, [dashboardId]);
+  const keepScenarios = useCallback((next: SavedScenario[]) => {
+    if (dashboardId) {
+      try { localStorage.setItem(scenariosKey(dashboardId), JSON.stringify(next)); } catch { /* it lasts while the canvas is open */ }
+    }
+    return next;
+  }, [dashboardId]);
+  // each saved under the next free "Scenario n", as a reader saves them one after another
+  const saveScenario = useCallback((values: Record<string, number>) => {
+    let n = scenarios.length + 1;
+    while (scenarios.some(x => x.name === `Scenario ${n}`)) n++;
+    const name = `Scenario ${n}`;
+    setScenarios(keepScenarios([...scenarios, { name, values }]));
+    return name;
+  }, [scenarios, keepScenarios]);
+  const removeScenario = useCallback((name: string) => setScenarios(prev => keepScenarios(prev.filter(x => x.name !== name))), [keepScenarios]);
   const [counted, setCounted] = useState<Record<string, { asked: string; n: number; refused?: string }>>({});
   const [readOff, setReadOff] = useState<Record<string, { pk: string; value: unknown; refused?: string }>>({});
   const [queried, setQueried] = useState<Record<string, { asked: string; value: unknown; refused?: string }>>({});
@@ -413,9 +449,9 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
   }, [queryKey, tick]);
   const value = useMemo<PiecesValue>(() => ({
     connectionId, schema, dashboardId, picked, pick, ticked, tickOne, tickNone, shown, show, wire, followable, tick, bump, tables, onPlaceTable,
-    processes, actions, filters, toggle, clear, search, asGroup, say, valueOf, readerValues, setValue,
+    processes, actions, filters, toggle, clear, search, asGroup, say, valueOf, readerValues, setValue, scenarios, saveScenario, removeScenario,
   }), [connectionId, schema, dashboardId, picked, pick, ticked, tickOne, tickNone, shown, show, wire, followable, tick, bump, tables, onPlaceTable,
-    processes, actions, filters, toggle, clear, search, asGroup, say, valueOf, readerValues, setValue]);
+    processes, actions, filters, toggle, clear, search, asGroup, say, valueOf, readerValues, setValue, scenarios, saveScenario, removeScenario]);
   return <PiecesContext.Provider value={value}>{children}</PiecesContext.Provider>;
 }
 

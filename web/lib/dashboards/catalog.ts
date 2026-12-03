@@ -147,6 +147,7 @@ export const LIMITS = {
   ObjectSearch: { w: [2, 12], h: [3, 4] },
   Question: { w: [4, 12], h: [6, 30] },
   ScenarioInputs: { w: [4, 12], h: [3, 10] },
+  ScenarioCompare: { w: [4, 12], h: [3, 20] },
   AddRow: { w: [3, 12], h: [2, 10] },
   Period: { w: [3, 12], h: [2, 3] },
 } as const satisfies Record<string, { w: readonly [number, number]; h: readonly [number, number] }>;
@@ -680,6 +681,8 @@ export const dashboardCatalog = defineCatalog(schema, {
           label: z.string().min(1).max(MAX_LABEL),
           values: z.record(z.string(), z.number().finite()),
         }).strict()).max(6).nullable().optional(),
+        /** How many scenarios a reader may save of their own, in their browser, to compare (2026-12-03); none, 0. */
+        saves: z.number().int().min(0).max(4).nullable().optional(),
         size, w, h, x, y,
       }),
       description: "The sliders of a what-if: what the reader changes, and what each is in the file. It is a scenario, and says so.",
@@ -784,6 +787,28 @@ export const dashboardCatalog = defineCatalog(schema, {
       }),
       description: "One of the canvas's named queries, drawn as a table, a figure or a chart set up in the one chart editor; a click on it may cut the canvas by what was clicked, set a value, or open a page filtered to it.",
     },
+    // 2026-12-03, Pricing What-if on a canvas: "save up to four scenarios and compare them in a table with signals"
+    ScenarioCompare: {
+      props: z.object({
+        /** What it is called on the canvas. */
+        label: z.string().min(1).max(MAX_LABEL),
+        /** The view whose rows each saved scenario is worked out on — its formulas, its conditions, added up as it says. */
+        view: z.string().min(1).max(64),
+        /** The sliders whose values each scenario row says. */
+        inputs: z.array(z.string().regex(WIRE_NAME)).max(6).nullable().optional(),
+        /** Each column compared, added up over the view's rows, beside the one it is read against. */
+        compare: z.array(z.object({
+          column: z.string().min(1).max(128),
+          against: z.string().min(1).max(128).nullable().optional(),
+          label: z.string().min(1).max(MAX_LABEL),
+          format: z.enum(["money", "number", "percent"]).nullable().optional(),
+        }).strict()).min(1).max(6),
+        /** Its signals, as a table's: a scenario Better, Worse or Mixed by rules over its changes. */
+        viz: z.record(z.string(), z.unknown()).nullable().optional(),
+        size, w, h, x, y,
+      }),
+      description: "Each scenario a reader saved, worked out on a view's rows and compared: its values, each compared figure and its change.",
+    },
   },
   actions: {},
 });
@@ -792,12 +817,13 @@ export const dashboardCatalog = defineCatalog(schema, {
  *  told how to write one (`grammar.ts` teaches `WRITTEN`). */
 export type PieceName = "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButton" | "ObjectFilters" | "ObjectFigure"
   | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline"
-  | "ChooseOne" | "ObjectSearch" | "Drawer" | "Question" | "QueryFilters" | "ScenarioInputs" | "AddRow" | "Period" | "GlobalFilters"
+  | "ChooseOne" | "ObjectSearch" | "Drawer" | "Question" | "QueryFilters" | "ScenarioInputs" | "ScenarioCompare" | "AddRow" | "Period" | "GlobalFilters"
   | "GlobalFilter";
 export const PIECE_NAMES: readonly PieceName[] = [
   "ProcessBoard", "ObjectTable", "ObjectDetail", "ActionButton", "ObjectFilters", "ObjectFigure", "ObjectChart",
   "ObjectBreakdown", "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch",
   "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp", "QueryView",
+  "ScenarioCompare",
 ];
 /** Arc AP-4 — what the picker adds — its pieces and the drawer — each placed by hand and held to the structure's flag on
  *  the server. */
@@ -821,8 +847,8 @@ export const COMPONENT_NAMES: readonly ComponentName[] = [...WRITTEN, ...PIECE_N
 /** The components a section holds — each sized, each in its place. */
 export const PLACED: readonly ComponentName[] = [
   "Card", "Note", "Image", "ProcessBoard", "ObjectTable", "ObjectDetail", "ObjectFigure", "ObjectChart", "ObjectBreakdown",
-  "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Question", "ScenarioInputs", "AddRow",
-  "Period", "CustomApp", "QueryView",
+  "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Question", "ScenarioInputs", "ScenarioCompare",
+  "AddRow", "Period", "CustomApp", "QueryView",
 ];
 /** The two that are a person's own: a model arranges them and never makes one. */
 export const STATIC: readonly ComponentName[] = ["Note", "Image"];
@@ -860,6 +886,7 @@ export const MAY_HOLD: Record<ComponentName, readonly ComponentName[]> = {
   GlobalFilters: ["GlobalFilter"],
   GlobalFilter: [],
   ScenarioInputs: [],
+  ScenarioCompare: [],
   AddRow: [],
   Period: [],
   // the pieces a section holds, stacked one under another beside the page

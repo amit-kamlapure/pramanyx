@@ -138,6 +138,9 @@ def check(connection_id: str, spec: Any, *, schema: Optional[str] = None) -> lis
         p = el.get("props") or {}
         have = columns.get(str(p.get("query") or ""))
         shown = p.get("shown") if isinstance(p.get("shown"), dict) else {}
+        # the columns a view works out from its rows (a formula, the days since) are read as any column it returns
+        if have is not None:
+            have = have + [str(w.get("name")) for w in shown.get("worked") or [] if isinstance(w, dict) and w.get("name")]
         click = p.get("on_click") if isinstance(p.get("on_click"), dict) else {}
         for value, column in ((click.get("set") or {}).items() if click.get("do") == "values" and have is not None else ()):
             if column not in have:

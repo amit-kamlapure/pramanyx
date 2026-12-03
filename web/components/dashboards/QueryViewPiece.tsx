@@ -17,7 +17,7 @@ import { readVegaTokens } from "@/components/charts/vega/config";
 import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { appCall, type QueryShown } from "@/lib/api";
 import { offsetDay, withArgRefs } from "@/lib/dashboards/argRefs";
-import { keepRows, shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
+import { shapeAnswer, typedColumns, viewRows } from "@/lib/dashboards/answerShape";
 import { pickOf } from "@/components/charts/selection";
 import { isOtherKind, keepsTop, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
 import { Chart } from "@/components/Chart";
@@ -125,16 +125,17 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
   // them, never by name (2026-12-02: cart, department, product, purchase); summed or reshaped, the shaped points
   const grid = useMemo(() => {
     if (!every || !answer) return null;
-    const at = (n: string) => answer.columns.indexOf(n);
+    // the rows the view keeps, worked out and added up, as every other way it is drawn reads them
+    const view = viewRows(answer.columns, answer.rows, shown);
+    const at = (n: string) => view.names.indexOf(n);
     const cols = [shown.x, ...(shown.split ? [shown.split] : []), shown.series[0]?.column ?? ""];
     const plain = !shown.summed && !shown.running && (!viz.transform || viz.transform === "none")
       && shown.series.length === 1 && cols.every(c => c && at(c) >= 0);
-    // the rows the view keeps, as every other way it is drawn keeps them
-    const kept = keepRows(answer.columns, answer.rows, shown.where);
+    const kept = view.rows;
     // a point map is each row a place: its name, where it is, the number its colour reads and the one its size reads
     // (2026-12-03, Fulfilment Ops Command: centres sized by orders shipped, coloured by a breach rate) — never summed
     if (String(viz.type) === "point-map") {
-      const lat = answer.columns.find(c => PLACE_LAT.test(c)), lon = answer.columns.find(c => PLACE_LON.test(c));
+      const lat = view.names.find(c => PLACE_LAT.test(c)), lon = view.names.find(c => PLACE_LON.test(c));
       const placed = [shown.x, lat, lon, shown.split, shown.series[0]?.column]
         .filter((c, i, all): c is string => !!c && at(c) >= 0 && all.indexOf(c) === i);
       return { columns: placed, rows: kept.map(r => placed.map(c => r[at(c)])) };
