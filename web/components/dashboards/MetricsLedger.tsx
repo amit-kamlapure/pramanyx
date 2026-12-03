@@ -6,12 +6,13 @@
  * industry's areas read: the figure, its trend against its usual range, the two comparisons, what is expected next, and one line of
  * what it means. Key movements are the same rows, most concerning first. A metric opens in its own row, never over it.
  *
- * Nothing true the figures view said is lost: what was not measured stays at the foot of the list with why, and the expected-next bands are still booked as predictions the first time a period is read, because this table reads them.
+ * Nothing true the figures view said is lost: what was not measured stays at the foot of the list with why — and only
+ * there: no "Needs you" box above the list repeats it (the user, 2026-12-03: "such a sad UX"), and the expected-next bands are still booked as predictions the first time a period is read, because this table reads them.
  */
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "react";
 
 import { rangeOf, useAskWhy, useOpenMetric, whyQuestion } from "@/components/brief/MetricDetail";
-import { Chip, Dot, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, ROW } from "@/components/clarity/kit";
+import { Chip, Dot, MUTED, NUM, ONE_LINE, ROW } from "@/components/clarity/kit";
 import { useLoad } from "@/components/record/kit";
 import { useMeasured } from "@/components/dashboards/cellBox";
 import { TableActions, rawCells } from "@/components/TableActions";
@@ -210,7 +211,7 @@ function Reasons({ m, trend, work, meaning, expected, block, briefing }: {
   );
 }
 
-type Filter = "all" | "key" | "unmeasured";
+type Filter = "all" | "key";
 
 export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
   connectionId: string; schema?: string; block: BriefingRangeBlock;
@@ -246,7 +247,6 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
   // Nor of a live source's (a sheet, Arc SH-6): none of its days ever settles — it is read live, and says so.
   const live = liveWords(block);
   const settling = live ? 0 : block.measured.filter(m => m.status === "provisional" && !unequal(m)).length;
-  const ended = block.unmeasured.filter(u => u.data_ends).length;
   const { current, previous } = figurePeriods(block);
   const hasYear = block.measured.some(m => m.last_year !== null);
   const target = expected.data?.target;
@@ -322,7 +322,7 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
   };
 
   // one list, in the order the areas read; what was not measured at its foot, one row per reason
-  const listed = filter === "key" ? key : filter === "unmeasured" ? [] : areas.flatMap(d => d.rows);
+  const listed = filter === "key" ? key : areas.flatMap(d => d.rows);
   const rows = listed.filter(m => hit(m.name));
   const held = filter === "key" ? [] : [...areas.flatMap(d => d.notMeasured).reduce((by, n) => {
     const names = n.names.filter(hit);
@@ -370,29 +370,14 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
         {block.unmeasured.length > 0 && ` · ${formatCount(block.unmeasured.length)} not measured`}
       </div>
 
-      <NeedsYou testId="dashboard-needs" empty="Nothing needs you — every approved metric is measured for this period">
-        {block.unmeasured.length > 0 && (
-          <NeedsRow testId="needs-unmeasured" title={`${countNoun(block.unmeasured.length, "approved metric")} ${block.unmeasured.length === 1 ? "is" : "are"} not measured for ${current}`}
-            detail={[ended > 0 ? `${formatCount(ended)} ${ended === 1 ? "has" : "have"} no data this recent` : "",
-              block.unmeasured.length > ended ? `${formatCount(block.unmeasured.length - ended)} for another reason` : ""].filter(Boolean).join(", ")}
-            actions={<Button size="xs" variant="secondary" onClick={() => { setFilter("unmeasured"); setTerm(""); }}>See them</Button>} />
-        )}
-      </NeedsYou>
-
       <div style={{ ...ROW, gap: 10 }}>
-        <Segmented label="Which metrics" value={filter === "unmeasured" ? "" : filter} onChange={v => setFilter(v as Filter)}
+        <Segmented label="Which metrics" value={filter} onChange={v => setFilter(v as Filter)}
           options={[{ value: "all", label: `All ${formatCount(block.measured.length)}` },
             { value: "key", label: `Key movements${done ? ` ${formatCount(key.length)}` : ""}`, title: "Metrics outside their usual range, what needs watching first" }]} />
         <div style={{ width: 220 }}>
           <Input variant="soft" value={term} onChange={e => setTerm(e.target.value)} placeholder="Find a metric" aria-label="Find a metric" />
         </div>
         {q && <span data-testid="ledger-found" className="aug-fs-xs" style={MUTED}>{`${formatCount(found)} of ${formatCount(total)}`}</span>}
-        {filter === "unmeasured" && (
-          <span className="aug-fs-xs" style={{ ...ROW, gap: 8, ...MUTED }}>
-            {`${formatCount(block.unmeasured.length)} not measured`}
-            <Button size="xs" variant="ghost" onClick={() => setFilter("all")}>Show all</Button>
-          </span>
-        )}
         <span style={{ marginLeft: "auto" }}><TableActions name={`Metrics ${current}`} read={flat} /></span>
       </div>
 

@@ -472,24 +472,14 @@ describe("reading the page", () => {
     expect(screen.getByTestId("ledger-none")).toHaveTextContent("No metric matches “zzz”.");
   });
 
-  it("takes Needs you to what was not measured, and back", async () => {
+  it("has no Needs you section: what was not measured is at the foot of the list, with why (the user, 2026-12-03)", async () => {
     show();
     await settled();
-    const needs = within(screen.getByTestId("needs-unmeasured"));
-    expect(needs.getByText("4 approved metrics are not measured for Oct 2026")).toBeInTheDocument();
-    expect(needs.getByText("3 have no data this recent, 1 for another reason")).toBeInTheDocument();
-    fireEvent.click(needs.getByRole("button", { name: "See them" }));
-    expect(screen.queryAllByTestId(/^ledger-row-/)).toEqual([]);
-    expect(screen.getAllByTestId("ledger-not-measured")).toHaveLength(3);
-    fireEvent.click(screen.getByRole("button", { name: "Open in the Semantic Layer" }));
+    expect(screen.queryByTestId("dashboard-needs")).toBeNull();
+    expect(screen.queryByRole("button", { name: "See them" })).toBeNull();
+    expect(screen.getByTestId("ledger-tally")).toHaveTextContent("4 not measured");
+    expect(screen.getAllByTestId("ledger-not-measured").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "Open in the Semantic Layer" })[0]);
     expect(nav.requestTab).toHaveBeenCalledWith("semantic", { conn: "c" });
-    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
-    expect(rows()).toHaveLength(7);
-  });
-
-  it("says nothing needs a person when every metric is measured", async () => {
-    show({ ...BLOCK, unmeasured: [] });
-    await settled();
-    expect(screen.getByTestId("dashboard-needs")).toHaveTextContent("Nothing needs you — every approved metric is measured for this period");
   });
 });
