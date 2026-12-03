@@ -135,7 +135,11 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
       const seen = new Set<string>();
       const toOne = [...type.links].filter(l => l.kind === "to-one" && l.traversable).sort((a, b) => a.name.length - b.name.length);
       // one link per object linked to — the shortest name — so a property is offered once, not once per link
-      const links = toOne.filter(l => (seen.has(l.to) ? false : (seen.add(l.to), true))).slice(0, MAX_LINKS);
+      const distinct = toOne.filter(l => (seen.has(l.to) ? false : (seen.add(l.to), true)));
+      // …and every object it is one-to-one with besides, whatever the bound: an order line's own inventory unit is the one
+      // whose cost and list price a sum reads without counting a product once per line (2026-12-03, Pricing what-if
+      // rebuilt by hand: it fell past the bound, and a sum over the product was refused as a fan-out)
+      const links = [...distinct.slice(0, MAX_LINKS), ...distinct.slice(MAX_LINKS).filter(l => l.cardinality === "1:1")];
       const linked = await Promise.all(links.map(async l => {
         try {
           const lt = await getObjectType(l.to, connectionId, schema);
