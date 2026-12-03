@@ -164,8 +164,9 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
             for (const two of (ot as ObjectTypeDetail).links.filter(l => l.kind === "to-one" && l.traversable && l.to !== many.to && l.to !== type.id).slice(0, 2)) {
               const tt = await getObjectType(two.to, connectionId, schema);
               if (!("properties" in tt)) continue;
+              // the hop between named: an order line's product's centre and its inventory unit's are two centres
               members.push(...own((tt as ObjectTypeDetail).properties, `${many.name}.${one.name}.${two.name}.`,
-                `${two.to_name || words(two.to)} through any ${mname}`).filter(kept));
+                `${two.to_name || words(two.to)} of its ${oname}, through any ${mname}`).filter(kept));
             }
           }
         } catch { /* a link the ontology cannot serve here offers nothing */ }

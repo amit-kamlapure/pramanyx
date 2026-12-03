@@ -35,7 +35,7 @@ describe("what an object reaches through many", () => {
       "order_to_order_item.order_item_to_inventory_item.stored_at.name",
     ]));
     const centre = members.find(m => m.path.endsWith("stored_at.name"))!;
-    expect(centre.via).toBe("Distribution Center through any Order Line");
+    expect(centre.via).toBe("Distribution Center of its Inventory Unit, through any Order Line");
     // never back to the order itself, and never a group's field
     expect(members.some(m => m.path.includes("order_item_to_order."))).toBe(false);
     expect(ef.fields.some(f => f.path.startsWith("order_to_order_item."))).toBe(false);
