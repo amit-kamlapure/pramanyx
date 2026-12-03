@@ -49,7 +49,7 @@ import { useKeepPreview } from "@/components/dashboards/useKeepPreview";
 import { PLACE_SIZE, PLACE_WORDS, intoBox, madeIn, type PlaceKind, type PlacedBox } from "@/lib/dashboards/placing";
 import { QuerySetup } from "@/components/dashboards/QuerySetup";
 import { PinStrip, numberOf } from "@/components/dashboards/PinStrip";
-import { DashboardHome } from "@/components/dashboards/DashboardHome";
+import { DashboardHome, useAppStars } from "@/components/dashboards/DashboardHome";
 import { homeItems, modifiedWords } from "@/lib/dashboards/homeList";
 import { askToOpenDashboard, dashboardToOpenKey } from "@/lib/dashboards/start";
 import { METRICS_DASHBOARD, MetricsDashboard } from "@/components/dashboards/MetricsDashboard";
@@ -1337,6 +1337,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
         : undefined,
   });
 
+  // a favourite, as the Apps list keeps it (`useAppStars`)
+  const { stars: starredApps, toggleStar } = useAppStars(connectionId);
+  const starred = !!chosen && starredApps.includes(chosen);
   // the person's picture of this app as they see it, once every piece has read and nothing is chosen (2026-12-03) — what
   // its card in the Apps list shows, to them alone
   const viewed = useRef<HTMLDivElement>(null);
@@ -1890,6 +1893,12 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           {inShell ? (
             <>
               <ChromeFacts>
+                {/* a favourite, as in the Apps list — the reference's star beside the name */}
+                <Button size="icon-xs" variant="ghost" data-testid="dashboard-star" aria-pressed={starred}
+                  aria-label={starred ? `Take ${titleOfSpec(kept.spec) || chosen} off your favorites` : `Add ${titleOfSpec(kept.spec) || chosen} to your favorites`}
+                  title={starred ? "In your favorites" : "Add to your favorites"} onClick={() => toggleStar(chosen)}>
+                  <Icon name={starred ? "starred" : "star"} size={14} />
+                </Button>
                 <span data-testid="dashboard-facts" title={`Version ${kept.version}`}>Custom app · updated {keptWords(kept.kept_at)}</span>
               </ChromeFacts>
               <ChromeActions>{customDoors}</ChromeActions>

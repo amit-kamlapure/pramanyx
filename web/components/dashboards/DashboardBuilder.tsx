@@ -416,8 +416,14 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
         )}
 
         <div style={{ minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", background: "var(--bg-0)", position: "relative" }}>
-          <div data-testid="builder-selection" className="aug-fs-sm"
-            style={{ display: "flex", alignItems: "center", gap: 4, padding: "6px 12px", minHeight: 40, flexWrap: "wrap" }}>
+          {/* the selection's own row while a piece or a variable is chosen; with nothing chosen, only what the canvas says of
+              itself (what read cleanly, its zoom), floating at its top right — the canvas starts at the top, as the app
+              screens' reference draws it (2026-12-03) */}
+          <div data-testid="builder-selection" data-idle={!wire && !named ? "" : undefined} className="aug-fs-sm"
+            style={!wire && !named
+              ? { position: "absolute", top: 8, right: 16, zIndex: 6, display: "flex", alignItems: "center", gap: 4, padding: "2px 4px",
+                  borderRadius: 8, background: "var(--bg-1)" }
+              : { display: "flex", alignItems: "center", gap: 4, padding: "6px 12px", minHeight: 40, flexWrap: "wrap" }}>
             {wire ? (
               <>
                 <span className="aug-fs-xs" style={{ color: "var(--accent-11)", marginRight: 6 }}>
@@ -492,9 +498,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
                   </>
                 )}
               </>
-            ) : (
-              <span style={{ color: "var(--t3)", flex: 1 }}>Choose a piece on the dashboard, or a line in its layout.</span>
-            )}
+            ) : null}
             {checks && <ChecksChip spec={spec} checks={checks} onChoose={choose} cardTitle={cardTitle} entityTitle={entityTitle} />}
             <Rule />
             <Button size="xs" variant="ghost" data-testid="builder-zoom" disabled={fits >= 1}

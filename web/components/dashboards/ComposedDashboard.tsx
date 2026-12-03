@@ -397,7 +397,7 @@ function RootLayout({ element, children }: ComponentRenderProps<{ title: string 
           <div role="region" aria-label={element.props.title} data-testid="dashboard" style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}>
             <QueryFiltersHeld />
             <div data-testid="dashboard-filter-column" hidden style={{ display: "none" }}>{queryColumn}</div>
-            <TopFiltersButton /><ValuesBar spaced={false} /><FilteredBy /><FirstPageDoor />{others}
+            <FirstPageDoor /><TopFiltersButton /><ValuesBar spaced={false} /><FilteredBy />{others}
           </div>
         </QueryNarrowingProvider>
       );
@@ -408,7 +408,7 @@ function RootLayout({ element, children }: ComponentRenderProps<{ title: string 
           {panel?.slot && createPortal(
             <PanelPart title={capitalized((held.table.split(".").pop() ?? held.table).replace(/[_-]+/g, " "))}>{queryColumn}</PanelPart>, panel.slot)}
           <div role="region" aria-label={element.props.title} data-testid="dashboard" style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}>
-            <ValuesBar spaced={false} /><FilteredBy /><FirstPageDoor />{others}
+            <FirstPageDoor /><ValuesBar spaced={false} /><FilteredBy />{others}
           </div>
         </QueryNarrowingProvider>
       );
@@ -418,13 +418,25 @@ function RootLayout({ element, children }: ComponentRenderProps<{ title: string 
         <div role="region" aria-label={element.props.title} data-testid="dashboard"
           style={{ display: "grid", gridTemplateColumns: `${(held.w ?? null) ? (held.w as number) * GRADE : FILTER_COLUMN}px minmax(0, 1fr)`, gap: SPACE, alignItems: "start" }}>
           <div data-testid="dashboard-filter-column" style={{ alignSelf: "stretch", minWidth: 0, ...PINNED }}><FiltersHead />{queryColumn}</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}><TopFiltersButton /><ValuesBar spaced={false} /><FilteredBy /><FirstPageDoor />{others}</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}><FirstPageDoor /><TopFiltersButton /><ValuesBar spaced={false} /><FilteredBy />{others}</div>
         </div>
       </QueryNarrowingProvider>
     );
   }
   if (first?.type !== "ObjectFilters") {
-    return <QueryNarrowingProvider table={null}><div role="region" aria-label={element.props.title} data-testid="dashboard"><TopFiltersButton /><ValuesBar /><FilteredBy /><FirstPageDoor />{children}</div></QueryNarrowingProvider>;
+    // its pages first, then what a reader sets — under the tabs when it has many pages
+    const paged = Object.values(elements).some(el => el?.type === "Tabs");
+    return (
+      <QueryNarrowingProvider table={null}>
+        <ReaderBarUnderPages.Provider value={paged}>
+          <div role="region" aria-label={element.props.title} data-testid="dashboard" style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}>
+            <FirstPageDoor />
+            {!paged && <ReaderBar />}
+            <div>{children}</div>
+          </div>
+        </ReaderBarUnderPages.Provider>
+      </QueryNarrowingProvider>
+    );
   }
   // A dashboard started from an object: its filter column at the left, the pieces it narrows beside it, and above them
   // what is chosen and how many objects that leaves (the rules hold the column to the root's first child, once).
@@ -490,6 +502,21 @@ function RootLayout({ element, children }: ComponentRenderProps<{ title: string 
 }
 
 /** On a dashboard of one page, the button that brings the filters back stands at the top of its cards. */
+/** What a reader sets and what cuts the page, in one row under its pages (2026-12-03, the app screens' reference: its
+ *  page row, then "Global filters"): the filters put away, what cuts it now, and the values they set. On a dashboard of
+ *  many pages the row is drawn under its tabs (`ReaderBarUnderPages`). */
+function ReaderBar() {
+  return (
+    <div data-testid="dashboard-reader-bar" style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", minWidth: 0 }}>
+      <TopFiltersButton />
+      <FilteredBy start />
+      <ValuesBar spaced={false} />
+    </div>
+  );
+}
+/** Set by a dashboard whose reader's row is drawn under its tabs, not above them. */
+const ReaderBarUnderPages = createContext(false);
+
 function TopFiltersButton() {
   const { elements } = useDashboard();
   return <FiltersShutStrip under="top" hasPages={Object.values(elements).some(el => el?.type === "Tabs")} />;
@@ -546,6 +573,8 @@ function DashboardTabs({ element, children, bindings }: ComponentRenderProps<{ v
   const openNew = (name: string | null) => { if (name) setOpen(name); };
   // a page asked for from the Data view: the canvas comes back on it
   const asked = useContext(DataTabShown)?.page ?? null;
+  // what a reader sets, under these tabs when the dashboard draws it here
+  const readerHere = useContext(ReaderBarUnderPages);
   const [took, setTook] = useState(0);
   if (asked && asked.n !== took) { setTook(asked.n); if (tabs.some(t => t.name === asked.name)) setOpen(asked.name); }
   return (
@@ -586,6 +615,7 @@ function DashboardTabs({ element, children, bindings }: ComponentRenderProps<{ v
         )}
       </div>
       <FiltersShutStrip under="pages" hasPages />
+      {readerHere && <div style={{ margin: "8px 0" }}><ReaderBar /></div>}
       {children}
     </Tabs>
   );
@@ -1977,7 +2007,7 @@ const NO_FOCUS: DashboardFocus[] = [];
 /** Everything a dashboard is cut by, in one control in the title row (the user, 2026-11-19: no strip above the dashboard, its room
  *  is the dashboard's): the filter column's ticks, the query filters, the values a reader moved and the marks they clicked, each
  *  taken off from its menu, with Clear all and Copy link. With nothing cutting the dashboard it is not drawn. */
-function FilteredBy({ objects = null }: { objects?: ObjectBarWords | null }) {
+function FilteredBy({ objects = null, start = false }: { objects?: ObjectBarWords | null; start?: boolean }) {
   const { focus, setFocus, period, host, elements, doors, cards, dashboardId, filtersMenu: place } = useDashboard();
   const values = useValueChips();
   const { narrowing, toggle, clear: clearNarrowing } = useQueryNarrowing();
@@ -2055,7 +2085,7 @@ function FilteredBy({ objects = null }: { objects?: ObjectBarWords | null }) {
   );
   // beside the filters' own heading (or the button standing for them); a dashboard with no filters column shows it above
   // its cards, only while something cuts it
-  return place ? createPortal(menu, place) : <div style={{ display: "flex", justifyContent: "flex-end" }}>{menu}</div>;
+  return place ? createPortal(menu, place) : start ? menu : <div style={{ display: "flex", justifyContent: "flex-end" }}>{menu}</div>;
 }
 const NO_READS: readonly string[] = [];
 

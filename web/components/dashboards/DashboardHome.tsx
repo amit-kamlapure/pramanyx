@@ -41,17 +41,36 @@ const lit = (rest = "") => ({
   onMouseLeave: (e: MouseEvent<HTMLElement>) => { e.currentTarget.style.backgroundColor = rest; },
 });
 
-function useHomePrefs(connectionId: string) {
-  const [view, setView] = useState<HomeView>(() => {
-    try { const v = localStorage.getItem(VIEW_CACHE); return isView(v) ? v : "list"; } catch { return "list"; }
-  });
+/** The person's favourite apps on this connection, kept for them — the Apps list's stars, and the star beside an open
+ *  app's name (2026-12-03, the app screens' reference): one list, whichever star is pressed. */
+export function useAppStars(connectionId: string): { stars: string[]; toggleStar: (id: string) => void } {
   const [stars, setStars] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
     getMyPreferences().then(({ preferences: p }) => {
-      if (!alive) return;
-      if (isView(p.dashboards_view)) setView(p.dashboards_view);
-      if (Array.isArray(p.dashboard_stars)) setStars(p.dashboard_stars.map(String));
+      if (alive && Array.isArray(p.dashboard_stars)) setStars(p.dashboard_stars.map(String));
+    }).catch(() => { /* drawn as it stands: a person's choices are not what it reads */ });
+    return () => { alive = false; };
+  }, []);
+  const key = (id: string) => `${connectionId}:${id}`;
+  const toggleStar = (id: string) => {
+    const before = stars;
+    const next = before.includes(key(id)) ? before.filter(s => s !== key(id)) : [...before, key(id)];
+    setStars(next);
+    putMyPreference("dashboard_stars", next).catch(() => { setStars(before); toast.error("The favorite was not kept"); });
+  };
+  return { stars: stars.filter(s => s.startsWith(`${connectionId}:`)).map(s => s.slice(connectionId.length + 1)), toggleStar };
+}
+
+function useHomePrefs(connectionId: string) {
+  const [view, setView] = useState<HomeView>(() => {
+    try { const v = localStorage.getItem(VIEW_CACHE); return isView(v) ? v : "list"; } catch { return "list"; }
+  });
+  const { stars, toggleStar } = useAppStars(connectionId);
+  useEffect(() => {
+    let alive = true;
+    getMyPreferences().then(({ preferences: p }) => {
+      if (alive && isView(p.dashboards_view)) setView(p.dashboards_view);
     }).catch(() => { /* the list is drawn as it stands: a person's choices are not what it reads */ });
     return () => { alive = false; };
   }, []);
@@ -60,15 +79,7 @@ function useHomePrefs(connectionId: string) {
     try { localStorage.setItem(VIEW_CACHE, next); } catch { /* it is kept for the person below */ }
     putMyPreference("dashboards_view", next).catch(() => toast.error("The view was not kept for next time"));
   };
-  const key = (id: string) => `${connectionId}:${id}`;
-  const toggleStar = (id: string) => {
-    const before = stars;
-    const next = before.includes(key(id)) ? before.filter(s => s !== key(id)) : [...before, key(id)];
-    setStars(next);
-    putMyPreference("dashboard_stars", next).catch(() => { setStars(before); toast.error("The favorite was not kept"); });
-  };
-  const here = stars.filter(s => s.startsWith(`${connectionId}:`)).map(s => s.slice(connectionId.length + 1));
-  return { view, chooseView, stars: here, toggleStar };
+  return { view, chooseView, stars, toggleStar };
 }
 
 function Star({ item, on, onToggle }: { item: HomeItem; on: boolean; onToggle: () => void }) {
