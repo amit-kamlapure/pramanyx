@@ -779,7 +779,8 @@ describe("building a dashboard in place (Arc AP-1)", () => {
     fireEvent.keyDown(screen.getByTestId("dashboard-more"), { key: "Enter" });
     expect(await screen.findByTestId("dashboard-history-open")).toBeInTheDocument();
     fireEvent.keyDown(screen.getByTestId("dashboard-history-open"), { key: "Escape" });
-    await waitFor(() => expect(Object.entries(doors()).filter(([, v]) => v !== undefined).map(([k]) => k)).toEqual(["onRefresh"]));
+    // what each piece read is reported (2026-12-03: the person's preview is taken once all have) — it changes nothing
+    await waitFor(() => expect(Object.entries(doors()).filter(([, v]) => v !== undefined).map(([k]) => k)).toEqual(["onRefresh", "onReadState"]));
   });
 
   it("Edit opens the builder: the strip folds into the name, the rail into its icons — never into the person's preference — and Done gives both back", async () => {

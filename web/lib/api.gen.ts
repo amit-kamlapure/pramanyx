@@ -6066,6 +6066,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dashboards/{cockpit_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Preview
+         * @description The asker's own picture of an app, or 404 when they have none yet — the card then draws its layout.
+         */
+        get: operations["read_preview_dashboards__cockpit_id__preview_get"];
+        /**
+         * Keep Preview
+         * @description Keep the asker's picture of one of their apps, as they see it now — taken by their own browser once every piece
+         *     has been read — for the Apps list. Kept as theirs alone: no one else is shown it (`previews.py`).
+         */
+        put: operations["keep_preview_dashboards__cockpit_id__preview_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dashboards/{cockpit_id}/publish": {
         parameters: {
             query?: never;
@@ -40104,6 +40129,74 @@ export interface operations {
                 "application/json": components["schemas"]["pramanyx__routers__dashboards__AskRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_preview_dashboards__cockpit_id__preview_get: {
+        parameters: {
+            query: {
+                connection_id: string;
+            };
+            header?: never;
+            path: {
+                cockpit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keep_preview_dashboards__cockpit_id__preview_put: {
+        parameters: {
+            query: {
+                connection_id: string;
+            };
+            header?: never;
+            path: {
+                cockpit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

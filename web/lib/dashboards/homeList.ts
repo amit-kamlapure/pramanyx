@@ -36,6 +36,11 @@ export interface HomeItem {
   change: string;
   audience: string[];
   outline: OutlineBox[];
+  /** When the person's own picture of it was taken, as they last saw it — "" when they have none yet, and its layout is
+   *  drawn instead. Read by the app's own id (a shared one's, its owner's id). */
+  preview: string;
+  /** The app's own id, without the list's "shared:" mark. */
+  appId: string;
 }
 
 export interface HomeFilters { words: string; mine: boolean; week: boolean; starred: boolean; certified: boolean }
@@ -55,10 +60,11 @@ function ownState(c: DashboardListed): string {
 
 /** Every dashboard the home lists: Metrics, the person's own that are in use, and the Apps shared with them. */
 export function homeItems(connectionId: string, person_: string, own: DashboardListed[], shared: SharedDashboardListed[],
-  marks: Record<string, Certification>, metricsId: string): HomeItem[] {
+  marks: Record<string, Certification>, metricsId: string, previews: Record<string, string> = {}): HomeItem[] {
+  const pictured = (id: string) => previews[id] ?? "";
   return [
     { id: metricsId, title: "Metrics", kind: "metrics", pinned: true, modifiedAt: "", owner: "This connection", mine: false,
-      state: "Pinned", mark: null, cards: null, version: null, change: "The connection's approved metrics", audience: [], outline: METRICS_OUTLINE },
+      state: "Pinned", mark: null, cards: null, version: null, change: "The connection's approved metrics", audience: [], outline: METRICS_OUTLINE, preview: "", appId: metricsId },
     ...own.filter(c => !c.retired).map((c): HomeItem => {
       const id = c.cockpit_id;
       return { id, title: c.title || id, kind: "own", pinned: false, modifiedAt: c.kept_at, owner: "You", mine: true,
@@ -66,7 +72,7 @@ export function homeItems(connectionId: string, person_: string, own: DashboardL
         state: c.kind === "custom_app" ? `Custom app · ${ownState(c)}` : ownState(c),
         mark: marks[dashboardRef(connectionId, person_, id)] ?? null, cards: c.cards?.length ?? 0,
         version: c.version, change: sentence(c.note), audience: (c.published_to ?? []).map(t => t.name),
-        outline: (c as { outline?: OutlineBox[] }).outline ?? [] };
+        outline: (c as { outline?: OutlineBox[] }).outline ?? [], preview: pictured(id), appId: id };
     }),
     ...shared.map((s): HomeItem => {
       const id = s.cockpit_id;
@@ -74,7 +80,7 @@ export function homeItems(connectionId: string, person_: string, own: DashboardL
         owner: person(s.published_by || s.owner), mine: false,
         state: (s as { kind?: string }).kind === "custom_app" ? "Custom app · shared with you" : "Shared with you",
         mark: marks[dashboardRef(connectionId, s.owner, id)] ?? null, cards: null, version: s.version, change: "",
-        audience: (s.published_to ?? []).map(t => t.name), outline: (s as { outline?: OutlineBox[] }).outline ?? [] };
+        audience: (s.published_to ?? []).map(t => t.name), outline: (s as { outline?: OutlineBox[] }).outline ?? [], preview: pictured(id), appId: id };
     }),
   ];
 }

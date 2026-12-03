@@ -155,8 +155,10 @@ def _kept(request: Request, home, app: dict, *, source: str, note: str = "") -> 
     if code:
         raise HTTPException(status_code=code, detail=kept.as_dict())
     latest = (versions.latest(home) or {}).get("app") or {}
+    test = app.get("test")
     return {**kept.as_dict(), **home.as_params(), "app": {k: v for k, v in latest.items() if k != "html"},
-            "test": app.get("test")}
+            # the test's picture is the keeper's preview (`previews.py`), not part of the answer
+            "test": {k: v for k, v in test.items() if k != "preview"} if isinstance(test, dict) else test}
 
 
 class BuildBody(BaseModel):

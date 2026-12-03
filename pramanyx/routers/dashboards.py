@@ -171,7 +171,17 @@ def list_dashboards(request: Request, connection_id: str) -> dict:
         "shared_cards": len(cards.shared(connection_id)),
         "own_cards": len(cards.own(home)),
         "from_canvases": versions.canvas_dashboards(connection_id),
+        # when each of the asker's own pictures of an app was taken (`previews.py`): what a card's preview is asked by
+        "previews": _previews_taken(connection_id, owner),
     }
+
+
+def _previews_taken(connection_id: str, owner: str) -> dict[str, str]:
+    from pramanyx.dashboards import previews
+    try:
+        return previews.taken(connection_id, owner)
+    except (ValueError, OSError):                    # a connection with no catalog yet has no pictures
+        return {}
 
 
 @router.get("/dashboards/audiences")
@@ -605,6 +615,34 @@ def read_image(request: Request, object_id: str, connection_id: str) -> Response
         # Drawn in an <img>, nothing in it runs; opened on its own, this says the same.
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
     return Response(content=data, media_type=content_type, headers=headers)
+
+
+@router.put("/dashboards/{cockpit_id}/preview")
+async def keep_preview(request: Request, cockpit_id: str, connection_id: str) -> dict:
+    """Keep the asker's picture of one of their apps, as they see it now — taken by their own browser once every piece
+    has been read — for the Apps list. Kept as theirs alone: no one else is shown it (`previews.py`)."""
+    from pramanyx.dashboards import previews
+    from pramanyx.dashboards.home import person_of, valid_id
+    if not valid_id(cockpit_id):
+        raise HTTPException(status_code=404, detail="No such app")
+    data = await request.body()
+    try:
+        return previews.put(connection_id, person_of(request), cockpit_id, data)
+    except previews.Refused as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.get("/dashboards/{cockpit_id}/preview")
+def read_preview(request: Request, cockpit_id: str, connection_id: str) -> Response:
+    """The asker's own picture of an app, or 404 when they have none yet — the card then draws its layout."""
+    from pramanyx.dashboards import previews
+    from pramanyx.dashboards.home import person_of
+    got = previews.read(connection_id, person_of(request), cockpit_id)
+    if got is None:
+        raise HTTPException(status_code=404, detail="No preview yet: it is taken when the app is next opened.")
+    data, content_type = got
+    return Response(content=data, media_type=content_type,
+                    headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"})
 
 
 @router.put("/dashboards/{cockpit_id}")

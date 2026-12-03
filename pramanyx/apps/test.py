@@ -216,6 +216,15 @@ def run(connection_id: str, html: str, *, schema_name: Optional[str] = None,
                 structure = app_frame.evaluate("Pramanyx.structure()") if app_frame else []
                 verdict["blocks"] = sum(1 for s in structure if s.get("kind") == "block")
                 verdict["structure"] = structure
+                # the page as its keeper sees it, before any control is used: their preview in the Apps list
+                # (`dashboards/previews.py`; kept apart from the version by `versions.keep_app`)
+                try:
+                    import base64
+                    shot = page.locator("#app").screenshot(type="jpeg", quality=55, timeout=5000)
+                    if len(shot) <= 800_000:
+                        verdict["preview"] = base64.b64encode(shot).decode("ascii")
+                except Exception:  # noqa: BLE001 — a picture not taken leaves the card drawing its layout
+                    pass
                 for s in structure:
                     if s.get("kind") == "block" and not s.get("drawn"):
                         verdict["findings"].append(f"The block {s['id']} ({s.get('label') or 'no label'}) drew nothing.")

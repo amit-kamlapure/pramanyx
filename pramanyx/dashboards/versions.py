@@ -648,6 +648,18 @@ def untested(app: dict) -> str:
     return ""
 
 
+def _keep_preview(home: Home, picture: str) -> None:
+    """The keeper's picture of the page their test opened, kept as their preview of the app. A picture that cannot be
+    kept leaves the card drawing its layout — the version is kept all the same."""
+    import base64
+    import binascii
+    from pramanyx.dashboards import previews
+    try:
+        previews.put(home.connection_id, home.owner, home.cockpit_id, base64.b64decode(picture))
+    except (previews.Refused, ValueError, OSError, binascii.Error):
+        return
+
+
 def keep_app(home: Home, app: dict, *, approved_by: str, source: str, note: str = "") -> Kept:
     """Keep ``app`` — a custom app's page and what it is — as the next version of this app, or nothing at all.
 
@@ -671,6 +683,12 @@ def keep_app(home: Home, app: dict, *, approved_by: str, source: str, note: str 
         return Kept(REFUSED, sentences=("This id is a dashboard. A custom app takes an id of its own.",))
     fingerprint = _page.page_hash(html)
     test = app.get("test") if isinstance(app.get("test"), dict) else None
+    # the test's picture of the page is the keeper's preview (`previews.py`), never part of the version itself
+    picture = test.get("preview") if test else None
+    if test is not None and "preview" in test:
+        test = {k: v for k, v in test.items() if k != "preview"}
+    if isinstance(picture, str) and picture and test is not None and test.get("hash") == fingerprint:
+        _keep_preview(home, picture)
     earlier = before.get("app") or {}
     if test is None and earlier.get("hash") == fingerprint:
         test = earlier.get("test")                   # the page did not change: its last verdict still describes it

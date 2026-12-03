@@ -3768,6 +3768,8 @@ export interface DashboardList {
   shared_cards: number;
   own_cards: number;
   from_canvases: CanvasDashboardLeft[];
+  /** When each of the person's own pictures of an app was taken, by app (2026-12-03): what a card's preview is read by. */
+  previews?: Record<string, string>;
 }
 
 export interface DashboardRange {
@@ -3823,6 +3825,19 @@ export interface PersonDashboard {
   /** The images the spec places, by object id (the canvas, 2026-10-08). */
   images?: Record<string, DashboardImageStamp>;
   ontology?: DashboardPin;
+}
+
+/** Where the person's own picture of an app is read from (2026-12-03): taken as they last saw it, shown only to them. The
+ *  time it was taken rides along, so a newer picture is read anew. */
+export function dashboardPreviewUrl(connectionId: string, cockpitId: string, takenAt: string): string {
+  return `${getApiBase()}/dashboards/${encodeURIComponent(cockpitId)}/preview?connection_id=${encodeURIComponent(connectionId)}&taken=${encodeURIComponent(takenAt)}`;
+}
+
+/** Keep the person's picture of an app as they see it now — never anyone else's. */
+export async function keepDashboardPreview(connectionId: string, cockpitId: string, picture: Blob): Promise<void> {
+  const res = await fetch(`${getApiBase()}/dashboards/${encodeURIComponent(cockpitId)}/preview?connection_id=${encodeURIComponent(connectionId)}`,
+    { method: "PUT", body: picture, headers: { "Content-Type": picture.type || "image/jpeg" } });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The preview was not kept"));
 }
 
 /** Where an image placed on a dashboard is read from: the API, with the reader's own access. */

@@ -270,6 +270,7 @@ def tools(connection_id: str, owner: str, *, prompt: str, approved_by: str, buil
         kept = versions.keep_app(home, {"html": html, "title": title or "Custom app", "description": description,
                                         "prompt": prompt, "built_by": built_by, "test": verdict},
                                  approved_by=approved_by, source=f"written by {built_by.get('door') or 'a model'}")
+        verdict.pop("preview", None)                 # kept as the keeper's preview; never said back
         state["last"] = {"status": kept.status, "version": kept.version, "test": verdict, "app_id": state["app_id"],
                          "title": title}
         say({"type": "tested", "round": state["writes"], "status": verdict.get("status"),

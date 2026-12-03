@@ -45,6 +45,7 @@ import { ObjectDashboardStarter } from "@/components/dashboards/ObjectDashboardS
 import { PackTemplatePicker } from "@/components/dashboards/PackTemplatePicker";
 import { OntologyPieceComposer } from "@/components/dashboards/OntologyPieceComposer";
 import { PiecePicker, type HandOff } from "@/components/dashboards/PiecePicker";
+import { useKeepPreview } from "@/components/dashboards/useKeepPreview";
 import { PLACE_SIZE, PLACE_WORDS, intoBox, madeIn, type PlaceKind, type PlacedBox } from "@/lib/dashboards/placing";
 import { QuerySetup } from "@/components/dashboards/QuerySetup";
 import { PinStrip, numberOf } from "@/components/dashboards/PinStrip";
@@ -1252,7 +1253,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
 
   // Arc AP-1 — read first: a dashboard being read offers its reader's own doors only, and the builder all of them, each
   // change kept through `change` so that it can be undone
-  const readDoors = useMemo<DashboardDoors>(() => ({ onRefresh: refreshOne, onOpenSource, onEvidence }), [refreshOne, onOpenSource, onEvidence]);
+  // what each piece read is counted as the page is read too: its picture is taken once all have (`useKeepPreview`)
+  const readDoors = useMemo<DashboardDoors>(() => ({ onRefresh: refreshOne, onOpenSource, onEvidence, onReadState }),
+    [refreshOne, onOpenSource, onEvidence, onReadState]);
   const editDoors = useMemo<DashboardDoors>(() => {
     const on = (fn: (s: DashboardSpec) => DashboardSpec, note: string) => { if (current) change(fn(current), note); };
     return {
@@ -1325,6 +1328,13 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
         ? { label: `Draft · readers see version ${appNow.readersSee}`, tone: "warning", title: appNow.title }
         : undefined,
   });
+
+  // the person's picture of this app as they see it, once every piece has read and nothing is chosen (2026-12-03) — what
+  // its card in the Apps list shows, to them alone
+  const viewed = useRef<HTMLDivElement>(null);
+  const settled = !!data && !editing && !draft && !reading && !(fx.focus?.length) && Object.keys(checks).length > 0
+    && Object.values(checks).every(c => c.status !== "reading");
+  useKeepPreview(viewed, connectionId, data?.cockpit_id ?? "", data?.cockpit?.version ?? null, settled);
 
   if (list === null) {
     return <div className="aug-fs-sm" data-testid="dashboards-loading" style={{ color: "var(--t3)", padding: "24px 32px" }}>Reading your apps…</div>;
@@ -1852,7 +1862,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
             </div>
           )}
           <DashboardHome connectionId={connectionId} onOpen={choose}
-            items={homeItems(connectionId, list.person, live, shared, certified, METRICS_DASHBOARD)}>
+            items={homeItems(connectionId, list.person, live, shared, certified, METRICS_DASHBOARD, list.previews ?? {})}>
             {live.length === 0 && <div style={{ marginTop: 14 }}>{noneYet}</div>}
           </DashboardHome>
         </>
@@ -1929,7 +1939,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
               pointer, and a second tick in a filter landed on Select all). The note floats over the cards, the cards alone dim
               and wait, and the filters stay in reach for the next choice. */}
           <div style={{ display: "flex", gap: 16, alignItems: "flex-start", minWidth: 0 }}>
-          <div aria-busy={reading || undefined} data-reading={reading || undefined} style={{ position: "relative", flex: 1, minWidth: 0 }}>
+          <div ref={viewed} aria-busy={reading || undefined} data-reading={reading || undefined} style={{ position: "relative", flex: 1, minWidth: 0 }}>
             {reading && (
               <Loading what="the cards"
                 style={{ position: "absolute", top: 6, left: "50%", transform: "translateX(-50%)", zIndex: 5, padding: "4px 10px",
