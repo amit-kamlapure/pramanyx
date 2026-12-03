@@ -178,8 +178,9 @@ export function Figure({ label, value, sub, tone, title, onOpen, testId, big = f
   // The number first, its few words under it, the muted line after — on the page, not in a card (2026-11-20).
   const body = (
     <>
-      <span className={big ? undefined : "aug-fs-display"} data-slot="figure-value" data-testid={testId ? `${testId}-value` : undefined} style={{ display: "block",
-        color, fontWeight: big ? 500 : 600, lineHeight: 1.15, ...(big ? { fontSize: 40, letterSpacing: -0.5 } : {}), ...NUM }}>{value}</span>
+      {/* a tile's figure stood large is the scale's lead step (40px), never a size of its own */}
+      <span className={big ? "aug-fs-lead" : "aug-fs-display"} data-slot="figure-value" data-testid={testId ? `${testId}-value` : undefined} style={{ display: "block",
+        color, fontWeight: big ? 500 : 600, ...(big ? {} : { lineHeight: 1.15 }), ...NUM }}>{value}</span>
       {(label || onOpen) && (
         <span className="aug-fs-sm" style={{ color: "var(--t2)", display: "block", marginTop: 4 }}>
           {label}{onOpen && <span aria-hidden style={{ marginLeft: 4, display: "inline-flex", verticalAlign: "-1px", opacity: .7 }}><Icon name="chevr" size={11} /></span>}
