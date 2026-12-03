@@ -58,6 +58,10 @@ export interface EntityFields {
   offeredFor: Record<string, string>;
   /** Arc AP-8b — every link the object door may cross, either way and of either kind: what a set's objects reach. */
   reaches?: { name: string; to: string; toName: string; kind: "to-one" | "to-many" }[];
+  /** What it reaches through one of many it links to — an order's centres, through its lines — and on, a link or two
+   *  at a time to one: a CONDITION's properties only (an order kept when any of its lines holds it), never a group's,
+   *  which would count an order once per line (2026-12-03, Fulfilment Ops Command: orders shipped from one centre). */
+  members?: EntityField[];
 }
 
 const words = (id: string) => id.replace(/_/g, " ");
@@ -142,7 +146,31 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
       const derived = (type.derived?.segments ?? []).filter(d => d.usable).map(d => d.name);
       const overdue = ((await processes)?.processes ?? []).flatMap(pr => pr.stages ?? [])
         .map(st => st.promise).filter(pm => !!pm?.overdue_segment && sameType(pm.grain)).map(pm => pm!.overdue_segment!);
-      return { fields: [...own(type.properties), ...linked.flat()], segments: [...new Set([...(type.segments ?? []), ...derived, ...overdue])],
+      // through each of many it links to (an order's lines), their own words and on to what each line is of
+      const kept = (f: EntityField) => isCategory(f) || isText(f);
+      const members: EntityField[] = [];
+      for (const many of type.links.filter(l => l.kind === "to-many" && l.traversable).slice(0, 2)) {
+        try {
+          const mt = await getObjectType(many.to, connectionId, schema);
+          if (!("properties" in mt)) continue;
+          const mname = many.to_name || words(many.to);
+          members.push(...own((mt as ObjectTypeDetail).properties, `${many.name}.`, `any ${mname}`).filter(kept));
+          const hops = (mt as ObjectTypeDetail).links.filter(l => l.kind === "to-one" && l.traversable && l.to !== type.id && l.to !== entity).slice(0, 3);
+          for (const one of hops) {
+            const ot = await getObjectType(one.to, connectionId, schema);
+            if (!("properties" in ot)) continue;
+            const oname = one.to_name || words(one.to);
+            members.push(...own((ot as ObjectTypeDetail).properties, `${many.name}.${one.name}.`, `${oname} through any ${mname}`).filter(kept));
+            for (const two of (ot as ObjectTypeDetail).links.filter(l => l.kind === "to-one" && l.traversable && l.to !== many.to && l.to !== type.id).slice(0, 2)) {
+              const tt = await getObjectType(two.to, connectionId, schema);
+              if (!("properties" in tt)) continue;
+              members.push(...own((tt as ObjectTypeDetail).properties, `${many.name}.${one.name}.${two.name}.`,
+                `${two.to_name || words(two.to)} through any ${mname}`).filter(kept));
+            }
+          }
+        } catch { /* a link the ontology cannot serve here offers nothing */ }
+      }
+      return { fields: [...own(type.properties), ...linked.flat()], members, segments: [...new Set([...(type.segments ?? []), ...derived, ...overdue])],
         links: toOne.map(l => ({ name: l.name, to: l.to })), offeredFor: Object.fromEntries(links.map(l => [l.to, l.name])),
         reaches: type.links.filter(l => l.traversable).map(l => ({ name: l.name, to: l.to, toName: l.to_name || words(l.to), kind: l.kind })) };
     })();

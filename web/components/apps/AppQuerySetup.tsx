@@ -158,7 +158,7 @@ function ObjectRows({ connectionId, schema, args, put }: {
       )}
       <PeriodRow args={args} put={put} />
       <CompareRow args={args} put={put} testid="query-compare" what="Each measure" />
-      {fields && <Conditions fields={fields.fields} args={args} put={put} />}
+      {fields && <Conditions fields={[...fields.fields, ...(fields.members ?? [])]} args={args} put={put} />}
       <LimitRow args={args} put={put} sortable={measures.map(m => m.name)} />
     </>
   );
@@ -351,7 +351,7 @@ function ListingRows({ connectionId, schema, args, put }: {
           )}
         </Row>
       )}
-      {fields && <Conditions fields={fields.fields} args={args} put={put} />}
+      {fields && <Conditions fields={[...fields.fields, ...(fields.members ?? [])]} args={args} put={put} />}
       <LimitRow args={args} put={put} sortable={columns} />
     </>
   );
