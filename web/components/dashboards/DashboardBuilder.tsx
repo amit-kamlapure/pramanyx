@@ -580,6 +580,8 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
               : wireKind === "choice" ? <ChoiceSetup spec={spec} name={wireName} />
               : wireKind === "query" ? <CanvasQuerySetup spec={spec} name={wireName} onChange={apply} onGone={() => setWire(null)} onCopied={n => setWire(`query:${n}`)} connectionId={connectionId} schema={schema} />
                 : <><PieceSetup spec={spec} selected={selected} onChange={apply} connectionId={connectionId} schema={schema} cardTitle={cardTitle}
+                  dataList={paneOpen && tab === "data" ? undefined : <DataPane spec={spec} selected={wire} onSelect={key => { setWire(key); setSelected(null); }} onChange={apply}
+                    connectionId={connectionId} schema={schema} cardReads={cardReads} />}
                   entityTitle={entityTitle} cardSetup={cardSetup} cardChart={cardChart} cardSql={cardSql}
                   onOpenLayout={() => openPane("layout")} cardDates={cardDates} cardHolds={cardHolds} release={release} /></>)}
         </aside>

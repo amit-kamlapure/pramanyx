@@ -1170,7 +1170,10 @@ function Fold({ label, testid, children }: { label: string; testid?: string; chi
 
 /** With nothing chosen, the dashboard's own setup (the dashboards study, R6, 2026-11-18): its name, what it holds, the
  *  way to its layout, and the keys. */
-function DashboardSetup({ spec, onChange, onOpenLayout, release }: { spec: DashboardSpec; onChange: Change; onOpenLayout?: () => void; release?: string | null }) {
+function DashboardSetup({ spec, onChange, onOpenLayout, release, data }: { spec: DashboardSpec; onChange: Change; onOpenLayout?: () => void; release?: string | null;
+  /** Its queries, values and sets, each one a click from its setup and a + from a new one — the app screens' reference
+   *  (2026-12-03: Fields +, Parameters +, Variables + when nothing is chosen), the Variables pane's own list. */
+  data?: ReactNode }) {
   const root = spec.root;
   const top = spec.elements[root];
   const count = (types: string[]) => Object.values(spec.elements).filter(e => types.includes(e.type)).length;
@@ -1222,14 +1225,11 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release }: { spec: Dashb
           <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>Its pieces read release {release}, the one it was composed against.</span>
         </Row>
       )}
+      {data && <div data-testid="setup-data" style={{ padding: "4px 8px 0" }}>{data}</div>}
       <Row label="What it holds">
-        <div style={{ display: "flex", flexDirection: "column", borderRadius: "var(--r2)" }}>
-          {holds.map(([what, n], i) => (
-            <div key={what} className="aug-fs-sm" style={{ display: "flex", justifyContent: "space-between", padding: "6px 10px",
-              borderTop: i ? "1px solid var(--b0)" : undefined }}>
-              <span style={{ color: "var(--t2)" }}>{what}</span><span style={{ fontVariantNumeric: "tabular-nums" }}>{n}</span>
-            </div>
-          ))}
+        {/* one line of what it holds, the pieces each a line of the layout */}
+        <div className="aug-fs-sm" data-testid="setup-holds" style={{ color: "var(--t2)", lineHeight: 1.6 }}>
+          {holds.filter(([, n]) => n > 0).map(([what, n]) => `${what} ${n}`).join(" · ") || "Nothing yet"}
         </div>
         {onOpenLayout && (
           <Button size="xs" variant="ghost" data-testid="setup-open-layout" onClick={onOpenLayout} style={{ alignSelf: "flex-start" }}>
@@ -1246,8 +1246,10 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release }: { spec: Dashb
 
 // ── the panel ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function PieceSetup({ spec, selected, onChange, connectionId, schema, cardTitle, entityTitle, cardSetup, cardChart, cardSql, onOpenLayout, cardDates, cardHolds, release }: {
+export function PieceSetup({ spec, selected, onChange, connectionId, schema, cardTitle, entityTitle, cardSetup, cardChart, cardSql, onOpenLayout, cardDates, cardHolds, release, dataList }: {
   spec: DashboardSpec;
+  /** With nothing chosen, the canvas's queries, values and sets (the Variables pane's list). */
+  dataList?: ReactNode;
   /** The ontology release its pieces read, when it is the one the dashboard was composed against. */
   release?: string | null;
   /** v17 — what a placed card holds that its panel offers to draw: number columns, and fields whose values it colours. */
@@ -1277,7 +1279,7 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
   const entity = el && (own || SET_READERS.includes(el.type as PieceName))
     ? (!own && read && !isRefused(read) ? read.entity : String(el.props.entity ?? "")) : undefined;
   const ef = useEntityFields(entity, connectionId, schema);
-  if (!selected || !el) return <DashboardSetup spec={spec} onChange={onChange} onOpenLayout={onOpenLayout} release={release} />;
+  if (!selected || !el) return <DashboardSetup spec={spec} onChange={onChange} onOpenLayout={onOpenLayout} release={release} data={dataList} />;
   const k = selected;
   const p = el.props as Props;
   const set = (patch: Props, note: string) => onChange(setProps(spec, k, patch), note);

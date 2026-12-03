@@ -434,6 +434,24 @@ describe("the Data tab (Arc AP-2)", () => {
     expect(screen.getByTestId("builder-layout")).toBeInTheDocument();
     expect(screen.getByTestId("setup-empty")).toBeInTheDocument();
   });
+
+  it("with nothing chosen, its setup lists the sets and values, each a click from its own setup, and a new one a click away (2026-12-03)", () => {
+    wire(wired());
+    const idle = within(screen.getByTestId("setup-data"));
+    expect(idle.getAllByTestId("data-set").map(s => s.dataset.name)).toEqual(["placed", "waiting"]);
+    expect(idle.getByRole("button", { name: "New value" })).toBeInTheDocument();
+    expect(idle.getByRole("button", { name: "New set" })).toBeInTheDocument();
+    // the Variables pane open on the left: the list is said once, there
+    fireEvent.click(screen.getByTestId("builder-open-variables"));
+    expect(screen.queryByTestId("setup-data")).toBeNull();
+    expect(screen.getAllByTestId("builder-data")).toHaveLength(1);
+  });
+
+  it("with nothing chosen, a set in its setup's list opens that set's setup", () => {
+    wire(wired());
+    fireEvent.click(within(screen.getByTestId("setup-data")).getAllByTestId("data-set")[0]);
+    expect(within(screen.getByTestId("builder-setup")).getByTestId("set-setup")).toHaveAttribute("data-name", "placed");
+  });
 });
 
 describe("building safely (Arc AP-6)", () => {
