@@ -22,6 +22,7 @@ import {
 } from "@/lib/api";
 import { changeWords, figureWords, unitOf } from "@/lib/dashboards/ledger";
 import { formatCount } from "@/lib/format";
+import { withUniqueKeys } from "@/lib/listKeys";
 import { requestTab } from "@/lib/navigate";
 
 /** A day moved by some days, as ISO. */
@@ -164,8 +165,8 @@ export function Drivers({ connectionId, schema, m, block, focus }: {
         : (
           <table className="aug-fs-xs" style={{ borderCollapse: "collapse", width: "100%", maxWidth: 520 }}>
             <tbody>
-              {top.map(r => (
-                <tr key={r.group} data-testid="ledger-driver">
+              {withUniqueKeys(top, r => r.group).map(([k, r]) => (
+                <tr key={k} data-testid="ledger-driver">
                   <td style={{ padding: "3px 8px 3px 0", color: "var(--t1)", whiteSpace: "nowrap", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis" }} title={r.group}>{r.group}</td>
                   <td style={{ padding: "3px 8px", ...NUM, textAlign: "right", whiteSpace: "nowrap" }}>{figureWords(r.now, unit)}</td>
                   <td style={{ padding: "3px 8px", width: "40%" }}>

@@ -14,6 +14,7 @@ import { Icon } from "@/components/ui/icon";
 import { getMetrics } from "@/lib/api";
 import { LEDGER_COLUMNS, PERIOD_OPENS, type LedgerColumn } from "@/lib/dashboards/catalog";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
+import { withUniqueKeys } from "@/lib/listKeys";
 
 const COLUMN_WORDS: Record<LedgerColumn, string> = {
   trend: "Trend", previous: "vs the period before", year: "vs a year ago", target: "Target", expected: "Expected next", readout: "Readout",
@@ -60,8 +61,8 @@ export function MetricsLedgerSetup({ p, spec, connectionId, set }: {
           onPick={v => set({ metrics: v === "some" ? (all ?? []).map(m => m.name).slice(0, 60) : null }, "which metrics the ledger lists")} />
         {chosen && (
           <div style={{ display: "grid", gap: 4, maxHeight: 240, overflow: "auto", marginTop: 4 }}>
-            {(all ?? []).map(m => (
-              <div key={m.name} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {withUniqueKeys(all ?? [], m => m.name).map(([k, m]) => (
+              <div key={k} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <Checkbox aria-label={`List ${m.label}`} checked={chosen.includes(m.name)}
                   onChange={e => {
                     const next = e.target.checked ? [...chosen, m.name] : chosen.filter(x => x !== m.name);
