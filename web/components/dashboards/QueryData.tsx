@@ -136,7 +136,7 @@ export function QueryData({ spec, name, connectionId, onChange }: {
         </div>
       </div>
       {!own && !read && !problem ? (
-        <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>{waiting.length ? `It waits for ${waiting.join(" and ")}: a value with nothing in it as the canvas starts.` : "Reading it…"}</div>
+        <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>{running || !waiting.length ? "Reading it…" : `It waits for ${waiting.join(" and ")}: a value with nothing in it as the canvas starts.`}</div>
       ) : (
         <>
           {/* the SQL editor itself (the user: "SQL editor and this one can have same UX"): its colours, line numbers,
@@ -162,10 +162,13 @@ export function QueryData({ spec, name, connectionId, onChange }: {
               <Button size="xs" variant="secondary" data-testid="data-query-run" onClick={run}><Icon name="run" size={13} /> Run</Button>
             </span>
           </div>
-          {shown.waiting.length ? <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>It waits for {shown.waiting.join(" and ")}: a value with nothing in it as the canvas starts.</div>
-            : shown.running ? <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Running…</div>
+          {/* what it returns as the canvas starts: a condition on a value holding nothing (a reader's selection) is left
+              out, and every row read — as the canvas reads it; it waits only when it cannot be asked at all */}
+          {shown.running ? <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Running…</div>
             : shown.problem ? <div className="aug-fs-sm" role="alert" data-testid="data-query-refused" style={{ color: "var(--t1)" }}>{shown.problem}</div>
-            : shown.read ? <RowsOf read={shown.read} name={def.label} testid="data-query-rows" /> : null}
+            : shown.read ? <RowsOf read={shown.read} name={def.label} testid="data-query-rows" />
+            : shown.waiting.length ? <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>It waits for {shown.waiting.join(" and ")}: a value with nothing in it as the canvas starts.</div>
+            : null}
         </>
       )}
     </div>
