@@ -172,6 +172,16 @@ describe("a value's setup", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("setup-wire-delete")).toBeDisabled();                         // Placed reads it
   });
+
+  it("lets a word start from nothing: a selection a click makes (2026-12-03)", () => {
+    const onChange = vi.fn();
+    const spec = { ...desk(), values: { pick: { label: "Candidate", kind: "text", value: "Swim", from: { by: "reader" } } } } as never;
+    render(<ValueSetup spec={spec} name="pick" onChange={onChange} onGone={vi.fn()} />);
+    const v = screen.getByLabelText("The value");
+    fireEvent.change(v, { target: { value: "" } });
+    fireEvent.blur(v);
+    expect(onChange.mock.calls[0][0].values.pick.value).toBe("");
+  });
 });
 
 describe("a piece's wiring", () => {

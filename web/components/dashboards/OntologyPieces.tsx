@@ -1239,7 +1239,8 @@ function ReaderValue({ name, label, kind, value, options, ordered, changed, star
   if (shown !== value) { setShown(value); setText(boxText(value)); }
   const [wrong, setWrong] = useState(false);
   const commit = () => {
-    const v = typedValue(kind, text);
+    // a word its author started empty is a selection: emptied, it lets go — nothing picked, nothing cut by it
+    const v = kind === "text" && start === "" && !text.trim() ? "" : typedValue(kind, text);
     if (v === null) { setWrong(true); return; }
     setWrong(false);
     if (JSON.stringify(v) !== JSON.stringify(value)) onSet(v);

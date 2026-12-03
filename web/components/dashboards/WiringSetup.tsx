@@ -183,6 +183,7 @@ function ValueNowText({ spec, v, connectionId, schema }: { spec: DashboardSpec; 
   if (from?.by === "sum") return <CountOf spec={spec} set={from.set} sum={from.path} connectionId={connectionId} schema={schema} />;
   if (from?.by === "chosen") return <>once one is chosen</>;
   if (from?.by === "query") return <>read on the page</>;
+  if (v.kind === "text" && v.value === "") return <>nothing picked yet</>;
   return <>{valueWords(v.kind, v.value)}{v.kind === "days" ? " days" : ""}</>;
 }
 function CountOf({ spec, set, sum, connectionId, schema }: { spec: DashboardSpec; set: string; sum?: string; connectionId: string; schema?: string }) {
@@ -748,7 +749,8 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
         : k === "days" ? Math.max(1, Math.round(Number(v.value) || 1)) : Number(v.value) || 1);
   const inOptions = (x: unknown) => !options.length || (Array.isArray(x) ? x.every(i => options.some(o => o === i)) : options.some(o => o === x));
   const commitValue = () => {
-    const next = typedValue(v.kind, text);
+    // a word may start from nothing: a selection a click or the reader makes, nothing picked till then (2026-12-03)
+    const next = v.kind === "text" && !text.trim() ? "" : typedValue(v.kind, text);
     if (next === null || !inOptions(next)) {
       setSaid(next === null ? `${kindLabel(v.kind)} — ${v.kind === "days" ? "a whole number, one or more" : v.kind === "date" ? "written 2026-10-11"
         : v.kind === "list" ? "items with a comma between, at most 30, each once" : "as it reads"}.`
