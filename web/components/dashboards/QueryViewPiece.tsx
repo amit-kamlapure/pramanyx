@@ -153,7 +153,7 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
   if (shaped.as === "figure") {
     return (
       <div data-testid="query-view-figure" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-        <ShapedFigure shaped={shaped} label={label} />
+        <ShapedFigure shaped={shaped} label={label} big />
         {(waiting.length > 0 || (answer?.unfollowed ?? []).length > 0) && foot}
       </div>
     );

@@ -1737,15 +1737,17 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
       {() => (
         // its label, as every card's is said (a figure says its own) — 2026-12-02: a funnel and a cohort table named by
         // hand showed only an axis's title
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, height: "100%", minHeight: 0 }}>
-          {p.shown.as !== "figure" && <Title title={p.label} />}
+        // a card, as every tile is (2026-12-03, the app screens' reference): its title above what it draws — a figure's
+        // too, the number standing large beneath it
+        <Frame testid="dashboard-query-view" shape={p.shown.as === "figure" ? "figure" : p.shown.as === "table" ? "rows" : "trend"}>
+          <Title title={p.label} />
           <div style={{ flex: 1, minHeight: 0 }}>
             <QueryViewPiece label={p.label} answer={answer} error={error} reading={reading}
               waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={p.shown} viz={(p.viz ?? {}) as VizConfig}
               emphasis={picked.length ? picked : null}
               onClick={p.on_click && (p.on_click.do === "value" || p.on_click.do === "values" || cuts) ? pick : undefined} />
           </div>
-        </div>
+        </Frame>
       )}
     </Cell>
   );
