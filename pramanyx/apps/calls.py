@@ -298,9 +298,20 @@ def _own_sql(connection_id: str, args: dict) -> dict:
     if not sql:
         raise CallRefused("the query has no SQL yet")
     run_sql, params = sql, None
-    if queries.params_of(sql):
+    values = args.get("values") if isinstance(args.get("values"), dict) else {}
+    # a value holding nothing — a reader's selection with nothing picked — is NULL in the statement, so the SQL says what
+    # nothing means: `({{centre}} IS NULL OR dc.name = {{centre}})` reads every centre until one is picked (2026-12-03).
+    # NULL is the platform's own word put in, never what a reader typed
+    empty = {n for n in queries.params_of(sql) if isinstance(values.get(n), dict) and values[n].get("value") in (None, "", [])}
+    if empty:
+        quoted = queries.quoted_params(sql)
+        if quoted:                                   # inside quotes it would be the word NULL: refused, as `bind` refuses it
+            raise CallRefused(f"{{{{{quoted[0]}}}}} is written inside quotes or a comment, where it is read as those words "
+                              f"and never as the value. Write it bare: WHERE country = {{{{{quoted[0]}}}}}.")
+        run_sql = queries.PARAM.sub(lambda m: "NULL" if m.group(1) in empty else m.group(0), run_sql)
+    if queries.params_of(run_sql):
         try:
-            run_sql, params = queries.bind(sql, args.get("values") if isinstance(args.get("values"), dict) else {})
+            run_sql, params = queries.bind(run_sql, {k: v for k, v in values.items() if k not in empty})
         except queries.Refused as exc:
             raise CallRefused(str(exc)) from exc
     db = open_connection_for(connection_id)

@@ -154,7 +154,7 @@ export function QueryData({ spec, name, connectionId, onChange }: {
             <Button size="xs" variant="secondary" data-testid="data-query-keep" disabled={!edited} onClick={() => void keep()}>Keep</Button>
             <Button size="xs" variant="ghost" disabled={!edited} onClick={() => { setDraft(null); setRunSql(null); }}>Undo my edits</Button>
             <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-              {edited && !own ? "Kept, it is your own SQL from then on: the canvas's clicks and filters reach it only through the values it reads as {{name}}."
+              {edited && !own ? "Kept, it is your own SQL from then on: the canvas's clicks and filters reach it only through the values it reads as {{name}} — one holding nothing is NULL, so ({{centre}} IS NULL OR …) reads every one until one is picked."
                 : "Write it, or type /ask and what you want on a line of its own. Run and Keep take the statement at the cursor."}
             </span>
             <span style={{ marginLeft: "auto", display: "flex", gap: 4 }}>

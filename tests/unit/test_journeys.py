@@ -608,4 +608,12 @@ def test_a_canvas_query_written_as_sql_runs_through_the_door_with_its_values_bou
     assert [row[0] for row in r["rows"]] == ["delivered"] and int(r["rows"][0][1]) > 0
     refused = calls.dispatch(CONN, "sql", {"sql": sql, "values": {}})
     assert not refused["ok"] and "{{status}}" in refused["error"]
+    # a value holding nothing (a reader's selection with nothing picked) is NULL: the SQL says what nothing means
+    every = "SELECT COUNT(*) AS n FROM orders WHERE ({{status}} IS NULL OR status = {{status}})"
+    nothing = calls.dispatch(CONN, "sql", {"sql": every, "values": {"status": {"kind": "text", "value": ""}}})
+    picked = calls.dispatch(CONN, "sql", {"sql": every, "values": {"status": {"kind": "text", "value": "delivered"}}})
+    assert nothing["ok"] and picked["ok"], (nothing, picked)
+    assert int(nothing["result"]["rows"][0][0]) > int(picked["result"]["rows"][0][0]) > 0
+    quoted = calls.dispatch(CONN, "sql", {"sql": "SELECT '{{status}}' AS s", "values": {"status": {"kind": "text", "value": ""}}})
+    assert not quoted["ok"] and "inside quotes" in quoted["error"]
     assert not calls.dispatch(CONN, "sql", {"sql": "  "})["ok"]

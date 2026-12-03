@@ -78,3 +78,12 @@ describe("what reads a value", () => {
     expect(readersOf(spec as never, "horizon").elements).toEqual([]);
   });
 });
+
+describe("a query written as SQL", () => {
+  it("is asked with a value holding nothing as nothing — NULL in the statement — never waiting on it (2026-12-03)", async () => {
+    const { askedArgs } = await import("@/components/dashboards/QueryViewPiece");
+    const def = { label: "Mine", op: "sql" as const, args: { sql: "SELECT 1 WHERE ({{centre}} IS NULL OR name = {{centre}})" } };
+    expect(askedArgs(def, () => "", [], () => "text")).toEqual({ args: { sql: def.args.sql, values: { centre: { kind: "text", value: null } } }, waiting: [] });
+    expect(askedArgs(def, () => "Houston TX", [], () => "text").args).toEqual({ sql: def.args.sql, values: { centre: { kind: "text", value: "Houston TX" } } });
+  });
+});
