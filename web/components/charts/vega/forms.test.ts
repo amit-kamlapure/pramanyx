@@ -327,3 +327,36 @@ describe("the choropleth fills the shapes its places name", () => {
       rows: [["North", 1], ["South", 2], ["East", 3]] })).toBeNull();
   });
 });
+
+// 2026-12-03 — "fix the heatmap colour scale": a cohort's first month is 100% by construction, every later month a few
+// percent; on one scale the first column took the colour and every other cell was the same dark shade.
+describe("a heatmap's colour is not taken by a few cells far above the rest", () => {
+  const cohorts = ["2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01"];
+  const rows = cohorts.flatMap((c, ci) => [0, 1, 2, 3, 4].map((k) => [c, k, k === 0 ? 1 : 0.02 + 0.025 * ((ci + k) % 6)]));
+  const cells = async (chartType: string) => {
+    const out = resolveVegaSpec({ columns: ["cohort", "period_index", "share"], rows, chartType, measure: "share" })!;
+    const compiled = vl.compile({ ...out.spec, width: 500, height: out.defaultH } as Parameters<typeof vl.compile>[0], { config }).spec;
+    const view = new View(parse(compiled), { renderer: "none" });
+    await view.runAsync();
+    return { spec: JSON.stringify(out.spec), fills: paintedMarks(view).filter((m) => (m as { marktype?: string }).marktype !== "text")
+      .map((m) => ({ fill: String(m.fill), d: (m as { datum?: Record<string, number> }).datum ?? {} })) };
+  };
+
+  it.each(["heatmap", "cohort"])("%s: the later months span the ramp; the first month takes its top, and the legend says ≥", async (kind) => {
+    const { spec, fills } = await cells(kind);
+    const later = fills.filter((f) => f.d.period_index > 0);
+    const low = later.find((f) => f.d.share === 0.02)!.fill;
+    const high = later.find((f) => f.d.share === 0.145)!.fill;
+    expect(low).not.toBe(high);
+    expect(fills.find((f) => f.d.period_index === 0)!.fill).toBe(high);
+    expect(spec).toContain('"clamp":true');
+    expect(spec).toContain("≥ ");
+  });
+
+  it("keeps one scale when no few cells stand far above the rest", async () => {
+    const { heatScale } = await import("@/components/charts/vega/forms");
+    expect(heatScale([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]).scale).toEqual({ range: "heatmap" });
+    expect(heatScale([0.02, 0.03, 0.05, 0.08, 0.1, 0.12, 0.14, 0.145, 1, 1]).scale).toEqual({ range: "heatmap", domain: [0, 0.145], clamp: true });
+    expect(heatScale([-3, 1, 2, 3, 4, 5, 6, 7, 40, 50]).scale).toEqual({ range: "heatmap" });
+  });
+});

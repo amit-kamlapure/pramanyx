@@ -95,6 +95,29 @@ const PROJECTION = { type: "equalEarth" };
 const LAT = /(^|_)(lat|latitude)$/i;
 const LON = /(^|_)(lon|lng|long|longitude)$/i;
 
+/** A magnitude's colour scale, read off the cells it colours. A few cells far above all the rest — a cohort's first
+ *  month, 100% by construction, beside shares of 2 to 16% — would wash every other cell to one shade (2026-12-03: "fix
+ *  the heatmap colour scale"). When at most a fifth of the cells sit at least twice above the next one down, the colour
+ *  stops at that next one: the cells above take the top colour, and the legend's top label says "≥". Otherwise, every
+ *  cell on one scale. */
+export function heatScale(values: unknown[]): { scale: Record<string, unknown>; legend: Record<string, unknown> } {
+  const v = values.filter((x): x is number => typeof x === "number" && Number.isFinite(x)).sort((a, b) => a - b);
+  const scale: Record<string, unknown> = { range: "heatmap" };
+  if (v.length < 8 || v[0] < 0) return { scale, legend: {} };
+  let cut = -1;
+  let widest = 2;
+  for (let i = Math.ceil(v.length * 0.8); i < v.length; i++) {
+    const below = v[i - 1];
+    if (below > 0 && v[i] / below >= widest) { widest = v[i] / below; cut = i - 1; }
+  }
+  if (cut < 0) return { scale, legend: {} };
+  const top = v[cut];
+  return {
+    scale: { ...scale, domain: [0, top], clamp: true },
+    legend: { labelExpr: `datum.value >= ${top} ? '≥ ' + datum.label : datum.label` },
+  };
+}
+
 export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null {
   const { columns, rows, data, numCols, catCols, dateCol, measure, base, exhibit: ex } = c;
   const yT = title(c.yTitle, measure);
@@ -154,6 +177,7 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
       const dims = catCols.length >= 2 ? catCols : columns.filter((n) => n !== measure);
       if (dims.length < 2) return null;
       const [x, y] = dims;
+      const heat = heatScale(rows.map((r) => r[columns.indexOf(measure)]));
       return {
         resolved: "heatmap", defaultH: Math.max(240, new Set(rows.map((r) => r[columns.indexOf(y)])).size * 26 + 60),
         xCategories: 0,
@@ -164,8 +188,8 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
             x: { field: x, type: "nominal", axis: bandAxis(title(c.xTitle, x)) },
             y: { field: y, type: "nominal", axis: bandAxis(title(null, y)) },
             // A magnitude is a single-hue ramp, never a rainbow. `heatmap` is the config's.
-            color: { field: measure, type: "quantitative", scale: { range: "heatmap" },
-                     legend: { title: yT, format: fmt(c.format) } },
+            color: { field: measure, type: "quantitative", scale: heat.scale,
+                     legend: { title: yT, format: fmt(c.format), ...heat.legend } },
             ...lit(x, y),
           },
         },
@@ -564,6 +588,7 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
       if (!valueCol) return null;
       const cohorts = new Set(rows.map((r) => r[columns.indexOf(cohortCol)])).size;
       const cellFmt = c.format?.trim() || (isShare(valueCol, rows, columns.indexOf(valueCol)) ? ".1%" : "~s");
+      const heat = heatScale(rows.map((r) => r[columns.indexOf(valueCol)]));
       return {
         resolved: "cohort", defaultH: Math.max(220, cohorts * 26 + 70), xCategories: 0,
         spec: {
@@ -575,8 +600,8 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
           },
           layer: [
             { mark: { type: "rect", tooltip: true },
-              encoding: { color: { field: valueCol, type: "quantitative", scale: { range: "heatmap" },
-                                   legend: { title: title(c.yTitle, valueCol), format: cellFmt } } } },
+              encoding: { color: { field: valueCol, type: "quantitative", scale: heat.scale,
+                                   legend: { title: title(c.yTitle, valueCol), format: cellFmt, ...heat.legend } } } },
             ...(rows.length <= 150
               ? [{ mark: { type: "text", fontSize: 10 }, encoding: { text: { field: valueCol, type: "quantitative", format: cellFmt } } }]
               : []),
