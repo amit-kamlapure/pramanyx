@@ -172,8 +172,10 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
     return (
       <div data-testid="query-view-table" style={{ display: "flex", flexDirection: "column", gap: 4, minHeight: 0, height: "100%" }}>
         <div onClick={onClick ? e => {
-          const row = (e.target as HTMLElement).closest("tr");
-          const i = row && row.parentElement?.tagName === "TBODY" ? Array.prototype.indexOf.call(row.parentElement.children, row) : -1;
+          // the row by its key — its place among the rows given, whatever the reader sorted or filtered — never its place
+          // in the body, which leads with the grid's sizing row (2026-12-03: a click on Swim picked the row below it)
+          const key = (e.target as HTMLElement).closest("tr[data-row-key]")?.getAttribute("data-row-key");
+          const i = key != null && /^\d+$/.test(key) ? Number(key) : -1;
           if (i >= 0 && rows[i]) onClick(rows[i][0], Object.fromEntries(names.map((n, j) => [n, rows[i][j]])));
         } : undefined} style={{ cursor: onClick ? "pointer" : undefined, minHeight: 0, flex: 1 }}>
           <TableIn columns={names} rows={rows} signals={viz.signals ?? null} units={answer?.units ?? null} />

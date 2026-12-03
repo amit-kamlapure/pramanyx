@@ -11,6 +11,9 @@ vi.mock("@/components/Chart", () => ({
 }));
 beforeAll(() => {
   globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  // the result grid is Ant Design's, which measures itself
+  vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addListener() {}, removeListener() {},
+    addEventListener() {}, removeEventListener() {} }));
 });
 
 import { QueryViewPiece } from "@/components/dashboards/QueryViewPiece";
@@ -45,5 +48,21 @@ describe("a view's top values", () => {
     expect(keepsTop("stacked-bar")).toBe(true);
     expect(keepsTop("heatmap")).toBe(false);
     expect(keepsTop("cohort")).toBe(false);
+  });
+});
+
+describe("a table's click", () => {
+  it("hands over the row clicked — never the one below it (2026-12-03: a click on Swim picked Fashion Hoodies)", () => {
+    const picked: unknown[] = [];
+    const table = { ...shown, as: "table", columns: ["category", "revenue"], sort: "", split: "" };
+    const rows = { columns: ["category", "revenue"], rows: [["Swim", 9627], ["Fashion Hoodies", 8569], ["Tops & Tees", 7173]],
+      byColumn: null, unfollowed: [], said: [], units: {} };
+    const { container } = render(<QueryViewPiece label="Consider promoting" answer={rows as never} error="" reading={false} waiting={[]}
+      shown={table as never} viz={{} as never} emphasis={null} onClick={v => picked.push(v)} />);
+    const swim = [...container.querySelectorAll("tbody td")].find(td => td.textContent?.trim() === "Swim")!;
+    swim.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const tops = [...container.querySelectorAll("tbody td")].find(td => td.textContent?.trim() === "Tops & Tees")!;
+    tops.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(picked).toEqual(["Swim", "Tops & Tees"]);
   });
 });
