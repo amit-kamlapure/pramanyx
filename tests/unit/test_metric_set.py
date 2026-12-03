@@ -90,3 +90,25 @@ def test_an_object_query_beside_the_period_before():
     assert one["rows"] == [["30", 24.0, 0.25]]
     with pytest.raises(MS.SetRefused, match="start and end"):
         MS.shift_of("prior", "", "2026-12-02")
+
+
+def test_a_metric_its_groups_reach_only_across_many_is_read_group_by_group():
+    """A centre's on-time rate (2026-12-03): an order reaches its centres through its lines, so it is never grouped by
+    the centre — each order would count once per line. It is read once per centre, kept to the orders it shipped."""
+    seen: list = []
+
+    def read(metric, by, grain, start, end, filters=None):
+        seen.append((metric, tuple(by), tuple((f["path"], f["value"]) for f in filters or [])))
+        if metric == "return_rate":
+            return {"columns": ["name", "return_rate"], "rows": [["Memphis", "0.1"], ["Chicago", "0.2"]], "unit": "ratio"}
+        centre = (filters or [{}])[0].get("value")
+        return {"columns": ["dispatch_on_time_rate"], "rows": [[{"Memphis": "0.9", "Chicago": "0.8"}[centre]]], "unit": "ratio"}
+
+    def translate(metric, by):
+        return {"each": ["order_to_order_item.order_item_to_inventory_item.stored_at.name"]}
+
+    out = MS.read({"metrics": ["return_rate", "dispatch_on_time_rate"], "by": ["order_item_to_inventory_item.stored_at.name"]},
+                  read, translate)
+    rows = {r[0]: dict(zip(out["columns"], r)) for r in out["rows"]}
+    assert rows["Memphis"]["dispatch_on_time_rate"] == 0.9 and rows["Chicago"]["dispatch_on_time_rate"] == 0.8
+    assert ("dispatch_on_time_rate", (), (("order_to_order_item.order_item_to_inventory_item.stored_at.name", "Chicago"),)) in seen

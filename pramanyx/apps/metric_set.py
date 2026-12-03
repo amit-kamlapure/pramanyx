@@ -24,7 +24,8 @@ from typing import Any, Callable, Optional
 COMPARES = ("prior", "year")
 YEAR = timedelta(days=364)
 
-ReadOne = Callable[[str, list, Optional[str], Optional[str], Optional[str]], dict]
+#: ``read_one(metric, by, grain, start, end, filters=None)`` — ``filters`` keep one group's members (`read`).
+ReadOne = Callable[..., dict]
 
 
 class SetRefused(ValueError):
@@ -126,7 +127,39 @@ def compared(now: dict, back: dict, n: int, grain: bool, compare: str, shift: ti
     return {**now, "columns": [*cols, *added], "rows": rows, "units": units, "compare": compare}
 
 
-def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) -> dict:
+def _read_each(each: dict[str, list], first: dict, nby: int, grain: Optional[str], start: Any, end: Any,
+               back: Optional[tuple], read_one: ReadOne) -> dict:
+    """Each such metric read once per group the first metric's rows hold, kept to the group's members by ``paths`` — its
+    answers put together as if it had been grouped: the groups' values, its period (with a grain), its value."""
+    groups: list[tuple] = []
+    for r in first.get("rows") or []:
+        g = tuple(r[:nby])
+        if g not in groups:
+            groups.append(g)
+    plan: dict[tuple, tuple] = {}
+    for name, paths in each.items():
+        for g in groups:
+            filters = [{"path": p, "op": "=", "value": v} for p, v in zip(paths, g) if v is not None]
+            plan[("now", name, g)] = (name, [], grain, start, end, filters)
+            if back:
+                plan[("back", name, g)] = (name, [], grain, *back, filters)
+    got = _read_all(plan, read_one)
+    out: dict = {}
+    for name in each:
+        for when in ("now", "back") if back else ("now",):
+            rows: list = []
+            unit = label = None
+            for g in groups:
+                a = got[(when, name, g)]
+                unit, label = unit or a.get("unit"), label or a.get("label")
+                rows += [[*g, *r] for r in a.get("rows") or []]
+            head = list(first.get("columns") or [])[:nby]
+            out[(when, name)] = {"columns": [*head, *(["period"] if grain else []), name], "rows": rows, "unit": unit,
+                                 "label": label}
+    return out
+
+
+def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -> dict:
     """The set's rows. ``read_one(metric, by, grain, start, end)`` answers one governed metric as the canvas's metric op
     does (``columns``, ``rows``, ``unit``, ``label``); ``translate(metric, by)`` is ``by`` as that metric reads it."""
     names = [str(m) for m in (args.get("metrics") or []) if str(m or "").strip()] or [str(args.get("metric") or "")]
@@ -150,15 +183,24 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) 
 
     # every read the set needs, asked at once: each is its own governed query, and none waits on another
     s_day, e_day = _day(start), _day(end)
+    back = ((s_day - shift).isoformat(), (e_day - shift).isoformat()) if compare else None  # type: ignore[operator]
     plan: dict[tuple, tuple] = {}
+    # a metric its groups' path reaches only across a one-to-many link (an order's centres, through its lines) is
+    # never grouped by it — each row would count twice; it is read once per group, kept to that group's members
+    each: dict[str, list] = {}
     for i, name in enumerate(names):
         mine = by if i == 0 else translate(name, by)
-        plan[("now", name)] = (name, mine, grain, start, end)
-        if compare:
-            plan[("back", name)] = (name, mine, grain, (s_day - shift).isoformat(), (e_day - shift).isoformat())  # type: ignore[operator]
+        if isinstance(mine, dict):
+            each[name] = list(mine.get("each") or [])
+        else:
+            plan[("now", name)] = (name, mine, grain, start, end)
+            if back:
+                plan[("back", name)] = (name, mine, grain, *back)
         if whole:
             plan[("all", name)] = (name, [], grain, start, end)
     got = _read_all(plan, read_one)
+    if each:
+        got.update(_read_each(each, got[("now", names[0])], len(by), grain, start, end, back, read_one))
 
     first: Optional[dict] = None
     keys: list[tuple] = []
@@ -187,8 +229,8 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) 
         if out.get("truncated"):
             said.append(f"{labels[name]} has more groups than were read.")
         if compare:
-            back = got[("back", name)]
-            was = {_key(r, n, shift, bool(grain)): (_num(r[n]) if len(r) > n else None) for r in back.get("rows") or []}
+            then = got[("back", name)]
+            was = {_key(r, n, shift, bool(grain)): (_num(r[n]) if len(r) > n else None) for r in then.get("rows") or []}
             tag = "prior" if compare == "prior" else "last_year"
             cols[f"{name}_{tag}"] = was
             if u:

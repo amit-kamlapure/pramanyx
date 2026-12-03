@@ -197,10 +197,10 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
     if isinstance(by_arg, str):                  # a split a reader chooses arrives as one path
         args = {**args, "by": [by_arg] if by_arg else []}
 
-    def one(metric: str, by: list, grain, start, end) -> dict:
+    def one(metric: str, by: list, grain, start, end, extra: Optional[list] = None) -> dict:
         try:
             got = answer_metric(metric, connection_id, schema_name=schema_name, by=by, grain=grain, start=start, end=end,
-                                filters=args.get("filters"), window=args.get("window"),
+                                filters=[*(args.get("filters") or []), *(extra or [])] or None, window=args.get("window"),
                                 limit=int(args.get("limit") or 1000) + 1, focus=args.get("_focus"))
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
@@ -232,26 +232,32 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             paths = FP.Paths(connection_id, schema_name)
             start = entity_of(paths, names[0])
             mine = entity_of(paths, metric)
-            out = []
+            out, members, refused = [], [], ""
             for p in by:
                 col = paths.column_of(start, p) if start else None
                 path, why = paths.path_to(mine, col["table"], col["column"]) if col and mine else ("", "its column could not be read")
-                if not path:
-                    raise CallRefused(f"{metric} cannot be read by {p}: {why}")
+                if not path and not refused:
+                    refused = f"{metric} cannot be read by {p}: {why}"
                 out.append(path)
-            return out
+                members.append(paths.member_path(mine, col["table"], col["column"]) if col and mine else "")
+            if not refused:
+                return out
+            # grouped, each row would count twice: read once per group, kept to the group's members (`metric_set`)
+            if all(members):
+                return {"each": members}
+            raise CallRefused(refused)
 
-        def read_one(metric: str, by: list, grain, start, end) -> dict:
+        def read_one(metric: str, by: list, grain, start, end, filters: Optional[list] = None) -> dict:
             if metric in counts:
                 c = counts[metric]
                 measure = {"name": metric, "agg": str(c.get("agg") or "count"), **({"path": c["path"]} if c.get("path") else {})}
                 q = {"object_type": c.get("object_type"), "by": by, "measures": [measure],
                      **({"time": c["time"], "grain": grain or "", "start": start or "", "end": end or ""} if c.get("time") else {}),
-                     "limit": int(args.get("limit") or 1000)}
+                     **({"filters": filters} if filters else {}), "limit": int(args.get("limit") or 1000)}
                 got = _answer(connection_id, "query", q, schema_name)
                 return {**got, "unit": "count", "label": str(c.get("label") or metric),
                         "truncated": bool(got.get("truncated"))}
-            got = one(metric, by, grain, start, end)
+            got = one(metric, by, grain, start, end, filters)
             rows = _rows_of(got)
             return {**rows, "unit": got.get("unit"), "label": got.get("label"),
                     "truncated": len(rows.get("rows") or []) > int(args.get("limit") or 1000),

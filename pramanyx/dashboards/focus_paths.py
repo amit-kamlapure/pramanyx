@@ -70,6 +70,29 @@ class Paths:
                     queue.append((nxt, [*links, str(lk.get("name"))]))
         return "", f"no link from {start} reaches {target} without counting a row twice"
 
+    def member_path(self, start: str, table: str, column: str) -> str:
+        """The path from ``start`` to ``table``'s ``column`` across any links — a FILTER's path, never a grouping's: an
+        object is kept when any object it reaches holds the value (an order shipped from a centre, whichever of its
+        lines did), so an object reaching several is in each. "" when none reaches it."""
+        target = self.entity_of(table)
+        if not target or column not in self._props(target):
+            return ""
+        seen, queue = {start}, deque([(start, [])])
+        while queue:
+            here, links = queue.popleft()
+            if here == target:
+                return ".".join([*links, column])
+            if len(links) >= MAX_HOPS:
+                continue
+            for lk in self.by_id.get(here, {}).get("links") or []:
+                if not lk.get("usable", True):
+                    continue
+                nxt = self.entity_of(str(lk.get("to")))
+                if nxt and nxt not in seen:
+                    seen.add(nxt)
+                    queue.append((nxt, [*links, str(lk.get("name"))]))
+        return ""
+
     def column_of(self, start: str, path: str) -> Optional[dict]:
         """The table and column a path from ``start`` ends on — what a click on its value filters the dashboard by."""
         here = start
