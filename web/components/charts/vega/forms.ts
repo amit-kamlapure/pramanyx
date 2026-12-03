@@ -102,11 +102,12 @@ const LON = /(^|_)(lon|lng|long|longitude)$/i;
  *  cell on one scale. */
 /** Room inside a grid's box beyond what Vega reckons its axes and legend take: the page's own font draws a little larger
  *  than Vega's estimate, and an axis title past the box was cut (2026-12-03: "The X axis is not visible for the cohort"). */
-const GRID_PADDING = { top: 6, bottom: 10, left: 4, right: 6 };
+const GRID_PADDING = { top: 14, bottom: 10, left: 4, right: 6 };
 
 /** A grid's values written on its cells: the page's ink on the dark of the ramp, the ground's on its bright end. */
 function cellLabels(field: string, format: string | undefined): Record<string, unknown> {
-  return { mark: { type: "text", fontSize: 10 },
+  // a cell with no value (a month not reached yet) says nothing — never "null"
+  return { mark: { type: "text", fontSize: 10 }, transform: [{ filter: { field, valid: true } }],
     encoding: { text: { field, type: "quantitative", ...(format ? { format } : {}) } } };
 }
 

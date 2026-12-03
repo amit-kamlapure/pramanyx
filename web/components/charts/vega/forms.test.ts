@@ -369,7 +369,10 @@ describe("a grid's labels and its axes", () => {
     resolveVegaSpec({ columns: ["period_index", "cohort", "share"], rows, chartType, measure: "share", showLabels })!.spec as { layer?: { mark: { type: string } }[]; padding?: unknown };
   it.each(["heatmap", "cohort"])("%s writes its values on its cells when Labels is on, however many there are", (kind) => {
     expect(rows.length).toBeGreaterThan(150);
-    expect(spec(kind, true).layer!.some(l => l.mark.type === "text")).toBe(true);
+    const text = spec(kind, true).layer!.find(l => l.mark.type === "text") as { transform?: unknown[] } | undefined;
+    expect(text).toBeTruthy();
+    // an empty cell says nothing, never "null"
+    expect(JSON.stringify(text!.transform)).toContain('"valid":true');
     expect(spec(kind, false).layer!.some(l => l.mark.type === "text")).toBe(false);
   });
   it.each(["heatmap", "cohort"])("%s keeps room inside its box for axes a real font draws larger than estimated", (kind) => {
