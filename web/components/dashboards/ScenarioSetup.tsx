@@ -50,7 +50,8 @@ export function ScenarioCompareSetup({ p, spec, set }: { p: Record<string, unkno
   const columns = viewColumns(spec, view);
   const options = columns.map(c => ({ value: c, label: words(c) }));
   const compare = (Array.isArray(p.compare) ? p.compare : []) as Compared[];
-  const sliders = Object.entries(spec.values ?? {}).filter(([, v]) => v.from?.by === "reader" && !!(v.from as { slider?: unknown }).slider);
+  // every number a reader sets: a slider's is kept with each scenario; another (Months ahead) says what it reads now (2026-12-04)
+  const sliders = Object.entries(spec.values ?? {}).filter(([, v]) => v.from?.by === "reader" && v.kind === "number");
   const inputs = (Array.isArray(p.inputs) ? p.inputs : []) as string[];
   const putRow = (i: number, patch: Partial<Compared>) => set({ compare: compare.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
   const signals = (((p.viz ?? {}) as { signals?: TableSignal[] }).signals ?? []) as TableSignal[];
@@ -62,7 +63,7 @@ export function ScenarioCompareSetup({ p, spec, set }: { p: Record<string, unkno
       <Row label="Worked out on" hint="The view whose rows each saved scenario is read again on: its formulas, its conditions, added up as it says.">
         <Pick label="Worked out on" value={view} options={views} onPick={v => set({ view: v })} />
       </Row>
-      <Row label="Each row says" hint="The sliders' values each scenario was saved with.">
+      <Row label="Each row says" hint="The sliders' values each scenario was saved with; a value the sliders do not keep says what it reads now.">
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {sliders.map(([n, v]) => (
             <label key={n} className="aug-fs-sm" style={{ display: "flex", gap: 4, alignItems: "center" }}>
