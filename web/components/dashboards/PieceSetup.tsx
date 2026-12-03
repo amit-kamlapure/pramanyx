@@ -155,13 +155,18 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
           if (!("properties" in mt)) continue;
           const mname = many.to_name || words(many.to);
           members.push(...own((mt as ObjectTypeDetail).properties, `${many.name}.`, `any ${mname}`).filter(kept));
-          const hops = (mt as ObjectTypeDetail).links.filter(l => l.kind === "to-one" && l.traversable && l.to !== type.id && l.to !== entity).slice(0, 3);
+          // one link per object a line is of (the shortest name), so each is offered once
+          const onceEach = (ls: ObjectTypeDetail["links"]) => {
+            const seenTo = new Set<string>();
+            return [...ls].sort((a, b) => a.name.length - b.name.length).filter(l => (seenTo.has(l.to) ? false : (seenTo.add(l.to), true)));
+          };
+          const hops = onceEach((mt as ObjectTypeDetail).links.filter(l => l.kind === "to-one" && l.traversable && l.to !== type.id && l.to !== entity)).slice(0, 4);
           for (const one of hops) {
             const ot = await getObjectType(one.to, connectionId, schema);
             if (!("properties" in ot)) continue;
             const oname = one.to_name || words(one.to);
             members.push(...own((ot as ObjectTypeDetail).properties, `${many.name}.${one.name}.`, `${oname} through any ${mname}`).filter(kept));
-            for (const two of (ot as ObjectTypeDetail).links.filter(l => l.kind === "to-one" && l.traversable && l.to !== many.to && l.to !== type.id).slice(0, 2)) {
+            for (const two of onceEach((ot as ObjectTypeDetail).links.filter(l => l.kind === "to-one" && l.traversable && l.to !== many.to && l.to !== type.id)).slice(0, 2)) {
               const tt = await getObjectType(two.to, connectionId, schema);
               if (!("properties" in tt)) continue;
               // the hop between named: an order line's product's centre and its inventory unit's are two centres
@@ -171,7 +176,9 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
           }
         } catch { /* a link the ontology cannot serve here offers nothing */ }
       }
-      return { fields: [...own(type.properties), ...linked.flat()], members, segments: [...new Set([...(type.segments ?? []), ...derived, ...overdue])],
+      const offered = new Set<string>();
+      const once = members.filter(m => (offered.has(m.path) ? false : (offered.add(m.path), true)));
+      return { fields: [...own(type.properties), ...linked.flat()], members: once, segments: [...new Set([...(type.segments ?? []), ...derived, ...overdue])],
         links: toOne.map(l => ({ name: l.name, to: l.to })), offeredFor: Object.fromEntries(links.map(l => [l.to, l.name])),
         reaches: type.links.filter(l => l.traversable).map(l => ({ name: l.name, to: l.to, toName: l.to_name || words(l.to), kind: l.kind })) };
     })();
