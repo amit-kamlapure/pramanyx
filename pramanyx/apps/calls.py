@@ -191,7 +191,7 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
 
     from pramanyx.routers.metrics import answer_metric
     name = str(args.get("metric") or args.get("name") or "")
-    if not name and not args.get("metrics"):
+    if not name and not args.get("metrics") and not args.get("counts"):
         raise CallRefused("metric needs the metric's name, as the catalog lists it")
     by_arg = args.get("by")
     if isinstance(by_arg, str):                  # a split a reader chooses arrives as one path
@@ -209,19 +209,29 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             raise CallRefused(str(detail.get("why") or detail.get("detail") or detail)) from exc
         return got
 
-    if args.get("metrics") or args.get("compare") or args.get("with_whole"):
+    if args.get("metrics") or args.get("compare") or args.get("with_whole") or args.get("counts"):
         # governed metrics side by side, against another period and against the whole (`apps/metric_set.py`)
         from pramanyx.apps import metric_set as MS
-        names = [str(m) for m in (args.get("metrics") or [name])]
+        # objects counted beside the metrics, on the same groups (2026-12-03, Fulfilment Ops Command: each centre's orders
+        # shipped beside its breach rates): each a name, the objects, the time they are counted on and how
+        counts = {str(c.get("name")): c for c in (args.get("counts") or []) if isinstance(c, dict) and c.get("name")}
+        names = [str(m) for m in (args.get("metrics") or [name])] + [n for n in counts if n not in (args.get("metrics") or [])]
+        names = [n for n in names if n]
+
+        def entity_of(paths: Any, metric: str) -> Any:
+            from pramanyx.dashboards import focus_paths as FP
+            from pramanyx.routers.metrics import metric_of
+            if metric in counts:
+                return paths.entity_of(str(counts[metric].get("object_type") or ""))
+            return FP.entity_of_metric(paths, metric_of(metric, connection_id, schema_name))
 
         def translate(metric: str, by: list) -> list:
             if not by:
                 return []
             from pramanyx.dashboards import focus_paths as FP
-            from pramanyx.routers.metrics import metric_of
             paths = FP.Paths(connection_id, schema_name)
-            start = FP.entity_of_metric(paths, metric_of(names[0], connection_id, schema_name))
-            mine = FP.entity_of_metric(paths, metric_of(metric, connection_id, schema_name))
+            start = entity_of(paths, names[0])
+            mine = entity_of(paths, metric)
             out = []
             for p in by:
                 col = paths.column_of(start, p) if start else None
@@ -232,6 +242,15 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             return out
 
         def read_one(metric: str, by: list, grain, start, end) -> dict:
+            if metric in counts:
+                c = counts[metric]
+                measure = {"name": metric, "agg": str(c.get("agg") or "count"), **({"path": c["path"]} if c.get("path") else {})}
+                q = {"object_type": c.get("object_type"), "by": by, "measures": [measure],
+                     **({"time": c["time"], "grain": grain or "", "start": start or "", "end": end or ""} if c.get("time") else {}),
+                     "limit": int(args.get("limit") or 1000)}
+                got = _answer(connection_id, "query", q, schema_name)
+                return {**got, "unit": "count", "label": str(c.get("label") or metric),
+                        "truncated": bool(got.get("truncated"))}
             got = one(metric, by, grain, start, end)
             rows = _rows_of(got)
             return {**rows, "unit": got.get("unit"), "label": got.get("label"),
