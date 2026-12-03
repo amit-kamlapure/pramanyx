@@ -10,8 +10,7 @@ pages (`GET /objects/{type}/{pk}`) will live beside these.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from contextvars import ContextVar
-from typing import Any, Iterator, Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -57,21 +56,6 @@ async def preview_from_request(as_group: Optional[str] = AS_GROUP) -> None:
 
 #: Rows a response carries; `row_count` still says how many the query returned.
 _MAX_ROWS = 1000
-
-#: The rows one answer of the object door returns — `_MAX_ROWS`, unless the platform's own code reads more for one call
-#: (`rows_up_to`): a fit reads every group and period of its query (2026-12-03, `apps/fit.py`). Never a parameter of the
-#: HTTP door: a page asks for a figure, not an export.
-_ROWS_CAP: ContextVar[int] = ContextVar("object_rows_cap", default=_MAX_ROWS)
-
-
-@contextmanager
-def rows_up_to(n: int) -> Iterator[None]:
-    """Within this block the object door answers up to ``n`` rows."""
-    token = _ROWS_CAP.set(max(_MAX_ROWS, int(n)))
-    try:
-        yield
-    finally:
-        _ROWS_CAP.reset(token)
 
 
 def _complete(out: Any, clock: Any, **facts) -> Any:
@@ -685,8 +669,8 @@ def post_object_query(
             result = execute_guarded(db, compiled.sql, query_id="objects")
         rows = list(result.rows or [])
         out.update({"columns": list(result.columns or []) or list(compiled.columns),
-                    "rows": rows[:_ROWS_CAP.get()], "row_count": result.row_count,
-                    "truncated": len(rows) > _ROWS_CAP.get(), "error": result.error,
+                    "rows": rows[:_MAX_ROWS], "row_count": result.row_count,
+                    "truncated": len(rows) > _MAX_ROWS, "error": result.error,
                     "caveats": list(compiled.caveats) + list(result.caveats or []),
                     "guard_receipts": list(receipts)})
         return _complete(_truthful(out, result), clock, **_read_facts(graph, compiled, result, len(out["rows"])))
@@ -771,7 +755,8 @@ def _journey(kind: str, body: Any, connection_id: str, schema_name: Optional[str
     try:
         dialect = getattr(db, "dialect", "") or "duckdb"
         try:
-            compile_ = J.compile_funnel if kind == "funnel" else J.compile_cohort
+            from pramanyx.semantic import fits
+            compile_ = J.compile_funnel if kind == "funnel" else J.compile_cohort if kind == "cohort" else fits.compile_fit
             compiled = compile_(body, graph, dialect=dialect, overlay=_accepted_edits(connection_id),
                                 metrics=keyed_metrics_for(connection_id, graph.schema_name))
         except ObjectQueryRefused as exc:
@@ -789,7 +774,9 @@ def _journey(kind: str, body: Any, connection_id: str, schema_name: Optional[str
             timing = (execute_guarded(db, compiled.timing_sql, query_id=f"objects.{kind}")
                       if compiled.timing_sql and not result.error else None)
         shaped: dict = {}
-        if not result.error:
+        if not result.error and kind == "fit":
+            shaped = fits.shape_fit(compiled, list(result.columns or []), list(result.rows or []))
+        elif not result.error:
             shaped = (J.shape_funnel(compiled, list(result.columns or []), list(result.rows or []),
                                      list(timing.rows or []) if timing is not None and not timing.error else None)
                       if kind == "funnel"
@@ -806,6 +793,12 @@ def _journey(kind: str, body: Any, connection_id: str, schema_name: Optional[str
         return _complete(_truthful(out, result), clock, **_read_facts(graph, compiled, result, len(out["rows"])))
     finally:
         db.close()
+
+
+def object_fit(body: dict, connection_id: str, schema_name: Optional[str] = None, execute: bool = True) -> dict:
+    """How one measure of an object query moves with another within each of its first group (`semantic/fits.py`):
+    ``{"query": <an object query>, "fit": {"y", "x", "per"?}}`` — one row, worked out where the rows live."""
+    return _journey("fit", body, connection_id, schema_name, execute)
 
 
 @router.post("/objects/funnel", dependencies=[Depends(preview_from_request)])

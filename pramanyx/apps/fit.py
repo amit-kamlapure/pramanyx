@@ -19,12 +19,10 @@ from typing import Any, Optional
 
 #: Below this a sum of squares is no variation at all.
 _TINY = 1e-12
-#: The most points one fit reads: every group of its query over every period, read at once.
-MAX_POINTS = 200_000
 
 
 class FitRefused(ValueError):
-    """A fit that cannot be worked out as asked, in words a page is told."""
+    """Points that cannot be read as asked, in words."""
 
 
 def _num(v: Any) -> Optional[float]:
@@ -63,8 +61,27 @@ def points(columns: list[str], rows: list[list[Any]], *, within: str, y: str, x:
     return out
 
 
+def from_sums(xx: Any, xy: Any, yy: Any, *, groups: Any = 0, points: Any = 0, x_name: str = "x", y_name: str = "y",
+              within_name: str = "group") -> dict:
+    """The slope and R² from the sums of squares and products of each point's distances from its group's means — what a
+    fit worked out where the rows live reads back (`semantic/fits.py`) — and the fit said in words."""
+    sxx, sxy, syy = _num(xx) or 0.0, _num(xy) or 0.0, _num(yy) or 0.0
+    n_groups, n_points = int(_num(groups) or 0), int(_num(points) or 0)
+    x_w, y_w, g_w = _words(x_name), _words(y_name), _words(within_name)
+    if sxx < _TINY or syy < _TINY:
+        return {"slope": 0.0, "r2": None, "groups": n_groups, "points": n_points,
+                "fit": f"No usable fit (R² unavailable): too little variation in {x_w} or {y_w} within each {g_w}. "
+                       "Its slope is taken as zero."}
+    r2 = min(1.0, max(0.0, sxy * sxy / (sxx * syy)))
+    strength = "Weak" if r2 < 0.2 else "Moderate" if r2 < 0.5 else "Strong"
+    caution = "treat as a rough guide." if r2 < 0.2 else "a historical association, not a causal estimate."
+    return {"slope": sxy / sxx, "r2": r2, "groups": n_groups, "points": n_points,
+            "fit": f"{strength} fit, R² {r2:.2f}: {caution}"}
+
+
 def fit(pts: list[tuple[str, float, float]], *, x_name: str = "x", y_name: str = "y", within_name: str = "group") -> dict:
-    """The slope of ``y``'s share of its group's mean against ``x``'s distance from its group's mean, and its R²."""
+    """The fit of points read here — the sums `semantic/fits.py` adds up where the rows live, worked out in Python: what
+    its SQL is checked against."""
     groups: dict[str, list[tuple[float, float]]] = {}
     for g, xv, yv in pts:
         groups.setdefault(g, []).append((xv, yv))
@@ -84,26 +101,4 @@ def fit(pts: list[tuple[str, float, float]], *, x_name: str = "x", y_name: str =
             xx += dx * dx
             xy += dx * dy
             yy += dy * dy
-    x_w, y_w, g_w = _words(x_name), _words(y_name), _words(within_name)
-    if xx < _TINY or yy < _TINY:
-        return {"slope": 0.0, "r2": None, "groups": used_groups, "points": used_points,
-                "fit": f"No usable fit (R² unavailable): too little variation in {x_w} or {y_w} within each {g_w}. "
-                       "Its slope is taken as zero."}
-    r2 = min(1.0, max(0.0, xy * xy / (xx * yy)))
-    strength = "Weak" if r2 < 0.2 else "Moderate" if r2 < 0.5 else "Strong"
-    caution = "treat as a rough guide." if r2 < 0.2 else "a historical association, not a causal estimate."
-    return {"slope": xy / xx, "r2": r2, "groups": used_groups, "points": used_points,
-            "fit": f"{strength} fit, R² {r2:.2f}: {caution}"}
-
-
-def answer(columns: list[str], rows: list[list[Any]], spec: dict, *, within: str) -> dict:
-    """A query's rows fitted as ``spec`` says (``{"y", "x", "per"?}``): one row, said as a query's answer is."""
-    y, x, per = str(spec.get("y") or ""), str(spec.get("x") or ""), str(spec.get("per") or "")
-    if not y or not x:
-        raise FitRefused("a fit needs the measure that moves (y) and the one it moves with (x)")
-    pts = points(columns, rows, within=within, y=y, x=x, per=per)
-    x_name = f"share of {_words(x)} off {_words(per)}" if per else x
-    got = fit(pts, x_name=x_name, y_name=y, within_name=within)
-    names = ["slope", "r2", "groups", "points", "fit"]
-    return {"columns": names, "rows": [[got[n] for n in names]], "truncated": False,
-            "units": {"r2": "ratio"}, "said": [f"Fitted from {got['points']:,} points in {got['groups']:,} groups."]}
+    return from_sums(xx, xy, yy, groups=used_groups, points=used_points, x_name=x_name, y_name=y_name, within_name=within_name)

@@ -153,26 +153,10 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
         if isinstance(fitted, dict):
-            # how one measure moves with another within each of its first group, over every row (`apps/fit.py`)
-            from pramanyx.apps import fit as F
-            if not query.by or not query.grain:
-                raise CallRefused("a fit reads each group over time: group the query by what it is fitted within, and count it over time")
-            from pramanyx.routers.objects import rows_up_to
-            with rows_up_to(F.MAX_POINTS):
-                out = post_object_query(query.model_copy(update={"limit": None}), connection_id=connection_id,
-                                        schema_name=schema_name, execute=True, domain=None)
-            if isinstance(out, dict) and out.get("truncated"):
-                raise CallRefused(f"a fit reads every group and period, and this query has more than {F.MAX_POINTS:,} of them: "
-                                  "narrow its period or its objects")
-            if not isinstance(out, dict) or out.get("path") == "refused" or out.get("error"):
-                _rows_of(out)                        # says why, in its words
-            try:
-                names = [c if isinstance(c, str) else str((c or {}).get("name") or c) for c in (out.get("names") or out.get("columns") or [])]
-                said = F.answer(names, list(out.get("rows") or []),
-                                fitted, within=query.by[0])
-            except F.FitRefused as exc:
-                raise CallRefused(str(exc)) from exc
-            return {**said, "sql": str(out.get("sql") or "")}
+            # how one measure moves with another within each of its first group, worked out where the rows live
+            # (`semantic/fits.py`) — every row read, the connection's row budget never deciding how many
+            from pramanyx.routers.objects import object_fit
+            return _rows_of(object_fit({"query": args, "fit": fitted}, connection_id, schema_name))
         if compare:
             return _compared_query(query, compare, connection_id, schema_name)
         asked = query.limit

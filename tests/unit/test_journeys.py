@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import random
+import shutil
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -544,3 +545,49 @@ def test_any_argument_reads_a_canvas_value_as_the_web_does_and_a_draft_is_checke
             "queries": {"f": {"label": "F", "op": "funnel", "args": args}}}
     assert "steps" not in CQ.asked(spec, spec["queries"]["f"]) and "in_last" not in CQ.asked(spec, spec["queries"]["f"])
     assert unread(spec, ()) == [] and queries_not_resolved(spec) == []
+
+
+def test_a_fit_adds_up_where_the_rows_live_exactly_as_the_rows_read_one_by_one_say(graph, db, raw, monkeypatch, tmp_path):
+    """2026-12-03, Pricing What-if on a canvas — how one measure moves with another within each group (`semantic/fits.py`),
+    worked out in one statement over every row: the same slope and R² as the rows read here and fitted point by point
+    (`apps/fit.py`), and "no usable fit" where there is no variation to read."""
+    from pramanyx.apps import calls
+    from pramanyx.apps import fit as F
+    monkeypatch.setattr("pramanyx.routers.objects._served_graph", lambda conn, schema: graph)
+    monkeypatch.setattr("pramanyx.routers.objects._open_scoped", lambda conn, schema, g: _Kept(db))
+    monkeypatch.setattr("pramanyx.routers.objects._accepted_edits", lambda conn: [])
+    monkeypatch.setattr("pramanyx.semantic.object_query.keyed_metrics_for", lambda conn, schema=None: [])
+    query = {"object_type": "Order", "by": ["customer_id"], "time": "order_date", "grain": "month",
+             "measures": [{"agg": "count", "name": "orders"}, {"agg": "sum", "path": "total_amount", "name": "spent"}]}
+    out = calls.dispatch(CONN, "query", {**query, "fit": {"y": "orders", "x": "spent"}})
+    assert out["ok"], out
+    r = out["result"]
+    assert r["columns"] == ["slope", "r2", "groups", "points", "fit"] and "WITH pts AS" in r["sql"]
+    slope, r2, groups, points, words = r["rows"][0]
+    # the same rows read here, every customer's months, straight from a copy of the file — through the connection they
+    # stop at its row budget (500 of 5,000), which is why a fit is added up where the rows live
+    copy_ = tmp_path / "fit.duckdb"
+    shutil.copy(raw[0], copy_)
+    con = duckdb.connect(str(copy_), read_only=True)
+    con.execute("SET schema = 'ecommerce'")
+    cur = con.execute(_inner_sql(graph, query))
+    columns, rows = [d[0] for d in cur.description], cur.fetchall()
+    con.close()
+    assert len(rows) > 500
+    by_hand = F.fit(F.points(columns, rows, within="customer_id", y="orders", x="spent"),
+                    x_name="spent", y_name="orders", within_name="customer_id")
+    assert groups == by_hand["groups"] > 0 and points == by_hand["points"]
+    assert slope == pytest.approx(by_hand["slope"]) and r2 == pytest.approx(by_hand["r2"])
+    assert words == by_hand["fit"]
+    # a share short of itself never varies: said, and a slope of zero
+    out = calls.dispatch(CONN, "query", {**query, "fit": {"y": "orders", "x": "spent", "per": "spent"}})
+    assert out["ok"], out
+    assert out["result"]["rows"][0][:2] == [0.0, None]
+    assert out["result"]["rows"][0][4].startswith("No usable fit (R² unavailable): too little variation in share of spent off spent")
+    refused = calls.dispatch(CONN, "query", {**{k: v for k, v in query.items() if k != "grain"}, "fit": {"y": "orders", "x": "spent"}})
+    assert not refused["ok"] and "over time" in refused["error"]
+
+
+def _inner_sql(graph, query):
+    from pramanyx.semantic.object_query import ObjectQuery, compile_object_query
+    return compile_object_query(ObjectQuery.model_validate(query), graph, dialect="duckdb").sql
