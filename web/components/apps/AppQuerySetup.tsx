@@ -102,7 +102,11 @@ function ObjectRows({ connectionId, schema, args, put }: {
   const measures = (Array.isArray(args.measures) ? args.measures : []) as Measure[];
   const by = (Array.isArray(args.by) ? args.by : []) as string[];
   const offered = fields ? fieldsFor(fields, [...by, String(args.time ?? "")]) : [];
-  const groups = offered.filter(f => isCategory(f) || isTime(f));
+  // …and each one of a thing the objects hold the key of — each product, each order (2026-12-03, Pricing what-if rebuilt by
+  // hand: its fit reads each product's months as its points, and nothing offered "each product")
+  const each = offered.filter(f => f.role === "key" && !f.path.includes(".") && f.path !== "id")
+    .map(f => ({ ...f, label: `Each ${f.label.replace(/\s*id$/i, "").trim().toLowerCase() || "one"}`, via: undefined }));
+  const groups = [...offered.filter(f => isCategory(f) || isTime(f)), ...each];
   const times = offered.filter(isTime);
   const setMeasure = (i: number, m: Partial<Measure>) => put({ measures: measures.map((x, j) => (j === i ? { ...x, ...m } : x)) });
   return (

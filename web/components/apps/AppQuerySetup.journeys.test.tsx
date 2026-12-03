@@ -284,4 +284,14 @@ describe("a map's metric set, set up by hand (2026-12-03, Fulfilment Ops Command
     await choose(pick, "complete_orders");
     await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ object_type: "Order", segment: "complete_orders" })));
   });
+
+  it("groups objects measured by each one of a thing they hold the key of — each user (2026-12-03)", async () => {
+    const onPatch = vi.fn();
+    render(<AppQuerySetup connectionId="c1" name="fit" op="query" own={{}} resettable={false} onPatch={onPatch}
+      patch={{ object_type: "Order", measures: [{ name: "units", agg: "count" }] }} />);
+    const pick = await screen.findByLabelText("Group by");
+    expect(optionsOf(pick).map(o => o.text)).toContain("Each user");
+    await choose(pick, "user_id");
+    await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ by: ["user_id"] })));
+  });
 });
