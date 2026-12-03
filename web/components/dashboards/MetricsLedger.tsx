@@ -492,7 +492,10 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock, opti
         ...(narrow ? { overflowX: "auto" } : { overflow: "clip" }) }}>
         <table className="aug-fs-sm" style={{ width: "100%", minWidth: narrow ? TABLE_MIN : undefined, borderCollapse: "separate", borderSpacing: 0, tableLayout: "fixed" }}>
           <colgroup>
-            <col style={{ width: "25%" }} /><col style={{ width: "9%" }} />{shows("trend") && <col style={{ width: 96 }} />}
+            {/* the one column without a width takes what is left: the readout's words, or — the readout off — the metric's
+                name, never the trend, whose line is drawn 96 wide (2026-12-04: "why are the columns at so much distance") */}
+            <col data-testid="ledger-col-metric" style={shows("readout") ? { width: "25%" } : undefined} /><col style={{ width: "9%" }} />
+            {shows("trend") && <col style={{ width: 96 }} />}
             {shows("previous") && <col style={{ width: "8%" }} />}
             {hasYear && <col style={{ width: "8%" }} />}{target && <col style={{ width: "13%" }} />}{scored && <col style={{ width: "14%" }} />}
             {shows("readout") && <col />}

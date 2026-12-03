@@ -77,6 +77,13 @@ describe("the ledger as a module", () => {
     expect(heads).toEqual(["Metric", "Nov 2026", "vs Oct 2026", "Target"]);
     expect(screen.getByTestId("ledger-trust-revenue")).toHaveTextContent("Owned by Revenue team · approved by amit");
     expect(screen.queryByTestId("ledger-trust-aov")).toBeNull();
+    // with no readout the metric's name takes the room left, never a figure column (2026-12-04)
+    expect(screen.getByTestId("ledger-col-metric").getAttribute("style") ?? "").not.toMatch(/width/);
+  });
+
+  it("gives the readout the room left when it shows, the metric's name a quarter", async () => {
+    render(<MetricsLedger connectionId="c" block={BLOCK} options={{}} />);
+    expect(screen.getByTestId("ledger-col-metric")).toHaveStyle({ width: "25%" });
   });
 
   it("puts its rows under their areas, each folding away", async () => {
