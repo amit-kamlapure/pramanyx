@@ -221,3 +221,16 @@ def test_a_cohort_metric_on_a_canvas_counts_its_outcomes_before_the_day_it_is_re
     assert _same_age("2026-12-01", "2026-11-01") == "2026-11-03"
     assert _same_age("2026-12-01", "2026-12-01") is None, "the period asked is read as of today"
     assert _same_age(None, "2026-11-01") is None
+
+
+def test_a_measured_row_says_its_owner_and_stands_against_its_target():
+    """2026-12-03, the Metrics ledger as a module: a row says who owns the metric and is scored against its target by the
+    scorecard's one rule — and says nothing a metric does not declare."""
+    from pramanyx.briefing.ranges import held_to
+    m = MetricDefinition(name="return_rate", label="Return rate", connection="c", sql="SELECT 1", owner="Ops team",
+                         approved_by="user1", target_value=0.08, target_direction="lower", warning_threshold=0.01,
+                         critical_threshold=0.03)
+    assert held_to(m, 0.079) == {"owner": "Ops team", "approved_by": "user1", "held_to": {
+        "value": 0.08, "direction": "lower", "warning": 0.01, "critical": 0.03, "status": "green"}}
+    assert held_to(m, 0.095)["held_to"]["status"] == "yellow" and held_to(m, 0.12)["held_to"]["status"] == "red"
+    assert held_to(MetricDefinition(name="x", label="X", connection="c", sql="SELECT 1"), 1.0) == {}

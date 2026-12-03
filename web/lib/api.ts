@@ -8704,6 +8704,13 @@ export interface BriefingRangeMeasure {
   area?: { id: string; name: string; order?: number } | null;
   /** Which way is good, where the guide or the industry's knowledge base says. Absent, nobody has said. */
   better?: "up" | "down";
+  /** 2026-12-03, the Metrics ledger as a module: who the metric answers to, and its declared target scored by the health
+   *  scorecard's one rule (`semantic.metrics.target_status`): green on target, yellow short by the warning distance, red
+   *  by the critical one. Absent where the metric declares none. */
+  owner?: string | null;
+  approved_by?: string | null;
+  held_to?: { value: number; direction: "higher" | "lower" | null; warning: number | null; critical: number | null;
+    status: "green" | "yellow" | "red" | "unknown" } | null;
   /** Set only on a figure stored before 2026-10-23, read over the period its data last covered instead of
    *  the range; `ownFigures` reads it as not measured, as the server now says it. */
   anchored?: { start: string; end: string; data_ends: string; covers: string; compared_with: string; why: string } | null;

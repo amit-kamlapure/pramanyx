@@ -1070,6 +1070,24 @@ def _without_rows(m: Any, name: str, spec: RangeSpec, *, run_sql: Callable[[str]
             "data_ends": _d(last)}
 
 
+def held_to(m: Any, current: Optional[float]) -> dict:
+    """Who a measured metric answers to and what it is held to, said on its row (2026-12-03, the Metrics ledger as a module:
+    a row says its owner and who approved it, and stands against its target): the target scored by the one rule the
+    health scorecard scores it by (`semantic.metrics.target_status`) — green, yellow or red. Nothing is said a metric does
+    not declare."""
+    from pramanyx.semantic.metrics import target_status
+    out: dict = {}
+    if getattr(m, "owner", None):
+        out["owner"] = m.owner
+    if getattr(m, "approved_by", None):
+        out["approved_by"] = m.approved_by
+    if getattr(m, "target_value", None) is not None:
+        out["held_to"] = {"value": m.target_value, "direction": getattr(m, "target_direction", None),
+                         "warning": getattr(m, "warning_threshold", None), "critical": getattr(m, "critical_threshold", None),
+                         "status": target_status(current, m)}
+    return out
+
+
 def measure_range(conn_id: str, spec: RangeSpec, *, run_sql: Callable[[str], tuple], dialect: str,
                   north_stars: Optional[list] = None, schema: Optional[str] = None,
                   only: Optional[str] = None) -> dict:
@@ -1119,6 +1137,7 @@ def measure_range(conn_id: str, spec: RangeSpec, *, run_sql: Callable[[str], tup
             row["area"] = _area_said(area_of[m.name])
         if m.name in better_of:
             row["better"] = better_of[m.name]
+        row.update(held_to(m, row.get("current")))
         measured.append(row)
     # A metric the CAP cut says the cap cut it. Measured 2026-09-27: theLook had ten approved
     # definitions against a cap of eight, and the two it dropped fell through to the north-star

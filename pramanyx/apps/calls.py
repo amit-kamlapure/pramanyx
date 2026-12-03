@@ -210,7 +210,8 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             got = answer_metric(metric, connection_id, schema_name=schema_name, by=by, grain=grain, start=start, end=end,
                                 filters=[*(args.get("filters") or []), *(extra or [])] or None, window=args.get("window"),
                                 limit=int(args.get("limit") or 1000) + 1, focus=args.get("_focus"),
-                                as_of=_same_age(args.get("end"), end))
+                                as_of=_same_age(args.get("end"), end)
+                                or (str(args["as_of"]) if args.get("as_of") and end == args.get("end") else None))
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
         except HTTPException as exc:

@@ -54,6 +54,8 @@ import { PlacementLookProvider, ValueColorsProvider, placementLookOf } from "@/c
 import { valueColorsOf } from "@/lib/dashboards/valueColors";
 import { PeriodPicker } from "@/components/dashboards/PeriodPicker";
 import type { RangeChoice } from "@/components/brief/BriefRange";
+import { MetricsDashboard } from "@/components/dashboards/MetricsDashboard";
+import type { LedgerOptions } from "@/components/dashboards/MetricsLedger";
 import { ActionButtonsPiece } from "@/components/dashboards/ActionButtonsPiece";
 import { ReadSlotContext, type ReadSlot, type ReadStatus } from "@/components/dashboards/readSlot";
 import { ChooseOnePiece, ObjectListPiece, ObjectMapPiece, ObjectSearchPiece, ObjectTimelinePiece } from "@/components/dashboards/AppPieces";
@@ -81,7 +83,7 @@ import type { VizConfig } from "@/components/charts/vizConfig";
 import {
   FILTER_DEFAULT_PX, FILTER_WIDTH, GRADE, GRID, LIMITS, SPAN, rowsTall, sizeOf, type ActionButtonDef, type ComponentName,
   type GridKind, type Layout, type Size, type Tone,
-  type DashboardQueryDef,
+  type DashboardQueryDef, type LedgerColumn, type PeriodOpens,
 } from "@/lib/dashboards/catalog";
 import { boxOf, clampBox, type Box } from "@/lib/dashboards/edit";
 import { stateModel, type DashboardHostState } from "@/lib/dashboards/hostState";
@@ -1654,6 +1656,53 @@ function DashboardScenarioCompare({ element }: ComponentRenderProps<{
   );
 }
 
+/** The Metrics page's ledger as a module (2026-12-03, "a structure similar to what we had"): the governed metrics for a
+ *  period — its own picker, or two of the canvas's days — a row each, with what the module's setup turns on: a target,
+ *  areas, sorting, tiles, what drove a move, a monitor, who owns it, the canvas's filters cutting it, and a metric chosen
+ *  setting one of the canvas's words. */
+function DashboardMetricsLedger({ element }: ComponentRenderProps<{
+  label: string; metrics?: string[] | null; opens_on?: PeriodOpens | null; from?: string | null; up_to?: string | null;
+  pinned?: string[] | null; hidden?: LedgerColumn[] | null; grouped?: boolean | null; view?: "ledger" | "tiles" | null;
+  drivers?: boolean | null; watch?: boolean | null; trust?: boolean | null; on_click?: { value: string } | null; size?: Size | null;
+}>) {
+  const { connectionId, schema, focus } = useDashboard();
+  const { valueOf, setValue } = usePieces();
+  const p = element.props;
+  const opens = p.opens_on && p.opens_on !== "standing" ? p.opens_on : "previous_month";
+  const [choice, setChoice] = useState<RangeChoice>({ preset: opens });
+  useEffect(() => { setChoice({ preset: opens }); }, [opens]);
+  // two of the canvas's days: the first, and the day after the last — read as the range from the first to the last
+  const day = (n?: string | null) => { const v = n ? heldNow(valueOf(n)) : null; return typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null; };
+  const from = day(p.from), upTo = day(p.up_to);
+  const fixed: BriefingRange | null = p.from && p.up_to && from && upTo && upTo > from
+    ? { preset: "custom", start: from, end: new Date(Date.parse(`${upTo}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) } : null;
+  const cut = useMemo(() => (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high })), [focus]);
+  const picked = p.on_click?.value ? heldNow(valueOf(p.on_click.value)) : null;
+  const options: LedgerOptions = {
+    pinned: p.pinned ?? undefined, hidden: p.hidden ?? undefined, grouped: !!p.grouped, view: p.view ?? "ledger",
+    drivers: p.drivers ?? true, watch: p.watch ?? true, trust: p.trust ?? true,
+    onPick: p.on_click?.value ? m => setValue(p.on_click!.value, m.name) : undefined,
+    picked: typeof picked === "string" ? picked : null,
+  };
+  return (
+    <Cell type="MetricsLedger" props={p as Record<string, unknown>} size={p.size ?? "full"} testid="dashboard-metrics-ledger">
+      {() => (
+        <Frame testid="dashboard-metrics-ledger-frame" shape="rows">
+          <Title title={p.label} />
+          <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+            {!connectionId ? null : p.from && p.up_to && !fixed ? (
+              <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Its period waits for both of its days, the first before the last.</div>
+            ) : (
+              <MetricsDashboard connectionId={connectionId} schema={schema} value={choice} onChange={setChoice} inline
+                fixed={fixed} only={p.metrics ?? null} options={options} focus={cut} />
+            )}
+          </div>
+        </Frame>
+      )}
+    </Cell>
+  );
+}
+
 function DashboardAddRow({ element }: ComponentRenderProps<{ sheet: string; size?: Size | null }>) {
   return (
     <Cell type="AddRow" props={element.props as Record<string, unknown>} size={element.props.size ?? "full"} testid="dashboard-add-row"
@@ -2154,6 +2203,7 @@ const REGISTRY = {
   QueryFilters: DashboardQueryFilters,
   ScenarioInputs: DashboardScenarioInputs,
   ScenarioCompare: DashboardScenarioCompare,
+  MetricsLedger: DashboardMetricsLedger,
   AddRow: DashboardAddRow,
   Period: DashboardPeriod,
   GlobalFilters: DashboardGlobalFilters,

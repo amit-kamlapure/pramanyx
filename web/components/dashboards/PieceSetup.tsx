@@ -44,6 +44,7 @@ import { choicesOf, isRefused, pieceSet, readSet } from "@/lib/dashboards/sets";
 import { ButtonsSetup } from "@/components/dashboards/ButtonsSetup";
 import { QueryViewSetup } from "@/components/dashboards/CanvasQueries";
 import { ScenarioCompareSetup, ScenarioInputsSetup } from "@/components/dashboards/ScenarioSetup";
+import { MetricsLedgerSetup } from "@/components/dashboards/MetricsLedgerSetup";
 import { Checkbox as Tick } from "@/components/ui/checkbox";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { getDeclaredActions, type DeclaredAction } from "@/lib/objects";
@@ -1171,7 +1172,7 @@ function FigureWiring({ spec, p, set }: { spec: DashboardSpec; p: Props; set: (p
 export interface CardDate { id: string; title: string; date: string | null; standing: boolean }
 
 /** The period's choices as a person reads them (the PeriodPicker's words). */
-const OPENS_WORDS: Record<(typeof PERIOD_OPENS)[number], string> = {
+export const OPENS_WORDS: Record<(typeof PERIOD_OPENS)[number], string> = {
   standing: "As written", current_day: "Current day", current_week: "Current week", current_month: "Current month",
   current_year: "Current year", previous_week: "Last week", previous_month: "Last month", previous_year: "Last year",
 };
@@ -1451,6 +1452,7 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
       {el.type === "QueryView" && <QueryViewSetup p={p} spec={spec} connectionId={connectionId} set={set} />}
       {el.type === "ScenarioInputs" && <ScenarioInputsSetup p={p} set={patch => set(patch as Props, "how many scenarios a reader saves")} />}
       {el.type === "ScenarioCompare" && <ScenarioCompareSetup p={p} spec={spec} set={patch => set(patch as Props, "what the scenarios are compared on")} />}
+      {el.type === "MetricsLedger" && <MetricsLedgerSetup p={p} spec={spec} connectionId={connectionId} set={(patch, note) => set(patch as Props, note)} />}
       {needsFields && el.type === "ObjectFilters" && fieldsBody(f => <FiltersSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectList" && fieldsBody(f => <ListSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectMap" && fieldsBody(f => <MapSetup p={p} ef={f} set={set} />)}

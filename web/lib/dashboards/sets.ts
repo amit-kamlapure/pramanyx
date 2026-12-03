@@ -328,7 +328,9 @@ export function readersOf(spec: WireSpec, name: string): { elements: string[]; s
       && ((el?.type === "ScenarioInputs" ? p.values : p.inputs) as string[] | undefined ?? []).includes(name);
     // …and when its colour is the column a value names (a map's layers: "The value Layer")
     const coloured = el?.type === "QueryView" && (p.shown as { split?: string } | undefined)?.split === `@value:${name}`;
-    const named = [p.set, p.of, p.set_from, p.follows].includes(name) || viaQuery || setsIt || keptBy || workedBy || moved || coloured
+    // …and a metrics ledger whose period two of the canvas's days hold
+    const dated = el?.type === "MetricsLedger" && (p.from === name || p.up_to === name);
+    const named = [p.set, p.of, p.set_from, p.follows].includes(name) || viaQuery || setsIt || keptBy || workedBy || moved || coloured || dated
       || (el?.type === "ActionButtons" && ((p.buttons as ActionButtonDef[] | undefined) ?? []).some(b =>
         Object.values(b.params ?? {}).some(s => ("from" in s && s.from === name) || ("set" in s && s.set === name))
         || (b.after?.read ?? []).includes(name)));

@@ -37,7 +37,7 @@ export type HandOff = "card" | "note" | "image" | "finding" | "query" | "questio
 const HANDED: readonly string[] = ["card", "note", "image", "finding", "query", "question", "ontology"];
 
 type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ProcessBoard"
-  | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period" | "ScenarioInputs" | "ScenarioCompare";
+  | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period" | "ScenarioInputs" | "ScenarioCompare" | "MetricsLedger";
 /** "Linked" places two things: a set of what the chosen object links to, and a table of it; a drawer is the dashboard's own,
  *  holding a detail of the object it opens on. */
 type Kind = Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer" | HandOff;
@@ -58,6 +58,7 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
     { kind: "ObjectChart", label: "Chart", says: "Bars across the days, split by a property if you like." },
     { kind: "ObjectBreakdown", label: "Breakdown", says: "Groups by a property, each with its count; they add up to the whole." },
     { kind: "MetricBreakdown", label: "Metric by a dimension", says: "A governed metric grouped by any dimension its source reaches." },
+    { kind: "MetricsLedger", label: "Metrics ledger", says: "The approved metrics for a period, a row each: the figure, its trend, against the period before and a year earlier, and what it means." },
     { kind: "QueryView", label: "View of a query", says: "One of the canvas's named queries as a table, a figure or a chart; a click on it may filter the canvas, set a value or several (a heatmap cell's cohort and period), or open a page." },
     { kind: "ProcessBoard", label: "Process board", says: "A process's stages, its promises and what is overdue." },
     { kind: "card", label: "Card", says: "A measured card from the card store." },
@@ -245,6 +246,9 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
         return { why: "", props: { label: "Saved scenarios", view, inputs: sliders.slice(0, 6),
           compare: [{ column: formulas[formulas.length - 1].name, label: words(formulas[formulas.length - 1].name) }] } };
       }
+      case "MetricsLedger":
+        // every approved metric, its own period picker opened on the last whole month — as the Metrics page opens
+        return { why: "", props: { label: "Metrics" } };
       case "Period":
         // v15 — the dashboard's one period, placed as a piece; it reads no entity
         if (Object.values(spec.elements).some(el => el.type === "Period")) return { why: "The dashboard holds its period already." };
