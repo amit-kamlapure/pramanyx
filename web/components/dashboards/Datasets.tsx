@@ -9,6 +9,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 
+import { QueryData } from "@/components/dashboards/QueryData";
 import { QUERY_DEFAULT, kindOf, setupAs } from "@/components/dashboards/QuerySetup";
 import { BrandSpark, brandEdge } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
@@ -748,15 +749,19 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
   onPage: (name: string | null) => void;
 }) {
   const held = Object.entries(spec.datasets ?? {});
+  // the canvas's named queries, which its views read (2026-12-03): beside its datasets, each its setup, SQL and rows
+  const queries = Object.entries(spec.queries ?? {});
+  const [query, setQuery] = useState<string | null>(!opened && !held.length ? queries[0]?.[0] ?? null : null);
   const [chosen, setChosen] = useState<string | null>(opened?.name ?? held[0]?.[0] ?? null);
   const [seen, setSeen] = useState(opened?.n ?? 0);
-  if (opened && opened.n !== seen) { setSeen(opened.n); setChosen(opened.name); }
+  if (opened && opened.n !== seen) { setSeen(opened.n); setChosen(opened.name); setQuery(null); }
+  const queryOn = query && spec.queries?.[query] ? query : null;
   const [adding, setAdding] = useState<"" | "table" | "sql">("");
   const [fresh, setFresh] = useState(0);
   const name = chosen && spec.datasets?.[chosen] ? chosen : held[0]?.[0] ?? null;
   const def = name ? spec.datasets?.[name] : undefined;
   const title = String((spec.elements[spec.root]?.props as { title?: string } | undefined)?.title ?? "The dashboard");
-  const add = (way: "table" | "sql") => setAdding(way);
+  const add = (way: "table" | "sql") => { setQuery(null); setAdding(way); };
   return (
     <div data-testid="data-view" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       {/* the open tab by its fill, no underline and no rule under the strip (2026-11-20, borders are the exception) */}
@@ -778,10 +783,10 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
           </div>
           {held.map(([n, d]) => {
             const charts = cardsBuiltOn(spec, n).length;
-            const on = !adding && n === name;
+            const on = !adding && !queryOn && n === name;
             return (
               <div key={n} data-testid="data-dataset" data-name={n} style={{ display: "flex", alignItems: "center", gap: 2, borderRadius: "var(--r2)", background: on ? "var(--bg-sel)" : undefined }}>
-                <Button size="sm" variant="ghost" aria-pressed={on} onClick={() => { setAdding(""); setChosen(n); }}
+                <Button size="sm" variant="ghost" aria-pressed={on} onClick={() => { setAdding(""); setQuery(null); setChosen(n); }}
                   style={{ flex: 1, minWidth: 0, justifyContent: "flex-start", height: "auto", padding: "6px 8px", gap: 8 }}>
                   <Icon name={d.table ? "table" : "sql"} size={14} />
                   <span style={{ minWidth: 0, textAlign: "left" }}>
@@ -802,9 +807,35 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
               <Button size="xs" variant="outline" data-testid="data-add-sql" aria-pressed={adding === "sql"} onClick={() => add("sql")}><Icon name="plus" /> Add SQL dataset</Button>
             </span>
           )}
+          {queries.length > 0 && (
+            <>
+              <div className="aug-label" style={{ display: "flex", alignItems: "baseline", padding: "16px 6px 6px" }}>
+                Queries<span style={{ marginLeft: "auto", fontWeight: 400 }}>{formatCount(queries.length)}</span>
+              </div>
+              {queries.map(([n, q]) => {
+                const views = Object.values(spec.elements).filter(el => el?.type === "QueryView" && (el.props as { query?: string }).query === n).length;
+                const on = !adding && queryOn === n;
+                return (
+                  <Button key={n} size="sm" variant="ghost" aria-pressed={on} data-testid="data-query-item" data-name={n}
+                    onClick={() => { setAdding(""); setQuery(n); }}
+                    style={{ justifyContent: "flex-start", height: "auto", padding: "6px 8px", gap: 8, background: on ? "var(--bg-sel)" : undefined }}>
+                    <Icon name="sql" size={14} />
+                    <span style={{ minWidth: 0, textAlign: "left" }}>
+                      <span className="aug-fs-chrome" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--t1)" }}>{q.label}</span>
+                      <span className="aug-fs-sm" style={{ display: "block", color: "var(--t3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {views ? `${formatCount(views)} ${views === 1 ? "view" : "views"}` : "No view reads it"}
+                      </span>
+                    </span>
+                  </Button>
+                );
+              })}
+            </>
+          )}
         </aside>
-        <section aria-label={adding ? "Add data" : def?.label ?? "Add data"} style={{ minHeight: 0, minWidth: 0, overflow: "auto", padding: "14px 18px" }}>
-          {adding ? (
+        <section aria-label={adding ? "Add data" : queryOn ? spec.queries?.[queryOn]?.label ?? "Query" : def?.label ?? "Add data"} style={{ minHeight: 0, minWidth: 0, overflow: "auto", padding: "14px 18px" }}>
+          {!adding && queryOn ? (
+            <QueryData spec={spec} name={queryOn} connectionId={connectionId} onChange={onChange} onGone={() => setQuery(null)} />
+          ) : adding ? (
             <div style={{ maxWidth: 640 }}>
               <AddData spec={spec} connectionId={connectionId} way={adding} onClose={() => setAdding("")}
                 onAdd={(next, names, note) => { onChange(next, note); setAdding(""); if (names[0]) setChosen(names[0]); }} />

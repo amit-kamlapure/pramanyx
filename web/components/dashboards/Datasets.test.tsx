@@ -9,7 +9,7 @@ import { DataView, DatasetLine, OpenDatasetContext, addDatasets, followDataset, 
 import { MAX_DATASETS, builtOn, cardsBuiltOn, datasetOfCard, dropDataset, freshDatasetName, placeCard, type DashboardSpec } from "@/lib/dashboards/edit";
 import { cardsDashboardSpec } from "@/lib/dashboards/start";
 
-const api = vi.hoisted(() => ({ getCatalogTree: vi.fn(), previewDashboardQuery: vi.fn(), keepDashboardQuery: vi.fn(), askForSql: vi.fn() }));
+const api = vi.hoisted(() => ({ getCatalogTree: vi.fn(), previewDashboardQuery: vi.fn(), keepDashboardQuery: vi.fn(), askForSql: vi.fn(), appCall: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), ...api }));
 
 const blank = () => cardsDashboardSpec("Ops", []);
@@ -265,5 +265,42 @@ describe("a dataset's parameters and Edit ✦ (2026-11-20)", () => {
     expect(api.previewDashboardQuery).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("data-dataset-edit-undo"));
     expect(screen.getByLabelText("The dataset's SQL")).toHaveValue(ORDERS.sql);
+  });
+});
+
+
+describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't see any SQL that backs the App\")", () => {
+  const withQueries = (): DashboardSpec => {
+    const s = blank() as DashboardSpec & { queries?: Record<string, unknown>; values?: Record<string, unknown> };
+    s.queries = {
+      history: { label: "Sales history", op: "query", args: { object_type: "OrderItem", measures: [{ agg: "sum", path: "sale_price", name: "sales" }],
+        filters: [{ path: "status", op: "=", value_from: "status" }] } },
+      fit: { label: "Price response", op: "query", args: { object_type: "OrderItem", measures: [{ agg: "count", name: "units" }] } },
+    };
+    s.values = { status: { label: "Status", kind: "text", value: "Complete", from: { by: "reader" } } };
+    return s;
+  };
+
+  it("lists each beside the datasets, and shows the one chosen: what it asks, the SQL it runs and its rows, asked as the canvas starts", async () => {
+    api.appCall.mockResolvedValue({ ok: true, result: { sql: "SELECT SUM(t0.sale_price) AS sales FROM order_items AS t0 WHERE t0.status = 'Complete'",
+      columns: ["sales"], rows: [[1234.5]] } });
+    render(<DataView spec={withQueries()} connectionId="c" onChange={vi.fn()} pages={[]} onPage={vi.fn()} />);
+    expect(screen.getAllByTestId("data-query-item").map(b => b.dataset.name)).toEqual(["history", "fit"]);
+    // a canvas with no dataset opens on its first query
+    expect(await screen.findByTestId("data-query-sql")).toHaveTextContent("SELECT SUM(t0.sale_price) AS sales FROM order_items");
+    expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({
+      filters: [{ path: "status", op: "=", value: "Complete" }] }));
+    expect(screen.getByTestId("data-query-rows")).toHaveTextContent("1,234.5");
+    expect(screen.getByTestId("data-query-count")).toHaveTextContent("1 columns · 1 rows");
+    // its setup is the query's own editor
+    expect(screen.getByTestId("canvas-query-setup")).toHaveAttribute("data-name", "history");
+    fireEvent.click(screen.getAllByTestId("data-query-item")[1]);
+    await waitFor(() => expect(screen.getByTestId("data-query")).toHaveAttribute("data-name", "fit"));
+  });
+
+  it("says why a query cannot be read, never an empty statement", async () => {
+    api.appCall.mockResolvedValue({ ok: false, error: "OrderItem has no property status" });
+    render(<DataView spec={withQueries()} connectionId="c" onChange={vi.fn()} pages={[]} onPage={vi.fn()} />);
+    expect(await screen.findByTestId("data-query-refused")).toHaveTextContent("OrderItem has no property status");
   });
 });
