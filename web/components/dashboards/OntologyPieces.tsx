@@ -166,7 +166,9 @@ function remembered(cockpit?: string): Filters {
   } catch { return {}; }
 }
 
-export function PiecesProvider({ connectionId, schema, elements, sets, values, onPlaceTable, dashboardId, asGroup = "", onSaid, cardSql, children }: {
+export function PiecesProvider({ connectionId, schema, elements, sets, values, queries, onPlaceTable, dashboardId, asGroup = "", onSaid, cardSql, children }: {
+  /** The canvas's own named queries: a value may read one (2026-12-03, a fit's slope). */
+  queries?: WireSpec["queries"];
   connectionId?: string;
   schema?: string;
   /** Arc AP-6 — preview every read as the person and a member of this group. */
@@ -239,7 +241,7 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
       return next;
     });
   }, [elements]);
-  const wire = useMemo<WireSpec>(() => ({ sets: sets ?? {}, values: values ?? {}, elements }), [sets, values, elements]);
+  const wire = useMemo<WireSpec>(() => ({ sets: sets ?? {}, values: values ?? {}, queries: queries ?? {}, elements }), [sets, values, queries, elements]);
   const followable = useMemo(() => new Map(Object.entries(elements).flatMap(([key, el]): [string, string][] => {
     if (!CHOOSERS.includes(el?.type as PieceName)) return [];
     const named = typeof el?.props?.chooses === "string" && el.props.chooses ? el.props.chooses : "";

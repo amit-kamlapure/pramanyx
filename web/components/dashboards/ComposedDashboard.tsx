@@ -2365,6 +2365,7 @@ export function ComposedDashboard({ spec, cards, host, doors, sym = "$", images 
       <PiecesProvider connectionId={connectionId} schema={schema} elements={context.elements} onPlaceTable={doors.onPlaceTable}
         asGroup={asGroup} onSaid={onSaid}
         sets={check.valid ? (spec as WireSpec).sets : undefined} values={check.valid ? (spec as WireSpec).values : undefined}
+        queries={check.valid ? (spec as WireSpec).queries : undefined}
         dashboardId={dashboardId} cardSql={cardSql}>
         <ValueColorsProvider value={keptColors}>
           <JSONUIProvider registry={REGISTRY as ComponentRegistry} store={store}>
