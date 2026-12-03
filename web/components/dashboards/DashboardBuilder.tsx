@@ -381,7 +381,10 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
     <DataTabShown.Provider value={dataTab}>
     <div data-testid="dashboard-builder" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       {bar}
-      <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `${paneOpen ? 264 : 44}px minmax(0, 1fr) 304px` }}>
+      {/* the setup panel is the canvas's: a chosen piece set up beside it. The Data view is set up where it stands — its
+          queries listed and opened there — so the panel goes, and the data has the width (2026-12-03, the user: "do we need
+          this right panel section really?") */}
+      <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `${paneOpen ? 264 : 44}px minmax(0, 1fr)${dataView ? "" : " 304px"}` }}>
         {!paneOpen ? (
           <aside aria-label="Layout, folded" data-testid="builder-pane-folded"
             style={{ minHeight: 0, borderRight: "1px solid var(--divide)", background: "var(--bg-1)", display: "flex", flexDirection: "column", alignItems: "center", gap: 6, paddingTop: 10 }}>
@@ -571,7 +574,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
           )}
         </div>
 
-        <aside ref={setupEl} aria-label="Setup" data-testid="builder-setup"
+        <aside ref={setupEl} aria-label="Setup" data-testid="builder-setup" hidden={dataView}
           style={{ minHeight: 0, overflow: "auto", borderLeft: "1px solid var(--divide)", background: "var(--bg-1)" }}>
           {aside ?? (wireKind === "set" ? <SetSetup spec={spec} name={wireName} onChange={apply} onGone={() => setWire(null)} connectionId={connectionId} schema={schema} />
             : wireKind === "value" ? <ValueSetup spec={spec} name={wireName} onChange={apply} onGone={() => setWire(null)}

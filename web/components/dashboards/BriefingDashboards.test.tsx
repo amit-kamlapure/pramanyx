@@ -1231,6 +1231,10 @@ describe("your own query on the dashboard (Arc AP-7)", () => {
       expect(screen.getByTestId("data-view")).toBeInTheDocument();                // the Data tab, in place of the canvas
       expect(await screen.findByTestId("data-dataset-editor")).toBeInTheDocument();
       expect(screen.getByLabelText("The dataset's name")).toHaveValue("Orders");
+      // the chart's setup is the canvas's, not the Data view's (2026-12-03): back on the canvas, the pencil builds it on another
+      expect(screen.getByTestId("builder-setup")).not.toBeVisible();
+      fireEvent.click(screen.getAllByTestId("data-view-page")[0]);
+      expect(screen.getByTestId("builder-setup")).toBeVisible();
       fireEvent.click(within(line).getByRole("button", { name: "Change dataset" }));
       change(screen.getByLabelText("Build it on"), { target: { value: "returns" } });
       await waitFor(() => expect(api.keepDashboard).toHaveBeenCalled());

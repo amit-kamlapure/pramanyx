@@ -367,12 +367,15 @@ describe("with the dashboard itself drawn", () => {
     // the data that backs the dashboard, on a view of its own: its datasets, the one chosen set up beside them
     expect(screen.getByTestId("data-view")).toBeInTheDocument();
     expect(screen.getByTestId("builder-canvas")).not.toBeVisible();
+    // the canvas's setup panel goes with it: the Data view is set up where it stands (2026-12-03)
+    expect(screen.getByTestId("builder-setup")).not.toBeVisible();
     expect(screen.getByTestId("data-dataset")).toHaveTextContent("Ordersshop.orders");
     expect(screen.getByLabelText("The dataset's name")).toHaveValue("Orders");
     expect(screen.getAllByTestId("data-view-page").map(b => b.textContent)).toEqual(["One", "Two"]);
     fireEvent.click(screen.getAllByTestId("data-view-page")[1]);
     expect(screen.queryByTestId("data-view")).toBeNull();
     expect(screen.getByTestId("builder-canvas")).toBeVisible();
+    expect(screen.getByTestId("builder-setup")).toBeVisible();
     expect(screen.getByText("On page two")).toBeInTheDocument();
   });
 
