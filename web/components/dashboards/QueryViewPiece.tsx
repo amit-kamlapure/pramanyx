@@ -40,6 +40,10 @@ export interface QueryAnswer {
 
 type Arg = Record<string, unknown>;
 
+/** A latitude and a longitude, by name — where a point map's place is. */
+const PLACE_LAT = /(^|_)(lat|latitude)$/i;
+const PLACE_LON = /(^|_)(lon|lng|long|longitude)$/i;
+
 /** What a canvas value holds now, as a query reads it — the value itself; nothing while it waits on a choice, is still
  *  being read, or is refused (2026-12-03: a view handed the pieces' `{value}` itself to its query, so a cohort's cell
  *  asked period `NaN` and a condition compared with an object). */
@@ -127,6 +131,14 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
       && shown.series.length === 1 && cols.every(c => c && at(c) >= 0);
     // the rows the view keeps, as every other way it is drawn keeps them
     const kept = keepRows(answer.columns, answer.rows, shown.where);
+    // a point map is each row a place: its name, where it is, the number its colour reads and the one its size reads
+    // (2026-12-03, Fulfilment Ops Command: centres sized by orders shipped, coloured by a breach rate) — never summed
+    if (String(viz.type) === "point-map") {
+      const lat = answer.columns.find(c => PLACE_LAT.test(c)), lon = answer.columns.find(c => PLACE_LON.test(c));
+      const placed = [shown.x, lat, lon, shown.split, shown.series[0]?.column]
+        .filter((c, i, all): c is string => !!c && at(c) >= 0 && all.indexOf(c) === i);
+      return { columns: placed, rows: kept.map(r => placed.map(c => r[at(c)])) };
+    }
     // and only the series the chart keeps: a split's top values, when the person chose some
     const si = shown.split ? at(shown.split) : -1;
     const series = si >= 0 ? new Set(every.series) : null;

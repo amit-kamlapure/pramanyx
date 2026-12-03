@@ -916,6 +916,9 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
             onBlur={commitChoices} onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
         </Row>
       )}
+      {by === "reader" && (v.kind === "number" || v.kind === "days") && v.from?.by === "reader" && (
+        <SliderRows v={v} put={put} />
+      )}
       {by === "reader" && v.kind === "list" && options.length > 1 && v.from?.by === "reader" && (
         <Row label="In the order picked" hint="Each choice numbered as the reader picks it — a funnel's steps. Off, in the order offered.">
           <Checkbox checked={!!v.from.ordered} aria-label="In the order the reader picks"
@@ -959,4 +962,55 @@ export function ChoiceSetup({ spec, name }: { spec: DashboardSpec; name: string 
       <ReadBy spec={spec} name={name} />
     </div>
   );
+}
+
+type SliderDef = { min: number; max: number; step: number; unit: "percent" | "number"; play?: boolean | null };
+
+/** A reader's number moved on a slider (2026-12-03): the least and the most it goes to and its step — and whether it
+ *  plays, a step a second, as a day's replay plays its hours. Placed on the canvas by the Sliders piece. */
+function SliderRows({ v, put }: { v: DashboardValueDef; put: (next: DashboardValueDef, why: string) => void }) {
+  const from = v.from as Extract<NonNullable<DashboardValueDef["from"]>, { by: "reader" }>;
+  const slider = (from.slider ?? null) as SliderDef | null;
+  const start = typeof v.value === "number" ? v.value : 0;
+  const keep = (next: SliderDef | null, why: string) => {
+    const { slider: _s, ...rest } = from;
+    void _s;
+    put({ ...v, from: next ? { ...rest, slider: next } : rest }, why);
+  };
+  const num = (label: string, value: number, set: (n: number) => void) => (
+    <SliderNumber label={label} value={value} set={set} />
+  );
+  return (
+    <>
+      <Row label="On a slider" testid="value-slider" hint="Moved on a slider in the Sliders piece, not typed in the bar of values.">
+        <Checkbox checked={!!slider} aria-label="Moved on a slider"
+          onChange={() => keep(slider ? null : { min: Math.min(0, start), max: Math.max(start, 10), step: 1, unit: "number" }, "a value put on a slider by hand")} />
+      </Row>
+      {slider && (
+        <>
+          <Row label="From, to, by">
+            <div style={{ display: "flex", gap: 4 }}>
+              {num("The least it goes to", slider.min, n => keep({ ...slider, min: Math.min(n, slider.max) }, "a slider's least by hand"))}
+              {num("The most it goes to", slider.max, n => keep({ ...slider, max: Math.max(n, slider.min) }, "a slider's most by hand"))}
+              {num("Its step", slider.step, n => { if (n > 0) keep({ ...slider, step: n }, "a slider's step by hand"); })}
+            </div>
+          </Row>
+          <Row label="Plays" testid="value-slider-play" hint="Play, pause and restart beside it: a step a second at 1×, or 10× and 60× — a day replayed hour by hour.">
+            <Checkbox checked={!!slider.play} aria-label="It plays"
+              onChange={() => keep({ ...slider, play: slider.play ? null : true }, "a slider that plays, by hand")} />
+          </Row>
+        </>
+      )}
+    </>
+  );
+}
+
+/** A slider's number, kept when the person leaves the field. */
+function SliderNumber({ label, value, set }: { label: string; value: number; set: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) { setSeen(value); setText(String(value)); }
+  return <Input aria-label={label} title={label} type="number" value={text} onChange={e => setText(e.target.value)}
+    onBlur={() => { const n = Number(text); if (text.trim() !== "" && Number.isFinite(n) && n !== value) set(n); else setText(String(value)); }}
+    onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />;
 }

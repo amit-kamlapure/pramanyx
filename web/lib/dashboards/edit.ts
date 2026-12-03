@@ -388,13 +388,14 @@ export function placeImage(spec: unknown, objectId: string, caption: string, sec
  *  (`addAction`), never in a section. */
 export function placePiece(
   spec: unknown, type: "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButtons" | "ObjectFigure" | "ObjectChart"
-    | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period",
+    | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period"
+    | "ScenarioInputs",
   props: Record<string, unknown>, sectionKey?: string,
 ): { spec: DashboardSpec; key: string | null } {
   const s = copy(spec);
   const target = sectionKey ?? sectionsOf(s)[0]?.key;
   if (!target || !holdsPieces(s, target)) return { spec: s, key: null };
-  const base = type === "Period" ? "period" : type === "ProcessBoard" ? `board-${props.process}` : type === "ObjectTable"
+  const base = type === "Period" ? "period" : type === "ScenarioInputs" ? "sliders" : type === "ProcessBoard" ? `board-${props.process}` : type === "ObjectTable"
     ? `table-${props.segment || props.entity || props.set}` : type === "ActionButtons" ? "buttons"
       : type === "ObjectFigure" ? `figure-${props.set || props.entity}` : type === "ObjectChart" ? `chart-${props.set || props.entity}`
         : type === "ObjectBreakdown" ? `breakdown-${props.set || props.entity}`

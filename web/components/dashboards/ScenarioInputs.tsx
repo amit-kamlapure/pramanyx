@@ -5,14 +5,16 @@
  * bound by the engine, and the reader's own. "As it is" puts each back where the scenario equals the file, a promise the draft
  * was held to before it was offered (`pramanyx/sheets/dashboard_draft.py`). It says it is a scenario, because none of this is data.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
 
 import { usePieces } from "@/components/dashboards/OntologyPieces";
 import { Segmented } from "@/components/ui/segmented";
 import { formatCount, pct } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 
-interface Slider { min: number; max: number; step: number; unit: "percent" | "number" }
+interface Slider { min: number; max: number; step: number; unit: "percent" | "number"; play?: boolean | null }
 export interface ScenarioPreset { label: string; values: Record<string, number> }
 
 const AS_IT_IS = "As it is";
@@ -67,7 +69,49 @@ function Input({ label, slider, start, value, onSet }: { label: string; slider: 
         style={{ width: "100%", margin: "8px 0 4px", display: "block",
           background: `linear-gradient(to right, var(--accent) ${((shown - slider.min) / (slider.max - slider.min)) * 100}%, var(--bg-4) 0)` }}
         onChange={e => setMoving(Number(e.target.value))} onPointerUp={land} onKeyUp={land} onBlur={land} />
-      <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>In your file: {said(start, slider.unit)}</span>
+      {slider.play ? <Player slider={slider} value={value} onSet={onSet} label={label} />
+        : <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>In your file: {said(start, slider.unit)}</span>}
     </label>
+  );
+}
+
+const SPEEDS = [{ value: "1", label: "1×" }, { value: "10", label: "10×" }, { value: "60", label: "60×" }];
+
+/** A slider that plays (2026-12-03, Fulfilment Ops Command's hourly replay): one step a second at 1×, ten or sixty at
+ *  10× and 60×, from where it is to its end, where it stops; Play from the end starts again; Restart goes back to the
+ *  start. Every piece that reads the value follows it as it plays. */
+function Player({ slider, value, onSet, label }: { slider: Slider; value: number; onSet: (v: number) => void; label: string }) {
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState("1");
+  const now = useRef(value);
+  now.current = value;
+  const set = useRef(onSet);
+  set.current = onSet;
+  useEffect(() => {
+    if (!playing) return;
+    const tick = setInterval(() => {
+      const next = Math.min(slider.max, now.current + slider.step);
+      now.current = next;
+      set.current(next);
+      if (next >= slider.max) setPlaying(false);
+    }, 1000 / Number(speed));
+    return () => clearInterval(tick);
+  }, [playing, speed, slider.max, slider.step]);
+  const play = () => {
+    if (now.current >= slider.max) { now.current = slider.min; set.current(slider.min); }
+    setPlaying(true);
+  };
+  return (
+    <span data-testid="scenario-player" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+      onClick={e => e.preventDefault()}>
+      {playing
+        ? <Button size="xs" variant="secondary" aria-label={`Pause ${label}`} onClick={() => setPlaying(false)}>Pause</Button>
+        : <Button size="xs" variant="secondary" aria-label={`Play ${label}`} onClick={play}>Play</Button>}
+      <Button size="xs" variant="ghost" aria-label={`Restart ${label}`} disabled={value === slider.min && !playing}
+        onClick={() => { setPlaying(false); now.current = slider.min; set.current(slider.min); }}>Restart</Button>
+      <span style={{ marginLeft: "auto" }}>
+        <Segmented label={`Speed of ${label}`} value={speed} options={SPEEDS} onChange={setSpeed} />
+      </span>
+    </span>
   );
 }

@@ -400,7 +400,8 @@ describe("the piece picker", () => {
     // no Period: a dashboard's dates are its date filter's (the user, 2026-11-19)
     const kinds = optionsOf(screen.getByLabelText("What it is")).map(o => o.value);
     expect(kinds.filter(k => k.startsWith("GlobalFilter:")).length).toBeGreaterThan(3);
-    expect(kinds.slice(-3)).toEqual(["ObjectFilters", "ObjectSearch", "ChooseOne"]);
+    // …and the sliders a reader moves or plays (2026-12-03)
+    expect(kinds.slice(-4)).toEqual(["ObjectFilters", "ObjectSearch", "ChooseOne", "ScenarioInputs"]);
     // the toolbar's filter is placed as it opens — several values, its type changed in its own setup — never a second click
     expect(onPlace.mock.calls[0][0].elements[onPlace.mock.calls[0][0].elements.right.children.at(-1)]).toMatchObject({ type: "GlobalFilter", props: { kind: "multi" } });
     place("GlobalFilter:single");

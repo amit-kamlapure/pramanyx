@@ -37,7 +37,7 @@ export type HandOff = "card" | "note" | "image" | "finding" | "query" | "questio
 const HANDED: readonly string[] = ["card", "note", "image", "finding", "query", "question", "ontology"];
 
 type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ProcessBoard"
-  | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period";
+  | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period" | "ScenarioInputs";
 /** "Linked" places two things: a set of what the chosen object links to, and a table of it; a drawer is the dashboard's own,
  *  holding a detail of the object it opens on. */
 type Kind = Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer" | HandOff;
@@ -74,6 +74,7 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
     { kind: "ObjectFilters", label: "Filter column", says: "Values with how many hold each; a reader ticks." },
     { kind: "ObjectSearch", label: "Search", says: "Words that narrow every piece over the same objects." },
     { kind: "ChooseOne", label: "Choose one", says: "One object found by name, for the pieces that follow it." },
+    { kind: "ScenarioInputs", label: "Sliders", says: "The canvas's values on a slider, each moved by hand — or played, a step a second, as a day's hours replay." },
   ] },
   { group: "Act", pieces: [
     { kind: "ActionButtons", label: "Action buttons", says: "Declared actions, run on what is chosen or ticked." },
@@ -223,6 +224,13 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
         const name = nameField(ef);
         if (!name) return { why: `${noun} holds no name to find one by. A click in a table or a list chooses one.` };
         return { why: "", props: { ...scope, chooses: freshWireName(spec, `chosen ${noun}`), label: name.path } };
+      }
+      case "ScenarioInputs": {
+        // the canvas's values a reader moves on a slider (a value made one in its setup: "On a slider")
+        const sliders = Object.entries(spec.values ?? {})
+          .filter(([, v]) => v.from?.by === "reader" && !!(v.from as { slider?: unknown }).slider).map(([n]) => n);
+        if (!sliders.length) return { why: "No value moves on a slider yet. In Variables, make a number the reader sets, on a slider." };
+        return { why: "", props: { values: sliders.slice(0, 6) } };
       }
       case "Period":
         // v15 — the dashboard's one period, placed as a piece; it reads no entity

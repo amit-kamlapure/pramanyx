@@ -290,7 +290,9 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
     setShowLabels: b => (other ? style({ showLabels: b || undefined }) : put({ labels: b })),
     // Color: what splits it, how many of its values, how its parts stand, and each value's colour
     colorFieldValue: several ? "" : shown.split,
-    colorFieldOptions: [{ v: "", t: "None" }, ...columns.filter(c => c.name !== shown.x).map(opt)],
+    // …or a value of the canvas naming the column — what a reader chooses colours it (a map's layers, 2026-12-03)
+    colorFieldOptions: [{ v: "", t: "None" }, ...columns.filter(c => c.name !== shown.x).map(opt),
+      ...(input.values ?? []).map(v => ({ v: `${ROW_VALUE}${v.value}`, t: `The value ${v.label}` }))],
     setColorField: v => (ro && other ? commit({ shown: settle({ ...shown, split: v }), viz: { ...viz, colorScale: undefined, ...(v ? {} : { colorName: undefined }) } }) : put({ split: v })),
     // an answer's own kinds colour by a measure as a scale, and name their legend; a query's split is always by category
     colorScaleAvailable: !!(ro && other),

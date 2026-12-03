@@ -44,6 +44,7 @@ import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from
 import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
 import { QueryViewPiece, askedArgs, heldNow, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
 import { isValueRef, offsetDay } from "@/lib/dashboards/argRefs";
+import { ROW_VALUE } from "@/components/charts/VizEditorPanel";
 import { QuestionPiece } from "@/components/dashboards/QuestionPiece";
 import { DashboardTile, Frame, SaidTile, Title, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
 import { PlacementLookProvider, ValueColorsProvider, placementLookOf } from "@/components/dashboards/placementLook";
@@ -1798,8 +1799,14 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   const splitOthers = (splitDef?.from?.by === "reader" ? splitDef.from.options ?? [] : []).map(o => String(o).split(".").pop() ?? "")
     .filter(o => o && o !== splitNow);
   const swapped = splitNow ? swapColumns(shownNow, splitOthers, splitNow) : shownNow;
-  const shownSplit: QueryShown = splitNow && swapped.as === "table" && swapped.columns.length && !swapped.columns.includes(splitNow)
+  const splitShown: QueryShown = splitNow && swapped.as === "table" && swapped.columns.length && !swapped.columns.includes(splitNow)
     ? { ...swapped, columns: [splitNow, ...swapped.columns] } : swapped;
+  // a colour a reader chooses (a map's layers: which rate colours the centres) — the column the value names, its last
+  // part; nothing chosen, nothing colours it
+  const colourFrom = splitShown.split.startsWith(ROW_VALUE) ? splitShown.split.slice(ROW_VALUE.length) : "";
+  const colourNow = colourFrom ? heldNow(valueOf(colourFrom)) : undefined;
+  const shownSplit: QueryShown = colourFrom
+    ? { ...splitShown, split: typeof colourNow === "string" && colourNow ? colourNow.split(".").pop() ?? "" : "" } : splitShown;
   const waiting = [...argsWait, ...rowWait];
   const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
   const by = Array.isArray(def?.args.by) ? String((def?.args.by as unknown[])[0] ?? "") : "";

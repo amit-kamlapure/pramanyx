@@ -173,8 +173,13 @@ const STAT_COL_RE = /^(min|max|mean|avg|std|stddev|median|p\d{1,2})(_val(ue)?)?$
  *    · no-label grid (≥3 measures and NO distinguishing label column at all)
  *    · degenerate x (>1 rows but every category column holds ONE value — a chart
  *      with a single x position is one lying bar, e.g. "loyalty_members at 100%") */
+/** A latitude or a longitude: a place, never a measure — a map's points with two numbers beside them are four numbers, and
+ *  a chart of them, not a grid of four measures (2026-12-03: centres sized by orders and coloured by a rate). */
+const PLACE_COL = /(^|_)(lat|latitude|lon|lng|long|longitude)$/i;
+
 export function isUngraphableGrid(columns: string[], rows: unknown[][]): boolean {
-  const { dateIdxs, numericIdxs, catIdxs } = classifyColumns(columns, rows);
+  const { dateIdxs, numericIdxs: all, catIdxs } = classifyColumns(columns, rows);
+  const numericIdxs = all.filter((i) => !PLACE_COL.test(columns[i] || ""));
   const statCols = numericIdxs.filter((i) => STAT_COL_RE.test((columns[i] || "").trim()));
   if (statCols.length >= 3) return true;
   if (numericIdxs.length >= 4 && dateIdxs.length === 0) return true;

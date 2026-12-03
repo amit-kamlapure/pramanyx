@@ -258,7 +258,9 @@ export const valueSource = z.union([
   z.object({ by: z.literal("author") }).strict(),
   z.object({ by: z.literal("reader"), options: z.array(z.union([z.number().finite(), z.string().max(120)])).max(MAX_VALUE_OPTIONS).nullable().optional(),
     /** A number the reader moves on a slider, in a What if tab rather than the bar of values (`ScenarioInputs`). */
-    slider: z.object({ min: z.number().finite(), max: z.number().finite(), step: z.number().positive().finite(), unit: z.enum(["percent", "number"]) }).strict().nullable().optional(),
+    slider: z.object({ min: z.number().finite(), max: z.number().finite(), step: z.number().positive().finite(), unit: z.enum(["percent", "number"]),
+      /** It plays: a step a second at 1×, from where it is to its end — a day replayed hour by hour (2026-12-03). */
+      play: z.boolean().nullable().optional() }).strict().nullable().optional(),
     /** A list held in the order its reader picks, each choice numbered — a funnel's steps (2026-12-03) — rather than in
      *  the order offered. */
     ordered: z.boolean().nullable().optional() }).strict(),

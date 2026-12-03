@@ -684,22 +684,36 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
       const lat = columns.find((n) => LAT.test(n));
       const lon = columns.find((n) => LON.test(n));
       if (!lat || !lon) return null;
+      // points all in the United States are drawn on its states, close enough to tell them apart (2026-12-03: ten
+      // distribution centres on a world map sat in one blur); anywhere else, on the world
+      const li = columns.indexOf(lat), oi = columns.indexOf(lon);
+      const inUs = rows.length > 0 && rows.every((r) => {
+        const a = Number(r[li]), o = Number(r[oi]);
+        return Number.isFinite(a) && Number.isFinite(o) && a >= 18 && a <= 50 && o >= -126 && o <= -65;
+      });
+      // sized by its measure; coloured by a second number beside it (a centre's breach rate) — a share as a share
+      const sized = numCols.includes(measure) && measure !== lat && measure !== lon ? measure : "";
+      const colour = numCols.find((n) => n !== sized && n !== lat && n !== lon);
+      const ci = colour ? columns.indexOf(colour) : -1;
+      const named = catCols.find((n) => n !== lat && n !== lon);
       return {
         resolved: "point-map", defaultH: 380, xCategories: 0,
         spec: {
           ...base,
-          projection: PROJECTION,
+          projection: inUs ? { type: "albersUsa" } : PROJECTION,
           layer: [
-            { data: WORLD, mark: { type: "geoshape" } },
+            { data: inUs ? { url: "/geo/us-states.json", format: { property: "features" } } : WORLD, mark: { type: "geoshape" } },
             {
               data,
-              mark: { type: "circle", tooltip: true },
+              mark: { type: "circle", tooltip: true, opacity: 0.85 },
               encoding: {
                 longitude: { field: lon, type: "quantitative" },
                 latitude: { field: lat, type: "quantitative" },
-                ...(numCols.length
-                  ? { size: { field: measure, type: "quantitative", legend: { title: yT } } }
-                  : {}),
+                ...(sized ? { size: { field: sized, type: "quantitative", scale: { range: [40, 900] }, legend: { title: yT } } } : {}),
+                ...(colour ? { color: { field: colour, type: "quantitative", scale: { range: "heatmap" },
+                  legend: { title: cleanLabel(colour), ...(isShare(colour, rows, ci) ? { format: ".0%" } : {}) } } } : {}),
+                ...(named ? { tooltip: [{ field: named }, ...(sized ? [{ field: sized, title: yT }] : []),
+                  ...(colour ? [{ field: colour, title: cleanLabel(colour), ...(isShare(colour, rows, ci) ? { format: ".1%" } : {}) }] : [])] } : {}),
               },
             },
           ],

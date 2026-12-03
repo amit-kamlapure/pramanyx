@@ -120,7 +120,8 @@ describe("forms beyond the everyday six", () => {
    * that catches a library default.
    */
   // a cohort grid is the heatmap's own ramp, read along an order (the board study, 2026-11-16)
-  const RAMPED = new Set(["heatmap", "choropleth", "cohort"]);
+  // a point map coloured by a rate beside its size is ramped as a choropleth is (2026-12-03)
+  const RAMPED = new Set(["heatmap", "choropleth", "cohort", "point-map"]);
 
   it.each(TYPES)("%s paints only from the token set", async (type) => {
     const { view } = await render(type);
@@ -320,6 +321,26 @@ describe("the choropleth fills the shapes its places name", () => {
     expect(spec.data.url).toBe("/geo/us-states.json");
     expect(spec.projection.type).toBe("albersUsa");
     expect(spec.transform[0].from.data.values.map((v) => v.__shape)).toEqual(["California", "Texas", "New York", "Florida"]);
+  });
+
+  it("places US points on the states, sized by their measure and coloured by a rate beside it (2026-12-03)", () => {
+    const out = resolveVegaSpec({ columns: ["name", "latitude", "longitude", "dispatch_on_time_rate", "orders_shipped"],
+      chartType: "point-map", measure: "orders_shipped",
+      rows: [["Memphis TN", 35.1, -89.9, 0.82, 1022], ["Chicago IL", 41.8, -87.6, 0.84, 970], ["Houston TX", 29.8, -95.4, 0.83, 889],
+        ["Los Angeles CA", 34.1, -118.3, 0.82, 698], ["Savannah GA", 32.0, -81.1, 0.85, 505]] })!;
+    const spec = out.spec as unknown as { projection: { type: string }; layer: { data: { url?: string }; encoding?: Record<string, { field: string; legend?: { format?: string } }> }[] };
+    expect(spec.projection.type).toBe("albersUsa");
+    expect(spec.layer[0].data.url).toBe("/geo/us-states.json");
+    const enc = spec.layer[1].encoding!;
+    expect(enc.size.field).toBe("orders_shipped");
+    expect(enc.color.field).toBe("dispatch_on_time_rate");
+    expect(enc.color.legend?.format).toBe(".0%");
+  });
+
+  it("places points anywhere else on the world", () => {
+    const out = resolveVegaSpec({ columns: ["name", "lat", "lon", "orders"], chartType: "point-map",
+      rows: [["Lisbon", 38.7, -9.1, 3], ["Tokyo", 35.7, 139.7, 5], ["Lima", -12.0, -77.0, 4], ["Oslo", 59.9, 10.8, 2]] })!;
+    expect((out.spec as unknown as { projection: { type: string } }).projection.type).toBe("equalEarth");
   });
 
   it("draws no map for places no shape ships for", () => {
