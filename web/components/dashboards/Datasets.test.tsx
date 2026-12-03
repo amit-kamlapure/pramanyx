@@ -95,8 +95,8 @@ describe("the Data tab (2026-11-19)", () => {
     await waitFor(() => expect(api.previewDashboardQuery).toHaveBeenCalledWith("c", expect.objectContaining({ sql: ORDERS.sql })));
     fireEvent.change(screen.getByLabelText("The dataset's SQL"), { target: { value: "SELECT day, total FROM shop.orders" } });
     fireEvent.click(screen.getByTestId("data-dataset-run"));
+    await waitFor(() => expect(api.previewDashboardQuery).toHaveBeenCalledWith("c", expect.objectContaining({ sql: "SELECT day, total FROM shop.orders" })));
     expect(await screen.findByTestId("data-dataset-rows")).toHaveTextContent("2026-11-0112.5");
-    expect(api.previewDashboardQuery).toHaveBeenCalledWith("c", expect.objectContaining({ sql: "SELECT day, total FROM shop.orders" }));
     expect(screen.getByTestId("data-dataset-result")).toHaveTextContent("2 columns · the first 2 rows, and more · 0.12 s");
     fireEvent.click(screen.getByRole("radio", { name: "Schema" }));
     expect(screen.getByTestId("data-dataset-schema")).toHaveTextContent("daydate · DATE");
@@ -231,7 +231,7 @@ describe("a dataset's parameters and Edit ✦ (2026-11-20)", () => {
     fireEvent.click(screen.getByTestId("data-dataset-add-parameter"));
     fireEvent.click(screen.getByTestId("data-parameter"));
     const box = screen.getByLabelText("The dataset's SQL") as HTMLTextAreaElement;
-    expect(box.value).toBe(`${ORDERS.sql} {{window}}`);              // never placed in it yet: at its end, never its start
+    expect(box.value).toBe(`${ORDERS.sql} {{window}};`);             // never placed in it yet: at its end, before its ";"
     expect(screen.getByLabelText("Run with Window as")).toHaveValue(14);
     fireEvent.change(screen.getByLabelText("Run with Window as"), { target: { value: "30" } });
     fireEvent.click(screen.getByTestId("data-dataset-run"));
@@ -251,13 +251,13 @@ describe("a dataset's parameters and Edit ✦ (2026-11-20)", () => {
     expect((screen.getByLabelText("The dataset's SQL") as HTMLTextAreaElement).value).toContain(`{{${name}}}`);
   });
 
-  it("says what stops a run before anything runs: a value not given", () => {
+  it("says what stops a run before anything runs: a value not given", async () => {
     view(withWindow());
     const opened = api.previewDashboardQuery.mock.calls.length;                    // what it read as it opened
     fireEvent.change(screen.getByLabelText("The dataset's SQL"), { target: { value: "SELECT * FROM shop.orders WHERE age < {{window}}" } });
     fireEvent.change(screen.getByLabelText("Run with Window as"), { target: { value: "" } });
     fireEvent.click(screen.getByTestId("data-dataset-run"));
-    expect(screen.getByTestId("data-dataset-result")).toHaveTextContent("Give Window days to try the query with.");
+    expect(await screen.findByText(/Give Window days to try the query with\./)).toBeInTheDocument();
     expect(api.previewDashboardQuery).toHaveBeenCalledTimes(opened);
   });
 
@@ -270,12 +270,12 @@ describe("a dataset's parameters and Edit ✦ (2026-11-20)", () => {
     fireEvent.change(screen.getByTestId("data-dataset-ask-input"), { target: { value: "only orders over 100" } });
     fireEvent.keyDown(screen.getByTestId("data-dataset-ask-input"), { key: "Enter" });
     await waitFor(() => expect(screen.getByLabelText("The dataset's SQL")).toHaveValue("SELECT * FROM shop.orders WHERE total > 100"));
-    expect(api.askForSql).toHaveBeenCalledWith("c", "only orders over 100", { sql: ORDERS.sql });
+    expect(api.askForSql).toHaveBeenCalledWith("c", "only orders over 100", { sql: `${ORDERS.sql};` });
     expect(screen.getByTestId("data-dataset-edited")).toHaveTextContent("Kept to orders over 100.");
     expect(onChange).not.toHaveBeenCalled();
     expect(api.previewDashboardQuery).toHaveBeenCalledTimes(opened);
     fireEvent.click(screen.getByTestId("data-dataset-edit-undo"));
-    expect(screen.getByLabelText("The dataset's SQL")).toHaveValue(ORDERS.sql);
+    expect(screen.getByLabelText("The dataset's SQL")).toHaveValue(`${ORDERS.sql};`);
   });
 });
 
@@ -299,7 +299,7 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     render(<DataView spec={withQueries()} connectionId="c" onChange={vi.fn()} pages={[]} onPage={vi.fn()} />);
     expect(screen.getAllByTestId("data-query-item").map(b => b.dataset.name)).toEqual(["history", "fit"]);
     // a canvas with no dataset opens on its first query, its SQL a clause a line as the editor's Format lays it out
-    await waitFor(() => expect(screen.getByLabelText("The query's SQL")).toHaveValue("SELECT SUM(t0.sale_price) AS sales\nFROM order_items AS t0\nWHERE t0.status = 'Complete'"));
+    await waitFor(() => expect(screen.getByLabelText("The query's SQL")).toHaveValue("SELECT SUM(t0.sale_price) AS sales\nFROM order_items AS t0\nWHERE t0.status = 'Complete';"));
     expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({ filters: [{ path: "status", op: "=", value: "Complete" }] }));
     expect(screen.getByTestId("data-query-words")).toHaveTextContent("OrderItem objects · the SQL the platform writes from the ontology · no view reads it yet");
     // its rows under its SQL, in the results grid the SQL editor draws
@@ -316,7 +316,7 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     api.appCall.mockResolvedValue({ ok: true, result: { dialect: "bigquery", sql: "SELECT 1 AS n", columns: ["n"], rows: [[1]] } });
     const onChange = vi.fn();
     render(<DataView spec={withQueries()} connectionId="c" onChange={onChange} pages={[]} onPage={vi.fn()} />);
-    await waitFor(() => expect(screen.getByLabelText("The query's SQL")).toHaveValue("SELECT 1 AS n"));
+    await waitFor(() => expect(screen.getByLabelText("The query's SQL")).toHaveValue("SELECT 1 AS n;"));
     expect(screen.getByTestId("data-query-keep")).toBeDisabled();
     const mine = "SELECT category, SUM(sale_price) AS sales FROM order_items WHERE status = {{status}} GROUP BY 1";
     fireEvent.change(screen.getByLabelText("The query's SQL"), { target: { value: mine } });
@@ -325,6 +325,7 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     // the value it reads bound by the engine, with its kind — never pasted in
     await waitFor(() => expect(api.appCall).toHaveBeenCalledWith("c", "sql", { sql: mine, values: { status: { kind: "text", value: "Complete" } } }));
     fireEvent.click(screen.getByTestId("data-query-keep"));
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
     const [next, note] = onChange.mock.calls.at(-1)!;
     expect(next.queries.history).toEqual({ label: "Sales history", op: "sql", args: { sql: mine } });
     expect(note).toBe("a query written as SQL by hand, from the one the platform wrote");

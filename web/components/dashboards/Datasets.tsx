@@ -9,7 +9,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { QueryData } from "@/components/dashboards/QueryData";
+import { QueryData, bare, ended, statementHere } from "@/components/dashboards/QueryData";
 import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
 import { cmDialect } from "@/lib/query/dialect";
 import { formatSql } from "@/lib/query/format";
@@ -254,7 +254,11 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
 }) {
   const was = spec.datasets?.[name];
   const [label, setLabel] = useState(was?.label ?? "");
-  const [sql, setSql] = useState(was?.sql ?? "");
+  // ended with ";", so a statement an /ask line writes under it is one of its own (2026-12-03)
+  const [sql, setSql] = useState(ended(was?.sql ?? ""));
+  // what Run runs: the statement at the cursor, as the SQL editor's ⌘↵ finds it
+  const [runText, setRunText] = useState(bare(was?.sql ?? ""));
+  const cursor = useRef(0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string[]>([]);
   // Run, in the Data view: what the statement as typed returns
@@ -274,17 +278,19 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
   const given = triedValues(reads, spec.values, tried);
   const charts = cardsBuiltOn(spec, name).length;
   if (!was) return null;
-  const sqlChanged = sql.trim() !== was.sql.trim();
+  const sqlChanged = bare(sql) !== bare(was.sql);
+  const runHere = () => { void statementHere(sql, cursor.current).then(t => { setRunText(t); setRunAsked(n => n + 1); }); };
   /** `text` put in the statement where the person was writing, and the writing goes on after it. */
   const insert = (text: string) => {
     const ed = editor.current;
-    if (!ed) { setSql(`${sql}${sql && !/\s$/.test(sql) ? " " : ""}${text}`); return; }
-    if (!placed.current) ed.cursorToEnd();
-    ed.insert(`${!placed.current && sql && !/\s$/.test(sql) ? " " : ""}${text}`);
-    placed.current = true;
+    if (ed && placed.current) { ed.insert(text); return; }
+    // never placed in it yet: at the end of the statement — before its ";", never after it
+    const body = sql.replace(/;\s*$/, "");
+    const end = body.length < sql.length ? ";" : "";
+    setSql(`${body}${body && !/\s$/.test(body) ? " " : ""}${text}${end}`);
   };
   const keep = async () => {
-    const def: DashboardDataset = { label: label.trim().slice(0, 120), sql: sqlChanged ? sql.trim() : was.sql, ...(sqlChanged ? {} : { table: was.table ?? null }) };
+    const def: DashboardDataset = { label: label.trim().slice(0, 120), sql: sqlChanged ? await statementHere(sql, cursor.current) : was.sql, ...(sqlChanged ? {} : { table: was.table ?? null }) };
     if (!def.table) delete def.table;
     if (!sqlChanged) { onChange(putDataset(spec, name, def), "a dataset renamed by hand"); onClose(); return; }
     if ("refused" in given) { setProblem(given.refused); return; }
@@ -309,9 +315,9 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
       <div data-testid="data-dataset-sql" style={{ display: "flex", borderRadius: "var(--r2)", overflow: "hidden", flex: "none",
         height: Math.min(380, Math.max(8, sql.split("\n").length + 1) * 21 + 16) }}>
         <SqlEditorPane value={sql} onChange={setSql} ariaLabel="The dataset's SQL" readOnly={busy}
-          onRun={() => setRunAsked(n => n + 1)} onRunStatement={() => setRunAsked(n => n + 1)}
+          onRun={runHere} onRunStatement={runHere}
           onFormat={text => formatSql(text, null)} dialect={cmDialect(null)}
-          onCursor={() => { placed.current = true; }}
+          onCursor={pos => { placed.current = true; cursor.current = pos; }}
           onReady={api => { editor.current = api; }}
           onAsk={(request, context, signal) => askForSql(connectionId, request, { sql: context, signal })}
           placeholder="SELECT … — ⌘↵ runs it · /ask writes one for you" />
@@ -373,10 +379,10 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
           {busy ? "Checking…" : sqlChanged ? "Check and keep" : "Keep"}
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>Undo my edits</Button>
-        <Button size="sm" variant="secondary" data-testid="data-dataset-run" disabled={busy || !sql.trim()} onClick={() => setRunAsked(n => n + 1)}
+        <Button size="sm" variant="secondary" data-testid="data-dataset-run" disabled={busy || !sql.trim()} onClick={runHere}
           title="Run it as typed · ⌘Enter" style={{ marginLeft: "auto" }}><Icon name="run" size={13} /> Run</Button>
       </span>
-      <DatasetResult connectionId={connectionId} sql={sql} asked={runAsked} values={"refused" in given ? given.refused : reads.length ? given.values : null} />
+      <DatasetResult connectionId={connectionId} sql={runText} asked={runAsked} values={"refused" in given ? given.refused : reads.length ? given.values : null} />
     </div>
   );
 }
