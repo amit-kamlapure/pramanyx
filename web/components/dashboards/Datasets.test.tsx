@@ -16,6 +16,9 @@ const blank = () => cardsDashboardSpec("Ops", []);
 const ORDERS = { label: "Orders", sql: "SELECT * FROM shop.orders", table: "shop.orders" };
 
 beforeEach(() => {
+  // the results grid reads the page's colour scheme
+  window.matchMedia ??= ((q: string) => ({ matches: false, media: q, onchange: null, addListener() {}, removeListener() {},
+    addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
   Object.values(api).forEach(f => f.mockReset());
   api.getCatalogTree.mockResolvedValue({ sections: [{ id: "s", label: "S", entries: [{ conn_id: "c", conn_type: "duckdb", schemas: [
     { name: "shop", tables: [{ name: "orders" }, { name: "order lines" }] }] }] }] });
@@ -296,11 +299,9 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     expect(editor.querySelector(".cm-lineNumbers")).not.toBeNull();
     expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({
       filters: [{ path: "status", op: "=", value: "Complete" }] }));
-    // the SQL first; its rows and what it is built from a tab away
-    expect(screen.queryByTestId("data-query-rows")).toBeNull();
-    fireEvent.click(screen.getByRole("radio", { name: "Rows · 1" }));
+    // its rows under its SQL, as the SQL editor shows a statement's result, in the same results grid
     expect(screen.getByTestId("data-query-rows")).toHaveTextContent("1,234.5");
-    expect(screen.getByTestId("data-query-count")).toHaveTextContent("1 columns · 1 rows");
+    expect(screen.getByTestId("data-query-rows-count")).toHaveTextContent("1 columns · 1 row");
     // built from: the query's own editor, said to be what its SQL is written from — named once, above, never again
     fireEvent.click(screen.getByRole("radio", { name: "Built from" }));
     expect(screen.getByTestId("data-query-built")).toHaveTextContent("The platform writes this query's SQL from these settings");
@@ -309,6 +310,11 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     expect(screen.getAllByText("Sales history", { exact: true }).filter(e => !e.closest("[data-testid=data-query-item]") && e.tagName !== "INPUT")).toHaveLength(1);
     fireEvent.click(screen.getAllByTestId("data-query-item")[1]);
     await waitFor(() => expect(screen.getByTestId("data-query")).toHaveAttribute("data-name", "fit"));
+    // a fit's row is the fit; the points it is fitted from are the same query, not fitted, read under it
+    fireEvent.click(screen.getByRole("radio", { name: "SQL and rows" }));
+    await screen.findByTestId("data-query-points");
+    expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.not.objectContaining({ fit: expect.anything() }));
+    expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({ fit: { y: "units", x: "sales", per: "retail" } }));
     expect(screen.getByTestId("data-query-words")).toHaveTextContent("OrderItem objects · by product id · monthly · fitted: units with the share of sales off retail");
   });
 
