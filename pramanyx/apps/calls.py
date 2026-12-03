@@ -308,6 +308,24 @@ def _same_age(asked_end: Any, read_end: Any) -> Optional[str]:
     return (read + max(today_for(person_clock()) - asked, timedelta(0))).isoformat()
 
 
+#: The SQL type a value of each kind is, by dialect — what a value holding nothing is written as a NULL of.
+_NULL_TYPES = {
+    "text": {"bigquery": "STRING", "": "VARCHAR"}, "list": {"bigquery": "STRING", "": "VARCHAR"},
+    "date": {"": "DATE"}, "number": {"bigquery": "FLOAT64", "postgres": "DOUBLE PRECISION", "": "DOUBLE"},
+    "days": {"bigquery": "INT64", "": "INTEGER"}, "yesno": {"bigquery": "BOOL", "": "BOOLEAN"},
+}
+
+
+def typed_null(kind: str, dialect: str) -> str:
+    """A NULL of a value's type in the connection's dialect, so a comparison with it is a comparison every engine takes;
+    a bare NULL where the kind is not known."""
+    types = _NULL_TYPES.get(kind)
+    if not types:
+        return "NULL"
+    d = (dialect or "").lower()
+    return f"CAST(NULL AS {types.get(d) or types.get('postgres' if d.startswith('postgres') else '') or types['']})"
+
+
 def _own_sql(connection_id: str, args: dict) -> dict:
     """A canvas query written as SQL (2026-12-03, the user: a query "must be editable with AI feature of NL2SQL just like in
     the editor"): run as a person's own query is (`routers/dashboards._read_query`) — through the connection's own door,
@@ -329,15 +347,19 @@ def _own_sql(connection_id: str, args: dict) -> dict:
         if quoted:                                   # inside quotes it would be the word NULL: refused, as `bind` refuses it
             raise CallRefused(f"{{{{{quoted[0]}}}}} is written inside quotes or a comment, where it is read as those words "
                               f"and never as the value. Write it bare: WHERE country = {{{{{quoted[0]}}}}}.")
-        run_sql = queries.PARAM.sub(lambda m: "NULL" if m.group(1) in empty else m.group(0), run_sql)
-    if queries.params_of(run_sql):
-        try:
-            run_sql, params = queries.bind(run_sql, {k: v for k, v in values.items() if k not in empty})
-        except queries.Refused as exc:
-            raise CallRefused(str(exc)) from exc
     db = open_connection_for(connection_id)
     try:
         dialect = queries.dialect_of(db)
+        if empty:
+            # a NULL of the value's own type: BigQuery refuses `dc.name = NULL` ("Operands of = cannot be literal NULL")
+            # where it takes `dc.name = CAST(NULL AS STRING)` (2026-12-03, Fulfilment ops' backlog written by hand)
+            kinds = {n: str((values.get(n) or {}).get("kind") or "") for n in empty}
+            run_sql = queries.PARAM.sub(lambda m: typed_null(kinds[m.group(1)], dialect) if m.group(1) in empty else m.group(0), run_sql)
+        if queries.params_of(run_sql):
+            try:
+                run_sql, params = queries.bind(run_sql, {k: v for k, v in values.items() if k not in empty})
+            except queries.Refused as exc:
+                raise CallRefused(str(exc)) from exc
         tables = queries.tables_of(sql, dialect)
         try:
             graph = pieces.served_graph(connection_id)

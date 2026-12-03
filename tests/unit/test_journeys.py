@@ -614,6 +614,10 @@ def test_a_canvas_query_written_as_sql_runs_through_the_door_with_its_values_bou
     picked = calls.dispatch(CONN, "sql", {"sql": every, "values": {"status": {"kind": "text", "value": "delivered"}}})
     assert nothing["ok"] and picked["ok"], (nothing, picked)
     assert int(nothing["result"]["rows"][0][0]) > int(picked["result"]["rows"][0][0]) > 0
+    # a NULL of the value's own type, in the connection's dialect: BigQuery refuses `name = NULL` (2026-12-03)
+    assert calls.typed_null("text", "bigquery") == "CAST(NULL AS STRING)" and calls.typed_null("text", "duckdb") == "CAST(NULL AS VARCHAR)"
+    assert calls.typed_null("date", "bigquery") == "CAST(NULL AS DATE)" and calls.typed_null("number", "postgres") == "CAST(NULL AS DOUBLE PRECISION)"
+    assert calls.typed_null("", "bigquery") == "NULL"
     quoted = calls.dispatch(CONN, "sql", {"sql": "SELECT '{{status}}' AS s", "values": {"status": {"kind": "text", "value": ""}}})
     assert not quoted["ok"] and "inside quotes" in quoted["error"]
     assert not calls.dispatch(CONN, "sql", {"sql": "  "})["ok"]
