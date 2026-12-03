@@ -130,7 +130,7 @@ const QUERIES = [
   `- op ${QUERY_OPS[2]}: a funnel — journeys through ordered steps, counted over every row. args: object_type, journey (the property `
     + `whose value is one journey: a session, a customer), step (the property whose values are the steps), steps (2 to 8 of its values, `
     + `in order), start and end (ISO days) or in_last (days up to today), by (optional: one property to split by) or grain (day, week or month: by `
-    + `the period entered), within_hours (optional). Rows: step_index, step, journeys, of_entered, of_previous, lost_from_previous, final `
+    + `the period entered), within_hours (optional). Rows: step_index, step, journeys, of_entered, of_previous, entered, lost_from_previous, final `
     + `(true on the last step's row); split, the split's value first and share_of_step, vs_all (against the whole funnel), standing. Every funnel is one; never assemble one from an object query.`,
   `- op ${QUERY_OPS[3]}: a cohort table — each key's objects in the cohort of their FIRST period, followed after it. args: object_type, `
     + `key (whose objects are followed: a customer's id), time, grain (month by default), cohorts and periods (how many; at most 480 cells), `

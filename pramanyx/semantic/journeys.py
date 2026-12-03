@@ -321,7 +321,7 @@ def shape_funnel(compiled: CompiledJourney, columns: list, rows: list, timing_ro
             first, prev = counts[0], counts[i - 1] if i else counts[0]
             out_rows.append(([label] if split else []) + [i + 1, steps[i], c,
                                                           round(c / first, 6) if first else None,
-                                                          round(c / prev, 6) if prev else None])
+                                                          round(c / prev, 6) if prev else None, first])
     drop = None
     for i in range(1, n):
         prev, now = totals[i - 1], totals[i]
@@ -335,7 +335,8 @@ def shape_funnel(compiled: CompiledJourney, columns: list, rows: list, timing_ro
     columns_out = ([compiled.shape["by"]] if split else []) + ["step_index", "step", "journeys", "of_entered", "of_previous"]
     # what a canvas's pieces read off a row without knowing how many steps there are (2026-12-03, Funnel Studio on a
     # canvas): the share lost from the step before, and whether it is the final step — "converted" is the final row's
-    columns_out += ["lost_from_previous", "final"]
+    # …and the journeys that entered, on every row: a group's converted beside its entered, read off its final row
+    columns_out += ["entered", "lost_from_previous", "final"]
     k = 1 if split else 0
     out_rows = [r + [round(1 - r[k + 4], 6) if r[k] > 1 and r[k + 4] is not None else None, r[k] == n] for r in out_rows]
     if split:

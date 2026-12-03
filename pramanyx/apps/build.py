@@ -95,7 +95,7 @@ behind a figure (the first column is the key).
 - Pramanyx.funnel(name, {object_type, journey, step, steps:[…2 to 8 values, in order], start, end, time?, by?, \
 within_hours?, filters?, segment?}) — journeys (rows sharing a `journey` value: a session, a customer) counted at each \
 step, each reached strictly after the one before, over every row in the range. Answer: rows (step_index, step, journeys, \
-of_entered, of_previous, lost_from_previous, final; when split `by`'s value first and share_of_step, vs_all, standing) and result.funnel {entered, converted, conversion, by_step, \
+of_entered, of_previous, entered, lost_from_previous, final; when split `by`'s value first and share_of_step, vs_all, standing) and result.funnel {entered, converted, conversion, by_step, \
 biggest_drop {from, to, share_lost}, median_minutes_to_convert}. Every funnel is this — never worked out in the page.
 - Pramanyx.cohort(name, {object_type, key, time?, grain?: day|week|month|quarter|year, cohorts?, periods?, end?, \
 measures?: [{agg: count|sum, path?, name}], filters?, segment?}) — each `key` (a customer) in the cohort of its FIRST \

@@ -505,6 +505,7 @@ def test_a_funnels_rows_say_the_final_step_the_share_lost_and_a_group_against_th
     whole = J.shape_funnel(whole_c, *_run(db, whole_c.sql))
     col = {c: i for i, c in enumerate(whole["columns"])}
     assert [r[col["final"]] for r in whole["rows"]] == [False] * (len(STEPS) - 1) + [True]
+    assert {r[col["entered"]] for r in whole["rows"]} == {whole["funnel"]["entered"]}
     assert whole["rows"][0][col["lost_from_previous"]] is None
     for prev, now in zip(whole["rows"], whole["rows"][1:]):
         assert now[col["lost_from_previous"]] == pytest.approx(1 - now[col["journeys"]] / prev[col["journeys"]], abs=1e-6)
