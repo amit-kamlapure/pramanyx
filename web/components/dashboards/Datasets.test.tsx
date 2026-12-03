@@ -330,6 +330,11 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     fireEvent.click(screen.getByTestId("data-query-run"));
     // the value it reads bound by the engine, with its kind — never pasted in
     await waitFor(() => expect(api.appCall).toHaveBeenCalledWith("c", "sql", { sql: mine, values: { status: { kind: "text", value: "Complete" } } }));
+    // Run again runs it again, the same statement included: the warehouse may answer otherwise now
+    const runs = () => api.appCall.mock.calls.filter(c => c[1] === "sql").length;
+    const once = runs();
+    fireEvent.click(screen.getByTestId("data-query-run"));
+    await waitFor(() => expect(runs()).toBe(once + 1));
     fireEvent.click(screen.getByTestId("data-query-keep"));
     await waitFor(() => expect(onChange).toHaveBeenCalled());
     const [next, note] = onChange.mock.calls.at(-1)!;

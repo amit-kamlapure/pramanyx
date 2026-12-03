@@ -30,15 +30,17 @@ interface Read { sql: string; dialect: string; columns: string[]; rows: unknown[
 const startOf = (spec: DashboardSpec) => (name: string): unknown => spec.values?.[name]?.value ?? null;
 
 /** What a query returns, and the SQL it ran, read once per setup. */
-function useQueryRead(connectionId: string, spec: DashboardSpec, def: DashboardQueryDef | null):
+function useQueryRead(connectionId: string, spec: DashboardSpec, def: DashboardQueryDef | null, run = 0):
   { read: Read | null; problem: string; running: boolean; waiting: string[] } {
   const asked = def ? askedArgs(def, startOf(spec), [], n => spec.values?.[n]?.kind) : null;
-  const key = def && asked?.args ? JSON.stringify([connectionId, def.op, asked.args]) : "";
+  // `run` counts the presses of Run: the same statement run again is read again — the warehouse may answer otherwise now
+  // (2026-12-03: Run after a fix on the server showed the error it had cached)
+  const key = def && asked?.args ? JSON.stringify([connectionId, def.op, asked.args, run]) : "";
   const [got, setGot] = useState<{ key: string; read: Read | null; problem: string } | null>(null);
   useEffect(() => {
     if (!key) return;
     let alive = true;
-    const [conn, op, args] = JSON.parse(key) as [string, string, unknown];
+    const [conn, op, args] = JSON.parse(key) as [string, string, unknown, number];
     appCall(conn, op, args).then(out => {
       if (!alive) return;
       if (!out.ok) { setGot({ key, read: null, problem: out.error ?? "The query was refused." }); return; }
@@ -112,7 +114,7 @@ export function QueryData({ spec, name, connectionId, onChange, onGone }: {
   const runDef = useMemo<DashboardQueryDef | null>(() => (runSql && def ? { label: def.label, op: "sql", args: { sql: runSql.sql } } : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run when Run is pressed, with the statement as it stood then
     [runSql]);
-  const ran = useQueryRead(connectionId, spec, runDef);
+  const ran = useQueryRead(connectionId, spec, runDef, runSql?.n ?? 0);
   if (!def) return null;
   const run = () => { void statementHere(text, cursor.current).then(sql => setRunSql(r => ({ sql, n: (r?.n ?? 0) + 1 }))); };
   const keep = async () => {
