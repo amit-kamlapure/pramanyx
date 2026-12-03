@@ -1533,7 +1533,10 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           bar={(
             <EditBar saved={saved} onDone={done}
               picker={(
-                <SelectField aria-label="The dashboard being edited" value={chosen} onChange={e => choose(e.target.value, true)} style={{ maxWidth: 240 }}>
+                // the app's name as its title, as the app screens' reference titles an app being built (2026-12-03) — still
+                // the way to another app, opened from the name itself
+                <SelectField aria-label="The dashboard being edited" value={chosen} onChange={e => choose(e.target.value, true)}
+                  style={{ maxWidth: 420, fontSize: 18, fontWeight: 600, background: "transparent", boxShadow: "none", paddingLeft: 4, height: 34 }}>
                   {live.map(c => <option key={c.cockpit_id} value={c.cockpit_id}>{c.title || c.cockpit_id}</option>)}
                 </SelectField>
               )}

@@ -596,13 +596,21 @@ function FirstPageDoor() {
   const { elements, doors } = useDashboard();
   const { set } = useStateStore();
   if (!doors.onSelect || !doors.pages || Object.values(elements).some(el => el?.type === "Tabs")) return null;
+  // the page row a dashboard of many pages has, its one page named as it is named once a second is added (`ensureTabs`:
+  // "Overview") — 2026-12-03, the app screens' reference: "Data | Summary | +": the way to its data, the page, + for another
   return (
-    <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-      <DataTabDoor />
-      <Button size="xs" variant="ghost" data-testid="dashboard-add-first-page" onClick={() => { const name = doors.pages?.add(); if (name) set("/tab", name); }}>
-        <Icon name="plus" size={12} /> Add a page
-      </Button>
-    </div>
+    <Tabs value="overview">
+      <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
+        <DataTabDoor />
+        <TabsList>
+          <TabsTrigger value="overview" data-testid="dashboard-only-page">Overview</TabsTrigger>
+        </TabsList>
+        <Button size="icon-xs" variant="ghost" aria-label="Add a page" title="Add a page" data-testid="dashboard-add-first-page"
+          onClick={() => { const name = doors.pages?.add(); if (name) set("/tab", name); }}>
+          <Icon name="plus" size={13} />
+        </Button>
+      </div>
+    </Tabs>
   );
 }
 
