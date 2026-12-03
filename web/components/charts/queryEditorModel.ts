@@ -25,7 +25,7 @@ import type { FigureFrom, QueryAgg, QueryBucket, QueryShaped, QueryShown, QueryS
 import { SERIES_SLOTS } from "@/lib/dashboards/catalog";
 import { isOtherKind, keepsTop, queryGrid, seriesColours, xText } from "@/lib/dashboards/queryChart";
 import { NEEDS_ASKING, rowsOnly } from "@/lib/dashboards/answerShape";
-import { DATE_FORMATS, DATE_FORMAT_WORDS, type DateFormat } from "@/lib/format";
+import { DATE_FORMATS, DATE_FORMAT_WORDS, cleanLabel, type DateFormat } from "@/lib/format";
 import { readSignals, type TableSignal } from "@/lib/tableSignals";
 import { WORKED_OPS, workedColumns, type WorkedColumn, type WorkedOp } from "@/lib/dashboards/worked";
 
@@ -198,7 +198,9 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
       // a sum or an average of words reads nothing: words are counted, each different one once
       if (patch.column !== undefined && column && kindOf(typeOf(column)) !== "number" && (agg === "sum" || agg === "avg")) agg = "count_distinct";
       if (patch.column === "" ) agg = "count";
-      return { ...x, column, agg };
+      // a name given to one measure is not carried to another put in its place
+      const { label, ...rest } = x;
+      return { ...rest, column, agg, ...(label && column === x.column ? { label } : {}) };
     }),
   });
   const average = () => {
@@ -253,6 +255,16 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
       ? (column: string) => put({ series: [...shown.series, { column, agg: !column ? "count" : kindOf(typeOf(column)) === "number" ? "sum" : "count_distinct" }] })
       : null,
     removeMeasure: several ? (i: number) => put({ series: shown.series.filter((_, j) => j !== i) }) : null,
+    // each measure's name in the legend and the tooltip (2026-12-04): a chart of several says which bar is which
+    ...(chart && several && !other ? {
+      measureNames: shown.series.map(x => ({ value: x.label ?? "", placeholder: cleanLabel(x.column) || "Rows" })),
+      setMeasureName: (i: number, v: string) => put({ series: shown.series.map((x, j) => {
+        if (j !== i) return x;
+        const rest = { ...x };
+        delete rest.label;
+        return v.trim() ? { ...rest, label: v.trim() } : rest;
+      }) }),
+    } : {}),
     measureAggOptions: calculated ? AGGS.map(a => ({ v: a.value, t: a.label })) : undefined,
     summedValue: !ro && chart && !scatter ? shown.summed : undefined, setSummed: b => put({ summed: b }),
     runningValue: chart && !scatter ? shown.running : undefined, setRunning: b => put({ running: b }),
