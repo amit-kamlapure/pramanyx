@@ -10,6 +10,9 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { QueryData } from "@/components/dashboards/QueryData";
+import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
+import { cmDialect } from "@/lib/query/dialect";
+import { formatSql } from "@/lib/query/format";
 import { QUERY_DEFAULT, kindOf, setupAs } from "@/components/dashboards/QuerySetup";
 import { BrandSpark, brandEdge } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
@@ -18,7 +21,6 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { SelectField } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { QueryRefused, askForSql, getCatalogTree, keepDashboardQuery, previewDashboardQuery, type QueryPreview, type QueryShown, type QueryShownAs } from "@/lib/api";
 import { MAX_LABEL, MAX_VALUES, type DashboardValueDef } from "@/lib/dashboards/catalog";
 import {
@@ -176,8 +178,13 @@ export function AddData({ spec, connectionId, way, onAdd, onClose, doneWords = "
       ) : (
         <>
           <Input aria-label="The dataset's name" placeholder="Orders this year" value={label} maxLength={120} disabled={checking} onChange={e => setLabel(e.target.value)} />
-          <Textarea aria-label="The dataset's SQL" data-testid="add-data-sql" placeholder="SELECT * FROM orders WHERE …" rows={6} spellCheck={false}
-            value={sql} disabled={checking} onChange={e => setSql(e.target.value)} style={{ fontFamily: "var(--font-mono)" }} />
+          {/* the SQL editor, as everywhere a statement is written (2026-12-03): /ask writes one in words */}
+          <div data-testid="add-data-sql" style={{ display: "flex", borderRadius: "var(--r2)", overflow: "hidden", height: 180 }}>
+            <SqlEditorPane value={sql} onChange={setSql} ariaLabel="The dataset's SQL" readOnly={checking}
+              onFormat={text => formatSql(text, null)} dialect={cmDialect(null)}
+              onAsk={(request, context, signal) => askForSql(connectionId, request, { sql: context, signal })}
+              placeholder="SELECT * FROM orders WHERE … — or /ask and what you want, on a line of its own" />
+          </div>
           {problem.length > 0 && (
             <ul className="aug-fs-sm" role="alert" data-testid="add-data-refused" style={{ margin: 0, paddingLeft: 18, color: "var(--t1)" }}>
               {withUniqueKeys(problem, p => p).map(([k, p]) => <li key={k}>{p}</li>)}
@@ -188,7 +195,7 @@ export function AddData({ spec, connectionId, way, onAdd, onClose, doneWords = "
               {checking ? "Checking…" : doneWords}
             </Button>
             {onClose && <Button size="sm" variant="ghost" disabled={checking} onClick={onClose}>Cancel</Button>}
-            <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Run once to check it reads. No model is asked.</span>
+            <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Run once to check it reads. A model is asked only on an /ask line.</span>
           </span>
         </>
       )}
@@ -251,14 +258,16 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string[]>([]);
   // Run, in the Data view: what the statement as typed returns
-  const [runAsked, setRunAsked] = useState(0);
+  // read as it opens, as a query's rows are: what it returns is under its SQL from the start (2026-12-03)
+  const [runAsked, setRunAsked] = useState(1);
   // the dashboard's values it reads, `{{name}}` — its parameters — and what each is tried with here (2026-11-20)
   const [adding, setAdding] = useState(false);
   const [tried, setTried] = useState<Record<string, string>>({});
   // Edit ✦ (2026-11-20, of a peer product's dataset editor): the statement rewritten as asked, in place, the one before kept
   const [editing, setEditing] = useState(false);
   const [edited, setEdited] = useState<{ before: string; notes: string[] } | null>(null);
-  const box = useRef<HTMLTextAreaElement>(null);
+  // the SQL editor's handle: what is put in goes where the person was writing
+  const editor = useRef<{ insert: (text: string) => void; cursorToEnd: () => void } | null>(null);
   // where the person last was in the statement; never there yet, what is put in goes at its end (seen live: at its start)
   const placed = useRef(false);
   const reads = valuesRead(sql);
@@ -268,14 +277,11 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
   const sqlChanged = sql.trim() !== was.sql.trim();
   /** `text` put in the statement where the person was writing, and the writing goes on after it. */
   const insert = (text: string) => {
-    const el = box.current;
-    const at = el && placed.current ? el.selectionStart : sql.length;
-    const to = el && placed.current ? el.selectionEnd : at;
-    const gap = at === sql.length && sql && !/\s$/.test(sql) ? " " : "";
-    setSql(sql.slice(0, at) + gap + text + sql.slice(to));
+    const ed = editor.current;
+    if (!ed) { setSql(`${sql}${sql && !/\s$/.test(sql) ? " " : ""}${text}`); return; }
+    if (!placed.current) ed.cursorToEnd();
+    ed.insert(`${!placed.current && sql && !/\s$/.test(sql) ? " " : ""}${text}`);
     placed.current = true;
-    const end = at + gap.length + text.length;
-    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(end, end); });
   };
   const keep = async () => {
     const def: DashboardDataset = { label: label.trim().slice(0, 120), sql: sqlChanged ? sql.trim() : was.sql, ...(sqlChanged ? {} : { table: was.table ?? null }) };
@@ -298,10 +304,18 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
   return (
     <div data-testid="data-dataset-editor" style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
       <Input aria-label="The dataset's name" value={label} maxLength={120} disabled={busy} onChange={e => setLabel(e.target.value)} style={{ maxWidth: 420 }} />
-      <Textarea ref={box} aria-label="The dataset's SQL" data-testid="data-dataset-sql" rows={12} spellCheck={false} value={sql} disabled={busy}
-        onChange={e => setSql(e.target.value)} onSelect={() => { placed.current = true; }}
-        onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); setRunAsked(n => n + 1); } }}
-        style={{ fontFamily: "var(--font-mono)" }} />
+      {/* the SQL editor itself (2026-12-03, the user: one view, "just like in the editor"): colours, line numbers, ⌘↵ to
+          run, ⌘⇧F to lay it out, and an /ask line written for you in words */}
+      <div data-testid="data-dataset-sql" style={{ display: "flex", borderRadius: "var(--r2)", overflow: "hidden", flex: "none",
+        height: Math.min(380, Math.max(8, sql.split("\n").length + 1) * 21 + 16) }}>
+        <SqlEditorPane value={sql} onChange={setSql} ariaLabel="The dataset's SQL" readOnly={busy}
+          onRun={() => setRunAsked(n => n + 1)} onRunStatement={() => setRunAsked(n => n + 1)}
+          onFormat={text => formatSql(text, null)} dialect={cmDialect(null)}
+          onCursor={() => { placed.current = true; }}
+          onReady={api => { editor.current = api; }}
+          onAsk={(request, context, signal) => askForSql(connectionId, request, { sql: context, signal })}
+          placeholder="SELECT … — ⌘↵ runs it · /ask writes one for you" />
+      </div>
       <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Button size="xs" variant="outline" data-testid="data-dataset-add-parameter" aria-expanded={adding} onClick={() => setAdding(a => !a)}
           title="One of the dashboard's values, read as a bound parameter: the engine binds it, never pasted into the statement.">

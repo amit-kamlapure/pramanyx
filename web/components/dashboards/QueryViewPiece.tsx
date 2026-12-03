@@ -18,6 +18,7 @@ import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { appCall, type QueryShown } from "@/lib/api";
 import { offsetDay, withArgRefs } from "@/lib/dashboards/argRefs";
 import { shapeAnswer, typedColumns, viewRows } from "@/lib/dashboards/answerShape";
+import { valuesRead } from "@/lib/dashboards/values";
 import { pickOf } from "@/components/charts/selection";
 import { isOtherKind, keepsTop, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
 import { Chart } from "@/components/Chart";
@@ -52,8 +53,17 @@ export const heldNow = (now: { value: unknown } | { waiting: string } | { readin
 
 /** A query's arguments as asked now: each condition that reads a value given that value, or left out (and said) while
  *  the value has none; the canvas's filters beside them. */
-export function askedArgs(def: DashboardQueryDef, valueOf: (name: string) => unknown, focus: unknown[]):
-  { args: Arg | null; waiting: string[] } {
+export function askedArgs(def: DashboardQueryDef, valueOf: (name: string) => unknown, focus: unknown[],
+  kindOf: (name: string) => string | undefined = () => undefined): { args: Arg | null; waiting: string[] } {
+  // a query written as SQL (2026-12-03): each value it names as {{name}} sent with its kind, bound by the engine — and,
+  // while one holds nothing, not asked at all. The canvas's filters do not reach a statement of one's own.
+  if (def.op === "sql") {
+    const sql = String(def.args.sql ?? "");
+    const names = valuesRead(sql);
+    const empty = names.filter(n => { const v = valueOf(n); return v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length); });
+    if (empty.length) return { args: null, waiting: empty };
+    return { args: { sql, ...(names.length ? { values: Object.fromEntries(names.map(n => [n, { kind: kindOf(n) ?? "text", value: valueOf(n) }])) } : {}) }, waiting: [] };
+  }
   const waiting: string[] = [];
   const filters = (Array.isArray(def.args.filters) ? def.args.filters as Arg[] : []).flatMap(f => {
     if (typeof f.value_from !== "string") return [f];

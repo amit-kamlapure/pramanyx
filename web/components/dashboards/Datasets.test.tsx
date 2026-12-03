@@ -10,6 +10,7 @@ import { MAX_DATASETS, builtOn, cardsBuiltOn, datasetOfCard, dropDataset, freshD
 import { cardsDashboardSpec } from "@/lib/dashboards/start";
 
 const api = vi.hoisted(() => ({ getCatalogTree: vi.fn(), previewDashboardQuery: vi.fn(), keepDashboardQuery: vi.fn(), askForSql: vi.fn(), appCall: vi.fn() }));
+vi.mock("@/components/query/editor/SqlEditorPane", () => import("@/components/query/editor/SqlEditorPane.stand-in"));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), ...api }));
 
 const blank = () => cardsDashboardSpec("Ops", []);
@@ -20,6 +21,8 @@ beforeEach(() => {
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, onchange: null, addListener() {}, removeListener() {},
     addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
   Object.values(api).forEach(f => f.mockReset());
+  // a dataset is read as it opens: nothing in it unless a test says what it returns
+  api.previewDashboardQuery.mockResolvedValue({ connection_id: "c", refused: [], columns: [], rows: [] });
   api.getCatalogTree.mockResolvedValue({ sections: [{ id: "s", label: "S", entries: [{ conn_id: "c", conn_type: "duckdb", schemas: [
     { name: "shop", tables: [{ name: "orders" }, { name: "order lines" }] }] }] }] });
 });
@@ -88,7 +91,8 @@ describe("the Data tab (2026-11-19)", () => {
     api.previewDashboardQuery.mockResolvedValue({ connection_id: "c", refused: [], more: true, duration_ms: 120,
       columns: [{ name: "day", type: "DATE" }, { name: "total", type: "DOUBLE" }], rows: [["2026-11-01", 12.5], ["2026-11-02", 8]] });
     view(addDatasets(blank(), [ORDERS]).spec);
-    expect(screen.getByTestId("data-dataset-result")).toHaveTextContent("Run it to see what it returns.");
+    // read as it opens (2026-12-03): its rows under its SQL from the start, as a query's are
+    await waitFor(() => expect(api.previewDashboardQuery).toHaveBeenCalledWith("c", expect.objectContaining({ sql: ORDERS.sql })));
     fireEvent.change(screen.getByLabelText("The dataset's SQL"), { target: { value: "SELECT day, total FROM shop.orders" } });
     fireEvent.click(screen.getByTestId("data-dataset-run"));
     expect(await screen.findByTestId("data-dataset-rows")).toHaveTextContent("2026-11-0112.5");
@@ -155,7 +159,8 @@ describe("charts built on a dataset (2026-11-19: link them)", () => {
     fireEvent.change(screen.getByLabelText("The dataset's name"), { target: { value: "Paid orders" } });
     fireEvent.click(screen.getByTestId("data-dataset-keep"));
     expect(onChange.mock.calls[0][0].datasets.orders).toEqual({ ...ORDERS, label: "Paid orders" });
-    expect(api.previewDashboardQuery).not.toHaveBeenCalled();
+    // a rename is kept without checking the statement again (it reads its rows as it opens, as every dataset does)
+    expect(api.previewDashboardQuery).not.toHaveBeenCalledWith("c", expect.objectContaining({ title: "Paid orders" }));
     fireEvent.change(screen.getByLabelText("The dataset's SQL"), { target: { value: "SELECT * FROM shop.orders WHERE paid" } });
     fireEvent.click(screen.getByTestId("data-dataset-keep"));
     await waitFor(() => expect(onFollow).toHaveBeenCalledWith("orders", { label: "Orders", sql: "SELECT * FROM shop.orders WHERE paid" }));
@@ -248,16 +253,19 @@ describe("a dataset's parameters and Edit ✦ (2026-11-20)", () => {
 
   it("says what stops a run before anything runs: a value not given", () => {
     view(withWindow());
+    const opened = api.previewDashboardQuery.mock.calls.length;                    // what it read as it opened
     fireEvent.change(screen.getByLabelText("The dataset's SQL"), { target: { value: "SELECT * FROM shop.orders WHERE age < {{window}}" } });
     fireEvent.change(screen.getByLabelText("Run with Window as"), { target: { value: "" } });
     fireEvent.click(screen.getByTestId("data-dataset-run"));
     expect(screen.getByTestId("data-dataset-result")).toHaveTextContent("Give Window days to try the query with.");
-    expect(api.previewDashboardQuery).not.toHaveBeenCalled();
+    expect(api.previewDashboardQuery).toHaveBeenCalledTimes(opened);
   });
 
   it("Edit ✦ rewrites the statement as asked, in place: nothing run or kept, and the edit undone with one click", async () => {
     api.askForSql.mockResolvedValue({ sql: "SELECT * FROM shop.orders WHERE total > 100", notes: ["Kept to orders over 100."], outcome: "" });
     const onChange = view(addDatasets(blank(), [ORDERS]).spec);
+    await waitFor(() => expect(api.previewDashboardQuery).toHaveBeenCalled());
+    const opened = api.previewDashboardQuery.mock.calls.length;                    // what it read as it opened
     fireEvent.click(screen.getByTestId("data-dataset-edit"));
     fireEvent.change(screen.getByTestId("data-dataset-ask-input"), { target: { value: "only orders over 100" } });
     fireEvent.keyDown(screen.getByTestId("data-dataset-ask-input"), { key: "Enter" });
@@ -265,7 +273,7 @@ describe("a dataset's parameters and Edit ✦ (2026-11-20)", () => {
     expect(api.askForSql).toHaveBeenCalledWith("c", "only orders over 100", { sql: ORDERS.sql });
     expect(screen.getByTestId("data-dataset-edited")).toHaveTextContent("Kept to orders over 100.");
     expect(onChange).not.toHaveBeenCalled();
-    expect(api.previewDashboardQuery).not.toHaveBeenCalled();
+    expect(api.previewDashboardQuery).toHaveBeenCalledTimes(opened);
     fireEvent.click(screen.getByTestId("data-dataset-edit-undo"));
     expect(screen.getByLabelText("The dataset's SQL")).toHaveValue(ORDERS.sql);
   });
@@ -285,37 +293,41 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     return s;
   };
 
-  it("lists each beside the datasets, and shows the one chosen: what it asks, the SQL it runs and its rows, asked as the canvas starts", async () => {
+  it("opens the one chosen in the SQL editor: the SQL the platform writes, laid out, its rows under it, asked as the canvas starts", async () => {
     api.appCall.mockResolvedValue({ ok: true, result: { dialect: "bigquery", sql: "SELECT SUM(t0.sale_price) AS sales FROM order_items AS t0 WHERE t0.status = 'Complete'",
       columns: ["sales"], rows: [[1234.5]] } });
     render(<DataView spec={withQueries()} connectionId="c" onChange={vi.fn()} pages={[]} onPage={vi.fn()} />);
     expect(screen.getAllByTestId("data-query-item").map(b => b.dataset.name)).toEqual(["history", "fit"]);
-    // a canvas with no dataset opens on its first query
-    // in the SQL editor itself, read only, laid out a clause a line as its Format lays it out
-    const editor = await screen.findByTestId("data-query-sql");
-    await waitFor(() => expect([...editor.querySelectorAll(".cm-line")].map(l => l.textContent))
-      .toEqual(["SELECT SUM(t0.sale_price) AS sales", "FROM order_items AS t0", "WHERE t0.status = 'Complete'"]));
-    expect(editor.querySelector(".cm-content")).toHaveAttribute("aria-readonly", "true");
-    expect(editor.querySelector(".cm-lineNumbers")).not.toBeNull();
-    expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({
-      filters: [{ path: "status", op: "=", value: "Complete" }] }));
-    // its rows under its SQL, as the SQL editor shows a statement's result, in the same results grid
+    // a canvas with no dataset opens on its first query, its SQL a clause a line as the editor's Format lays it out
+    await waitFor(() => expect(screen.getByLabelText("The query's SQL")).toHaveValue("SELECT SUM(t0.sale_price) AS sales\nFROM order_items AS t0\nWHERE t0.status = 'Complete'"));
+    expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({ filters: [{ path: "status", op: "=", value: "Complete" }] }));
+    expect(screen.getByTestId("data-query-words")).toHaveTextContent("OrderItem objects · the SQL the platform writes from the ontology · no view reads it yet");
+    // its rows under its SQL, in the results grid the SQL editor draws
     expect(screen.getByTestId("data-query-rows")).toHaveTextContent("1,234.5");
     expect(screen.getByTestId("data-query-rows-count")).toHaveTextContent("1 columns · 1 row");
-    // built from: the query's own editor, said to be what its SQL is written from — named once, above, never again
-    fireEvent.click(screen.getByRole("radio", { name: "Built from" }));
-    expect(screen.getByTestId("data-query-built")).toHaveTextContent("The platform writes this query's SQL from these settings");
-    expect(screen.getByTestId("canvas-query-setup")).toHaveAttribute("data-name", "history");
-    expect(screen.getByTestId("data-query-built")).not.toHaveTextContent("Reads history");
-    expect(screen.getAllByText("Sales history", { exact: true }).filter(e => !e.closest("[data-testid=data-query-item]") && e.tagName !== "INPUT")).toHaveLength(1);
+    // no setup of its own here: the SQL is the thing (the user, 2026-12-03: "I don't need Visual section in here")
+    expect(screen.queryByTestId("canvas-query-setup")).toBeNull();
     fireEvent.click(screen.getAllByTestId("data-query-item")[1]);
     await waitFor(() => expect(screen.getByTestId("data-query")).toHaveAttribute("data-name", "fit"));
-    // a fit's row is the fit; the points it is fitted from are the same query, not fitted, read under it
-    fireEvent.click(screen.getByRole("radio", { name: "SQL and rows" }));
-    await screen.findByTestId("data-query-points");
-    expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.not.objectContaining({ fit: expect.anything() }));
-    expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({ fit: { y: "units", x: "sales", per: "retail" } }));
-    expect(screen.getByTestId("data-query-words")).toHaveTextContent("OrderItem objects · by product id · monthly · fitted: units with the share of sales off retail");
+    expect(screen.getByTestId("data-query-words")).toHaveTextContent("fitted: units with the share of sales off retail");
+  });
+
+  it("is edited as SQL: Run runs the statement as written, Keep makes it the query every view reads — the person's own from then on", async () => {
+    api.appCall.mockResolvedValue({ ok: true, result: { dialect: "bigquery", sql: "SELECT 1 AS n", columns: ["n"], rows: [[1]] } });
+    const onChange = vi.fn();
+    render(<DataView spec={withQueries()} connectionId="c" onChange={onChange} pages={[]} onPage={vi.fn()} />);
+    await waitFor(() => expect(screen.getByLabelText("The query's SQL")).toHaveValue("SELECT 1 AS n"));
+    expect(screen.getByTestId("data-query-keep")).toBeDisabled();
+    const mine = "SELECT category, SUM(sale_price) AS sales FROM order_items WHERE status = {{status}} GROUP BY 1";
+    fireEvent.change(screen.getByLabelText("The query's SQL"), { target: { value: mine } });
+    expect(screen.getByTestId("data-query")).toHaveTextContent("Kept, it is your own SQL from then on");
+    fireEvent.click(screen.getByTestId("data-query-run"));
+    // the value it reads bound by the engine, with its kind — never pasted in
+    await waitFor(() => expect(api.appCall).toHaveBeenCalledWith("c", "sql", { sql: mine, values: { status: { kind: "text", value: "Complete" } } }));
+    fireEvent.click(screen.getByTestId("data-query-keep"));
+    const [next, note] = onChange.mock.calls.at(-1)!;
+    expect(next.queries.history).toEqual({ label: "Sales history", op: "sql", args: { sql: mine } });
+    expect(note).toBe("a query written as SQL by hand, from the one the platform wrote");
   });
 
   it("says why a query cannot be read, never an empty statement", async () => {

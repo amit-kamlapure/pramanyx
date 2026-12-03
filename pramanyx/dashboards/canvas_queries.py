@@ -113,6 +113,12 @@ def asked(spec: dict, q: dict) -> dict:
         k: v for k, v in args.items() if k != "members" and not (_ref(v) and k not in _OWN_READERS)}
     if q.get("op") == "query":
         args["limit"] = min(int(args.get("limit") or PROBE_ROWS), PROBE_ROWS)
+    if q.get("op") == "sql":
+        # a query written as SQL reads each value it names as {{name}}, bound: given each value's start
+        from pramanyx.dashboards.queries import params_of
+        named = (spec.get("values") or {}) if isinstance(spec.get("values"), dict) else {}
+        args["values"] = {n: {"kind": str((named.get(n) or {}).get("kind") or "text"), "value": _start_of(spec, n)}
+                          for n in params_of(str(args.get("sql") or ""))}
     return args
 
 
@@ -125,9 +131,12 @@ def check(connection_id: str, spec: Any, *, schema: Optional[str] = None) -> lis
     said: list[str] = []
     columns: dict[str, list[str]] = {}
     for name, q in spec["queries"].items():
-        if not isinstance(q, dict) or q.get("op") not in ("metric", "query", "funnel", "cohort", "rows"):
+        if not isinstance(q, dict) or q.get("op") not in ("metric", "query", "funnel", "cohort", "rows", "sql"):
             continue                                  # the rules say what a query must be
-        out = dispatch(connection_id, str(q["op"]), asked(spec, q), schema_name=schema)
+        ask = asked(spec, q)
+        if q.get("op") == "sql" and any(v.get("value") in (None, "", []) for v in (ask.get("values") or {}).values()):
+            continue                                  # a value it reads holds nothing as the canvas starts: the reader's
+        out = dispatch(connection_id, str(q["op"]), ask, schema_name=schema)
         if not out.get("ok"):
             said.append(f'The query "{name}" was refused: {out.get("error")}')
             continue

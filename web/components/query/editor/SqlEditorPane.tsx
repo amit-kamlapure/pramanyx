@@ -90,6 +90,8 @@ export interface SqlEditorPaneProps {
   }) => void;
   placeholder?: string;
   readOnly?: boolean;
+  /** What the editor is called to a screen reader and a test: "The dataset's SQL". */
+  ariaLabel?: string;
   /** `/ask` — writes the SQL for a request typed on a line of its own (`editor/ask.ts`). Absent: an /ask line asks
    *  nobody and says to choose a connection. */
   onAsk?: AskHandler;
@@ -119,7 +121,7 @@ export function SqlEditorPane({
   value, onChange, onRun, onRunStatement, onFormat, onCursor, onStatus, onReady,
   schema, defaultSchema, dialect, diagnostics, quote, joins, onAsk,
   placeholder = "SELECT … — ⌘↵ runs the statement under the cursor · /ask writes one for you",
-  readOnly = false,
+  readOnly = false, ariaLabel,
 }: SqlEditorPaneProps) {
   const host = useRef<HTMLDivElement | null>(null);
   const view = useRef<EditorView | null>(null);
@@ -306,6 +308,7 @@ export function SqlEditorPane({
       pramanyxSyntaxHighlighting,
       EditorView.lineWrapping,
       EditorState.readOnly.of(readOnly),
+      ...(ariaLabel ? [EditorView.contentAttributes.of({ "aria-label": ariaLabel })] : []),
       EditorView.updateListener.of((u) => {
         if (u.docChanged) onChangeRef.current?.(u.state.doc.toString());
         if (u.selectionSet || u.docChanged) {

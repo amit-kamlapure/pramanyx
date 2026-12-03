@@ -591,3 +591,21 @@ def test_a_fit_adds_up_where_the_rows_live_exactly_as_the_rows_read_one_by_one_s
 def _inner_sql(graph, query):
     from pramanyx.semantic.object_query import ObjectQuery, compile_object_query
     return compile_object_query(ObjectQuery.model_validate(query), graph, dialect="duckdb").sql
+
+
+def test_a_canvas_query_written_as_sql_runs_through_the_door_with_its_values_bound(graph, db, monkeypatch):
+    """2026-12-03, the user: a query "must be editable with AI feature of NL2SQL just like in the editor" — a canvas query
+    may be a statement of one's own (`apps/calls._own_sql`): run as a person's own query is, each canvas value it names as
+    {{name}} bound by the engine, and a value it names that holds nothing refused in words, never pasted in."""
+    from pramanyx.apps import calls
+    monkeypatch.setattr("pramanyx.db.connection.open_connection_for", lambda conn: _Kept(db))
+    monkeypatch.setattr("pramanyx.dashboards.pieces.served_graph", lambda conn: graph)
+    sql = "SELECT status, COUNT(*) AS n FROM orders WHERE status = {{status}} GROUP BY status"
+    out = calls.dispatch(CONN, "sql", {"sql": sql, "values": {"status": {"kind": "text", "value": "delivered"}}})
+    assert out["ok"], out
+    r = out["result"]
+    assert r["columns"] == ["status", "n"] and r["sql"] == sql and r["dialect"] == "duckdb"
+    assert [row[0] for row in r["rows"]] == ["delivered"] and int(r["rows"][0][1]) > 0
+    refused = calls.dispatch(CONN, "sql", {"sql": sql, "values": {}})
+    assert not refused["ok"] and "{{status}}" in refused["error"]
+    assert not calls.dispatch(CONN, "sql", {"sql": "  "})["ok"]

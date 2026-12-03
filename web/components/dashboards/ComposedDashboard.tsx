@@ -1593,7 +1593,7 @@ function DashboardScenarioCompare({ element }: ComponentRenderProps<{
   const vp = view?.type === "QueryView" ? view.props as { query: string; shown: QueryShown } : null;
   const def = vp ? (spec as { queries?: Record<string, DashboardQueryDef> } | null)?.queries?.[vp.query] ?? null : null;
   const asked = (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
-  const { args } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked) : { args: null };
+  const { args } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked, n => wire.values?.[n]?.kind) : { args: null };
   const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
   const inputs: ScenarioInput[] = (p.inputs ?? []).map(n => {
     const v = wire.values?.[n];
@@ -1814,7 +1814,7 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   // what it is cut by: every filter of the canvas but the one its own click made, so what a reader picks from stays to pick
   const asked = (focus ?? []).filter(f => !key || f.source.card !== key)
     .map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
-  const { args, waiting: argsWait } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked) : { args: null, waiting: [] as string[] };
+  const { args, waiting: argsWait } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked, n => wire.values?.[n]?.kind) : { args: null, waiting: [] as string[] };
   // its row conditions that compare with a canvas value — a step a click chose — with the value put in; one holding
   // nothing yet cuts nothing, and the view says which it waits on
   const rowWait: string[] = [];

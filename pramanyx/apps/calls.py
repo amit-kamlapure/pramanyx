@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-OPS = ("query", "metric", "rows", "values", "catalog", "funnel", "cohort")
+OPS = ("query", "metric", "rows", "values", "catalog", "funnel", "cohort", "sql")
 
 #: The most rows one call returns: a page draws figures, it does not export a table (`rows` pages for more).
 MAX_ROWS = 5000
@@ -173,6 +173,8 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             if column:
                 out["by_column"] = column
         return out
+    if op == "sql":
+        return _own_sql(connection_id, args)
     if op in ("funnel", "cohort"):
         # Funnels and cohorts (`semantic/journeys.py`): worked out where the rows live, over all of them — a page, a
         # canvas query and a query view ask for one the same way, and read the same answer
@@ -283,6 +285,47 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
     said["metric"] = name
     said["governed"] = True
     return said
+
+
+def _own_sql(connection_id: str, args: dict) -> dict:
+    """A canvas query written as SQL (2026-12-03, the user: a query "must be editable with AI feature of NL2SQL just like in
+    the editor"): run as a person's own query is (`routers/dashboards._read_query`) — through the connection's own door,
+    read-only, the tables a row policy holds refused, stopped after the connection's time limit — with each canvas value
+    it reads as ``{{name}}`` bound by the engine, never pasted in. Up to `MAX_ROWS` rows come back, said when cut."""
+    from pramanyx.dashboards import pieces, queries
+    from pramanyx.db.connection import open_connection_for
+    sql = str(args.get("sql") or "").strip()
+    if not sql:
+        raise CallRefused("the query has no SQL yet")
+    run_sql, params = sql, None
+    if queries.params_of(sql):
+        try:
+            run_sql, params = queries.bind(sql, args.get("values") if isinstance(args.get("values"), dict) else {})
+        except queries.Refused as exc:
+            raise CallRefused(str(exc)) from exc
+    db = open_connection_for(connection_id)
+    try:
+        dialect = queries.dialect_of(db)
+        tables = queries.tables_of(sql, dialect)
+        try:
+            graph = pieces.served_graph(connection_id)
+        except Exception:  # noqa: BLE001 — no served graph: no row policy to hold a table back
+            graph = None
+        refusal = queries.policy_refusal(graph, tables)
+        if refusal:
+            raise CallRefused(refusal)
+        out = queries.execute(db, run_sql, max_rows=MAX_ROWS, seconds=queries.time_limit(connection_id), params=params)
+        if out["error"]:
+            raise CallRefused(str(out["error"]))
+        columns = [c if isinstance(c, str) else str((c or {}).get("name") or c) for c in out["columns"]]
+        return {"columns": columns, "rows": list(out["rows"]), "truncated": bool(out["truncated"]), "sql": sql,
+                "dialect": dialect, "caveats": list(out.get("caveats") or [])}
+    finally:
+        try:
+            db.close()
+        except Exception as exc:  # noqa: BLE001
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "a canvas query's own SQL: connection close failed", counter="apps.call")
 
 
 def _said(exc: Exception) -> str:

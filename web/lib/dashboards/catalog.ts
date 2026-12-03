@@ -181,8 +181,9 @@ export const MAX_VALUES = 8;
 export const MAX_QUERIES = 16;
 /** A governed metric; an entity's objects measured; journeys through ordered steps; members followed from their first
  *  period (`pramanyx/semantic/journeys.py`) — each worked out where the rows live; (2026-12-03) the objects themselves,
- *  each a row — the oldest orders waiting to ship. */
-export const QUERY_OPS = ["metric", "query", "funnel", "cohort", "rows"] as const;
+ *  each a row — the oldest orders waiting to ship; and (2026-12-03) a statement of one's own, `{"sql"}`, reading the
+ *  canvas's values as `{{name}}`, written in the Data tab or asked for in words. */
+export const QUERY_OPS = ["metric", "query", "funnel", "cohort", "rows", "sql"] as const;
 export const dashboardQuery = z.object({
   label: z.string().min(1).max(MAX_LABEL),
   op: z.enum(QUERY_OPS),

@@ -11,13 +11,13 @@
  *   - A query view says which query it draws, is set up in the one chart editor (`AppPartChart`, rows only), and says what
  *     a click on it does — its event: cut the canvas by what was clicked, set a value to it, or open a page filtered to it.
  */
-import { useState } from "react";
+import { useContext, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
 import { AppPartChart } from "@/components/apps/AppPartChart";
 import { Pick, Row, Words, keeping } from "@/components/dashboards/PieceSetup";
-import { pagesOf } from "@/components/dashboards/dataTab";
+import { DataTabShown, pagesOf } from "@/components/dashboards/dataTab";
 import { askedArgs, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
 import { getMetrics, type QueryShown } from "@/lib/api";
 import type { VizConfig } from "@/components/charts/vizConfig";
@@ -43,6 +43,7 @@ export function queryWords(def: DashboardQueryDef, values?: DashboardSpec["value
     const split = isValueRef(a.by) ? ` · by ${named(a.by)}` : a.by ? ` · by ${words(String(a.by).split(".").pop() ?? "")}` : a.grain ? ` · by the ${String(a.grain)} entered` : "";
     return `${words(String(a.object_type ?? ""))} funnel · ${stepWords}${split}`;
   }
+  if (def.op === "sql") return "Your own SQL";
   if (def.op === "cohort") {
     return `${words(String(a.object_type ?? ""))} cohorts · each ${words(String(a.key ?? "…").split(".").pop() ?? "")} · by ${String(a.grain ?? "month")}`;
   }
@@ -62,6 +63,7 @@ const ASKS_HINT: Record<DashboardQueryDef["op"], string> = {
   funnel: "Journeys — a session, a customer — through steps in order: how many reach each, worked out over every row.",
   cohort: "Members followed from the period they began: how many come back, and what they add up to, period by period.",
   rows: "The objects themselves, each a row: their properties, in an order, a page of them — the oldest orders waiting.",
+  sql: "A statement of your own, written in the Data tab or asked for in words: the canvas's values read as {{name}}.",
 };
 
 /** What a query asks as it starts, for each kind: a funnel over the last thirty days, twelve monthly cohorts. */
@@ -71,6 +73,7 @@ export function firstArgs(op: DashboardQueryDef["op"]): Record<string, unknown> 
   if (op === "funnel") return { steps: [], in_last: 30 };
   if (op === "cohort") return { grain: "month", cohorts: 12, periods: 12, measures: [] };
   if (op === "rows") return { columns: [], limit: 50 };
+  if (op === "sql") return { sql: "" };
   return { measures: [{ name: "count", agg: "count" }] };
 }
 
@@ -94,6 +97,7 @@ export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, conne
   // a query it cannot read, so an unfinished one is held here, said with what it lacks, and kept the moment it is whole
   // (2026-12-02: choosing Cohorts, or Objects, was refused outright — "names no entity" — and could never be set up).
   const [pending, setPending] = useState<{ name: string; def: DashboardQueryDef; lacks: string[] } | null>(null);
+  const dataTab = useContext(DataTabShown);
   const kept = spec.queries?.[name];
   if (!kept) return null;
   const held = pending && pending.name === name ? pending : null;
@@ -127,14 +131,24 @@ export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, conne
       <Row label="Asks" hint={ASKS_HINT[def.op]}>
         {/* five kinds, picked: side by side they were wider than the panel and pushed it sideways (2026-12-03) */}
         <Pick label="Asks" value={def.op} options={[{ value: "metric", label: "A metric" }, { value: "query", label: "Objects, measured" },
-          { value: "funnel", label: "A funnel" }, { value: "cohort", label: "Cohorts" }, { value: "rows", label: "Each object, a row" }]}
+          { value: "funnel", label: "A funnel" }, { value: "cohort", label: "Cohorts" }, { value: "rows", label: "Each object, a row" },
+          { value: "sql", label: "Your own SQL" }]}
           onPick={v => {
             if (!v || v === def.op) return;
             put({ ...def, op: v as DashboardQueryDef["op"], args: firstArgs(v as DashboardQueryDef["op"]) }, "what a query asks, chosen by hand");
           }} />
       </Row>
-      <AppQuerySetup connectionId={connectionId} schema={schema} name={name} op={def.op} own={{}} patch={def.args} resettable={false}
-        spec={spec} onPatch={next => put({ ...def, args: next ?? {} }, "a query's data set up by hand")} />
+      {def.op === "sql" ? (
+        <Row label="SQL" hint="Written, or asked for in words, in the Data tab's SQL editor; it runs as written there.">
+          <pre className="aug-fs-xs" style={{ margin: 0, fontFamily: "var(--font-mono)", whiteSpace: "pre-wrap", color: "var(--t2)", maxHeight: 160, overflow: "auto" }}>
+            {String(def.args.sql ?? "")}
+          </pre>
+          {dataTab && <div><Button size="xs" variant="secondary" data-testid="canvas-query-open-data" onClick={dataTab.show}>Open it in the Data tab</Button></div>}
+        </Row>
+      ) : (
+        <AppQuerySetup connectionId={connectionId} schema={schema} name={name} op={def.op} own={{}} patch={def.args} resettable={false}
+          spec={spec} onPatch={next => put({ ...def, args: next ?? {} }, "a query's data set up by hand")} />
+      )}
       <Row label="Read by" hint={readers.length ? undefined : "No view reads it yet: place a query view and choose it."}>
         <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
           {readers.length ? readers.map(k => String(spec.elements[k]?.props?.label ?? k)).join(", ") : "Nothing"}
@@ -193,7 +207,7 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
   // the rows the chart editor sets up: the query as asked with its values as they start, no canvas filter
   // set up over the rows as the canvas starts: each value at its start (a cell's cohort and month as first chosen)
   const start = (n: string) => (spec.values?.[n] as { value?: unknown } | undefined)?.value;
-  const { args } = def ? askedArgs(def, start, []) : { args: null };
+  const { args } = def ? askedArgs(def, start, [], n => spec.values?.[n]?.kind) : { args: null };
   const { answer } = useQueryAnswer(connectionId, def, args);
   const records = answer ? { columns: answer.columns, rows: answer.rows } : null;
   const shown = (p.shown ?? FIRST_SHOWN) as QueryShown;

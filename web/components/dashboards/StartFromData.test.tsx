@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FromSql, FromTables, MAX_START_TABLES, tableSql } from "@/components/dashboards/StartFromData";
 
 const api = vi.hoisted(() => ({ getCatalogTree: vi.fn(), keepDashboardQuery: vi.fn(), keepDashboard: vi.fn(), previewDashboardQuery: vi.fn() }));
+vi.mock("@/components/query/editor/SqlEditorPane", () => import("@/components/query/editor/SqlEditorPane.stand-in"));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), ...api }));
 
 const TREE = (n = 3, type = "duckdb") => ({ sections: [{ id: "s", label: "S", entries: [{ conn_id: "c", conn_type: type, schemas: [

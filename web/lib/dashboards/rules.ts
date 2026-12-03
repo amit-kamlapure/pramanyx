@@ -241,6 +241,7 @@ function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
     if (JSON.stringify(args).length > 8000) issues.push({ code: "too_large", message: `The query ${q(name)} says more than 8,000 characters.` });
     if (parsed.data.op === "metric" && typeof args.metric !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no metric.` });
     if (parsed.data.op === "query" && typeof args.object_type !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
+    if (parsed.data.op === "sql" && (typeof args.sql !== "string" || !args.sql.trim())) issues.push({ code: "bad_prop", message: `The query ${q(name)} has no SQL.` });
     if (parsed.data.op === "funnel" || parsed.data.op === "cohort") {
       const named = (v: unknown) => typeof v === "string" && v.trim() !== "";
       if (!named(args.object_type)) issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });

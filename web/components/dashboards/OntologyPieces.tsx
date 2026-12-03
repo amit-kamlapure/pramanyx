@@ -423,7 +423,7 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, q
     // asked as a view asks it, with the values its conditions read as they hold now
     const own = (wire.queries as Record<string, DashboardQueryDef> | null | undefined)?.[def.from.card];
     if (own) {
-      const { args } = askedArgs(own, n => heldNow(valueOf(n)), []);
+      const { args } = askedArgs(own, n => heldNow(valueOf(n)), [], n => values?.[n]?.kind);
       return [[name, JSON.stringify({ card: def.from.card, column: def.from.column ?? null, kind: def.kind, placed: true,
         canvas: { op: own.op, args }, ...(args ? {} : { pending: true }) })]];
     }
