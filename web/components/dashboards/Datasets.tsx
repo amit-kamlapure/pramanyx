@@ -10,6 +10,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { QueryData, bare, ended, statementHere } from "@/components/dashboards/QueryData";
+import { DATA_TAB } from "@/components/dashboards/dataTab";
 import { firstQuery } from "@/components/dashboards/CanvasQueries";
 import { toast } from "@/components/ui/toast";
 import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
@@ -22,6 +23,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SelectField } from "@/components/ui/select";
 import { QueryRefused, askForSql, getCatalogTree, keepDashboardQuery, previewDashboardQuery, type QueryPreview, type QueryShown, type QueryShownAs } from "@/lib/api";
 import { MAX_LABEL, MAX_QUERIES, MAX_VALUES, type DashboardValueDef } from "@/lib/dashboards/catalog";
@@ -760,6 +762,10 @@ export function DatasetLine({ spec, cardId, onMove }: {
  *  the dashboard on a view of its own. At the left, its datasets and the doors to more; at the right, the one chosen — its
  *  name and statement, Run and what it returns, and Keep, which carries a new statement to every chart built on it. Above,
  *  Data and the pages: a page goes back to the canvas on it. */
+/** Where the strip sits: where the canvas draws its own (`ComposedDashboard`). */
+const STRIP_TOP = 16;
+const STRIP_SIDE = 16;
+
 export function DataView({ spec, connectionId, onChange, onFollow, opened = null, openedQuery = null, pages, onPage }: {
   spec: DashboardSpec; connectionId: string; onChange: (next: DashboardSpec, note: string) => void;
   onFollow?: (name: string, def: DashboardDataset) => Promise<string[]>;
@@ -795,21 +801,25 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
   const [fresh, setFresh] = useState(0);
   const name = chosen && spec.datasets?.[chosen] ? chosen : held[0]?.[0] ?? null;
   const def = name ? spec.datasets?.[name] : undefined;
-  const title = String((spec.elements[spec.root]?.props as { title?: string } | undefined)?.title ?? "The dashboard");
   const add = (way: "table" | "sql") => { setQuery(null); setAdding(way); };
   return (
     <div data-testid="data-view" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      {/* the open tab by its fill, no underline and no rule under the strip (2026-11-20, borders are the exception) */}
-      <div role="tablist" aria-label="Data and pages" style={{ flex: "none", display: "flex", alignItems: "center", gap: 4, padding: "6px 12px" }}>
-        <Button size="xs" variant="ghost" role="tab" aria-selected data-testid="data-view-tab" style={{ background: "var(--gray-a5)" }}>
-          <Icon name="table" size={13} /> Data
-        </Button>
-        <span aria-hidden="true" style={{ width: 1, alignSelf: "stretch", margin: "4px 4px", background: "var(--b1)" }} />
-        {(pages.length ? pages : [{ name: "", label: title, hidden: false }]).map(p => (
-          <Button key={p.name || "page"} size="xs" variant="ghost" role="tab" aria-selected={false} data-testid="data-view-page" onClick={() => onPage(p.name || null)}>
-            {p.hidden && <Icon name="eyeoff" size={12} />}{p.label}
-          </Button>
-        ))}
+      {/* the same strip the canvas draws above its pages, in the same place — Data, then each page — so moving between the two
+          moves nothing but what is under it (2026-12-03, the user, of a peer product's: "absolutely clean") */}
+      <div style={{ flex: "none", padding: `${STRIP_TOP}px ${STRIP_SIDE}px 0` }}>
+        <Tabs value={DATA_TAB}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <TabsList role="tablist" aria-label="Data and pages">
+              <TabsTrigger value={DATA_TAB} data-testid="data-view-tab"><Icon name="table" size={13} /> Data</TabsTrigger>
+              {/* a dashboard of one page names it as the canvas does, "Overview" */}
+              {(pages.length ? pages : [{ name: "", label: "Overview", hidden: false }]).map(p => (
+                <TabsTrigger key={p.name || "page"} value={p.name} data-testid="data-view-page" onClick={() => onPage(p.name || null)}>
+                  {p.hidden && <Icon name="eyeoff" size={12} />}{p.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+        </Tabs>
       </div>
       <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "260px minmax(0, 1fr)" }}>
         <aside aria-label="Datasets" style={{ minHeight: 0, overflow: "auto", borderRight: "1px solid var(--divide)", padding: "10px 8px", display: "flex", flexDirection: "column", gap: 2 }}>

@@ -14,6 +14,9 @@ export interface DataTab {
 
 export const DataTabShown = createContext<DataTab | null>(null);
 
+/** The Data tab's own value in the row of pages: never a page's name. */
+export const DATA_TAB = "\u0000data";
+
 interface Holder { type: string; props?: unknown; children?: string[] }
 
 /** The dashboard's pages as a reader may open them, in order: a page hidden from readers is drawn only in the builder. */

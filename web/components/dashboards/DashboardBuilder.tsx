@@ -427,7 +427,9 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
           {/* the selection's own row while a piece or a variable is chosen; with nothing chosen, only what the canvas says of
               itself (what read cleanly, its zoom), floating at its top right — the canvas starts at the top, as the app
               screens' reference draws it (2026-12-03) */}
-          <div data-testid="builder-selection" data-idle={!wire && !named ? "" : undefined} className="aug-fs-sm"
+          {/* the canvas's selection and zoom are the canvas's: the Data view has none, as a peer product's has none (2026-12-03,
+              the user: the move between the two "a bit off, especially on the upper side of the page") */}
+          <div data-testid="builder-selection" data-idle={!wire && !named ? "" : undefined} className="aug-fs-sm" hidden={dataView}
             style={!wire && !named
               ? { position: "absolute", top: 8, right: 16, zIndex: 6, display: "flex", alignItems: "center", gap: 4, padding: "2px 4px",
                   borderRadius: 8, background: "var(--bg-1)" }

@@ -371,7 +371,8 @@ describe("with the dashboard itself drawn", () => {
     expect(screen.getByTestId("builder-setup")).not.toBeVisible();
     expect(screen.getByTestId("data-dataset")).toHaveTextContent("Ordersshop.orders");
     expect(screen.getByLabelText("The dataset's name")).toHaveValue("Orders");
-    expect(screen.getAllByTestId("data-view-page").map(b => b.textContent)).toEqual(["One", "Two"]);
+    // the same tabs the canvas draws above its pages (a tab holds its label once more, unseen, to keep its width)
+    expect(screen.getAllByTestId("data-view-page").map(b => b.querySelector("span")?.textContent)).toEqual(["One", "Two"]);
     fireEvent.click(screen.getAllByTestId("data-view-page")[1]);
     expect(screen.queryByTestId("data-view")).toBeNull();
     expect(screen.getByTestId("builder-canvas")).toBeVisible();

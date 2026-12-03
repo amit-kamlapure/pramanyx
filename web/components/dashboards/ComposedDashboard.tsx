@@ -92,7 +92,7 @@ import { chooseIn, chosenOn, filterLink, filterSource, focusOfCard, focusWords, 
 import { toast } from "@/components/ui/toast";
 import { dashboardSubject, nounOf } from "@/lib/askSubject";
 import { CardPrompt } from "@/components/dashboards/CardPrompt";
-import { DataTabShown, pagesOf } from "@/components/dashboards/dataTab";
+import { DATA_TAB, DataTabShown, pagesOf } from "@/components/dashboards/dataTab";
 import type { Pick as ChartPick } from "@/components/charts/selection";
 import { AddRowPiece } from "@/components/dashboards/AddRowPiece";
 import { QueryFiltersPiece, QueryNarrowingProvider, readsTable, useQueryNarrowing, type FilterColumn } from "@/components/dashboards/QueryFilters";
@@ -555,17 +555,17 @@ function PageName({ label, onDone }: { label: string; onDone: (next: string | nu
   );
 }
 
-/** The builder's Data tab, first in the row of pages (2026-11-19): the data that backs the dashboard, on a view of its own. */
+/** The builder's Data tab, first in the row of pages (2026-11-19): the data that backs the dashboard, on a view of its own —
+ *  a tab as the pages are, the same one the Data view draws, so moving between the two moves nothing above them
+ *  (2026-12-03, the user, of a peer product's: "absolutely clean"). */
 function DataTabDoor() {
   const dataTab = useContext(DataTabShown);
   if (!dataTab) return null;
   return (
-    <>
-      <Button size="xs" variant="ghost" data-testid="dashboard-data-tab" title="The data this dashboard's charts are built on" onClick={dataTab.show}>
-        <Icon name="table" size={13} /> Data
-      </Button>
-      <span aria-hidden="true" style={{ width: 1, alignSelf: "stretch", margin: "4px 2px", background: "var(--b1)" }} />
-    </>
+    <TabsTrigger value={DATA_TAB} data-testid="dashboard-data-tab" title="The data this dashboard's charts are built on"
+      onClick={dataTab.show}>
+      <Icon name="table" size={13} /> Data
+    </TabsTrigger>
   );
 }
 
@@ -586,10 +586,10 @@ function DashboardTabs({ element, children, bindings }: ComponentRenderProps<{ v
   const [took, setTook] = useState(0);
   if (asked && asked.n !== took) { setTook(asked.n); if (tabs.some(t => t.name === asked.name)) setOpen(asked.name); }
   return (
-    <Tabs value={shown} onValueChange={v => setOpen(String(v))}>
+    <Tabs value={shown} onValueChange={v => { if (v !== DATA_TAB) setOpen(String(v)); }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-        <DataTabDoor />
         <TabsList>
+          <DataTabDoor />
           {tabs.map(t => (renaming === t.key
             ? <PageName key={t.key} label={t.label} onDone={next => { setRenaming(null); if (next) pages?.rename(t.key, next); }} />
             : (
@@ -639,8 +639,8 @@ function FirstPageDoor() {
   return (
     <Tabs value="overview">
       <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-        <DataTabDoor />
         <TabsList>
+          <DataTabDoor />
           <TabsTrigger value="overview" data-testid="dashboard-only-page">Overview</TabsTrigger>
         </TabsList>
         <Button size="icon-xs" variant="ghost" aria-label="Add a page" title="Add a page" data-testid="dashboard-add-first-page"
