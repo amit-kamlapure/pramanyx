@@ -87,3 +87,10 @@ describe("a query written as SQL", () => {
     expect(askedArgs(def, () => "Houston TX", [], () => "text").args).toEqual({ sql: def.args.sql, values: { centre: { kind: "text", value: "Houston TX" } } });
   });
 });
+
+describe("a figure's own number", () => {
+  it("is written to the digits that read: whole from 100, one decimal from 10, two below (2026-12-03: 7,142.243)", async () => {
+    const { formatFigureNumber } = await import("@/lib/format");
+    expect([7142.243, 42.18, 3.14159, 10089, -0.5].map(formatFigureNumber)).toEqual(["7,142", "42.2", "3.14", "10,089", "-0.5"]);
+  });
+});
