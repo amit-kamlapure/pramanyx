@@ -24,7 +24,7 @@ vi.mock("@/lib/objectTypes", async original => ({
   ...(await original<typeof import("@/lib/objectTypes")>()),
   getProcesses: vi.fn(async () => ({ processes: [] })),
   getObjectType: vi.fn(async (name: string) => ({
-    path: "object_type", id: name, object_type: name, links: [], segments: [],
+    path: "object_type", id: name, object_type: name, links: [], segments: name === "Order" ? ["complete_orders"] : [],
     properties: name === "Event"
       ? [prop("session_id", "key", "VARCHAR"), prop("event_type", "dimension", "VARCHAR"), prop("traffic_source", "dimension", "VARCHAR"),
          prop("created_at", "timestamp", "TIMESTAMP")]
@@ -273,5 +273,15 @@ describe("a map's metric set, set up by hand (2026-12-03, Fulfilment Ops Command
       patch={{ metric: "return_rate", by: ["centre.name"], counts: [{ name: "order_count", object_type: "Order", agg: "count" }] }} />);
     await choose(await within(await screen.findByTestId("metric-count")).findByLabelText("Counted on"), "created_at");
     expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ counts: [{ name: "order_count", object_type: "Order", agg: "count", time: "created_at" }] }));
+  });
+
+  it("keeps objects measured to a segment the ontology defines, by its name (2026-12-03)", async () => {
+    const onPatch = vi.fn();
+    render(<AppQuerySetup connectionId="c1" name="history" op="query" own={{}} resettable={false} onPatch={onPatch}
+      patch={{ object_type: "Order", measures: [{ name: "units", agg: "count" }] }} />);
+    const pick = await screen.findByLabelText("Segment");
+    expect(optionsOf(pick).map(o => o.text)).toEqual(["Every one", "complete orders"]);
+    await choose(pick, "complete_orders");
+    await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ object_type: "Order", segment: "complete_orders" })));
   });
 });

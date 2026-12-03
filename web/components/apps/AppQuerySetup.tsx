@@ -109,9 +109,18 @@ function ObjectRows({ connectionId, schema, args, put }: {
     <>
       <Row label="Reads" hint="The objects it measures. Another entity starts its measures, groups and conditions again.">
         <Pick label="Reads" value={entity} options={keeping(entities, entity)}
-          onPick={v => put({ object_type: v, measures: [{ name: measures[0]?.name ?? "count", agg: "count" }], by: [], time: "", filters: [] })} />
+          onPick={v => put({ object_type: v, measures: [{ name: measures[0]?.name ?? "count", agg: "count" }], by: [], time: "", filters: [], segment: null })} />
       </Row>
       {ef && "problem" in ef && <Said>{ef.problem}</Said>}
+      {/* a segment the ontology defines — completed order lines — kept to by name, never written again as conditions
+          (2026-12-03, Pricing what-if rebuilt by hand: the query read "complete order items", and nothing here chose one) */}
+      {fields && fields.segments.length > 0 && (
+        <Row label="Kept to" testid="app-query-segment" hint={args.segment ? "Only the segment's objects, as the ontology defines it." : "Every object it reads, or a segment the ontology defines."}>
+          <Pick label="Segment" value={String(args.segment ?? "")} none="Every one"
+            options={keeping(fields.segments.map(sg => ({ value: sg, label: words(sg) })), String(args.segment ?? ""))}
+            onPick={v => put({ segment: v || null })} />
+        </Row>
+      )}
       {fields && measures.map((m, i) => (
         <div key={`${m.name}-${i}`} data-testid="app-query-measure">
           <Row label={`Measure · ${words(m.name)}`}
