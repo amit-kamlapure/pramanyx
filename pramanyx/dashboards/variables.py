@@ -12,6 +12,8 @@ knows is checked here before a spec is kept: that the property a value reads off
 """
 from __future__ import annotations
 
+import json
+
 from typing import Any, Optional
 
 def _named(spec: Any, key: str) -> dict:
@@ -135,8 +137,16 @@ def _queries_unread(spec: Any, queried: dict) -> list[str]:
     placed = {str((el or {}).get("props", {}).get("card") or "") for el in _named(spec, "elements").values()
               if isinstance(el, dict) and el.get("type") == "Card"}
     said: list[str] = []
+    #: 2026-12-03 — or one of the canvas's own named queries (a fit's slope read into a scenario's formulas)
+    named = _named(spec, "queries")
     for name, v in queried.items():
         cid = str(v.get("card") or "")
+        if cid in named:
+            q = named[cid] if isinstance(named[cid], dict) else {}
+            reads = json.dumps(q.get("args") or {})
+            if f'"value_from": "{name}"' in reads:
+                said.append(f'The value "{name}" reads the query "{cid}", which reads "{name}" itself: it would wait on itself.')
+            continue
         card = get_card(cid) if cid else None
         render = getattr(card, "render", None) if card is not None else None
         if card is None or cid not in placed or not (getattr(card, "sql", "") or "").strip() \

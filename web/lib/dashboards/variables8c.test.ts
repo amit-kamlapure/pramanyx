@@ -126,6 +126,13 @@ describe("a value read from a query", () => {
     expect(wiring(desk()).values.top).toEqual({ by: "query", card: "c-top", kind: "text" });
   });
 
+  it("may read one of the canvas's own named queries (2026-12-03, Pricing What-if: a fit's slope)", () => {
+    const own = desk() as typeof desk extends () => infer T ? T & { queries?: Record<string, unknown> } : never;
+    own.queries = { fit: { label: "Price response", op: "query", args: { object_type: "Order", measures: [{ agg: "count", name: "n" }] } } };
+    own.values!.slope = { label: "Slope", kind: "number", from: { by: "query", card: "fit", column: "slope" } };
+    expect(issues(own).join(" ")).not.toContain('The value "slope" reads the query');
+  });
+
   it("is the first row's value of its column, as its kind — or why it cannot be", () => {
     const run = { columns: ["country", "n"], rows: [["China", "480"], ["Brasil", "235"]], error: null };
     expect(queryValue("text", null, run)).toEqual({ value: "China" });

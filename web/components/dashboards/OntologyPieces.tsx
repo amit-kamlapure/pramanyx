@@ -51,7 +51,9 @@ import { choicesOf, doorConditions, isRefused, pieceSet, readSet, readsItself, t
 import { valuesFed } from "@/lib/dashboards/globalFilters";
 import { useMarkRead } from "@/components/dashboards/readSlot";
 import { queryValue, typedValue, valueFits, valueWords, valuesFor, valuesRead } from "@/lib/dashboards/values";
-import { queryMetric, runCard, type MetricQueryAsk, type MetricQueryResult } from "@/lib/api";
+import { appCall, queryMetric, runCard, type MetricQueryAsk, type MetricQueryResult } from "@/lib/api";
+import { askedArgs, heldNow } from "@/components/dashboards/QueryViewPiece";
+import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import { countNoun, formatCount, formatDateTime, formatFigure, isNumericType, pct } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { objectHref } from "@/lib/objectLinks";
@@ -415,13 +417,21 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
   // with the values it reads as the page holds them now; again whenever one of them changes
   const queryAsks = useMemo(() => Object.fromEntries(Object.entries(values ?? {}).flatMap(([name, def]): [string, string][] => {
     if (def.from?.by !== "query") return [];
+    // one of the canvas's own named queries (2026-12-03, Pricing What-if: a fit's slope, read into a scenario's formulas) —
+    // asked as a view asks it, with the values its conditions read as they hold now
+    const own = (wire.queries as Record<string, DashboardQueryDef> | null | undefined)?.[def.from.card];
+    if (own) {
+      const { args } = askedArgs(own, n => heldNow(valueOf(n)), []);
+      return [[name, JSON.stringify({ card: def.from.card, column: def.from.column ?? null, kind: def.kind, placed: true,
+        canvas: { op: own.op, args }, ...(args ? {} : { pending: true }) })]];
+    }
     const sql = cardSql?.(def.from.card);
     const names = valuesRead(sql);
     const now = names.length ? valuesFor(names, values, valueOf) : { values: {} };
     return [[name, JSON.stringify({ card: def.from.card, column: def.from.column ?? null, kind: def.kind, placed: sql !== undefined,
       ...("values" in now ? { sent: now.values } : "refused" in now ? { refused: now.refused }
         : "waiting" in now ? { pending: true, waiting: now.waiting } : { pending: true }) })]];
-  })), [values, cardSql, valueOf]);
+  })), [values, cardSql, valueOf, wire.queries]);
   waitsRef.current = Object.fromEntries(Object.entries(queryAsks).flatMap(([name, asked]) => {
     const w = (JSON.parse(asked) as { waiting?: string }).waiting;
     return w ? [[name, w]] : [];
@@ -433,11 +443,23 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
       const at = `${asked}|${tick}`;
       if (queried[name]?.asked === at) continue;
       const ask = JSON.parse(asked) as { card: string; column: string | null; kind: string; placed: boolean;
-        sent?: Record<string, { kind: string; value: unknown }>; refused?: string; pending?: boolean };
+        sent?: Record<string, { kind: string; value: unknown }>; refused?: string; pending?: boolean;
+        canvas?: { op: string; args: unknown } };
       if (ask.pending) continue;
       if (!ask.placed || ask.refused) {
         const refused = ask.refused ?? "The query it reads is not a card this dashboard places.";
         setQueried(prev => ({ ...prev, [name]: { asked: at, value: null, refused } }));
+        continue;
+      }
+      if (ask.canvas) {
+        appCall(connectionId ?? "", ask.canvas.op, ask.canvas.args)
+          .then(out => {
+            if (!alive) return;
+            const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][] };
+            setQueried(prev => ({ ...prev, [name]: { asked: at, ...withValue(out.ok ? queryValue(ask.kind, ask.column, r)
+              : { refused: out.error ?? "The query was refused." }) } }));
+          })
+          .catch(e => { if (alive) setQueried(prev => ({ ...prev, [name]: { asked: at, value: null, refused: (e as Error).message || "The query could not be run." } })); });
         continue;
       }
       runCard(ask.card, null, Object.keys(ask.sent ?? {}).length ? { values: ask.sent } : {})

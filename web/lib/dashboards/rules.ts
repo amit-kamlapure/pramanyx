@@ -374,9 +374,10 @@ function checkWiring(spec: WireSpec, sound: Map<string, { type: ComponentName; p
       if (v.kind !== "number") issues.push({ code: "bad_prop", message: `The value ${q(name)} ${verb} a set, so it holds a number — not ${KIND_WORDS[v.kind]}.` });
       if (!setNamesOf(spec).includes(v.from.set)) issues.push({ code: "bad_prop", message: `The value ${q(name)} ${verb} the set ${q(v.from.set)}, which this dashboard does not hold.` });
     } else if (v.from?.by === "query") {
-      // Arc AP-8c — a query of the dashboard's own: a card it places
+      // Arc AP-8c — a query of the dashboard's own: a card it places, or (2026-12-03) one of the canvas's named queries
       const card = v.from.card;
-      if (!Object.values(spec.elements).some(el => el?.type === "Card" && el.props?.card === card)) {
+      const named = !!(spec as { queries?: Record<string, unknown> | null }).queries?.[card];
+      if (!named && !Object.values(spec.elements).some(el => el?.type === "Card" && el.props?.card === card)) {
         issues.push({ code: "bad_prop", message: `The value ${q(name)} reads the query ${q(card)}, which this dashboard does not place.` });
       }
       if (v.kind === "days") issues.push({ code: "bad_prop", message: `The value ${q(name)} reads a query, and a query's value is a number, not days. Make it a number.` });

@@ -729,7 +729,7 @@ function ConditionDays({ value, onDays }: { value: number; onDays: (n: number) =
 /** A value's setup (Arc AP-8): its name, what it holds (days, a number, words, a day), where it comes from (you; the
  *  reader on the page, from choices you offer or as they type; a set's count; the chosen object's property), what it
  *  holds now, and everything that reads it. */
-export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", schema, cardReads, cardTitle, onRenamed, queryCards = [] }: {
+export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", schema, cardReads, cardTitle, onRenamed, queryCards: placedCards = [] }: {
   spec: DashboardSpec; name: string; onChange: Change; onGone: () => void;
   connectionId?: string; schema?: string;
   cardReads?: (cardId: string) => string[]; cardTitle?: (cardId: string) => string | undefined;
@@ -738,6 +738,9 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
   /** The name a value has after a rename moved it — the setup follows it. */
   onRenamed?: (name: string) => void;
 }) {
+  // the person's own query cards the canvas places, and (2026-12-03) the canvas's own named queries — a fit's slope
+  const queryCards = [...placedCards, ...Object.entries((spec as { queries?: Record<string, { label?: string }> | null }).queries ?? {})
+    .map(([id, q]) => ({ id, title: `${q.label || id} · the canvas's query` }))];
   const v = spec.values?.[name];
   const boxed = Array.isArray(v?.value) ? v.value.join(", ") : typeof v?.value === "boolean" ? (v.value ? "yes" : "no") : String(v?.value ?? "");
   const [text, setText] = useState(boxed);
