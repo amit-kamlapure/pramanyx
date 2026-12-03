@@ -10,7 +10,9 @@ const prop = (name: string, role: string, data_type: string, is_key = false) =>
 const link = (name: string, to: string, to_name: string, kind: "to-one" | "to-many") => ({ name, to, to_name, kind, traversable: true });
 const TYPES: Record<string, unknown> = {
   Order: { id: "Order", object_type: "order", segments: [], properties: [prop("order_id", "key", "BIGINT", true), prop("status", "dimension", "VARCHAR")],
-    links: [link("order_to_order_item", "OrderItem", "Order Line", "to-many")] },
+    links: [link("order_to_order_item", "OrderItem", "Order Line", "to-many")],
+    derived: { segments: [], metrics: [], properties: [{ name: "dispatch_lag_days", kind: "property", source: "process", description: "", usable: true },
+      { name: "broken_lag", kind: "property", source: "process", description: "", usable: false }] } },
   OrderItem: { id: "OrderItem", object_type: "order_item", segments: [], properties: [prop("id", "key", "BIGINT", true), prop("status", "dimension", "VARCHAR")],
     links: [link("order_item_to_order", "Order", "Order", "to-one"), link("order_item_to_inventory_item", "InventoryItem", "Inventory Unit", "to-one")] },
   InventoryItem: { id: "InventoryItem", object_type: "inventory_item", segments: [], properties: [prop("id", "key", "BIGINT", true), prop("product_brand", "dimension", "VARCHAR")],
@@ -39,5 +41,13 @@ describe("what an object reaches through many", () => {
     // never back to the order itself, and never a group's field
     expect(members.some(m => m.path.includes("order_item_to_order."))).toBe(false);
     expect(ef.fields.some(f => f.path.startsWith("order_to_order_item."))).toBe(false);
+  });
+});
+
+describe("what a process derives on an object", () => {
+  it("is offered as one of its numbers, when it can be read", async () => {
+    const ef = await entityFields("Order", "c-derived");
+    expect(ef.fields.find(f => f.path === "dispatch_lag_days")).toMatchObject({ role: "measure", type: "DOUBLE" });
+    expect(ef.fields.some(f => f.path === "broken_lag")).toBe(false);
   });
 });

@@ -178,7 +178,11 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
       }
       const offered = new Set<string>();
       const once = members.filter(m => (offered.has(m.path) ? false : (offered.add(m.path), true)));
-      return { fields: [...own(type.properties), ...linked.flat()], members: once, segments: [...new Set([...(type.segments ?? []), ...derived, ...overdue])],
+      // the properties a process derives on it — an order's dispatch lag in days — read as any of its numbers (2026-12-03:
+      // Fulfilment Ops Command averages them by week, and the setup offered none)
+      const derivedProps: EntityField[] = (type.derived?.properties ?? []).filter(d => d.usable)
+        .map(d => ({ path: d.name, label: propertyLabel("", d.name), role: "measure", type: "DOUBLE", unit: "" }));
+      return { fields: [...own(type.properties), ...derivedProps, ...linked.flat()], members: once, segments: [...new Set([...(type.segments ?? []), ...derived, ...overdue])],
         links: toOne.map(l => ({ name: l.name, to: l.to })), offeredFor: Object.fromEntries(links.map(l => [l.to, l.name])),
         reaches: type.links.filter(l => l.traversable).map(l => ({ name: l.name, to: l.to, toName: l.to_name || words(l.to), kind: l.kind })) };
     })();
