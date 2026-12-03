@@ -399,8 +399,8 @@ export function ObjectSearchPiece({ entity, path, label }: { entity: string; pat
       <Title title={label} />
       <Input aria-label={label} placeholder={`Words in the ${words(path)}`} value={text} onChange={e => setText(e.target.value)} />
       <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-        {held ? `Every ${noun.toLowerCase().replace(/s$/, "")} piece shows those whose ${words(path)} holds “${held}” — for you only.`
-          : `Narrows every piece over ${noun.toLowerCase()}, for you only.`}
+        {held ? `Every ${noun.toLowerCase().replace(/s$/, "")} module shows those whose ${words(path)} holds “${held}” — for you only.`
+          : `Narrows every module over ${noun.toLowerCase()}, for you only.`}
       </div>
     </Frame>
   );

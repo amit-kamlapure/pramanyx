@@ -555,10 +555,10 @@ function checkStructure(sound: Map<string, { type: ComponentName; props: Obj; ch
       }
     } else {
       if (sections.length) {
-        issues.push({ code: "bad_child", elementKey: key, message: `${what} holds ${list(sections.map(q))} and is not laid out. A section holds pieces, or is laid out in columns, rows or tabs of sections.` });
+        issues.push({ code: "bad_child", elementKey: key, message: `${what} holds ${list(sections.map(q))} and is not laid out. A section holds modules, or is laid out in columns, rows or tabs of sections.` });
       }
       if (!p.title) {
-        issues.push({ code: "bad_prop", elementKey: key, message: `${what} has no title. A section that holds pieces says what it holds; only one split into sections goes without.` });
+        issues.push({ code: "bad_prop", elementKey: key, message: `${what} has no title. A section that holds modules says what it holds; only one split into sections goes without.` });
       }
     }
     const parent = parentOf.get(key);
@@ -672,7 +672,7 @@ export function checkDashboardSpec(spec: unknown): DashboardCheck {
   const extra = Object.keys(spec).filter(k => !["root", "elements", "state", "sets", "values", "datasets", "queries"].includes(k));
   if (extra.length) {
     issues.push({ code: "not_a_spec",
-      message: `The spec carries ${list(extra.map(q))}. It holds "root", "elements", "state", the "sets" and "values" its pieces read, the "datasets" its charts are built on and the "queries" its views draw.` });
+      message: `The spec carries ${list(extra.map(q))}. It holds "root", "elements", "state", the "sets" and "values" its modules read, the "datasets" its charts are built on and the "queries" its views draw.` });
   }
   checkDatasets(spec.datasets, issues);
   checkQueries(spec, issues);
@@ -853,7 +853,7 @@ export function checkDashboardSpec(spec: unknown): DashboardCheck {
     const follows = el.props.follows as string;
     if (!CHOOSERS.includes(sound.get(follows)?.type as PieceName) && choices.get(follows)?.kind !== "chosen") {
       issues.push({ code: "bad_prop", elementKey: key,
-        message: `The object detail ${q(key)} follows ${q(follows)}, which is neither a piece a click chooses in nor an object a click chooses.` });
+        message: `The object detail ${q(key)} follows ${q(follows)}, which is neither a module a click chooses in nor an object a click chooses.` });
     }
   }
 

@@ -14,6 +14,7 @@
 import { useContext, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/components/ui/icon";
 import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
 import { AppPartChart } from "@/components/apps/AppPartChart";
 import { Pick, Row, Words, keeping } from "@/components/dashboards/PieceSetup";
@@ -201,6 +202,7 @@ export function carriedShown(shown: QueryShown, from: DashboardQueryDef | null, 
 export function QueryViewSetup({ p, spec, connectionId, set }: {
   p: Props; spec: DashboardSpec; connectionId: string; set: (patch: Props, note: string) => void;
 }) {
+  const dataTab = useContext(DataTabShown);
   const name = String(p.query ?? "");
   const def = spec.queries?.[name] ?? null;
   const queries = Object.entries(spec.queries ?? {}).map(([value, d]) => ({ value, label: d.label }));
@@ -208,7 +210,9 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
   // set up over the rows as the canvas starts: each value at its start (a cell's cohort and month as first chosen)
   const start = (n: string) => (spec.values?.[n] as { value?: unknown } | undefined)?.value;
   const { args } = def ? askedArgs(def, start, [], n => spec.values?.[n]?.kind) : { args: null };
-  const { answer } = useQueryAnswer(connectionId, def, args);
+  // any answer of the query the canvas already holds will do: the editor sets up its columns, whatever a reader picked
+  // (2026-12-03: it asked again with each value's start, and a slow query held the editor ~35 s)
+  const { answer } = useQueryAnswer(connectionId, def, args, { anyAnswer: true });
   const records = answer ? { columns: answer.columns, rows: answer.rows } : null;
   const shown = (p.shown ?? FIRST_SHOWN) as QueryShown;
   const viz = (p.viz ?? {}) as VizConfig;
@@ -221,11 +225,16 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
   return (
     <>
       <Row label="Label"><Words label="Label" value={String(p.label ?? "")} max={MAX_LABEL} onSave={v => set({ label: v }, "a query view's label written by hand")} /></Row>
-      <Row label="Query" hint="One of the canvas's named queries, set up in Variables ▸ Queries. Changed there, every view that reads it changes.">
+      <Row label="Query" hint="One of the canvas's queries: its SQL is in the Data tab. Changed there, every view that reads it changes.">
         <Pick label="Query" value={name} options={queries} onPick={v => {
           const carried = carriedShown(shown, def, spec.queries?.[v] ?? null);
           set(carried ? { query: v, shown: carried } : { query: v, shown: FIRST_SHOWN, viz: null }, "a query view's query chosen by hand");
         }} />
+        {def && dataTab?.showQuery && (
+          <div><Button size="xs" variant="ghost" data-testid="query-view-open-sql" onClick={() => dataTab.showQuery?.(name)}>
+            <Icon name="sql" size={13} /> Open its SQL
+          </Button></div>
+        )}
       </Row>
       {def && (
         <div data-testid="query-view-chart-setup" style={{ borderTop: "1px solid var(--b0)" }}>
@@ -238,7 +247,7 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
         hint={click?.do === "filter" || click?.do === "page"
           ? cuts ? "A click on a mark or a row cuts the canvas by it; a second click on it lets go."
             : "Only a view drawn along what its query is grouped by can cut the canvas: group the query, and draw it along that."
-          : click?.do === "value" ? "A click on a mark or a row sets the value to what was clicked: every query and piece reading it asks again."
+          : click?.do === "value" ? "A click on a mark or a row sets the value to what was clicked: every query and module reading it asks again."
             : click?.do === "values" ? "A click on a mark, a cell or a row sets each value to its column of what was clicked — a heatmap's cell, its cohort and its period at once."
               : "Nothing happens when it is clicked."}>
         {/* a picker, not a row of buttons: five choices ran past the setup's edge (2026-12-03: "Set values" unseen) */}
@@ -276,7 +285,7 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
         )}
         {(!values.length || pages.length < 2) && (
           <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-            {!values.length ? "To set a value on click, add one in Variables ▸ Values. " : ""}{pages.length < 2 ? "To open a page on click, add a second page." : ""}
+            {!values.length ? "To set a value on click, add one in Variables. " : ""}{pages.length < 2 ? "To open a page on click, add a second page." : ""}
           </div>
         )}
       </Row>

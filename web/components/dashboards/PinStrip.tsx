@@ -47,10 +47,10 @@ export function PinStrip({ pin, spec, busy, onRepin }: {
         <span style={{ color: "var(--amb4)", display: "inline-flex" }}><Icon name="warning" size={14} /></span>
         <span>
           {pin.pinned
-            ? <>Composed against release {numberOf(pin.pinned)}; its pieces read {now}.{" "}
+            ? <>Composed against release {numberOf(pin.pinned)}; its modules read {now}.{" "}
                 {pin.changes.length ? `${pin.changes.length === 1 ? "One change" : `${pin.changes.length} changes`} since touch what they read:`
                   : "Nothing they read has changed since."}</>
-            : <>Not pinned to a release; its pieces read {now}.</>}
+            : <>Not pinned to a release; its modules read {now}.</>}
         </span>
         <span style={{ marginLeft: "auto" }}>{repin}</span>
       </div>

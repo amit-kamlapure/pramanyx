@@ -9,7 +9,7 @@
  * dashboard card are drawn by (`shapeAnswer`, `queryChartSpec`). A click on a mark or a row is its event, handed to the
  * canvas, which cuts itself, sets a value or opens a page.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { SqlResultTable } from "@/components/AugTable";
 import { VegaChart } from "@/components/charts/vega/VegaChart";
@@ -79,25 +79,68 @@ export function askedArgs(def: DashboardQueryDef, valueOf: (name: string) => unk
 }
 
 /** Ask a named query, again whenever what it is asked with changes. */
-export function useQueryAnswer(connectionId: string, def: DashboardQueryDef | null, args: Arg | null):
+/** Each query's answers, kept for the canvas (2026-12-03, the user: "the Viz editor load takes a lot of time… Do we need
+ *  cache all the data/SQL outputs to let the dashboard function superfast?"): an answer is asked once for what was asked
+ *  — the connection, the kind and the arguments — and shared by every view and the editor that ask the same, for
+ *  `ANSWER_KEEP_MS`. One asked while it is on its way waits for it rather than going out again. "Read just now" lets
+ *  every kept answer go (`forgetAnswers`), and each view asks again. */
+const ANSWER_KEEP_MS = 10 * 60_000;
+type Got = { answer: QueryAnswer | null; error: string; at: number };
+const ANSWERS = new Map<string, Got>();
+const ASKING = new Map<string, Promise<Got>>();
+/** The last key answered for each query as written — what the editor reads when any answer of it will do. */
+const LATEST = new Map<string, string>();
+let epoch = 0;
+const listeners = new Set<() => void>();
+
+/** Let every kept answer go: each view reading one asks again (the canvas's "Read just now"). */
+export function forgetAnswers(): void {
+  ANSWERS.clear(); LATEST.clear(); epoch++;
+  listeners.forEach(l => l());
+}
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
+const epochNow = () => epoch;
+
+function asked(key: string, written: string): Promise<Got> {
+  const kept = ANSWERS.get(key);
+  if (kept && Date.now() - kept.at < ANSWER_KEEP_MS) return Promise.resolve(kept);
+  const going = ASKING.get(key);
+  if (going) return going;
+  const [conn, op, args] = JSON.parse(key) as [string, string, Arg];
+  const p = appCall(conn, op, args).then((out): Got => {
+    if (!out.ok) return { answer: null, error: out.error ?? "The query was refused.", at: Date.now() };
+    const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[]; said?: unknown;
+      units?: Record<string, string> };
+    return { error: "", at: Date.now(), answer: { columns: r.columns ?? [], rows: r.rows ?? [], byColumn: r.by_column ?? null, unfollowed: r.unfollowed ?? [],
+      said: Array.isArray(r.said) ? r.said.map(String) : [], units: r.units ?? {} } };
+  }).then(got => {
+    ASKING.delete(key);
+    // a refusal is not kept: asked again, it may read
+    if (got.answer) { ANSWERS.set(key, got); LATEST.set(written, key); }
+    return got;
+  }, (e: unknown): Got => { ASKING.delete(key); return { answer: null, error: (e as Error)?.message ?? String(e), at: Date.now() }; });
+  ASKING.set(key, p);
+  return p;
+}
+
+/** A query's answer as asked — the one kept for it when there is one, at once. With `anyAnswer`, any answer kept for the
+ *  same query will do (the chart editor reads its columns, whatever a reader picked on the canvas). */
+export function useQueryAnswer(connectionId: string, def: DashboardQueryDef | null, args: Arg | null, opts: { anyAnswer?: boolean } = {}):
   { answer: QueryAnswer | null; error: string; reading: boolean } {
-  const key = def && args ? JSON.stringify([connectionId, def.op, args]) : "";
-  const [got, setGot] = useState<{ key: string; answer: QueryAnswer | null; error: string } | null>(null);
+  const ep = useSyncExternalStore(subscribe, epochNow, epochNow);
+  const written = def ? JSON.stringify([connectionId, def.op, def.args]) : "";
+  const own = def && args ? JSON.stringify([connectionId, def.op, args]) : "";
+  const latest = opts.anyAnswer && written ? LATEST.get(written) : undefined;
+  const key = latest && ANSWERS.has(latest) ? latest : own;
+  const kept = key ? ANSWERS.get(key) : undefined;
+  const [got, setGot] = useState<{ key: string; ep: number; answer: QueryAnswer | null; error: string } | null>(null);
   useEffect(() => {
     if (!key) return;
     let live = true;
-    const [conn, op, asked] = JSON.parse(key) as [string, string, Arg];
-    appCall(conn, op, asked).then(out => {
-      if (!live) return;
-      if (!out.ok) { setGot({ key, answer: null, error: out.error ?? "The query was refused." }); return; }
-      const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][]; by_column?: { table: string; column: string }; unfollowed?: string[]; said?: unknown;
-        units?: Record<string, string> };
-      setGot({ key, error: "", answer: { columns: r.columns ?? [], rows: r.rows ?? [], byColumn: r.by_column ?? null, unfollowed: r.unfollowed ?? [],
-        said: Array.isArray(r.said) ? r.said.map(String) : [], units: r.units ?? {} } });
-    });
+    void asked(key, written).then(g => { if (live) setGot({ key, ep, answer: g.answer, error: g.error }); });
     return () => { live = false; };
-  }, [key]);
-  const now = got && got.key === key ? got : null;
+  }, [key, written, ep]);
+  const now = got && got.key === key && got.ep === ep ? got : kept && Date.now() - kept.at < ANSWER_KEEP_MS ? { answer: kept.answer, error: "" } : null;
   return { answer: now?.answer ?? null, error: now?.error ?? "", reading: !!key && !now };
 }
 

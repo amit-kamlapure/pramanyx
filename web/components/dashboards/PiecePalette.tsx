@@ -39,8 +39,8 @@ export function PiecePalette({ onPickUp }: {
     .filter(g => g.pieces.length);
   return (
     <div data-testid="piece-palette" style={{ display: "flex", flexDirection: "column", gap: 10, padding: "8px 10px" }}>
-      <Input aria-label="Find a piece" placeholder="Find a piece" value={find} onChange={e => setFind(e.target.value)} />
-      <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Drag a piece onto the canvas, or click it, then click where it goes.</div>
+      <Input aria-label="Find a module" placeholder="Find a module" value={find} onChange={e => setFind(e.target.value)} />
+      <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Drag a module onto the canvas, or click it, then click where it goes.</div>
       {withUniqueKeys(groups, g => g.group).map(([gk, g]) => (
         <div key={gk} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <div className="aug-label" style={{ color: "var(--t3)" }}>{g.group}</div>
@@ -63,7 +63,7 @@ export function PiecePalette({ onPickUp }: {
           </div>
         </div>
       ))}
-      {!groups.length && <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>No piece is called that.</div>}
+      {!groups.length && <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>No module is called that.</div>}
     </div>
   );
 }

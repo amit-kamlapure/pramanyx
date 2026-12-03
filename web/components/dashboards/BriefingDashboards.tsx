@@ -27,6 +27,7 @@
  * what is chosen, the rail folded to its icons until Done. Every change there is drawn at once and kept as one version
  * a moment after a burst of them, with undo and redo. No model; a change asked in words is the one exception, as here.
  */
+import { forgetAnswers } from "@/components/dashboards/QueryViewPiece";
 import { DASHBOARD_CHANGED } from "@/components/chat/DashboardChangeCard";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
@@ -577,7 +578,7 @@ function NewDashboard({ connectionId, schema, sym, onKept, onClose, onBusy }: {
             </Button>
             <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>
               {!name.trim() ? "Name it." : !purpose.trim() ? "Say what it is for — it becomes the dashboard's first note."
-                : "Then add cards, findings and pieces from the toolbar. No model is asked."}
+                : "Then add cards, findings and modules from the toolbar. No model is asked."}
             </span>
           </span>
         </div>
@@ -1679,7 +1680,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
                   <span className="aug-fs-sm" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                     <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <b style={{ fontWeight: 600 }}>Previewing as {groups.find(g => g.id === previewing)?.name ?? previewing}.</b>
-                      Each piece reads what you and a member of it may both see; nothing is run or changed.
+                      Each module reads what you and a member of it may both see; nothing is run or changed.
                       <Button size="xs" variant="ghost" onClick={() => previewAsGroup("")}>Stop previewing</Button>
                     </span>
                     {heldBack.length ? withUniqueKeys(heldBack, w => w).map(([k, w]) => (
@@ -1741,8 +1742,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // The ontology release the pieces read, said once beside the period (a dashboard's own strip speaks only to warn).
   const releaseChip = data?.ontology?.current ? (
     <Chip title={data.ontology.pinned && data.ontology.pinned !== data.ontology.current
-      ? `Its pieces read release ${numberOf(data.ontology.current)}; it was composed against ${numberOf(data.ontology.pinned)}`
-      : "The ontology release its pieces read, the one it was composed against"}>
+      ? `Its modules read release ${numberOf(data.ontology.current)}; it was composed against ${numberOf(data.ontology.pinned)}`
+      : "The ontology release its modules read, the one it was composed against"}>
       Ontology release {numberOf(data.ontology.current)}
       {data.ontology.pinned && data.ontology.pinned !== data.ontology.current ? ` · pinned ${numberOf(data.ontology.pinned)}` : ""}
     </Chip>
@@ -1755,7 +1756,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const viewDoors = (
     <>
       <Button size="xs" variant="ghost" data-testid="dashboard-edit" disabled={busy || reading}
-        title="Build this dashboard in place: its layout, each piece's setup, and sizes one grade at a time."
+        title="Build this dashboard in place: its layout, each module's setup, and sizes one grade at a time."
         onClick={() => { setShowHistory(false); setRefusal(null); setEditing(true); }}>
         <Icon name="edit" /> Edit
       </Button>
@@ -1942,8 +1943,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
                 {/* the app screens' reference (2026-12-03): when its data was read, and a door to read it again; and, once
                     published, the version its readers read — opened as they read it */}
                 {readAt && (
-                  <Button size="xs" variant="ghost" data-testid="dashboard-read-at" disabled={busy || reading} onClick={reload}
-                    title="Read every piece again, now">
+                  <Button size="xs" variant="ghost" data-testid="dashboard-read-at" disabled={busy || reading}
+                    onClick={() => { forgetAnswers(); void reload(); }}
+                    title="Read every module again, now">
                     <Icon name="refresh" size={12} /> Read {keptWords(readAt)}
                   </Button>
                 )}

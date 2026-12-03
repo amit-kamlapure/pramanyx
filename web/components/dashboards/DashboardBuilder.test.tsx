@@ -430,7 +430,7 @@ describe("the Data tab (Arc AP-2)", () => {
     expect(screen.getByTestId("set-setup")).toHaveAttribute("data-name", "waiting");
     expect(within(screen.getByTestId("builder-setup")).getByTestId("set-setup")).toBeInTheDocument();
     expect(reads.at(-1)).toEqual(["fig", "table"]);                      // the figure and the list read it; the note does not
-    expect(screen.getByTestId("builder-selection")).toHaveTextContent("the 2 pieces that read it are dashed");
+    expect(screen.getByTestId("builder-selection")).toHaveTextContent("the 2 modules that read it are dashed");
     await waitFor(() => expect(sets[1]).toHaveTextContent("1,327"));     // what it holds now, read once
     fireEvent.click(screen.getByRole("radio", { name: "Layout" }));
     expect(reads.at(-1)).toEqual([]);

@@ -277,7 +277,7 @@ export function pieceSet(spec: WireSpec, props: Record<string, unknown>, shown?:
   if (instead) return readSet(spec, instead, valueOf);
   if (typeof props.set === "string" && props.set) return readSet(spec, props.set, valueOf);
   if (typeof props.entity === "string" && props.entity) return everyObject(props.entity, typeof props.segment === "string" ? props.segment : "");
-  return { refused: "This piece names neither an entity nor a set." };
+  return { refused: "This module names neither an entity nor a set." };
 }
 
 /** Every choice the dashboard's pieces make, by name. */

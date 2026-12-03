@@ -367,7 +367,7 @@ describe("the piece picker", () => {
     s.elements.cockpit.children.push("drawer");
     s.elements.drawer = { type: "Drawer", props: { title: "The order", opens_on: "chosen-order" }, children: [] };
     const { button, says, place } = pick(s, "drawer");
-    expect(says("Drawer")).toHaveTextContent("A drawer opens beside the page. It holds pieces, not a drawer.");
+    expect(says("Drawer")).toHaveTextContent("A drawer opens beside the page. It holds modules, not a drawer.");
     expect(says("ObjectTable")).not.toHaveTextContent("There is no section");
   });
 
@@ -459,7 +459,7 @@ describe("a piece dragged onto the canvas, by hand", () => {
       </DashboardBuilder>,
     );
     fireEvent.click(screen.getByTestId("builder-open-layout"));
-    fireEvent.click(screen.getByRole("radio", { name: "Pieces" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Modules" }));
     return { onPlaced, onArm };
   }
 
@@ -506,7 +506,7 @@ describe("a piece dragged onto the canvas, by hand", () => {
 
   it("finds a piece by what it is called or does", () => {
     build();
-    change(screen.getByLabelText("Find a piece"), { target: { value: "heatmap" } });
+    change(screen.getByLabelText("Find a module"), { target: { value: "heatmap" } });
     expect(screen.getAllByTestId("palette-piece").map(b => b.dataset.piece)).toEqual(["QueryView"]);
   });
 });

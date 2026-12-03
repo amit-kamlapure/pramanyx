@@ -163,7 +163,7 @@ export function ButtonsSetup({ spec, k, onChange, connectionId, schema }: {
               onChange={v => setButton({ blocked: v === "disable" ? null : "hide" }, "a button's blocked look chosen by hand")} />
           </Row>
           {sets.length > 0 && (
-            <Row label="After it runs" hint="Every piece is read again; the sets ticked here are named as what it changes.">
+            <Row label="After it runs" hint="Every module is read again; the sets ticked here are named as what it changes.">
               {withUniqueKeys(sets, s => s.name).map(([key, s]) => (
                 <label key={key} className="aug-fs-sm" style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--t2)" }}>
                   <Checkbox checked={(b.after?.read ?? []).includes(s.name)} aria-label={`Read ${s.label} again`}

@@ -475,7 +475,7 @@ describe("the ontology's pieces (Arc OC-4)", () => {
 
   it("refuses a detail that follows anything but a table in the same dashboard", () => {
     expect(refused(s => withPieces(s, { follows: "b1" })))
-      .toContain('The object detail "d1" follows "b1", which is neither a piece a click chooses in nor an object a click chooses.');
+      .toContain('The object detail "d1" follows "b1", which is neither a module a click chooses in nor an object a click chooses.');
   });
 
   it("refuses an action button anywhere but in a detail", () => {

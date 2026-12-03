@@ -837,7 +837,7 @@ function EmptySection({ element }: ComponentRenderProps<SectionProps>) {
       <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, padding: 16 }}>
         {doors.onAddPiece && key && (
           <Button size="sm" variant="outline" data-testid="empty-section-add" onClick={() => doors.onAddPiece?.(key)} style={{ minWidth: 180 }}>
-            <Icon name="plus" size={13} /> Add a piece
+            <Icon name="plus" size={13} /> Add a module
           </Button>
         )}
         {doors.onLayOut && key && (splitting ? (
@@ -2073,7 +2073,7 @@ function DashboardDrawer({ element, children }: ComponentRenderProps<{ title: st
         {held.length > 0 && body}
         {doors.onAddPiece && key && (
           <Button size="sm" variant="outline" data-testid="drawer-add" onClick={() => doors.onAddPiece?.(key)} style={{ alignSelf: "flex-start" }}>
-            <Icon name="plus" size={13} /> Add a piece
+            <Icon name="plus" size={13} /> Add a module
           </Button>
         )}
       </section>

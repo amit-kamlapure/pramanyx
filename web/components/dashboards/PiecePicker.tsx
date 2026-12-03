@@ -67,13 +67,13 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
   ] },
   // Arc CA, one canvas — a page a model wrote, placed as a piece (the user, 2026-12-02: "Yes, one canvas")
   { group: "Apps", pieces: [
-    { kind: "CustomApp", label: "Custom app", says: "A page a model wrote and tested, placed here: moved and sized as any piece, the canvas's filters reaching its queries." },
+    { kind: "CustomApp", label: "Custom app", says: "A page a model wrote and tested, placed here: moved and sized as any module, the canvas's filters reaching its queries." },
   ] },
   { group: "Filter", pieces: [
     { kind: "GlobalFilter", label: "Global filter", says: "Values, a date, a date range, text or a range of numbers, for every card." },
     { kind: "ObjectFilters", label: "Filter column", says: "Values with how many hold each; a reader ticks." },
-    { kind: "ObjectSearch", label: "Search", says: "Words that narrow every piece over the same objects." },
-    { kind: "ChooseOne", label: "Choose one", says: "One object found by name, for the pieces that follow it." },
+    { kind: "ObjectSearch", label: "Search", says: "Words that narrow every module over the same objects." },
+    { kind: "ChooseOne", label: "Choose one", says: "One object found by name, for the modules that follow it." },
     { kind: "ScenarioInputs", label: "Sliders", says: "The canvas's values on a slider, each moved by hand — or played, a step a second, as a day's hours replay." },
     { kind: "ScenarioCompare", label: "Scenario comparison", says: "Each scenario a reader saved on the sliders, worked out on a view and compared, Better or Worse by its rules." },
   ] },
@@ -257,7 +257,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
         return { why: "", props: { entity: of, path: text.path, label: upTo(`Find ${plural(noun).toLowerCase()}`, MAX_LABEL) } };
       }
       case "Drawer": {
-        if (target && spec.elements[target]?.type === "Drawer") return { why: "A drawer opens beside the page. It holds pieces, not a drawer." };
+        if (target && spec.elements[target]?.type === "Drawer") return { why: "A drawer opens beside the page. It holds modules, not a drawer." };
         if (!chosen.length) return { why: "Nothing names the object a click chooses yet. Name it in the setup of a table, a list, a map or a timeline." };
         const free = chosen.find(c => !Object.values(spec.elements).some(el => el.type === "Drawer" && el.props.opens_on === c.name));
         if (!free) return { why: "Each chosen object opens its drawer already." };

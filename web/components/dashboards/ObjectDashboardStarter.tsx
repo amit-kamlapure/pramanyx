@@ -102,7 +102,7 @@ export function ObjectDashboardStarter({ connectionId, schema, entity, sym = "$"
     return <div className="aug-fs-sm" data-testid="object-starter-problem" style={{ color: "var(--t2)" }}>{problem}</div>;
   }
   if (!proposal || !choice) {
-    return <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Reading {entity} — each piece is measured before it is offered…</div>;
+    return <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>Reading {entity} — each module is measured before it is offered…</div>;
   }
   const p = proposal;
   const noun = p.title.toLowerCase();
@@ -145,7 +145,7 @@ export function ObjectDashboardStarter({ connectionId, schema, entity, sym = "$"
         )}
       </div>
       <p className="aug-fs-sm" style={{ margin: "6px 0 12px", color: "var(--t2)" }}>
-        {offered.length ? "The shape follows what the ontology holds. Every piece can be changed after."
+        {offered.length ? "The shape follows what the ontology holds. Every module can be changed after."
           : <>Picked from {p.name}&apos;s properties. Every piece reads the same {noun}, so a click in one narrows the rest.</>}
       </p>
 

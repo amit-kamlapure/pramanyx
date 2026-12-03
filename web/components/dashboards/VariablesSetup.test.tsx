@@ -70,8 +70,8 @@ describe("the Variables pane", () => {
   it("lists the values first — where each comes from, what it holds now, how much reads it — then the sets, then the pieces' output", async () => {
     render(<DataPane spec={desk()} selected={null} onSelect={vi.fn()} onChange={vi.fn()} connectionId={`c${++conn}`} cardReads={cardReads} />);
     const pane = screen.getByTestId("builder-data");
-    const labels = [...pane.querySelectorAll("div")].filter(d => /^(Values|Sets|From the pieces)/.test(d.textContent ?? "") && d.children.length <= 1).map(d => d.textContent?.replace(/\d+ of \d+$/, ""));
-    expect(labels).toEqual(["Values", "Sets", "From the pieces"]);
+    const labels = [...pane.querySelectorAll("div")].filter(d => /^(Values|Sets|From the modules)/.test(d.textContent ?? "") && d.children.length <= 1).map(d => d.textContent?.replace(/\d+ of \d+$/, ""));
+    expect(labels).toEqual(["Values", "Sets", "From the modules"]);
     const values = screen.getAllByTestId("data-value");
     expect(values.map(v => v.dataset.name)).toEqual(["window", "country", "since", "waiting-count", "status"]);
     expect(values[0]).toHaveTextContent("days · set by you");
@@ -112,7 +112,7 @@ describe("the Variables pane", () => {
     expect(screen.getByRole("radio", { name: "Variables" })).toBeChecked();
     fireEvent.click(screen.getAllByTestId("data-value")[1]);
     expect(screen.getByTestId("builder-selection")).toHaveTextContent("Variable");
-    expect(screen.getByTestId("builder-selection")).toHaveTextContent("the piece that reads it is dashed");   // the query's card
+    expect(screen.getByTestId("builder-selection")).toHaveTextContent("the module that reads it is dashed");   // the query's card
   });
 });
 

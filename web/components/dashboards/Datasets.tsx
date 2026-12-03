@@ -10,6 +10,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { QueryData, bare, ended, statementHere } from "@/components/dashboards/QueryData";
+import { firstQuery } from "@/components/dashboards/CanvasQueries";
+import { toast } from "@/components/ui/toast";
 import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
 import { cmDialect } from "@/lib/query/dialect";
 import { formatSql } from "@/lib/query/format";
@@ -22,9 +24,9 @@ import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { SelectField } from "@/components/ui/select";
 import { QueryRefused, askForSql, getCatalogTree, keepDashboardQuery, previewDashboardQuery, type QueryPreview, type QueryShown, type QueryShownAs } from "@/lib/api";
-import { MAX_LABEL, MAX_VALUES, type DashboardValueDef } from "@/lib/dashboards/catalog";
+import { MAX_LABEL, MAX_QUERIES, MAX_VALUES, type DashboardValueDef } from "@/lib/dashboards/catalog";
 import {
-  MAX_DATASETS, cardsBuiltOn, datasetOfCard, dropDataset, freshDatasetName, freshWireName, putDataset, putValue, swapCard, type DashboardDataset,
+  MAX_DATASETS, cardsBuiltOn, datasetOfCard, dropDataset, freshDatasetName, freshWireName, putDataset, putQuery, putValue, swapCard, type DashboardDataset,
   type DashboardSpec,
 } from "@/lib/dashboards/edit";
 import { VALUE_KIND_WORDS, startText, triedValues, typedValue, valuesRead, type ValuesSent } from "@/lib/dashboards/values";
@@ -758,11 +760,13 @@ export function DatasetLine({ spec, cardId, onMove }: {
  *  the dashboard on a view of its own. At the left, its datasets and the doors to more; at the right, the one chosen — its
  *  name and statement, Run and what it returns, and Keep, which carries a new statement to every chart built on it. Above,
  *  Data and the pages: a page goes back to the canvas on it. */
-export function DataView({ spec, connectionId, onChange, onFollow, opened = null, pages, onPage }: {
+export function DataView({ spec, connectionId, onChange, onFollow, opened = null, openedQuery = null, pages, onPage }: {
   spec: DashboardSpec; connectionId: string; onChange: (next: DashboardSpec, note: string) => void;
   onFollow?: (name: string, def: DashboardDataset) => Promise<string[]>;
   /** A dataset opened from a chart built on it: chosen at once. */
   opened?: { name: string; n: number } | null;
+  /** A query opened from a view that draws it: chosen at once. */
+  openedQuery?: { name: string; n: number } | null;
   /** The dashboard's pages, in order; none on a dashboard of one page. */
   pages: { name: string; label: string; hidden: boolean }[];
   /** Back to the canvas, on the page `name` — or as it was, with none. */
@@ -771,12 +775,23 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
   const held = Object.entries(spec.datasets ?? {});
   // the canvas's named queries, which its views read (2026-12-03): beside its datasets, each its setup, SQL and rows
   const queries = Object.entries(spec.queries ?? {});
-  const [query, setQuery] = useState<string | null>(!opened && !held.length ? queries[0]?.[0] ?? null : null);
+  const [adding, setAdding] = useState<"" | "table" | "sql">("");
+  const [query, setQuery] = useState<string | null>(openedQuery?.name ?? (!opened && !held.length ? queries[0]?.[0] ?? null : null));
+  const [seenQuery, setSeenQuery] = useState(openedQuery?.n ?? 0);
+  if (openedQuery && openedQuery.n !== seenQuery) { setSeenQuery(openedQuery.n); setQuery(openedQuery.name); setAdding(""); }
+  // a new query starts from the connection's first governed metric, opened at once in the SQL editor to be changed or
+  // asked for in words (it moved here from Variables, 2026-12-03)
+  const newQuery = async () => {
+    const def = await firstQuery(connectionId);
+    if (!def) { toast.info("No governed metric to start from", { description: "Write one in the Semantic Layer first." }); return; }
+    const name = freshWireName(spec, def.label);
+    onChange(putQuery(spec, name, def), "a query added by hand");
+    setAdding(""); setQuery(name);
+  };
   const [chosen, setChosen] = useState<string | null>(opened?.name ?? held[0]?.[0] ?? null);
   const [seen, setSeen] = useState(opened?.n ?? 0);
   if (opened && opened.n !== seen) { setSeen(opened.n); setChosen(opened.name); setQuery(null); }
   const queryOn = query && spec.queries?.[query] ? query : null;
-  const [adding, setAdding] = useState<"" | "table" | "sql">("");
   const [fresh, setFresh] = useState(0);
   const name = chosen && spec.datasets?.[chosen] ? chosen : held[0]?.[0] ?? null;
   const def = name ? spec.datasets?.[name] : undefined;
@@ -827,10 +842,10 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
               <Button size="xs" variant="outline" data-testid="data-add-sql" aria-pressed={adding === "sql"} onClick={() => add("sql")}><Icon name="plus" /> Add SQL dataset</Button>
             </span>
           )}
-          {queries.length > 0 && (
+          {(
             <>
               <div className="aug-label" style={{ display: "flex", alignItems: "baseline", padding: "16px 6px 6px" }}>
-                Queries<span style={{ marginLeft: "auto", fontWeight: 400 }}>{formatCount(queries.length)}</span>
+                Queries<span style={{ marginLeft: "auto", fontWeight: 400 }}>{formatCount(queries.length)} of {formatCount(MAX_QUERIES)}</span>
               </div>
               {queries.map(([n, q]) => {
                 const views = Object.values(spec.elements).filter(el => el?.type === "QueryView" && (el.props as { query?: string }).query === n).length;
@@ -849,6 +864,11 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
                   </Button>
                 );
               })}
+              {queries.length < MAX_QUERIES && (
+                <span style={{ padding: "4px 4px 0" }}>
+                  <Button size="xs" variant="outline" data-testid="data-new-query" onClick={() => void newQuery()}><Icon name="plus" /> New query</Button>
+                </span>
+              )}
             </>
           )}
         </aside>

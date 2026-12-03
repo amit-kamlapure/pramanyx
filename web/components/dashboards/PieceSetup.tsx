@@ -859,7 +859,7 @@ function CustomAppSetup({ p, connectionId, set }: { p: Props; connectionId: stri
   return (
     <>
       <Row label="Label"><Words label="Label" value={String(p.label ?? "")} max={MAX_LABEL} onSave={v => set({ label: v }, "a custom app's label written by hand")} /></Row>
-      <Row label="App" hint="Its parts — their data, their charts, their settings — are changed in the app's own Edit, in the Apps area; this piece draws its newest kept version.">
+      <Row label="App" hint="Its parts — their data, their charts, their settings — are changed in the app's own Edit, in the Apps area; this module draws its newest kept version.">
         <Pick label="App" value={String(p.app ?? "")} options={keeping(apps ?? [], p.app as string)}
           onPick={v => set({ app: v, label: apps?.find(a => a.value === v)?.label ?? p.label }, "a custom app chosen by hand")} />
       </Row>
@@ -921,7 +921,7 @@ function FiltersSetup({ p, ef, set }: { p: Props; ef: EntityFields; set: (patch:
   return (
     <>
       <Row label="Filters by" right={`${list.length} of ${MAX_FILTERS}`} testid="setup-filters"
-        hint="Each reader's clicks are their own, and narrow every piece over the same objects.">
+        hint="Each reader's clicks are their own, and narrow every module over the same objects.">
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           {withUniqueKeys(list, f => f.path).map(([key, f], i) => (
             <li key={key} className="aug-fs-sm" style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--t1)" }}>
@@ -1222,7 +1222,7 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release, data }: { spec:
     ["Datasets", Object.keys(spec.datasets ?? {}).length],
     ["Sections", count(["Section"])],
     ["Cards", count(["Card"])],
-    ["Pieces from the ontology", Object.values(spec.elements).filter(e => e.type.startsWith("Object") || e.type === "ProcessBoard").length],
+    ["Modules from the ontology", Object.values(spec.elements).filter(e => e.type.startsWith("Object") || e.type === "ProcessBoard").length],
     ["Notes and pictures", count(["Note", "Image"])],
     ["Variables", Object.keys(spec.sets ?? {}).length + Object.keys(spec.values ?? {}).length],
   ];
@@ -1233,7 +1233,7 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release, data }: { spec:
         <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Dashboard</div>
         <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{String(top?.props.title ?? "") || "This dashboard"}</div>
         <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 4, lineHeight: 1.45 }}>
-          Nothing is chosen: this is the dashboard's own setup. Choose a piece on the dashboard to set it up; its size moves
+          Nothing is chosen: this is the dashboard's own setup. Choose a module on the dashboard to set it up; its size moves
           one grade at a time — drag an edge or a corner, or Alt and the arrow keys.
         </div>
       </div>
@@ -1263,7 +1263,7 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release, data }: { spec:
       )}
       {release && (
         <Row label="Ontology release" testid="setup-release">
-          <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>Its pieces read release {release}, the one it was composed against.</span>
+          <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>Its modules read release {release}, the one it was composed against.</span>
         </Row>
       )}
       {data && <div data-testid="setup-data" style={{ padding: "4px 8px 0" }}>{data}</div>}
@@ -1356,8 +1356,8 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
                 options={tabsOf(spec).map(t => ({ value: t.key, label: t.label }))} onPick={v => onChange(moveSectionTo(spec, k, v), "a section moved by hand")} />
             </Row>
           )}
-          <Row label="Laid out" hint={p.grid ? "Twelve columns, and rows of 40 px: each piece moves one grade at a time."
-            : "By size. Resize anything in it and it moves onto the twelve-column grid, each piece keeping its room."}>
+          <Row label="Laid out" hint={p.grid ? "Twelve columns, and rows of 40 px: each module moves one grade at a time."
+            : "By size. Resize anything in it and it moves onto the twelve-column grid, each module keeping its room."}>
             <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{p.grid ? "On the grid" : `${p.columns ?? "Up to 4"} columns`}</span>
           </Row>
         </>

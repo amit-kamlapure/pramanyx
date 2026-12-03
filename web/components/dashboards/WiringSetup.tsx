@@ -19,12 +19,10 @@ import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { SelectField } from "@/components/ui/select";
 import {
-  MAX_LABEL, MAX_QUERIES, MAX_SETS, MAX_VALUE_OPTIONS, MAX_VALUES, MAX_WHERE, SET_COMBINES, SET_OPS, VALUE_KINDS, VALUE_OPS, type DashboardSetDef, type DashboardValueDef,
+  MAX_LABEL, MAX_SETS, MAX_VALUE_OPTIONS, MAX_VALUES, MAX_WHERE, SET_COMBINES, SET_OPS, VALUE_KINDS, VALUE_OPS, type DashboardSetDef, type DashboardValueDef,
   type SetCombine, type SetOp,
 } from "@/lib/dashboards/catalog";
-import { dropWire, freshWireName, putQuery, putSet, putValue, queryReaders, renameValue, type DashboardSpec } from "@/lib/dashboards/edit";
-import { firstQuery, queryWords } from "@/components/dashboards/CanvasQueries";
-import { toast } from "@/components/ui/toast";
+import { dropWire, freshWireName, putSet, putValue, renameValue, type DashboardSpec } from "@/lib/dashboards/edit";
 import { lineOf, setTitles, wireWords } from "@/lib/dashboards/names";
 import { choicesOf, doorConditions, isRefused, readSet, readersOf, segmentId, segmentRule } from "@/lib/dashboards/sets";
 import { typedValue, valueFits, valueWords } from "@/lib/dashboards/values";
@@ -235,34 +233,10 @@ export function DataPane({ spec, selected, onSelect, onChange, connectionId, sch
       <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>used in {readersAll(spec, c.name, cardReads).count}</span>
     </Button>
   ));
-  // Arc CA, queries and events — the canvas's named queries, each read by the views that draw it
-  const queries = Object.entries(spec.queries ?? {});
-  const newQuery = async () => {
-    const def = await firstQuery(connectionId);
-    if (!def) { toast.info("No governed metric to start from", { description: "Write one in the Semantic Layer, or start a query from Objects." }); return; }
-    const name = freshWireName(spec, def.label);
-    onChange(putQuery(spec, name, def), "a query added by hand");
-    onSelect(`query:${name}`);
-  };
   return (
     <div data-testid="builder-data" style={{ padding: "0 6px 8px" }}>
-      <Label right={`${queries.length} of ${MAX_QUERIES}`}>Queries</Label>
-      {queries.map(([n, q]) => {
-        const used = queryReaders(spec, n).length;
-        return (
-          <Button key={n} variant="plain" data-testid="data-query" data-name={n} aria-pressed={selected === `query:${n}`} onClick={() => onSelect(`query:${n}`)}
-            className="aug-fs-sm" style={{ ...ROW, background: selected === `query:${n}` ? "var(--accent-a3, var(--bg-3))" : "transparent" }}>
-            <span aria-hidden="true" className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Q</span>
-            <span style={{ minWidth: 0 }}>
-              <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{q.label}</span>
-              <span className="aug-fs-xs" style={{ display: "block", color: "var(--t3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{queryWords(q, spec.values)}</span>
-            </span>
-            <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>{used ? `used in ${used}` : "not used yet"}</span>
-          </Button>
-        );
-      })}
-      {!queries.length && <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "0 10px 6px" }}>None yet: a query is named once and drawn by any view.</div>}
-      {queries.length < MAX_QUERIES && <Button size="xs" variant="ghost" data-testid="data-new-query" onClick={() => void newQuery()}><Icon name="plus" /> New query</Button>}
+      {/* the canvas's queries are its data: written, asked for and run in the Data tab, never listed here (2026-12-03,
+          the user: "Why do I need SQLs here? Remove those.") */}
       <Label right={`${values.length} of ${MAX_VALUES}`}>Values</Label>
       {values.map(n => {
         const v = spec.values?.[n];
@@ -288,11 +262,11 @@ export function DataPane({ spec, selected, onSelect, onChange, connectionId, sch
       {sets.map(n => (
         <SetLine key={n} spec={spec} name={n} selected={selected === `set:${n}`} onSelect={() => onSelect(`set:${n}`)} connectionId={connectionId} schema={schema} />
       ))}
-      {!sets.length && <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "0 10px 6px" }}>None yet: every piece reads its own entity.</div>}
+      {!sets.length && <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "0 10px 6px" }}>None yet: every module reads its own entity.</div>}
       {sets.length < MAX_SETS && (
         <Button size="xs" variant="ghost" data-testid="data-new-set" disabled={!firstEntity} onClick={newSet}><Icon name="plus" /> New set</Button>
       )}
-      <Label>From the pieces</Label>
+      <Label>From the modules</Label>
       {choiceRows}
       {!choices.length && <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "0 10px 6px" }}>None: a table&rsquo;s setup names what a click chooses.</div>}
     </div>

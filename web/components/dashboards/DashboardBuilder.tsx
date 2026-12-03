@@ -202,7 +202,9 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   const openDataset = useCallback((name: string) => {
     setDataView(true); setDataOpen(o => ({ name, n: (o?.n ?? 0) + 1 }));
   }, []);
-  const dataTab = useMemo<DataTab>(() => ({ show: () => setDataView(true), page: askedPage }), [askedPage]);
+  const [queryOpen, setQueryOpen] = useState<{ name: string; n: number } | null>(null);
+  const dataTab = useMemo<DataTab>(() => ({ show: () => setDataView(true), page: askedPage,
+    showQuery: (name: string) => { setDataView(true); setQueryOpen(o => ({ name, n: (o?.n ?? 0) + 1 })); } }), [askedPage]);
   // a set, a value, a choice or a query chosen in the Data tab: `set:<name>`, `value:<name>`, `choice:<name>`, `query:<name>`
   const [wire, setWire] = useState<string | null>(null);
   // another piece chosen is set up from its top — never wherever the last one's setup was scrolled to
@@ -399,7 +401,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
           <div style={{ padding: "10px 10px 0", display: "flex", alignItems: "center", gap: 6 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <Segmented label="The left pane" value={tab}
-                options={[{ value: "layout", label: "Layout" }, { value: "pieces", label: "Pieces" }, { value: "data", label: "Variables" }]}
+                options={[{ value: "layout", label: "Layout" }, { value: "pieces", label: "Modules" }, { value: "data", label: "Variables" }]}
                 onChange={v => { setTab(v as "layout" | "data" | "pieces"); if (v === "layout") setWire(null); }} />
             </div>
             <Button size="icon-sm" variant="ghost" aria-label="Fold the layout" title="Fold the layout away: the canvas takes the room"
@@ -437,7 +439,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
                 </span>
                 <span style={{ color: "var(--t1)" }}>{wireKind === "set" ? spec.sets?.[wireName]?.label : wireKind === "value" ? spec.values?.[wireName]?.label : wireName.replace(/[-_]/g, " ")}</span>
                 <span className="aug-fs-xs" style={{ color: "var(--t3)", marginLeft: 10, flex: 1 }}>
-                  {reads.length ? `the ${reads.length === 1 ? "piece that reads it is" : `${reads.length} pieces that read it are`} dashed` : "nothing on the dashboard reads it yet"}
+                  {reads.length ? `the ${reads.length === 1 ? "module that reads it is" : `${reads.length} modules that read it are`} dashed` : "nothing on the dashboard reads it yet"}
                 </span>
               </>
             ) : named ? (
@@ -517,7 +519,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
           </div>
           {dataView && (
             <div style={{ flex: 1, minHeight: 0, display: "flex", background: "var(--bg-0)" }}>
-              <DataView spec={spec} connectionId={connectionId} onChange={apply} onFollow={onFollow} opened={dataOpen}
+              <DataView spec={spec} connectionId={connectionId} onChange={apply} onFollow={onFollow} opened={dataOpen} openedQuery={queryOpen}
                 pages={pagesOf(spec.elements, true)}
                 onPage={name => { setDataView(false); if (name) setAskedPage(p => ({ name, n: (p?.n ?? 0) + 1 })); }} />
             </div>
@@ -610,7 +612,7 @@ function ChecksChip({ spec, checks, onChoose, cardTitle, entityTitle }: {
   return (
     <span style={{ position: "relative", marginLeft: 6 }}>
       <Button size="xs" variant={fix.length ? "secondary" : "ghost"} data-testid="builder-checks" aria-expanded={open} disabled={!fix.length}
-        title={fix.length ? "The pieces that could not be read, and why" : "Every piece read cleanly"} onClick={() => setOpen(o => !o)}>
+        title={fix.length ? "The modules that could not be read, and why" : "Every module read cleanly"} onClick={() => setOpen(o => !o)}>
         <Icon name={fix.length ? "alert" : "check"} size={13} />
         {`${clean} read cleanly`}{reading ? ` · ${reading} reading` : ""}{fix.length ? ` · ${fix.length} to fix` : ""}
       </Button>
