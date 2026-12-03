@@ -10,13 +10,14 @@ import { ComposedDashboard } from "@/components/dashboards/ComposedDashboard";
 import { cardsDashboardSpec } from "@/lib/dashboards/start";
 import type { DashboardHostState } from "@/lib/dashboards/hostState";
 
-const clicks = vi.hoisted(() => ({ next: null as [unknown, Record<string, unknown>] | null }));
+const clicks = vi.hoisted(() => ({ next: null as [unknown, Record<string, unknown>] | null, shown: null as unknown }));
 vi.mock("@/components/dashboards/QueryViewPiece", async (original) => ({
   ...(await original<typeof import("@/components/dashboards/QueryViewPiece")>()),
   useQueryAnswer: () => ({ answer: { columns: ["step"], rows: [["cart"]], byColumn: null, unfollowed: [], said: [], units: {} }, error: "", reading: false }),
-  QueryViewPiece: ({ onClick }: { onClick?: (v: unknown, row: Record<string, unknown>) => void }) => (
-    <span role="button" data-testid="a-bar" onClick={() => (clicks.next ? onClick?.(...clicks.next) : onClick?.("cart", { step: "cart" }))}>cart</span>
-  ),
+  QueryViewPiece: ({ onClick, shown }: { onClick?: (v: unknown, row: Record<string, unknown>) => void; shown: unknown }) => {
+    clicks.shown = shown;
+    return <span role="button" data-testid="a-bar" onClick={() => (clicks.next ? onClick?.(...clicks.next) : onClick?.("cart", { step: "cart" }))}>cart</span>;
+  },
 }));
 beforeAll(() => {
   globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -67,5 +68,16 @@ describe("a view's click", () => {
     fireEvent.click(screen.getByTestId("a-bar"));
     expect(screen.getByLabelText("Week")).toHaveValue("2026-11-22");
     clicks.next = null;
+  });
+
+  it("reads the column a reader's split names: a table set up by category is drawn by brand when the reader chooses brands", () => {
+    const s = spec() as unknown as { queries: Record<string, unknown>; values: Record<string, unknown>; elements: Record<string, { props: Record<string, unknown> }> };
+    s.queries = { funnel: { label: "Groups", op: "metric", args: { metric: "revenue", by: { value_from: "group" } } } };
+    s.values = { ...s.values, group: { label: "Group by", kind: "text", value: "order_item_to_product.brand",
+      from: { by: "reader", options: ["order_item_to_product.category", "order_item_to_product.brand"] } } };
+    s.elements.bars.props.shown = { ...(s.elements.bars.props.shown as object), as: "table", columns: ["category", "revenue"], sort: "category",
+      where: [{ column: "category", op: "!=", value: "" }] };
+    render(<ComposedDashboard spec={s} cards={[]} host={HOST} connectionId="thelook" dashboardId="thelook:groups" doors={{ onRefresh: vi.fn() }} />);
+    expect(clicks.shown).toMatchObject({ columns: ["brand", "revenue"], sort: "brand", where: [{ column: "brand", op: "!=", value: "" }] });
   });
 });

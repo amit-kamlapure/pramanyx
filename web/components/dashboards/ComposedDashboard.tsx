@@ -1739,6 +1739,15 @@ function DashboardCustomApp({ element }: ComponentRenderProps<{ app: string; lab
   );
 }
 
+/** A view's setup with each of `from`'s columns read as `to` — its rows, its split, its order, its conditions. */
+function swapColumns(shown: QueryShown, from: string[], to: string): QueryShown {
+  if (!from.length) return shown;
+  const swap = (c: string) => (from.includes(c) ? to : c);
+  return { ...shown, x: swap(shown.x), split: swap(shown.split), sort: swap(shown.sort),
+    columns: [...new Set(shown.columns.map(swap))], series: shown.series.map(x => ({ ...x, column: swap(x.column) })),
+    ...(shown.where ? { where: shown.where.map(c => ({ ...c, column: swap(c.column) })) } : {}) };
+}
+
 /** Arc CA, queries and events — one of the canvas's named queries, drawn as set up, and its click: cut the canvas by what
  *  was clicked, set a value to it, or open a page filtered to it. */
 function DashboardQueryView({ element }: ComponentRenderProps<{
@@ -1771,9 +1780,15 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   } : p.shown;
   // a split a reader chooses (Funnel Studio's "Split by"): its column is shown first whatever it names — a table's
   // columns were picked under one split, and the next names its own
-  const splitNow = def && isValueRef(def.args.by) && typeof args?.by === "string" ? args.by : "";
-  const shownSplit: QueryShown = splitNow && shownNow.as === "table" && shownNow.columns.length && !shownNow.columns.includes(splitNow)
-    ? { ...shownNow, columns: [splitNow, ...shownNow.columns] } : shownNow;
+  const splitNow = def && isValueRef(def.args.by) && typeof args?.by === "string" ? args.by.split(".").pop() ?? "" : "";
+  // …and a column of another of the value's choices (a chart split by category, now by brand) reads the one chosen
+  const splitRef = def && isValueRef(def.args.by) ? def.args.by.value_from : "";
+  const splitDef = splitRef ? wire.values?.[splitRef] : undefined;
+  const splitOthers = (splitDef?.from?.by === "reader" ? splitDef.from.options ?? [] : []).map(o => String(o).split(".").pop() ?? "")
+    .filter(o => o && o !== splitNow);
+  const swapped = splitNow ? swapColumns(shownNow, splitOthers, splitNow) : shownNow;
+  const shownSplit: QueryShown = splitNow && swapped.as === "table" && swapped.columns.length && !swapped.columns.includes(splitNow)
+    ? { ...swapped, columns: [splitNow, ...swapped.columns] } : swapped;
   const waiting = [...argsWait, ...rowWait];
   const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
   const by = Array.isArray(def?.args.by) ? String((def?.args.by as unknown[])[0] ?? "") : "";
