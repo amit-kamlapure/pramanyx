@@ -724,15 +724,19 @@ function PeriodEnd({ label, at, args, put }: { label: string; at: "start" | "end
     <div data-testid={`period-${at}`} style={{ display: "flex", gap: 6, alignItems: "center" }}>
       <span className="aug-fs-xs" style={{ color: "var(--t3)", width: 36, flexShrink: 0 }}>{label}</span>
       {days.length > 0 && (
-        <div style={{ flex: 1, minWidth: 0 }}>
+        // its words are cut to its room, never drawn over the days beside it (2026-12-03: "The value Through · the
+        // reader's" covered the box, and a person could not click into it)
+        <div style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
           <Pick label={`${label}: from`} value={ref?.value_from ?? ""} none="A day" options={days}
             onPick={v => put({ [at]: v ? { value_from: v } : "" })} />
         </div>
       )}
       {ref ? (
-        <Input aria-label={`${label}: days from it`} inputMode="numeric" value={text} style={{ width: 64 }}
-          title="Days after the value's day; before it, less than nothing (−7)" onChange={e => setText(e.target.value)} onBlur={keepOffset}
-          onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+        <div style={{ width: 64, flexShrink: 0 }}>
+          <Input aria-label={`${label}: days from it`} inputMode="numeric" value={text}
+            title="Days after the value's day; before it, less than nothing (−7)" onChange={e => setText(e.target.value)} onBlur={keepOffset}
+            onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+        </div>
       ) : (
         <Input type="date" aria-label={label} value={String(got ?? "").slice(0, 10)} onChange={e => put({ [at]: e.target.value })} />
       )}
