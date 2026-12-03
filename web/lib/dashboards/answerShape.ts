@@ -171,6 +171,13 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
       const value = figureOf(rows.map(r => (ci >= 0 ? num(r[ci]) : 0)), s.from, s.from === "avg" && wi >= 0 ? rows.map(r => num(r[wi])) : undefined);
       return { as: "figure", value, label, said, ...(fmt && s.from !== "count" ? { format: fmt } : {}) };
     }
+    // a query compared with the period before answers one row with the column's prior beside it (`<m>_prior`): the
+    // figure is read against it (2026-12-03, Fulfilment Ops Command: orders placed in a month, against the month before)
+    const pi = first?.column ? columns.findIndex(c => c.name === `${first.column}_prior` || c.name === `${first.column}_last_year`) : -1;
+    if (ci >= 0 && pi >= 0 && rows.length === 1) {
+      return { as: "figure", value: num(rows[0][ci]), label, said, ...(fmt ? { format: fmt } : {}),
+        prior: { value: num(rows[0][pi]), period: columns[pi].name.endsWith("_last_year") ? "year" : "period" } };
+    }
     const periods = di >= 0 ? rows.map(r => String(r[di])) : [];
     if (s.from !== "first" && ci >= 0 && di >= 0 && rows.length > 1 && new Set(periods).size === periods.length) {
       const dated = rows.filter(r => r[di] !== null && r[di] !== undefined && num(r[ci]) !== null)

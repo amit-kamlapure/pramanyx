@@ -86,6 +86,46 @@ def _read_all(plan: dict, read_one: ReadOne) -> dict:
         return {k: f.result() for k, f in futures.items()}
 
 
+def shift_of(compare: Optional[str], start: Any, end: Any) -> timedelta:
+    """How far back a comparison reads: the period just before (its own length), or 52 weeks; refused in words when the
+    period has no two ends or the comparison is not one of ours."""
+    if compare not in COMPARES:
+        raise SetRefused(f"compare is one of {', '.join(COMPARES)}")
+    s, e = _day(start), _day(end)
+    if not (s and e):
+        raise SetRefused("a comparison needs the period's start and end, as days")
+    return (e - s) if compare == "prior" else YEAR
+
+
+def back_period(start: Any, end: Any, shift: timedelta) -> tuple[str, str]:
+    """The period a comparison reads: this one moved back by ``shift``."""
+    return (_day(start) - shift).isoformat(), (_day(end) - shift).isoformat()  # type: ignore[operator]
+
+
+def compared(now: dict, back: dict, n: int, grain: bool, compare: str, shift: timedelta) -> dict:
+    """An object query's answer beside the same query over the period it is compared with (2026-12-03, Fulfilment Ops
+    Command on a canvas: orders placed, shipped, delivered and returned, each against the period before). Its first
+    ``n`` columns are its groups (and period, with a grain); each other column ``m`` gains ``m_prior`` (or
+    ``m_last_year``) and ``m_change``, how far it moved — relative, as an amount or a count moves. A group of the other
+    period alone is not a row of this one."""
+    cols = list(now.get("columns") or [])
+    tag = "prior" if compare == "prior" else "last_year"
+    was = {_key(r, n, shift, grain): r for r in back.get("rows") or []}
+    measures = cols[n:]
+    rows = []
+    for r in now.get("rows") or []:
+        then = was.get(_key(r, n, None, grain))
+        extra: list = []
+        for j, _m in enumerate(measures):
+            a = _num(r[n + j]) if len(r) > n + j else None
+            b = _num(then[n + j]) if then is not None and len(then) > n + j else None
+            extra += [b, (round((a - b) / b, 6) if a is not None and b else None)]
+        rows.append([*r, *extra])
+    added = [c for m in measures for c in (f"{m}_{tag}", f"{m}_change")]
+    units = {**(now.get("units") or {}), **{f"{m}_change": "ratio" for m in measures}}
+    return {**now, "columns": [*cols, *added], "rows": rows, "units": units, "compare": compare}
+
+
 def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) -> dict:
     """The set's rows. ``read_one(metric, by, grain, start, end)`` answers one governed metric as the canvas's metric op
     does (``columns``, ``rows``, ``unit``, ``label``); ``translate(metric, by)`` is ``by`` as that metric reads it."""

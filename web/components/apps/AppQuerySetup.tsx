@@ -157,9 +157,25 @@ function ObjectRows({ connectionId, schema, args, put }: {
         </Row>
       )}
       <PeriodRow args={args} put={put} />
+      <CompareRow args={args} put={put} testid="query-compare" what="Each measure" />
       {fields && <Conditions fields={fields.fields} args={args} put={put} />}
       <LimitRow args={args} put={put} sortable={measures.map(m => m.name)} />
     </>
+  );
+}
+
+/** What a query's period is compared with: nothing, the period just before, or the same days a year earlier — a metric's
+ *  and an object query's alike (2026-12-03: orders placed in a month, against the month before). */
+function CompareRow({ args, put, testid, what }: { args: Args; put: (c: Args) => void; testid: string; what: string }) {
+  return (
+    <Row label="Compared with" testid={testid}
+      hint={args.compare === "prior" ? `${what} over the period just before, of the same length: its value then, and how far it moved — in points for a rate.`
+        : args.compare === "year" ? `${what} over the same days 52 weeks earlier: a Sunday against a Sunday.`
+          : "Nothing. A comparison needs the period's both ends."}>
+      <Segmented label="Compared with" value={String(args.compare ?? "")}
+        options={[{ value: "", label: "Nothing" }, { value: "prior", label: "The period before" }, { value: "year", label: "A year before" }]}
+        onChange={v => put({ compare: v || null })} />
+    </Row>
   );
 }
 
@@ -225,14 +241,7 @@ function MetricRows({ connectionId, schema, args, put, changed }: {
         <Segmented label="Grain" value={String(args.grain ?? "")} options={GRAINS} onChange={v => put({ grain: v })} />
       </Row>
       <PeriodRow args={args} put={put} />
-      <Row label="Compared with" testid="metric-compare"
-        hint={args.compare === "prior" ? "Each metric over the period just before, of the same length: its value then, and how far it moved — in points for a rate."
-          : args.compare === "year" ? "Each metric over the same days 52 weeks earlier: a Sunday against a Sunday."
-            : "Nothing. A comparison needs the period's both ends."}>
-        <Segmented label="Compared with" value={String(args.compare ?? "")}
-          options={[{ value: "", label: "Nothing" }, { value: "prior", label: "The period before" }, { value: "year", label: "A year before" }]}
-          onChange={v => put({ compare: v || null })} />
-      </Row>
+      <CompareRow args={args} put={put} testid="metric-compare" what="Each metric" />
       <Row label="Against the whole" testid="metric-whole" hint="Each metric over every group too: a rate's gap to it in points, an amount's share of it.">
         <Checkbox checked={!!args.with_whole} aria-label="Read each metric over the whole too" onChange={() => put({ with_whole: args.with_whole ? null : true })} />
       </Row>

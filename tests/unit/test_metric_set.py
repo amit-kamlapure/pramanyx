@@ -70,3 +70,23 @@ def test_a_comparison_needs_its_period_and_says_so():
         MS.read({"metric": "revenue", "compare": "prior"}, read_one, translate)
     with pytest.raises(MS.SetRefused, match="compare is one of"):
         MS.read({"metric": "revenue", "compare": "month", "start": "2026-11-01", "end": "2026-11-08"}, read_one, translate)
+
+
+def test_an_object_query_beside_the_period_before():
+    """Fulfilment Ops Command on a canvas (2026-12-03): orders placed in November against October, by centre."""
+    from datetime import timedelta
+    shift = MS.shift_of("prior", "2026-11-02", "2026-12-02")
+    assert shift == timedelta(days=30) and MS.back_period("2026-11-02", "2026-12-02", shift) == ("2026-10-03", "2026-11-02")
+    now = {"columns": ["centre", "orders"], "rows": [["Memphis", "120"], ["Chicago", "80"]]}
+    back = {"columns": ["centre", "orders"], "rows": [["Memphis", "100"], ["Houston", "40"]]}
+    out = MS.compared(now, back, 1, False, "prior", shift)
+    assert out["columns"] == ["centre", "orders", "orders_prior", "orders_change"]
+    rows = {r[0]: r for r in out["rows"]}
+    assert rows["Memphis"][2:] == [100.0, pytest.approx(0.2)]
+    assert rows["Chicago"][2:] == [None, None]                  # no October row: nothing to move from
+    assert "Houston" not in rows and out["units"]["orders_change"] == "ratio"
+    # one row, no groups: the headline figure
+    one = MS.compared({"columns": ["orders"], "rows": [["30"]]}, {"columns": ["orders"], "rows": [["24"]]}, 0, False, "prior", shift)
+    assert one["rows"] == [["30", 24.0, 0.25]]
+    with pytest.raises(MS.SetRefused, match="start and end"):
+        MS.shift_of("prior", "", "2026-12-02")

@@ -77,3 +77,11 @@ describe("a table's sort", () => {
     expect(firstCol(t(false))).toEqual([0.03, 0.04, 0.05, 0.06, null]);
   });
 });
+
+describe("a figure of a query compared with the period before", () => {
+  it("is read against the prior beside it (2026-12-03: orders placed this month, against the month before)", () => {
+    const cols = typedColumns(["orders", "orders_prior", "orders_change"], [[30, 24, 0.25]]);
+    const f = shapeAnswer(cols, [[30, 24, 0.25]], shown({ as: "figure", series: [{ column: "orders", agg: "sum" }] }));
+    expect(f).toMatchObject({ as: "figure", value: 30, prior: { value: 24, period: "period" } });
+  });
+});

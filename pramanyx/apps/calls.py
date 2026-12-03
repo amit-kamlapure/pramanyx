@@ -92,6 +92,31 @@ def _followed(connection_id: str, schema_name: Optional[str], entity: str, focus
     return FP.filters_for(paths, start, [f for f in focus if isinstance(f, dict)])
 
 
+def _compared_query(query: Any, compare: str, connection_id: str, schema_name: Optional[str]) -> dict:
+    """An object query read over its period and over the period it is compared with, side by side, its rows put
+    together on the groups they share (`metric_set.compared`)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from pramanyx.apps import metric_set as MS
+    from pramanyx.routers.objects import post_object_query
+    try:
+        shift = MS.shift_of(compare, query.start, query.end)
+    except MS.SetRefused as exc:
+        raise CallRefused(str(exc)) from exc
+    start, end = MS.back_period(query.start, query.end, shift)
+    back_q = query.model_copy(update={"start": start, "end": end})
+
+    def run(q: Any) -> dict:
+        asked = q.limit
+        q = q.model_copy(update={"limit": asked + 1}) if asked else q
+        return _cut(_rows_of(post_object_query(q, connection_id=connection_id, schema_name=schema_name,
+                                               execute=True, domain=None)), asked)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        now_f, back_f = pool.submit(run, query), pool.submit(run, back_q)
+        now, back = now_f.result(), back_f.result()
+    return MS.compared(now, back, len(query.by) + (1 if query.grain else 0), bool(query.grain), compare, shift)
+
+
 def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str]) -> Any:
     # Arc CA, one canvas — the filters of the canvas an app is placed on, said as a table and a column: followed into
     # each call the way a dashboard's own pieces follow them, and what could not be followed said in the answer
@@ -121,10 +146,13 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             args = {"object_type": path.split(".", 1)[0], "by": [path.split(".", 1)[1]],
                     "measures": [{"agg": "count", "name": "count"}], "order_by": "count", "descending": True,
                     "limit": int(args.get("limit") or 200)}
+        compare = args.pop("compare", None) if op == "query" else None
         try:
             query = ObjectQuery.model_validate(args)
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
+        if compare:
+            return _compared_query(query, compare, connection_id, schema_name)
         asked = query.limit
         if asked:                                  # one more than asked: whether there was more is known, not guessed
             query = query.model_copy(update={"limit": asked + 1})
