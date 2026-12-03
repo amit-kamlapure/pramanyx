@@ -10,12 +10,13 @@ import { ComposedDashboard } from "@/components/dashboards/ComposedDashboard";
 import { cardsDashboardSpec } from "@/lib/dashboards/start";
 import type { DashboardHostState } from "@/lib/dashboards/hostState";
 
-const clicks = vi.hoisted(() => ({ next: null as [unknown, Record<string, unknown>] | null, shown: null as unknown }));
+const clicks = vi.hoisted(() => ({ next: null as [unknown, Record<string, unknown>] | null, shown: null as unknown, waiting: null as unknown }));
 vi.mock("@/components/dashboards/QueryViewPiece", async (original) => ({
   ...(await original<typeof import("@/components/dashboards/QueryViewPiece")>()),
   useQueryAnswer: () => ({ answer: { columns: ["step"], rows: [["cart"]], byColumn: null, unfollowed: [], said: [], units: {} }, error: "", reading: false }),
-  QueryViewPiece: ({ onClick, shown }: { onClick?: (v: unknown, row: Record<string, unknown>) => void; shown: unknown }) => {
+  QueryViewPiece: ({ onClick, shown, waiting }: { onClick?: (v: unknown, row: Record<string, unknown>) => void; shown: unknown; waiting: string[] }) => {
     clicks.shown = shown;
+    clicks.waiting = waiting;
     return <span role="button" data-testid="a-bar" onClick={() => (clicks.next ? onClick?.(...clicks.next) : onClick?.("cart", { step: "cart" }))}>cart</span>;
   },
 }));
@@ -91,6 +92,7 @@ describe("a view's click", () => {
     render(<ComposedDashboard spec={s} cards={[]} host={HOST} connectionId="thelook" dashboardId="thelook:focus" doors={{ onRefresh: vi.fn() }} />);
     const where = () => (clicks.shown as { where: unknown[] }).where;
     expect(where()).toEqual([]);                                     // nothing picked: every row
+    expect(clicks.waiting).toEqual([]);                              // …and it says no "not cut until chosen": its box says it
     fireEvent.click(screen.getByTestId("a-bar"));
     expect(where()).toEqual([{ column: "step", op: "=", value: "cart" }]);
     fireEvent.click(screen.getByTestId("a-bar"));

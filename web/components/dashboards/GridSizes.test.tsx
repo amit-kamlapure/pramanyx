@@ -330,6 +330,17 @@ describe("placed freely on the grid", () => {
     expect(cellOf("card-rate").style.gridColumn).toBe("4 / span 3");
   });
 
+  it("draws sliders where they were put, not across the whole row (2026-12-03, Fulfilment ops: the Hour slider beside a map)", () => {
+    const s = placed();
+    s.elements["sliders"] = { type: "ScenarioInputs", props: { values: ["hour"], x: 8, y: 12, w: 5, h: 3 }, children: [] };
+    s.elements["sec-headline"].children.push("sliders");
+    (s as unknown as { values: unknown }).values = { hour: { label: "Hour", kind: "number", value: 0,
+      from: { by: "reader", slider: { min: 0, max: 23, step: 1, unit: "number" } } } };
+    render(<ComposedDashboard spec={s} cards={CARDS} host={HOST} doors={READER} />);
+    expect(screen.getByTestId("dashboard-scenario-inputs").style.gridColumn).toBe("8 / span 5");
+    expect(screen.getByTestId("dashboard-scenario-inputs").style.gridRow).toBe("12 / span 3");
+  });
+
   it("a left or top handle moves that edge: the element's place moves with it and its right and bottom edges stay", () => {
     const doors = owner();
     render(<ComposedDashboard spec={placed()} cards={CARDS} host={HOST} doors={doors} selected="card-net" />);

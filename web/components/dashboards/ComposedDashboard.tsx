@@ -1369,7 +1369,9 @@ function Cell({ type, props, size, testid, extra, children }: {
         e.preventDefault();
         step(d[0], d[1]);
       } : undefined}
-      style={{ position: "relative", borderRadius: "var(--r3)", minWidth: 0, outline: ring, outlineOffset: 2, ...style, ...extra?.style }}>
+      style={{ position: "relative", borderRadius: "var(--r3)", minWidth: 0, outline: ring, outlineOffset: 2,
+        // on the grid a piece's own place and size win over its type's "the whole row" off the grid
+        ...(gridded ? { ...extra?.style, ...style } : { ...style, ...extra?.style }) }}>
       <ReadSlotContext.Provider value={slot}><CellBoxContext.Provider value={box}>{children(key)}</CellBoxContext.Provider></ReadSlotContext.Provider>
       {/* off the grid a drag draws where the element would land, until the section moves onto the grid on release */}
       {preview && !gridded && ghostColumn > 0 && (
@@ -1807,7 +1809,14 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   const colourNow = colourFrom ? heldNow(valueOf(colourFrom)) : undefined;
   const shownSplit: QueryShown = colourFrom
     ? { ...splitShown, split: typeof colourNow === "string" && colourNow ? colourNow.split(".").pop() ?? "" : "" } : splitShown;
-  const waiting = [...argsWait, ...rowWait];
+  // a value its author left empty is a reader's selection: nothing picked reads every one, as its own box says ("nothing
+  // picked yet") — the view says it waits only when it cannot be read at all without it (2026-12-03, Fulfilment ops: six
+  // figures each said "Not cut by Centre until a value is chosen")
+  const selection = (name: string) => {
+    const own = wire.values?.[name]?.value;
+    return own === undefined || own === null || own === "" || (Array.isArray(own) && !own.length);
+  };
+  const waiting = [...argsWait, ...rowWait].filter(n => args === null || !selection(n));
   const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
   const by = Array.isArray(def?.args.by) ? String((def?.args.by as unknown[])[0] ?? "") : "";
   // a click cuts the canvas only by what the query is grouped by, when that is what runs along its bottom
@@ -1822,10 +1831,8 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
       // a value its author left empty is a reader's selection: a click on what it holds lets it go (2026-12-03, the
       // Weekly Merchandising Review: "select a candidate to filter the table… select it again to clear"); one with a
       // value of its own (a review week) is always held
-      const own = wire.values?.[on.value]?.value;
-      const selection = own === undefined || own === null || own === "" || (Array.isArray(own) && !own.length);
       const now = heldNow(valueOf(on.value));
-      setValue(on.value, selection && now !== undefined && now !== null && String(now) === String(next) ? null : next);
+      setValue(on.value, selection(on.value) && now !== undefined && now !== null && String(now) === String(next) ? null : next);
       return;
     }
     // each value to its column of what was clicked: a heatmap's cell sets its cohort and its period at once
