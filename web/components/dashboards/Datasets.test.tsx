@@ -288,9 +288,12 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     render(<DataView spec={withQueries()} connectionId="c" onChange={vi.fn()} pages={[]} onPage={vi.fn()} />);
     expect(screen.getAllByTestId("data-query-item").map(b => b.dataset.name)).toEqual(["history", "fit"]);
     // a canvas with no dataset opens on its first query
-    expect(await screen.findByTestId("data-query-sql")).toHaveTextContent("SELECT SUM(t0.sale_price) AS sales FROM order_items");
-    // laid out for a person to read: a clause a line, as the SQL editor's Format lays it out
-    expect(screen.getByTestId("data-query-sql").textContent).toBe("SELECT SUM(t0.sale_price) AS sales\nFROM order_items AS t0\nWHERE t0.status = 'Complete'");
+    // in the SQL editor itself, read only, laid out a clause a line as its Format lays it out
+    const editor = await screen.findByTestId("data-query-sql");
+    await waitFor(() => expect([...editor.querySelectorAll(".cm-line")].map(l => l.textContent))
+      .toEqual(["SELECT SUM(t0.sale_price) AS sales", "FROM order_items AS t0", "WHERE t0.status = 'Complete'"]));
+    expect(editor.querySelector(".cm-content")).toHaveAttribute("aria-readonly", "true");
+    expect(editor.querySelector(".cm-lineNumbers")).not.toBeNull();
     expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({
       filters: [{ path: "status", op: "=", value: "Complete" }] }));
     expect(screen.getByTestId("data-query-rows")).toHaveTextContent("1,234.5");

@@ -14,6 +14,8 @@ import { askedArgs } from "@/components/dashboards/QueryViewPiece";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { appCall } from "@/lib/api";
+import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
+import { cmDialect } from "@/lib/query/dialect";
 import { formatSql } from "@/lib/query/format";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
@@ -99,10 +101,14 @@ export function QueryData({ spec, name, connectionId, onChange, onGone }: {
           ) : problem ? (
             <div className="aug-fs-sm" role="alert" data-testid="data-query-refused" style={{ color: "var(--t1)" }}>{problem}</div>
           ) : (
-            <pre data-testid="data-query-sql" className="aug-fs-sm" style={{ margin: 0, padding: "10px 12px", borderRadius: "var(--r2)", background: "var(--code-bg)",
-              color: "var(--t1)", fontFamily: "var(--font-mono)", lineHeight: 1.55, whiteSpace: "pre", tabSize: 2, maxHeight: 420, overflow: "auto" }}>
-              {read?.sql || "This answer came with no statement of its own."}
-            </pre>
+            // the SQL editor itself, read only (2026-12-03, the user: "SQL editor and this one can have same UX"): its theme,
+            // colours, line numbers, folding, search and font size — sized to the statement, scrolled past 420px
+            <div data-testid="data-query-sql" style={{ display: "flex", borderRadius: "var(--r2)", overflow: "hidden",
+              height: Math.min(420, (read?.sql.split("\n").length ?? 1) * 21 + 16) }}>
+              {read?.sql
+                ? <SqlEditorPane value={read.sql} onChange={() => {}} readOnly dialect={cmDialect({ dialect: read.dialect || null })} placeholder="" />
+                : <div className="aug-fs-sm" style={{ padding: 12, color: "var(--t3)" }}>This answer came with no statement of its own.</div>}
+            </div>
           )}
         </div>
         {read && (
