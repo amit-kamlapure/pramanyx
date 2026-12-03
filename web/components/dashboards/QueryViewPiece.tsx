@@ -19,7 +19,7 @@ import { appCall, type QueryShown } from "@/lib/api";
 import { withArgRefs } from "@/lib/dashboards/argRefs";
 import { keepRows, shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
 import { pickOf } from "@/components/charts/selection";
-import { isOtherKind, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
+import { isOtherKind, keepsTop, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
 import { Chart } from "@/components/Chart";
 import { TYPE_TO_HINT, type ChartType } from "@/components/charts/chartTypeInference";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
@@ -111,7 +111,9 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
   const every = useMemo(() => {
     if (!anyKind || !answer) return null;
     try {
-      const all = shapeAnswer(typed, answer.rows, { ...shown, top: Number.MAX_SAFE_INTEGER }, { transform: viz.transform as never });
+      // a grid keeps every row; a split into lines or bars keeps the top the person chose
+      const top = keepsTop(viz.type) ? shown.top : Number.MAX_SAFE_INTEGER;
+      const all = shapeAnswer(typed, answer.rows, { ...shown, top }, { transform: viz.transform as never });
       return all.as === "table" || all.as === "figure" ? null : all as QueryChart;
     } catch { return null; }
   }, [anyKind, answer, typed, shown, viz]);
@@ -125,7 +127,11 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
       && shown.series.length === 1 && cols.every(c => c && at(c) >= 0);
     // the rows the view keeps, as every other way it is drawn keeps them
     const kept = keepRows(answer.columns, answer.rows, shown.where);
-    return plain ? { columns: cols, rows: kept.map(r => cols.map(c => r[at(c)])) } : queryGrid(every, shown);
+    // and only the series the chart keeps: a split's top values, when the person chose some
+    const si = shown.split ? at(shown.split) : -1;
+    const series = si >= 0 ? new Set(every.series) : null;
+    const drawn = series ? kept.filter(r => series.has(String(r[si]))) : kept;
+    return plain ? { columns: cols, rows: drawn.map(r => cols.map(c => r[at(c)])) } : queryGrid(every, shown);
   }, [every, answer, shown, viz]);
   const spec = useMemo(() => {
     if (!shaped || shaped.as === "table" || shaped.as === "figure" || anyKind) return null;

@@ -26,6 +26,14 @@ export function isOtherKind(type: string | null | undefined): boolean {
   return !!type && !OWN_SIX.has(type) && (ALL_CHART_TYPES as readonly string[]).includes(type);
 }
 
+/** The answer's kinds whose colour is a split into series — lines, bars side by side or stacked — and keep a person's
+ *  "the top N, the rest as Other" (2026-12-03: a daily revenue multi-line said top 5 and drew all 26 categories). A
+ *  grid's kinds (a heatmap, a cohort, a funnel, a treemap) draw every row: a cohort's grid is every cohort. */
+const SPLIT_KINDS = new Set(["multi-line", "small-multiples", "grouped-bar", "stacked-bar", "slope", "dumbbell", "combo"]);
+export function keepsTop(type: string | null | undefined): boolean {
+  return !type || OWN_SIX.has(type) || SPLIT_KINDS.has(type);
+}
+
 /** A query card's chart points as a result grid — the place, its series when split, its measure by its own column name
  *  (so a money column still reads as money) — for an answer's chart to draw. */
 export function queryGrid(c: QueryChart, setup: Pick<QueryShown, "series" | "split">): { columns: string[]; rows: unknown[][] } {

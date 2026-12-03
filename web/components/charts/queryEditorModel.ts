@@ -23,7 +23,7 @@ import { readVegaTokens } from "@/components/charts/vega/config";
 import { AGGS, BUCKETS, MAX_SERIES, MAX_TOP, kindOf, setupAs } from "@/components/dashboards/QuerySetup";
 import type { FigureFrom, QueryAgg, QueryBucket, QueryShaped, QueryShown, QueryShownAs, QuerySegments, RowOp, TypedColumn } from "@/lib/api";
 import { SERIES_SLOTS } from "@/lib/dashboards/catalog";
-import { isOtherKind, queryGrid, seriesColours, xText } from "@/lib/dashboards/queryChart";
+import { isOtherKind, keepsTop, queryGrid, seriesColours, xText } from "@/lib/dashboards/queryChart";
 import { NEEDS_ASKING, rowsOnly } from "@/lib/dashboards/answerShape";
 import { DATE_FORMATS, DATE_FORMAT_WORDS, type DateFormat } from "@/lib/format";
 import { readSignals, type TableSignal } from "@/lib/tableSignals";
@@ -296,8 +296,9 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
     setColorScale: v => style({ colorScale: v }),
     colorNameValue: viz.colorName ?? "", setColorName: v => style({ colorName: v || undefined }),
     legendValue: viz.legend ?? "", legendOptions: LEGEND_POS, setLegend: v => style({ legend: v || undefined }),
+    // offered only where it is kept: a grid's kinds draw every row
     colorTopValue: String(shown.top),
-    colorTopOptions: Array.from({ length: MAX_TOP }, (_, i) => ({ v: String(i + 1), t: `The top ${i + 1}, the rest as Other` })),
+    colorTopOptions: other && !keepsTop(other) ? undefined : Array.from({ length: MAX_TOP }, (_, i) => ({ v: String(i + 1), t: `The top ${i + 1}, the rest as Other` })),
     setColorTop: v => put({ top: Number(v) }),
     segmentsValue: shown.segments,
     segmentsOptions: !other && (shown.as === "bar" || shown.as === "area") && (shown.split || several)
