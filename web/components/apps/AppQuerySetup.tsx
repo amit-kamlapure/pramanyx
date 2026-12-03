@@ -38,7 +38,8 @@ const NO_SPEC: DashboardSpec = { root: "", elements: {} };
 const WithSpec = createContext<DashboardSpec>(NO_SPEC);
 const GRAINS = [{ value: "", label: "None" }, { value: "day", label: "Day" }, { value: "week", label: "Week" },
   { value: "month", label: "Month" }, { value: "quarter", label: "Quarter" }, { value: "year", label: "Year" }];
-const OBJECT_GRAINS = GRAINS.filter(g => ["", "day", "week", "month"].includes(g.value));
+// objects are counted by the hour too (2026-12-03: a day's orders replayed hour by hour), as the compiler counts them
+const OBJECT_GRAINS = [GRAINS[0], { value: "hour", label: "Hour" }, ...GRAINS.filter(g => ["day", "week", "month"].includes(g.value))];
 const words = (id: string) => id.replace(/_/g, " ");
 const isEditableCondition = (f: Args): f is Where => (SET_OPS as readonly string[]).includes(String(f.op ?? "="));
 
