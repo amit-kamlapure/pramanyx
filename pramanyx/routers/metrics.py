@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -1294,6 +1294,48 @@ def answer_metric(metric: str, connection_id: str, *, schema_name: Optional[str]
                                      window=window, limit=limit, focus=list(focus or [])))
 
 
+def _one_whole_figure(m: Any, req: "_MetricQuery") -> bool:
+    """A metric written as one whole statement, asked for its one figure over a period — nothing grouped, no grain, no
+    condition, no canvas focus: the engine cannot compile it (it joins through the ontology's links, and a statement has
+    none to group by), but it is measured for a period every day, the way the Metrics page and the Briefing measure it
+    (2026-12-03, rebuilding Metrics as a canvas by hand: Gross Margin Percentage and Repeat Purchase Rate were refused
+    "cannot be grouped" when nothing was grouped)."""
+    from pramanyx.semantic import metric_time as mt
+    from pramanyx.semantic.metric_structure import structured
+    return (not structured(m) and not req.by and not req.grain and not req.filters and not req.focus and not req.window
+            and bool(req.start) and bool(req.end) and mt.declared(m))
+
+
+def _whole_statement_figure(m: Any, req: "_MetricQuery") -> dict:
+    """The one figure of a whole-statement metric over ``[start, end)``: its statement measured for the window by
+    `metric_time.measure_sql` through the connection's period reader — the one the Metrics page reads, so the two never
+    disagree — its outcomes counted up to today in the person's clock. A failed read is a 502 saying why, never a 0."""
+    from datetime import date
+
+    from pramanyx.kernel.clock import person_clock, today_for
+    from pramanyx.knowledge import period_brief
+    from pramanyx.semantic import metric_engine as E
+    from pramanyx.semantic import metric_time as mt
+    try:
+        start, end = date.fromisoformat(str(req.start)[:10]), date.fromisoformat(str(req.end)[:10])
+    except ValueError:
+        raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED", "why": "a period is two days, as YYYY-MM-DD"})
+    window = mt.Window("current", start, end, as_of=max(end, today_for(person_clock())))
+    with period_brief.connection_runner(req.connection_id) as (run_sql, dialect):
+        sql, _why = mt.measure_sql(m, [window], dialect=dialect)
+        rows, why = mt.run_measure_sql(sql, run_sql) if sql else ([], _why)
+    if why:
+        raise HTTPException(status_code=502, detail={"code": "METRIC_QUERY_FAILED", "why": why})
+    value = next((r["value"] for r in rows if r["window"] == "current"), None)
+    unit, unit_why = E.unit_of(m, lambda ref: get_metric(ref, connection_id=req.connection_id))
+    from pramanyx.ontology.vocabulary import format_for
+    fmt = format_for(req.connection_id, f"metric:{m.name}")
+    return {"metric": m.name, "label": m.label, "unit": unit, "unit_why": unit_why, "format": fmt.to_dict() if fmt else None,
+            "by": [], "grain": None, "columns": [m.name], "rows": [[value]] if rows else [],
+            "caveats": [f"{m.label or m.name} is one whole statement: measured for the period as the Metrics page measures "
+                        "it, never grouped."], "sql": sql or "", "links": []}
+
+
 @router.post("/metrics/query")
 def query_metric(req: _MetricQuery):
     """A metric grouped by any dimension, by a grain, over a period (M2, §4.2): compiled by the object compiler — joins
@@ -1307,6 +1349,8 @@ def query_metric(req: _MetricQuery):
     if graph is None:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED",
                                                      "why": "this connection has no ontology yet — the engine joins only through its links"})
+    if _one_whole_figure(m, req):
+        return _whole_statement_figure(m, req)
     filters, unfollowed, by_column = list(req.filters), [], None
     if req.focus or req.by:
         from pramanyx.dashboards import focus_paths as FP

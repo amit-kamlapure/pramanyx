@@ -158,3 +158,40 @@ def test_a_governed_metric_is_computed_one_way_the_compiler_only_for_what_none_g
     assert src.index("_read_structure(") < src.index("_ask_typed(")
     assert "compile_question(" not in src
     assert "PRAMANYX_COMPILER\", " not in src
+
+
+def test_a_whole_statement_metric_answers_its_one_figure_for_a_period_on_a_canvas(conn, monkeypatch):
+    """2026-12-03, Metrics rebuilt as a canvas by hand: a metric kept as one whole statement was refused "cannot be
+    grouped" when nothing was grouped. Its one figure over a period is measured as the Metrics page measures it; grouped,
+    by a grain or under a condition it is still refused, with why."""
+    import contextlib
+
+    from fastapi import HTTPException
+
+    from pramanyx.knowledge import period_brief
+    from pramanyx.routers.metrics import answer_metric
+    save_metric(MetricDefinition(name="click_rate", label="Email click rate", connection=conn, status="approved",
+                                 sql="SELECT SUM(e.clicked) * 1.0 / NULLIF(SUM(e.sent), 0) FROM consent c JOIN email e ON "
+                                     "e.customer_id = c.customer_id", time_column="consent.updated", time_kind="flow",
+                                 tables=["consent", "email"]))
+    ran: list[str] = []
+
+    def run_sql(sql: str):
+        ran.append(sql)
+        return ["_w", "_v", "_first", "_last", "_n"], [("current", 0.25, "2026-11-01", "2026-11-30", 40)], None
+    monkeypatch.setattr(period_brief, "connection_runner", lambda conn_id, **kw: contextlib.nullcontext((run_sql, "duckdb")))
+    got = answer_metric("click_rate", conn, start="2026-11-01", end="2026-12-01")
+    assert got["columns"] == ["click_rate"] and got["rows"] == [[0.25]]
+    assert len(ran) == 1 and "2026-11-01" in ran[0] and "2026-12-01" in ran[0], "measured for the period asked, once"
+    assert "one whole statement" in got["caveats"][0] and got["sql"] == ran[0]
+    from pramanyx.semantic import metric_engine as E
+
+    @contextlib.contextmanager
+    def engine(cid, schema, graph):   # the engine as it compiles, no warehouse behind it
+        yield lambda m, **ask: E.plan(m, graph)
+    monkeypatch.setattr(E, "runner", engine)
+    for asked in ({"by": ["country"]}, {"grain": "month"}, {"filters": [{"path": "x", "op": "=", "value": 1}]}):
+        with pytest.raises(HTTPException) as e:
+            answer_metric("click_rate", conn, start="2026-11-01", end="2026-12-01", **asked)
+        assert "cannot be grouped" in str(e.value.detail)
+    assert len(ran) == 1, "a refusal reads nothing"
