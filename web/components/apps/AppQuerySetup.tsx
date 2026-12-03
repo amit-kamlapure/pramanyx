@@ -120,6 +120,10 @@ function ObjectRows({ connectionId, schema, args, put }: {
           </Row>
           <MeasureRows p={{ agg: m.agg, path: m.path ?? null }} ef={fields} aggs={FIGURE_AGGS} note=""
             set={patch => setMeasure(i, { agg: String(patch.agg ?? m.agg), ...(patch.path !== undefined ? { path: patch.path ? String(patch.path) : undefined } : {}) })} />
+          {/* its name, the column a view reads it by — "dispatch", not "measure_2" (2026-12-03) */}
+          <div style={{ padding: "0 14px 6px" }}>
+            <MeasureName value={m.name} taken={measures.filter((_, j) => j !== i).map(x => x.name)} onName={name => setMeasure(i, { name })} />
+          </div>
         </div>
       ))}
       {fields && measures.length < 4 && (
@@ -787,4 +791,19 @@ function Said({ children }: { children: React.ReactNode }) {
 
 function freshName(taken: string[], stem: string): string {
   for (let i = 2; ; i++) if (!taken.includes(`${stem}_${i}`)) return `${stem}_${i}`;
+}
+
+/** A measure's name, kept when the person leaves the field: words become its column's snake name, never one another
+ *  measure of the query has. */
+function MeasureName({ value, taken, onName }: { value: string; taken: string[]; onName: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) { setSeen(value); setText(value); }
+  const keep = () => {
+    const name = text.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!name || /^\d/.test(name) || taken.includes(name)) { setText(value); return; }
+    if (name !== value) onName(name);
+  };
+  return <Input aria-label="The measure's name" value={text} onChange={e => setText(e.target.value)} onBlur={keep}
+    onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />;
 }
