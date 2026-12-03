@@ -103,12 +103,17 @@ describe("the ledger as a module", () => {
   });
 
   it("shows what drove a move: each group this period and the one before, the biggest first, read at the same age", async () => {
-    api.getMetricDimensions.mockResolvedValue({ metric: "revenue", groupable: true, why: "", dimensions: [{ path: "product.category", label: "Category", type: "text", via: "product" }] });
+    api.getMetricDimensions.mockResolvedValue({ metric: "revenue", groupable: true, why: "", dimensions: [
+      { path: "created_at", label: "Created At", type: "TIMESTAMP", via: "" }, { path: "id", label: "Id", type: "INT64", via: "" },
+      { path: "user.email", label: "Email", type: "STRING", via: "user" }, { path: "status", label: "Status", type: "STRING", via: "" },
+      { path: "product.category", label: "Category", type: "STRING", via: "product" }] });
     api.appCall.mockImplementation(async (_c: string, _op: string, args: { start: string }) => ({ ok: true, result: { columns: ["category", "revenue"],
       rows: args.start === "2026-11-01" ? [["Jeans", 300000], ["Swim", 176124], ["Tops", 100000]] : [["Jeans", 150000], ["Swim", 140000], ["Tops", 98979]] } }));
     render(<MetricsLedger connectionId="c" block={BLOCK} options={{ drivers: true }} />);
     fireEvent.click(within(screen.getByTestId("ledger-row-revenue")).getAllByRole("button")[0]);
     await waitFor(() => expect(screen.getAllByTestId("ledger-driver")).toHaveLength(3));
+    // a word a few groups share, a category first — never a day, a number or one thing's own email
+    expect([...(screen.getByLabelText("Drove it, by") as HTMLSelectElement).options].map(o => o.value)).toEqual(["product.category", "status"]);
     const said = screen.getAllByTestId("ledger-driver").map(r => r.textContent);
     expect(said[0]).toContain("Jeans");
     expect(said[0]).toContain("+$150,000 · 80% of the move");

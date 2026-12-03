@@ -56,9 +56,9 @@ export function TargetCell({ m }: { m: BriefingRangeMeasure }) {
   const aim = t.direction === "higher" ? "at least" : t.direction === "lower" ? "at most" : "about";
   return (
     <span data-testid={`ledger-target-${m.metric}`} style={{ ...ROW, gap: 6, flexWrap: "nowrap", minWidth: 0 }}
-      title={`Target ${aim} ${figureWords(t.value, m.unit)}${t.warning !== null ? `; at risk ${figureWords(t.warning, m.unit)} short` : ""}${t.critical !== null ? `, off target ${figureWords(t.critical, m.unit)} short` : ""}`}>
+      title={`Target ${aim} ${figureWords(t.value, spoken(m.unit))}${t.warning !== null ? `; at risk ${figureWords(t.warning, spoken(m.unit))} short` : ""}${t.critical !== null ? `, off target ${figureWords(t.critical, spoken(m.unit))} short` : ""}`}>
       <Chip tone={s.tone}>{s.words}</Chip>
-      <span className="aug-fs-xs" style={{ ...MUTED, ...NUM }}>{figureWords(t.value, m.unit)}</span>
+      <span className="aug-fs-xs" style={{ ...MUTED, ...NUM }}>{figureWords(t.value, spoken(m.unit))}</span>
     </span>
   );
 }
@@ -76,6 +76,20 @@ export function shortOfTarget(m: BriefingRangeMeasure): number {
 
 interface Driver { group: string; now: number | null; then: number | null; moved: number }
 
+/** A unit written as a currency's symbol ("$", theLook's revenue) read as its code, so a group's amount says its money —
+ *  the Metrics page keeps the server's own words for such a figure, which a group's amount has none of. */
+const CODES: Record<string, string> = { "$": "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "R$": "BRL" };
+const spoken = (unit: string) => CODES[(unit ?? "").trim()] ?? unit;
+
+/** A dimension a move is broken down by is a word a few groups share — a category, a status, a country — never a day, a
+ *  number, a place on a map, or one thing's own id, name or address (2026-12-03: it opened on "Created At", a group a
+ *  second). */
+const IDENTIFYING = /(^|[._])(id|ids|uuid|email|first_name|last_name|name|street_address|address|postal_code|zip|phone|sku|geom)$/i;
+const groupsOf = (d: { path: string; type: string }) => /^(string|text|varchar|char|bool|boolean|category)/i.test(d.type) && !IDENTIFYING.test(d.path);
+/** The words most moves are read by first, as a merchandiser reads them; the rest in the order the ontology lists them. */
+const FIRST = ["category", "department", "brand", "status", "traffic_source", "country", "channel", "region", "segment", "state", "gender", "city"];
+const rankOf = (path: string) => { const leaf = path.split(".").pop() ?? path; const i = FIRST.indexOf(leaf); return i < 0 ? FIRST.length : i; };
+
 /** The groups a metric's move came from: the metric read by a dimension, this period and the one before, the biggest
  *  movers first — an amount by how much of the move each group made, a rate by how far each group's rate moved. */
 export function Drivers({ connectionId, schema, m, block, focus }: {
@@ -90,7 +104,8 @@ export function Drivers({ connectionId, schema, m, block, focus }: {
     getMetricDimensions(m.metric, connectionId, schema).then(d => {
       if (!alive) return;
       if (!d.groupable) { setWhy(d.why || "it cannot be grouped"); setDims([]); return; }
-      const list = d.dimensions.map(x => ({ path: x.path, label: x.via ? `${x.label} via ${x.via}` : x.label }));
+      const list = d.dimensions.filter(groupsOf).sort((a, b) => rankOf(a.path) - rankOf(b.path))
+        .map(x => ({ path: x.path, label: x.via ? `${x.label} via ${x.via}` : x.label }));
       setDims(list);
       setDim(list[0]?.path ?? "");
     }).catch((e: unknown) => { if (alive) { setWhy(e instanceof Error ? e.message : String(e)); setDims([]); } });
@@ -121,14 +136,15 @@ export function Drivers({ connectionId, schema, m, block, focus }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read again when what it reads changes, keyed above
   }, [key]);
   const shown = got && got.key === key ? got : null;
-  const u = unitOf(m.unit);
+  const unit = spoken(m.unit);
+  const u = unitOf(unit);
   const rate = u.kind === "share" || u.kind === "percent";
   const whole = (m.current ?? 0) - (m.previous ?? 0);
   const top = (shown?.rows ?? []).slice(0, 6);
   const widest = Math.max(1e-9, ...top.map(r => Math.abs(r.moved)));
   const moveWords = (v: number) => (rate
     ? `${v > 0 ? "▲" : v < 0 ? "▼" : ""} ${Math.abs(v * (u.kind === "share" ? 100 : 1)).toFixed(1)} pts`
-    : `${v > 0 ? "+" : v < 0 ? "−" : ""}${figureWords(Math.abs(v), m.unit)}`);
+    : `${v > 0 ? "+" : v < 0 ? "−" : ""}${figureWords(Math.abs(v), unit)}`);
   return (
     <div data-testid="ledger-drivers">
       <div style={{ ...ROW, gap: 8, marginBottom: 6 }}>
@@ -151,7 +167,7 @@ export function Drivers({ connectionId, schema, m, block, focus }: {
               {top.map(r => (
                 <tr key={r.group} data-testid="ledger-driver">
                   <td style={{ padding: "3px 8px 3px 0", color: "var(--t1)", whiteSpace: "nowrap", maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis" }} title={r.group}>{r.group}</td>
-                  <td style={{ padding: "3px 8px", ...NUM, textAlign: "right", whiteSpace: "nowrap" }}>{figureWords(r.now, m.unit)}</td>
+                  <td style={{ padding: "3px 8px", ...NUM, textAlign: "right", whiteSpace: "nowrap" }}>{figureWords(r.now, unit)}</td>
                   <td style={{ padding: "3px 8px", width: "40%" }}>
                     <div style={{ height: 6, width: `${Math.max(2, (Math.abs(r.moved) / widest) * 100)}%`, borderRadius: 3,
                       background: r.moved >= 0 ? "var(--grn4)" : "var(--red4)", opacity: 0.8 }} />
@@ -184,9 +200,9 @@ export function Watch({ connectionId, m }: { connectionId: string; m: BriefingRa
     if (line.trim() === "" || !Number.isFinite(n)) { setState({ busy: false, done: "", problem: "Enter the figure to watch for." }); return; }
     setState({ busy: true, done: "", problem: "" });
     try {
-      await createMonitor({ conn_id: connectionId, name: `${m.name} ${side} ${figureWords(n, m.unit)}`, metric_name: m.metric,
+      await createMonitor({ conn_id: connectionId, name: `${m.name} ${side} ${figureWords(n, spoken(m.unit))}`, metric_name: m.metric,
         alert_on: "threshold_cross", warning_threshold: n, threshold_direction: side, check_cron: "0 8 * * *", enabled: true });
-      setState({ busy: false, done: `Watching: checked every morning, and said in Monitors when it goes ${side} ${figureWords(n, m.unit)}.`, problem: "" });
+      setState({ busy: false, done: `Watching: checked every morning, and said in Monitors when it goes ${side} ${figureWords(n, spoken(m.unit))}.`, problem: "" });
     } catch (e) {
       setState({ busy: false, done: "", problem: e instanceof Error ? e.message : String(e) });
     }
