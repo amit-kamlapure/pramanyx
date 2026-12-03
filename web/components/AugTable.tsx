@@ -142,6 +142,9 @@ function cellText(col: string, v: unknown, unit?: string): { text: string; figur
     // a gap between two percentages, in percentage points (`pp`): signed, never summed (2026-12-02, the user)
     // the value is the points themselves (2.2), written as the platform writes a rate's move: "+2.2 pts"
     if (unit === "pp") return { text: formatPoints(0, Number(v) / 100, 1), figure: true };
+    // a plain number, said to be one: never taken for money by its name (2026-12-03: a scenario's "List price change (%)"
+    // of 10 read "$10.00")
+    if (unit === "number") return { text: formatTableNumber(Number(v)), figure: true };
   }
   // Percentage columns: stored ratio (|v|≤1) ×100, else already a percentage.
   if (SHARE_COL.test(col)) {

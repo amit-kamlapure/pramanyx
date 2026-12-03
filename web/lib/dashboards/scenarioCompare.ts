@@ -44,10 +44,10 @@ export function scenarioTable(answer: { columns: string[]; rows: unknown[][] }, 
   compare: Compared[], inputs: ScenarioInput[], valueNow: (name: string) => unknown, currency = ""):
   { columns: string[]; rows: (string | number | null)[][]; units: Record<string, string> } {
   const columns = ["Scenario", ...inputs.map(i => i.label), ...compare.flatMap(c => (c.against ? [c.label, `${c.label} change`] : [c.label]))];
-  const units: Record<string, string> = {};
+  // each column says what it is: a slider's value and a compared number a plain number — never money by its name
+  const units: Record<string, string> = Object.fromEntries(inputs.map(i => [i.label, i.unit === "percent" ? "ratio" : "number"]));
   for (const c of compare) {
-    const unit = c.format === "money" ? `currency:${currency}` : c.format === "percent" ? "ratio" : "";
-    if (!unit) continue;
+    const unit = c.format === "money" ? `currency:${currency}` : c.format === "percent" ? "ratio" : "number";
     units[c.label] = unit;
     if (c.against) units[`${c.label} change`] = unit;
   }

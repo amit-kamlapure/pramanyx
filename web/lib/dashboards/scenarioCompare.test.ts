@@ -54,7 +54,8 @@ describe("saved scenarios compared", () => {
       [{ column: "scn_sales", against: "sales", label: "Net sales", format: "money" }, { column: "scn_margin", against: "base_margin", label: "Margin" }],
       [{ name: "price", label: "Price change", unit: "number" }], n => ({ horizon: 1, price: 0 } as Record<string, unknown>)[n], "USD");
     expect(t.columns).toEqual(["Scenario", "Price change", "Net sales", "Net sales change", "Margin", "Margin change"]);
-    expect(t.units).toEqual({ "Net sales": "currency:USD", "Net sales change": "currency:USD" });
+    expect(t.units).toEqual({ "Price change": "number", "Net sales": "currency:USD", "Net sales change": "currency:USD",
+      Margin: "number", "Margin change": "number" });
     // the first: one month ahead (the horizon as it holds now), prices up a tenth
     expect(t.rows[0].map(v => (typeof v === "number" ? Math.round(v * 100) / 100 : v))).toEqual(["Scenario 1", 10, 165, 15, 105, 15]);
     // the second: its own horizon, two months, prices down a tenth

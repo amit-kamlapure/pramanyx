@@ -79,6 +79,6 @@ describe("a what-if on the canvas", () => {
     fireEvent.pointerUp(slider);
     const compared = await screen.findByTestId("dashboard-scenario-compare");
     await waitFor(() => expect(compared.textContent).toContain("Scenario 1"));
-    expect(compared.textContent).toContain("Scenario 110.0088.00-12.00");        // its price, net sales and change
+    expect(compared.textContent).toContain("Scenario 11088-12");        // its price 10, net sales 88 and change −12, each a plain number
   });
 });
