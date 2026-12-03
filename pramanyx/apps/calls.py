@@ -57,7 +57,7 @@ def _rows_of(out: Any) -> dict:
         "truncated": len(rows) > MAX_ROWS or bool(out.get("truncated")),
         "sql": str(out.get("sql") or ""),
     }
-    for key in ("plan", "unit", "unit_why", "label", "format", "release", "object_type", "total", "caveats",
+    for key in ("dialect", "plan", "unit", "unit_why", "label", "format", "release", "object_type", "total", "caveats",
                 "completeness", "said", "masked", "withheld", "by_column", "kind", "funnel", "cohort", "units"):
         if out.get(key) not in (None, "", []):
             said[key] = out[key]

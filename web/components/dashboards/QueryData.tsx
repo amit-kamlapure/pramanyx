@@ -14,6 +14,7 @@ import { askedArgs } from "@/components/dashboards/QueryViewPiece";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { appCall } from "@/lib/api";
+import { formatSql } from "@/lib/query/format";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
 import { formatCount, formatSeconds, formatTableNumber } from "@/lib/format";
@@ -22,7 +23,7 @@ import { withUniqueKeys } from "@/lib/listKeys";
 /** The most rows the Data tab draws of a query's answer; the answer says how many there are. */
 const SHOWN_ROWS = 200;
 
-interface Read { sql: string; columns: string[]; rows: unknown[][]; truncated: boolean; said: string[]; took: number | null }
+interface Read { sql: string; dialect: string; columns: string[]; rows: unknown[][]; truncated: boolean; said: string[]; took: number | null }
 
 /** Each value a query reads, as the canvas starts: the author's own start, or nothing (a reader's selection). */
 const startOf = (spec: DashboardSpec) => (name: string): unknown => spec.values?.[name]?.value ?? null;
@@ -41,8 +42,11 @@ function useQueryRead(connectionId: string, spec: DashboardSpec, def: DashboardQ
     appCall(conn, op, args).then(out => {
       if (!alive) return;
       if (!out.ok) { setGot({ key, read: null, problem: out.error ?? "The query was refused." }); return; }
-      const r = (out.result ?? {}) as { sql?: string; columns?: string[]; rows?: unknown[][]; truncated?: boolean; said?: unknown };
-      setGot({ key, problem: "", read: { sql: String(r.sql ?? ""), columns: r.columns ?? [], rows: r.rows ?? [], truncated: !!r.truncated,
+      const r = (out.result ?? {}) as { sql?: string; dialect?: string; columns?: string[]; rows?: unknown[][]; truncated?: boolean; said?: unknown };
+      // laid out one clause a line, as the SQL editor's Format lays it out, in the connection's own dialect (2026-12-03, the
+      // user: "Can this be formatted for a human to read")
+      const sql = String(r.sql ?? "");
+      setGot({ key, problem: "", read: { sql: sql ? formatSql(sql, { dialect: r.dialect ?? null }) : "", dialect: String(r.dialect ?? ""), columns: r.columns ?? [], rows: r.rows ?? [], truncated: !!r.truncated,
         said: Array.isArray(r.said) ? r.said.map(String) : [], took: performance.now() - started } });
     }).catch(e => { if (alive) setGot({ key, read: null, problem: (e as Error).message }); });
     return () => { alive = false; };
@@ -95,8 +99,8 @@ export function QueryData({ spec, name, connectionId, onChange, onGone }: {
           ) : problem ? (
             <div className="aug-fs-sm" role="alert" data-testid="data-query-refused" style={{ color: "var(--t1)" }}>{problem}</div>
           ) : (
-            <pre data-testid="data-query-sql" className="aug-fs-chrome" style={{ margin: 0, padding: "10px 12px", borderRadius: "var(--r2)", background: "var(--bg-2)",
-              color: "var(--t1)", fontFamily: "var(--font-mono)", whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 280, overflow: "auto" }}>
+            <pre data-testid="data-query-sql" className="aug-fs-sm" style={{ margin: 0, padding: "10px 12px", borderRadius: "var(--r2)", background: "var(--code-bg)",
+              color: "var(--t1)", fontFamily: "var(--font-mono)", lineHeight: 1.55, whiteSpace: "pre", tabSize: 2, maxHeight: 420, overflow: "auto" }}>
               {read?.sql || "This answer came with no statement of its own."}
             </pre>
           )}
