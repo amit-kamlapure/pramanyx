@@ -22,7 +22,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 if TYPE_CHECKING:
     from pramanyx.db.connection import DatabaseConnection
@@ -654,6 +654,42 @@ def check_join_value_domains(
     return join_domain_check(conn, sql, threshold).findings
 
 
+class _OverlapCache:
+    """A join's measured value overlap, kept for a few minutes per connection (2026-12-03, "check how we can make our apps
+    faster"): the guard probed both directions of every join of every statement, with nothing kept — a canvas's Centres
+    read ran about 250 probe jobs on BigQuery per open, each ~0.6 s, the same pairs every time. A stored pair is keyed by
+    its two columns; a pair the statement defines (a CTE, a subquery, an expression) by the probe's own SQL, which carries
+    what it reads. Only a measurement is kept: a probe that failed runs again, and says why, next time."""
+    TTL_S = 600.0
+
+    def __init__(self) -> None:
+        self._held: dict[tuple, tuple[float, float]] = {}
+
+    def read(self, conn, key: tuple, probe: "Callable[[], float | None]") -> "float | None":
+        import time
+        cid = str(getattr(conn, "_connection_id", "") or "")
+        if not cid:
+            return probe()
+        k = (cid, *key)
+        got = self._held.get(k)
+        if got and time.monotonic() - got[0] < self.TTL_S:
+            from pramanyx.stats import bump
+            bump("guard.join_domain.probe_cached")
+            return got[1]
+        value = probe()
+        if value is not None:
+            if len(self._held) > 5000:
+                self._held.clear()
+            self._held[k] = (time.monotonic(), value)
+        return value
+
+    def clear(self) -> None:
+        self._held.clear()
+
+
+_OVERLAPS = _OverlapCache()
+
+
 def join_domain_check(
     conn: "DatabaseConnection",
     sql: str,
@@ -687,8 +723,10 @@ def join_domain_check(
                     bump("guard.join_domain.one_domain")
                     continue
                 failed: list[str] = []
-                overlaps = [o for o in (_probe_overlap_derived(conn, tree, a, b, failed),
-                                        _probe_overlap_derived(conn, tree, b, a, failed)) if o is not None]
+                overlaps = [o for o in (
+                    _OVERLAPS.read(conn, ("derived", _derived_probe_sql(tree, a, b)), lambda: _probe_overlap_derived(conn, tree, a, b, failed)),
+                    _OVERLAPS.read(conn, ("derived", _derived_probe_sql(tree, b, a)), lambda: _probe_overlap_derived(conn, tree, b, a, failed)),
+                ) if o is not None]
                 if not overlaps and failed:
                     run.unchecked.append(f"{_side_label(a.table, a.column)} ↔ {_side_label(b.table, b.column)}: "
                                          f"{failed[0]}")
@@ -704,8 +742,10 @@ def join_domain_check(
             # fabricated join (different entities, e.g. touchpoint_type = channel) is low
             # BOTH ways and still flags; a subset FK is high one way and passes.
             failed: list[str] = []
-            ov_ab = _probe_overlap(conn, t_a, c_a, t_b, c_b, failed)
-            ov_ba = _probe_overlap(conn, t_b, c_b, t_a, c_a, failed)
+            ov_ab = _OVERLAPS.read(conn, ("stored", t_a.lower(), c_a.lower(), t_b.lower(), c_b.lower()),
+                                   lambda: _probe_overlap(conn, t_a, c_a, t_b, c_b, failed))
+            ov_ba = _OVERLAPS.read(conn, ("stored", t_b.lower(), c_b.lower(), t_a.lower(), c_a.lower()),
+                                   lambda: _probe_overlap(conn, t_b, c_b, t_a, c_a, failed))
             overlaps = [o for o in (ov_ab, ov_ba) if o is not None]
             if not overlaps and failed:
                 run.unchecked.append(f"{t_a}.{c_a} ↔ {t_b}.{c_b}: {failed[0]}")
