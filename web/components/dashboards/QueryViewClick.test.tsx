@@ -10,11 +10,12 @@ import { ComposedDashboard } from "@/components/dashboards/ComposedDashboard";
 import { cardsDashboardSpec } from "@/lib/dashboards/start";
 import type { DashboardHostState } from "@/lib/dashboards/hostState";
 
+const clicks = vi.hoisted(() => ({ next: null as [unknown, Record<string, unknown>] | null }));
 vi.mock("@/components/dashboards/QueryViewPiece", async (original) => ({
   ...(await original<typeof import("@/components/dashboards/QueryViewPiece")>()),
   useQueryAnswer: () => ({ answer: { columns: ["step"], rows: [["cart"]], byColumn: null, unfollowed: [], said: [], units: {} }, error: "", reading: false }),
   QueryViewPiece: ({ onClick }: { onClick?: (v: unknown, row: Record<string, unknown>) => void }) => (
-    <span role="button" data-testid="a-bar" onClick={() => onClick?.("cart", { step: "cart" })}>cart</span>
+    <span role="button" data-testid="a-bar" onClick={() => (clicks.next ? onClick?.(...clicks.next) : onClick?.("cart", { step: "cart" }))}>cart</span>
   ),
 }));
 beforeAll(() => {
@@ -55,5 +56,16 @@ describe("a view's click", () => {
     render(<ComposedDashboard spec={spec()} cards={[]} host={HOST} connectionId="thelook" dashboardId="thelook:funnel-y" doors={{ onRefresh: vi.fn() }} />);
     fireEvent.click(screen.getByTestId("a-bar"));
     expect(held()).toMatch(/^Cart/);
+  });
+
+  it("sets a value holding a day to the day a period was clicked on", () => {
+    clicks.next = ["2026-11-22 00:00:00+00:00", { period: "2026-11-22 00:00:00+00:00" }];
+    const s = spec() as unknown as { values: Record<string, unknown>; elements: Record<string, { props: Record<string, unknown> }> };
+    s.values = { ...s.values, week: { label: "Week", kind: "date", value: "2026-11-15", from: { by: "reader" } } };
+    s.elements.bars.props.on_click = { do: "value", value: "week" };
+    render(<ComposedDashboard spec={s} cards={[]} host={HOST} connectionId="thelook" dashboardId="thelook:funnel-z" doors={{ onRefresh: vi.fn() }} />);
+    fireEvent.click(screen.getByTestId("a-bar"));
+    expect(screen.getByLabelText("Week")).toHaveValue("2026-11-22");
+    clicks.next = null;
   });
 });

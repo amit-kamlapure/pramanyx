@@ -5,7 +5,21 @@
  * value or `{value_from}`, read the way a condition reads one, by every reader the conditions have (the resolver, the
  * rules, what reads a value). The server reads them the same way (`pramanyx/dashboards/canvas_queries.py`).
  */
-export interface ValueRef { value_from: string }
+export interface ValueRef {
+  value_from: string;
+  /** A day read from the value, moved this many days (2026-12-03: a review week ends seven days after the Sunday it
+   *  begins; the eight weeks before it begin 49 days earlier). The server moves it the same (`canvas_queries._offset`). */
+  offset_days?: number | null;
+}
+
+/** A day moved by some days, as an ISO day; anything not a day as it is. */
+export function offsetDay(got: unknown, days: number | null | undefined): unknown {
+  if (!days) return got;
+  const d = new Date(`${String(got).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return got;
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
 
 export const isValueRef = (v: unknown): v is ValueRef =>
   !!v && typeof v === "object" && !Array.isArray(v) && typeof (v as ValueRef).value_from === "string";
@@ -46,7 +60,7 @@ export function withArgRefs(args: Record<string, unknown>, valueOf: (name: strin
     if (OWN_READERS.has(k) || !isValueRef(v)) { out[k] = v; continue; }
     const got = valueOf(v.value_from);
     if (!held(got)) { waiting.push(v.value_from); continue; }
-    out[k] = asArg(k, got);
+    out[k] = offsetDay(asArg(k, got), v.offset_days);
   }
   const cell = cellOf(args);
   if (cell) {

@@ -161,14 +161,16 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
   }
   if (shaped.as === "table") {
     const names = shaped.columns.map(c => c.name);
+    // its first rows after its sort, when it shows only some (a shortlist's first three)
+    const rows = viz.top ? shaped.rows.slice(0, viz.top) : shaped.rows;
     return (
       <div data-testid="query-view-table" style={{ display: "flex", flexDirection: "column", gap: 4, minHeight: 0, height: "100%" }}>
         <div onClick={onClick ? e => {
           const row = (e.target as HTMLElement).closest("tr");
           const i = row && row.parentElement?.tagName === "TBODY" ? Array.prototype.indexOf.call(row.parentElement.children, row) : -1;
-          if (i >= 0 && shaped.rows[i]) onClick(shaped.rows[i][0], Object.fromEntries(names.map((n, j) => [n, shaped.rows[i][j]])));
+          if (i >= 0 && rows[i]) onClick(rows[i][0], Object.fromEntries(names.map((n, j) => [n, rows[i][j]])));
         } : undefined} style={{ cursor: onClick ? "pointer" : undefined, minHeight: 0, flex: 1 }}>
-          <TableIn columns={names} rows={shaped.rows} signals={viz.signals ?? null} units={answer?.units ?? null} />
+          <TableIn columns={names} rows={rows} signals={viz.signals ?? null} units={answer?.units ?? null} />
         </div>
         {foot}
       </div>

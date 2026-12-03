@@ -1782,10 +1782,12 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   const pick = (value: unknown, row: Record<string, unknown>) => {
     const on = p.on_click;
     if (!on || !key || !clickActs()) return;
-    if (on.do === "value") { setValue(on.value, value); return; }
+    // a value that holds a day takes the day a period was clicked on — never the period's moment and zone
+    const asHeld = (name: string, v: unknown) => (wire.values?.[name]?.kind === "date" && typeof v === "string" ? v.slice(0, 10) : v);
+    if (on.do === "value") { setValue(on.value, asHeld(on.value, value)); return; }
     // each value to its column of what was clicked: a heatmap's cell sets its cohort and its period at once
     if (on.do === "values") {
-      for (const [name, column] of Object.entries(on.set)) if (column in row) setValue(name, row[column]);
+      for (const [name, column] of Object.entries(on.set)) if (column in row) setValue(name, asHeld(name, row[column]));
       return;
     }
     if (!cuts || !answer?.byColumn || !setFocus) return;

@@ -1195,8 +1195,12 @@ const valueText = (kind: string, v: unknown) => (v === null || v === undefined ?
   : valueWords(kind, v));
 /** A choice as the reader reads it: a name written as code ("traffic_source", "cart") in words ("Traffic source",
  *  "Cart") — what is held stays the name a query reads. */
-const choiceWords = (kind: string, o: string | number) => (typeof o === "string" && /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(o) && (kind === "text" || kind === "list")
-  ? `${o[0].toUpperCase()}${o.slice(1).replace(/_/g, " ")}` : valueText(kind === "list" ? "text" : kind, o));
+const choiceWords = (kind: string, o: string | number) => {
+  // a property's path is read by its last part ("order_item_to_product.brand" → "Brand")
+  const name = typeof o === "string" && /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(o) ? o.split(".").pop()! : o;
+  return typeof name === "string" && /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(name) && (kind === "text" || kind === "list")
+    ? `${name[0].toUpperCase()}${name.slice(1).replace(/_/g, " ")}` : valueText(kind === "list" ? "text" : kind, o);
+};
 /** A value as a box to type in holds it: never grouped, so it reads back as typed; a list with a comma between. */
 const boxText = (v: unknown) => (v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") : String(v));
 

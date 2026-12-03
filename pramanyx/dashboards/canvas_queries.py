@@ -50,6 +50,18 @@ def _as_arg(key: str, got: Any) -> Any:
     return int(float(one)) if key in _NUMBERS else one
 
 
+def _offset(got: Any, days: Any) -> Any:
+    """A day read from a value, moved by ``offset_days`` — a review week's end, seven days after the Sunday it begins
+    (`web/lib/dashboards/argRefs.ts`, the same). A value that is not a day is read as it is."""
+    if not days or isinstance(days, bool):
+        return got
+    from datetime import date, timedelta
+    try:
+        return (date.fromisoformat(str(got)[:10]) + timedelta(days=int(days))).isoformat()
+    except (TypeError, ValueError):
+        return got
+
+
 def with_cell(args: dict, value_of) -> Optional[dict]:
     """The arguments with each value they read put in place, or None while one holds nothing — never asked as another."""
     out: dict = {}
@@ -61,7 +73,7 @@ def with_cell(args: dict, value_of) -> Optional[dict]:
         got = value_of(name)
         if got in (None, "", []):
             return None
-        out[k] = _as_arg(k, got)
+        out[k] = _offset(_as_arg(k, got), v.get("offset_days"))
     cell = args.get("members") if isinstance(args.get("members"), dict) else None
     if cell is None:
         return out

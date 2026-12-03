@@ -1,0 +1,166 @@
+"""Governed metrics side by side, against another period and against the whole (2026-12-03, rebuilding the Weekly
+Merchandising Review as a canvas a person builds by hand: "Revenue, Prior revenue, Δ Revenue %, Units sold, Return rate,
+Δ vs store" by category, for the review week against the week before).
+
+One canvas query reads them all, each the governed metric it is — never worked out in a page:
+
+* ``metrics`` — several metrics read with the same ``by``, ``grain`` and period, their rows put side by side on the
+  groups (and periods) they share. ``by`` is written as the first metric reads it; each other metric reads the same
+  column through its own links (units sold is counted on inventory items, revenue on order items).
+* ``compare`` — ``"prior"``: each metric also over the period just before, of the same length; ``"year"``: over the
+  same days 52 weeks earlier. A row gains ``<m>_prior`` (or ``<m>_last_year``) and how far it moved: ``<m>_change``,
+  relative, for an amount; ``<m>_change_pts``, in percentage points, for a rate.
+* ``with_whole`` — each metric over every group (per period, with a grain) as ``<m>_all``; a row gains
+  ``<m>_vs_all_pts`` for a rate (a category's return rate against the store's) and ``<m>_share`` for an amount.
+
+A comparison needs both ends of the period (``start`` and ``end``), and says so when it has not.
+"""
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any, Callable, Optional
+
+#: How far back ``compare`` reads: the period before, or the same days a year (52 weeks) earlier.
+COMPARES = ("prior", "year")
+YEAR = timedelta(days=364)
+
+ReadOne = Callable[[str, list, Optional[str], Optional[str], Optional[str]], dict]
+
+
+class SetRefused(ValueError):
+    """A metric set that cannot be read as asked, said in words."""
+
+
+def _day(v: Any) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _num(v: Any) -> Optional[float]:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _rate(unit: str) -> bool:
+    u = (unit or "").lower()
+    return u.startswith("ratio") or u.startswith("percent") or u == "%" or u.startswith("share")
+
+
+def unit_of(unit: str) -> Optional[str]:
+    """A metric's unit as a canvas table writes it: money in dollars, a rate as a share; a count as a number."""
+    u = (unit or "").strip().lower()
+    if u == "$" or u.startswith("usd") or u.startswith("currency"):
+        return "currency:USD"
+    if _rate(u):
+        return "percent"
+    return None
+
+
+def _key(row: list, n: int, shift: Optional[timedelta], grain: bool) -> tuple:
+    """A row's groups (and period, moved by ``shift`` onto the period it is compared with), as one key."""
+    head = list(row[:n])
+    if grain and head:
+        d = _day(head[-1])
+        head[-1] = (d + shift).isoformat() if d and shift else (d.isoformat() if d else head[-1])
+    return tuple(str(v) for v in head)
+
+
+def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) -> dict:
+    """The set's rows. ``read_one(metric, by, grain, start, end)`` answers one governed metric as the canvas's metric op
+    does (``columns``, ``rows``, ``unit``, ``label``); ``translate(metric, by)`` is ``by`` as that metric reads it."""
+    names = [str(m) for m in (args.get("metrics") or []) if str(m or "").strip()] or [str(args.get("metric") or "")]
+    if not names[0]:
+        raise SetRefused("a metric set names its metrics")
+    by = list(args.get("by") or [])
+    grain = args.get("grain") or None
+    start, end = args.get("start") or None, args.get("end") or None
+    compare = args.get("compare") or None
+    if compare and compare not in COMPARES:
+        raise SetRefused(f"compare is one of {', '.join(COMPARES)}")
+    whole = bool(args.get("with_whole"))
+    if compare and not (_day(start) and _day(end)):
+        raise SetRefused("a comparison needs the period's start and end, as days")
+    shift: Optional[timedelta] = None
+    if compare == "prior":
+        shift = _day(end) - _day(start)  # type: ignore[operator]
+    elif compare == "year":
+        shift = YEAR
+    n = len(by) + (1 if grain else 0)
+
+    first: Optional[dict] = None
+    keys: list[tuple] = []
+    head: list = []
+    cols: dict[str, dict] = {}            # column -> key -> value
+    units: dict[str, str] = {}
+    labels: dict[str, str] = {}
+    said: list[str] = []
+    for i, name in enumerate(names):
+        mine = by if i == 0 else translate(name, by)
+        out = read_one(name, mine, grain, start, end)
+        if first is None:
+            first = out
+            head = list(out.get("columns") or [])[:n]
+        unit = str(out.get("unit") or "")
+        labels[name] = str(out.get("label") or name)
+        u = unit_of(unit)
+        if u:
+            units[name] = u
+        here: dict = {}
+        for row in out.get("rows") or []:
+            k = _key(row, n, None, bool(grain))
+            here[k] = _num(row[n]) if len(row) > n else None
+            if k not in keys:
+                keys.append(k)
+        cols[name] = here
+        if out.get("truncated"):
+            said.append(f"{labels[name]} has more groups than were read.")
+        if compare:
+            s, e = _day(start), _day(end)
+            back = read_one(name, mine, grain, (s - shift).isoformat(), (e - shift).isoformat())  # type: ignore[operator]
+            was = {_key(r, n, shift, bool(grain)): (_num(r[n]) if len(r) > n else None) for r in back.get("rows") or []}
+            tag = "prior" if compare == "prior" else "last_year"
+            cols[f"{name}_{tag}"] = was
+            if u:
+                units[f"{name}_{tag}"] = u
+            move: dict = {}
+            for k, now in here.items():
+                then = was.get(k)
+                if now is None or then is None:
+                    move[k] = None
+                elif _rate(unit):
+                    move[k] = round((now - then) * 100, 4)
+                else:
+                    move[k] = round((now - then) / then, 6) if then else None
+            cname = f"{name}_change_pts" if _rate(unit) else f"{name}_change"
+            cols[cname] = move
+            units[cname] = "pp" if _rate(unit) else "percent"
+        if whole:
+            all_out = read_one(name, [], grain, start, end)
+            alls = {(_key(r, 1, None, True) if grain else ()): _num(r[1 if grain else 0])
+                    for r in all_out.get("rows") or [] if r}
+            cols[f"{name}_all"] = {k: alls.get(k[len(by):] if grain else ()) for k in here}
+            if u:
+                units[f"{name}_all"] = u
+            vs: dict = {}
+            for k, now in here.items():
+                a = alls.get(k[len(by):] if grain else ())
+                if now is None or a is None:
+                    vs[k] = None
+                elif _rate(unit):
+                    vs[k] = round((now - a) * 100, 4)
+                else:
+                    vs[k] = round(now / a, 6) if a else None
+            vname = f"{name}_vs_all_pts" if _rate(unit) else f"{name}_share"
+            cols[vname] = vs
+            units[vname] = "pp" if _rate(unit) else "percent"
+    order = list(cols)
+    rows = [[*k, *[cols[c].get(k) for c in order]] for k in keys]
+    return {"columns": [*head, *order], "rows": rows, "units": units, "labels": labels,
+            "said": said, "metric": names[0], "metrics": names, "governed": True,
+            **({"by_column": first.get("by_column")} if first and first.get("by_column") else {})}

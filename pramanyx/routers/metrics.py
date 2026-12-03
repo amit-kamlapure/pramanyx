@@ -1273,6 +1273,11 @@ def get_metric_dimensions(name: str, connection_id: str, schema: Optional[str] =
     return {"metric": name, "groupable": True, "why": "", "dimensions": E.dimensions(m, graph, resolve)}
 
 
+def metric_of(name: str, connection_id: str, schema_name: Optional[str] = None):
+    """A governed metric's definition, as the engine reads it — what a caller asks which entity it is measured on."""
+    return _engine_inputs(name, connection_id, schema_name)[0]
+
+
 def answer_metric(metric: str, connection_id: str, *, schema_name: Optional[str] = None, by: Optional[list] = None,
                   grain: Optional[str] = None, start: Optional[str] = None, end: Optional[str] = None,
                   filters: Optional[list] = None, window: Optional[dict] = None, limit: int = 1000,

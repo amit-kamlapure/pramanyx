@@ -163,19 +163,61 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
 
     from pramanyx.routers.metrics import answer_metric
     name = str(args.get("metric") or args.get("name") or "")
-    if not name:
+    if not name and not args.get("metrics"):
         raise CallRefused("metric needs the metric's name, as the catalog lists it")
-    try:
-        out = answer_metric(name, connection_id, schema_name=schema_name, by=args.get("by"), grain=args.get("grain"),
-                            start=args.get("start"), end=args.get("end"), filters=args.get("filters"),
-                            window=args.get("window"), limit=int(args.get("limit") or 1000) + 1,
-                            focus=args.get("_focus"))
-    except ValidationError as exc:
-        raise CallRefused(_said(exc)) from exc
-    except HTTPException as exc:
-        detail = exc.detail if isinstance(exc.detail, dict) else {"why": exc.detail}
-        raise CallRefused(str(detail.get("why") or detail.get("detail") or detail)) from exc
+    by_arg = args.get("by")
+    if isinstance(by_arg, str):                  # a split a reader chooses arrives as one path
+        args = {**args, "by": [by_arg] if by_arg else []}
+
+    def one(metric: str, by: list, grain, start, end) -> dict:
+        try:
+            got = answer_metric(metric, connection_id, schema_name=schema_name, by=by, grain=grain, start=start, end=end,
+                                filters=args.get("filters"), window=args.get("window"),
+                                limit=int(args.get("limit") or 1000) + 1, focus=args.get("_focus"))
+        except ValidationError as exc:
+            raise CallRefused(_said(exc)) from exc
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, dict) else {"why": exc.detail}
+            raise CallRefused(str(detail.get("why") or detail.get("detail") or detail)) from exc
+        return got
+
+    if args.get("metrics") or args.get("compare") or args.get("with_whole"):
+        # governed metrics side by side, against another period and against the whole (`apps/metric_set.py`)
+        from pramanyx.apps import metric_set as MS
+        names = [str(m) for m in (args.get("metrics") or [name])]
+
+        def translate(metric: str, by: list) -> list:
+            if not by:
+                return []
+            from pramanyx.dashboards import focus_paths as FP
+            from pramanyx.routers.metrics import metric_of
+            paths = FP.Paths(connection_id, schema_name)
+            start = FP.entity_of_metric(paths, metric_of(names[0], connection_id, schema_name))
+            mine = FP.entity_of_metric(paths, metric_of(metric, connection_id, schema_name))
+            out = []
+            for p in by:
+                col = paths.column_of(start, p) if start else None
+                path, why = paths.path_to(mine, col["table"], col["column"]) if col and mine else ("", "its column could not be read")
+                if not path:
+                    raise CallRefused(f"{metric} cannot be read by {p}: {why}")
+                out.append(path)
+            return out
+
+        def read_one(metric: str, by: list, grain, start, end) -> dict:
+            got = one(metric, by, grain, start, end)
+            rows = _rows_of(got)
+            return {**rows, "unit": got.get("unit"), "label": got.get("label"),
+                    "truncated": len(rows.get("rows") or []) > int(args.get("limit") or 1000),
+                    **({"by_column": got["by_column"]} if got.get("by_column") else {})}
+        try:
+            return MS.read({**args, "metrics": names}, read_one, translate)
+        except MS.SetRefused as exc:
+            raise CallRefused(str(exc)) from exc
+    out = one(name, args.get("by") or [], args.get("grain"), args.get("start"), args.get("end"))
     said = _cut(_rows_of(out), int(args.get("limit") or 1000))
+    from pramanyx.apps.metric_set import unit_of
+    if unit_of(str(out.get("unit") or "")):
+        said["units"] = {name: unit_of(str(out.get("unit") or ""))}
     if out.get("unfollowed"):
         from pramanyx.dashboards.focus_paths import said as unfollowed_said
         said["unfollowed"] = unfollowed_said(out["unfollowed"])

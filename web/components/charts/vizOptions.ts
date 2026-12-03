@@ -24,6 +24,10 @@ export const NUMBER_FORMATS: { v: string; t: string }[] = [
 export const TOP_OPTIONS: { v: string; t: string }[] = [
   { v: "", t: "Every category" }, { v: "5", t: "The 5 largest" }, { v: "10", t: "The 10 largest" }, { v: "20", t: "The 20 largest" },
 ];
+/** How many of a table's rows it shows, after its sort: a shortlist's first three (2026-12-03). */
+export const ROWS_SHOWN: { v: string; t: string }[] = [
+  { v: "", t: "Every row" }, { v: "3", t: "The first 3" }, { v: "5", t: "The first 5" }, { v: "10", t: "The first 10" }, { v: "20", t: "The first 20" },
+];
 export const LEGEND_POS: { v: string; t: string }[] = [
   { v: "", t: "Default" }, { v: "right", t: "Right" }, { v: "bottom", t: "Bottom" }, { v: "top", t: "Top" }, { v: "none", t: "Hidden" },
 ];

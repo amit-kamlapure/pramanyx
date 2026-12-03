@@ -229,3 +229,23 @@ describe("a view switched to another query", () => {
     expect(carriedShown(shown, funnel("traffic_source"), { label: "R", op: "metric", args: { metric: "revenue" } })).toBeNull();
   });
 });
+
+describe("governed metrics side by side, set up by hand (2026-12-03)", () => {
+  it("adds a metric beside the first, compares with the period before, reads the whole, and ends its period from a value", async () => {
+    const mod = await import("@/lib/api");
+    vi.spyOn(mod, "getMetrics").mockResolvedValue([{ name: "revenue", label: "Revenue" }, { name: "return_rate", label: "Return rate" }] as never);
+    vi.spyOn(mod, "getMetricDimensions").mockResolvedValue({ groupable: true, why: "", dimensions: [{ path: "order_item_to_product.category", label: "Category", via: "", type: "VARCHAR" }] } as never);
+    const onPatch = vi.fn();
+    const spec = { ...cardsDashboardSpec("T", []), values: { week: { label: "Review week", kind: "date" as const, value: "2026-11-22", from: { by: "reader" as const } } } };
+    render(<AppQuerySetup connectionId="c1" name="weekly" op="metric" own={{}} patch={{ metric: "revenue", start: "2026-11-22", end: "2026-11-29" }}
+      onPatch={onPatch} resettable={false} spec={spec} />);
+    await choose(await screen.findByLabelText("Add a metric beside it"), "return_rate");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ metrics: ["revenue", "return_rate"] }));
+    fireEvent.click(within(screen.getByTestId("metric-compare")).getByRole("radio", { name: "The period before" }));
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ compare: "prior" }));
+    fireEvent.click(within(screen.getByTestId("metric-whole")).getByRole("checkbox"));
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ with_whole: true }));
+    await choose(within(screen.getByTestId("period-end")).getByLabelText("Up to: from"), "week");
+    expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ end: { value_from: "week" } }));
+  });
+});

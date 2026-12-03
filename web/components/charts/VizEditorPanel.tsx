@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { SignalsEditor } from "@/components/charts/SignalsEditor";
+import { ROWS_SHOWN } from "@/components/charts/vizOptions";
 import type { TableSignal } from "@/lib/tableSignals";
 import { Select as UiSelect, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -898,6 +899,9 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
                 options={model.columnOptions ?? []} value={model.sortField} onPick={(v) => model.setSortField?.(v)}
                 onRemove={() => model.setSortField?.("")} />
             ) : <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>As the query returns them.</div>}
+            {model.setTop && (
+              <Field label="Show"><Select label="How many rows" value={model.topValue} options={ROWS_SHOWN} onChange={model.setTop} /></Field>
+            )}
           </Channel>
         )}
 

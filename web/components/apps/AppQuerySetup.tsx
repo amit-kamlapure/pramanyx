@@ -14,6 +14,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
@@ -185,21 +186,56 @@ function MetricRows({ connectionId, schema, args, put, changed }: {
   }, [metric, connectionId, schema]);
   const d = dims.metric === metric ? dims.d : null;
   const by = (Array.isArray(args.by) ? args.by : []) as string[];
+  const beside = (Array.isArray(args.metrics) ? (args.metrics as unknown[]).map(String) : []).filter(m => m !== metric);
+  const setBeside = (next: string[]) => put({ metrics: next.length ? [metric, ...next] : null });
+  // a split the reader chooses: a value of the canvas holding a property's path (Categories or Brands)
+  const spec = useContext(WithSpec);
+  const words_ = Object.entries(spec.values ?? {}).filter(([, v]) => v.kind === "text")
+    .map(([n, v]) => ({ value: n, label: `The value ${v.label}${v.from?.by === "reader" ? " · the reader's" : ""}` }));
+  const splitFrom = isValueRef(args.by) ? args.by.value_from : "";
   const options = d ? d.dimensions.map(x => ({ value: x.path, label: x.via ? `${x.label} via ${x.via}` : x.label })) : [];
   const fields: EntityField[] = d ? d.dimensions.map(x => ({ path: x.path, label: x.label, via: x.via || undefined, role: "", type: x.type, unit: "" })) : [];
   return (
     <>
       <Row label="Metric" hint="A governed metric, read as the catalogue defines it.">
-        <Pick label="Metric" value={metric} options={keeping(metrics, metric)} onPick={v => put({ metric: v, by: [] })} />
+        <Pick label="Metric" value={metric} options={keeping(metrics, metric)} onPick={v => put({ metric: v, by: [], metrics: beside.length ? [v, ...beside] : null })} />
       </Row>
-      <Row label="Grouped by" hint={d && !d.groupable ? d.why : by.length > 1 ? "Grouped by more than one: the first is chosen here, the rest kept." : undefined}>
-        <Pick label="Grouped by" value={by[0] ?? ""} none="Nothing — its one figure" options={keeping(options, by[0])}
-          onPick={v => put({ by: v ? [v, ...by.slice(1)] : by.slice(1) })} />
+      {/* governed metrics side by side, on the groups they share (2026-12-03, `pramanyx/apps/metric_set.py`) */}
+      <Row label="Beside it" testid="metric-beside" hint={beside.length ? "Each read as the catalogue defines it, by the same groups and period, side by side." : "Other metrics in the same rows: units sold beside revenue."}>
+        {beside.map((m, i) => (
+          <div key={m} data-testid="metric-beside-item" style={{ display: "flex", gap: 4, alignItems: "center" }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <Pick label={`Beside it ${i + 1}`} value={m} options={keeping(metrics.filter(x => x.value === m || (x.value !== metric && !beside.includes(x.value))), m)}
+                onPick={v => setBeside(beside.map((y, j) => (j === i ? v : y)))} />
+            </div>
+            <Button size="icon-xs" variant="ghost" aria-label={`Take ${words(m)} off`} onClick={() => setBeside(beside.filter((_, j) => j !== i))}>
+              <Icon name="close" size={12} />
+            </Button>
+          </div>
+        ))}
+        <Pick label="Add a metric beside it" value="" none="+ A metric beside it"
+          options={metrics.filter(x => x.value !== metric && !beside.includes(x.value))} onPick={v => { if (v) setBeside([...beside, v]); }} />
+      </Row>
+      <Row label="Grouped by" hint={splitFrom ? "The property the value names — the reader chooses it on the page." : d && !d.groupable ? d.why : by.length > 1 ? "Grouped by more than one: the first is chosen here, the rest kept." : undefined}>
+        <Pick label="Grouped by" value={splitFrom ? `${VALUE_SPLIT}${splitFrom}` : by[0] ?? ""} none="Nothing — its one figure"
+          options={[...keeping(options, by[0]), ...words_.map(w => ({ ...w, value: `${VALUE_SPLIT}${w.value}` }))]}
+          onPick={v => (v.startsWith(VALUE_SPLIT) ? put({ by: { value_from: v.slice(VALUE_SPLIT.length) } }) : put({ by: v ? [v, ...by.slice(1)] : by.slice(1) }))} />
       </Row>
       <Row label="Grain" hint={changed("grain") ? undefined : "Its figure for each day, week or month of the period."}>
         <Segmented label="Grain" value={String(args.grain ?? "")} options={GRAINS} onChange={v => put({ grain: v })} />
       </Row>
       <PeriodRow args={args} put={put} />
+      <Row label="Compared with" testid="metric-compare"
+        hint={args.compare === "prior" ? "Each metric over the period just before, of the same length: its value then, and how far it moved — in points for a rate."
+          : args.compare === "year" ? "Each metric over the same days 52 weeks earlier: a Sunday against a Sunday."
+            : "Nothing. A comparison needs the period's both ends."}>
+        <Segmented label="Compared with" value={String(args.compare ?? "")}
+          options={[{ value: "", label: "Nothing" }, { value: "prior", label: "The period before" }, { value: "year", label: "A year before" }]}
+          onChange={v => put({ compare: v || null })} />
+      </Row>
+      <Row label="Against the whole" testid="metric-whole" hint="Each metric over every group too: a rate's gap to it in points, an amount's share of it.">
+        <Checkbox checked={!!args.with_whole} aria-label="Read each metric over the whole too" onChange={() => put({ with_whole: args.with_whole ? null : true })} />
+      </Row>
       {fields.length > 0 && <Conditions fields={fields} args={args} put={put} />}
       <LimitRow args={args} put={put} sortable={[]} />
     </>
@@ -585,15 +621,47 @@ function Conditions({ fields, args, put }: { fields: EntityField[]; args: Args; 
 }
 
 function PeriodRow({ args, put }: { args: Args; put: (c: Args) => void }) {
-  const start = String(args.start ?? "");
-  const end = String(args.end ?? "");
   return (
-    <Row label="Period" hint="From the first day, up to the last (not including it). The page may move it as a reader chooses.">
-      <div style={{ display: "flex", gap: 6 }}>
-        <Input type="date" aria-label="From" value={start.slice(0, 10)} onChange={e => put({ start: e.target.value })} />
-        <Input type="date" aria-label="Up to" value={end.slice(0, 10)} onChange={e => put({ end: e.target.value })} />
-      </div>
+    <Row label="Period" hint="From the first day, up to the last (not including it) — each a day, or a day a value of the canvas holds, moved some days (the review week's Sunday, and seven days after it).">
+      <PeriodEnd label="From" at="start" args={args} put={put} />
+      <PeriodEnd label="Up to" at="end" args={args} put={put} />
     </Row>
+  );
+}
+
+/** One end of a period: a day typed, or a day read from a value of the canvas holding one, moved some days. */
+function PeriodEnd({ label, at, args, put }: { label: string; at: "start" | "end"; args: Args; put: (c: Args) => void }) {
+  const spec = useContext(WithSpec);
+  const days = Object.entries(spec.values ?? {}).filter(([, v]) => v.kind === "date")
+    .map(([n, v]) => ({ value: n, label: `The value ${v.label}${v.from?.by === "reader" ? " · the reader's" : ""}` }));
+  const got = args[at];
+  const ref = isValueRef(got) ? got : null;
+  const offset = ref?.offset_days ?? 0;
+  const [text, setText] = useState(String(offset));
+  const [seen, setSeen] = useState(offset);
+  if (seen !== offset) { setSeen(offset); setText(String(offset)); }
+  const keepOffset = () => {
+    const n = Number(text);
+    if (!ref || !Number.isInteger(n) || Math.abs(n) > 3660) { setText(String(offset)); return; }
+    put({ [at]: { value_from: ref.value_from, ...(n ? { offset_days: n } : {}) } });
+  };
+  return (
+    <div data-testid={`period-${at}`} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+      <span className="aug-fs-xs" style={{ color: "var(--t3)", width: 36, flexShrink: 0 }}>{label}</span>
+      {days.length > 0 && (
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <Pick label={`${label}: from`} value={ref?.value_from ?? ""} none="A day" options={days}
+            onPick={v => put({ [at]: v ? { value_from: v } : "" })} />
+        </div>
+      )}
+      {ref ? (
+        <Input aria-label={`${label}: days from it`} inputMode="numeric" value={text} style={{ width: 64 }}
+          title="Days after the value's day; before it, less than nothing (−7)" onChange={e => setText(e.target.value)} onBlur={keepOffset}
+          onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+      ) : (
+        <Input type="date" aria-label={label} value={String(got ?? "").slice(0, 10)} onChange={e => put({ [at]: e.target.value })} />
+      )}
+    </div>
   );
 }
 
