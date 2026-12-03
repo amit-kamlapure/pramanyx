@@ -813,10 +813,12 @@ function periodOpensOn(spec: unknown): string | null {
   return typeof o === "string" && o ? o : null;
 }
 
-function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, chosenRange, onRange, onStarted }: {
+function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, chosenRange, onRange, onStarted, onDraft }: {
   connectionId: string; schema?: string; owner: string; dashboardId: string;
   range: BriefingRange | null; chosenRange: RangeChoice; onRange: (c: RangeChoice) => void;
   onStarted: (dashboardId: string) => void;
+  /** Its owner's way back from the version their readers read to their own draft. */
+  onDraft?: () => void;
 }) {
   const [data, setData] = useState<SharedDashboard | null>(null);
   const [cards, setCards] = useState<CardState[]>([]);
@@ -887,9 +889,13 @@ function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, 
         <Button size="xs" variant="ghost" data-testid="ask-about-dashboard" style={{ marginLeft: "auto" }} onClick={() => {
           if (subject) askAbout(subject);
         }}>Ask about this dashboard</Button>
-        <Button size="xs" variant="secondary" disabled={busy} onClick={() => void start()}>
-          Start my dashboard from this
-        </Button>
+        {onDraft ? (
+          <Button size="xs" variant="secondary" data-testid="dashboard-back-to-draft" onClick={onDraft}>Back to your draft</Button>
+        ) : (
+          <Button size="xs" variant="secondary" disabled={busy} onClick={() => void start()}>
+            Start my dashboard from this
+          </Button>
+        )}
       </div>
       {data.ontology && <PinStrip pin={data.ontology} spec={sharedSpec} />}
       <ComposedDashboard spec={sharedSpec} cards={cards} host={host} doors={doors} sym={data.currency_symbol || "$"}
@@ -1896,7 +1902,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
         <SharedDashboardView connectionId={connectionId} schema={schema}
           owner={chosen.slice("shared:".length, chosen.lastIndexOf("/"))} dashboardId={chosen.slice(chosen.lastIndexOf("/") + 1)}
           range={null} chosenRange={chosenRange} onRange={setChosenRange}
-          onStarted={id => { choose(id); reload(); }} />
+          onStarted={id => { choose(id); reload(); }}
+          onDraft={list && chosen.slice("shared:".length, chosen.lastIndexOf("/")) === list.person
+            ? () => choose(chosen.slice(chosen.lastIndexOf("/") + 1)) : undefined} />
       ) : data && kept && kept.kind === "custom_app" && !kept.retired && data.cockpit_id === chosen ? (
         <>
           {inShell ? (
@@ -1928,6 +1936,21 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
                   title={`Owner ${data.owner === "default" || data.owner === "local" ? "you" : person(data.owner)} · version ${kept.version}${readAt ? ` · last read ${utcDayWords(readAt, true)}` : ""}`}>
                   Updated {keptWords(kept.kept_at)}
                 </span>
+                {/* the app screens' reference (2026-12-03): when its data was read, and a door to read it again; and, once
+                    published, the version its readers read — opened as they read it */}
+                {readAt && (
+                  <Button size="xs" variant="ghost" data-testid="dashboard-read-at" disabled={busy || reading} onClick={reload}
+                    title="Read every piece again, now">
+                    <Icon name="refresh" size={12} /> Read {keptWords(readAt)}
+                  </Button>
+                )}
+                {app.readersSee !== null && (
+                  <Button size="xs" variant="ghost" data-testid="dashboard-view-published"
+                    title={`Version ${app.readersSee}, as its readers read it${app.draft ? " — what you kept since is a draft" : ""}`}
+                    onClick={() => choose(`shared:${data.owner}/${chosen}`)}>
+                    View published
+                  </Button>
+                )}
                 {certMark}
               </ChromeFacts>
               <ChromeActions>{viewDoors}</ChromeActions>

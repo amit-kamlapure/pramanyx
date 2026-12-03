@@ -1342,6 +1342,31 @@ describe("inside the app's shell (2026-11-10, the dashboard mockup)", () => {
     expect(screen.getByTestId("builder-done").closest('[data-testid="builder-bar"]')).toBeTruthy();
     expect(screen.getByTestId("builder-saved")).toHaveTextContent("version 3");
   });
+
+  it("says when its pieces were read, with a door to read them again; published, opens the version its readers read and back (2026-12-03)", async () => {
+    const sales = { kind: "group" as const, id: "sales", name: "Sales team" };
+    api.getDashboard.mockResolvedValue({ ...READ, cockpit: { ...READ.cockpit, published_to: [sales], state: "draft", published_version: 2 } });
+    api.getSharedDashboard.mockResolvedValue({ ...READ, published_by: "user:local", published_to: [sales] });
+    const { PageChromeProvider, PageHeader } = await import("@/components/shell/PageChrome");
+    render(
+      <PageChromeProvider pageKey="dashboards">
+        <PageHeader place={[{ label: "Analyze" }, { label: "Dashboards" }]} fallbackTitle="Dashboards" />
+        <BriefingDashboards connectionId="thelook" schema="thelook" />
+      </PageChromeProvider>,
+    );
+    const read = await screen.findByTestId("dashboard-read-at");
+    expect(read).toHaveTextContent(/^Read /);
+    const before = api.getDashboard.mock.calls.length;
+    fireEvent.click(read);
+    await waitFor(() => expect(api.getDashboard.mock.calls.length).toBeGreaterThan(before));
+    const published = screen.getByTestId("dashboard-view-published");
+    expect(published).toHaveAttribute("title", "Version 2, as its readers read it — what you kept since is a draft");
+    fireEvent.click(published);
+    await screen.findByTestId("dashboard-shared");
+    expect(api.getSharedDashboard.mock.calls.at(-1)?.slice(0, 3)).toEqual(["thelook", "default", "returns-1"]);
+    fireEvent.click(screen.getByTestId("dashboard-back-to-draft"));
+    await waitFor(() => expect(screen.queryByTestId("dashboard-shared")).toBeNull());
+  });
 });
 
 describe("the period as a piece (v15; the user, 2026-11-18: 'remove period bar')", () => {
