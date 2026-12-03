@@ -77,12 +77,16 @@ def _key(row: list, n: int, shift: Optional[timedelta], grain: bool) -> tuple:
 PARALLEL = 6
 
 
-def _read_all(plan: dict, read_one: ReadOne) -> dict:
+#: The most a metric read group by group asks at once: one small read per group, each the governed query it is.
+PARALLEL_EACH = 16
+
+
+def _read_all(plan: dict, read_one: ReadOne, parallel: int = PARALLEL) -> dict:
     """Each planned read's answer by its key, read side by side; the first refusal is raised as it was."""
     from concurrent.futures import ThreadPoolExecutor
     if len(plan) <= 1:
         return {k: read_one(*a) for k, a in plan.items()}
-    with ThreadPoolExecutor(max_workers=min(PARALLEL, len(plan))) as pool:
+    with ThreadPoolExecutor(max_workers=min(parallel, len(plan))) as pool:
         futures = {k: pool.submit(read_one, *a) for k, a in plan.items()}
         return {k: f.result() for k, f in futures.items()}
 
@@ -143,7 +147,7 @@ def _read_each(each: dict[str, list], first: dict, nby: int, grain: Optional[str
             plan[("now", name, g)] = (name, [], grain, start, end, filters)
             if back:
                 plan[("back", name, g)] = (name, [], grain, *back, filters)
-    got = _read_all(plan, read_one)
+    got = _read_all(plan, read_one, PARALLEL_EACH)
     out: dict = {}
     for name in each:
         for when in ("now", "back") if back else ("now",):
