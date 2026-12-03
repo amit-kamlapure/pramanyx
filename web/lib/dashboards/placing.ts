@@ -12,7 +12,8 @@ export type PlaceKind = "chart" | "filter" | "text" | "image";
 
 /** Each kind's box as it is picked up: a chart half the width, a filter a slim box, words across the page, a picture. */
 export const PLACE_SIZE: Record<PlaceKind, { w: number; h: number }> = {
-  chart: { w: 6, h: 8 }, filter: { w: 4, h: 2 }, text: { w: 12, h: 2 }, image: { w: 4, h: 6 },
+  // a filter's box holds a list a reader ticks, not only a dropdown (2026-12-03: two rows showed Include and Exclude, no values)
+  chart: { w: 6, h: 8 }, filter: { w: 4, h: 5 }, text: { w: 12, h: 2 }, image: { w: 4, h: 6 },
 };
 
 /** What each box is called while it waits for what it is. */

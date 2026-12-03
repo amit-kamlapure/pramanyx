@@ -378,7 +378,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
     <DataTabShown.Provider value={dataTab}>
     <div data-testid="dashboard-builder" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       {bar}
-      <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `${paneOpen ? 232 : 44}px minmax(0, 1fr) 304px` }}>
+      <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: `${paneOpen ? 264 : 44}px minmax(0, 1fr) 304px` }}>
         {!paneOpen ? (
           <aside aria-label="Layout, folded" data-testid="builder-pane-folded"
             style={{ minHeight: 0, borderRight: "1px solid var(--divide)", background: "var(--bg-1)", display: "flex", flexDirection: "column", alignItems: "center", gap: 6, paddingTop: 10 }}>

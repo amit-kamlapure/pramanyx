@@ -524,7 +524,7 @@ describe("placing a box (the user, 2026-11-19)", () => {
   it("sets a box of the tool's size down in the cell under the pointer, in the section there", () => {
     const { onPlaced, layer } = carrying("filter");
     fireEvent.click(layer, { clientX: 250, clientY: 85 });
-    expect(onPlaced).toHaveBeenCalledWith(expect.objectContaining({ kind: "filter", section: "sec", x: 3, y: 3, w: 4, h: 2 }));
+    expect(onPlaced).toHaveBeenCalledWith(expect.objectContaining({ kind: "filter", section: "sec", x: 3, y: 3, w: 4, h: 5 }));
   });
 
   it("below a section's last row, sets it in that section further down; Esc lets the box go", () => {
