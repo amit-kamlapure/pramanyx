@@ -23,7 +23,8 @@ import { askedArgs, useQueryAnswer } from "@/components/dashboards/QueryViewPiec
 import { getMetrics, type QueryShown } from "@/lib/api";
 import type { VizConfig } from "@/components/charts/vizConfig";
 import { MAX_CLICK_VALUES, MAX_LABEL, type DashboardQueryDef } from "@/lib/dashboards/catalog";
-import { dropQuery, putQuery, queryReaders, type DashboardSpec } from "@/lib/dashboards/edit";
+import { dropQuery, freshWireName, putQuery, queryReaders, type DashboardSpec } from "@/lib/dashboards/edit";
+import { isValueRef } from "@/lib/dashboards/argRefs";
 import { checkDashboardSpec } from "@/lib/dashboards/rules";
 import { QUERY_DEFAULT } from "@/lib/dashboards/queryShown";
 
@@ -33,11 +34,15 @@ type Props = Record<string, unknown>;
 const words = (id: string) => id.replace(/[_-]+/g, " ");
 
 /** What a query asks, in a few words: "Revenue · by category · weekly". */
-export function queryWords(def: DashboardQueryDef): string {
+export function queryWords(def: DashboardQueryDef, values?: DashboardSpec["values"]): string {
   const a = def.args;
+  // a value an argument reads, by its label: "the reader's Steps"
+  const named = (v: unknown) => (isValueRef(v) ? `${values?.[v.value_from]?.label ?? words(v.value_from)}` : "");
   if (def.op === "funnel") {
     const steps = Array.isArray(a.steps) ? (a.steps as unknown[]).map(String) : [];
-    return `${words(String(a.object_type ?? ""))} funnel · ${steps.length ? steps.join(" → ") : "no steps yet"}${a.by ? ` · by ${words(String(a.by).split(".").pop() ?? "")}` : ""}`;
+    const stepWords = isValueRef(a.steps) ? `steps from ${named(a.steps)}` : steps.length ? steps.join(" → ") : "no steps yet";
+    const split = isValueRef(a.by) ? ` · by ${named(a.by)}` : a.by ? ` · by ${words(String(a.by).split(".").pop() ?? "")}` : a.grain ? ` · by the ${String(a.grain)} entered` : "";
+    return `${words(String(a.object_type ?? ""))} funnel · ${stepWords}${split}`;
   }
   if (def.op === "cohort") {
     return `${words(String(a.object_type ?? ""))} cohorts · each ${words(String(a.key ?? "…").split(".").pop() ?? "")} · by ${String(a.grain ?? "month")}`;
@@ -75,8 +80,8 @@ export async function firstQuery(connectionId: string): Promise<DashboardQueryDe
 export const FIRST_SHOWN: QueryShown = { ...QUERY_DEFAULT, as: "table", summed: false };
 
 /** The canvas's query `name`: its label, what it asks, the views that read it, and the door that takes it away. */
-export function CanvasQuerySetup({ spec, name, onChange, onGone, connectionId, schema }: {
-  spec: DashboardSpec; name: string; onChange: Change; onGone: () => void; connectionId: string; schema?: string;
+export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, connectionId, schema }: {
+  spec: DashboardSpec; name: string; onChange: Change; onGone: () => void; onCopied?: (name: string) => void; connectionId: string; schema?: string;
 }) {
   // A query set up by hand is unfinished for a while — a cohort chosen has nothing to follow yet. The canvas never holds
   // a query it cannot read, so an unfinished one is held here, said with what it lacks, and kept the moment it is whole
@@ -129,6 +134,15 @@ export function CanvasQuerySetup({ spec, name, onChange, onGone, connectionId, s
             Take this query off
           </Button></div>
         )}
+      </Row>
+      {/* one funnel split three ways starts as a copy of the first (2026-12-03, Funnel Studio built by hand) */}
+      <Row label="Copy" hint="A query of its own, asking what this one asks — changed from there.">
+        <div><Button size="xs" variant="secondary" data-testid="canvas-query-copy" onClick={() => {
+          const label = `${kept.label} copy`.slice(0, MAX_LABEL);
+          const copyName = freshWireName(spec, label);
+          onChange(putQuery(spec, copyName, { ...kept, label, args: JSON.parse(JSON.stringify(kept.args)) as Record<string, unknown> }), "a query copied by hand");
+          onCopied?.(copyName);
+        }}>Duplicate this query</Button></div>
       </Row>
     </div>
   );

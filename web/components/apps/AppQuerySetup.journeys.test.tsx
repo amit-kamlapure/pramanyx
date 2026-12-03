@@ -192,3 +192,25 @@ describe("a cohort heatmap's click, set up by hand", () => {
     expect(set).toHaveBeenLastCalledWith({ on_click: { do: "values", set: { cohort: "cohort", month: "period_index" } } }, expect.any(String));
   });
 });
+
+describe("a canvas query copied by hand, and said with the values it reads", () => {
+  it("copies the query whole under a name of its own, and says a funnel's steps and split by the values they read", async () => {
+    const { CanvasQuerySetup } = await import("@/components/dashboards/CanvasQueries");
+    const args = { object_type: "Event", journey: "session_id", step: "event_type", steps: { value_from: "steps" }, in_last: { value_from: "days" } };
+    const spec = { ...cardsDashboardSpec("T", []), queries: { funnel: { label: "Funnel", op: "funnel" as const, args } },
+      values: { steps: { label: "Steps", kind: "list" as const, value: ["home", "cart"], from: { by: "reader" as const } },
+        days: { label: "Days", kind: "days" as const, value: 30, from: { by: "reader" as const } },
+        split: { label: "Split by", kind: "text" as const, value: "browser", from: { by: "reader" as const } } } };
+    const onChange = vi.fn();
+    const onCopied = vi.fn();
+    render(<CanvasQuerySetup spec={spec} name="funnel" onChange={onChange} onGone={() => {}} onCopied={onCopied} connectionId="c1" />);
+    fireEvent.click(screen.getByTestId("canvas-query-copy"));
+    const [next] = onChange.mock.calls[0];
+    expect(next.queries["funnel-copy"]).toEqual({ label: "Funnel copy", op: "funnel", args });
+    expect(next.queries.funnel.args).toEqual(args);
+    expect(onCopied).toHaveBeenCalledWith("funnel-copy");
+    expect(queryWords(spec.queries.funnel, spec.values)).toBe("Event funnel · steps from Steps");
+    expect(queryWords({ ...spec.queries.funnel, args: { ...args, by: { value_from: "split" } } }, spec.values)).toBe("Event funnel · steps from Steps · by Split by");
+    expect(queryWords({ ...spec.queries.funnel, args: { ...args, grain: "week" } }, spec.values)).toBe("Event funnel · steps from Steps · by the week entered");
+  });
+});

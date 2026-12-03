@@ -254,7 +254,7 @@ export function DataPane({ spec, selected, onSelect, onChange, connectionId, sch
             <span aria-hidden="true" className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Q</span>
             <span style={{ minWidth: 0 }}>
               <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{q.label}</span>
-              <span className="aug-fs-xs" style={{ display: "block", color: "var(--t3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{queryWords(q)}</span>
+              <span className="aug-fs-xs" style={{ display: "block", color: "var(--t3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{queryWords(q, spec.values)}</span>
             </span>
             <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>{used ? `used in ${used}` : "not used yet"}</span>
           </Button>
