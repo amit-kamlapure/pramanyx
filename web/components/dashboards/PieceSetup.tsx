@@ -1233,7 +1233,8 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release, data }: { spec:
         <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Dashboard</div>
         <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{String(top?.props.title ?? "") || "This dashboard"}</div>
         <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 4, lineHeight: 1.45 }}>
-          Nothing is chosen: this is the dashboard's own setup. Choose a module on the dashboard to set it up; its size moves
+          Nothing is chosen: this is the dashboard's own setup; its values and sets are in Variables, on the left. Choose a
+          module on the dashboard to set it up; its size moves
           one grade at a time — drag an edge or a corner, or Alt and the arrow keys.
         </div>
       </div>

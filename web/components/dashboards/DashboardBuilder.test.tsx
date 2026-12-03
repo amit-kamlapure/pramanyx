@@ -439,21 +439,15 @@ describe("the Data tab (Arc AP-2)", () => {
     expect(screen.getByTestId("setup-empty")).toBeInTheDocument();
   });
 
-  it("with nothing chosen, its setup lists the sets and values, each a click from its own setup, and a new one a click away (2026-12-03)", () => {
+  it("with nothing chosen, its setup never lists the variables a second time: they are in Variables, on the left (2026-12-03)", () => {
     wire(wired());
-    const idle = within(screen.getByTestId("setup-data"));
-    expect(idle.getAllByTestId("data-set").map(s => s.dataset.name)).toEqual(["placed", "waiting"]);
-    expect(idle.getByRole("button", { name: "New value" })).toBeInTheDocument();
-    expect(idle.getByRole("button", { name: "New set" })).toBeInTheDocument();
-    // the Variables pane open on the left: the list is said once, there
-    fireEvent.click(screen.getByTestId("builder-open-variables"));
+    // the user: "Doesnt this section the same as Variables on left side… do we really need this section on the right side again?"
     expect(screen.queryByTestId("setup-data")).toBeNull();
+    expect(screen.getByTestId("setup-empty")).toHaveTextContent("its values and sets are in Variables, on the left");
+    fireEvent.click(screen.getByTestId("builder-open-variables"));
     expect(screen.getAllByTestId("builder-data")).toHaveLength(1);
-  });
-
-  it("with nothing chosen, a set in its setup's list opens that set's setup", () => {
-    wire(wired());
-    fireEvent.click(within(screen.getByTestId("setup-data")).getAllByTestId("data-set")[0]);
+    // a set chosen there opens its setup in the panel
+    fireEvent.click(within(screen.getByTestId("builder-data")).getAllByTestId("data-set")[0]);
     expect(within(screen.getByTestId("builder-setup")).getByTestId("set-setup")).toHaveAttribute("data-name", "placed");
   });
 });

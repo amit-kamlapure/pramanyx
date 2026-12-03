@@ -71,8 +71,11 @@ describe("what reads a value", () => {
       elements: {
         sales: { type: "QueryView", props: { query: "q", shown: { worked: [{ name: "s", op: "formula", column: "", expr: "sales * (1 + @price / 100)" }] } }, children: [] },
         sliders: { type: "ScenarioInputs", props: { values: ["price", "growth"] }, children: [] },
+        map: { type: "QueryView", props: { query: "q", shown: { split: "@value:layer" } }, children: [] },
       },
     };
+    // a map coloured by the column a value names reads it (2026-12-03: Layer said "not used yet")
+    expect(readersOf(spec as never, "layer").elements).toEqual(["map"]);
     expect(readersOf(spec as never, "price").elements).toEqual(["sales", "sliders"]);
     expect(readersOf(spec as never, "growth").elements).toEqual(["sliders"]);
     expect(readersOf(spec as never, "horizon").elements).toEqual([]);
