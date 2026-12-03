@@ -202,6 +202,13 @@ export interface VizEditorModel {
   /** A canvas's values a condition may compare with — its value then reads "@value:<name>". */
   rowValues?: VizSelectOption[];
   setRowConditions?: (v: { column: string; op: string; value: string }[]) => void;
+  /** Columns worked out from the rows' own: the days since a date, or the hour of a time (2026-12-03). */
+  worked?: WorkedRow[];
+  workedFrom?: VizSelectOption[];
+  workedOps?: VizSelectOption[];
+  /** "Now", or a canvas value a "days since" counts up to. */
+  workedTo?: VizSelectOption[];
+  setWorked?: (v: WorkedRow[]) => void;
   // Export
   onDownload?: (() => void) | null;
 }
@@ -292,6 +299,71 @@ function RowsWhere({ conditions, columns, values, onChange }: {
       ))}
     </Channel>
   );
+}
+
+export interface WorkedRow { name: string; op: string; column: string; to: string; days: string }
+
+/** Columns worked out from the rows' own (2026-12-03, Fulfilment Ops Command on a canvas): each named, what it is — the
+ *  days since a date, up to now or a value of the canvas moved some days; or the hour of a time — and of which column. */
+function WorkedOut({ worked, from, ops, to, onChange }: {
+  worked: WorkedRow[]; from: VizSelectOption[]; ops: VizSelectOption[]; to?: VizSelectOption[]; onChange: (v: WorkedRow[]) => void;
+}) {
+  const put = (i: number, patch: Partial<WorkedRow>) => onChange(worked.map((w, j) => (j === i ? { ...w, ...patch } : w)));
+  const fresh = (op: string) => {
+    const base = op === "hour_of" ? "hour" : "days_waited";
+    let name = base;
+    for (let n = 2; worked.some(w => w.name === name); n++) name = `${base}_${n}`;
+    return name;
+  };
+  return (
+    <Channel title="Worked out" testid="viz-worked"
+      add={from.length ? (
+        <AddField title="Worked out" options={from} onPick={(v) => onChange([...worked, { name: fresh("days_since"), op: "days_since", column: v, to: "", days: "" }])} />
+      ) : undefined}>
+      {worked.length === 0 && <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>The query's own columns. + works one out from a date.</span>}
+      {worked.map((w, i) => (
+        <div key={`${w.name}-${i}`} data-testid="viz-worked-column" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) auto", gap: 4, alignItems: "center" }}>
+          <Select label="What it works out" value={w.op} options={ops}
+            onChange={(v) => put(i, { op: v, ...(w.name === fresh(w.op) || /^(hour|days_waited)(_\d+)?$/.test(w.name) ? { name: fresh(v) } : {}) })} />
+          <Select label="Of the column" value={w.column} options={from} onChange={(v) => put(i, { column: v })} />
+          <Button variant="ghost" size="icon-sm" aria-label={`Take ${w.name} off`} onClick={() => onChange(worked.filter((_, j) => j !== i))}>
+            <Icon name="close" size={12} />
+          </Button>
+          <div style={{ gridColumn: "1 / 3", display: "flex", gap: 4, minWidth: 0 }}>
+            <div style={{ flex: 1, minWidth: 0 }}><WorkedName value={w.name} onChange={(v) => put(i, { name: v })} /></div>
+            {w.op === "days_since" && to?.length ? (
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <Select label="Up to" value={w.to} options={to} onChange={(v) => put(i, { to: v })} />
+              </div>
+            ) : null}
+            {w.op === "days_since" && w.to ? (
+              <div style={{ width: 56 }}><WorkedDays value={w.days} onChange={(v) => put(i, { days: v })} /></div>
+            ) : null}
+          </div>
+        </div>
+      ))}
+    </Channel>
+  );
+}
+
+/** A worked column's name, kept when the person leaves the field. */
+function WorkedName({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) { setSeen(value); setText(value); }
+  const keep = () => { const t = text.trim().replace(/\s+/g, "_"); if (t && t !== value) onChange(t); else setText(value); };
+  return <Input aria-label="The column's name" value={text} onChange={(e) => setText(e.target.value)}
+    onBlur={keep} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />;
+}
+
+/** The days a value is moved before a "days since" counts up to it — the day after a period's last, 1. */
+function WorkedDays({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) { setSeen(value); setText(value); }
+  return <Input aria-label="Days from the value" title="Days from the value" type="number" value={text} placeholder="+0 d"
+    onChange={(e) => setText(e.target.value)} onBlur={() => { if (text !== value) onChange(text); }}
+    onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />;
 }
 
 /** A condition's value: kept when the person leaves the field, so the view is not drawn again per letter. */
@@ -940,6 +1012,10 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
               options={[["", "Auto"], ["value", "Largest first"], ["label", "By name"]]} />
             <Field label="Show"><Select label="How many bars" value={model.topValue} options={model.topOptions} onChange={model.setTop} /></Field>
           </Channel>
+        )}
+
+        {model.worked && model.setWorked && model.workedFrom && model.workedOps && model.view !== "pivot" && (
+          <WorkedOut worked={model.worked} from={model.workedFrom} ops={model.workedOps} to={model.workedTo} onChange={model.setWorked} />
         )}
 
         {model.rowConditions && model.setRowConditions && model.rowColumns && model.view !== "pivot" && (

@@ -16,6 +16,7 @@ import { unitKind } from "@/lib/home";
 import { isNumberPeriod } from "@/components/charts/columnRoles";
 import { QUERY_DEFAULT, kindOf } from "@/lib/dashboards/queryShown";
 import type { DrawnFields } from "@/components/charts/drawn";
+import { withWorked, workedColumns, type WorkedColumn } from "@/lib/dashboards/worked";
 
 /** The most points drawn from an answer's rows — the server's own limit for a chart drawn as it returns. */
 
@@ -138,6 +139,11 @@ function transformed(points: QueryChartPoint[], op: Transform): QueryChartPoint[
  */
 export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryShown,
   opts: { transform?: Transform; units?: Record<string, string> | null } = {}): QueryShaped {
+  // its worked-out columns first: every condition, sort, signal and figure below reads them as any column
+  if (s.worked?.length) {
+    rows = withWorked(columns.map(c => c.name), rows, s.worked as WorkedColumn[]).rows;
+    columns = workedColumns(columns, s.worked as WorkedColumn[]);
+  }
   const names = columns.map(c => c.name);
   const at = (n: string) => names.indexOf(n);
   const said: string[] = [];

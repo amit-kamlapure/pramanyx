@@ -43,7 +43,7 @@ import type { CardState } from "@/components/brief/PinnedCardBody";
 import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from "@/components/dashboards/cellBox";
 import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
 import { QueryViewPiece, askedArgs, heldNow, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
-import { isValueRef } from "@/lib/dashboards/argRefs";
+import { isValueRef, offsetDay } from "@/lib/dashboards/argRefs";
 import { QuestionPiece } from "@/components/dashboards/QuestionPiece";
 import { DashboardTile, Frame, SaidTile, Title, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
 import { PlacementLookProvider, ValueColorsProvider, placementLookOf } from "@/components/dashboards/placementLook";
@@ -1767,7 +1767,7 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   // its row conditions that compare with a canvas value — a step a click chose — with the value put in; one holding
   // nothing yet cuts nothing, and the view says which it waits on
   const rowWait: string[] = [];
-  const shownNow: QueryShown = p.shown.where?.some(c => c.value !== null && typeof c.value === "object") ? {
+  const withRowValues: QueryShown = p.shown.where?.some(c => c.value !== null && typeof c.value === "object") ? {
     ...p.shown,
     where: p.shown.where.flatMap(c => {
       if (c.value === null || typeof c.value !== "object") return [c];
@@ -1778,6 +1778,17 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
       return [{ ...c, value: one as string | number | boolean }];
     }),
   } : p.shown;
+  // a worked column's day read from its value, moved its days (an order's wait as of the day after the period's last);
+  // one holding nothing yet counts up to now
+  const shownNow: QueryShown = withRowValues.worked?.some(w => w.to && typeof w.to === "object") ? {
+    ...withRowValues,
+    worked: withRowValues.worked.map(w => {
+      if (!w.to || typeof w.to !== "object") return w;
+      const got = heldNow(valueOf(w.to.value_from));
+      const one = Array.isArray(got) ? got[0] : got;
+      return { ...w, to: one === undefined || one === null || one === "" ? null : String(offsetDay(one, w.to.offset_days)) };
+    }),
+  } : withRowValues;
   // a split a reader chooses (Funnel Studio's "Split by"): its column is shown first whatever it names — a table's
   // columns were picked under one split, and the next names its own
   const splitNow = def && isValueRef(def.args.by) && typeof args?.by === "string" ? args.by.split(".").pop() ?? "" : "";

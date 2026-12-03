@@ -3125,6 +3125,9 @@ export interface QueryShown {
   from?: FigureFrom;
   /** An average weighted by this column: a per-customer value weighted by the customers it is of. */
   weight?: string;
+  /** Columns worked out from the rows' own before anything else (`lib/dashboards/worked.ts`): the days since a date, up
+   *  to a day or a canvas value (an order's wait as of the period's end), or the hour of a time. */
+  worked?: { name: string; op: "days_since" | "hour_of"; column: string; to?: string | { value_from: string; offset_days?: number | null } | null }[];
 }
 
 export type RowOp = "=" | "!=" | ">" | ">=" | "<" | "<=";

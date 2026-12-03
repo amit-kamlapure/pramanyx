@@ -27,6 +27,7 @@ import { isOtherKind, keepsTop, queryGrid, seriesColours, xText } from "@/lib/da
 import { NEEDS_ASKING, rowsOnly } from "@/lib/dashboards/answerShape";
 import { DATE_FORMATS, DATE_FORMAT_WORDS, type DateFormat } from "@/lib/format";
 import { readSignals, type TableSignal } from "@/lib/tableSignals";
+import { WORKED_OPS, workedColumns, type WorkedColumn, type WorkedOp } from "@/lib/dashboards/worked";
 
 export const OWN_KINDS: ChartType[] = ["bar", "line", "area", "scatter"];
 const BUCKET_FN: Record<string, string> = { day: "DAILY", week: "WEEKLY", month: "MONTHLY", quarter: "QUARTERLY", year: "YEARLY" };
@@ -132,7 +133,9 @@ export function gridRoles(shown: QueryShown, columns: TypedColumn[]): QueryShown
 }
 
 export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
-  const { draft, columns, shaped, commit, texts, setText, colors = null, dataset, title } = input;
+  const { draft, shaped, commit, texts, setText, colors = null, dataset, title } = input;
+  // its worked-out columns are columns like any other: shown, sorted by, signalled on, kept only where they hold
+  const columns = workedColumns(input.columns, draft.shown.worked as WorkedColumn[] | undefined);
   const ro = input.rowsOnly ?? null;
   const shown = draft.shown;
   const viz = draft.viz;
@@ -342,6 +345,19 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
         value: c.value.startsWith(ROW_VALUE) ? { value_from: c.value.slice(ROW_VALUE.length) }
           : kindOf(typeOf(c.column)) === "number" && c.value.trim() !== "" && Number.isFinite(Number(c.value)) ? Number(c.value)
           : /^(true|false)$/i.test(c.value.trim()) ? c.value.trim().toLowerCase() === "true" : c.value })) : undefined,
+    }),
+    // columns worked out from the rows' own: the days since a date (up to now, or a canvas value moved some days), or
+    // the hour of a time (2026-12-03, Fulfilment Ops Command: an order's wait; a replay's hour)
+    worked: (shown.worked ?? []).map(w => ({ name: w.name, op: w.op, column: w.column,
+      to: w.to && typeof w.to === "object" ? `${ROW_VALUE}${w.to.value_from}` : String(w.to ?? ""),
+      days: w.to && typeof w.to === "object" && w.to.offset_days ? String(w.to.offset_days) : "" })),
+    workedFrom: input.columns.filter(c => kindOf(c.type) === "date" || kindOf(c.type) === "time" || /(_at|date|period|time)$/i.test(c.name)).map(opt),
+    workedOps: WORKED_OPS,
+    ...(input.values?.length ? { workedTo: [{ v: "", t: "Now" }, ...input.values.map(v => ({ v: `${ROW_VALUE}${v.value}`, t: `The value ${v.label}` }))] } : {}),
+    setWorked: (v: { name: string; op: string; column: string; to: string; days: string }[]) => put({
+      worked: v.length ? v.map(w => ({ name: w.name, op: w.op as WorkedOp, column: w.column,
+        ...(w.op === "days_since" && w.to ? { to: w.to.startsWith(ROW_VALUE)
+          ? { value_from: w.to.slice(ROW_VALUE.length), ...(Number(w.days) ? { offset_days: Number(w.days) } : {}) } : w.to } : {}) })) : undefined,
     }),
     onDownload: ro?.onDownload ?? null,
   };
