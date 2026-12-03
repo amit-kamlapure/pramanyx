@@ -143,7 +143,7 @@ class CompiledJourney:
 
 # ── dialect: the few things not written the same everywhere ─────────────────────────────────
 
-def _quote(name: str, dialect: str) -> str:
+def quote_name(name: str, dialect: str) -> str:
     from sqlglot import exp
     return exp.to_identifier(name, quoted=True).sql(dialect=_sqlglot(dialect))
 
@@ -185,7 +185,7 @@ def _time_of(graph: Any, object_type: str, time: str, what: str) -> str:
     return str(entity.created_at_col)
 
 
-def _inner(query: dict, graph: Any, dialect: str, overlay: Optional[list], metrics: Optional[list]):
+def inner_query(query: dict, graph: Any, dialect: str, overlay: Optional[list], metrics: Optional[list]):
     try:
         return compile_object_query(ObjectQuery.model_validate(query), graph, dialect=dialect, overlay=overlay, metrics=metrics)
     except ValidationError as exc:
@@ -193,7 +193,7 @@ def _inner(query: dict, graph: Any, dialect: str, overlay: Optional[list], metri
         raise ObjectQueryRefused(f"the query is malformed — {detail}") from exc
 
 
-def _validated(model: type[BaseModel], query: Any, what: str) -> Any:
+def validated(model: type[BaseModel], query: Any, what: str) -> Any:
     if isinstance(query, model):
         return query
     try:
@@ -208,7 +208,7 @@ def _validated(model: type[BaseModel], query: Any, what: str) -> Any:
 def compile_funnel(query: FunnelQuery | dict, graph: Any, *, dialect: str = "duckdb", overlay: Optional[list] = None,
                    metrics: Optional[list] = None) -> CompiledJourney:
     """A funnel as SQL over its rows, or `ObjectQueryRefused` with why."""
-    q: FunnelQuery = _validated(FunnelQuery, query, "funnel")
+    q: FunnelQuery = validated(FunnelQuery, query, "funnel")
     dialect = (dialect or "duckdb").lower()
     steps = [str(s) for s in q.steps]
     if len(set(steps)) != len(steps):
@@ -237,13 +237,13 @@ def compile_funnel(query: FunnelQuery | dict, graph: Any, *, dialect: str = "duc
     # rows after the range's end count only within the window a journey has to convert
     reach_end = _iso_shift(q.end, q.within_hours) if q.within_hours else q.end
     by = [q.journey, q.step, time] + ([q.by] if q.by else [])
-    inner = _inner({"object_type": q.object_type, "segment": q.segment,
+    inner = inner_query({"object_type": q.object_type, "segment": q.segment,
                     "filters": [f.model_dump() for f in q.filters] + [{"path": q.step, "op": "in", "values": steps}],
                     "measures": [{"agg": "count", "name": "rows"}], "by": by, "time": time,
                     "start": q.start, "end": reach_end}, graph, dialect, overlay, metrics)
     cols = list(inner.columns)
-    J, S, T = (_quote(c, dialect) for c in cols[:3])
-    B = _quote(cols[3], dialect) if q.by else ""
+    J, S, T = (quote_name(c, dialect) for c in cols[:3])
+    B = quote_name(cols[3], dialect) if q.by else ""
     lit = lambda v: sql_literal(v, q.step)  # noqa: E731
     end = sql_literal(q.end, time)
 
@@ -261,12 +261,12 @@ def compile_funnel(query: FunnelQuery | dict, graph: Any, *, dialect: str = "duc
     elif q.grain:
         # the period a journey entered: its first-step rows bucketed by the object query's own grain — the earliest bucket
         # is the bucket of its earliest such row, so the same moment `s1` enters it at
-        periods = _inner({"object_type": q.object_type, "segment": q.segment,
+        periods = inner_query({"object_type": q.object_type, "segment": q.segment,
                           "filters": [f.model_dump() for f in q.filters] + [{"path": q.step, "op": "in", "values": [steps[0]]}],
                           "measures": [{"agg": "count", "name": "rows"}], "by": [q.journey], "time": time, "grain": q.grain,
                           "start": q.start, "end": q.end}, graph, dialect, overlay, metrics)
         pc = list(periods.columns)
-        P2, J2 = _quote(pc[0], dialect), _quote(pc[1], dialect)
+        P2, J2 = quote_name(pc[0], dialect), quote_name(pc[1], dialect)
         ctes.append(f"e AS (SELECT q.{J2} AS j, MIN(q.{P2}) AS b FROM ({periods.sql}) AS q GROUP BY q.{J2})")
         B = "period"
     for k in range(2, len(steps) + 1):
@@ -418,7 +418,7 @@ def _as_day(value: Any) -> Optional[date]:
 def compile_cohort(query: CohortQuery | dict, graph: Any, *, dialect: str = "duckdb", overlay: Optional[list] = None,
                    metrics: Optional[list] = None, today: Optional[date] = None) -> CompiledJourney:
     """A cohort table as SQL over its rows, or `ObjectQueryRefused` with why."""
-    q: CohortQuery = _validated(CohortQuery, query, "cohort")
+    q: CohortQuery = validated(CohortQuery, query, "cohort")
     dialect = (dialect or "duckdb").lower()
     cells = q.cohorts * (q.periods + 1)
     if cells > MAX_COHORT_CELLS:
@@ -438,13 +438,13 @@ def compile_cohort(query: CohortQuery | dict, graph: Any, *, dialect: str = "duc
     upto = _shift(last_cohort, q.grain, q.periods + 1)          # activity read up to the last cohort's last period
     measures = [m.model_dump() for m in q.measures] + [{"agg": "max", "path": time, "name": "__last"}]
     # the first period of every member is read over ALL their history — a cohort is who was new then, not who was seen
-    inner = _inner({"object_type": q.object_type, "segment": q.segment, "filters": [f.model_dump() for f in q.filters],
+    inner = inner_query({"object_type": q.object_type, "segment": q.segment, "filters": [f.model_dump() for f in q.filters],
                     "measures": measures, "by": [q.key], "time": time, "grain": q.grain}, graph, dialect, overlay, metrics)
     cols = list(inner.columns)
-    P, K = _quote(cols[0], dialect), _quote(cols[1], dialect)
+    P, K = quote_name(cols[0], dialect), quote_name(cols[1], dialect)
     names = [m.name for m in q.measures]
-    M = [_quote(c, dialect) for c in cols[2:2 + len(names)]]
-    L = _quote(cols[2 + len(names)], dialect)
+    M = [quote_name(c, dialect) for c in cols[2:2 + len(names)]]
+    L = quote_name(cols[2 + len(names)], dialect)
     per = ", ".join([f"q.{P} AS p", f"q.{K} AS k"] + [f"q.{c} AS m{i}" for i, c in enumerate(M)] + [f"q.{L} AS last_seen"])
     sums = "".join(f", SUM(per.m{i}) AS m{i}" for i in range(len(M)))
     lo, hi = sql_literal(first_cohort.isoformat(), time), sql_literal(_shift(last_cohort, q.grain, 1).isoformat(), time)

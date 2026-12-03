@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from pramanyx.semantic.journeys import CompiledJourney, _inner, _quote, _validated
+from pramanyx.semantic.journeys import CompiledJourney, inner_query, quote_name, validated
 from pramanyx.semantic.object_query import ObjectQueryRefused
 
 
@@ -44,20 +44,20 @@ def _column(cols: list[str], name: str, what: str) -> str:
 def compile_fit(body: dict, graph: Any, *, dialect: str = "duckdb", overlay: Optional[list] = None,
                 metrics: Optional[list] = None) -> CompiledJourney:
     """The sums a fit needs, as SQL over its query's rows, or `ObjectQueryRefused` with why."""
-    spec: FitSpec = _validated(FitSpec, body.get("fit") or {}, "fit")
+    spec: FitSpec = validated(FitSpec, body.get("fit") or {}, "fit")
     query = {k: v for k, v in dict(body.get("query") or {}).items() if k not in ("limit", "order_by", "descending")}
     by = list(query.get("by") or [])
     if not by or not query.get("grain"):
         raise ObjectQueryRefused("a fit reads each group over time: group the query by what it is fitted within, and count "
                                  "it over time")
     dialect = (dialect or "duckdb").lower()
-    inner = _inner(query, graph, dialect, overlay, metrics)
+    inner = inner_query(query, graph, dialect, overlay, metrics)
     cols = list(inner.columns)
     within = by[0]
-    G = _quote(_column(cols, within, "the group"), dialect)
-    Y = _quote(_column(cols, spec.y, "the measure that moves"), dialect)
-    X = _quote(_column(cols, spec.x, "the measure it moves with"), dialect)
-    P = _quote(_column(cols, spec.per, "the measure it is a share of"), dialect) if spec.per else ""
+    G = quote_name(_column(cols, within, "the group"), dialect)
+    Y = quote_name(_column(cols, spec.y, "the measure that moves"), dialect)
+    X = quote_name(_column(cols, spec.x, "the measure it moves with"), dialect)
+    P = quote_name(_column(cols, spec.per, "the measure it is a share of"), dialect) if spec.per else ""
     x_expr = f"1 - (q.{X} * 1.0) / q.{P}" if P else f"q.{X} * 1.0"
     keep = f"q.{Y} IS NOT NULL AND q.{X} IS NOT NULL" + (f" AND q.{P} > 0" if P else "")
     sql = (f"WITH pts AS (SELECT q.{G} AS g, {x_expr} AS x, q.{Y} * 1.0 AS y FROM ({inner.sql}) AS q WHERE {keep}), "
