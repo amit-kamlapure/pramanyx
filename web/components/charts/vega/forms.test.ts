@@ -120,7 +120,8 @@ describe("forms beyond the everyday six", () => {
    * that catches a library default.
    */
   // a cohort grid is the heatmap's own ramp, read along an order (the board study, 2026-11-16)
-  const RAMPED = new Set(["heatmap", "choropleth", "cohort"]);
+  // a point map coloured by a rate beside its size is ramped as a choropleth is (2026-12-03)
+  const RAMPED = new Set(["heatmap", "choropleth", "cohort", "point-map"]);
 
   it.each(TYPES)("%s paints only from the token set", async (type) => {
     const { view } = await render(type);
@@ -322,8 +323,80 @@ describe("the choropleth fills the shapes its places name", () => {
     expect(spec.transform[0].from.data.values.map((v) => v.__shape)).toEqual(["California", "Texas", "New York", "Florida"]);
   });
 
+  it("places US points on the states, sized by their measure and coloured by a rate beside it (2026-12-03)", () => {
+    const out = resolveVegaSpec({ columns: ["name", "latitude", "longitude", "dispatch_on_time_rate", "orders_shipped"],
+      chartType: "point-map", measure: "orders_shipped",
+      rows: [["Memphis TN", 35.1, -89.9, 0.82, 1022], ["Chicago IL", 41.8, -87.6, 0.84, 970], ["Houston TX", 29.8, -95.4, 0.83, 889],
+        ["Los Angeles CA", 34.1, -118.3, 0.82, 698], ["Savannah GA", 32.0, -81.1, 0.85, 505]] })!;
+    const spec = out.spec as unknown as { projection: { type: string }; layer: { data: { url?: string }; encoding?: Record<string, { field: string; legend?: { format?: string } }> }[] };
+    expect(spec.projection.type).toBe("albersUsa");
+    expect(spec.layer[0].data.url).toBe("/geo/us-states.json");
+    const enc = spec.layer[1].encoding!;
+    expect(enc.size.field).toBe("orders_shipped");
+    expect(enc.color.field).toBe("dispatch_on_time_rate");
+    expect(enc.color.legend?.format).toBe(".0%");
+  });
+
+  it("places points anywhere else on the world", () => {
+    const out = resolveVegaSpec({ columns: ["name", "lat", "lon", "orders"], chartType: "point-map",
+      rows: [["Lisbon", 38.7, -9.1, 3], ["Tokyo", 35.7, 139.7, 5], ["Lima", -12.0, -77.0, 4], ["Oslo", 59.9, 10.8, 2]] })!;
+    expect((out.spec as unknown as { projection: { type: string } }).projection.type).toBe("equalEarth");
+  });
+
   it("draws no map for places no shape ships for", () => {
     expect(resolveVegaSpec({ columns: ["region", "revenue"], chartType: "choropleth",
       rows: [["North", 1], ["South", 2], ["East", 3]] })).toBeNull();
+  });
+});
+
+// 2026-12-03 — "fix the heatmap colour scale": a cohort's first month is 100% by construction, every later month a few
+// percent; on one scale the first column took the colour and every other cell was the same dark shade.
+describe("a heatmap's colour is not taken by a few cells far above the rest", () => {
+  const cohorts = ["2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01", "2026-06-01"];
+  const rows = cohorts.flatMap((c, ci) => [0, 1, 2, 3, 4].map((k) => [c, k, k === 0 ? 1 : 0.02 + 0.025 * ((ci + k) % 6)]));
+  const cells = async (chartType: string) => {
+    const out = resolveVegaSpec({ columns: ["cohort", "period_index", "share"], rows, chartType, measure: "share" })!;
+    const compiled = vl.compile({ ...out.spec, width: 500, height: out.defaultH } as Parameters<typeof vl.compile>[0], { config }).spec;
+    const view = new View(parse(compiled), { renderer: "none" });
+    await view.runAsync();
+    return { spec: JSON.stringify(out.spec), fills: paintedMarks(view).filter((m) => (m as { marktype?: string }).marktype !== "text")
+      .map((m) => ({ fill: String(m.fill), d: (m as { datum?: Record<string, number> }).datum ?? {} })) };
+  };
+
+  it.each(["heatmap", "cohort"])("%s: the later months span the ramp; the first month takes its top, and the legend says ≥", async (kind) => {
+    const { spec, fills } = await cells(kind);
+    const later = fills.filter((f) => f.d.period_index > 0);
+    const low = later.find((f) => f.d.share === 0.02)!.fill;
+    const high = later.find((f) => f.d.share === 0.145)!.fill;
+    expect(low).not.toBe(high);
+    expect(fills.find((f) => f.d.period_index === 0)!.fill).toBe(high);
+    expect(spec).toContain('"clamp":true');
+    expect(spec).toContain("≥ ");
+  });
+
+  it("keeps one scale when no few cells stand far above the rest", async () => {
+    const { heatScale } = await import("@/components/charts/vega/forms");
+    expect(heatScale([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]).scale).toEqual({ range: "heatmap" });
+    expect(heatScale([0.02, 0.03, 0.05, 0.08, 0.1, 0.12, 0.14, 0.145, 1, 1]).scale).toEqual({ range: "heatmap", domain: [0, 0.145], clamp: true });
+    expect(heatScale([-3, 1, 2, 3, 4, 5, 6, 7, 40, 50]).scale).toEqual({ range: "heatmap" });
+  });
+});
+
+// 2026-12-03, the user: "Labels do not appear as expected even when turned on. The X axis is not visible for the cohort"
+describe("a grid's labels and its axes", () => {
+  const rows: unknown[][] = [];
+  for (let c = 0; c < 13; c++) for (let k = 0; k <= 12; k++) rows.push([k, `2026-${String((c % 12) + 1).padStart(2, "0")}-${c < 12 ? "01" : "15"}`, k ? 0.04 : 1]);
+  const spec = (chartType: string, showLabels: boolean) =>
+    resolveVegaSpec({ columns: ["period_index", "cohort", "share"], rows, chartType, measure: "share", showLabels })!.spec as { layer?: { mark: { type: string } }[]; padding?: unknown };
+  it.each(["heatmap", "cohort"])("%s writes its values on its cells when Labels is on, however many there are", (kind) => {
+    expect(rows.length).toBeGreaterThan(150);
+    const text = spec(kind, true).layer!.find(l => l.mark.type === "text") as { transform?: unknown[] } | undefined;
+    expect(text).toBeTruthy();
+    // an empty cell says nothing, never "null"
+    expect(JSON.stringify(text!.transform)).toContain('"valid":true');
+    expect(spec(kind, false).layer!.some(l => l.mark.type === "text")).toBe(false);
+  });
+  it.each(["heatmap", "cohort"])("%s keeps room inside its box for axes a real font draws larger than estimated", (kind) => {
+    expect(spec(kind, false).padding).toMatchObject({ bottom: 10 });
   });
 });

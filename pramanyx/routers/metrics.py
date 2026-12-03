@@ -1243,6 +1243,9 @@ class _MetricQuery(BaseModel):
     #: M3 — a window asked for this read, in place of the one the metric declares (`{}`: none)
     window: Optional[dict] = None
     limit: int = 1000
+    #: Arc CA, CP-4 — the dashboard's filters, said as a table and a column (`dashboards/focus.py`): each followed from the
+    #: metric's entity across to-one links as a path filter; one no such walk reaches is said back as unfollowed
+    focus: list[dict] = []
 
 
 def _engine_inputs(name: str, connection_id: str, schema: Optional[str]):
@@ -1265,9 +1268,30 @@ def get_metric_dimensions(name: str, connection_id: str, schema: Optional[str] =
     m, graph = _engine_inputs(name, connection_id, schema)
     resolve = lambda ref: get_metric(ref, connection_id=connection_id)  # noqa: E731
     why = E.why_not_grouped(m, graph, resolve)
+    # the entity it is read over: what its conditions may reach through many (a centre, through an order's lines)
+    try:
+        entity = str(getattr(E.entity_of(m, graph), "id", "") or "")
+    except Exception:  # noqa: BLE001 — a metric whose source stands on no entity names none
+        entity = ""
     if why:
-        return {"metric": name, "groupable": False, "why": why, "dimensions": []}
-    return {"metric": name, "groupable": True, "why": "", "dimensions": E.dimensions(m, graph, resolve)}
+        return {"metric": name, "entity": entity, "groupable": False, "why": why, "dimensions": []}
+    return {"metric": name, "entity": entity, "groupable": True, "why": "", "dimensions": E.dimensions(m, graph, resolve)}
+
+
+def metric_of(name: str, connection_id: str, schema_name: Optional[str] = None):
+    """A governed metric's definition, as the engine reads it — what a caller asks which entity it is measured on."""
+    return _engine_inputs(name, connection_id, schema_name)[0]
+
+
+def answer_metric(metric: str, connection_id: str, *, schema_name: Optional[str] = None, by: Optional[list] = None,
+                  grain: Optional[str] = None, start: Optional[str] = None, end: Optional[str] = None,
+                  filters: Optional[list] = None, window: Optional[dict] = None, limit: int = 1000,
+                  focus: Optional[list] = None) -> dict:
+    """`POST /metrics/query` for a caller in the platform (a custom app's call, Arc CA): the same answer, the same
+    refusals (an `HTTPException` saying why). ``focus`` is the canvas's filters, followed as a dashboard's are."""
+    return query_metric(_MetricQuery(metric=metric, connection_id=connection_id, schema_name=schema_name,
+                                     by=list(by or []), grain=grain, start=start, end=end, filters=list(filters or []),
+                                     window=window, limit=limit, focus=list(focus or [])))
 
 
 @router.post("/metrics/query")
@@ -1283,10 +1307,23 @@ def query_metric(req: _MetricQuery):
     if graph is None:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED",
                                                      "why": "this connection has no ontology yet — the engine joins only through its links"})
+    filters, unfollowed, by_column = list(req.filters), [], None
+    if req.focus or req.by:
+        from pramanyx.dashboards import focus_paths as FP
+        paths = FP.Paths(req.connection_id, req.schema_name)
+        start = FP.entity_of_metric(paths, m)
+        if start and req.focus:
+            followed, unfollowed = FP.filters_for(paths, start, req.focus)
+            filters += followed
+        elif req.focus:
+            unfollowed = [{"table": f.get("table"), "column": f.get("column"),
+                           "why": "the metric's entity could not be read off its definition"} for f in req.focus]
+        if start and len(req.by) == 1:
+            by_column = paths.column_of(start, req.by[0])      # what a click on one of its groups filters the dashboard by
     try:
         with E.runner(req.connection_id, req.schema_name, graph) as run:
             compiled, columns, rows = run(m, resolve=resolve, window=req.window, by=req.by, grain=req.grain,
-                                          start=req.start, end=req.end, filters=req.filters, limit=req.limit)
+                                          start=req.start, end=req.end, filters=filters, limit=req.limit)
     except (E.NotCompiled, ObjectQueryRefused) as e:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED", "why": str(e)})
     except RuntimeError as e:
@@ -1297,7 +1334,8 @@ def query_metric(req: _MetricQuery):
     return {"metric": m.name, "label": m.label, "unit": unit, "unit_why": unit_why, "format": fmt.to_dict() if fmt else None,
             "by": req.by, "grain": req.grain,
             "columns": [m.name if c == compiled.value else c for c in columns], "rows": rows,
-            "caveats": compiled.caveats, "sql": compiled.sql, "links": compiled.links}
+            "caveats": compiled.caveats, "sql": compiled.sql, "links": compiled.links,
+            **({"unfollowed": unfollowed} if unfollowed else {}), **({"by_column": by_column} if by_column else {})}
 
 
 # ── M4: the words a metric is known by, and how its figures are shown ───────────────────────────────────────────────

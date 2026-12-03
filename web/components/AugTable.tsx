@@ -16,7 +16,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Table, ConfigProvider, theme, type ThemeConfig } from "antd";
 import type { TableProps, TableColumnsType } from "antd";
-import { cleanLabel, formatMoney, formatTableNumber, formatPercent, displayCellValue, formatNumberAs,
+import { cleanLabel, formatMoney, formatTableNumber, formatPercent, formatPoints, pct, displayCellValue, formatNumberAs,
   type NumberFormat } from "@/lib/format";
 import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn, currencySymbol, effectiveCurrencySymbol,
   unconfirmedCurrencyNote } from "@/lib/orgSettings";
@@ -35,6 +35,8 @@ import {
 import { ColumnFilterButton, ColumnFilterMenu } from "@/components/query/ColumnFilterMenu";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { Badge } from "@/components/ui/badge";
+import { TONE_BADGE, withSignals, type TableSignal } from "@/lib/tableSignals";
 
 // ── Pramanyx tokens for Ant Design — READ from the live token sheet ────────────
 // Ant's theme tokens must be real colours (it derives shades in script), so it cannot be
@@ -128,12 +130,21 @@ function cellText(col: string, v: unknown, unit?: string): { text: string; figur
   const s = String(v);
   // What the answer SAYS a column is comes before any guess from its name (theLook's deep answer, 2026-11-30: a
   // `sale_total` column read "264,747.2" beside "44,948.15", with no sign — the name was not on the money list, and
-  // the answer knew it was dollars). `currency:XXX` and `percent`, as the coworker and the charts read them.
+  // the answer knew it was dollars). `currency:XXX` and `percent`, as the coworker and the charts read them, and `pp` — percentage points.
   if (unit && s.trim() !== "" && !isNaN(Number(v))) {
     if (unit.toLowerCase().startsWith("currency:")) {
       return { text: formatMoney(Number(v), currencySymbol(unit.slice("currency:".length).trim())), figure: true };
     }
+    // a fraction said to be one (`ratio`): always ×100 — a change of 1.7 is +170%, never "1.7%" (2026-12-03: a category's
+    // revenue up 170% read "1.7%" beside "36.7%" in the same column, its scale guessed cell by cell)
+    if (unit === "ratio") return { text: pct(Number(v), 1), figure: true };
     if (unit === "percent") return { text: formatPercent(Number(v), 1), figure: true };
+    // a gap between two percentages, in percentage points (`pp`): signed, never summed (2026-12-02, the user)
+    // the value is the points themselves (2.2), written as the platform writes a rate's move: "+2.2 pts"
+    if (unit === "pp") return { text: formatPoints(0, Number(v) / 100, 1), figure: true };
+    // a plain number, said to be one: never taken for money by its name (2026-12-03: a scenario's "List price change (%)"
+    // of 10 read "$10.00")
+    if (unit === "number") return { text: formatTableNumber(Number(v)), figure: true };
   }
   // Percentage columns: stored ratio (|v|≤1) ×100, else already a percentage.
   if (SHARE_COL.test(col)) {
@@ -208,21 +219,28 @@ interface SqlResultTableProps {
   name?: string;
   /** What the answer says each column is — `{sale_total: "currency:USD", share: "percent"}` — before any name guess. */
   columnUnits?: Record<string, string> | null;
+  /** The table's signals (`lib/tableSignals.ts`): a column's values drawn as badges, or a new column worked out by rules
+   *  over the others — added to the rows before anything reads them, so sort, the ▾ menu, Copy and CSV read them too. */
+  signals?: TableSignal[] | null;
 }
 
 /** The column position a data key names: "c3" → 3. */
 const colOfKey = (key: React.Key | undefined) => Number(String(key ?? "").slice(1));
 
 export function SqlResultTable({
-  columns,
-  rows,
+  columns: givenColumns,
+  rows: givenRows,
   maxHeight = 320,
   columnOverrides = {},
   totals = true,
   maxColWidth = 320,
   name = "table",
   columnUnits,
+  signals = null,
 }: SqlResultTableProps) {
+  const signed = useMemo(() => withSignals(givenColumns, givenRows as unknown[][], signals), [givenColumns, givenRows, signals]);
+  const columns = signed.columns;
+  const rows = signed.rows as SqlResultTableProps["rows"];
   // Re-render when org settings change (currency/date) so the inline cell formatting
   // below re-reads them — tables previously read at render but never subscribed.
   useOrgSettings();
@@ -264,7 +282,7 @@ export function SqlResultTable({
     () =>
       columns.map((col, idx) => {
         if (ORDINAL_COL.test(col) || SHARE_COL.test(col) || DIMENSION_KEY_COL.test(col)) return false;
-        if (columnUnits?.[col] === "percent") return false;                   // a share adds up to nothing
+        if (columnUnits?.[col] === "percent" || columnUnits?.[col] === "ratio" || columnUnits?.[col] === "pp") return false;   // a share, or a gap between two, adds up to nothing
         let saw = false;
         for (const r of rows) {
           const v = (r as unknown[])[idx];
@@ -353,7 +371,10 @@ export function SqlResultTable({
       sorter: true,
       sortOrder: sorted === "asc" ? "ascend" : sorted === "desc" ? "descend" : null,
       sortIcon: () => null,
-      render: (val: unknown) => (
+      render: (val: unknown) => signed.tones[col] && val !== null && val !== undefined && val !== "" ? (
+        // a signal: its word in the platform's badge, in the tone it is given — neutral when it is given none
+        <Badge data-testid="table-signal" variant={TONE_BADGE[signed.tones[col][String(val)] ?? "neutral"]}>{String(val)}</Badge>
+      ) : (
         <span
           title={val == null ? undefined : String(val)}
           style={{
@@ -469,10 +490,15 @@ export function SqlResultTable({
       )}
       {/* Said once, beside the amounts it is about: a money column whose dataset's currency no person has
           confirmed prints plain, never under a default "$" (2026-10-23, the Olist study's Gap 14). */}
-      {rows.length > 0 && columns.some(c => isMoneyColumn(c) && !currencyFromColumn(c)) && unconfirmedCurrencyNote() && (
+      {/* a column the answer or the page says is in a currency is not a guess, and needs no note */}
+      {rows.length > 0 && columns.some(c => isMoneyColumn(c) && !currencyFromColumn(c) && !columnUnits?.[c]?.toLowerCase().startsWith("currency:"))
+        && unconfirmedCurrencyNote() && (
         <span className="aug-fs-xs" data-testid="table-currency-note" style={{ color: "var(--t3)" }}>
           {unconfirmedCurrencyNote()}
         </span>
+      )}
+      {signed.said.length > 0 && (
+        <span className="aug-fs-xs" data-testid="table-signal-said" style={{ color: "var(--t3)" }}>{signed.said.join(" ")}</span>
       )}
     </div>
   );

@@ -13,7 +13,7 @@ describe("a tab", () => {
   it("names the page by the rail's word for it", () => {
     expect(pageName("home")).toBe("Home");
     expect(pageName("builder")).toBe("SQL Editor");
-    expect(pageName("dashboards")).toBe("Dashboards");
+    expect(pageName("dashboards")).toBe("Apps");   // the area holds dashboards and custom apps (Arc CA, 2026-12-02)
     expect(pageName("settings")).toBe("Settings");
     expect(pageName("nothing-of-ours")).toBe("Pramanyx");
   });

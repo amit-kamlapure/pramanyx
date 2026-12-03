@@ -64,7 +64,7 @@ import { z } from "zod";
  *  Apply, hold to one page, match words exactly and feed a value; a card's fixed filters and the filters it ignores (2026-11-19).
  *  21: the datasets a dashboard's charts are built on (`datasets` on the spec), and the one a placed card is built on
  *  (`dataset`); whether the filters panel is put away as a reader first sees it (`filters_shut` on the root; 2026-11-19). */
-export const DASHBOARD_VOCABULARY_VERSION = 22;
+export const DASHBOARD_VOCABULARY_VERSION = 24;
 /** v21 — a dataset's name, as the spec holds it and a placed card names it. */
 export const DATASET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 /** v19 — how a global filter is chosen from (the user, 2026-11-18). */
@@ -136,6 +136,8 @@ export const LIMITS = {
   ObjectChart: { w: [3, 12], h: [4, 14] },
   ObjectBreakdown: { w: [3, 12], h: [4, 16] },
   MetricBreakdown: { w: [3, 12], h: [4, 16] },
+  CustomApp: { w: [3, 12], h: [6, 60] },
+  QueryView: { w: [2, 12], h: [2, 30] },
   ActionButtons: { w: [2, 12], h: [2, 6] },
   ObjectList: { w: [3, 12], h: [4, 20] },
   ObjectMap: { w: [3, 12], h: [5, 20] },
@@ -145,6 +147,7 @@ export const LIMITS = {
   ObjectSearch: { w: [2, 12], h: [3, 4] },
   Question: { w: [4, 12], h: [6, 30] },
   ScenarioInputs: { w: [4, 12], h: [3, 10] },
+  ScenarioCompare: { w: [4, 12], h: [3, 20] },
   AddRow: { w: [3, 12], h: [2, 10] },
   Period: { w: [3, 12], h: [2, 3] },
 } as const satisfies Record<string, { w: readonly [number, number]; h: readonly [number, number] }>;
@@ -172,6 +175,27 @@ export const WIRE_NAME = /^[a-z][a-z0-9_-]{0,39}$/;
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 export const MAX_SETS = 12;
 export const MAX_VALUES = 8;
+/** Arc CA, queries and events (the user, 2026-12-02, after Appsmith: "Queries and events first") — a canvas's named
+ *  queries: each a governed metric or an object query, asked through the door a custom app's call goes through, read by
+ *  any query view; a condition of one may read a value by name (`value_from`), so a reader's choice runs it again. */
+export const MAX_QUERIES = 16;
+/** A governed metric; an entity's objects measured; journeys through ordered steps; members followed from their first
+ *  period (`pramanyx/semantic/journeys.py`) — each worked out where the rows live; (2026-12-03) the objects themselves,
+ *  each a row — the oldest orders waiting to ship; and (2026-12-03) a statement of one's own, `{"sql"}`, reading the
+ *  canvas's values as `{{name}}`, written in the Data tab or asked for in words. */
+export const QUERY_OPS = ["metric", "query", "funnel", "cohort", "rows", "sql"] as const;
+export const dashboardQuery = z.object({
+  label: z.string().min(1).max(MAX_LABEL),
+  op: z.enum(QUERY_OPS),
+  args: z.record(z.string(), z.unknown()),
+}).strict();
+export type DashboardQueryDef = z.infer<typeof dashboardQuery>;
+/** What a click on a query view does (its event): cut the canvas by what was clicked, set a value to it, open a page
+ *  of the canvas filtered to it, or (2026-12-03) set several values, each to a column of what was clicked — a heatmap's
+ *  cell is a cohort and a period, both set by one click. */
+export const ON_CLICK = ["filter", "value", "page", "values"] as const;
+/** The values one click may set. */
+export const MAX_CLICK_VALUES = 4;
 /** The conditions a set keeps of its own, beside the set it starts from. */
 export const MAX_WHERE = 6;
 export const MAX_BUTTONS = 6;
@@ -212,6 +236,8 @@ export const setCondition = z.object({
   value: literal.nullable().optional(),
   values: z.array(z.union([z.string().max(120), z.number().finite()])).max(30).nullable().optional(),
   value_from: z.string().regex(WIRE_NAME).nullable().optional(),
+  /** A day read from the value, moved this many days — orders placed before the day after a period's last (2026-12-03). */
+  offset_days: z.number().int().min(-3660).max(3660).nullable().optional(),
 }).strict();
 
 /** A named set of objects pieces read (Arc AP-2): an entity, or another set it starts from, kept to one segment and
@@ -237,7 +263,12 @@ export const valueSource = z.union([
   z.object({ by: z.literal("author") }).strict(),
   z.object({ by: z.literal("reader"), options: z.array(z.union([z.number().finite(), z.string().max(120)])).max(MAX_VALUE_OPTIONS).nullable().optional(),
     /** A number the reader moves on a slider, in a What if tab rather than the bar of values (`ScenarioInputs`). */
-    slider: z.object({ min: z.number().finite(), max: z.number().finite(), step: z.number().positive().finite(), unit: z.enum(["percent", "number"]) }).strict().nullable().optional() }).strict(),
+    slider: z.object({ min: z.number().finite(), max: z.number().finite(), step: z.number().positive().finite(), unit: z.enum(["percent", "number"]),
+      /** It plays: a step a second at 1×, from where it is to its end — a day replayed hour by hour (2026-12-03). */
+      play: z.boolean().nullable().optional() }).strict().nullable().optional(),
+    /** A list held in the order its reader picks, each choice numbered — a funnel's steps (2026-12-03) — rather than in
+     *  the order offered. */
+    ordered: z.boolean().nullable().optional() }).strict(),
   z.object({ by: z.literal("count"), set: z.string().regex(WIRE_NAME) }).strict(),
   z.object({ by: z.literal("chosen"), choice: z.string().regex(WIRE_NAME), path: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/) }).strict(),
   z.object({ by: z.literal("sum"), set: z.string().regex(WIRE_NAME), path: z.string().regex(PROPERTY_PATH) }).strict(),
@@ -348,9 +379,8 @@ const columnsLook = z.record(z.string().min(1).max(200), z.enum(COLUMN_LOOKS))
   .refine(r => Object.keys(r).length <= MAX_COLUMN_LOOKS, `At most ${MAX_COLUMN_LOOKS} columns may be drawn so.`)
   .nullable().optional();
 /** v17 — a value's colour on every card of the dashboard: a field's value to one of the six series colours. */
-export const SERIES_SLOTS = 6;
-export const MAX_COLOR_FIELDS = 8;
-export const MAX_COLOR_VALUES = 24;
+import { MAX_COLOR_FIELDS, MAX_COLOR_VALUES, SERIES_SLOTS } from "@/lib/dashboards/seriesSlots";
+export { MAX_COLOR_FIELDS, MAX_COLOR_VALUES, SERIES_SLOTS };
 const valueColors = z.record(z.string().min(1).max(200),
   z.record(z.string().max(200), z.number().int().min(1).max(SERIES_SLOTS))
     .refine(r => Object.keys(r).length <= MAX_COLOR_VALUES, `At most ${MAX_COLOR_VALUES} values of one field keep a colour.`))
@@ -652,6 +682,8 @@ export const dashboardCatalog = defineCatalog(schema, {
           label: z.string().min(1).max(MAX_LABEL),
           values: z.record(z.string(), z.number().finite()),
         }).strict()).max(6).nullable().optional(),
+        /** How many scenarios a reader may save of their own, in their browser, to compare (2026-12-03); none, 0. */
+        saves: z.number().int().min(0).max(4).nullable().optional(),
         size, w, h, x, y,
       }),
       description: "The sliders of a what-if: what the reader changes, and what each is in the file. It is a scenario, and says so.",
@@ -721,6 +753,63 @@ export const dashboardCatalog = defineCatalog(schema, {
       }),
       description: "One global filter: multiple values, a single value, a date, a date range, text or a range of numbers, on one column. In the filters column, or placed on the canvas in a section.",
     },
+    // Arc CA, one canvas (the user, 2026-12-02: "Yes, one canvas") — a custom app (a page a model wrote, with what a
+    // person changed of it by hand) placed on the canvas as a piece: moved and sized as any piece is, read as its owner's
+    CustomApp: {
+      props: z.object({
+        /** the custom app's id, as the Apps area keeps it */
+        app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
+        label: z.string().min(1).max(MAX_LABEL),
+        size, w, h, x, y,
+      }),
+      description: "A custom app — a whole page a model wrote and tested, with what a person changed of it by hand — placed on the canvas, its newest kept version drawn in its own frame. Its parts are changed in the app's own Edit.",
+    },
+    // Arc CA, queries and events — one of the canvas's named queries, drawn as the one chart editor sets it up (a table,
+    // a figure, a bar, a line, an area, a scatter), and what a click on it does
+    QueryView: {
+      props: z.object({
+        /** the canvas's query it draws, by name */
+        query: z.string().regex(WIRE_NAME),
+        label: z.string().min(1).max(MAX_LABEL),
+        /** the one chart editor's setup over the query's rows, and its chart settings */
+        shown: z.object({ as: z.enum(["table", "figure", "bar", "line", "area", "scatter"]) }).passthrough(),
+        viz: z.record(z.string(), z.unknown()).nullable().optional(),
+        /** its event: what a click on one of its marks or rows does */
+        on_click: z.union([
+          z.object({ do: z.literal("filter") }).strict(),
+          z.object({ do: z.literal("value"), value: z.string().regex(WIRE_NAME) }).strict(),
+          z.object({ do: z.literal("page"), page: z.string().min(1).max(64) }).strict(),
+          // each value, by name, set to the column of what was clicked it names
+          z.object({ do: z.literal("values"), set: z.record(z.string().regex(WIRE_NAME), z.string().min(1).max(128))
+            .refine(m => Object.keys(m).length >= 1 && Object.keys(m).length <= MAX_CLICK_VALUES,
+              `sets one value or more, at most ${MAX_CLICK_VALUES}`) }).strict(),
+        ]).nullable().optional(),
+        size, w, h, x, y,
+      }),
+      description: "One of the canvas's named queries, drawn as a table, a figure or a chart set up in the one chart editor; a click on it may cut the canvas by what was clicked, set a value, or open a page filtered to it.",
+    },
+    // 2026-12-03, Pricing What-if on a canvas: "save up to four scenarios and compare them in a table with signals"
+    ScenarioCompare: {
+      props: z.object({
+        /** What it is called on the canvas. */
+        label: z.string().min(1).max(MAX_LABEL),
+        /** The view whose rows each saved scenario is worked out on — its formulas, its conditions, added up as it says. */
+        view: z.string().min(1).max(64),
+        /** The sliders whose values each scenario row says. */
+        inputs: z.array(z.string().regex(WIRE_NAME)).max(6).nullable().optional(),
+        /** Each column compared, added up over the view's rows, beside the one it is read against. */
+        compare: z.array(z.object({
+          column: z.string().min(1).max(128),
+          against: z.string().min(1).max(128).nullable().optional(),
+          label: z.string().min(1).max(MAX_LABEL),
+          format: z.enum(["money", "number", "percent"]).nullable().optional(),
+        }).strict()).min(1).max(6),
+        /** Its signals, as a table's: a scenario Better, Worse or Mixed by rules over its changes. */
+        viz: z.record(z.string(), z.unknown()).nullable().optional(),
+        size, w, h, x, y,
+      }),
+      description: "Each scenario a reader saved, worked out on a view's rows and compared: its values, each compared figure and its change.",
+    },
   },
   actions: {},
 });
@@ -728,13 +817,14 @@ export const dashboardCatalog = defineCatalog(schema, {
 /** Arc OC-4 — the pieces bound to the ontology. A person places them by hand; a model may arrange one and is never
  *  told how to write one (`grammar.ts` teaches `WRITTEN`). */
 export type PieceName = "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButton" | "ObjectFilters" | "ObjectFigure"
-  | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline"
-  | "ChooseOne" | "ObjectSearch" | "Drawer" | "Question" | "QueryFilters" | "ScenarioInputs" | "AddRow" | "Period" | "GlobalFilters"
+  | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline"
+  | "ChooseOne" | "ObjectSearch" | "Drawer" | "Question" | "QueryFilters" | "ScenarioInputs" | "ScenarioCompare" | "AddRow" | "Period" | "GlobalFilters"
   | "GlobalFilter";
 export const PIECE_NAMES: readonly PieceName[] = [
   "ProcessBoard", "ObjectTable", "ObjectDetail", "ActionButton", "ObjectFilters", "ObjectFigure", "ObjectChart",
   "ObjectBreakdown", "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch",
-  "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter",
+  "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp", "QueryView",
+  "ScenarioCompare",
 ];
 /** Arc AP-4 — what the picker adds — its pieces and the drawer — each placed by hand and held to the structure's flag on
  *  the server. */
@@ -758,8 +848,8 @@ export const COMPONENT_NAMES: readonly ComponentName[] = [...WRITTEN, ...PIECE_N
 /** The components a section holds — each sized, each in its place. */
 export const PLACED: readonly ComponentName[] = [
   "Card", "Note", "Image", "ProcessBoard", "ObjectTable", "ObjectDetail", "ObjectFigure", "ObjectChart", "ObjectBreakdown",
-  "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Question", "ScenarioInputs", "AddRow",
-  "Period",
+  "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Question", "ScenarioInputs", "ScenarioCompare",
+  "AddRow", "Period", "CustomApp", "QueryView",
 ];
 /** The two that are a person's own: a model arranges them and never makes one. */
 export const STATIC: readonly ComponentName[] = ["Note", "Image"];
@@ -784,6 +874,8 @@ export const MAY_HOLD: Record<ComponentName, readonly ComponentName[]> = {
   ObjectChart: [],
   ObjectBreakdown: [],
   MetricBreakdown: [],
+  CustomApp: [],
+  QueryView: [],
   ActionButtons: [],
   ObjectList: [],
   ObjectMap: [],
@@ -795,6 +887,7 @@ export const MAY_HOLD: Record<ComponentName, readonly ComponentName[]> = {
   GlobalFilters: ["GlobalFilter"],
   GlobalFilter: [],
   ScenarioInputs: [],
+  ScenarioCompare: [],
   AddRow: [],
   Period: [],
   // the pieces a section holds, stacked one under another beside the page

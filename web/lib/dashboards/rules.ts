@@ -15,12 +15,14 @@
  * an expression in any prop but the tabs' own binding, a state the spec seeds beyond `/tab`,
  * and a condition that reads anything the host does not publish.
  */
+import { argRefs, isValueRef } from "@/lib/dashboards/argRefs";
 import { validateSpec, type Spec } from "@json-render/core";
 import type { z } from "zod";
 
 import { MAX_GLOBAL_FILTERS,
   CHOOSERS, DASHBOARD_VOCABULARY_VERSION, DATASET_NAME, COMPONENT_NAMES, GRADE, GRID, LIMITS, MAX_DEPTH, MAX_SETS, MAX_VALUES, MAY_BE_CONDITIONAL, MAY_HOLD,
-  ISO_DAY, MAX_LIST, PLACED, READER_TEXT, SET_READERS, SPLIT_AGGS, SIZES, SWITCHED, TONES, VALUE_OPS, dashboardCatalog, dashboardSet, dashboardValue,
+  ISO_DAY, MAX_LIST, MAX_QUERIES, PLACED, READER_TEXT, SET_READERS, SPLIT_AGGS, SIZES, SWITCHED, TONES, VALUE_OPS, WIRE_NAME, dashboardCatalog,
+  dashboardQuery, dashboardSet, dashboardValue,
   type ActionButtonDef,
   type ComponentName, type GridKind, type Layout, type PieceName,
 } from "@/lib/dashboards/catalog";
@@ -219,6 +221,87 @@ function checkDatasets(raw: unknown, issues: DashboardIssue[]): void {
   }
 }
 
+/** Arc CA, queries and events — the canvas's named queries (each a governed metric or an object query, with a condition
+ *  that may read a value by name), and every query view's query, value and page one the canvas holds. */
+function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
+  const raw = spec.queries;
+  const elements = spec.elements as Record<string, unknown>;
+  if (raw != null && !isObj(raw)) { issues.push({ code: "bad_prop", message: "The spec's \"queries\" is not a map of named queries." }); return; }
+  const queries = (raw ?? {}) as Record<string, unknown>;
+  const names = Object.keys(queries);
+  const values = isObj(spec.values) ? Object.keys(spec.values as Obj) : [];
+  if (names.length > MAX_QUERIES) issues.push({ code: "too_large", message: `The canvas holds ${names.length} queries. It holds at most ${MAX_QUERIES}.` });
+  for (const name of names) {
+    const parsed = dashboardQuery.safeParse(queries[name]);
+    if (!WIRE_NAME.test(name) || !parsed.success) {
+      issues.push({ code: "bad_prop", message: `The query ${q(name)} is not a label, what it asks (a metric or an object query) and its arguments.` });
+      continue;
+    }
+    const args = parsed.data.args;
+    if (JSON.stringify(args).length > 8000) issues.push({ code: "too_large", message: `The query ${q(name)} says more than 8,000 characters.` });
+    if (parsed.data.op === "metric" && typeof args.metric !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no metric.` });
+    if (parsed.data.op === "query" && typeof args.object_type !== "string") issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
+    if (parsed.data.op === "sql" && (typeof args.sql !== "string" || !args.sql.trim())) issues.push({ code: "bad_prop", message: `The query ${q(name)} has no SQL.` });
+    if (parsed.data.op === "funnel" || parsed.data.op === "cohort") {
+      const named = (v: unknown) => typeof v === "string" && v.trim() !== "";
+      if (!named(args.object_type)) issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
+      // steps picked here are two or more; steps read from a value are the reader's (the value's existence is checked below)
+      if (parsed.data.op === "funnel" && (!named(args.journey) || !named(args.step)
+        || (!isValueRef(args.steps) && (!Array.isArray(args.steps) || args.steps.length < 2)))) {
+        issues.push({ code: "bad_prop", message: `The funnel ${q(name)} needs what makes one journey, the property its steps are values of, and two steps or more in order.` });
+      }
+      if (parsed.data.op === "cohort" && !named(args.key)) issues.push({ code: "bad_prop", message: `The cohort ${q(name)} names no property whose objects it follows.` });
+      if (parsed.data.op === "cohort" && Array.isArray(args.measures)
+        && args.measures.some(m => isObj(m) && (m as Obj).agg === "sum" && !named((m as Obj).path))) {
+        issues.push({ code: "bad_prop", message: `The cohort ${q(name)} adds up a sum of nothing: choose what it sums.` });
+      }
+      if (parsed.data.op === "cohort" && isObj(args.members)) {
+        const cell = args.members as Obj;
+        const given = (v: unknown) => isValueRef(v) || (typeof v === "string" ? v.trim() !== "" : typeof v === "number");
+        if (!given(cell.cohort) || !given(cell.period_index)) {
+          issues.push({ code: "bad_prop", message: `The cohort ${q(name)} lists one cell's members: choose its cohort and its period, here or from a value.` });
+        }
+      }
+    }
+    for (const f of Array.isArray(args.filters) ? args.filters : []) {
+      const from = isObj(f) ? (f as Obj).value_from : null;
+      if (typeof from === "string" && !values.includes(from)) {
+        issues.push({ code: "bad_prop", message: `The query ${q(name)} compares with the value ${q(from)}, which the canvas does not hold.` });
+      }
+    }
+    for (const from of argRefs(args)) {
+      if (!values.includes(from)) issues.push({ code: "bad_prop", message: `The query ${q(name)} reads the value ${q(from)}, which the canvas does not hold.` });
+    }
+  }
+  for (const [key, el] of Object.entries(elements)) {
+    if (!isObj(el) || (el as Obj).type !== "QueryView" || !isObj((el as Obj).props)) continue;
+    const p = (el as Obj).props as Obj;
+    if (typeof p.query === "string" && !names.includes(p.query)) {
+      issues.push({ code: "bad_prop", elementKey: key, message: `The query view ${q(key)} draws the query ${q(p.query)}, which the canvas does not hold.` });
+    }
+    const click = isObj(p.on_click) ? p.on_click as Obj : null;
+    if (click?.do === "value" && typeof click.value === "string" && !values.includes(click.value)) {
+      issues.push({ code: "bad_prop", elementKey: key, message: `A click on ${q(key)} sets the value ${q(click.value)}, which the canvas does not hold.` });
+    }
+    // a row condition comparing with a canvas value reads a value the canvas holds
+    const where = isObj(p.shown) && Array.isArray((p.shown as Obj).where) ? (p.shown as Obj).where as unknown[] : [];
+    for (const c of where) {
+      const from = isObj(c) && isValueRef((c as Obj).value) ? ((c as Obj).value as { value_from: string }).value_from : null;
+      if (from && !values.includes(from)) {
+        issues.push({ code: "bad_prop", elementKey: key, message: `The view ${q(key)} keeps the rows where a column is the value ${q(from)}, which the canvas does not hold.` });
+      }
+    }
+    if (click?.do === "values" && isObj(click.set)) {
+      for (const v of Object.keys(click.set as Obj)) {
+        if (!values.includes(v)) issues.push({ code: "bad_prop", elementKey: key, message: `A click on ${q(key)} sets the value ${q(v)}, which the canvas does not hold.` });
+      }
+    }
+    if (click?.do === "page" && typeof click.page === "string" && (elements[click.page] as Obj | undefined)?.type !== "Tab") {
+      issues.push({ code: "bad_prop", elementKey: key, message: `A click on ${q(key)} opens the page ${q(click.page)}, which the canvas does not hold.` });
+    }
+  }
+}
+
 /** Arc AP-2 and AP-3 — the wiring, by name: every set, value and choice a piece names is one the dashboard holds, sets
  *  form no ring and keep one segment, a condition says what its operator needs, a set of what a chosen object links to
  *  waits on a chosen object, one name is one thing, and every source a button's parameter names is there. Whether a
@@ -292,9 +375,10 @@ function checkWiring(spec: WireSpec, sound: Map<string, { type: ComponentName; p
       if (v.kind !== "number") issues.push({ code: "bad_prop", message: `The value ${q(name)} ${verb} a set, so it holds a number — not ${KIND_WORDS[v.kind]}.` });
       if (!setNamesOf(spec).includes(v.from.set)) issues.push({ code: "bad_prop", message: `The value ${q(name)} ${verb} the set ${q(v.from.set)}, which this dashboard does not hold.` });
     } else if (v.from?.by === "query") {
-      // Arc AP-8c — a query of the dashboard's own: a card it places
+      // Arc AP-8c — a query of the dashboard's own: a card it places, or (2026-12-03) one of the canvas's named queries
       const card = v.from.card;
-      if (!Object.values(spec.elements).some(el => el?.type === "Card" && el.props?.card === card)) {
+      const named = !!(spec as { queries?: Record<string, unknown> | null }).queries?.[card];
+      if (!named && !Object.values(spec.elements).some(el => el?.type === "Card" && el.props?.card === card)) {
         issues.push({ code: "bad_prop", message: `The value ${q(name)} reads the query ${q(card)}, which this dashboard does not place.` });
       }
       if (v.kind === "days") issues.push({ code: "bad_prop", message: `The value ${q(name)} reads a query, and a query's value is a number, not days. Make it a number.` });
@@ -471,10 +555,10 @@ function checkStructure(sound: Map<string, { type: ComponentName; props: Obj; ch
       }
     } else {
       if (sections.length) {
-        issues.push({ code: "bad_child", elementKey: key, message: `${what} holds ${list(sections.map(q))} and is not laid out. A section holds pieces, or is laid out in columns, rows or tabs of sections.` });
+        issues.push({ code: "bad_child", elementKey: key, message: `${what} holds ${list(sections.map(q))} and is not laid out. A section holds modules, or is laid out in columns, rows or tabs of sections.` });
       }
       if (!p.title) {
-        issues.push({ code: "bad_prop", elementKey: key, message: `${what} has no title. A section that holds pieces says what it holds; only one split into sections goes without.` });
+        issues.push({ code: "bad_prop", elementKey: key, message: `${what} has no title. A section that holds modules says what it holds; only one split into sections goes without.` });
       }
     }
     const parent = parentOf.get(key);
@@ -585,12 +669,13 @@ export function checkDashboardSpec(spec: unknown): DashboardCheck {
       message: "A dashboard spec is an object with a \"root\" and a map of \"elements\"." });
     return done();
   }
-  const extra = Object.keys(spec).filter(k => !["root", "elements", "state", "sets", "values", "datasets"].includes(k));
+  const extra = Object.keys(spec).filter(k => !["root", "elements", "state", "sets", "values", "datasets", "queries"].includes(k));
   if (extra.length) {
     issues.push({ code: "not_a_spec",
-      message: `The spec carries ${list(extra.map(q))}. It holds "root", "elements", "state", the "sets" and "values" its pieces read, and the "datasets" its charts are built on.` });
+      message: `The spec carries ${list(extra.map(q))}. It holds "root", "elements", "state", the "sets" and "values" its modules read, the "datasets" its charts are built on and the "queries" its views draw.` });
   }
   checkDatasets(spec.datasets, issues);
+  checkQueries(spec, issues);
   const elements = spec.elements as Record<string, unknown>;
   // v21 — a chart is built on a dataset the dashboard holds
   const heldData = isObj(spec.datasets) ? Object.keys(spec.datasets as Obj) : [];
@@ -768,7 +853,7 @@ export function checkDashboardSpec(spec: unknown): DashboardCheck {
     const follows = el.props.follows as string;
     if (!CHOOSERS.includes(sound.get(follows)?.type as PieceName) && choices.get(follows)?.kind !== "chosen") {
       issues.push({ code: "bad_prop", elementKey: key,
-        message: `The object detail ${q(key)} follows ${q(follows)}, which is neither a piece a click chooses in nor an object a click chooses.` });
+        message: `The object detail ${q(key)} follows ${q(follows)}, which is neither a module a click chooses in nor an object a click chooses.` });
     }
   }
 

@@ -41,3 +41,15 @@ def test_a_semantic_objection_the_repair_could_not_settle_is_said_with_the_answe
     frames = core("list the orders by status", _Coder("SELECT status, COUNT(*) AS n FROM ecommerce.orders GROUP BY 1"))
     assert any(k == "rows" for k, _ in frames), "the statement ran"
     assert issue in _said(frames), "the objection the repair left standing reaches the reader"
+
+
+def test_with_no_model_to_write_the_sentence_the_platforms_answer_still_headlines_one(core):
+    """2026-12-02, the model plan's quota spent: the platform answered "How many orders were placed in the last 30
+    days?" itself, no model could write the sentence, and the reader was shown "Count: 10,089". Every model call here
+    fails as a provider that is down would; the headline the reader is left with states the figure as a sentence."""
+    frames = core("How many orders are there?", _Coder())
+    rows = [p for k, p in frames if k == "rows"]
+    assert rows, "the platform's statement ran"
+    headline = [p["headline"] for k, p in frames if k == "headline"][-1]
+    n = rows[-1]["rows"][0][-1]
+    assert headline == f"Order count was {int(n):,}.", headline

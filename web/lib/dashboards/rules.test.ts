@@ -39,7 +39,8 @@ describe("the catalog", () => {
       components: ["Cockpit", "Tabs", "Tab", "Section", "Card", "Note", "Image",
                    "ProcessBoard", "ObjectTable", "ObjectDetail", "ActionButton", "ObjectFilters", "ObjectFigure", "ObjectChart",
                    "ObjectBreakdown", "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch",
-                   "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter"],
+                   "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp", "QueryView",
+                   "ScenarioCompare"],
       tones: ["good", "warn", "bad", "info", "neutral"],
       sizes: ["small", "wide", "tall", "large", "full", "hero"],
       grid: { columns: 12, grade: 40 },
@@ -47,7 +48,7 @@ describe("the catalog", () => {
       card_statuses: ["within", "over", "unmeasured", "withheld"],
       limits: { elements: MAX_ELEMENTS, tabs: MAX_TABS, cards: MAX_CARDS },
     });
-    expect(DASHBOARD_VOCABULARY_VERSION).toBe(22);        // 22: a metric grouped by any dimension (the metric-views plan's M2); 21: datasets and the one a chart is built on; 17: column looks and kept colours; 16: a placed card's own look; 15: the period as a piece; 14: free placement (x, y); 13: a dashboard made from a file; 5: sizes one grade at a time (Arc AP-1); 6: the wiring (AP-2, AP-3); 7: the structure (AP-4); 8: variables (AP-8); 9: sets read whole (AP-8b); 10: yes-no, lists, sums, queries (AP-8c); 11: a Question (PENDING 54); 12: a breakdown (the Grist study §10)
+    expect(DASHBOARD_VOCABULARY_VERSION).toBe(24);        // 24: a canvas's named queries and a view of one; 23: a custom app placed as a piece (Arc CA, one canvas); 22: a metric grouped by any dimension (the metric-views plan's M2); 21: datasets and the one a chart is built on; 17: column looks and kept colours; 16: a placed card's own look; 15: the period as a piece; 14: free placement (x, y); 13: a dashboard made from a file; 5: sizes one grade at a time (Arc AP-1); 6: the wiring (AP-2, AP-3); 7: the structure (AP-4); 8: variables (AP-8); 9: sets read whole (AP-8b); 10: yes-no, lists, sums, queries (AP-8c); 11: a Question (PENDING 54); 12: a breakdown (the Grist study §10)
   });
 });
 
@@ -474,7 +475,7 @@ describe("the ontology's pieces (Arc OC-4)", () => {
 
   it("refuses a detail that follows anything but a table in the same dashboard", () => {
     expect(refused(s => withPieces(s, { follows: "b1" })))
-      .toContain('The object detail "d1" follows "b1", which is neither a piece a click chooses in nor an object a click chooses.');
+      .toContain('The object detail "d1" follows "b1", which is neither a module a click chooses in nor an object a click chooses.');
   });
 
   it("refuses an action button anywhere but in a detail", () => {
@@ -483,7 +484,7 @@ describe("the ontology's pieces (Arc OC-4)", () => {
       s.elements.d1.children = [];
       const section = Object.keys(s.elements).find(k => s.elements[k].type === "Section") as string;
       (s.elements[section].children as string[]).push("a1");
-    })).toContain('holds "a1". A Section holds: Card, Note, Image, ProcessBoard, ObjectTable, ObjectDetail, ObjectFigure, ObjectChart, ObjectBreakdown, MetricBreakdown, ActionButtons, ObjectList, ObjectMap, ObjectTimeline, ChooseOne, ObjectSearch, Question, ScenarioInputs, AddRow, Period, GlobalFilter, Section.');
+    })).toContain('holds "a1". A Section holds: Card, Note, Image, ProcessBoard, ObjectTable, ObjectDetail, ObjectFigure, ObjectChart, ObjectBreakdown, MetricBreakdown, ActionButtons, ObjectList, ObjectMap, ObjectTimeline, ChooseOne, ObjectSearch, Question, ScenarioInputs, ScenarioCompare, AddRow, Period, CustomApp, QueryView, GlobalFilter, Section.');
   });
 
   it("refuses an expression where an id belongs, as for every prop", () => {
@@ -543,7 +544,7 @@ describe("a dashboard started from an object (2026-10-10)", () => {
 
   it("refuses a filter column inside a section", () => {
     expect(refused(s => placed(s, "f1", structuredClone(FILTERS))))
-      .toContain('holds "f1". A Section holds: Card, Note, Image, ProcessBoard, ObjectTable, ObjectDetail, ObjectFigure, ObjectChart, ObjectBreakdown, MetricBreakdown, ActionButtons, ObjectList, ObjectMap, ObjectTimeline, ChooseOne, ObjectSearch, Question, ScenarioInputs, AddRow, Period, GlobalFilter, Section.');
+      .toContain('holds "f1". A Section holds: Card, Note, Image, ProcessBoard, ObjectTable, ObjectDetail, ObjectFigure, ObjectChart, ObjectBreakdown, MetricBreakdown, ActionButtons, ObjectList, ObjectMap, ObjectTimeline, ChooseOne, ObjectSearch, Question, ScenarioInputs, ScenarioCompare, AddRow, Period, CustomApp, QueryView, GlobalFilter, Section.');
   });
 
   it("refuses a filter whose entry says more than its path, label and object", () => {

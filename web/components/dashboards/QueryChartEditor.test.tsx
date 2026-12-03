@@ -71,6 +71,9 @@ describe("the editor of a query card", () => {
     render(<QueryChartEditor cs={card({ shown: SETUP })} onKept={vi.fn()} />);
     fireEvent.click(within(screen.getByTestId("viz-channel-y")).getByRole("button", { name: "Y axis: properties" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Lowest on the value axis" }), { target: { value: "5" } });
+    // kept on leaving the field, never a keystroke at a time
+    expect(api.updateCard).not.toHaveBeenCalled();
+    fireEvent.blur(screen.getByRole("textbox", { name: "Lowest on the value axis" }));
     await waitFor(() => expect(api.updateCard).toHaveBeenCalled());
     expect(lastSent().viz).toEqual({ yMin: 5 });
     expect(lastSent().shown.split).toBe("status");                                        // its setup stays

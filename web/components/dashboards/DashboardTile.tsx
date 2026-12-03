@@ -42,6 +42,8 @@ import { useCellBox, useMeasured } from "@/components/dashboards/cellBox";
 import { SizePick } from "@/components/dashboards/SizePick";
 import { BrandSpark } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { TONE_BADGE, withSignals, type TableSignal } from "@/lib/tableSignals";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { readMetricTrend, type BriefingRange, type CardRunPrevious, type DashboardCard, type QueryShaped, type QueryShown, type StatedRange } from "@/lib/api";
 import { readVegaTokens } from "@/components/charts/vega/config";
@@ -195,7 +197,9 @@ export function Title({ title, right, muted = false }: { title: string; right?: 
   return (
     <>
       {(look.showTitle || right) && (
-        <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0, paddingRight: 64 }}>
+        // no room kept for the doors: they stand over the title's end, on the card's own fill, only while pointed at —
+        // a figure two columns wide named "Order…" for the 64 px they kept (2026-12-03, Fulfilment ops)
+        <div style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0 }}>
           {look.showTitle ? (
             <div className={muted ? "aug-fs-chrome" : "aug-fs-ui"} title={title} data-testid="tile-title" style={{
               flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
@@ -556,11 +560,19 @@ const NUMERIC_TYPE = /INT|DOUBLE|FLOAT|DECIMAL|NUMERIC|REAL/i;
 
 /** A query card's table, a page at a time (study R26): as many rows as its box holds, numbered pages beneath. The count is
  *  the rows the card holds, said as the first of more when the query returned more than a card keeps. */
-export function QueryRows({ shaped, height, dateFormat }: {
+export function QueryRows({ shaped: given, height, dateFormat, signals = null }: {
   shaped: Extract<QueryShaped, { as: "table" }>; height: number;
   /** How its dates are written, when the card says (2026-11-20); else each as the platform writes a day. */
   dateFormat?: DateFormat;
+  /** The card's signals (`lib/tableSignals.ts`), as every table of the platform draws them. */
+  signals?: TableSignal[] | null;
 }) {
+  // its signals added as columns, as the platform's result table adds them
+  const signed = useMemo(() => withSignals(given.columns.map(c => c.name), given.rows as unknown[][], signals), [given, signals]);
+  const shaped = useMemo(() => (signed.columns.length === given.columns.length ? given : {
+    ...given, rows: signed.rows as typeof given.rows,
+    columns: [...given.columns, ...signed.columns.slice(given.columns.length).map(name => ({ name, type: "VARCHAR" }))],
+  }), [given, signed]);
   // v17 — a number column drawn as a bar or a colour scale, against every row the card holds (not the page alone)
   const looks = usePlacementLook().columns;
   const names = shaped.columns.map(c => c.name);
@@ -587,7 +599,9 @@ export function QueryRows({ shaped, height, dateFormat }: {
             <tr key={from + i}>{r.map((v, j) => (
               <td key={j} style={{ padding: "4px 6px", borderBottom: "1px solid var(--b1)", whiteSpace: "nowrap", textAlign: right(j) ? "right" : "left",
                 ...cellLook(v, looks?.[names[j]], ranges[names[j]]) }}>
-                {(dateFormat && /DATE|TIME/i.test(shaped.columns[j]?.type ?? "") ? formatDateAs(v, dateFormat) : null)
+                {signed.tones[shaped.columns[j]?.name] && v !== null && v !== "" ? (
+                  <Badge data-testid="table-signal" variant={TONE_BADGE[signed.tones[shaped.columns[j].name][String(v)] ?? "neutral"]}>{String(v)}</Badge>
+                ) : (dateFormat && /DATE|TIME/i.test(shaped.columns[j]?.type ?? "") ? formatDateAs(v, dateFormat) : null)
                   ?? cellText(v, shaped.columns[j]?.type, undefined, "", "", names[j])}
               </td>
             ))}</tr>
@@ -667,7 +681,7 @@ function QueryTile({ cs, doors, place, focus }: { cs: CardState & { card: Dashbo
         </div>
       ) : shaped.as === "table" ? (
         <div ref={room} data-testid="query-tile-table" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-          <QueryRows shaped={shaped} height={height} dateFormat={viz?.dateFormat} />
+          <QueryRows shaped={shaped} height={height} dateFormat={viz?.dateFormat} signals={viz?.signals ?? null} />
         </div>
       ) : (
         <div ref={room} data-testid="query-tile-chart" style={{ flex: 1, minHeight: 0 }}>

@@ -79,7 +79,9 @@ def test_each_governed_tool_is_one_the_coworker_has():
             assert (tool in SHELL_TOOLS) or (tool.startswith("mcp__pramanyx__") and bare in ours), tool
     assert governed == {
         "mcp__pramanyx__schedule": "scheduling", "subagent": "helpers", "subagent_fork": "helpers",
-        "mcp__pramanyx__draft_email": "emailing", "mcp__pramanyx__remember_for_me": "remembering"}
+        "mcp__pramanyx__draft_email": "emailing", "mcp__pramanyx__remember_for_me": "remembering",
+        # Arc CA (2026-12-02) — a custom app is built by the contract app_catalog hands back
+        "mcp__pramanyx__app_build": "building-apps"}
 
 
 @pytest.mark.parametrize("name,words", sorted(MOVED.items()))

@@ -291,3 +291,4 @@ describe("a query card's chart, dressed in the one editor (the user, 2026-11-19)
     expect(text).toBeDefined();
   });
 });
+

@@ -1,5 +1,6 @@
 import type { FigureFormat } from "@/lib/format";
 import type { DocumentAccess } from "@/lib/documentAccess";
+import type { AppEdits } from "@/lib/apps/edits";
 import type { EvalBasis } from "./agentEval";
 import { getActiveWorkspace } from "./workspace";
 import { getApiBase } from "./config";
@@ -1863,7 +1864,9 @@ export async function structureMetrics(connection: string, apply: boolean, names
 
 /** M2 — what a metric may be grouped by: its source's properties and those one to-one link away (`order.status`). */
 export interface MetricDimension { path: string; label: string; type: string; via: string }
-export interface MetricDimensions { metric: string; groupable: boolean; why: string; dimensions: MetricDimension[] }
+export interface MetricDimensions { metric: string; groupable: boolean; why: string; dimensions: MetricDimension[];
+  /** The entity it is read over (its conditions may reach through many from it). */
+  entity?: string }
 
 export async function getMetricDimensions(name: string, connection: string, schema?: string): Promise<MetricDimensions> {
   const q = new URLSearchParams({ connection_id: connection });
@@ -1881,11 +1884,17 @@ export interface MetricQueryAsk {
   /** a window for this read, in place of the one the metric declares; `{}`: none */
   window?: MetricWindow | Record<string, never> | null;
   limit?: number;
+  /** Arc CA, CP-4 — the dashboard's filters, as tables and columns; the server follows each from the metric's entity. */
+  focus?: { table: string; column: string; op?: string; value?: unknown; values?: unknown[]; low?: unknown; high?: unknown }[];
 }
 export interface MetricQueryResult {
   metric: string; label: string; unit: string | null; unit_why?: string; format?: FigureFormat | null; by: string[]; grain: string | null;
   columns: string[]; rows: unknown[][]; caveats: string[]; sql: string;
   links: { link: string; from: string; to: string; cardinality: string; treatment?: string }[];
+  /** Arc CA, CP-4 — a dashboard filter no to-one walk from the metric's entity reaches, with why. */
+  unfollowed?: { table: string; column: string; why: string }[];
+  /** Arc CA, CP-4 — the table and column a group's value is, for a click to filter the dashboard by. */
+  by_column?: { table: string; column: string } | null;
 }
 
 export async function queryMetric(ask: MetricQueryAsk): Promise<MetricQueryResult> {
@@ -3110,13 +3119,38 @@ export interface QueryShown {
   beside?: { column: string; words: string; format: string } | null;
   /** How a figure's value is written: money, percent or number. */
   format?: string;
+  /** Only the rows where each holds — a view's own narrowing of its query's rows, before anything is drawn (2026-12-03:
+   *  a cohort's "best month-3 retention" is the month-3 rows' largest share). */
+  where?: RowCondition[];
+  /** A figure from its rows: the first, the latest period's (unset), or them added up — summed, averaged, the smallest,
+   *  the largest, or counted. */
+  from?: FigureFrom;
+  /** An average weighted by this column: a per-customer value weighted by the customers it is of. */
+  weight?: string;
+  /** Columns worked out from the rows' own before anything else (`lib/dashboards/worked.ts`): the days since a date, up
+   *  to a day or a canvas value (an order's wait as of the period's end), or the hour of a time. */
+  worked?: { name: string; op: "days_since" | "hour_of" | "formula"; column: string; to?: string | { value_from: string; offset_days?: number | null } | null;
+    /** A formula's own words (`lib/dashboards/formula.ts`), and the canvas values it reads as they hold now. */
+    expr?: string | null; bound?: Record<string, unknown> | null }[];
+  /** The rows added up by these columns once worked out and kept — each group one row, its numbers summed (2026-12-03,
+   *  Pricing What-if: each category's months of a scenario, added up). */
+  totals_by?: string[];
+  /** A figure read against this column, added up as it is: a scenario against its baseline. */
+  against?: string;
 }
+
+export type RowOp = "=" | "!=" | ">" | ">=" | "<" | "<=";
+/** A view's row condition: its value typed, or read from a canvas value (a step a click chose). */
+export interface RowCondition { column: string; op: RowOp; value: string | number | boolean | { value_from: string } }
+export type FigureFrom = "first" | "sum" | "avg" | "min" | "max" | "count";
 
 export interface QueryChartPoint { x: string | number | null; s: string; v: number | null }
 
 /** A run of a query card, shaped as it is shown — what was left out said in `said`. */
 export type QueryShaped =
-  | { as: "figure"; value: number | null; label: string; said: string[]; beside?: { value: number | null; words: string; format: string } | null; format?: string }
+  | { as: "figure"; value: number | null; label: string; said: string[]; beside?: { value: number | null; words: string; format: string } | null; format?: string;
+      /** A series over time read at its latest period: the period before it, and its grain (week, month…). */
+      prior?: { value: number | null; period: string } | null }
   | { as: "table"; columns: TypedColumn[]; rows: (string | number | boolean | null)[][]; more: boolean; said: string[] }
   | { as: "bar" | "line" | "area" | "scatter"; x: { name: string; kind: "number" | "date" | "time" | "text"; bucket: QueryBucket };
       series: string[]; points: QueryChartPoint[]; other: boolean; said: string[]; tones?: Record<string, string>; format?: string;
@@ -3502,6 +3536,220 @@ export interface DashboardVersion {
   state?: "draft" | "published" | "archived";
   /** Arc ED-4 — on the newest version only: the version the App's readers read, null while it reaches nobody. */
   published_version?: number | null;
+  /** Arc CA — which kind of app this is: a dashboard (a spec of cards and pieces) or a custom app (one page a model wrote). */
+  kind?: "dashboard" | "custom_app";
+  /** Arc CA — a custom app's own fields; `html` only when the app itself is read, never in a list. */
+  app?: CustomApp | null;
+}
+
+/** Arc CA — what a custom app's page was last tested to do, in a headless browser, as the person who asked. */
+export interface CustomAppTest {
+  status: "passed" | "failed" | "not_tested";
+  hash: string;
+  ran_at: string;
+  findings: string[];
+  queries?: { name: string; op: string; status: string; rows?: number; ms?: number; error?: string; governed?: boolean;
+              truncated?: boolean }[];
+  blocks?: number;
+  controls?: number;
+  controls_left?: number;
+  structure?: CustomAppPart[];
+  took_ms?: number;
+}
+
+/** Arc CA — one marked part of a custom app's page (its Structure). */
+export interface CustomAppPart {
+  id: string;
+  kind: "block" | "container";
+  label: string;
+  queries: string[];
+  parent: string;
+  width: number;
+  height: number;
+  drawn: boolean;
+  /** The page's own `Pramanyx.chart` in it: the query it draws, and what a click on it chooses by. */
+  chart?: { query: string; select: string; mark: string } | null;
+  /** Drawn by the platform's chart, as set up in Edit. */
+  platform?: boolean;
+  /** Placed on its board in Edit. */
+  added?: boolean;
+}
+
+/** Arc CA — what a person changed in Edit was kept as the next version, or why not (each finding of its test said). */
+export class AppEditsNotKept extends Error {
+  constructor(message: string, readonly findings: string[]) { super(message); }
+}
+
+/** Arc CA — keep what a person changed by hand in Edit as the app's next version: laid over its page by the server, read,
+ *  tested as the person, and kept only when it passes (`POST /apps/custom/{id}/edits`). */
+export async function keepAppEdits(connectionId: string, appId: string, edits: AppEdits,
+  note = ""): Promise<CustomAppKept> {
+  const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}/edits?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId, edits, note }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({})) as { detail?: { sentences?: string[]; findings?: string[] } };
+    const d = body.detail;
+    if (d && typeof d === "object" && Array.isArray(d.sentences)) throw new AppEditsNotKept(d.sentences.join(" "), d.findings ?? []);
+    throw new AppEditsNotKept(fastApiError(body, "The changes were not kept"), []);
+  }
+  return res.json();
+}
+
+/** Arc CA — a custom app: one HTML page a model wrote whole, kept where dashboards are kept. */
+export interface CustomApp {
+  title: string;
+  description?: string;
+  prompt?: string;
+  built_by?: Record<string, unknown>;
+  hash?: string;
+  bytes?: number;
+  noted?: string[];
+  test?: CustomAppTest;
+  html?: string;
+}
+
+/** Arc CA — what a host puts around a custom app's page: the SDK, the frame's content policy and its sandbox. */
+export interface AppsHost {
+  sdk: string; policy: string; sandbox: string;
+  /** The platform's own result table and figure, given to a frame whose page draws one (`pramanyx/apps/sdk.py` `framed`). */
+  web?: string;
+}
+
+let appsHost: Promise<AppsHost> | null = null;
+
+/** The SDK and the content policy every custom app's frame runs under — read once per page load. */
+export function getAppsHost(): Promise<AppsHost> {
+  appsHost ??= fetch(`${getApiBase()}/apps/host`).then(async res => {
+    if (!res.ok) { appsHost = null; throw new Error(fastApiError(await res.json().catch(() => ({})), "Failed to read the apps' host")); }
+    return res.json();
+  });
+  return appsHost;
+}
+
+/** One call a custom app's page made, answered by the platform as the person reading it. Never throws for a call the page
+ *  got wrong: the answer says what was wrong. */
+export async function appCall(connectionId: string, op: string, args: unknown): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+  try {
+    const res = await fetch(`${getApiBase()}/apps/call?connection_id=${encodeURIComponent(connectionId)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ connection_id: connectionId, op, args: args ?? {} }),
+    });
+    if (!res.ok) return { ok: false, error: fastApiError(await res.json().catch(() => ({})), `The platform answered ${res.status}`) };
+    return res.json();
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Arc CA — keep a custom app's page (tested first, by the platform) or test it again as it stands. */
+export interface CustomAppKept { status: string; version?: number; sentences?: string[]; app?: CustomApp; test?: CustomAppTest }
+
+export async function keepCustomApp(connectionId: string, appId: string, app: {
+  html: string; title: string; description?: string; prompt?: string; built_by?: Record<string, unknown>; note?: string;
+}): Promise<CustomAppKept> {
+  const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId, ...app }),
+  });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The custom app was not kept"));
+  return res.json();
+}
+
+/** Arc CA — one thing the builder did, as it did it. */
+export type AppBuildFrame =
+  | { type: "started" } | { type: "reading"; what: string }
+  | { type: "tried"; op: string; ok: boolean; rows?: number; error?: string }
+  | { type: "testing"; round: number; bytes: number }
+  | { type: "tested"; round: number; status: string; findings: string[]; kept: string; version?: number; app_id: string }
+  | { type: "build"; build_id: string; app_id: string }
+  | { type: "keeping"; round: number }
+  | { type: "kept"; round: number; app_id: string; version?: number | null; points: number }
+  | { type: "refused"; round?: number; points: number; said?: string[] }
+  | { type: "done"; result: AppBuilt } | { type: "failed"; sentences: string[] } | { type: "end" };
+
+/** Arc CA — what became of a build: the app's id, its last verdict, and the model's closing sentence. */
+export interface AppBuilt {
+  built: boolean; app_id: string; version?: number | null; title: string; test: string; findings: string[];
+  answer?: string; stop_reason?: string; sentences?: string[];
+}
+
+/** ⚑ Spends model calls. A custom app written whole by the platform's model from the person's words, each page tested
+ *  before it is kept, heard as it happens. Leaving (the signal) stops the spending at the next step. */
+export async function buildCustomApp(connectionId: string, prompt: string, opts: { appId?: string; target?: string; schema?: string;
+  signal?: AbortSignal; hear?: (frame: AppBuildFrame) => void } = {}): Promise<AppBuilt> {
+  const res = await fetch(`${getApiBase()}/apps/custom/build/stream?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: opts.signal,
+    body: JSON.stringify({ connection_id: connectionId, prompt, app_id: opts.appId ?? "", target: opts.target ?? "",
+      schema_name: opts.schema || null }),
+  });
+  if (!res.ok || !res.body) throw new Error(fastApiError(await res.json().catch(() => ({})), "The app could not be built"));
+  let built: AppBuilt | null = null;
+  let failed = "";
+  for await (const { data } of readFrames(res.body, opts.signal)) {
+    const frame = data as unknown as AppBuildFrame;
+    opts.hear?.(frame);
+    if (frame.type === "done") built = frame.result;
+    if (frame.type === "failed") failed = frame.sentences.join(" ");
+  }
+  if (!built) throw new Error(failed || "The build was cut short. What was kept stays a draft.");
+  return built;
+}
+
+/** Arc CA — Inspect's Lineage: one step of where a call's figure comes from. */
+export interface AppLineagePath {
+  path: string; as?: string; steps?: string[]; entity?: string; property?: string; role?: string; column?: string; said?: string;
+}
+export interface AppLineageMetric {
+  kind: "metric"; name: string; label?: string; status?: string; definition?: string; tables?: string[]; filters?: string[];
+  unit?: string; caveats?: string; description?: string; said?: string;
+}
+export interface AppLineage { name: string; op: string; entity?: string; table?: string; metric?: AppLineageMetric;
+  metrics?: AppLineageMetric[]; paths: AppLineagePath[] }
+
+/** Where each of a custom app's queries is answered from: the governed metric's own definition, and every path it names
+ *  walked across the ontology to its table and column. */
+export async function appLineage(connectionId: string, calls: { name: string; op: string; args: unknown }[]): Promise<AppLineage[]> {
+  const res = await fetch(`${getApiBase()}/apps/lineage?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId, calls }),
+  });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The lineage could not be read"));
+  return (await res.json()).lineage as AppLineage[];
+}
+
+/** Arc CA — the build running on an app, or how its last one ended; a page that comes back picks it up. */
+export interface AppBuilding { running: boolean; build_id?: string; app_id?: string; target?: string; frames?: AppBuildFrame[];
+  result?: AppBuilt | null }
+
+export async function appBuilding(connectionId: string, appId: string): Promise<AppBuilding> {
+  const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}/building?connection_id=${encodeURIComponent(connectionId)}`);
+  if (!res.ok) return { running: false };
+  return res.json();
+}
+
+/** Follow a build already running, from the frame `since`, until it ends. */
+export async function followBuild(buildId: string, since: number, hear: (frame: AppBuildFrame) => void, signal?: AbortSignal): Promise<AppBuilt | null> {
+  const res = await fetch(`${getApiBase()}/apps/custom/build/${encodeURIComponent(buildId)}/stream?since=${since}`, { signal });
+  if (!res.ok || !res.body) return null;
+  let built: AppBuilt | null = null;
+  for await (const { data } of readFrames(res.body, signal)) {
+    const frame = data as unknown as AppBuildFrame;
+    hear(frame);
+    if (frame.type === "done") built = frame.result;
+  }
+  return built;
+}
+
+/** Stop a build at its next step, at the person's word. */
+export async function stopBuild(buildId: string): Promise<void> {
+  await fetch(`${getApiBase()}/apps/custom/build/${encodeURIComponent(buildId)}/stop`, { method: "POST" });
+}
+
+export async function testCustomApp(connectionId: string, appId: string): Promise<CustomAppKept> {
+  const res = await fetch(`${getApiBase()}/apps/custom/${encodeURIComponent(appId)}/test?connection_id=${encodeURIComponent(connectionId)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connection_id: connectionId }),
+  });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The custom app was not tested"));
+  return res.json();
 }
 
 /** Arc OC-4 — for a dashboard holding pieces bound to the ontology: the release it was composed against, the one in
@@ -3533,6 +3781,8 @@ export interface DashboardList {
   shared_cards: number;
   own_cards: number;
   from_canvases: CanvasDashboardLeft[];
+  /** When each of the person's own pictures of an app was taken, by app (2026-12-03): what a card's preview is read by. */
+  previews?: Record<string, string>;
 }
 
 export interface DashboardRange {
@@ -3588,6 +3838,19 @@ export interface PersonDashboard {
   /** The images the spec places, by object id (the canvas, 2026-10-08). */
   images?: Record<string, DashboardImageStamp>;
   ontology?: DashboardPin;
+}
+
+/** Where the person's own picture of an app is read from (2026-12-03): taken as they last saw it, shown only to them. The
+ *  time it was taken rides along, so a newer picture is read anew. */
+export function dashboardPreviewUrl(connectionId: string, dashboardId: string, takenAt: string): string {
+  return `${getApiBase()}/dashboards/${encodeURIComponent(dashboardId)}/preview?connection_id=${encodeURIComponent(connectionId)}&taken=${encodeURIComponent(takenAt)}`;
+}
+
+/** Keep the person's picture of an app as they see it now — never anyone else's. */
+export async function keepDashboardPreview(connectionId: string, dashboardId: string, picture: Blob): Promise<void> {
+  const res = await fetch(`${getApiBase()}/dashboards/${encodeURIComponent(dashboardId)}/preview?connection_id=${encodeURIComponent(connectionId)}`,
+    { method: "PUT", body: picture, headers: { "Content-Type": picture.type || "image/jpeg" } });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "The preview was not kept"));
 }
 
 /** Where an image placed on a dashboard is read from: the API, with the reader's own access. */
@@ -3687,6 +3950,11 @@ export async function listDashboards(connectionId: string): Promise<DashboardLis
  *  each places. The server's field names are the stored ones (GLOSSARY, frozen names): read once, here. */
 export function standingDashboards(list: DashboardList): { id: string; title: string; cards: string[] }[] {
   return list.cockpits.filter(d => !d.retired).map(d => ({ id: d.cockpit_id, title: d.title || d.cockpit_id, cards: d.cards ?? [] }));
+}
+
+/** The person's custom apps still standing, by id and title — what a canvas places as a piece. Read once, here. */
+export function standingApps(list: DashboardList): { id: string; title: string }[] {
+  return list.cockpits.filter(d => d.kind === "custom_app" && !d.retired).map(({ cockpit_id: id, title }) => ({ id, title: title || id }));
 }
 
 /** One of the asker's dashboards as it stands, read for a range when one is chosen. */
@@ -8380,7 +8648,7 @@ export interface BriefingPeriodBlock {
 export type RangePreset =
   | "yesterday" | "last_week" | "last_month" | "last_year"
   | "month_to_date" | "year_to_date" | "custom"
-  /** The Cockpit's periods: the one under way and the one before, read to where the data ends. */
+  /** The dashboard's periods: the one under way and the one before, read to where the data ends. */
   | "current_day" | "current_week" | "current_month" | "current_year"
   | "previous_week" | "previous_month" | "previous_year";
 

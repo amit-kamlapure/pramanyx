@@ -335,7 +335,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     { id: "nav-intel",       label: "Profile",              sublabel: "Per-domain findings and coverage",  type: "action", icon: "process",  accent: "var(--cyn3)" },
     { id: "nav-ontology",    label: "Ontology",             sublabel: "Entity graph and lifecycle states", type: "action", icon: "node",     accent: "var(--grn3)" },
     // The rows the seven destinations gave the Briefing's former tabs (2026-11-10) — each findable by its row's word.
-    { id: "nav-dashboards",  label: "Dashboards",           sublabel: "Your own dashboards and the pieces you keep watching", type: "action", icon: "gauge", accent: "var(--blue3)" },
+    { id: "nav-dashboards",  label: "Apps",                 sublabel: "Your dashboards and custom apps", type: "action", icon: "apps", accent: "var(--blue3)" },
     { id: "nav-declared-actions", label: "Actions",         sublabel: "Declared actions on objects: what each changes, its risk, who approves", type: "action", icon: "spark", accent: "var(--vio3)" },
     { id: "nav-graph",       label: "Relationships",        sublabel: "On the Ontology: the connection's knowledge graph — one thing and its neighbours, the Tour, what waits", type: "action", icon: "kgraph",   accent: "var(--grn3)" },
     { id: "nav-memory",      label: "Memory",               sublabel: "What the agents keep between runs",  type: "action", icon: "memory",   accent: "var(--vio3)" },

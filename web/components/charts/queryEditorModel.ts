@@ -17,15 +17,17 @@
 import type { ReactNode } from "react";
 import { CHART_TYPE_LABEL, availableChartTypes, type ChartType } from "@/components/charts/chartTypeInference";
 import { LEGEND_POS, NUMBER_FORMATS, TOP_OPTIONS, TRANSFORM_OPTS } from "@/components/charts/vizOptions";
-import type { VizEditorModel, VizFieldKind, VizSelectOption, VizValueColor } from "@/components/charts/VizEditorPanel";
+import { ROW_VALUE, type VizEditorModel, type VizFieldKind, type VizSelectOption, type VizValueColor } from "@/components/charts/VizEditorPanel";
 import type { VizConfig } from "@/components/charts/vizConfig";
 import { readVegaTokens } from "@/components/charts/vega/config";
 import { AGGS, BUCKETS, MAX_SERIES, MAX_TOP, kindOf, setupAs } from "@/components/dashboards/QuerySetup";
-import type { QueryAgg, QueryBucket, QueryShaped, QueryShown, QueryShownAs, QuerySegments, TypedColumn } from "@/lib/api";
+import type { FigureFrom, QueryAgg, QueryBucket, QueryShaped, QueryShown, QueryShownAs, QuerySegments, RowOp, TypedColumn } from "@/lib/api";
 import { SERIES_SLOTS } from "@/lib/dashboards/catalog";
-import { isOtherKind, queryGrid, seriesColours, xText } from "@/lib/dashboards/queryChart";
+import { isOtherKind, keepsTop, queryGrid, seriesColours, xText } from "@/lib/dashboards/queryChart";
 import { NEEDS_ASKING, rowsOnly } from "@/lib/dashboards/answerShape";
 import { DATE_FORMATS, DATE_FORMAT_WORDS, type DateFormat } from "@/lib/format";
+import { readSignals, type TableSignal } from "@/lib/tableSignals";
+import { WORKED_OPS, workedColumns, type WorkedColumn, type WorkedOp } from "@/lib/dashboards/worked";
 
 export const OWN_KINDS: ChartType[] = ["bar", "line", "area", "scatter"];
 const BUCKET_FN: Record<string, string> = { day: "DAILY", week: "WEEKLY", month: "MONTHLY", quarter: "QUARTERLY", year: "YEARLY" };
@@ -67,6 +69,8 @@ export interface QueryEditorInput {
   dataset?: ReactNode;
   /** Absent: a dashboard card, re-queried. Given: an answer's own rows, charted as they are. */
   rowsOnly?: RowsOnly | null;
+  /** A canvas's values a view's row condition may compare with (2026-12-03): name and label. */
+  values?: { value: string; label: string }[];
 }
 
 export const fieldKind = (type: string): VizFieldKind => {
@@ -99,8 +103,39 @@ function drawnDateWords(shaped: QueryShaped | null): string {
   return example === null || example === "" ? "Default" : `Default · ${example}`;
 }
 
+/** A table's distinct values in one column, as drawn now — what a signal from that column gives tones to. */
+function valuesOf(shaped: QueryShaped | null, column: string): string[] {
+  if (!shaped || shaped.as !== "table") return [];
+  const at = shaped.columns.findIndex(c => c.name === column);
+  if (at < 0) return [];
+  return [...new Set(shaped.rows.map(r => r[at]).filter(v => v !== null && v !== undefined && v !== "").map(v => String(v)))].slice(0, 24);
+}
+
+/** How a figure is read from its rows: the latest period's (or the first row), or the rows added up. */
+const FIGURE_FROM: VizSelectOption[] = [
+  { v: "", t: "The latest period's, else the first row" }, { v: "first", t: "The first row" }, { v: "sum", t: "Their sum" },
+  { v: "avg", t: "Their average" }, { v: "min", t: "The smallest" }, { v: "max", t: "The largest" }, { v: "count", t: "How many rows" },
+];
+
+const PERIOD_STEP = /(^|_)(period_index|period|age|month_number|week_number|months_since|weeks_since|days_since|index|tenure)(_|$)/i;
+const SHARE = /(^|_)(share|rate|retention|pct|percent|ratio)(_|$)/i;
+
+/** A grid's roles read off its columns (2026-12-03: "Cohorts" chosen drew Cohort along the bottom, Period Index as the
+ *  value, nothing coloured): the steps since a start along the bottom, the start (a cohort's day) as what splits it,
+ *  a share — else the last number — as the value. Roles the columns do not offer are left as they were. */
+export function gridRoles(shown: QueryShown, columns: TypedColumn[]): QueryShown {
+  const numbers = columns.filter(c => kindOf(c.type) === "number");
+  const step = numbers.find(c => PERIOD_STEP.test(c.name) && !/^period$/i.test(c.name));
+  const start = columns.find(c => kindOf(c.type) === "date" && !/^period$/i.test(c.name)) ?? columns.find(c => kindOf(c.type) === "text");
+  const value = numbers.find(c => c !== step && SHARE.test(c.name)) ?? [...numbers].reverse().find(c => c !== step);
+  if (!step || !start || !value) return shown;
+  return { ...shown, x: step.name, bucket: "", split: start.name, series: [{ column: value.name, agg: shown.series[0]?.agg ?? "sum" }] };
+}
+
 export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
-  const { draft, columns, shaped, commit, texts, setText, colors = null, dataset, title } = input;
+  const { draft, shaped, commit, texts, setText, colors = null, dataset, title } = input;
+  // its worked-out columns are columns like any other: shown, sorted by, signalled on, kept only where they hold
+  const columns = workedColumns(input.columns, draft.shown.worked as WorkedColumn[] | undefined);
   const ro = input.rowsOnly ?? null;
   const shown = draft.shown;
   const viz = draft.viz;
@@ -138,7 +173,8 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
       commit({ shown: settle(setupAs(shown, v as QueryShownAs, columns)), viz: kept });
     } else {
       const { view: _v, ...kept } = viz;
-      commit({ shown: chart ? shown : settle(setupAs(shown, "bar", columns)), viz: { ...kept, type: v as ChartType } });
+      const base = chart ? shown : settle(setupAs(shown, "bar", columns));
+      commit({ shown: v === "cohort" || v === "heatmap" ? gridRoles(base, columns) : base, viz: { ...kept, type: v as ChartType } });
     }
   };
 
@@ -254,7 +290,9 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
     setShowLabels: b => (other ? style({ showLabels: b || undefined }) : put({ labels: b })),
     // Color: what splits it, how many of its values, how its parts stand, and each value's colour
     colorFieldValue: several ? "" : shown.split,
-    colorFieldOptions: [{ v: "", t: "None" }, ...columns.filter(c => c.name !== shown.x).map(opt)],
+    // …or a value of the canvas naming the column — what a reader chooses colours it (a map's layers, 2026-12-03)
+    colorFieldOptions: [{ v: "", t: "None" }, ...columns.filter(c => c.name !== shown.x).map(opt),
+      ...(input.values ?? []).map(v => ({ v: `${ROW_VALUE}${v.value}`, t: `The value ${v.label}` }))],
     setColorField: v => (ro && other ? commit({ shown: settle({ ...shown, split: v }), viz: { ...viz, colorScale: undefined, ...(v ? {} : { colorName: undefined }) } }) : put({ split: v })),
     // an answer's own kinds colour by a measure as a scale, and name their legend; a query's split is always by category
     colorScaleAvailable: !!(ro && other),
@@ -263,8 +301,9 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
     setColorScale: v => style({ colorScale: v }),
     colorNameValue: viz.colorName ?? "", setColorName: v => style({ colorName: v || undefined }),
     legendValue: viz.legend ?? "", legendOptions: LEGEND_POS, setLegend: v => style({ legend: v || undefined }),
+    // offered only where it is kept: a grid's kinds draw every row
     colorTopValue: String(shown.top),
-    colorTopOptions: Array.from({ length: MAX_TOP }, (_, i) => ({ v: String(i + 1), t: `The top ${i + 1}, the rest as Other` })),
+    colorTopOptions: other && !keepsTop(other) ? undefined : Array.from({ length: MAX_TOP }, (_, i) => ({ v: String(i + 1), t: `The top ${i + 1}, the rest as Other` })),
     setColorTop: v => put({ top: Number(v) }),
     segmentsValue: shown.segments,
     segmentsOptions: !other && (shown.as === "bar" || shown.as === "area") && (shown.split || several)
@@ -286,8 +325,55 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
       tableColumns: shown.columns, columnOptions: columns.map(opt), setTableColumns: (v: string[]) => put({ columns: v }),
       sortField: shown.sort, setSortField: (v: string) => put({ sort: v }),
       sortDescending: shown.descending, setSortDescending: (b: boolean) => put({ descending: b }),
+      // its signals: a column's values as badges, or a column by rules (the user, 2026-12-02: "add signal column to any table")
+      signals: readSignals(viz.signals), setSignals: (v: TableSignal[]) => style({ signals: v.length ? v : undefined }),
+      signalColumns: columns.map(opt), signalValues: (column: string) => valuesOf(shaped, column),
     } : {}),
     ...(shown.as === "figure" && !pivot ? { figureLabel: shown.label, setFigureLabel: (v: string) => put({ label: v.slice(0, 60) }) } : {}),
+    // a figure from its rows, and the rows a view keeps (2026-12-03) — read off the rows drawn, nothing asked again
+    ...(shown.as === "figure" && !pivot ? {
+      figureFromValue: shown.from ?? "", figureFromOptions: FIGURE_FROM,
+      // a rate the catalogue gives no unit reads 0.828 unless its author says it is a percent
+      figureFormatValue: shown.format ?? "", setFigureFormat: (v: string) => put({ format: v || undefined }),
+      figureFormatOptions: [{ v: "", t: "As its answer says" }, { v: "number", t: "A number" }, { v: "percent", t: "A percent (of a fraction)" }, { v: "money", t: "Money" }],
+      setFigureFrom: (v: string) => put({ from: (v || undefined) as FigureFrom | undefined, ...(v === "avg" ? {} : { weight: undefined }) }),
+      weightValue: shown.weight ?? "", setWeight: (v: string) => put({ weight: v || undefined }),
+      weightOptions: [{ v: "", t: "Each row alike" }, ...columns.filter(c => kindOf(c.type) === "number").map(opt)],
+      // read against another column added up the same way — a scenario against its baseline (2026-12-03)
+      againstValue: shown.against ?? "", setAgainst: (v: string) => put({ against: v || undefined }),
+      againstOptions: [{ v: "", t: "Nothing" }, ...columns.filter(c => kindOf(c.type) === "number").map(opt)],
+    } : {}),
+    // its rows added up by some of their columns, after they are worked out and kept (2026-12-03, Pricing What-if)
+    ...(!pivot ? {
+      totalsBy: shown.totals_by ?? [], totalsByOptions: columns.map(opt),
+      setTotalsBy: (v: string[]) => put({ totals_by: v.length ? v : undefined }),
+    } : {}),
+    rowConditions: (shown.where ?? []).map(c => ({ column: c.column, op: c.op,
+      value: c.value !== null && typeof c.value === "object" ? `${ROW_VALUE}${c.value.value_from}` : String(c.value) })),
+    rowColumns: columns.map(opt),
+    ...(input.values?.length ? { rowValues: input.values.map(v => ({ v: `${ROW_VALUE}${v.value}`, t: `The value ${v.label}` })) } : {}),
+    setRowConditions: (v: { column: string; op: string; value: string }[]) => put({
+      where: v.length ? v.map(c => ({ column: c.column, op: c.op as RowOp,
+        // a canvas value by its name; a number typed for a number column kept as a number; yes and no as yes and no
+        value: c.value.startsWith(ROW_VALUE) ? { value_from: c.value.slice(ROW_VALUE.length) }
+          : kindOf(typeOf(c.column)) === "number" && c.value.trim() !== "" && Number.isFinite(Number(c.value)) ? Number(c.value)
+          : /^(true|false)$/i.test(c.value.trim()) ? c.value.trim().toLowerCase() === "true" : c.value })) : undefined,
+    }),
+    // columns worked out from the rows' own: the days since a date (up to now, or a canvas value moved some days), or
+    // the hour of a time (2026-12-03, Fulfilment Ops Command: an order's wait; a replay's hour)
+    worked: (shown.worked ?? []).map(w => ({ name: w.name, op: w.op, column: w.column,
+      to: w.to && typeof w.to === "object" ? `${ROW_VALUE}${w.to.value_from}` : String(w.to ?? ""),
+      days: w.to && typeof w.to === "object" && w.to.offset_days ? String(w.to.offset_days) : "", expr: w.expr ?? "" })),
+    workedFrom: input.columns.filter(c => kindOf(c.type) === "date" || kindOf(c.type) === "time" || /(_at|date|period|time)$/i.test(c.name)).map(opt),
+    workedOps: WORKED_OPS,
+    ...(input.values?.length ? { workedTo: [{ v: "", t: "Now" }, ...input.values.map(v => ({ v: `${ROW_VALUE}${v.value}`, t: `The value ${v.label}` }))] } : {}),
+    setWorked: (v: { name: string; op: string; column: string; to: string; days: string; expr?: string }[]) => put({
+      worked: v.length ? v.map(w => ({ name: w.name, op: w.op as WorkedOp, column: w.op === "formula" ? "" : w.column,
+        // a formula's own words; the values it reads are put in by the canvas as they hold
+        ...(w.op === "formula" ? { expr: w.expr ?? "" } : {}),
+        ...(w.op === "days_since" && w.to ? { to: w.to.startsWith(ROW_VALUE)
+          ? { value_from: w.to.slice(ROW_VALUE.length), ...(Number(w.days) ? { offset_days: Number(w.days) } : {}) } : w.to } : {}) })) : undefined,
+    }),
     onDownload: ro?.onDownload ?? null,
   };
 }

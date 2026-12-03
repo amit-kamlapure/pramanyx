@@ -5,6 +5,27 @@ reasoning lives in the wave arc docs under `docs/`.
 
 ## Ground rules that have been paid for
 
+- **A gap is something to build, never "not possible".** (the user, 2026-12-02) When a person
+  cannot get a true answer because the platform lacks a capability — a funnel, a cohort, a
+  calculation it cannot express — that capability is the work: build it into the platform as
+  a package, governed and tested, used the same way by every surface. Never say it cannot be
+  done, never ship an approximation that reads as the real thing, and never bend one app (or
+  hand-edit its output) so it somehow works for a demo. Humans use this product, not bots:
+  what passes must be what a person gets through the product's own inputs. Slow and whole
+  beats fast and faked. (Funnel Studio passed its test while working out "Last 30 days" from
+  one day's first 1,000 rows; the answer was the funnel and cohort primitives, not a caveat.)
+- **Always ask: can a human do this on the platform?** (the user, 2026-12-02) If a person
+  could not do what you are about to do — through the product's own screens and controls —
+  you do not do it either. Build the capability that lets a person do it, then do it their
+  way. A primitive is not done when a model can call it; it is done when a person can add it,
+  set it up and read it themselves (a cohort table a person builds, not one only an agent
+  writes). Tests may exercise code directly; proof that it works is what a person does.
+- **An app is pieces on the one canvas.** (the user, 2026-12-02 and 12-03: "move a bit from
+  anfra to Appsmith"; "You keep drifting from directions") A person composes an app on the
+  dashboards' grid from pieces they drag in, move, resize, set up and take off by hand. A page a
+  model writes is one piece on it, only for what no piece can do — never the whole app, and
+  never a page with hand edits bolted on instead. A piece that is missing is built, then the
+  app is composed by hand.
 - **Measure the premise before building on it.** Wave G's program prose was wrong or stale
   on four of seven items, each found by reading the code first. A pre-check that takes ten
   minutes has repeatedly changed or cancelled a day of work.

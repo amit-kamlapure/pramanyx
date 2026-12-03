@@ -252,6 +252,15 @@ describe("the filter column's width", () => {
 });
 
 describe("in the builder (Arc AP-1)", () => {
+  it("draws a piece's move handle clear of its top edge's resize bar, so a grab there moves it (2026-12-03)", () => {
+    render(<ComposedDashboard spec={gridded()} cards={CARDS} host={HOST} doors={{ ...owner(), onSelect: vi.fn(), onMove: vi.fn() }} />);
+    const cell = cellOf("card-net");
+    const handle = within(cell).getByTestId("move-grip-handle");
+    const bar = within(cell).getByTestId("grid-handle-top");
+    const barBottom = parseFloat(bar.style.top) + parseFloat(bar.style.height);
+    expect(parseFloat(handle.style.top) - barBottom).toBeGreaterThanOrEqual(4);
+  });
+
   it("a piece pointed at is the one chosen, and a click in a section's gap chooses the section", () => {
     const onSelect = vi.fn();
     render(<ComposedDashboard spec={gridded()} cards={CARDS} host={HOST} doors={{ ...owner(), onSelect }} />);
@@ -319,6 +328,17 @@ describe("placed freely on the grid", () => {
     expect(cellOf("card-net").style.gridColumn).toBe("3 / span 8");
     expect(cellOf("card-net").style.gridRow).toBe("6 / span 6");
     expect(cellOf("card-rate").style.gridColumn).toBe("4 / span 3");
+  });
+
+  it("draws sliders where they were put, not across the whole row (2026-12-03, Fulfilment ops: the Hour slider beside a map)", () => {
+    const s = placed();
+    s.elements["sliders"] = { type: "ScenarioInputs", props: { values: ["hour"], x: 8, y: 12, w: 5, h: 3 }, children: [] };
+    s.elements["sec-headline"].children.push("sliders");
+    (s as unknown as { values: unknown }).values = { hour: { label: "Hour", kind: "number", value: 0,
+      from: { by: "reader", slider: { min: 0, max: 23, step: 1, unit: "number" } } } };
+    render(<ComposedDashboard spec={s} cards={CARDS} host={HOST} doors={READER} />);
+    expect(screen.getByTestId("dashboard-scenario-inputs").style.gridColumn).toBe("8 / span 5");
+    expect(screen.getByTestId("dashboard-scenario-inputs").style.gridRow).toBe("12 / span 3");
   });
 
   it("a left or top handle moves that edge: the element's place moves with it and its right and bottom edges stay", () => {

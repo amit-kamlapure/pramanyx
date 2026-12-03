@@ -41,8 +41,15 @@ import {
 
 import type { CardState } from "@/components/brief/PinnedCardBody";
 import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from "@/components/dashboards/cellBox";
+import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
+import { QueryViewPiece, askedArgs, heldNow, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
+import { isValueRef, offsetDay } from "@/lib/dashboards/argRefs";
+import { workedValues } from "@/lib/dashboards/worked";
+import { scenarioTable, type Compared, type ScenarioInput } from "@/lib/dashboards/scenarioCompare";
+import { currentDataCurrency } from "@/lib/orgSettings";
+import { ROW_VALUE } from "@/components/charts/VizEditorPanel";
 import { QuestionPiece } from "@/components/dashboards/QuestionPiece";
-import { DashboardTile, Frame, SaidTile, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
+import { DashboardTile, Frame, SaidTile, Title, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
 import { PlacementLookProvider, ValueColorsProvider, placementLookOf } from "@/components/dashboards/placementLook";
 import { valueColorsOf } from "@/lib/dashboards/valueColors";
 import { PeriodPicker } from "@/components/dashboards/PeriodPicker";
@@ -69,10 +76,12 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Refusal } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { runCard, traceField, type BriefingRange, type CardRunResult, type DashboardCard, type DashboardRange, type QueryNarrowing } from "@/lib/api";
+import { runCard, traceField, type BriefingRange, type CardRunResult, type DashboardCard, type DashboardRange, type QueryNarrowing, type QueryShown } from "@/lib/api";
+import type { VizConfig } from "@/components/charts/vizConfig";
 import {
   FILTER_DEFAULT_PX, FILTER_WIDTH, GRADE, GRID, LIMITS, SPAN, rowsTall, sizeOf, type ActionButtonDef, type ComponentName,
   type GridKind, type Layout, type Size, type Tone,
+  type DashboardQueryDef,
 } from "@/lib/dashboards/catalog";
 import { boxOf, clampBox, type Box } from "@/lib/dashboards/edit";
 import { stateModel, type DashboardHostState } from "@/lib/dashboards/hostState";
@@ -83,7 +92,7 @@ import { chooseIn, chosenOn, filterLink, filterSource, focusOfCard, focusWords, 
 import { toast } from "@/components/ui/toast";
 import { dashboardSubject, nounOf } from "@/lib/askSubject";
 import { CardPrompt } from "@/components/dashboards/CardPrompt";
-import { DataTabShown, pagesOf } from "@/components/dashboards/dataTab";
+import { DATA_TAB, DataTabShown, pagesOf } from "@/components/dashboards/dataTab";
 import type { Pick as ChartPick } from "@/components/charts/selection";
 import { AddRowPiece } from "@/components/dashboards/AddRowPiece";
 import { QueryFiltersPiece, QueryNarrowingProvider, readsTable, useQueryNarrowing, type FilterColumn } from "@/components/dashboards/QueryFilters";
@@ -158,6 +167,9 @@ interface DashboardContextValue {
   /** The board study — the reader's focus, and where a click on a card's mark goes. */
   focus: DashboardFocus[];
   pick: ((cardId: string, p: ChartPick) => void) | null;
+  /** Whether a click on a piece acts as a reader's would: always when read; in the builder only with Alt — a click there
+   *  chooses the piece and reshapes nothing (the study's R4; 2026-12-03, choosing a funnel set its Step). */
+  clickActs: () => boolean;
   /** v20 — a right click on a mark, and the pages it offers to open already filtered to it. */
   drilling: Drilling | null;
   drill: ((next: Drilling | null) => void) | null;
@@ -393,7 +405,7 @@ function RootLayout({ element, children }: ComponentRenderProps<{ title: string 
           <div role="region" aria-label={element.props.title} data-testid="dashboard" style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}>
             <QueryFiltersHeld />
             <div data-testid="dashboard-filter-column" hidden style={{ display: "none" }}>{queryColumn}</div>
-            <TopFiltersButton /><ValuesBar spaced={false} /><FilteredBy /><FirstPageDoor />{others}
+            <FirstPageDoor /><TopFiltersButton /><ValuesBar spaced={false} /><FilteredBy />{others}
           </div>
         </QueryNarrowingProvider>
       );
@@ -404,7 +416,7 @@ function RootLayout({ element, children }: ComponentRenderProps<{ title: string 
           {panel?.slot && createPortal(
             <PanelPart title={capitalized((held.table.split(".").pop() ?? held.table).replace(/[_-]+/g, " "))}>{queryColumn}</PanelPart>, panel.slot)}
           <div role="region" aria-label={element.props.title} data-testid="dashboard" style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}>
-            <ValuesBar spaced={false} /><FilteredBy /><FirstPageDoor />{others}
+            <FirstPageDoor /><ValuesBar spaced={false} /><FilteredBy />{others}
           </div>
         </QueryNarrowingProvider>
       );
@@ -414,13 +426,25 @@ function RootLayout({ element, children }: ComponentRenderProps<{ title: string 
         <div role="region" aria-label={element.props.title} data-testid="dashboard"
           style={{ display: "grid", gridTemplateColumns: `${(held.w ?? null) ? (held.w as number) * GRADE : FILTER_COLUMN}px minmax(0, 1fr)`, gap: SPACE, alignItems: "start" }}>
           <div data-testid="dashboard-filter-column" style={{ alignSelf: "stretch", minWidth: 0, ...PINNED }}><FiltersHead />{queryColumn}</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}><TopFiltersButton /><ValuesBar spaced={false} /><FilteredBy /><FirstPageDoor />{others}</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}><FirstPageDoor /><TopFiltersButton /><ValuesBar spaced={false} /><FilteredBy />{others}</div>
         </div>
       </QueryNarrowingProvider>
     );
   }
   if (first?.type !== "ObjectFilters") {
-    return <QueryNarrowingProvider table={null}><div role="region" aria-label={element.props.title} data-testid="dashboard"><TopFiltersButton /><ValuesBar /><FilteredBy /><FirstPageDoor />{children}</div></QueryNarrowingProvider>;
+    // its pages first, then what a reader sets — under the tabs when it has many pages
+    const paged = Object.values(elements).some(el => el?.type === "Tabs");
+    return (
+      <QueryNarrowingProvider table={null}>
+        <ReaderBarUnderPages.Provider value={paged}>
+          <div role="region" aria-label={element.props.title} data-testid="dashboard" style={{ display: "flex", flexDirection: "column", gap: SPACE, minWidth: 0 }}>
+            <FirstPageDoor />
+            {!paged && <ReaderBar />}
+            <div>{children}</div>
+          </div>
+        </ReaderBarUnderPages.Provider>
+      </QueryNarrowingProvider>
+    );
   }
   // A dashboard started from an object: its filter column at the left, the pieces it narrows beside it, and above them
   // what is chosen and how many objects that leaves (the rules hold the column to the root's first child, once).
@@ -486,6 +510,21 @@ function RootLayout({ element, children }: ComponentRenderProps<{ title: string 
 }
 
 /** On a dashboard of one page, the button that brings the filters back stands at the top of its cards. */
+/** What a reader sets and what cuts the page, in one row under its pages (2026-12-03, the app screens' reference: its
+ *  page row, then "Global filters"): the filters put away, what cuts it now, and the values they set. On a dashboard of
+ *  many pages the row is drawn under its tabs (`ReaderBarUnderPages`). */
+function ReaderBar() {
+  return (
+    <div data-testid="dashboard-reader-bar" style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", minWidth: 0 }}>
+      <TopFiltersButton />
+      <FilteredBy start />
+      <ValuesBar spaced={false} />
+    </div>
+  );
+}
+/** Set by a dashboard whose reader's row is drawn under its tabs, not above them. */
+const ReaderBarUnderPages = createContext(false);
+
 function TopFiltersButton() {
   const { elements } = useDashboard();
   return <FiltersShutStrip under="top" hasPages={Object.values(elements).some(el => el?.type === "Tabs")} />;
@@ -516,17 +555,41 @@ function PageName({ label, onDone }: { label: string; onDone: (next: string | nu
   );
 }
 
-/** The builder's Data tab, first in the row of pages (2026-11-19): the data that backs the dashboard, on a view of its own. */
+/** What is drawn at its own size on a canvas the builder draws smaller (`Fit · 60%`): the row of pages, so it reads — and
+ *  sits — as the Data view's does, at any fit (2026-12-03, the user: the move between the two "a bit off… on the upper
+ *  side"; a peer product's tabs never shrink). Undone around it, with the room it takes kept below it. */
+function FullSize({ children }: { children: React.ReactNode }) {
+  const scale = useContext(CanvasScale);
+  const inner = useRef<HTMLDivElement>(null);
+  const [h, setH] = useState(0);
+  useEffect(() => {
+    const el = inner.current;
+    if (!el || !(scale < 1)) return;
+    const measure = () => setH(el.offsetHeight);
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [scale]);
+  if (!(scale < 1)) return <>{children}</>;
+  return (
+    <div data-testid="full-size" style={{ height: h ? h / scale : undefined }}>
+      <div ref={inner} style={{ transform: `scale(${1 / scale})`, transformOrigin: "0 0", width: `${scale * 100}%` }}>{children}</div>
+    </div>
+  );
+}
+
+/** The builder's Data tab, first in the row of pages (2026-11-19): the data that backs the dashboard, on a view of its own —
+ *  a tab as the pages are, the same one the Data view draws, so moving between the two moves nothing above them
+ *  (2026-12-03, the user, of a peer product's: "absolutely clean"). */
 function DataTabDoor() {
   const dataTab = useContext(DataTabShown);
   if (!dataTab) return null;
   return (
-    <>
-      <Button size="xs" variant="ghost" data-testid="dashboard-data-tab" title="The data this dashboard's charts are built on" onClick={dataTab.show}>
-        <Icon name="table" size={13} /> Data
-      </Button>
-      <span aria-hidden="true" style={{ width: 1, alignSelf: "stretch", margin: "4px 2px", background: "var(--b1)" }} />
-    </>
+    <TabsTrigger value={DATA_TAB} data-testid="dashboard-data-tab" title="The data this dashboard's charts are built on"
+      onClick={dataTab.show}>
+      <Icon name="table" size={13} /> Data
+    </TabsTrigger>
   );
 }
 
@@ -542,13 +605,16 @@ function DashboardTabs({ element, children, bindings }: ComponentRenderProps<{ v
   const openNew = (name: string | null) => { if (name) setOpen(name); };
   // a page asked for from the Data view: the canvas comes back on it
   const asked = useContext(DataTabShown)?.page ?? null;
+  // what a reader sets, under these tabs when the dashboard draws it here
+  const readerHere = useContext(ReaderBarUnderPages);
   const [took, setTook] = useState(0);
   if (asked && asked.n !== took) { setTook(asked.n); if (tabs.some(t => t.name === asked.name)) setOpen(asked.name); }
   return (
-    <Tabs value={shown} onValueChange={v => setOpen(String(v))}>
+    <Tabs value={shown} onValueChange={v => { if (v !== DATA_TAB) setOpen(String(v)); }}>
+      <FullSize>
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-        <DataTabDoor />
         <TabsList>
+          <DataTabDoor />
           {tabs.map(t => (renaming === t.key
             ? <PageName key={t.key} label={t.label} onDone={next => { setRenaming(null); if (next) pages?.rename(t.key, next); }} />
             : (
@@ -581,7 +647,9 @@ function DashboardTabs({ element, children, bindings }: ComponentRenderProps<{ v
           </DropdownMenu.Root>
         )}
       </div>
+      </FullSize>
       <FiltersShutStrip under="pages" hasPages />
+      {readerHere && <div style={{ margin: "8px 0" }}><ReaderBar /></div>}
       {children}
     </Tabs>
   );
@@ -592,13 +660,23 @@ function FirstPageDoor() {
   const { elements, doors } = useDashboard();
   const { set } = useStateStore();
   if (!doors.onSelect || !doors.pages || Object.values(elements).some(el => el?.type === "Tabs")) return null;
+  // the page row a dashboard of many pages has, its one page named as it is named once a second is added (`ensureTabs`:
+  // "Overview") — 2026-12-03, the app screens' reference: "Data | Summary | +": the way to its data, the page, + for another
   return (
-    <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-      <DataTabDoor />
-      <Button size="xs" variant="ghost" data-testid="dashboard-add-first-page" onClick={() => { const name = doors.pages?.add(); if (name) set("/tab", name); }}>
-        <Icon name="plus" size={12} /> Add a page
-      </Button>
-    </div>
+    <Tabs value="overview">
+      <FullSize>
+      <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
+        <TabsList>
+          <DataTabDoor />
+          <TabsTrigger value="overview" data-testid="dashboard-only-page">Overview</TabsTrigger>
+        </TabsList>
+        <Button size="icon-xs" variant="ghost" aria-label="Add a page" title="Add a page" data-testid="dashboard-add-first-page"
+          onClick={() => { const name = doors.pages?.add(); if (name) set("/tab", name); }}>
+          <Icon name="plus" size={13} />
+        </Button>
+      </div>
+      </FullSize>
+    </Tabs>
   );
 }
 
@@ -787,7 +865,7 @@ function EmptySection({ element }: ComponentRenderProps<SectionProps>) {
       <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, padding: 16 }}>
         {doors.onAddPiece && key && (
           <Button size="sm" variant="outline" data-testid="empty-section-add" onClick={() => doors.onAddPiece?.(key)} style={{ minWidth: 180 }}>
-            <Icon name="plus" size={13} /> Add a piece
+            <Icon name="plus" size={13} /> Add a module
           </Button>
         )}
         {doors.onLayOut && key && (splitting ? (
@@ -1177,8 +1255,11 @@ function MoveGrip({ cell, elementKey, onMove, place }: {
       <span data-testid="move-grip" title={place ? "Drag to place it on the grid, or beside a piece in another section" : "Drag to move it beside another piece"}
         onPointerDown={down}
         style={{ position: "absolute", left: 0, top: 0, right: 112, height: 34, zIndex: 2, cursor: "grab", touchAction: "none" }}>
-        <span aria-hidden="true" className="aug-fs-xs" style={{ position: "absolute", left: 4, top: 4, lineHeight: 1, letterSpacing: -1,
-          color: "var(--t3)", border: "1px solid var(--b1)", borderRadius: "var(--r2)", padding: "1px 2px", background: "var(--bg-2)" }}>⋮⋮</span>
+        {/* a slim handle at the top centre, as a selected piece's edges are drawn — never over the title's first letters
+            (2026-12-03: "hort heatmap", "stomer cohorts"), and clear of the top edge's resize bar above it (−4 to 3 px): a
+            handle touching it was a resize as often as a move at the canvas's zoom (2026-12-03) */}
+        <span aria-hidden="true" data-testid="move-grip-handle" style={{ position: "absolute", left: "calc(50% + 56px)", top: GRIP_TOP, transform: "translateX(-50%)",
+          width: 28, height: 5, borderRadius: 3, background: "var(--b2, var(--b1))" }} />
       </span>
       {landing && typeof document !== "undefined" && createPortal(
         <span data-testid="move-marker" aria-hidden="true" style={{ position: "fixed", zIndex: 50, pointerEvents: "none", width: 3, borderRadius: 2,
@@ -1192,6 +1273,9 @@ function MoveGrip({ cell, elementKey, onMove, place }: {
     </>
   );
 }
+
+/** Where the move handle is drawn: below the top edge's resize bar, which reaches 3 px into the piece, with room between. */
+export const GRIP_TOP = 9;
 
 /** Alt+arrows: one grade wider, narrower, taller or shorter. */
 const STEP: Record<string, [number, number]> = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
@@ -1316,7 +1400,9 @@ function Cell({ type, props, size, testid, extra, children }: {
         e.preventDefault();
         step(d[0], d[1]);
       } : undefined}
-      style={{ position: "relative", borderRadius: "var(--r3)", minWidth: 0, outline: ring, outlineOffset: 2, ...style, ...extra?.style }}>
+      style={{ position: "relative", borderRadius: "var(--r3)", minWidth: 0, outline: ring, outlineOffset: 2,
+        // on the grid a piece's own place and size win over its type's "the whole row" off the grid
+        ...(gridded ? { ...extra?.style, ...style } : { ...style, ...extra?.style }) }}>
       <ReadSlotContext.Provider value={slot}><CellBoxContext.Provider value={box}>{children(key)}</CellBoxContext.Provider></ReadSlotContext.Provider>
       {/* off the grid a drag draws where the element would land, until the section moves onto the grid on release */}
       {preview && !gridded && ghostColumn > 0 && (
@@ -1514,11 +1600,56 @@ function DashboardQueryFilters({ element }: ComponentRenderProps<{ table: string
   return <QueryFiltersPiece connectionId={connectionId ?? ""} table={element.props.table} columns={element.props.columns} />;
 }
 
-function DashboardScenarioInputs({ element }: ComponentRenderProps<{ values: string[]; presets?: ScenarioPreset[] | null; size?: Size | null }>) {
+function DashboardScenarioInputs({ element }: ComponentRenderProps<{ values: string[]; presets?: ScenarioPreset[] | null; saves?: number | null; size?: Size | null }>) {
   return (
     <Cell type="ScenarioInputs" props={element.props as Record<string, unknown>} size={element.props.size ?? "full"} testid="dashboard-scenario-inputs"
       extra={{ style: { gridColumn: "1 / -1" } }}>
-      {() => <ScenarioInputsPiece values={element.props.values} presets={element.props.presets ?? []} />}
+      {() => <ScenarioInputsPiece values={element.props.values} presets={element.props.presets ?? []} saves={element.props.saves ?? 0} />}
+    </Cell>
+  );
+}
+
+/** Each scenario a reader saved, worked out on a view's rows and compared (2026-12-03, Pricing What-if on a canvas): the
+ *  view's own answer, asked as the view asks it, read again with each scenario's values (`lib/dashboards/scenarioCompare.ts`). */
+function DashboardScenarioCompare({ element }: ComponentRenderProps<{
+  label: string; view: string; inputs?: string[] | null; compare: Compared[]; viz?: VizConfig | null; size?: Size | null;
+}>) {
+  const { connectionId, focus, spec } = useDashboard();
+  const { valueOf, scenarios, wire } = usePieces();
+  const p = element.props;
+  const view = (spec as { elements?: Record<string, { type: string; props: Record<string, unknown> }> } | null)?.elements?.[p.view];
+  const vp = view?.type === "QueryView" ? view.props as { query: string; shown: QueryShown } : null;
+  const def = vp ? (spec as { queries?: Record<string, DashboardQueryDef> } | null)?.queries?.[vp.query] ?? null : null;
+  const asked = (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
+  const { args } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked, n => wire.values?.[n]?.kind) : { args: null };
+  const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
+  const inputs: ScenarioInput[] = (p.inputs ?? []).map(n => {
+    const v = wire.values?.[n];
+    const slider = v?.from?.by === "reader" ? (v.from as { slider?: { unit?: "percent" | "number" } | null }).slider : null;
+    return { name: n, label: v?.label ?? n, unit: slider?.unit ?? "number" };
+  });
+  const table = useMemo(() => {
+    if (!answer || !vp) return null;
+    const t = scenarioTable(answer, vp.shown, scenarios, p.compare, inputs, n => heldNow(valueOf(n)), currentDataCurrency()?.code ?? "");
+    return { ...answer, columns: t.columns, rows: t.rows, units: t.units, said: [], unfollowed: [], byColumn: null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again when what it reads changes
+  }, [answer, vp, scenarios, p.compare, JSON.stringify(inputs), valueOf]);
+  const shown: QueryShown = { as: "table", summed: false, x: "", bucket: "", series: [], split: "", top: 5, segments: "stacked",
+    running: false, labels: false, columns: [], sort: "", descending: false, label: "" };
+  return (
+    <Cell type="ScenarioCompare" props={p as Record<string, unknown>} size={p.size ?? "full"} testid="dashboard-scenario-compare">
+      {() => (
+        <Frame testid="dashboard-scenario-compare-frame" shape="rows">
+          <Title title={p.label} />
+          <div style={{ flex: 1, minHeight: 0 }}>
+            {!vp ? <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>It compares the scenarios on a view of a query: choose one in its setup.</div>
+              : !scenarios.length && !reading ? <div className="aug-fs-sm" data-testid="scenario-compare-none" style={{ color: "var(--t3)" }}>
+                No scenarios saved yet. Save one on the sliders, and it is compared here.</div>
+              : <QueryViewPiece label={p.label} answer={table} error={error} reading={reading} waiting={[]} shown={shown}
+                  viz={(p.viz ?? {}) as VizConfig} emphasis={null} />}
+          </div>
+        </Frame>
+      )}
     </Cell>
   );
 }
@@ -1647,11 +1778,174 @@ function DashboardObjectBreakdown({ element }: ComponentRenderProps<{
 function DashboardMetricBreakdown({ element }: ComponentRenderProps<{
   metric: string; label: string; by?: string | null; top?: number | null; size?: Size | null;
 }>) {
-  const { connectionId } = useDashboard();
+  const { connectionId, focus, setFocus, clickActs } = useDashboard();
   const p = element.props;
+  // Arc CA, CP-4 — the dashboard's filters reach a governed metric, and a click on one of its groups filters the dashboard
+  // what it is filtered by: every filter but its own pick, so the groups a reader picks from stay to pick from
+  const askedBy = (key: string | null) => (focus ?? []).filter(f => !key || f.source.card !== key)
+    .map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
+  const pickOn = (key: string) => setFocus ? (on: { table: string; column: string }, value: unknown) => {
+    if (!clickActs()) return;
+    const fv = value as DashboardFocus["value"];
+    const here = (focus ?? []).find(f => f.table === on.table && f.column === on.column && f.source.card === key);
+    const rest = (focus ?? []).filter(f => f !== here);
+    const was = here ? (here.values ?? [here.value]) : [];
+    const now = was.some(v => String(v) === String(fv)) ? was.filter(v => String(v) !== String(fv)) : [...was, fv];
+    setFocus(now.length ? [...rest, { table: on.table, column: on.column, value: now[0], op: "in", values: now,
+      source: { card: key, field: p.by ?? "" }, label: p.label }] : rest);
+  } : undefined;
+  const picked = (on: { table: string; column: string }) =>
+    (focus ?? []).filter(f => f.table === on.table && f.column === on.column).flatMap(f => f.values ?? [f.value]);
   return (
     <Cell type="MetricBreakdown" props={p as Record<string, unknown>} size={p.size ?? "wide"} testid="dashboard-piece-cell">
-      {() => <MetricBreakdownPiece connectionId={connectionId} metric={p.metric} by={p.by} label={p.label} top={p.top} />}
+      {key => <MetricBreakdownPiece connectionId={connectionId} metric={p.metric} by={p.by} label={p.label} top={p.top}
+        focus={askedBy(key)} onPick={key ? pickOn(key) : undefined} picked={picked} />}
+    </Cell>
+  );
+}
+
+/** Arc CA, one canvas — a custom app placed as a piece: its page in its own frame, the canvas's filters followed into it. */
+function DashboardCustomApp({ element }: ComponentRenderProps<{ app: string; label: string; size?: Size | null }>) {
+  const { connectionId, focus, dashboardId } = useDashboard();
+  const p = element.props;
+  // a canvas another person published is read as theirs, and so is the app it places (`shared:<owner>:<dashboard>`)
+  const owner = dashboardId?.startsWith("shared:") ? dashboardId.split(":")[1] ?? null : null;
+  const asked = (focus ?? []).map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
+  return (
+    <Cell type="CustomApp" props={p as Record<string, unknown>} size={p.size ?? "full"} testid="dashboard-piece-cell">
+      {() => <CustomAppPiece connectionId={connectionId ?? ""} appId={p.app} label={p.label} owner={owner} focus={asked} />}
+    </Cell>
+  );
+}
+
+/** A view's setup with each of `from`'s columns read as `to` — its rows, its split, its order, its conditions. */
+function swapColumns(shown: QueryShown, from: string[], to: string): QueryShown {
+  if (!from.length) return shown;
+  const swap = (c: string) => (from.includes(c) ? to : c);
+  return { ...shown, x: swap(shown.x), split: swap(shown.split), sort: swap(shown.sort),
+    columns: [...new Set(shown.columns.map(swap))], series: shown.series.map(x => ({ ...x, column: swap(x.column) })),
+    ...(shown.where ? { where: shown.where.map(c => ({ ...c, column: swap(c.column) })) } : {}) };
+}
+
+/** Arc CA, queries and events — one of the canvas's named queries, drawn as set up, and its click: cut the canvas by what
+ *  was clicked, set a value to it, or open a page filtered to it. */
+function DashboardQueryView({ element }: ComponentRenderProps<{
+  query: string; label: string; shown: QueryShown; viz?: VizConfig | null; size?: Size | null;
+  on_click?: { do: "filter" } | { do: "value"; value: string } | { do: "page"; page: string } | { do: "values"; set: Record<string, string> } | null;
+}>) {
+  const { connectionId, focus, setFocus, spec, elements, clickActs } = useDashboard();
+  const { valueOf, setValue, wire } = usePieces();
+  const { set } = useStateStore();
+  const p = element.props;
+  const key = useElementKey("QueryView", p);
+  const def = (spec as { queries?: Record<string, DashboardQueryDef> } | null)?.queries?.[p.query] ?? null;
+  // what it is cut by: every filter of the canvas but the one its own click made, so what a reader picks from stays to pick
+  const asked = (focus ?? []).filter(f => !key || f.source.card !== key)
+    .map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
+  const { args, waiting: argsWait } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked, n => wire.values?.[n]?.kind) : { args: null, waiting: [] as string[] };
+  // its row conditions that compare with a canvas value — a step a click chose — with the value put in; one holding
+  // nothing yet cuts nothing, and the view says which it waits on
+  const rowWait: string[] = [];
+  const withRowValues: QueryShown = p.shown.where?.some(c => c.value !== null && typeof c.value === "object") ? {
+    ...p.shown,
+    where: p.shown.where.flatMap(c => {
+      if (c.value === null || typeof c.value !== "object") return [c];
+      const name = c.value.value_from;
+      const got = heldNow(valueOf(name));
+      const one = Array.isArray(got) ? got[0] : got;
+      if (one === undefined || one === null || one === "") { rowWait.push(name); return []; }
+      return [{ ...c, value: one as string | number | boolean }];
+    }),
+  } : p.shown;
+  // a worked column's day read from its value, moved its days (an order's wait as of the day after the period's last);
+  // one holding nothing yet counts up to now
+  // a formula reads the canvas's values as they hold now (a scenario's price, its months ahead)
+  const shownNow: QueryShown = withRowValues.worked?.some(w => (w.to && typeof w.to === "object") || w.op === "formula") ? {
+    ...withRowValues,
+    worked: withRowValues.worked.map(w => {
+      if (w.op === "formula") return { ...w, bound: Object.fromEntries(workedValues([w]).map(n => [n, heldNow(valueOf(n))])) };
+      if (!w.to || typeof w.to !== "object") return w;
+      const got = heldNow(valueOf(w.to.value_from));
+      const one = Array.isArray(got) ? got[0] : got;
+      return { ...w, to: one === undefined || one === null || one === "" ? null : String(offsetDay(one, w.to.offset_days)) };
+    }),
+  } : withRowValues;
+  // a split a reader chooses (Funnel Studio's "Split by"): its column is shown first whatever it names — a table's
+  // columns were picked under one split, and the next names its own
+  const splitNow = def && isValueRef(def.args.by) && typeof args?.by === "string" ? args.by.split(".").pop() ?? "" : "";
+  // …and a column of another of the value's choices (a chart split by category, now by brand) reads the one chosen
+  const splitRef = def && isValueRef(def.args.by) ? def.args.by.value_from : "";
+  const splitDef = splitRef ? wire.values?.[splitRef] : undefined;
+  const splitOthers = (splitDef?.from?.by === "reader" ? splitDef.from.options ?? [] : []).map(o => String(o).split(".").pop() ?? "")
+    .filter(o => o && o !== splitNow);
+  const swapped = splitNow ? swapColumns(shownNow, splitOthers, splitNow) : shownNow;
+  const splitShown: QueryShown = splitNow && swapped.as === "table" && swapped.columns.length && !swapped.columns.includes(splitNow)
+    ? { ...swapped, columns: [splitNow, ...swapped.columns] } : swapped;
+  // a colour a reader chooses (a map's layers: which rate colours the centres) — the column the value names, its last
+  // part; nothing chosen, nothing colours it
+  const colourFrom = splitShown.split.startsWith(ROW_VALUE) ? splitShown.split.slice(ROW_VALUE.length) : "";
+  const colourNow = colourFrom ? heldNow(valueOf(colourFrom)) : undefined;
+  const shownSplit: QueryShown = colourFrom
+    ? { ...splitShown, split: typeof colourNow === "string" && colourNow ? colourNow.split(".").pop() ?? "" : "" } : splitShown;
+  // a value its author left empty is a reader's selection: nothing picked reads every one, as its own box says ("nothing
+  // picked yet") — the view says it waits only when it cannot be read at all without it (2026-12-03, Fulfilment ops: six
+  // figures each said "Not cut by Centre until a value is chosen")
+  const selection = (name: string) => {
+    const own = wire.values?.[name]?.value;
+    return own === undefined || own === null || own === "" || (Array.isArray(own) && !own.length);
+  };
+  const waiting = [...argsWait, ...rowWait].filter(n => args === null || !selection(n));
+  const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
+  const by = Array.isArray(def?.args.by) ? String((def?.args.by as unknown[])[0] ?? "") : "";
+  // a click cuts the canvas only by what the query is grouped by, when that is what runs along its bottom
+  const cuts = !!answer?.byColumn && !!by && p.shown.x === by.split(".").pop();
+  const pick = (value: unknown, row: Record<string, unknown>) => {
+    const on = p.on_click;
+    if (!on || !key || !clickActs()) return;
+    // a value that holds a day takes the day a period was clicked on — never the period's moment and zone
+    const asHeld = (name: string, v: unknown) => (wire.values?.[name]?.kind === "date" && typeof v === "string" ? v.slice(0, 10) : v);
+    if (on.do === "value") {
+      const next = asHeld(on.value, value);
+      // a value its author left empty is a reader's selection: a click on what it holds lets it go (2026-12-03, the
+      // Weekly Merchandising Review: "select a candidate to filter the table… select it again to clear"); one with a
+      // value of its own (a review week) is always held
+      const now = heldNow(valueOf(on.value));
+      setValue(on.value, selection(on.value) && now !== undefined && now !== null && String(now) === String(next) ? null : next);
+      return;
+    }
+    // each value to its column of what was clicked: a heatmap's cell sets its cohort and its period at once
+    if (on.do === "values") {
+      for (const [name, column] of Object.entries(on.set)) if (column in row) setValue(name, asHeld(name, row[column]));
+      return;
+    }
+    if (!cuts || !answer?.byColumn || !setFocus) return;
+    const next = chooseIn(focus ?? [], { table: answer.byColumn.table, column: answer.byColumn.column, value: value as DashboardFocus["value"],
+      source: { card: key, field: p.shown.x }, label: p.label, ...(on.do === "page" ? { page: on.page } : {}) });
+    setFocus(next);
+    if (on.do === "page") {
+      const page = pagesOf(elements, false).find(t => t.key === on.page);
+      if (page) set("/tab", page.name);
+    }
+  };
+  const picked = cuts && answer?.byColumn
+    ? (focus ?? []).filter(f => key && f.source.card === key).flatMap(f => f.values ?? [f.value]) : [];
+  return (
+    <Cell type="QueryView" props={p as Record<string, unknown>} size={p.size ?? "wide"} testid="dashboard-piece-cell">
+      {() => (
+        // its label, as every card's is said (a figure says its own) — 2026-12-02: a funnel and a cohort table named by
+        // hand showed only an axis's title
+        // a card, as every tile is (2026-12-03, the app screens' reference): its title above what it draws — a figure's
+        // too, the number standing large beneath it
+        <Frame testid="dashboard-query-view" shape={p.shown.as === "figure" ? "figure" : p.shown.as === "table" ? "rows" : "trend"}>
+          <Title title={p.label} />
+          <div style={{ flex: 1, minHeight: 0 }}>
+            <QueryViewPiece label={p.label} answer={answer} error={error} reading={reading}
+              waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={shownSplit} viz={(p.viz ?? {}) as VizConfig}
+              emphasis={picked.length ? picked : null}
+              onClick={p.on_click && (p.on_click.do === "value" || p.on_click.do === "values" || cuts) ? pick : undefined} />
+          </div>
+        </Frame>
+      )}
     </Cell>
   );
 }
@@ -1807,7 +2101,7 @@ function DashboardDrawer({ element, children }: ComponentRenderProps<{ title: st
         {held.length > 0 && body}
         {doors.onAddPiece && key && (
           <Button size="sm" variant="outline" data-testid="drawer-add" onClick={() => doors.onAddPiece?.(key)} style={{ alignSelf: "flex-start" }}>
-            <Icon name="plus" size={13} /> Add a piece
+            <Icon name="plus" size={13} /> Add a module
           </Button>
         )}
       </section>
@@ -1847,6 +2141,8 @@ const REGISTRY = {
   ObjectChart: DashboardObjectChart,
   ObjectBreakdown: DashboardObjectBreakdown,
   MetricBreakdown: DashboardMetricBreakdown,
+  CustomApp: DashboardCustomApp,
+  QueryView: DashboardQueryView,
   ActionButtons: DashboardActionButtons,
   ObjectList: DashboardObjectList,
   ObjectMap: DashboardObjectMap,
@@ -1857,6 +2153,7 @@ const REGISTRY = {
   Question: DashboardQuestion,
   QueryFilters: DashboardQueryFilters,
   ScenarioInputs: DashboardScenarioInputs,
+  ScenarioCompare: DashboardScenarioCompare,
   AddRow: DashboardAddRow,
   Period: DashboardPeriod,
   GlobalFilters: DashboardGlobalFilters,
@@ -1870,7 +2167,7 @@ const NO_FOCUS: DashboardFocus[] = [];
 /** Everything a dashboard is cut by, in one control in the title row (the user, 2026-11-19: no strip above the dashboard, its room
  *  is the dashboard's): the filter column's ticks, the query filters, the values a reader moved and the marks they clicked, each
  *  taken off from its menu, with Clear all and Copy link. With nothing cutting the dashboard it is not drawn. */
-function FilteredBy({ objects = null }: { objects?: ObjectBarWords | null }) {
+function FilteredBy({ objects = null, start = false }: { objects?: ObjectBarWords | null; start?: boolean }) {
   const { focus, setFocus, period, host, elements, doors, cards, dashboardId, filtersMenu: place } = useDashboard();
   const values = useValueChips();
   const { narrowing, toggle, clear: clearNarrowing } = useQueryNarrowing();
@@ -1948,7 +2245,7 @@ function FilteredBy({ objects = null }: { objects?: ObjectBarWords | null }) {
   );
   // beside the filters' own heading (or the button standing for them); a dashboard with no filters column shows it above
   // its cards, only while something cuts it
-  return place ? createPortal(menu, place) : <div style={{ display: "flex", justifyContent: "flex-end" }}>{menu}</div>;
+  return place ? createPortal(menu, place) : start ? menu : <div style={{ display: "flex", justifyContent: "flex-end" }}>{menu}</div>;
 }
 const NO_READS: readonly string[] = [];
 
@@ -2064,6 +2361,7 @@ export function ComposedDashboard({ spec, cards, host, doors, sym = "$", images 
     drilling,
     drill: onFocus ? setDrilling : null,
     filtersMenu,
+    clickActs: () => !doors.onSelect || altClick.current,
     pick: onFocus ? (cardId: string, p: ChartPick) => {
       // in the builder a click chooses the piece and reshapes nothing; Alt and a click tries the filter (the study's R4)
       if (doors.onSelect && !altClick.current) return;
@@ -2095,6 +2393,7 @@ export function ComposedDashboard({ spec, cards, host, doors, sym = "$", images 
       <PiecesProvider connectionId={connectionId} schema={schema} elements={context.elements} onPlaceTable={doors.onPlaceTable}
         asGroup={asGroup} onSaid={onSaid}
         sets={check.valid ? (spec as WireSpec).sets : undefined} values={check.valid ? (spec as WireSpec).values : undefined}
+        queries={check.valid ? (spec as WireSpec).queries : undefined}
         dashboardId={dashboardId} cardSql={cardSql}>
         <ValueColorsProvider value={keptColors}>
           <JSONUIProvider registry={REGISTRY as ComponentRegistry} store={store}>

@@ -550,11 +550,12 @@ def test_final_response_captures_the_answer(
     what the rest of this arc needs from the log."""
     _stub_providers(monkeypatch)
 
-    _ask(client, builtin_conn_id, "which group leads?")
+    events = _ask(client, builtin_conn_id, "which group leads?")
 
     final = _all_events()[-1]
     assert final["kind"] == session_log.FINAL_RESPONSE
-    assert "leads" in (final["payload"] or {}).get("headline", ""), \
+    shown = [e.get("headline") for e in events if e.get("type") == "headline" and e.get("headline")]
+    assert shown and (final["payload"] or {}).get("headline", "") == shown[-1], \
         "the answer itself was not recorded"
 
 

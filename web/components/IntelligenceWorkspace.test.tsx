@@ -156,8 +156,8 @@ describe("IntelligenceWorkspace — the Dashboards tab, beside the Briefing (Arc
   const tabs = () => screen.getAllByRole("tab").map(t => t.querySelector(".rt-TabsTriggerInner")?.textContent?.trim());
   it("is there right after the Briefing, and opening it asks for no brief", async () => {
     render(shell("dashboards"));
-    await waitFor(() => expect(tabs()).toContain("Dashboards"));
-    expect(tabs().slice(0, 2)).toEqual(["Briefing", "Dashboards"]);
+    await waitFor(() => expect(tabs()).toContain("Apps"));   // the area that holds dashboards and custom apps (Arc CA)
+    expect(tabs().slice(0, 2)).toEqual(["Briefing", "Apps"]);
     await settle();
     expect(readRangeBriefing).not.toHaveBeenCalled();
     expect(buildRangeBriefing).not.toHaveBeenCalled();
@@ -178,7 +178,7 @@ describe("IntelligenceWorkspace — the Dashboards tab, beside the Briefing (Arc
     render(<IntelligenceWorkspace connectionId={CONN} layer="dashboards" onLayerChange={onLayerChange} onInvestigate={noop}
       canvasId="cv1" workspaceId="default" />);
     await waitFor(() => expect(onLayerChange).toHaveBeenCalledWith("briefing"));
-    expect(tabs()).not.toContain("Dashboards");
+    expect(tabs()).not.toContain("Apps");
   });
 });
 

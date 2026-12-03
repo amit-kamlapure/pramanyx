@@ -73,8 +73,10 @@ export function heardFrame(watch: DraftWatch, frame: DraftFrame): DraftWatch {
       const before = current?.id === "reading"
         ? [...settled(watch.steps, "Read what this connection can show"), { id: "writing", words: wrote, state: "done" as const }]
         : settled(watch.steps, wrote);
-      const run = frame.cards ? doing(`run-${frame.round}`, "Running each card on the data", `0 of ${frame.cards}`)
-        : doing(`run-${frame.round}`, `Checking the ${watch.what}`);
+      // a step's id is its place in the list: two drafts sent in one step are both round 1 (2026-12-02, 77 key warnings)
+      const id = `run-${frame.round}-${before.length}`;
+      const run = frame.cards ? doing(id, "Running each card on the data", `0 of ${frame.cards}`)
+        : doing(id, `Checking the ${watch.what}`);
       return { what: watch.what, steps: [...before, run], outline: frame.outline ?? [], asked: frame.cards, cards: {} };
     }
     case "card": {
@@ -84,7 +86,7 @@ export function heardFrame(watch: DraftWatch, frame: DraftFrame): DraftWatch {
     }
     case "sent_back": {
       const said = frame.points ? `The platform sent it back with ${plural(frame.points, "point")} to fix` : "The platform sent it back";
-      return { ...watch, steps: [...settled(watch.steps, said), doing(`fixing-${frame.round}`, "Fixing what was sent back")] };
+      return { ...watch, steps: [...settled(watch.steps, said), doing(`fixing-${frame.round}-${watch.steps.length}`, "Fixing what was sent back")] };
     }
     default:
       return watch;

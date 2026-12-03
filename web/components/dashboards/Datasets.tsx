@@ -9,6 +9,13 @@
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 
+import { QueryData, bare, ended, statementHere } from "@/components/dashboards/QueryData";
+import { DATA_TAB } from "@/components/dashboards/dataTab";
+import { firstQuery } from "@/components/dashboards/CanvasQueries";
+import { toast } from "@/components/ui/toast";
+import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
+import { cmDialect } from "@/lib/query/dialect";
+import { formatSql } from "@/lib/query/format";
 import { QUERY_DEFAULT, kindOf, setupAs } from "@/components/dashboards/QuerySetup";
 import { BrandSpark, brandEdge } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
@@ -16,12 +23,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SelectField } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { QueryRefused, askForSql, getCatalogTree, keepDashboardQuery, previewDashboardQuery, type QueryPreview, type QueryShown, type QueryShownAs } from "@/lib/api";
-import { MAX_LABEL, MAX_VALUES, type DashboardValueDef } from "@/lib/dashboards/catalog";
+import { MAX_LABEL, MAX_QUERIES, MAX_VALUES, type DashboardValueDef } from "@/lib/dashboards/catalog";
 import {
-  MAX_DATASETS, cardsBuiltOn, datasetOfCard, dropDataset, freshDatasetName, freshWireName, putDataset, putValue, swapCard, type DashboardDataset,
+  MAX_DATASETS, cardsBuiltOn, datasetOfCard, dropDataset, freshDatasetName, freshWireName, putDataset, putQuery, putValue, swapCard, type DashboardDataset,
   type DashboardSpec,
 } from "@/lib/dashboards/edit";
 import { VALUE_KIND_WORDS, startText, triedValues, typedValue, valuesRead, type ValuesSent } from "@/lib/dashboards/values";
@@ -175,8 +182,13 @@ export function AddData({ spec, connectionId, way, onAdd, onClose, doneWords = "
       ) : (
         <>
           <Input aria-label="The dataset's name" placeholder="Orders this year" value={label} maxLength={120} disabled={checking} onChange={e => setLabel(e.target.value)} />
-          <Textarea aria-label="The dataset's SQL" data-testid="add-data-sql" placeholder="SELECT * FROM orders WHERE …" rows={6} spellCheck={false}
-            value={sql} disabled={checking} onChange={e => setSql(e.target.value)} style={{ fontFamily: "var(--font-mono)" }} />
+          {/* the SQL editor, as everywhere a statement is written (2026-12-03): /ask writes one in words */}
+          <div data-testid="add-data-sql" style={{ display: "flex", borderRadius: "var(--r2)", overflow: "hidden", height: 180 }}>
+            <SqlEditorPane value={sql} onChange={setSql} ariaLabel="The dataset's SQL" readOnly={checking}
+              onFormat={text => formatSql(text, null)} dialect={cmDialect(null)}
+              onAsk={(request, context, signal) => askForSql(connectionId, request, { sql: context, signal })}
+              placeholder="SELECT * FROM orders WHERE … — or /ask and what you want, on a line of its own" />
+          </div>
           {problem.length > 0 && (
             <ul className="aug-fs-sm" role="alert" data-testid="add-data-refused" style={{ margin: 0, paddingLeft: 18, color: "var(--t1)" }}>
               {withUniqueKeys(problem, p => p).map(([k, p]) => <li key={k}>{p}</li>)}
@@ -187,7 +199,7 @@ export function AddData({ spec, connectionId, way, onAdd, onClose, doneWords = "
               {checking ? "Checking…" : doneWords}
             </Button>
             {onClose && <Button size="sm" variant="ghost" disabled={checking} onClick={onClose}>Cancel</Button>}
-            <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Run once to check it reads. No model is asked.</span>
+            <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Run once to check it reads. A model is asked only on an /ask line.</span>
           </span>
         </>
       )}
@@ -246,38 +258,43 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
 }) {
   const was = spec.datasets?.[name];
   const [label, setLabel] = useState(was?.label ?? "");
-  const [sql, setSql] = useState(was?.sql ?? "");
+  // ended with ";", so a statement an /ask line writes under it is one of its own (2026-12-03)
+  const [sql, setSql] = useState(ended(was?.sql ?? ""));
+  // what Run runs: the statement at the cursor, as the SQL editor's ⌘↵ finds it
+  const [runText, setRunText] = useState(bare(was?.sql ?? ""));
+  const cursor = useRef(0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string[]>([]);
   // Run, in the Data view: what the statement as typed returns
-  const [runAsked, setRunAsked] = useState(0);
+  // read as it opens, as a query's rows are: what it returns is under its SQL from the start (2026-12-03)
+  const [runAsked, setRunAsked] = useState(1);
   // the dashboard's values it reads, `{{name}}` — its parameters — and what each is tried with here (2026-11-20)
   const [adding, setAdding] = useState(false);
   const [tried, setTried] = useState<Record<string, string>>({});
   // Edit ✦ (2026-11-20, of a peer product's dataset editor): the statement rewritten as asked, in place, the one before kept
   const [editing, setEditing] = useState(false);
   const [edited, setEdited] = useState<{ before: string; notes: string[] } | null>(null);
-  const box = useRef<HTMLTextAreaElement>(null);
+  // the SQL editor's handle: what is put in goes where the person was writing
+  const editor = useRef<{ insert: (text: string) => void; cursorToEnd: () => void } | null>(null);
   // where the person last was in the statement; never there yet, what is put in goes at its end (seen live: at its start)
   const placed = useRef(false);
   const reads = valuesRead(sql);
   const given = triedValues(reads, spec.values, tried);
   const charts = cardsBuiltOn(spec, name).length;
   if (!was) return null;
-  const sqlChanged = sql.trim() !== was.sql.trim();
+  const sqlChanged = bare(sql) !== bare(was.sql);
+  const runHere = () => { void statementHere(sql, cursor.current).then(t => { setRunText(t); setRunAsked(n => n + 1); }); };
   /** `text` put in the statement where the person was writing, and the writing goes on after it. */
   const insert = (text: string) => {
-    const el = box.current;
-    const at = el && placed.current ? el.selectionStart : sql.length;
-    const to = el && placed.current ? el.selectionEnd : at;
-    const gap = at === sql.length && sql && !/\s$/.test(sql) ? " " : "";
-    setSql(sql.slice(0, at) + gap + text + sql.slice(to));
-    placed.current = true;
-    const end = at + gap.length + text.length;
-    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(end, end); });
+    const ed = editor.current;
+    if (ed && placed.current) { ed.insert(text); return; }
+    // never placed in it yet: at the end of the statement — before its ";", never after it
+    const body = sql.replace(/;\s*$/, "");
+    const end = body.length < sql.length ? ";" : "";
+    setSql(`${body}${body && !/\s$/.test(body) ? " " : ""}${text}${end}`);
   };
   const keep = async () => {
-    const def: DashboardDataset = { label: label.trim().slice(0, 120), sql: sqlChanged ? sql.trim() : was.sql, ...(sqlChanged ? {} : { table: was.table ?? null }) };
+    const def: DashboardDataset = { label: label.trim().slice(0, 120), sql: sqlChanged ? await statementHere(sql, cursor.current) : was.sql, ...(sqlChanged ? {} : { table: was.table ?? null }) };
     if (!def.table) delete def.table;
     if (!sqlChanged) { onChange(putDataset(spec, name, def), "a dataset renamed by hand"); onClose(); return; }
     if ("refused" in given) { setProblem(given.refused); return; }
@@ -297,10 +314,18 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
   return (
     <div data-testid="data-dataset-editor" style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
       <Input aria-label="The dataset's name" value={label} maxLength={120} disabled={busy} onChange={e => setLabel(e.target.value)} style={{ maxWidth: 420 }} />
-      <Textarea ref={box} aria-label="The dataset's SQL" data-testid="data-dataset-sql" rows={12} spellCheck={false} value={sql} disabled={busy}
-        onChange={e => setSql(e.target.value)} onSelect={() => { placed.current = true; }}
-        onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); setRunAsked(n => n + 1); } }}
-        style={{ fontFamily: "var(--font-mono)" }} />
+      {/* the SQL editor itself (2026-12-03, the user: one view, "just like in the editor"): colours, line numbers, ⌘↵ to
+          run, ⌘⇧F to lay it out, and an /ask line written for you in words */}
+      <div data-testid="data-dataset-sql" style={{ display: "flex", borderRadius: "var(--r2)", overflow: "hidden", flex: "none",
+        height: Math.min(380, Math.max(8, sql.split("\n").length + 1) * 21 + 16) }}>
+        <SqlEditorPane value={sql} onChange={setSql} ariaLabel="The dataset's SQL" readOnly={busy}
+          onRun={runHere} onRunStatement={runHere}
+          onFormat={text => formatSql(text, null)} dialect={cmDialect(null)}
+          onCursor={pos => { placed.current = true; cursor.current = pos; }}
+          onReady={api => { editor.current = api; }}
+          onAsk={(request, context, signal) => askForSql(connectionId, request, { sql: context, signal })}
+          placeholder="SELECT … — ⌘↵ runs it · /ask writes one for you" />
+      </div>
       <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Button size="xs" variant="outline" data-testid="data-dataset-add-parameter" aria-expanded={adding} onClick={() => setAdding(a => !a)}
           title="One of the dashboard's values, read as a bound parameter: the engine binds it, never pasted into the statement.">
@@ -358,10 +383,10 @@ function DatasetEditor({ spec, name, connectionId, onChange, onFollow, onClose }
           {busy ? "Checking…" : sqlChanged ? "Check and keep" : "Keep"}
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>Undo my edits</Button>
-        <Button size="sm" variant="secondary" data-testid="data-dataset-run" disabled={busy || !sql.trim()} onClick={() => setRunAsked(n => n + 1)}
+        <Button size="sm" variant="secondary" data-testid="data-dataset-run" disabled={busy || !sql.trim()} onClick={runHere}
           title="Run it as typed · ⌘Enter" style={{ marginLeft: "auto" }}><Icon name="run" size={13} /> Run</Button>
       </span>
-      <DatasetResult connectionId={connectionId} sql={sql} asked={runAsked} values={"refused" in given ? given.refused : reads.length ? given.values : null} />
+      <DatasetResult connectionId={connectionId} sql={runText} asked={runAsked} values={"refused" in given ? given.refused : reads.length ? given.values : null} />
     </div>
   );
 }
@@ -737,39 +762,64 @@ export function DatasetLine({ spec, cardId, onMove }: {
  *  the dashboard on a view of its own. At the left, its datasets and the doors to more; at the right, the one chosen — its
  *  name and statement, Run and what it returns, and Keep, which carries a new statement to every chart built on it. Above,
  *  Data and the pages: a page goes back to the canvas on it. */
-export function DataView({ spec, connectionId, onChange, onFollow, opened = null, pages, onPage }: {
+/** Where the strip sits: where the canvas draws its own (`ComposedDashboard`). */
+const STRIP_TOP = 16;
+const STRIP_SIDE = 16;
+
+export function DataView({ spec, connectionId, onChange, onFollow, opened = null, openedQuery = null, pages, onPage }: {
   spec: DashboardSpec; connectionId: string; onChange: (next: DashboardSpec, note: string) => void;
   onFollow?: (name: string, def: DashboardDataset) => Promise<string[]>;
   /** A dataset opened from a chart built on it: chosen at once. */
   opened?: { name: string; n: number } | null;
+  /** A query opened from a view that draws it: chosen at once. */
+  openedQuery?: { name: string; n: number } | null;
   /** The dashboard's pages, in order; none on a dashboard of one page. */
   pages: { name: string; label: string; hidden: boolean }[];
   /** Back to the canvas, on the page `name` — or as it was, with none. */
   onPage: (name: string | null) => void;
 }) {
   const held = Object.entries(spec.datasets ?? {});
+  // the canvas's named queries, which its views read (2026-12-03): beside its datasets, each its setup, SQL and rows
+  const queries = Object.entries(spec.queries ?? {});
+  const [adding, setAdding] = useState<"" | "table" | "sql">("");
+  const [query, setQuery] = useState<string | null>(openedQuery?.name ?? (!opened && !held.length ? queries[0]?.[0] ?? null : null));
+  const [seenQuery, setSeenQuery] = useState(openedQuery?.n ?? 0);
+  if (openedQuery && openedQuery.n !== seenQuery) { setSeenQuery(openedQuery.n); setQuery(openedQuery.name); setAdding(""); }
+  // a new query starts from the connection's first governed metric, opened at once in the SQL editor to be changed or
+  // asked for in words (it moved here from Variables, 2026-12-03)
+  const newQuery = async () => {
+    const def = await firstQuery(connectionId);
+    if (!def) { toast.info("No governed metric to start from", { description: "Write one in the Semantic Layer first." }); return; }
+    const name = freshWireName(spec, def.label);
+    onChange(putQuery(spec, name, def), "a query added by hand");
+    setAdding(""); setQuery(name);
+  };
   const [chosen, setChosen] = useState<string | null>(opened?.name ?? held[0]?.[0] ?? null);
   const [seen, setSeen] = useState(opened?.n ?? 0);
-  if (opened && opened.n !== seen) { setSeen(opened.n); setChosen(opened.name); }
-  const [adding, setAdding] = useState<"" | "table" | "sql">("");
+  if (opened && opened.n !== seen) { setSeen(opened.n); setChosen(opened.name); setQuery(null); }
+  const queryOn = query && spec.queries?.[query] ? query : null;
   const [fresh, setFresh] = useState(0);
   const name = chosen && spec.datasets?.[chosen] ? chosen : held[0]?.[0] ?? null;
   const def = name ? spec.datasets?.[name] : undefined;
-  const title = String((spec.elements[spec.root]?.props as { title?: string } | undefined)?.title ?? "The dashboard");
-  const add = (way: "table" | "sql") => setAdding(way);
+  const add = (way: "table" | "sql") => { setQuery(null); setAdding(way); };
   return (
     <div data-testid="data-view" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      {/* the open tab by its fill, no underline and no rule under the strip (2026-11-20, borders are the exception) */}
-      <div role="tablist" aria-label="Data and pages" style={{ flex: "none", display: "flex", alignItems: "center", gap: 4, padding: "6px 12px" }}>
-        <Button size="xs" variant="ghost" role="tab" aria-selected data-testid="data-view-tab" style={{ background: "var(--gray-a5)" }}>
-          <Icon name="table" size={13} /> Data
-        </Button>
-        <span aria-hidden="true" style={{ width: 1, alignSelf: "stretch", margin: "4px 4px", background: "var(--b1)" }} />
-        {(pages.length ? pages : [{ name: "", label: title, hidden: false }]).map(p => (
-          <Button key={p.name || "page"} size="xs" variant="ghost" role="tab" aria-selected={false} data-testid="data-view-page" onClick={() => onPage(p.name || null)}>
-            {p.hidden && <Icon name="eyeoff" size={12} />}{p.label}
-          </Button>
-        ))}
+      {/* the same strip the canvas draws above its pages, in the same place — Data, then each page — so moving between the two
+          moves nothing but what is under it (2026-12-03, the user, of a peer product's: "absolutely clean") */}
+      <div style={{ flex: "none", padding: `${STRIP_TOP}px ${STRIP_SIDE}px 0` }}>
+        <Tabs value={DATA_TAB}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <TabsList role="tablist" aria-label="Data and pages">
+              <TabsTrigger value={DATA_TAB} data-testid="data-view-tab"><Icon name="table" size={13} /> Data</TabsTrigger>
+              {/* a dashboard of one page names it as the canvas does, "Overview" */}
+              {(pages.length ? pages : [{ name: "", label: "Overview", hidden: false }]).map(p => (
+                <TabsTrigger key={p.name || "page"} value={p.name} data-testid="data-view-page" onClick={() => onPage(p.name || null)}>
+                  {p.hidden && <Icon name="eyeoff" size={12} />}{p.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+        </Tabs>
       </div>
       <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "260px minmax(0, 1fr)" }}>
         <aside aria-label="Datasets" style={{ minHeight: 0, overflow: "auto", borderRight: "1px solid var(--divide)", padding: "10px 8px", display: "flex", flexDirection: "column", gap: 2 }}>
@@ -778,10 +828,10 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
           </div>
           {held.map(([n, d]) => {
             const charts = cardsBuiltOn(spec, n).length;
-            const on = !adding && n === name;
+            const on = !adding && !queryOn && n === name;
             return (
               <div key={n} data-testid="data-dataset" data-name={n} style={{ display: "flex", alignItems: "center", gap: 2, borderRadius: "var(--r2)", background: on ? "var(--bg-sel)" : undefined }}>
-                <Button size="sm" variant="ghost" aria-pressed={on} onClick={() => { setAdding(""); setChosen(n); }}
+                <Button size="sm" variant="ghost" aria-pressed={on} onClick={() => { setAdding(""); setQuery(null); setChosen(n); }}
                   style={{ flex: 1, minWidth: 0, justifyContent: "flex-start", height: "auto", padding: "6px 8px", gap: 8 }}>
                   <Icon name={d.table ? "table" : "sql"} size={14} />
                   <span style={{ minWidth: 0, textAlign: "left" }}>
@@ -802,9 +852,40 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
               <Button size="xs" variant="outline" data-testid="data-add-sql" aria-pressed={adding === "sql"} onClick={() => add("sql")}><Icon name="plus" /> Add SQL dataset</Button>
             </span>
           )}
+          {(
+            <>
+              <div className="aug-label" style={{ display: "flex", alignItems: "baseline", padding: "16px 6px 6px" }}>
+                Queries<span style={{ marginLeft: "auto", fontWeight: 400 }}>{formatCount(queries.length)} of {formatCount(MAX_QUERIES)}</span>
+              </div>
+              {queries.map(([n, q]) => {
+                const views = Object.values(spec.elements).filter(el => el?.type === "QueryView" && (el.props as { query?: string }).query === n).length;
+                const on = !adding && queryOn === n;
+                return (
+                  <Button key={n} size="sm" variant="ghost" aria-pressed={on} data-testid="data-query-item" data-name={n}
+                    onClick={() => { setAdding(""); setQuery(n); }}
+                    style={{ justifyContent: "flex-start", height: "auto", padding: "6px 8px", gap: 8, background: on ? "var(--bg-sel)" : undefined }}>
+                    <Icon name="sql" size={14} />
+                    <span style={{ minWidth: 0, textAlign: "left" }}>
+                      <span className="aug-fs-chrome" style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--t1)" }}>{q.label}</span>
+                      <span className="aug-fs-sm" style={{ display: "block", color: "var(--t3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {views ? `${formatCount(views)} ${views === 1 ? "view" : "views"}` : "No view reads it"}
+                      </span>
+                    </span>
+                  </Button>
+                );
+              })}
+              {queries.length < MAX_QUERIES && (
+                <span style={{ padding: "4px 4px 0" }}>
+                  <Button size="xs" variant="outline" data-testid="data-new-query" onClick={() => void newQuery()}><Icon name="plus" /> New query</Button>
+                </span>
+              )}
+            </>
+          )}
         </aside>
-        <section aria-label={adding ? "Add data" : def?.label ?? "Add data"} style={{ minHeight: 0, minWidth: 0, overflow: "auto", padding: "14px 18px" }}>
-          {adding ? (
+        <section aria-label={adding ? "Add data" : queryOn ? spec.queries?.[queryOn]?.label ?? "Query" : def?.label ?? "Add data"} style={{ minHeight: 0, minWidth: 0, overflow: "auto", padding: "14px 18px" }}>
+          {!adding && queryOn ? (
+            <QueryData spec={spec} name={queryOn} connectionId={connectionId} onChange={onChange} onGone={() => setQuery(null)} />
+          ) : adding ? (
             <div style={{ maxWidth: 640 }}>
               <AddData spec={spec} connectionId={connectionId} way={adding} onClose={() => setAdding("")}
                 onAdd={(next, names, note) => { onChange(next, note); setAdding(""); if (names[0]) setChosen(names[0]); }} />

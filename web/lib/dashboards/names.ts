@@ -28,6 +28,8 @@ export const KIND_WORDS: Record<ComponentName, string> = {
   ObjectChart: "chart",
   ObjectBreakdown: "breakdown",
   MetricBreakdown: "metric breakdown",
+  CustomApp: "custom app",
+  QueryView: "query view",
   ActionButtons: "action buttons",
   ObjectList: "object list",
   ObjectMap: "map",
@@ -37,6 +39,7 @@ export const KIND_WORDS: Record<ComponentName, string> = {
   Question: "question",
   QueryFilters: "filter column",
   ScenarioInputs: "scenario",
+  ScenarioCompare: "scenario comparison",
   AddRow: "add a row",
   Drawer: "drawer",
   Period: "period",
@@ -100,6 +103,9 @@ export function nameOf(elements: Record<string, El | undefined>, key: string,
       // a filter column counting within a set says so: "Customer Order · within Waiting"
       case "ObjectFilters": return p.set ? `${entity(p.entity)} · within ${setTitle(String(p.set)) ?? words(p.set)}` : entity(p.entity);
       case "ObjectFigure": case "ObjectChart": case "ObjectBreakdown": return String(p.label ?? "");
+      // a view of a query by its label (2026-12-03: a canvas of twelve views listed "Query view" twelve times); a
+      // custom app's piece by its own
+      case "QueryView": case "CustomApp": return String(p.label ?? "");
       // Arc AP-4 — the pieces the picker adds, by what they read; a search by what it is called
       case "ObjectList": case "ObjectMap": case "ObjectTimeline": case "ChooseOne":
         if (p.set) return setTitle(String(p.set)) ?? words(p.set);

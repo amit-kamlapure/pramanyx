@@ -135,6 +135,9 @@ class EngineDeclaration:
     #: DE-5d — what a re-run of the same statement costs here (`RerunCost`); decides whether a cut
     #: result may be paged.
     rerun_cost: RerunCost = "unknown"
+    #: The whole seconds from moment ``{a}`` to moment ``{b}``, as this engine writes it — a funnel's time to convert and
+    #: its window to convert within (`semantic/journeys.py`). None where it is not written yet: then said, never guessed.
+    seconds_between: Optional[str] = None
 
     @property
     def secret_fields(self) -> list[str]:
@@ -645,6 +648,23 @@ ENGINES = ENGINES + (
         metadata_detail="INFORMATION_SCHEMA.COLUMNS; Athena declares no primary or foreign keys",
     ),
 )
+
+# The seconds between two moments, by the dialect an engine reads — each engine's own words for it.
+_SECONDS_BETWEEN: dict[str, str] = {
+    "duckdb": "DATE_DIFF('second', {a}, {b})",
+    "bigquery": "TIMESTAMP_DIFF({b}, {a}, SECOND)",
+    "postgres": "CAST(EXTRACT(EPOCH FROM ({b} - {a})) AS BIGINT)",
+    "snowflake": "DATEDIFF('second', {a}, {b})",
+    "databricks": "TIMESTAMPDIFF(SECOND, {a}, {b})",
+    "trino": "DATE_DIFF('second', {a}, {b})",
+    "athena": "DATE_DIFF('second', {a}, {b})",
+    "mysql": "TIMESTAMPDIFF(SECOND, {a}, {b})",
+    "tsql": "DATEDIFF_BIG(SECOND, {a}, {b})",
+    "clickhouse": "dateDiff('second', {a}, {b})",
+    "exasol": "SECONDS_BETWEEN({b}, {a})",
+    "sqlite": "CAST((JULIANDAY({b}) - JULIANDAY({a})) * 86400 AS INTEGER)",
+}
+ENGINES = tuple(replace(e, seconds_between=e.seconds_between or _SECONDS_BETWEEN.get(e.dialect or "")) for e in ENGINES)
 
 BY_TYPE: dict[str, EngineDeclaration] = {e.type: e for e in ENGINES}
 

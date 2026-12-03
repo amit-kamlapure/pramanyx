@@ -60,6 +60,10 @@ dependencies = [
     # transitive dep — declared directly because we import it; [crypto] pins the
     # RS256/ES256 signature backend (cryptography, also already a direct dep).
     "pyjwt[crypto]>=2.9.0",
+    # Arc CA (2026-12-02) — a custom app's page is opened in a headless browser before it reaches anyone (the user: "provided
+    # we test it first"). Core for the reason resvg-py is: the gate is on by default, and an install without the browser
+    # says its pages were NOT tested and refuses to publish them, never passes them (`apps/test.py`).
+    "playwright>=1.49",
 ]
 
 [project.optional-dependencies]

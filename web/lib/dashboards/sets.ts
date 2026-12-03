@@ -11,6 +11,8 @@
  * the validator bundle and compiles each set before a dashboard is kept (`pramanyx/dashboards/pieces.py`), so the two cannot
  * come to read a set differently.
  */
+import { workedValues, type WorkedColumn } from "@/lib/dashboards/worked";
+import { argRefs, isValueRef, offsetDay } from "@/lib/dashboards/argRefs";
 import {
   CHOOSERS, MAX_SET_DEPTH, TICKERS, type ActionButtonDef, type DashboardSetDef, type DashboardValueDef, type PieceName, type SetOp,
 } from "@/lib/dashboards/catalog";
@@ -20,6 +22,8 @@ type El = { type?: string; props?: Record<string, unknown>; children?: string[] 
 export interface WireSpec {
   sets?: Record<string, DashboardSetDef> | null;
   values?: Record<string, DashboardValueDef> | null;
+  /** Arc CA — the canvas's named queries, whose conditions may read a value by name. */
+  queries?: Record<string, { args: Record<string, unknown> }> | null;
   elements: Record<string, El | undefined>;
 }
 
@@ -150,7 +154,7 @@ function walkSet(spec: WireSpec, name: string, valueOf: ((value: string) => Valu
         if ("refused" in now) return { refused: `The set ${q(at)} reads the value ${q(c.value_from)}, which cannot be read: ${now.refused}` };
         if ("value" in now) {
           if (among) cond.values = Array.isArray(now.value) ? now.value : now.value === null || now.value === undefined ? [] : [now.value];
-          else cond.value = now.value;
+          else cond.value = offsetDay(now.value, c.offset_days) as typeof cond.value;
         } else pending = pending ?? now;
       } else if (c.op === "in" || c.op === "not_in") {
         cond.values = c.values ?? [];
@@ -273,7 +277,7 @@ export function pieceSet(spec: WireSpec, props: Record<string, unknown>, shown?:
   if (instead) return readSet(spec, instead, valueOf);
   if (typeof props.set === "string" && props.set) return readSet(spec, props.set, valueOf);
   if (typeof props.entity === "string" && props.entity) return everyObject(props.entity, typeof props.segment === "string" ? props.segment : "");
-  return { refused: "This piece names neither an entity nor a set." };
+  return { refused: "This module names neither an entity nor a set." };
 }
 
 /** Every choice the dashboard's pieces make, by name. */
@@ -306,7 +310,23 @@ export function readersOf(spec: WireSpec, name: string): { elements: string[]; s
   const elements: string[] = [];
   for (const [key, el] of Object.entries(spec.elements)) {
     const p = el?.props ?? {};
-    const named = [p.set, p.of, p.set_from, p.follows].includes(name)
+    // Arc CA — a view reads a value when its query's conditions compare with it, and its click may set it
+    const query = el?.type === "QueryView" && typeof p.query === "string" ? spec.queries?.[p.query] : undefined;
+    const viaQuery = !!query && ((Array.isArray(query.args.filters) ? query.args.filters as { value_from?: string }[] : [])
+      .some(f => f?.value_from === name) || argRefs(query.args).includes(name));
+    const click = p.on_click as { do?: string; value?: string; set?: Record<string, string> } | undefined;
+    const setsIt = el?.type === "QueryView" && (click?.value === name || (click?.do === "values" && !!click.set && name in click.set));
+    // and a view reads a value when its rows are kept by a condition comparing with it (2026-12-03)
+    const keptBy = el?.type === "QueryView" && ((p.shown as { where?: { value?: unknown }[] } | undefined)?.where ?? [])
+      .some(c => isValueRef(c?.value) && c.value.value_from === name);
+    // …and when a column it works out reads it — a formula's @name, a day counted up to it (2026-12-03, Pricing What-if:
+    // every slider read by the scenario's formulas was said "not used yet")
+    const worked = el?.type === "QueryView" ? ((p.shown as { worked?: WorkedColumn[] } | undefined)?.worked ?? []) : [];
+    const workedBy = workedValues(worked).includes(name) || worked.some(w => isValueRef(w.to) && w.to.value_from === name);
+    // the sliders that move it, and the scenarios compared with its values
+    const moved = (el?.type === "ScenarioInputs" || el?.type === "ScenarioCompare")
+      && ((el?.type === "ScenarioInputs" ? p.values : p.inputs) as string[] | undefined ?? []).includes(name);
+    const named = [p.set, p.of, p.set_from, p.follows].includes(name) || viaQuery || setsIt || keptBy || workedBy || moved
       || (el?.type === "ActionButtons" && ((p.buttons as ActionButtonDef[] | undefined) ?? []).some(b =>
         Object.values(b.params ?? {}).some(s => ("from" in s && s.from === name) || ("set" in s && s.set === name))
         || (b.after?.read ?? []).includes(name)));

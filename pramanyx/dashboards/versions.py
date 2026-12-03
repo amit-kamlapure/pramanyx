@@ -43,8 +43,17 @@ from pramanyx.dashboards.home import Home, prefix
 from pramanyx.kernel import lifecycle
 from pramanyx.kernel.errors import tolerate
 
-#: The artifact kind, for a person's dashboard and a canvas's alike.
+#: The artifact kind, for a person's dashboard and a canvas's alike — and, since Arc CA (2026-12-02), a custom app.
 KIND = "cockpit"
+
+#: What an app in the Apps area is (Arc CA): a dashboard (a spec of cards and pieces) or a custom app (one HTML page a
+#: model wrote whole, `pramanyx/apps`). A version that says neither is a dashboard: every one kept before CA is.
+DASHBOARD = "dashboard"
+CUSTOM_APP = "custom_app"
+
+
+def kind_of(payload: Optional[dict]) -> str:
+    return CUSTOM_APP if (payload or {}).get("kind") == CUSTOM_APP else DASHBOARD
 
 KEPT = "kept"
 UNCHANGED = "unchanged"
@@ -145,9 +154,21 @@ def title_of(spec: Any) -> str:
         return ""
 
 
+def _app_said(app: Optional[dict], *, with_html: bool) -> Optional[dict]:
+    """A custom app's own fields as a reader takes them — its page only when it is asked for."""
+    if not isinstance(app, dict):
+        return None
+    out = {k: app.get(k) for k in ("title", "description", "prompt", "built_by", "hash", "bytes", "test", "noted")
+           if app.get(k) is not None}
+    if with_html:
+        out["html"] = app.get("html") or ""
+    return out
+
+
 def _entry(row: dict, *, with_spec: bool) -> dict[str, Any]:
     p = row["payload"]
     out = {
+        "kind": kind_of(p),
         "version": row.get("version"),
         "artifact_id": row.get("id") or "",
         "kept_at": row.get("created_at") or "",
@@ -170,7 +191,17 @@ def _entry(row: dict, *, with_spec: bool) -> dict[str, Any]:
     }
     if with_spec:
         out["spec"] = p.get("spec")
+    if out["kind"] == CUSTOM_APP:
+        out["app"] = _app_said(p.get("app"), with_html=with_spec)
     return out
+
+
+def title_of_payload(payload: Optional[dict]) -> str:
+    """What an app is called: a custom app by its own title, a dashboard by its root's, a retired one as it was."""
+    p = payload or {}
+    if kind_of(p) == CUSTOM_APP:
+        return str(((p.get("app") or {}).get("title")) or p.get("title") or "")
+    return title_of(p.get("spec")) or str(p.get("title") or "")
 
 
 def _latest_row(key: str) -> Optional[dict]:
@@ -229,7 +260,9 @@ def history(home: Home, *, limit: int = 50) -> list[dict]:
         entry = _entry(row, with_spec=False)
         payload = row["payload"]
         before = rows[i + 1]["payload"] if i + 1 < len(rows) else {}
-        if payload.get("retired"):
+        if kind_of(payload) == CUSTOM_APP or kind_of(before) == CUSTOM_APP:
+            entry["said"] = _custom_app_said(before, payload)
+        elif payload.get("retired"):
             entry["said"] = ["Retired the dashboard"]
         elif before.get("retired"):
             entry["said"] = ["Brought the dashboard back"]
@@ -239,6 +272,26 @@ def history(home: Home, *, limit: int = 50) -> list[dict]:
             entry["said"] = changelog.said(before.get("spec"), payload.get("spec"), titles)
         out.append(entry)
     return out
+
+
+def _app_hash(payload: Optional[dict]) -> str:
+    return str(((payload or {}).get("app") or {}).get("hash") or "")
+
+
+def _custom_app_said(before: dict, after: dict) -> list[str]:
+    """What a custom app's version changed of the one before, in words."""
+    if after.get("retired"):
+        return ["Retired the app"]
+    if not before:
+        return ["Wrote the app"]
+    if before.get("retired"):
+        return ["Brought the app back"]
+    if _app_hash(before) != _app_hash(after):
+        return ["Rewrote the page"]
+    words = lambda p: [((p.get("app") or {}).get(k) or "") for k in ("title", "description", "prompt")]  # noqa: E731
+    if words(before) != words(after):
+        return ["Changed its name or description"]
+    return []                                   # published, unpublished or tested: its source says which
 
 
 def version(home: Home, number: int) -> Optional[dict]:
@@ -300,7 +353,7 @@ def of_person(connection_id: str, owner: str) -> list[dict]:
         first = _first_kept(row["natural_key"])
         # the dashboard's id twice: under the name the home strip has always read, and under the word new code says
         out.append({"cockpit_id": row["natural_key"][len(mine):], "dashboard_id": row["natural_key"][len(mine):],
-                    "title": title_of(row["payload"].get("spec")) or row["payload"].get("title") or "",
+                    "title": title_of_payload(row["payload"]),
                     "started_at": first, "outline": outline_of(row["payload"].get("spec")), **entry})
     return sorted(out, key=lambda c: (c["started_at"], c["cockpit_id"]))
 
@@ -415,6 +468,9 @@ def keep(home: Home, spec: Any, *, approved_by: str, source: str, note: str = ""
 
     prior = _latest_row(home.key)
     before = (prior or {}).get("payload") or {}
+    if kind_of(before) == CUSTOM_APP and not before.get("retired"):
+        return Kept(REFUSED, sentences=("This is a custom app, not a dashboard: a dashboard's spec does not replace its "
+                                        "page. Start a dashboard under an id of its own.",))
     spec = stamp_notes(spec, before.get("spec"), approved_by, stamps_are_ours=stamps_are_ours)
 
     verdict = _validate.check_spec_for_home(spec, home, also_known=also_known,
@@ -431,7 +487,8 @@ def keep(home: Home, spec: Any, *, approved_by: str, source: str, note: str = ""
     from pramanyx.dashboards import pieces, questions, variables, wiring
     # Arc AP-2 — what each set reads, as the web reads it, once: the pieces that read a set are probed over it
     wired = wiring.read(spec)
-    unresolved = pieces.not_resolved(home.connection_id, spec, wiring=wired) \
+    unresolved = pieces.apps_not_held(home.connection_id, home.owner, spec) + pieces.queries_not_resolved(spec) \
+        + pieces.not_resolved(home.connection_id, spec, wiring=wired) \
         + wiring.not_resolved(home.connection_id, spec, wiring=wired) \
         + variables.not_resolved(home.connection_id, spec, wiring=wired) + variables.unheld(spec, verdict.cards) \
         + questions.not_resolved(home.connection_id, spec) \
@@ -480,12 +537,19 @@ def publish(home: Home, to: list[dict], *, approved_by: str) -> Kept:
     if prior is None:
         return Kept(REFUSED, sentences=("There is no such dashboard to publish.",))
     before = prior["payload"]
-    if before.get("retired") or not before.get("spec"):
-        return Kept(REFUSED, sentences=("A retired dashboard is not published. Bring it back first.",))
+    custom = kind_of(before) == CUSTOM_APP
+    if before.get("retired") or not (before.get("app") if custom else before.get("spec")):
+        return Kept(REFUSED, sentences=("A retired app is not published. Bring it back first.",))
     targets = [{"kind": str(t["kind"]), "id": str(t["id"]), "name": str(t.get("name") or t["id"])} for t in to]
     if nothing_to_publish(before.get("published_to"), publication_of(before), targets):
         return Kept(UNCHANGED, version=prior.get("version"), artifact_id=prior.get("id") or "")
-    if targets:
+    if targets and custom:
+        # Arc CA — a page reaches its readers only once it was tested as it stands, and passed (the user, 2026-12-02:
+        # "provided we test it first")
+        unproven = untested(before.get("app") or {})
+        if unproven:
+            return Kept(REFUSED, sentences=(unproven,))
+    elif targets:
         # a control its readers would move to no effect does not reach them; unpublishing is never refused
         from pramanyx.dashboards import variables
         unread = variables.unread(before["spec"], before.get("cards") or ())
@@ -513,6 +577,11 @@ def restore(home: Home, number: int, *, approved_by: str) -> Kept:
     earlier = version(home, number)
     if earlier is None:
         return Kept(REFUSED, sentences=(f"This dashboard has no version {number}.",))
+    if earlier.get("kind") == CUSTOM_APP:
+        app = earlier.get("app") or {}
+        if earlier["retired"] or not app.get("html"):
+            return Kept(REFUSED, sentences=(f"Version {number} is the one that retired the app; it holds no page.",))
+        return keep_app(home, app, approved_by=approved_by, source=f"restored from version {number}")
     if earlier["retired"] or earlier.get("spec") is None:
         return Kept(REFUSED, sentences=(
             f"Version {number} is the one that retired the dashboard; it holds no spec to go back to.",))
@@ -527,7 +596,8 @@ def _retired_payload(before: dict, approved_by: str, note: str) -> dict:
 
 def _retired_fields(before: dict, approved_by: str, note: str) -> dict:
     return {
-        "spec": None, "retired": True, "title": title_of(before.get("spec")),
+        **({"kind": CUSTOM_APP, "app": None} if kind_of(before) == CUSTOM_APP else {}),
+        "spec": None, "retired": True, "title": title_of_payload(before),
         "approved_by": approved_by.strip(), "source": "retired", "note": note.strip(),
         "vocabulary_version": before.get("vocabulary_version") or 0,
         "written_by_model": False,
@@ -557,6 +627,95 @@ def retire(home: Home, *, approved_by: str, note: str = "") -> Kept:
         from pramanyx.dashboards import questions
         questions.follow(before.get("spec"), None)       # a retired dashboard's questions stop being asked
     return kept
+
+
+# ── a custom app (Arc CA) ────────────────────────────────────────────────────────────────────────
+
+#: The fields of a custom app a caller gives; the rest (its hash, its size, what reading it noted) are worked out here.
+APP_FIELDS = ("html", "title", "description", "prompt", "built_by", "test")
+
+
+def untested(app: dict) -> str:
+    """Why this page may not reach readers yet, or "" when it was tested as it stands and passed."""
+    test = app.get("test") or {}
+    if not test:
+        return "The app's page has not been tested. Test it before it is published."
+    if test.get("hash") != app.get("hash"):
+        return "The app's page changed since it was tested. Test it again before it is published."
+    if test.get("status") != "passed":
+        found = "; ".join(str(f) for f in (test.get("findings") or [])[:3])
+        return "The app's page did not pass its test" + (f": {found}" if found else "") + ". Fix it and test it again."
+    return ""
+
+
+def _keep_preview(home: Home, picture: str) -> None:
+    """The keeper's picture of the page their test opened, kept as their preview of the app. A picture that cannot be
+    kept leaves the card drawing its layout — the version is kept all the same."""
+    import base64
+    import binascii
+    from pramanyx.dashboards import previews
+    try:
+        previews.put(*home.as_params().values(), base64.b64decode(picture))  # its connection, keeper and id
+    except (previews.Refused, ValueError, OSError, binascii.Error):
+        return
+
+
+def keep_app(home: Home, app: dict, *, approved_by: str, source: str, note: str = "") -> Kept:
+    """Keep ``app`` — a custom app's page and what it is — as the next version of this app, or nothing at all.
+
+    The page is read first (`apps.page.read`) and refused with every reason at once. A test's verdict is kept with it
+    only when it was a verdict on exactly this page; otherwise the version says it is untested. Keeping the same page
+    with the same words writes nothing."""
+    from pramanyx.apps import page as _page
+    missing = _provenance_missing(approved_by, source)
+    if missing:
+        return missing
+    html = str(app.get("html") or "")
+    title = " ".join(str(app.get("title") or "").split())[:120]
+    if not title:
+        return Kept(REFUSED, sentences=("A custom app is kept with a name. None was given.",))
+    seen = _page.read(html)
+    if not seen.accepted:
+        return Kept(REFUSED, sentences=seen.refused)
+    prior = _latest_row(home.key)
+    before = (prior or {}).get("payload") or {}
+    if prior and kind_of(before) != CUSTOM_APP and not before.get("retired"):
+        return Kept(REFUSED, sentences=("This id is a dashboard. A custom app takes an id of its own.",))
+    fingerprint = _page.page_hash(html)
+    test = app.get("test") if isinstance(app.get("test"), dict) else None
+    # the test's picture of the page is the keeper's preview (`previews.py`), never part of the version itself
+    picture = test.get("preview") if test else None
+    if test is not None and "preview" in test:
+        test = {k: v for k, v in test.items() if k != "preview"}
+    if isinstance(picture, str) and picture and test is not None and test.get("hash") == fingerprint:
+        _keep_preview(home, picture)
+    earlier = before.get("app") or {}
+    if test is None and earlier.get("hash") == fingerprint:
+        test = earlier.get("test")                   # the page did not change: its last verdict still describes it
+    if test is not None and test.get("hash") != fingerprint:
+        test = None                                  # a verdict on another page says nothing about this one
+    kept_app = {
+        "html": html, "title": title,
+        "description": " ".join(str(app.get("description") or "").split())[:400],
+        "prompt": str(app.get("prompt") or "")[:20_000],
+        "built_by": app.get("built_by") if isinstance(app.get("built_by"), dict) else {},
+        "hash": fingerprint, "bytes": len(html.encode("utf-8")),
+        "noted": list(seen.noted),
+        **({"test": test} if test else {}),
+    }
+    if prior and not before.get("retired") and _canonical(earlier) == _canonical(kept_app):
+        return Kept(UNCHANGED, version=prior.get("version"), artifact_id=prior.get("id") or "")
+    payload = {
+        "kind": CUSTOM_APP, "app": kept_app, "spec": None, "retired": False,
+        "approved_by": approved_by.strip(), "source": source.strip(), "note": note.strip(),
+        "written_by_model": True, "cards": [],
+        "changes": {"added": [], "removed": [], "changed": [] if earlier.get("hash") == fingerprint else ["page"]},
+        "published_to": list(before.get("published_to") or []) if not before.get("retired") else [],
+        "published_by": (before.get("published_by") or "") if not before.get("retired") else "",
+    }
+    payload = _stamped(payload, "draft", approved_by)
+    return _write(home.key, home.connection_id, payload, prior,
+                  "the page changed" if earlier.get("hash") != fingerprint else "its words changed")
 
 
 # ── a dashboard that lived in a canvas ────────────────────────────────────────────────────────

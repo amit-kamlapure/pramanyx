@@ -30,7 +30,7 @@ import {
 } from "@/lib/dashboards/catalog";
 import { DATE_PRESETS, DAY_PRESETS, PRESET_WORDS, type DatePreset } from "@/lib/dashboards/datePresets";
 import { FILTER_TYPES, TEXT_MATCHES, canFeed, filterTypeOf, fits, propsOfType, type FilterOpening } from "@/lib/dashboards/globalFilters";
-import { dashboardFilterFields, getMetricDimensions, getMetrics, type FilterField, type MetricDimensions } from "@/lib/api";
+import { dashboardFilterFields, getMetricDimensions, getMetrics, listDashboards, standingApps, type FilterField, type MetricDimensions } from "@/lib/api";
 import {
   editNote, freshWireName, moveCardTo, moveCardToNewSection, moveSectionTo, recaption, rename, sectionsOf, setProps, tabsOf,
   type DashboardSpec,
@@ -42,6 +42,8 @@ import { formatCount, isNumericType } from "@/lib/format";
 import { propertyLabel } from "@/lib/dashboards/objectView";
 import { choicesOf, isRefused, pieceSet, readSet } from "@/lib/dashboards/sets";
 import { ButtonsSetup } from "@/components/dashboards/ButtonsSetup";
+import { QueryViewSetup } from "@/components/dashboards/CanvasQueries";
+import { ScenarioCompareSetup, ScenarioInputsSetup } from "@/components/dashboards/ScenarioSetup";
 import { Checkbox as Tick } from "@/components/ui/checkbox";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { getDeclaredActions, type DeclaredAction } from "@/lib/objects";
@@ -57,6 +59,10 @@ export interface EntityFields {
   offeredFor: Record<string, string>;
   /** Arc AP-8b — every link the object door may cross, either way and of either kind: what a set's objects reach. */
   reaches?: { name: string; to: string; toName: string; kind: "to-one" | "to-many" }[];
+  /** What it reaches through one of many it links to — an order's centres, through its lines — and on, a link or two
+   *  at a time to one: a CONDITION's properties only (an order kept when any of its lines holds it), never a group's,
+   *  which would count an order once per line (2026-12-03, Fulfilment Ops Command: orders shipped from one centre). */
+  members?: EntityField[];
 }
 
 const words = (id: string) => id.replace(/_/g, " ");
@@ -141,7 +147,43 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
       const derived = (type.derived?.segments ?? []).filter(d => d.usable).map(d => d.name);
       const overdue = ((await processes)?.processes ?? []).flatMap(pr => pr.stages ?? [])
         .map(st => st.promise).filter(pm => !!pm?.overdue_segment && sameType(pm.grain)).map(pm => pm!.overdue_segment!);
-      return { fields: [...own(type.properties), ...linked.flat()], segments: [...new Set([...(type.segments ?? []), ...derived, ...overdue])],
+      // through each of many it links to (an order's lines), their own words and on to what each line is of
+      const kept = (f: EntityField) => isCategory(f) || isText(f);
+      const members: EntityField[] = [];
+      for (const many of type.links.filter(l => l.kind === "to-many" && l.traversable).slice(0, 2)) {
+        try {
+          const mt = await getObjectType(many.to, connectionId, schema);
+          if (!("properties" in mt)) continue;
+          const mname = many.to_name || words(many.to);
+          members.push(...own((mt as ObjectTypeDetail).properties, `${many.name}.`, `any ${mname}`).filter(kept));
+          // one link per object a line is of (the shortest name), so each is offered once
+          const onceEach = (ls: ObjectTypeDetail["links"]) => {
+            const seenTo = new Set<string>();
+            return [...ls].sort((a, b) => a.name.length - b.name.length).filter(l => (seenTo.has(l.to) ? false : (seenTo.add(l.to), true)));
+          };
+          const hops = onceEach((mt as ObjectTypeDetail).links.filter(l => l.kind === "to-one" && l.traversable && l.to !== type.id && l.to !== entity)).slice(0, 4);
+          for (const one of hops) {
+            const ot = await getObjectType(one.to, connectionId, schema);
+            if (!("properties" in ot)) continue;
+            const oname = one.to_name || words(one.to);
+            members.push(...own((ot as ObjectTypeDetail).properties, `${many.name}.${one.name}.`, `${oname} through any ${mname}`).filter(kept));
+            for (const two of onceEach((ot as ObjectTypeDetail).links.filter(l => l.kind === "to-one" && l.traversable && l.to !== many.to && l.to !== type.id)).slice(0, 2)) {
+              const tt = await getObjectType(two.to, connectionId, schema);
+              if (!("properties" in tt)) continue;
+              // the hop between named: an order line's product's centre and its inventory unit's are two centres
+              members.push(...own((tt as ObjectTypeDetail).properties, `${many.name}.${one.name}.${two.name}.`,
+                `${two.to_name || words(two.to)} of its ${oname}, through any ${mname}`).filter(kept));
+            }
+          }
+        } catch { /* a link the ontology cannot serve here offers nothing */ }
+      }
+      const offered = new Set<string>();
+      const once = members.filter(m => (offered.has(m.path) ? false : (offered.add(m.path), true)));
+      // the properties a process derives on it — an order's dispatch lag in days — read as any of its numbers (2026-12-03:
+      // Fulfilment Ops Command averages them by week, and the setup offered none)
+      const derivedProps: EntityField[] = (type.derived?.properties ?? []).filter(d => d.usable)
+        .map(d => ({ path: d.name, label: propertyLabel("", d.name), role: "measure", type: "DOUBLE", unit: "" }));
+      return { fields: [...own(type.properties), ...derivedProps, ...linked.flat()], members: once, segments: [...new Set([...(type.segments ?? []), ...derived, ...overdue])],
         links: toOne.map(l => ({ name: l.name, to: l.to })), offeredFor: Object.fromEntries(links.map(l => [l.to, l.name])),
         reaches: type.links.filter(l => l.traversable).map(l => ({ name: l.name, to: l.to, toName: l.to_name || words(l.to), kind: l.kind })) };
     })();
@@ -151,7 +193,7 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
   return p;
 }
 
-function useEntityFields(entity: string | undefined, connectionId: string, schema?: string): EntityFields | { problem: string } | null {
+export function useEntityFields(entity: string | undefined, connectionId: string, schema?: string): EntityFields | { problem: string } | null {
   // what was read is kept with what it was read for, so another entity chosen shows nothing until its own is read
   const id = entity ? `${connectionId}/${schema ?? ""}/${entity}` : "";
   const [got, setGot] = useState<{ id: string; out: EntityFields | { problem: string } } | null>(null);
@@ -168,7 +210,7 @@ function useEntityFields(entity: string | undefined, connectionId: string, schem
 
 // ── the fields a setup is made of ────────────────────────────────────────────────────────────────────────────────────
 
-function Row({ label, right, hint, children, testid }: { label: string; right?: ReactNode; hint?: ReactNode; children: ReactNode; testid?: string }) {
+export function Row({ label, right, hint, children, testid }: { label: string; right?: ReactNode; hint?: ReactNode; children: ReactNode; testid?: string }) {
   return (
     <div data-testid={testid} style={{ display: "flex", flexDirection: "column", gap: 6, padding: "10px 14px" }}>
       <div className="aug-label" style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
@@ -181,7 +223,7 @@ function Row({ label, right, hint, children, testid }: { label: string; right?: 
 }
 
 /** A person's words, kept when they leave the field or press Enter — and only when there are some. */
-function Words({ label, value, max, onSave, many, clearable, placeholder, rows = 5, rich }: {
+export function Words({ label, value, max, onSave, many, clearable, placeholder, rows = 5, rich }: {
   label: string; value: string; max: number; onSave: (v: string) => void; many?: boolean;
   /** Emptied, it saves "" (the prop goes back to unset) where a name may not be emptied. */
   clearable?: boolean; placeholder?: string; rows?: number;
@@ -541,7 +583,7 @@ function GlobalFilterSetup({ p, connectionId, set, spec, onChange }: { p: Props;
   );
 }
 
-function Pick({ label, value, options, onPick, none, disabled }: {
+export function Pick({ label, value, options, onPick, none, disabled }: {
   label: string; value: string; options: { value: string; label: string }[]; onPick: (v: string) => void; none?: string; disabled?: boolean;
 }) {
   return (
@@ -570,9 +612,9 @@ export function fieldsFor(ef: EntityFields, chosen: (string | null | undefined)[
     return swap.has(pre) ? { ...f, path: `${swap.get(pre)}${f.path.slice(pre.length)}` } : f;
   });
 }
-const asOptions = (fs: EntityField[]) => fs.map(f => ({ value: f.path, label: fieldLabel(f) }));
+export const asOptions = (fs: EntityField[]) => fs.map(f => ({ value: f.path, label: fieldLabel(f) }));
 /** A path the setup names that the entity no longer offers is still shown, as itself, so nothing reads as lost. */
-const keeping = (opts: { value: string; label: string }[], ...paths: (string | null | undefined)[]) =>
+export const keeping = (opts: { value: string; label: string }[], ...paths: (string | null | undefined)[]) =>
   [...opts, ...paths.filter((p): p is string => !!p && !opts.some(o => o.value === p)).map(p => ({ value: p, label: words(p) }))];
 
 const TONE_WORDS: Record<string, string> = { good: "Good", warn: "Watch", bad: "Bad", info: "Note", neutral: "Plain" };
@@ -682,7 +724,7 @@ function TableSetup({ p, ef, set, noun }: { p: Props; ef: EntityFields; set: (pa
 }
 
 /** The measure of a figure or a chart: what it counts or adds up, of which property, and how it is written. */
-function MeasureRows({ p, ef, aggs, set, note }: {
+export function MeasureRows({ p, ef, aggs, set, note }: {
   p: Props; ef: EntityFields; aggs: readonly string[]; set: (patch: Props, note: string) => void; note: string;
 }) {
   const agg = String(p.agg ?? "count");
@@ -805,6 +847,26 @@ function MetricBreakdownSetup({ p, connectionId, schema, set }: {
   );
 }
 
+/** Arc CA, one canvas — a custom app placed as a piece: which of the person's apps it draws, and what it is called here.
+ *  Its parts are changed in the app's own Edit, which keeps it as its next version — this piece always draws the newest. */
+function CustomAppSetup({ p, connectionId, set }: { p: Props; connectionId: string; set: (patch: Props, note: string) => void }) {
+  const [apps, setApps] = useState<{ value: string; label: string }[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    listDashboards(connectionId).then(l => { if (alive) setApps(standingApps(l).map(a => ({ value: a.id, label: a.title }))); }).catch(() => { if (alive) setApps([]); });
+    return () => { alive = false; };
+  }, [connectionId]);
+  return (
+    <>
+      <Row label="Label"><Words label="Label" value={String(p.label ?? "")} max={MAX_LABEL} onSave={v => set({ label: v }, "a custom app's label written by hand")} /></Row>
+      <Row label="App" hint="Its parts — their data, their charts, their settings — are changed in the app's own Edit, in the Apps area; this module draws its newest kept version.">
+        <Pick label="App" value={String(p.app ?? "")} options={keeping(apps ?? [], p.app as string)}
+          onPick={v => set({ app: v, label: apps?.find(a => a.value === v)?.label ?? p.label }, "a custom app chosen by hand")} />
+      </Row>
+    </>
+  );
+}
+
 function BreakdownSetup({ p, ef, set }: { p: Props; ef: EntityFields; set: (patch: Props, note: string) => void }) {
   const fields = fieldsFor(ef, [p.by as string]);
   const categories = fields.filter(isCategory);
@@ -859,7 +921,7 @@ function FiltersSetup({ p, ef, set }: { p: Props; ef: EntityFields; set: (patch:
   return (
     <>
       <Row label="Filters by" right={`${list.length} of ${MAX_FILTERS}`} testid="setup-filters"
-        hint="Each reader's clicks are their own, and narrow every piece over the same objects.">
+        hint="Each reader's clicks are their own, and narrow every module over the same objects.">
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
           {withUniqueKeys(list, f => f.path).map(([key, f], i) => (
             <li key={key} className="aug-fs-sm" style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--t1)" }}>
@@ -1149,7 +1211,10 @@ function Fold({ label, testid, children }: { label: string; testid?: string; chi
 
 /** With nothing chosen, the dashboard's own setup (the dashboards study, R6, 2026-11-18): its name, what it holds, the
  *  way to its layout, and the keys. */
-function DashboardSetup({ spec, onChange, onOpenLayout, release }: { spec: DashboardSpec; onChange: Change; onOpenLayout?: () => void; release?: string | null }) {
+function DashboardSetup({ spec, onChange, onOpenLayout, release, data }: { spec: DashboardSpec; onChange: Change; onOpenLayout?: () => void; release?: string | null;
+  /** Its queries, values and sets, each one a click from its setup and a + from a new one — the app screens' reference
+   *  (2026-12-03: Fields +, Parameters +, Variables + when nothing is chosen), the Variables pane's own list. */
+  data?: ReactNode }) {
   const root = spec.root;
   const top = spec.elements[root];
   const count = (types: string[]) => Object.values(spec.elements).filter(e => types.includes(e.type)).length;
@@ -1157,7 +1222,7 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release }: { spec: Dashb
     ["Datasets", Object.keys(spec.datasets ?? {}).length],
     ["Sections", count(["Section"])],
     ["Cards", count(["Card"])],
-    ["Pieces from the ontology", Object.values(spec.elements).filter(e => e.type.startsWith("Object") || e.type === "ProcessBoard").length],
+    ["Modules from the ontology", Object.values(spec.elements).filter(e => e.type.startsWith("Object") || e.type === "ProcessBoard").length],
     ["Notes and pictures", count(["Note", "Image"])],
     ["Variables", Object.keys(spec.sets ?? {}).length + Object.keys(spec.values ?? {}).length],
   ];
@@ -1168,7 +1233,7 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release }: { spec: Dashb
         <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Dashboard</div>
         <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{String(top?.props.title ?? "") || "This dashboard"}</div>
         <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 4, lineHeight: 1.45 }}>
-          Nothing is chosen: this is the dashboard's own setup. Choose a piece on the dashboard to set it up; its size moves
+          Nothing is chosen: this is the dashboard's own setup. Choose a module on the dashboard to set it up; its size moves
           one grade at a time — drag an edge or a corner, or Alt and the arrow keys.
         </div>
       </div>
@@ -1198,17 +1263,14 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release }: { spec: Dashb
       )}
       {release && (
         <Row label="Ontology release" testid="setup-release">
-          <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>Its pieces read release {release}, the one it was composed against.</span>
+          <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>Its modules read release {release}, the one it was composed against.</span>
         </Row>
       )}
+      {data && <div data-testid="setup-data" style={{ padding: "4px 8px 0" }}>{data}</div>}
       <Row label="What it holds">
-        <div style={{ display: "flex", flexDirection: "column", borderRadius: "var(--r2)" }}>
-          {holds.map(([what, n], i) => (
-            <div key={what} className="aug-fs-sm" style={{ display: "flex", justifyContent: "space-between", padding: "6px 10px",
-              borderTop: i ? "1px solid var(--b0)" : undefined }}>
-              <span style={{ color: "var(--t2)" }}>{what}</span><span style={{ fontVariantNumeric: "tabular-nums" }}>{n}</span>
-            </div>
-          ))}
+        {/* one line of what it holds, the pieces each a line of the layout */}
+        <div className="aug-fs-sm" data-testid="setup-holds" style={{ color: "var(--t2)", lineHeight: 1.6 }}>
+          {holds.filter(([, n]) => n > 0).map(([what, n]) => `${what} ${n}`).join(" · ") || "Nothing yet"}
         </div>
         {onOpenLayout && (
           <Button size="xs" variant="ghost" data-testid="setup-open-layout" onClick={onOpenLayout} style={{ alignSelf: "flex-start" }}>
@@ -1225,8 +1287,10 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release }: { spec: Dashb
 
 // ── the panel ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function PieceSetup({ spec, selected, onChange, connectionId, schema, cardTitle, entityTitle, cardSetup, cardChart, cardSql, onOpenLayout, cardDates, cardHolds, release }: {
+export function PieceSetup({ spec, selected, onChange, connectionId, schema, cardTitle, entityTitle, cardSetup, cardChart, cardSql, onOpenLayout, cardDates, cardHolds, release, dataList }: {
   spec: DashboardSpec;
+  /** With nothing chosen, the canvas's queries, values and sets (the Variables pane's list). */
+  dataList?: ReactNode;
   /** The ontology release its pieces read, when it is the one the dashboard was composed against. */
   release?: string | null;
   /** v17 — what a placed card holds that its panel offers to draw: number columns, and fields whose values it colours. */
@@ -1256,7 +1320,7 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
   const entity = el && (own || SET_READERS.includes(el.type as PieceName))
     ? (!own && read && !isRefused(read) ? read.entity : String(el.props.entity ?? "")) : undefined;
   const ef = useEntityFields(entity, connectionId, schema);
-  if (!selected || !el) return <DashboardSetup spec={spec} onChange={onChange} onOpenLayout={onOpenLayout} release={release} />;
+  if (!selected || !el) return <DashboardSetup spec={spec} onChange={onChange} onOpenLayout={onOpenLayout} release={release} data={dataList} />;
   const k = selected;
   const p = el.props as Props;
   const set = (patch: Props, note: string) => onChange(setProps(spec, k, patch), note);
@@ -1292,8 +1356,8 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
                 options={tabsOf(spec).map(t => ({ value: t.key, label: t.label }))} onPick={v => onChange(moveSectionTo(spec, k, v), "a section moved by hand")} />
             </Row>
           )}
-          <Row label="Laid out" hint={p.grid ? "Twelve columns, and rows of 40 px: each piece moves one grade at a time."
-            : "By size. Resize anything in it and it moves onto the twelve-column grid, each piece keeping its room."}>
+          <Row label="Laid out" hint={p.grid ? "Twelve columns, and rows of 40 px: each module moves one grade at a time."
+            : "By size. Resize anything in it and it moves onto the twelve-column grid, each module keeping its room."}>
             <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{p.grid ? "On the grid" : `${p.columns ?? "Up to 4"} columns`}</span>
           </Row>
         </>
@@ -1382,6 +1446,10 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
       {needsFields && el.type === "ObjectChart" && fieldsBody(f => <ChartSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectBreakdown" && fieldsBody(f => <BreakdownSetup p={p} ef={f} set={set} />)}
       {el.type === "MetricBreakdown" && <MetricBreakdownSetup p={p} connectionId={connectionId} schema={schema} set={set} />}
+      {el.type === "CustomApp" && <CustomAppSetup p={p} connectionId={connectionId} set={set} />}
+      {el.type === "QueryView" && <QueryViewSetup p={p} spec={spec} connectionId={connectionId} set={set} />}
+      {el.type === "ScenarioInputs" && <ScenarioInputsSetup p={p} set={patch => set(patch as Props, "how many scenarios a reader saves")} />}
+      {el.type === "ScenarioCompare" && <ScenarioCompareSetup p={p} spec={spec} set={patch => set(patch as Props, "what the scenarios are compared on")} />}
       {needsFields && el.type === "ObjectFilters" && fieldsBody(f => <FiltersSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectList" && fieldsBody(f => <ListSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectMap" && fieldsBody(f => <MapSetup p={p} ef={f} set={set} />)}

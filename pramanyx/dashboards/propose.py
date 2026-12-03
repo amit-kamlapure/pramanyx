@@ -598,9 +598,26 @@ def options(home: Home, schema: Optional[str] = None) -> dict:
         # The receipt by a model found this cap stated nowhere a writer reads: two of ten
         # first drafts made 19 and 17 cards against it.
         "limits": {"new_cards": MAX_NEW_CARDS},
+        # Arc CA, the model composes — what a named query may read (the custom app builder's own catalog), and the
+        # custom apps the person has, which a dashboard may place
+        "catalog": _catalog_words(home.connection_id, schema),
+        "custom_apps": [{"id": a["dashboard_id"], "title": a["title"]} for a in _versions.of_person(home.connection_id, home.owner)
+                        if a.get("kind") == _versions.CUSTOM_APP and not a.get("retired")],
         "how_to_write_one": text,
         "summary": HOW_TO_DRAFT,
     }
+
+
+def _catalog_words(connection_id: str, schema: Optional[str]) -> str:
+    """What a named query may read — entities, their properties and links, the governed metrics — in the words the custom
+    app builder reads it in; "" when it cannot be read, so a draft falls back to the cards it may make."""
+    try:
+        from pramanyx.apps.build import catalog_words
+        return catalog_words(connection_id, schema)
+    except Exception as exc:  # noqa: BLE001 — a draft is still made from its cards
+        tolerate(exc, "the catalog a dashboard's queries read could not be read", counter="dashboards.draft.catalog",
+                 conn_id=connection_id)
+        return ""
 
 
 # ── staging ──────────────────────────────────────────────────────────────────────────────────
@@ -712,6 +729,9 @@ def draft(home: Home, *, mode: str, spec: Any = None, patches: Any = None, cards
         verdict = _validate.check_spec_for_home(
             final, home, also_known=[*ids.values(), *refused_names],
             say_unknown=_undeclared(home, schema, named))
+        # Arc CA, the model composes — each named query is run as a card is, and each view held to what its query returns
+        from pramanyx.dashboards import canvas_queries
+        refusals.extend(canvas_queries.check(home.connection_id, final, schema=schema))
         if verdict.status == _validate.NOT_CHECKED:
             return Drafted(refusals=verdict.sentences, not_checked=True)
         if not verdict.accepted:

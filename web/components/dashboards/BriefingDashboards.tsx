@@ -27,6 +27,7 @@
  * what is chosen, the rail folded to its icons until Done. Every change there is drawn at once and kept as one version
  * a moment after a burst of them, with undo and redo. No model; a change asked in words is the one exception, as here.
  */
+import { forgetAnswers } from "@/components/dashboards/QueryViewPiece";
 import { DASHBOARD_CHANGED } from "@/components/chat/DashboardChangeCard";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
@@ -38,15 +39,18 @@ import { DashboardBuilder, EditBar, type CanvasTools } from "@/components/dashbo
 import { cardHolds as holdsOf } from "@/lib/dashboards/cardHolds";
 import type { QueryShown } from "@/lib/api";
 import { ComposedDashboard, type DashboardDoors, type PeriodDoor, type ReadState } from "@/components/dashboards/ComposedDashboard";
+import { CustomAppView } from "@/components/apps/CustomAppView";
+import { NewCustomApp } from "@/components/apps/NewCustomApp";
 import { FindingPicker } from "@/components/dashboards/FindingPicker";
 import { ObjectDashboardStarter } from "@/components/dashboards/ObjectDashboardStarter";
 import { PackTemplatePicker } from "@/components/dashboards/PackTemplatePicker";
 import { OntologyPieceComposer } from "@/components/dashboards/OntologyPieceComposer";
 import { PiecePicker, type HandOff } from "@/components/dashboards/PiecePicker";
+import { useKeepPreview } from "@/components/dashboards/useKeepPreview";
 import { PLACE_SIZE, PLACE_WORDS, intoBox, madeIn, type PlaceKind, type PlacedBox } from "@/lib/dashboards/placing";
 import { QuerySetup } from "@/components/dashboards/QuerySetup";
 import { PinStrip, numberOf } from "@/components/dashboards/PinStrip";
-import { DashboardHome } from "@/components/dashboards/DashboardHome";
+import { DashboardHome, useAppStars } from "@/components/dashboards/DashboardHome";
 import { homeItems, modifiedWords } from "@/lib/dashboards/homeList";
 import { askToOpenDashboard, dashboardToOpenKey } from "@/lib/dashboards/start";
 import { METRICS_DASHBOARD, MetricsDashboard } from "@/components/dashboards/MetricsDashboard";
@@ -201,7 +205,10 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
   onChart: (cardId: string, title: string, dataset: string) => void;
 }) {
   // a chart is built on the dashboard's data (the user, 2026-11-19); every other piece a chart box may be is one click away
-  const [others, setOthers] = useState(false);
+  // a piece dragged in from the palette opens on that piece; only a chart of the dashboard's data opens on its data
+  // a canvas of queries and no data sets: a chart is a view of one of its queries, placed at once (2026-12-03)
+  const ofQueries = box.kind === "chart" && !box.piece && Object.keys(spec.queries ?? {}).length > 0 && !Object.keys(spec.datasets ?? {}).length;
+  const [others, setOthers] = useState(!!box.piece || ofQueries);
   return (
     <div data-testid="place-setup" data-kind={box.kind} style={{ display: "flex", flexDirection: "column" }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "12px 14px 4px" }}>
@@ -232,7 +239,8 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
               </Button>
             </div>
           )}
-          <PiecePicker key={`${box.section}:${box.x}:${box.y}:${box.kind}`} spec={spec} section={box.section} only={box.kind}
+          <PiecePicker key={`${box.section}:${box.x}:${box.y}:${box.kind}:${box.piece ?? ""}`} spec={spec} section={box.section} only={box.piece ? "all" : box.kind}
+            start={box.piece ?? (ofQueries ? "QueryView" : undefined)}
             connectionId={connectionId} schema={schema} onPlace={onPlace} onHandOff={onHandOff} onClose={onCancel} />
         </>
       ) : (
@@ -570,7 +578,7 @@ function NewDashboard({ connectionId, schema, sym, onKept, onClose, onBusy }: {
             </Button>
             <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>
               {!name.trim() ? "Name it." : !purpose.trim() ? "Say what it is for — it becomes the dashboard's first note."
-                : "Then add cards, findings and pieces from the toolbar. No model is asked."}
+                : "Then add cards, findings and modules from the toolbar. No model is asked."}
             </span>
           </span>
         </div>
@@ -809,10 +817,12 @@ function periodOpensOn(spec: unknown): string | null {
   return typeof o === "string" && o ? o : null;
 }
 
-function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, chosenRange, onRange, onStarted }: {
+function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, chosenRange, onRange, onStarted, onDraft }: {
   connectionId: string; schema?: string; owner: string; dashboardId: string;
   range: BriefingRange | null; chosenRange: RangeChoice; onRange: (c: RangeChoice) => void;
   onStarted: (dashboardId: string) => void;
+  /** Its owner's way back from the version their readers read to their own draft. */
+  onDraft?: () => void;
 }) {
   const [data, setData] = useState<SharedDashboard | null>(null);
   const [cards, setCards] = useState<CardState[]>([]);
@@ -883,9 +893,13 @@ function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, 
         <Button size="xs" variant="ghost" data-testid="ask-about-dashboard" style={{ marginLeft: "auto" }} onClick={() => {
           if (subject) askAbout(subject);
         }}>Ask about this dashboard</Button>
-        <Button size="xs" variant="secondary" disabled={busy} onClick={() => void start()}>
-          Start my dashboard from this
-        </Button>
+        {onDraft ? (
+          <Button size="xs" variant="secondary" data-testid="dashboard-back-to-draft" onClick={onDraft}>Back to your draft</Button>
+        ) : (
+          <Button size="xs" variant="secondary" disabled={busy} onClick={() => void start()}>
+            Start my dashboard from this
+          </Button>
+        )}
       </div>
       {data.ontology && <PinStrip pin={data.ontology} spec={sharedSpec} />}
       <ComposedDashboard spec={sharedSpec} cards={cards} host={host} doors={doors} sym={data.currency_symbol || "$"}
@@ -934,6 +948,11 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<DashboardKept | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  // Arc CA — a custom app's Inspect, beside its page
+  const [inspecting, setInspecting] = useState(false);
+  const [newAppOpen, setNewAppOpen] = useState(false);
+  // Arc CA — a custom app's Edit: pick a part on the page and say what to change
+  const [appEditing, setAppEditing] = useState(false);
   // Arc AP-6 — building safely: what each element read (the checks chip), the group the builder previews the dashboard
   // as, the groups it may preview as, and what the object door said a preview withholds
   const [checks, setChecks] = useState<Record<string, ReadState>>({});
@@ -1073,6 +1092,14 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     readCertifications("dashboard", connectionId).then(m => { if (!cancelled) setCertified(m); }).catch(() => { if (!cancelled) setCertified({}); });
     return () => { cancelled = true; };
   }, [connectionId, tick]);
+
+  // back on the home from an app, its list is read again: what changed while the app was open — its picture, its name, a
+  // new version — is what its card shows (2026-12-03: a picture taken a moment before showed the layout still)
+  const wasOpen = useRef("");
+  useEffect(() => {
+    if (wasOpen.current && !chosen) reload();
+    wasOpen.current = chosen;
+  }, [chosen, reload]);
 
   // the board study — what this reader chose by clicking a mark, kept in their browser for the dashboard open
   const fx = useDashboardFocus(chosen && chosen !== METRICS_DASHBOARD && !chosen.startsWith("shared:") ? `${connectionId}:${chosen}` : null);
@@ -1244,7 +1271,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
 
   // Arc AP-1 — read first: a dashboard being read offers its reader's own doors only, and the builder all of them, each
   // change kept through `change` so that it can be undone
-  const readDoors = useMemo<DashboardDoors>(() => ({ onRefresh: refreshOne, onOpenSource, onEvidence }), [refreshOne, onOpenSource, onEvidence]);
+  // what each piece read is counted as the page is read too: its picture is taken once all have (`useKeepPreview`)
+  const readDoors = useMemo<DashboardDoors>(() => ({ onRefresh: refreshOne, onOpenSource, onEvidence, onReadState }),
+    [refreshOne, onOpenSource, onEvidence, onReadState]);
   const editDoors = useMemo<DashboardDoors>(() => {
     const on = (fn: (s: DashboardSpec) => DashboardSpec, note: string) => { if (current) change(fn(current), note); };
     return {
@@ -1304,7 +1333,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // An open dashboard's way back to the home, named by where it goes: "‹ Dashboards" before its title.
   useChromeBack(newOpen ? () => { if (!newBusy) setNewOpen(false); } : chosen && !editing ? () => choose("") : null);
   usePageChrome(editing && inShell ? { bare: true, noScope: true } : {
-    title: newOpen ? "New dashboard" : chosen ? openTitle : "Dashboards",
+    title: newOpen ? "New dashboard" : newAppOpen ? "New app" : chosen ? openTitle : "Apps",
     // an open dashboard takes the row under its title; the Metrics page keeps its period there
     ...(chosen && chosen !== METRICS_DASHBOARD ? { noScope: true } : {}),
     ...(chosen ? { trail: [openTitle ?? chosen] } : {}),
@@ -1318,12 +1347,31 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
         : undefined,
   });
 
+  // a favourite, as the Apps list keeps it (`useAppStars`)
+  const { stars: starredApps, toggleStar } = useAppStars(connectionId);
+  const kept = data?.cockpit;
+  const appName = titleOfSpec(kept?.spec) || (kept as { app?: { title?: string } } | undefined)?.app?.title || chosen;
+  const starred = !!chosen && starredApps.includes(chosen);
+  // a favourite, as in the Apps list — the reference's star beside the name, on a canvas and on a written page alike
+  const starDoor = (
+    <Button size="icon-xs" variant="ghost" data-testid="dashboard-star" aria-pressed={starred}
+      aria-label={starred ? `Take ${appName} off your favorites` : `Add ${appName} to your favorites`}
+      title={starred ? "In your favorites" : "Add to your favorites"} onClick={() => toggleStar(chosen)}>
+      <Icon name={starred ? "starred" : "star"} size={14} />
+    </Button>
+  );
+  // the person's picture of this app as they see it, once every piece has read and nothing is chosen (2026-12-03) — what
+  // its card in the Apps list shows, to them alone
+  const viewed = useRef<HTMLDivElement>(null);
+  const settled = !!data && !editing && !draft && !reading && !(fx.focus?.length) && Object.keys(checks).length > 0
+    && Object.values(checks).every(c => c.status !== "reading");
+  useKeepPreview(viewed, connectionId, openId, kept?.version ?? null, settled);
+
   if (list === null) {
-    return <div className="aug-fs-sm" data-testid="dashboards-loading" style={{ color: "var(--t3)", padding: "24px 32px" }}>Reading your dashboards…</div>;
+    return <div className="aug-fs-sm" data-testid="dashboards-loading" style={{ color: "var(--t3)", padding: "24px 32px" }}>Reading your apps…</div>;
   }
 
   const live = list.cockpits.filter(c => !c.retired);
-  const kept = data?.cockpit;
   const drawn = kept && !kept.retired && kept.spec != null;
   // Arc ED-4 — which version an App's readers read, and whether a change since is a draft
   const app = appWords(kept ?? { version: 0, published_to: [] });
@@ -1481,7 +1529,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           }}
           release={data.ontology?.current && data.ontology.pinned === data.ontology.current ? numberOf(data.ontology.current) : null}
           onAddPiece={(_section, what) => { shut(); setAsking(false); setBox(null); setPlaceKind(what === "filter" ? "filter" : "chart"); }}
-          placing={{ kind: placeKind, box, chosen: justPlaced, onPlaced: b => { setPlaceKind(null); setBox(b); }, onCancel: () => setPlaceKind(null), onBox: () => {} }}
+          placing={{ kind: placeKind, box, chosen: justPlaced, onPlaced: b => { setPlaceKind(null); setBox(b); }, onCancel: () => setPlaceKind(null), onBox: () => {},
+            onArm: k => { shut(); setAsking(false); setBox(null); setPlaceKind(k); } }}
           checks={checks} tools={tools}
           cardReads={id => valuesRead(data.cards.find(c => c.id === id)?.sql)}
           queryCards={placedQueries(current, data.cards)}
@@ -1506,7 +1555,10 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           bar={(
             <EditBar saved={saved} onDone={done}
               picker={(
-                <SelectField aria-label="The dashboard being edited" value={chosen} onChange={e => choose(e.target.value, true)} style={{ maxWidth: 240 }}>
+                // the app's name as its title, as the app screens' reference titles an app being built (2026-12-03) — still
+                // the way to another app, opened from the name itself
+                <SelectField bespoke aria-label="The dashboard being edited" value={chosen} onChange={e => choose(e.target.value, true)}
+                  style={{ maxWidth: 420, fontSize: 18, fontWeight: 600, background: "transparent", boxShadow: "none", paddingLeft: 4, height: 34 }}>
                   {live.map(c => <option key={c.cockpit_id} value={c.cockpit_id}>{c.title || c.cockpit_id}</option>)}
                 </SelectField>
               )}
@@ -1628,7 +1680,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
                   <span className="aug-fs-sm" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                     <span style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <b style={{ fontWeight: 600 }}>Previewing as {groups.find(g => g.id === previewing)?.name ?? previewing}.</b>
-                      Each piece reads what you and a member of it may both see; nothing is run or changed.
+                      Each module reads what you and a member of it may both see; nothing is run or changed.
                       <Button size="xs" variant="ghost" onClick={() => previewAsGroup("")}>Stop previewing</Button>
                     </span>
                     {heldBack.length ? withUniqueKeys(heldBack, w => w).map(([k, w]) => (
@@ -1674,6 +1726,10 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     <span style={{ display: "inline-flex", gap: 6 }}>
       <ImportDashboard connectionId={connectionId} onRefused={setImportSaid}
         onImported={(id, title) => { setImportSaid([]); toast.success(`“${title}” read in.`); choose(id); reload(); }} />
+      <Button size="sm" variant="secondary" data-testid="custom-app-new-open" onClick={() => setNewAppOpen(true)}
+        title="Describe an app; it is composed from the platform's own components, each editable afterwards">
+        <Icon name="wand" size={14} /> New app
+      </Button>
       <Button size="sm" variant="default" data-testid="dashboard-new-open" onClick={openNew}><Icon name="plus" size={14} /> Create dashboard</Button>
     </span>
   );
@@ -1686,8 +1742,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // The ontology release the pieces read, said once beside the period (a dashboard's own strip speaks only to warn).
   const releaseChip = data?.ontology?.current ? (
     <Chip title={data.ontology.pinned && data.ontology.pinned !== data.ontology.current
-      ? `Its pieces read release ${numberOf(data.ontology.current)}; it was composed against ${numberOf(data.ontology.pinned)}`
-      : "The ontology release its pieces read, the one it was composed against"}>
+      ? `Its modules read release ${numberOf(data.ontology.current)}; it was composed against ${numberOf(data.ontology.pinned)}`
+      : "The ontology release its modules read, the one it was composed against"}>
       Ontology release {numberOf(data.ontology.current)}
       {data.ontology.pinned && data.ontology.pinned !== data.ontology.current ? ` · pinned ${numberOf(data.ontology.pinned)}` : ""}
     </Chip>
@@ -1700,7 +1756,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const viewDoors = (
     <>
       <Button size="xs" variant="ghost" data-testid="dashboard-edit" disabled={busy || reading}
-        title="Build this dashboard in place: its layout, each piece's setup, and sizes one grade at a time."
+        title="Build this dashboard in place: its layout, each module's setup, and sizes one grade at a time."
         onClick={() => { setShowHistory(false); setRefusal(null); setEditing(true); }}>
         <Icon name="edit" /> Edit
       </Button>
@@ -1734,12 +1790,55 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     </>
   );
 
+  // Arc CA — a custom app's title-row doors: Inspect, Publish, and ⋯ for History, Read again and Retire. It has no Edit: its
+  // page is written whole by a model, and changed by asking for it again.
+  const customDoors = (
+    <>
+      <Button size="xs" variant={appEditing ? "secondary" : "ghost"} data-testid="custom-app-edit-open" aria-pressed={appEditing}
+        title="Change the app: click a part of it, or say what to change about the whole of it"
+        onClick={() => { setAppEditing(v => !v); setInspecting(false); }}>
+        <Icon name="edit" /> Edit
+      </Button>
+      <Button size="xs" variant={inspecting ? "secondary" : "ghost"} data-testid="custom-app-inspect-open" aria-pressed={inspecting}
+        title="What the page asks the platform, its parts, its test and the prompt it was written from"
+        onClick={() => { setInspecting(v => !v); setAppEditing(false); }}>
+        <Icon name="viewdetail" /> Inspect
+      </Button>
+      <Button size="xs" variant="default" disabled={busy} data-testid="dashboard-publish-view" aria-expanded={publishing}
+        title={app.title || "Share this app, as it stands, with a group you belong to or a role you hold. It must have passed its test."}
+        onClick={() => setPublishing(p => !p)}>
+        <Icon name="send" /> {(kept?.published_to?.length ?? 0) > 0 ? "Published…" : "Publish…"}
+      </Button>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          <Button size="icon-xs" variant="ghost" aria-label="More for this app" data-testid="dashboard-more">
+            <Icon name="morev" size={14} />
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content size="1" align="end">
+          <DropdownMenu.Item data-testid="dashboard-read-again" disabled={busy} onSelect={reload}>Read again</DropdownMenu.Item>
+          <DropdownMenu.Separator />
+          <DropdownMenu.Item onSelect={() => setRetiring(true)} data-testid="dashboard-retire-open-view">Retire this app…</DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+    </>
+  );
+
+  if (newAppOpen) {
+    return (
+      <div data-testid="briefing-dashboards" data-dashboard-ground="" style={{ flex: 1, minHeight: 0, overflow: "auto", background: "var(--bg-0)" }}>
+        <NewCustomApp connectionId={connectionId} schema={schema} onClose={() => setNewAppOpen(false)}
+          onBuilt={id => { setNewAppOpen(false); choose(id); reload(); }} />
+      </div>
+    );
+  }
+
   if (newOpen) {
     return (
       <div data-testid="briefing-dashboards" data-dashboard-ground="" style={{ flex: 1, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", background: "var(--bg-0)" }}>
         {!inShell && (
           <Button size="xs" variant="ghost" data-testid="dashboard-new-back" disabled={newBusy} style={{ alignSelf: "flex-start", margin: "10px 0 0 12px" }} onClick={() => setNewOpen(false)}>
-            <Icon name="chevl" size={13} /> Dashboards
+            <Icon name="chevl" size={13} /> Apps
           </Button>
         )}
         <NewDashboard connectionId={connectionId} schema={schema} onClose={() => setNewOpen(false)} onBusy={setNewBusy}
@@ -1759,7 +1858,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
       {/* Outside the app there is no title row to carry the way back. */}
       {chosen && !inShell && (
         <Button size="xs" variant="ghost" data-testid="dashboards-back" style={{ marginBottom: 10 }} onClick={() => choose("")}>
-          <Icon name="chevl" size={13} /> Dashboards
+          <Icon name="chevl" size={13} /> Apps
         </Button>
       )}
 
@@ -1796,7 +1895,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
             </div>
           )}
           <DashboardHome connectionId={connectionId} onOpen={choose}
-            items={homeItems(connectionId, list.person, live, shared, certified, METRICS_DASHBOARD)}>
+            items={homeItems(connectionId, list.person, live, shared, certified, METRICS_DASHBOARD, list.previews ?? {})}>
             {live.length === 0 && <div style={{ marginTop: 14 }}>{noneYet}</div>}
           </DashboardHome>
         </>
@@ -1807,7 +1906,28 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
         <SharedDashboardView connectionId={connectionId} schema={schema}
           owner={chosen.slice("shared:".length, chosen.lastIndexOf("/"))} dashboardId={chosen.slice(chosen.lastIndexOf("/") + 1)}
           range={null} chosenRange={chosenRange} onRange={setChosenRange}
-          onStarted={id => { choose(id); reload(); }} />
+          onStarted={id => { choose(id); reload(); }}
+          onDraft={list && chosen.slice("shared:".length, chosen.lastIndexOf("/")) === list.person
+            ? () => choose(chosen.slice(chosen.lastIndexOf("/") + 1)) : undefined} />
+      ) : data && kept && kept.kind === "custom_app" && !kept.retired && openId === chosen ? (
+        <>
+          {inShell ? (
+            <>
+              <ChromeFacts>
+                {starDoor}
+                <span data-testid="dashboard-facts" title={`Version ${kept.version}`}>Custom app · updated {keptWords(kept.kept_at)}</span>
+              </ChromeFacts>
+              <ChromeActions>{customDoors}</ChromeActions>
+            </>
+          ) : (
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 4, marginBottom: 6 }}>{customDoors}</div>
+          )}
+          {retireConfirm}
+          {composers}
+          <CustomAppView connectionId={connectionId} appId={chosen} kept={kept} history={data.history ?? []}
+            inspecting={inspecting} onCloseInspect={() => setInspecting(false)} onChanged={reload}
+            editing={appEditing} onCloseEdit={() => setAppEditing(false)} />
+        </>
       ) : drawn && data ? (
         <>
           {/* The dashboard's own bar: its period, then History and Edit. Inside the app they all go to the title row, so the
@@ -1815,10 +1935,27 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           {inShell ? (
             <>
               <ChromeFacts>
+                {starDoor}
                 <span data-testid="dashboard-facts"
                   title={`Owner ${data.owner === "default" || data.owner === "local" ? "you" : person(data.owner)} · version ${kept.version}${readAt ? ` · last read ${utcDayWords(readAt, true)}` : ""}`}>
                   Updated {keptWords(kept.kept_at)}
                 </span>
+                {/* the app screens' reference (2026-12-03): when its data was read, and a door to read it again; and, once
+                    published, the version its readers read — opened as they read it */}
+                {readAt && (
+                  <Button size="xs" variant="ghost" data-testid="dashboard-read-at" disabled={busy || reading}
+                    onClick={() => { forgetAnswers(); void reload(); }}
+                    title="Read every module again, now">
+                    <Icon name="refresh" size={12} /> Read {keptWords(readAt)}
+                  </Button>
+                )}
+                {app.readersSee !== null && (
+                  <Button size="xs" variant="ghost" data-testid="dashboard-view-published"
+                    title={`Version ${app.readersSee}, as its readers read it${app.draft ? " — what you kept since is a draft" : ""}`}
+                    onClick={() => choose(`shared:${data.owner}/${chosen}`)}>
+                    View published
+                  </Button>
+                )}
                 {certMark}
               </ChromeFacts>
               <ChromeActions>{viewDoors}</ChromeActions>
@@ -1855,7 +1992,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
               pointer, and a second tick in a filter landed on Select all). The note floats over the cards, the cards alone dim
               and wait, and the filters stay in reach for the next choice. */}
           <div style={{ display: "flex", gap: 16, alignItems: "flex-start", minWidth: 0 }}>
-          <div aria-busy={reading || undefined} data-reading={reading || undefined} style={{ position: "relative", flex: 1, minWidth: 0 }}>
+          <div ref={viewed} aria-busy={reading || undefined} data-reading={reading || undefined} style={{ position: "relative", flex: 1, minWidth: 0 }}>
             {reading && (
               <Loading what="the cards"
                 style={{ position: "absolute", top: 6, left: "50%", transform: "translateX(-50%)", zIndex: 5, padding: "4px 10px",

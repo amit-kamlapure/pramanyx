@@ -45,7 +45,9 @@ SYSTEM = (
     "You draft ONE dashboard for a person's Briefing, for the area of the business they name. "
     "Call draft_dashboard with op options first. Then call it with op new: the whole spec, and the "
     "cards it creates. Title the dashboard after the area in a few of the person's words. Choose only records "
-    "that bear on the area. When nothing the connection offers measures it, draft nothing and say "
+    "that bear on the area. Where no card fits, name queries over the catalog and draw them as views, and give the view a "
+    "reader picks from a filter click (how_to_write_one says how). When nothing the connection offers measures it, draft "
+    "nothing and say "
     "so in one sentence. When a draft is refused, repair every point and draft again. When one is "
     "staged, stop."
 )
@@ -199,7 +201,7 @@ def draft_for_area(connection_id: str, owner: str, area: str, *, schema: Optiona
                 nothing="The model drafted no dashboard for this area, and gave no reason.")
 
 
-async def _told(run: Callable[[Hear, threading.Event], dict]) -> AsyncIterator[str]:
+async def stream_of(run: Callable[[Hear, threading.Event], dict]) -> AsyncIterator[str]:
     """A model run as a stream of `data:` records, so a person can see the work happening (the user, 2026-11-18: "user needs
     to have a clear visual that the dashboard request is actually happening"). The run has a thread of its own, reading as
     the person who asked. When they leave or press Stop, this is cancelled and the model is asked nothing more. Every stream
@@ -239,14 +241,14 @@ async def _told(run: Callable[[Hear, threading.Event], dict]) -> AsyncIterator[s
 def draft_frames(connection_id: str, owner: str, area: str, *, schema: Optional[str] = None,
                  provider: Any = None) -> AsyncIterator[str]:
     """A new dashboard's draft, told as it is made."""
-    return _told(lambda hear, stop: draft_for_area(connection_id, owner, area, schema=schema, provider=provider,
+    return stream_of(lambda hear, stop: draft_for_area(connection_id, owner, area, schema=schema, provider=provider,
                                                    hear=hear, stop=stop))
 
 
 def change_frames(connection_id: str, owner: str, dashboard_id: str, words: str, *, schema: Optional[str] = None,
                   target: Optional[str] = None, provider: Any = None) -> AsyncIterator[str]:
     """A change to a dashboard that stands, told as it is drafted. What comes back still waits for the person's own Allow."""
-    return _told(lambda hear, stop: edit_in_words(connection_id, owner, dashboard_id, words, schema=schema, provider=provider,
+    return stream_of(lambda hear, stop: edit_in_words(connection_id, owner, dashboard_id, words, schema=schema, provider=provider,
                                                   target=target, hear=hear, stop=stop))
 
 

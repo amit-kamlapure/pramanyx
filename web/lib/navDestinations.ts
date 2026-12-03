@@ -60,7 +60,7 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
   ] },
   { id: "analyze", icon: "chart", label: "Analyze", sections: [
     { id: "builder",      label: "SQL Editor",   icon: "sql" },
-    { id: "dashboards",   label: "Dashboards",   icon: "gauge", blurb: "Your own dashboards — the cards you keep watching" },
+    { id: "dashboards",   label: "Apps",         icon: "apps", blurb: "Your apps — the dashboards you keep watching, and custom apps written for you" },
     { id: "spreadsheets", label: "Spreadsheets", icon: "table" },
   ] },
   { id: "define", icon: "node", label: "Define", sections: [

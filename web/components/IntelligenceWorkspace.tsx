@@ -78,7 +78,7 @@ const LAYERS: WorkspaceLayer<IntelLayer>[] = [
 
 // Arc CT-7 — the person's dashboards, beside the Briefing: the Briefing is the connection's, a
 // dashboard is the person's own. Never for a canvas, which is for questions and deep analysis.
-const DASHBOARD_LAYER: WorkspaceLayer<IntelLayer> = { id: "dashboards", icon: "gauge", label: "Dashboards", blurb: "Your own dashboards — the cards you keep watching" };
+const DASHBOARD_LAYER: WorkspaceLayer<IntelLayer> = { id: "dashboards", icon: "apps", label: "Apps", blurb: "Your apps — the dashboards you keep watching, and custom apps written for you" };
 
 type Props = {
   connectionId: string;

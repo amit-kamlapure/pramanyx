@@ -156,9 +156,12 @@ const TallyLine = createContext(false);
  * comes from (the label's `title` says so on hover). `tone` colours the value only when it means something:
  * amber — it needs a person; red — an adverse figure.
  */
-export function Figure({ label, value, sub, tone, title, onOpen, testId }: {
+export function Figure({ label, value, sub, tone, title, onOpen, testId, big = false }: {
   label: string; value: ReactNode; sub?: ReactNode; tone?: "amber" | "red"; title?: string;
   onOpen?: () => void; testId?: string;
+  /** A tile's figure (2026-12-03, the app screens' reference: "Unique Customers 499.99k"): its name is the tile's title
+   *  above it, so the number stands large and alone. */
+  big?: boolean;
 }) {
   const inline = useContext(TallyLine);
   const color = tone === "amber" ? "var(--amb4)" : tone === "red" ? "var(--red4)" : "var(--t1)";
@@ -175,11 +178,14 @@ export function Figure({ label, value, sub, tone, title, onOpen, testId }: {
   // The number first, its few words under it, the muted line after — on the page, not in a card (2026-11-20).
   const body = (
     <>
-      <span className="aug-fs-display" data-slot="figure-value" data-testid={testId ? `${testId}-value` : undefined} style={{ display: "block",
-        color, fontWeight: 600, lineHeight: 1.2, ...NUM }}>{value}</span>
-      <span className="aug-fs-sm" style={{ color: "var(--t2)", display: "block", marginTop: 4 }}>
-        {label}{onOpen && <span aria-hidden style={{ marginLeft: 4, display: "inline-flex", verticalAlign: "-1px", opacity: .7 }}><Icon name="chevr" size={11} /></span>}
-      </span>
+      {/* a tile's figure stood large is the scale's lead step (40px), never a size of its own */}
+      <span className={big ? "aug-fs-lead" : "aug-fs-display"} data-slot="figure-value" data-testid={testId ? `${testId}-value` : undefined} style={{ display: "block",
+        color, fontWeight: big ? 500 : 600, ...(big ? {} : { lineHeight: 1.15 }), ...NUM }}>{value}</span>
+      {(label || onOpen) && (
+        <span className="aug-fs-sm" style={{ color: "var(--t2)", display: "block", marginTop: 4 }}>
+          {label}{onOpen && <span aria-hidden style={{ marginLeft: 4, display: "inline-flex", verticalAlign: "-1px", opacity: .7 }}><Icon name="chevr" size={11} /></span>}
+        </span>
+      )}
       {sub != null && sub !== false && (
         <span className="aug-fs-xs" style={{ ...MUTED, ...ROW, gap: 6, lineHeight: 1.5, marginTop: 2 }}>{sub}</span>
       )}

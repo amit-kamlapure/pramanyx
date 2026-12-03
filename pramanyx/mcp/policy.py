@@ -57,6 +57,11 @@ TOOL_LEVELS: dict[str, Level] = {
     "explore": "run",
     "list_jobs": "read",
     "get_job": "read",
+    # 2026-12-02 — the tools held back from the list until a conversation needs them, added by group: a read.
+    "more_tools": "read",
+    # Arc CA — a custom app: its catalog and one call tried are reads; keeping the person's page (a draft no one reads
+    # until they publish it) is an act.
+    "app_build": "act",
     "cancel_job": "act",
     # The coworker plan, 2026-11-15 — a schedule set up from a sentence makes an automation (`schedule`, 2026-11-16,
     # which took `schedule_question`'s place): it changes what the platform does unattended, so it is an act, hidden
@@ -167,7 +172,8 @@ TOOL_AREAS: dict[str, str] = {
     "deck_of_answers": "catalog:read",
     # The person's own Drive through their own grant, as their memory is theirs: no one else's catalog.
     "search_my_drive": "analysis:run",
-    "list_findings": "catalog:read", "list_jobs": "catalog:read", "get_job": "catalog:read",
+    "list_findings": "catalog:read", "list_jobs": "catalog:read", "get_job": "catalog:read", "more_tools": "catalog:read",
+    "app_build": "analysis:run",
     "search_graph": "catalog:read", "describe_entity": "catalog:read", "get_table_health": "catalog:read",
     "list_areas": "catalog:read", "describe_area": "catalog:read",
     "list_trusted_queries": "catalog:read", "list_runs": "catalog:read", "inspect_run": "catalog:read",

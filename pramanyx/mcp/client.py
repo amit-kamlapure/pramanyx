@@ -294,6 +294,18 @@ class PramanyxClient:
                         continue
 
     # ── governed tools ──────────────────────────────────────────────────────────
+    # ── Arc CA, CP-3 — an app composed by the platform's composer, the same one the Apps area's New app uses ──
+    async def app_build(self, connection: str, request: str, app_id: str = "", block: str = "") -> dict:
+        # the composer tries its queries and checks its draft: minutes, on a warehouse that is slow
+        async with self._mk_client(timeout=900.0) as c:
+            try:
+                r = await c.post("/apps/compose", json={"connection_id": connection, "prompt": request, "app_id": app_id,
+                                                        "target": block},
+                                 params={"connection_id": connection})
+            except httpx.HTTPError as e:
+                raise PramanyxError(f"POST /apps/compose failed — is the Pramanyx API running at {self.base_url}? ({e})") from e
+        return self._unwrap(r, "/apps/compose")
+
     async def list_connections(self) -> list[dict]:
         conns = await self._get("/connections")
         out = []

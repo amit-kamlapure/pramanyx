@@ -147,6 +147,10 @@ def test_two_principals_with_different_grants_list_different_tools(client, held,
 
     from pramanyx.api import app
     monkeypatch.setattr(S, "_client", PramanyxClient(base_url="http://api", transport=httpx.ASGITransport(app=app)))
+    # the groups held back until a conversation asks (`mcp/server.py`, 2026-12-02), open: this is about the policy
+    import time as _t
+    from pramanyx.agent.tool_groups import GROUPS as _G
+    monkeypatch.setattr(S, "_opened", {g: _t.monotonic() for g in _G})
     reader_name, reader = _mint(client, areas=["catalog:read"])
     _, ledger = _mint(client, areas=["ledger:read", "ledger:write"])
     gate = S.http_app("the-shared-token", "127.0.0.1")

@@ -367,7 +367,7 @@ describe("the piece picker", () => {
     s.elements.cockpit.children.push("drawer");
     s.elements.drawer = { type: "Drawer", props: { title: "The order", opens_on: "chosen-order" }, children: [] };
     const { button, says, place } = pick(s, "drawer");
-    expect(says("Drawer")).toHaveTextContent("A drawer opens beside the page. It holds pieces, not a drawer.");
+    expect(says("Drawer")).toHaveTextContent("A drawer opens beside the page. It holds modules, not a drawer.");
     expect(says("ObjectTable")).not.toHaveTextContent("There is no section");
   });
 
@@ -400,13 +400,32 @@ describe("the piece picker", () => {
     // no Period: a dashboard's dates are its date filter's (the user, 2026-11-19)
     const kinds = optionsOf(screen.getByLabelText("What it is")).map(o => o.value);
     expect(kinds.filter(k => k.startsWith("GlobalFilter:")).length).toBeGreaterThan(3);
-    expect(kinds.slice(-3)).toEqual(["ObjectFilters", "ObjectSearch", "ChooseOne"]);
+    // …and the sliders a reader moves or plays, and the scenarios they saved compared (2026-12-03)
+    expect(kinds.slice(-5)).toEqual(["ObjectFilters", "ObjectSearch", "ChooseOne", "ScenarioInputs", "ScenarioCompare"]);
+    // the toolbar's filter is placed as it opens — several values, its type changed in its own setup — never a second click
+    expect(onPlace.mock.calls[0][0].elements[onPlace.mock.calls[0][0].elements.right.children.at(-1)]).toMatchObject({ type: "GlobalFilter", props: { kind: "multi" } });
     place("GlobalFilter:single");
-    const next = onPlace.mock.calls[0][0];
+    const next = onPlace.mock.calls.at(-1)![0];
     const key = next.elements.right.children.at(-1);
     expect(next.elements[key]).toMatchObject({ type: "GlobalFilter", props: { kind: "single", title: "Filter" } });
     expect(checkDashboardSpec(next).issues).toEqual([]);
     await act(async () => {});
+  });
+
+  it("places a piece dragged in from the palette at once when it asks nothing more; one that asks what it reads waits (2026-12-03)", async () => {
+    const spec = { ...desk(), queries: { funnel: { label: "Funnel", op: "funnel" as const, args: { object_type: "Event", steps: ["a", "b"], in_last: 30 } } } };
+    const onPlace = vi.fn(), onClose = vi.fn();
+    const { unmount } = render(<PiecePicker spec={spec} section="right" connectionId="thelook" onPlace={onPlace} onHandOff={vi.fn()} onClose={onClose} only="all" start="QueryView" />);
+    await waitFor(() => expect(onPlace).toHaveBeenCalledTimes(1));
+    const next = onPlace.mock.calls[0][0];
+    expect(next.elements[next.elements.right.children.at(-1)]).toMatchObject({ type: "QueryView", props: { query: "funnel" } });
+    expect(onClose).toHaveBeenCalled();
+    unmount();
+    const waits = vi.fn();
+    render(<PiecePicker spec={spec} section="right" connectionId="thelook" onPlace={waits} onHandOff={vi.fn()} onClose={vi.fn()} only="all" start="ObjectTable" />);
+    await act(async () => {});
+    expect(waits).not.toHaveBeenCalled();
+    expect(screen.getByTestId("piece-picker-place")).toBeInTheDocument();
   });
 
   it("offers a query of your own, and hands it to the page for the same section (Arc AP-7)", async () => {
@@ -422,5 +441,83 @@ describe("the piece picker", () => {
     place("note");
     expect(onHandOff).toHaveBeenCalledWith("note", "right");
     await act(async () => {});
+  });
+});
+
+// 2026-12-03, the user: "how can a USER add a new component by hand to the app? … Not with a prompt.. by hand - drag & drop"
+describe("a piece dragged onto the canvas, by hand", () => {
+  function drag() {
+    const types: string[] = [];
+    return { types, setData: (t: string) => { types.push(t); }, getData: () => "", effectAllowed: "", dropEffect: "" };
+  }
+  function build() {
+    const onPlaced = vi.fn(), onArm = vi.fn();
+    render(
+      <DashboardBuilder spec={split()} onChange={vi.fn()} connectionId="thelook" bar={null} onAddPiece={vi.fn()}
+        placing={{ kind: null, box: null, onPlaced, onCancel: vi.fn(), onBox: vi.fn(), onArm }}>
+        {() => <div data-testid="dashboard-stub" />}
+      </DashboardBuilder>,
+    );
+    fireEvent.click(screen.getByTestId("builder-open-layout"));
+    fireEvent.click(screen.getByRole("radio", { name: "Modules" }));
+    return { onPlaced, onArm };
+  }
+
+  it("from the palette: the box is set down where it is let go, as the piece dragged", () => {
+    const { onPlaced } = build();
+    const tile = screen.getAllByTestId("palette-piece").find(b => b.dataset.piece === "QueryView")!;
+    const dt = drag();
+    fireEvent.dragStart(tile, { dataTransfer: dt });
+    const canvas = screen.getByTestId("builder-canvas");
+    // a drag the canvas may take: it says so, so the browser lets the piece be dropped
+    expect(fireEvent.dragOver(canvas, { dataTransfer: dt, clientX: 10, clientY: 10 })).toBe(false);
+    fireEvent.drop(canvas, { dataTransfer: dt, clientX: 10, clientY: 10 });
+    expect(onPlaced).toHaveBeenCalledTimes(1);
+    expect(onPlaced.mock.calls[0][0]).toMatchObject({ kind: "chart", section: "left", piece: "QueryView", w: 6, h: 8 });
+  });
+
+  it("a filter is a filter's box, words a note's; anything else dropped — a file — is not a piece", () => {
+    const { onPlaced } = build();
+    const canvas = screen.getByTestId("builder-canvas");
+    for (const [piece, kind] of [["GlobalFilter", "filter"], ["note", "text"]] as const) {
+      const dt = drag();
+      fireEvent.dragStart(screen.getAllByTestId("palette-piece").find(b => b.dataset.piece === piece)!, { dataTransfer: dt });
+      fireEvent.drop(canvas, { dataTransfer: dt });
+      expect(onPlaced.mock.lastCall![0]).toMatchObject({ kind, piece });
+    }
+    const file = { types: ["Files"], dropEffect: "" };
+    expect(fireEvent.dragOver(canvas, { dataTransfer: file })).toBe(true);
+    fireEvent.drop(canvas, { dataTransfer: file });
+    expect(onPlaced).toHaveBeenCalledTimes(2);
+  });
+
+  it("a tile clicked picks the piece up, for a click on the canvas; the toolbar's tools drag too", () => {
+    const { onArm, onPlaced } = build();
+    fireEvent.click(screen.getAllByTestId("palette-piece").find(b => b.dataset.piece === "ObjectTable")!);
+    expect(onArm).toHaveBeenCalledWith("chart");
+    const tool = screen.getByTestId("builder-tool-filter");
+    expect(tool).toHaveAttribute("draggable", "true");
+    const dt = drag();
+    fireEvent.dragStart(tool, { dataTransfer: dt });
+    fireEvent.drop(screen.getByTestId("builder-canvas"), { dataTransfer: dt });
+    expect(onPlaced.mock.lastCall![0]).toMatchObject({ kind: "filter" });
+    expect(onPlaced.mock.lastCall![0].piece).toBeUndefined();
+  });
+
+  it("finds a piece by what it is called or does", () => {
+    build();
+    change(screen.getByLabelText("Find a module"), { target: { value: "heatmap" } });
+    expect(screen.getAllByTestId("palette-piece").map(b => b.dataset.piece)).toEqual(["QueryView"]);
+  });
+});
+
+describe("a piece dropped from the palette, set up", () => {
+  it("opens on the piece dragged, among every piece — an action button's box too", () => {
+    for (const [start, shows] of [["QueryView", "Measure · View of a query"], ["ActionButtons", "Act · Action buttons"], ["GlobalFilter", "Filter · Multiple values"]]) {
+      const { unmount } = render(<PiecePicker spec={split()} section="right" connectionId="thelook" onPlace={vi.fn()} onHandOff={vi.fn()}
+        onClose={vi.fn()} only="all" start={start} />);
+      expect(screen.getByLabelText("What it is")).toHaveTextContent(shows);
+      unmount();
+    }
   });
 });

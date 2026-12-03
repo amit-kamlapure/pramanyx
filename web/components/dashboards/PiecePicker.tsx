@@ -11,7 +11,7 @@
  * a table's first properties, a chart across the entity's date, a figure's count. Every placement is a spec the rules
  * accept; a piece that cannot be placed here says why, and is not offered as if it could. The setup changes the rest.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   entityFields, isCategory, isNumber, isText, isTime, nameField, placesOf, ranked, timesOf, type EntityFields,
@@ -22,21 +22,22 @@ import { SelectField } from "@/components/ui/select";
 import { FILTER_TYPES, propsOfType } from "@/lib/dashboards/globalFilters";
 import { CHART_DAYS, MAX_FILTERS, MAX_LABEL, MAX_TABLE_COLUMNS } from "@/lib/dashboards/catalog";
 import {
-  addDrawer, addGlobalFilter, freshWireName, nameByPiece, placeFilterColumn, placeGlobalFilterIn, placePiece, putSet, sectionsOf, type DashboardSpec,
+  addDrawer, addGlobalFilter, freshWireName, nameByPiece, placeFilterColumn, placeGlobalFilterIn, placePiece, putQuery, putSet, sectionsOf, type DashboardSpec,
 } from "@/lib/dashboards/edit";
 import { choicesOf, isRefused, readSet } from "@/lib/dashboards/sets";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { cachedObjectCatalog, getDeclaredActions, type DeclaredAction } from "@/lib/objects";
 import { getProcesses } from "@/lib/objectTypes";
-import { getMetrics } from "@/lib/api";
+import { getMetrics, listDashboards, standingApps } from "@/lib/api";
+import { FIRST_SHOWN, firstQuery } from "@/components/dashboards/CanvasQueries";
 
 /** A piece the page places with its own composer — a card from the store, a note in the person's words, an image they
  *  upload, a recorded finding — in the section the picker was opened for. */
 export type HandOff = "card" | "note" | "image" | "finding" | "query" | "question" | "ontology";
 const HANDED: readonly string[] = ["card", "note", "image", "finding", "query", "question", "ontology"];
 
-type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "ProcessBoard"
-  | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period";
+type Placed = "ObjectTable" | "ObjectDetail" | "ObjectFigure" | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ProcessBoard"
+  | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline" | "ChooseOne" | "ObjectSearch" | "Period" | "ScenarioInputs" | "ScenarioCompare";
 /** "Linked" places two things: a set of what the chosen object links to, and a table of it; a drawer is the dashboard's own,
  *  holding a detail of the object it opens on. */
 type Kind = Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer" | HandOff;
@@ -57,17 +58,24 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
     { kind: "ObjectChart", label: "Chart", says: "Bars across the days, split by a property if you like." },
     { kind: "ObjectBreakdown", label: "Breakdown", says: "Groups by a property, each with its count; they add up to the whole." },
     { kind: "MetricBreakdown", label: "Metric by a dimension", says: "A governed metric grouped by any dimension its source reaches." },
+    { kind: "QueryView", label: "View of a query", says: "One of the canvas's named queries as a table, a figure or a chart; a click on it may filter the canvas, set a value or several (a heatmap cell's cohort and period), or open a page." },
     { kind: "ProcessBoard", label: "Process board", says: "A process's stages, its promises and what is overdue." },
     { kind: "card", label: "Card", says: "A measured card from the card store." },
     { kind: "query", label: "Your own query", says: "SQL over any table, shown as a table, a figure or a chart." },
     { kind: "finding", label: "Finding", says: "A recorded finding, with its evidence." },
     { kind: "question", label: "Question", says: "Asked in words, answered by the agent on a rhythm." },
   ] },
+  // Arc CA, one canvas — a page a model wrote, placed as a piece (the user, 2026-12-02: "Yes, one canvas")
+  { group: "Apps", pieces: [
+    { kind: "CustomApp", label: "Custom app", says: "A page a model wrote and tested, placed here: moved and sized as any module, the canvas's filters reaching its queries." },
+  ] },
   { group: "Filter", pieces: [
     { kind: "GlobalFilter", label: "Global filter", says: "Values, a date, a date range, text or a range of numbers, for every card." },
     { kind: "ObjectFilters", label: "Filter column", says: "Values with how many hold each; a reader ticks." },
-    { kind: "ObjectSearch", label: "Search", says: "Words that narrow every piece over the same objects." },
-    { kind: "ChooseOne", label: "Choose one", says: "One object found by name, for the pieces that follow it." },
+    { kind: "ObjectSearch", label: "Search", says: "Words that narrow every module over the same objects." },
+    { kind: "ChooseOne", label: "Choose one", says: "One object found by name, for the modules that follow it." },
+    { kind: "ScenarioInputs", label: "Sliders", says: "The canvas's values on a slider, each moved by hand — or played, a step a second, as a day's hours replay." },
+    { kind: "ScenarioCompare", label: "Scenario comparison", says: "Each scenario a reader saved on the sliders, worked out on a view and compared, Better or Worse by its rules." },
   ] },
   { group: "Act", pieces: [
     { kind: "ActionButtons", label: "Action buttons", says: "Declared actions, run on what is chosen or ticked." },
@@ -77,6 +85,9 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
     { kind: "image", label: "Image", says: "A picture you upload." },
   ] },
 ];
+
+/** Every piece a canvas may hold, grouped — what the palette drags from and the picker offers, one list. */
+export const PIECE_GROUPS: readonly { group: string; pieces: readonly { kind: string; label: string; says: string }[] }[] = GROUPS;
 
 const words = (id: string) => id.replace(/[_-]+/g, " ");
 const plural = (w: string) => (/s$/i.test(w) ? w : `${w}s`);
@@ -97,15 +108,17 @@ function firstEntity(spec: DashboardSpec): string {
 }
 
 /** Which of the groups a box offers: a chart's (what measures, and what shows objects), a filter's, or every one. */
-const ONLY: Record<"chart" | "filter", string[]> = { chart: ["Measure", "Show objects"], filter: ["Filter"] };
+const ONLY: Record<"chart" | "filter", string[]> = { chart: ["Measure", "Show objects", "Apps"], filter: ["Filter"] };
 
 /** A global filter, offered by its type — single value, multiple values, a date, a range… — as a filter box is set up. */
 const BY_TYPE: Entry[] = FILTER_TYPES.map(t => ({ kind: "GlobalFilter" as const, type: t.value, label: t.label,
   says: "Cuts every card it can reach. Its field is chosen next, in its own setup." }));
 const idOf = (e: Entry) => (e.type ? `${e.kind}:${e.type}` : e.kind);
 
-export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHandOff, onClose, only }: {
+export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHandOff, onClose, only, start }: {
   spec: DashboardSpec;
+  /** The piece it opens on: the one dragged in from the palette. */
+  start?: string;
   /** The canvas toolbar's ask (2026-11-18): only the pieces for a chart, or for a filter; every piece without one. */
   only?: "chart" | "filter" | "all" | null;
   /** The section a piece goes in; the first that holds pieces when none is named. */
@@ -126,6 +139,9 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   const [processes, setProcesses] = useState<{ id: string; entity: string }[] | null>(null);
   // the metric-views plan's M2 — the connection's metrics written as parts, which a metric breakdown may group
   const [groupable, setGroupable] = useState<{ name: string; label: string }[] | null>(null);
+  // the person's custom apps on this connection, standing — each one a piece a canvas may place
+  const [apps, setApps] = useState<{ id: string; title: string }[] | null>(null);
+  const [app, setApp] = useState("");
   useEffect(() => {
     let alive = true;
     cachedObjectCatalog(connectionId).then(c => {
@@ -139,6 +155,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
       .catch(() => { if (alive) setProcesses([]); });
     getMetrics(connectionId).then(ms => { if (alive) setGroupable(ms.filter(m => m.groupable && m.connection === connectionId)
       .map(m => ({ name: m.name, label: m.label || words(m.name) }))); }).catch(() => { if (alive) setGroupable([]); });
+    listDashboards(connectionId).then(l => { if (alive) setApps(standingApps(l)); }).catch(() => { if (alive) setApps([]); });
     return () => { alive = false; };
   }, [connectionId, schema]);
   // what the piece reads: a set's entity when one is chosen, else the entity chosen
@@ -209,6 +226,25 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
         if (!name) return { why: `${noun} holds no name to find one by. A click in a table or a list chooses one.` };
         return { why: "", props: { ...scope, chooses: freshWireName(spec, `chosen ${noun}`), label: name.path } };
       }
+      case "ScenarioInputs": {
+        // the canvas's values a reader moves on a slider (a value made one in its setup: "On a slider")
+        const sliders = Object.entries(spec.values ?? {})
+          .filter(([, v]) => v.from?.by === "reader" && !!(v.from as { slider?: unknown }).slider).map(([n]) => n);
+        if (!sliders.length) return { why: "No value moves on a slider yet. In Variables, make a number the reader sets, on a slider." };
+        return { why: "", props: { values: sliders.slice(0, 6) } };
+      }
+      case "ScenarioCompare": {
+        // the first view that works a formula out from the canvas's values: what each saved scenario is read again on
+        const views = Object.entries(spec.elements).filter(([, el]) => el.type === "QueryView"
+          && ((el.props as { shown?: { worked?: { op: string }[] } }).shown?.worked ?? []).some(w => w.op === "formula"));
+        if (!views.length) return { why: "No view works a formula out from the canvas's values yet. In a view's setup, + under Worked out adds one." };
+        const [view, el] = views[0];
+        const formulas = ((el.props as { shown: { worked: { op: string; name: string }[] } }).shown.worked).filter(w => w.op === "formula");
+        const sliders = Object.entries(spec.values ?? {})
+          .filter(([, v]) => v.from?.by === "reader" && !!(v.from as { slider?: unknown }).slider).map(([n]) => n);
+        return { why: "", props: { label: "Saved scenarios", view, inputs: sliders.slice(0, 6),
+          compare: [{ column: formulas[formulas.length - 1].name, label: words(formulas[formulas.length - 1].name) }] } };
+      }
       case "Period":
         // v15 — the dashboard's one period, placed as a piece; it reads no entity
         if (Object.values(spec.elements).some(el => el.type === "Period")) return { why: "The dashboard holds its period already." };
@@ -221,7 +257,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
         return { why: "", props: { entity: of, path: text.path, label: upTo(`Find ${plural(noun).toLowerCase()}`, MAX_LABEL) } };
       }
       case "Drawer": {
-        if (target && spec.elements[target]?.type === "Drawer") return { why: "A drawer opens beside the page. It holds pieces, not a drawer." };
+        if (target && spec.elements[target]?.type === "Drawer") return { why: "A drawer opens beside the page. It holds modules, not a drawer." };
         if (!chosen.length) return { why: "Nothing names the object a click chooses yet. Name it in the setup of a table, a list, a map or a timeline." };
         const free = chosen.find(c => !Object.values(spec.elements).some(el => el.type === "Drawer" && el.props.opens_on === c.name));
         if (!free) return { why: "Each chosen object opens its drawer already." };
@@ -262,6 +298,19 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
         const m = groupable[0];
         if (!m) return { why: "No metric here can be grouped yet — write one as parts in the Semantic Layer (Metrics ▸ Write as parts)." };
         return { why: "", props: { metric: m.name, label: upTo(m.label, MAX_LABEL) } };
+      }
+      case "QueryView": {
+        // the canvas's first query, or a first one made for it on placing (`place`)
+        const first = Object.entries(spec.queries ?? {})[0];
+        if (first) return { why: "", props: { query: first[0], label: upTo(first[1].label, MAX_LABEL), shown: FIRST_SHOWN } };
+        if (groupable === null) return { why: "Reading the metrics…" };
+        return { why: "", props: { query: "", label: "Query", shown: FIRST_SHOWN } };
+      }
+      case "CustomApp": {
+        if (apps === null) return { why: "Reading your apps…" };
+        const a = apps.find(x => x.id === app) ?? apps[0];
+        if (!a) return { why: "You have no custom app on this connection yet. Make one with New app in the Apps area, then place it here." };
+        return { why: "", props: { app: a.id, label: upTo(a.title, MAX_LABEL) } };
       }
       case "ProcessBoard": {
         if (processes === null) return { why: "Reading the declared processes…" };
@@ -311,6 +360,18 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
       const placed = placePiece(withSet, "ObjectTable", { set: name }, target ?? undefined);
       if (!placed.key) return;
       next = target ? nameByPiece(placed.spec, target, said) : placed.spec;
+    } else if (e.kind === "QueryView" && !p.props.query) {
+      // a canvas with no query yet: its first is made for the view — the connection's first governed metric, by week
+      void (async () => {
+        const def = await firstQuery(connectionId);
+        if (!def) return;
+        const name = freshWireName(spec, def.label);
+        const placed = placePiece(putQuery(spec, name, def), "QueryView", { query: name, label: upTo(def.label, MAX_LABEL), shown: FIRST_SHOWN }, target ?? undefined);
+        if (!placed.key) return;
+        onPlace(target ? nameByPiece(placed.spec, target, def.label) : placed.spec, "a view of a query placed by hand");
+        onClose();
+      })();
+      return;
     } else {
       const placed = placePiece(spec, e.kind as Placed, p.props, target ?? undefined);
       if (!placed.key) return;
@@ -318,7 +379,7 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
       // what it shows ("The chosen order"), a row of buttons by what they do
       const name = e.kind === "ObjectDetail" ? (chosen.length ? `The ${words(String(p.props.follows))}` : "The chosen one")
         : e.kind === "ActionButtons" ? "Actions" : e.kind === "ProcessBoard" ? words(String(p.props.process)).replace(/^./, c => c.toUpperCase())
-          : e.kind === "ObjectSearch" ? "Search" : e.kind === "Period" ? "Period" : e.kind === "MetricBreakdown" ? String(p.props.label) : e.kind === "ChooseOne" ? `Choose ${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun.toLowerCase()}` : label;
+          : e.kind === "ObjectSearch" ? "Search" : e.kind === "Period" ? "Period" : e.kind === "MetricBreakdown" || e.kind === "CustomApp" || e.kind === "QueryView" ? String(p.props.label) : e.kind === "ChooseOne" ? `Choose ${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun.toLowerCase()}` : label;
       next = target ? nameByPiece(placed.spec, target, name) : placed.spec;
     }
     onPlace(next, `${e.label.toLowerCase()} placed by hand`);
@@ -329,12 +390,24 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   // global filter by each of its types
   const entries = useMemo(() => (groups ? groups.flatMap(name => GROUPS.filter(g => g.group === name)) : GROUPS)
     .flatMap(g => g.pieces.flatMap(p => (p.kind === "GlobalFilter" ? BY_TYPE : [p])).map(p => ({ ...p, group: g.group }))), [groups]);
-  const [pick, setPick] = useState(() => idOf(entries[0] ?? GROUPS[0].pieces[0]));
+  const [pick, setPick] = useState(() => (start && entries.some(e => idOf(e) === start) ? start
+    : start && entries.find(e => e.kind === start) ? idOf(entries.find(e => e.kind === start)!) : idOf(entries[0] ?? GROUPS[0].pieces[0])));
   const chosenEntry = entries.find(e => idOf(e) === pick) ?? entries[0];
   const why = !chosenEntry ? "" : HANDED.includes(chosenEntry.kind) ? (target ? "" : "There is no section to place it in.")
     : plan(chosenEntry.kind as Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer").why;
   // what the piece reads is asked only of a piece that reads objects
-  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown"].includes(chosenEntry.kind);
+  const readsObjects = !!chosenEntry && !HANDED.includes(chosenEntry.kind) && !["GlobalFilter", "ProcessBoard", "ActionButtons", "ObjectDetail", "Drawer", "MetricBreakdown", "CustomApp", "QueryView"].includes(chosenEntry.kind);
+  // a box opened on a piece already known — dragged in from the palette, or a filter from the toolbar's — that asks nothing
+  // more is placed at once, set up from there: never a second click on "Place it here" (2026-12-03). One that asks what
+  // it reads, or which app, waits for that choice here.
+  const placedOnce = useRef(false);
+  const ready = !!chosenEntry && (!!start || only === "filter") && !readsObjects && !HANDED.includes(chosenEntry.kind)
+    && chosenEntry.kind !== "CustomApp" && !why;
+  useEffect(() => {
+    if (!ready || placedOnce.current || !chosenEntry) return;
+    placedOnce.current = true;
+    place(chosenEntry);
+  });
   return (
     <div data-testid="piece-picker" role="region" aria-label="What this box is"
       style={{ display: "flex", flexDirection: "column", gap: 10, padding: "12px 14px" }}>
@@ -355,6 +428,11 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
             </SelectField>
           )}
         </div>
+      )}
+      {chosenEntry?.kind === "CustomApp" && apps && apps.length > 0 && (
+        <SelectField aria-label="Which app" data-testid="piece-picker-app" value={app || apps[0].id} onChange={e => setApp(e.target.value)}>
+          {withUniqueKeys(apps, x => x.id).map(([k, x]) => <option key={k} value={x.id}>{x.title}</option>)}
+        </SelectField>
       )}
       {chosenEntry && (
         <div className="aug-fs-sm" data-testid="piece-picker-says" style={{ color: why ? "var(--amb4)" : "var(--t2)", lineHeight: 1.45 }}>

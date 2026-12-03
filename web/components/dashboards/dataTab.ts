@@ -8,9 +8,14 @@ export interface DataTab {
   show: () => void;
   /** A page asked for from the Data view: the canvas opens on it, once, counted so the same page asked again opens it. */
   page: { name: string; n: number } | null;
+  /** Show the Data view open on one of the canvas's queries — a view's "Open its SQL" (2026-12-03). */
+  showQuery?: (name: string) => void;
 }
 
 export const DataTabShown = createContext<DataTab | null>(null);
+
+/** The Data tab's own value in the row of pages: never a page's name. */
+export const DATA_TAB = "\u0000data";
 
 interface Holder { type: string; props?: unknown; children?: string[] }
 

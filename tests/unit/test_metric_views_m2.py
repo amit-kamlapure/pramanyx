@@ -149,8 +149,10 @@ def test_the_doors_list_dimensions_and_answer_a_grouped_metric_or_say_why(graph,
     assert got == want
     whole = client.post("/metrics/query", json={"metric": "whole", "connection_id": "m2-t", "by": ["quantity"]})
     assert whole.status_code == 422 and whole.json()["detail"]["why"] == "cannot be grouped: it is one whole query"
+    # the entity a metric is read over (2026-12-03, a condition reaching through many names its entity) — none for a
+    # whole query, which reads no one entity
     assert client.get("/metrics/whole/dimensions?connection_id=m2-t").json() == {
-        "metric": "whole", "groupable": False, "why": "cannot be grouped: it is one whole query", "dimensions": []}
+        "metric": "whole", "entity": "", "groupable": False, "why": "cannot be grouped: it is one whole query", "dimensions": []}
 
 
 def test_a_dashboards_metric_breakdown_is_checked_before_it_is_kept(graph, tmp_path, monkeypatch):

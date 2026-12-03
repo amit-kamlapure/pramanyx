@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
 }));
 const drawn = vi.hoisted(() => ({ props: [] as Record<string, unknown>[] }));
 const ontology = vi.hoisted(() => ({ getProcesses: vi.fn() }));
+vi.mock("@/components/query/editor/SqlEditorPane", () => import("@/components/query/editor/SqlEditorPane.stand-in"));
 vi.mock("@/lib/objectTypes", async (original) => ({ ...(await original<typeof import("@/lib/objectTypes")>()), ...ontology }));
 // the builder names entities from the object catalog: never read from a live API in a test
 vi.mock("@/lib/objects", async (original) => ({ ...(await original<typeof import("@/lib/objects")>()), cachedObjectCatalog: vi.fn(async () => null) }));
@@ -779,7 +780,8 @@ describe("building a dashboard in place (Arc AP-1)", () => {
     fireEvent.keyDown(screen.getByTestId("dashboard-more"), { key: "Enter" });
     expect(await screen.findByTestId("dashboard-history-open")).toBeInTheDocument();
     fireEvent.keyDown(screen.getByTestId("dashboard-history-open"), { key: "Escape" });
-    await waitFor(() => expect(Object.entries(doors()).filter(([, v]) => v !== undefined).map(([k]) => k)).toEqual(["onRefresh"]));
+    // what each piece read is reported (2026-12-03: the person's preview is taken once all have) — it changes nothing
+    await waitFor(() => expect(Object.entries(doors()).filter(([, v]) => v !== undefined).map(([k]) => k)).toEqual(["onRefresh", "onReadState"]));
   });
 
   it("Edit opens the builder: the strip folds into the name, the rail into its icons — never into the person's preference — and Done gives both back", async () => {
@@ -1006,6 +1008,30 @@ describe("an App publishes one version (Arc ED, ED-4)", () => {
     expect(within(rows[0]).queryByTestId("dashboard-history-read")).toBeNull();
   });
 
+  it("says when its pieces were read, with a door to read them again; published, opens the version its readers read and back (2026-12-03)", async () => {
+    api.getDashboard.mockResolvedValue(withNewest({ ...version(3), spec: SPEC, published_to: [sales], state: "draft", published_version: 2 }));
+    api.getSharedDashboard.mockResolvedValue({ ...READ, published_by: "user:local", published_to: [sales] });
+    const { PageChromeProvider, PageHeader } = await import("@/components/shell/PageChrome");
+    render(
+      <PageChromeProvider pageKey="dashboards">
+        <PageHeader place={[{ label: "Analyze" }, { label: "Dashboards" }]} fallbackTitle="Dashboards" />
+        <BriefingDashboards connectionId="thelook" schema="thelook" />
+      </PageChromeProvider>,
+    );
+    const read = await screen.findByTestId("dashboard-read-at");
+    expect(read).toHaveTextContent(/^Read /);
+    const before = api.getDashboard.mock.calls.length;
+    fireEvent.click(read);
+    await waitFor(() => expect(api.getDashboard.mock.calls.length).toBeGreaterThan(before));
+    const published = screen.getByTestId("dashboard-view-published");
+    expect(published).toHaveAttribute("title", "Version 2, as its readers read it — what you kept since is a draft");
+    fireEvent.click(published);
+    await screen.findByTestId("dashboard-shared");
+    expect(api.getSharedDashboard.mock.calls.at(-1)?.slice(0, 3)).toEqual(["thelook", "default", "returns-1"]);
+    fireEvent.click(screen.getByTestId("dashboard-back-to-draft"));
+    await waitFor(() => expect(screen.queryByTestId("dashboard-shared")).toBeNull());
+  });
+
   it("a server from before App versions says no state: the door reads as before, and the same audience is not offered again", async () => {
     api.dashboardAudiences.mockResolvedValue({ groups: [sales], roles: [] });
     api.getDashboard.mockResolvedValue(withNewest({ ...version(3), spec: SPEC, published_to: [sales] }));
@@ -1206,6 +1232,10 @@ describe("your own query on the dashboard (Arc AP-7)", () => {
       expect(screen.getByTestId("data-view")).toBeInTheDocument();                // the Data tab, in place of the canvas
       expect(await screen.findByTestId("data-dataset-editor")).toBeInTheDocument();
       expect(screen.getByLabelText("The dataset's name")).toHaveValue("Orders");
+      // the chart's setup is the canvas's, not the Data view's (2026-12-03): back on the canvas, the pencil builds it on another
+      expect(screen.getByTestId("builder-setup")).not.toBeVisible();
+      fireEvent.click(screen.getAllByTestId("data-view-page")[0]);
+      expect(screen.getByTestId("builder-setup")).toBeVisible();
       fireEvent.click(within(line).getByRole("button", { name: "Change dataset" }));
       change(screen.getByLabelText("Build it on"), { target: { value: "returns" } });
       await waitFor(() => expect(api.keepDashboard).toHaveBeenCalled());
@@ -1341,6 +1371,7 @@ describe("inside the app's shell (2026-11-10, the dashboard mockup)", () => {
     expect(screen.getByTestId("builder-done").closest('[data-testid="builder-bar"]')).toBeTruthy();
     expect(screen.getByTestId("builder-saved")).toHaveTextContent("version 3");
   });
+
 });
 
 describe("the period as a piece (v15; the user, 2026-11-18: 'remove period bar')", () => {

@@ -517,6 +517,13 @@ def _today_utc() -> date:
     return datetime.now(timezone.utc).date()
 
 
+def last_days(n: int) -> tuple[str, str]:
+    """The last `n` days up to today (UTC), today included, as ISO start (inclusive) and end (exclusive) — the days an
+    `in_last` condition keeps, for what reads a range rather than a condition (a funnel)."""
+    today = _today_utc()
+    return (today - timedelta(days=n - 1)).isoformat(), (today + timedelta(days=1)).isoformat()
+
+
 def _in_last_start(f: ObjectFilter) -> str:
     """The first day `in_last` keeps, as an ISO date: today (UTC) and the N - 1 days before it."""
     n = f.value

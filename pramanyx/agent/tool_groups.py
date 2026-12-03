@@ -23,17 +23,22 @@ GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
     "automations": ("schedules, monitors and recurring briefs: set one up, change it, pause or resume it",
                     ("draft_automation", "edit_automation", "pause_or_resume_automation", "draft_monitor", "draft_brief",
                      "investigation_cadence", "list_monitors")),
-    "agents": ("agents: draft one, set its limits, grant it an action, hand it a task",
-               ("draft_agent", "set_agent_limit", "propose_agent_grant", "delegate_task")),
+    "agents": ("agents: draft one, set its limits, grant it an action, hand it a task, read what one rests on",
+               ("draft_agent", "set_agent_limit", "propose_agent_grant", "delegate_task", "ground_agent")),
     "platform": ("the platform itself: how to use it, its runs, traces, audit, usage, limits, accuracy, connections, and "
                  "the person's own preferences",
                  ("platform_guide", "platform_help", "platform_traces", "platform_audit", "platform_usage",
                   "platform_limits", "platform_runs", "platform_premortem", "answer_accuracy",
-                  "list_platform_connections", "set_preference")),
+                  "list_platform_connections", "set_preference", "list_runs", "inspect_run", "read_run_span")),
     "lineage": ("where a table's data comes from, what depends on it, and how much it is used",
                 ("table_popularity", "table_origin", "table_dependents")),
     "knowledge": ("notes for others, industry packs, and moves the platform missed",
                   ("propose_context_note", "review_missed_move", "read_pack", "list_packs")),
+    "apps": ("building or changing an app: a page designed and written whole on the person's data, tested before it is kept",
+             ("app_build",)),
+    "record": ("the Record: its claims and what was restated, the contract every agent is held to, and writing a claim "
+               "with its warrant",
+               ("read_claims", "read_restatements", "read_contract", "post_claim")),
 }
 
 #: A question's own words that name a group: its tools go on the wire from the first step.
@@ -47,6 +52,8 @@ _NAMES = {
     "lineage": re.compile(r"\b(origin|lineage|upstream|downstream|depends?|depending|dependents?|popular\w*|"
                           r"comes? from|who uses)\b", re.I),
     "knowledge": re.compile(r"\b(notes?|packs?|missed)\b", re.I),
+    "apps": re.compile(r"\b(build|make|create)\b.{0,40}\b(app|page|tool|game)s?\b", re.I),
+    "record": re.compile(r"\b(claims?|ledger|record|restate\w*|contract|warrants?)\b", re.I),
 }
 
 

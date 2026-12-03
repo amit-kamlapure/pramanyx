@@ -33,6 +33,7 @@ const TOOL_LABEL: Record<string, string> = {
   delegate_task: "Asked a saved agent",
   plan: "Planned the work",
   ask_in_parallel: "Asked helpers side by side",
+  more_tools: "Reached for more tools",
   search_graph: "Searched what is already known about",
   describe_entity: "Read the object",
   list_areas: "Read the Areas of the business",

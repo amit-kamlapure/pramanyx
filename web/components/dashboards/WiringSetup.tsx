@@ -13,6 +13,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { entityFields, isNumber, isTime, type EntityField, type EntityFields } from "@/components/dashboards/PieceSetup";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
@@ -180,6 +181,7 @@ function ValueNowText({ spec, v, connectionId, schema }: { spec: DashboardSpec; 
   if (from?.by === "sum") return <CountOf spec={spec} set={from.set} sum={from.path} connectionId={connectionId} schema={schema} />;
   if (from?.by === "chosen") return <>once one is chosen</>;
   if (from?.by === "query") return <>read on the page</>;
+  if (v.kind === "text" && v.value === "") return <>nothing picked yet</>;
   return <>{valueWords(v.kind, v.value)}{v.kind === "days" ? " days" : ""}</>;
 }
 function CountOf({ spec, set, sum, connectionId, schema }: { spec: DashboardSpec; set: string; sum?: string; connectionId: string; schema?: string }) {
@@ -233,6 +235,8 @@ export function DataPane({ spec, selected, onSelect, onChange, connectionId, sch
   ));
   return (
     <div data-testid="builder-data" style={{ padding: "0 6px 8px" }}>
+      {/* the canvas's queries are its data: written, asked for and run in the Data tab, never listed here (2026-12-03,
+          the user: "Why do I need SQLs here? Remove those.") */}
       <Label right={`${values.length} of ${MAX_VALUES}`}>Values</Label>
       {values.map(n => {
         const v = spec.values?.[n];
@@ -258,11 +262,11 @@ export function DataPane({ spec, selected, onSelect, onChange, connectionId, sch
       {sets.map(n => (
         <SetLine key={n} spec={spec} name={n} selected={selected === `set:${n}`} onSelect={() => onSelect(`set:${n}`)} connectionId={connectionId} schema={schema} />
       ))}
-      {!sets.length && <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "0 10px 6px" }}>None yet: every piece reads its own entity.</div>}
+      {!sets.length && <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "0 10px 6px" }}>None yet: every module reads its own entity.</div>}
       {sets.length < MAX_SETS && (
         <Button size="xs" variant="ghost" data-testid="data-new-set" disabled={!firstEntity} onClick={newSet}><Icon name="plus" /> New set</Button>
       )}
-      <Label>From the pieces</Label>
+      <Label>From the modules</Label>
       {choiceRows}
       {!choices.length && <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "0 10px 6px" }}>None: a table&rsquo;s setup names what a click chooses.</div>}
     </div>
@@ -303,7 +307,7 @@ function ReadBy({ spec, name, onChange, onGone, cardReads, cardTitle }: {
   );
 }
 
-function useEntities(connectionId: string): { value: string; label: string }[] {
+export function useEntities(connectionId: string): { value: string; label: string }[] {
   const [list, setList] = useState<{ value: string; label: string }[]>([]);
   useEffect(() => {
     let alive = true;
@@ -590,7 +594,7 @@ function KeepAsSegment({ spec, name, connectionId, schema }: { spec: DashboardSp
   );
 }
 
-function Condition({ spec, c, fields, onChange, onDrop }: {
+export function Condition({ spec, c, fields, onChange, onDrop }: {
   spec: DashboardSpec; c: NonNullable<DashboardSetDef["where"]>[number]; fields: EntityField[];
   onChange: (next: NonNullable<DashboardSetDef["where"]>[number]) => void; onDrop: () => void;
 }) {
@@ -661,6 +665,10 @@ function Condition({ spec, c, fields, onChange, onDrop }: {
             if (op === "in_last") { setText("14"); keep({ path: c.path, op, value: 14 }); } else { setDraft(op); setText(""); }
           }} />
       )}
+      {/* a day read from a value, moved some days: placed before the day after the period's last (2026-12-03) */}
+      {op === c.op && c.value_from && spec.values?.[c.value_from]?.kind === "date" && (
+        <ConditionDays value={c.offset_days ?? 0} onDays={n => keep({ path: c.path, op: c.op, value_from: c.value_from, ...(n ? { offset_days: n } : {}) })} />
+      )}
       {!["is_null", "not_null"].includes(op) && !(op === c.op && c.value_from) && (
         <Input aria-label={`What ${words(c.path)} ${OP_WORDS[op]}`} value={text} onChange={e => setText(e.target.value)} onBlur={commit}
           autoFocus={draft !== null} inputMode={number || op === "in_last" ? "decimal" : undefined}
@@ -676,10 +684,26 @@ function Condition({ spec, c, fields, onChange, onDrop }: {
   );
 }
 
+/** The days a condition's day value is moved, kept when the person leaves the field. */
+function ConditionDays({ value, onDays }: { value: number; onDays: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) { setSeen(value); setText(String(value)); }
+  return (
+    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+      <Input aria-label="Days from the value" inputMode="numeric" value={text} style={{ width: 64 }}
+        title="Days after the value's day; before it, less than nothing (−7)" onChange={e => setText(e.target.value)}
+        onBlur={() => { const n = Number(text); if (Number.isInteger(n) && Math.abs(n) <= 3660) { if (n !== value) onDays(n); } else setText(String(value)); }}
+        onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+      <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>days from it</span>
+    </div>
+  );
+}
+
 /** A value's setup (Arc AP-8): its name, what it holds (days, a number, words, a day), where it comes from (you; the
  *  reader on the page, from choices you offer or as they type; a set's count; the chosen object's property), what it
  *  holds now, and everything that reads it. */
-export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", schema, cardReads, cardTitle, onRenamed, queryCards = [] }: {
+export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", schema, cardReads, cardTitle, onRenamed, queryCards: placedCards = [] }: {
   spec: DashboardSpec; name: string; onChange: Change; onGone: () => void;
   connectionId?: string; schema?: string;
   cardReads?: (cardId: string) => string[]; cardTitle?: (cardId: string) => string | undefined;
@@ -688,6 +712,9 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
   /** The name a value has after a rename moved it — the setup follows it. */
   onRenamed?: (name: string) => void;
 }) {
+  // the person's own query cards the canvas places, and (2026-12-03) the canvas's own named queries — a fit's slope
+  const queryCards = [...placedCards, ...Object.entries((spec as { queries?: Record<string, { label?: string }> | null }).queries ?? {})
+    .map(([id, q]) => ({ id, title: `${q.label || id} · the canvas's query` }))];
   const v = spec.values?.[name];
   const boxed = Array.isArray(v?.value) ? v.value.join(", ") : typeof v?.value === "boolean" ? (v.value ? "yes" : "no") : String(v?.value ?? "");
   const [text, setText] = useState(boxed);
@@ -719,7 +746,8 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
         : k === "days" ? Math.max(1, Math.round(Number(v.value) || 1)) : Number(v.value) || 1);
   const inOptions = (x: unknown) => !options.length || (Array.isArray(x) ? x.every(i => options.some(o => o === i)) : options.some(o => o === x));
   const commitValue = () => {
-    const next = typedValue(v.kind, text);
+    // a word may start from nothing: a selection a click or the reader makes, nothing picked till then (2026-12-03)
+    const next = v.kind === "text" && !text.trim() ? "" : typedValue(v.kind, text);
     if (next === null || !inOptions(next)) {
       setSaid(next === null ? `${kindLabel(v.kind)} — ${v.kind === "days" ? "a whole number, one or more" : v.kind === "date" ? "written 2026-10-11"
         : v.kind === "list" ? "items with a comma between, at most 30, each once" : "as it reads"}.`
@@ -747,7 +775,9 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
     const start: DashboardValueDef["value"] = !unique.length ? v.value
       : v.kind === "list" ? (kept.length ? kept : [unique[0]])
         : !unique.some(o => o === v.value) ? unique[0] : v.value;
-    put({ ...v, value: start, from: { by: "reader", ...(unique.length ? { options: unique } : {}) } }, "a value's choices changed by hand");
+    const ordered = v.from?.by === "reader" && v.from.ordered && unique.length > 1;
+    put({ ...v, value: start, from: { by: "reader", ...(unique.length ? { options: unique } : {}), ...(ordered ? { ordered: true } : {}) } },
+      "a value's choices changed by hand");
   };
   const comesFrom = (next: string) => {
     if (next === by) return;
@@ -883,6 +913,20 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
             onBlur={commitChoices} onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
         </Row>
       )}
+      {by === "reader" && (v.kind === "number" || v.kind === "days") && v.from?.by === "reader" && (
+        <SliderRows v={v} put={put} />
+      )}
+      {by === "reader" && v.kind === "list" && options.length > 1 && v.from?.by === "reader" && (
+        <Row label="In the order picked" hint="Each choice numbered as the reader picks it — a funnel's steps. Off, in the order offered.">
+          <Checkbox checked={!!v.from.ordered} aria-label="In the order the reader picks"
+            onChange={() => {
+              const from = v.from as Extract<NonNullable<DashboardValueDef["from"]>, { by: "reader" }>;
+              const { ordered: _o, ...rest } = from;
+              void _o;
+              put({ ...v, from: from.ordered ? rest : { ...rest, ordered: true } }, "a list's order chosen by hand");
+            }} />
+        </Row>
+      )}
       {said && <div className="aug-fs-xs" data-testid="value-setup-said" style={{ color: "var(--t2)", padding: "0 14px" }}>{said}</div>}
       <Row label="Holds now" testid="value-holds">
         <span className="aug-fs-sm" style={{ color: "var(--t1)", fontVariantNumeric: "tabular-nums" }}>
@@ -915,4 +959,55 @@ export function ChoiceSetup({ spec, name }: { spec: DashboardSpec; name: string 
       <ReadBy spec={spec} name={name} />
     </div>
   );
+}
+
+type SliderDef = { min: number; max: number; step: number; unit: "percent" | "number"; play?: boolean | null };
+
+/** A reader's number moved on a slider (2026-12-03): the least and the most it goes to and its step — and whether it
+ *  plays, a step a second, as a day's replay plays its hours. Placed on the canvas by the Sliders piece. */
+function SliderRows({ v, put }: { v: DashboardValueDef; put: (next: DashboardValueDef, why: string) => void }) {
+  const from = v.from as Extract<NonNullable<DashboardValueDef["from"]>, { by: "reader" }>;
+  const slider = (from.slider ?? null) as SliderDef | null;
+  const start = typeof v.value === "number" ? v.value : 0;
+  const keep = (next: SliderDef | null, why: string) => {
+    const { slider: _s, ...rest } = from;
+    void _s;
+    put({ ...v, from: next ? { ...rest, slider: next } : rest }, why);
+  };
+  const num = (label: string, value: number, set: (n: number) => void) => (
+    <SliderNumber label={label} value={value} set={set} />
+  );
+  return (
+    <>
+      <Row label="On a slider" testid="value-slider" hint="Moved on a slider in the Sliders piece, not typed in the bar of values.">
+        <Checkbox checked={!!slider} aria-label="Moved on a slider"
+          onChange={() => keep(slider ? null : { min: Math.min(0, start), max: Math.max(start, 10), step: 1, unit: "number" }, "a value put on a slider by hand")} />
+      </Row>
+      {slider && (
+        <>
+          <Row label="From, to, by">
+            <div style={{ display: "flex", gap: 4 }}>
+              {num("The least it goes to", slider.min, n => keep({ ...slider, min: Math.min(n, slider.max) }, "a slider's least by hand"))}
+              {num("The most it goes to", slider.max, n => keep({ ...slider, max: Math.max(n, slider.min) }, "a slider's most by hand"))}
+              {num("Its step", slider.step, n => { if (n > 0) keep({ ...slider, step: n }, "a slider's step by hand"); })}
+            </div>
+          </Row>
+          <Row label="Plays" testid="value-slider-play" hint="Play, pause and restart beside it: a step a second at 1×, or 10× and 60× — a day replayed hour by hour.">
+            <Checkbox checked={!!slider.play} aria-label="It plays"
+              onChange={() => keep({ ...slider, play: slider.play ? null : true }, "a slider that plays, by hand")} />
+          </Row>
+        </>
+      )}
+    </>
+  );
+}
+
+/** A slider's number, kept when the person leaves the field. */
+function SliderNumber({ label, value, set }: { label: string; value: number; set: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) { setSeen(value); setText(String(value)); }
+  return <Input aria-label={label} title={label} type="number" value={text} onChange={e => setText(e.target.value)}
+    onBlur={() => { const n = Number(text); if (text.trim() !== "" && Number.isFinite(n) && n !== value) set(n); else setText(String(value)); }}
+    onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />;
 }

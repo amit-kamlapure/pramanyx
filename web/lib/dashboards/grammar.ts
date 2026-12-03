@@ -13,9 +13,11 @@
  * The server reads it through the validator bundle; it keeps no copy.
  */
 import {
+  BREAKDOWN_SHOWS, BREAKDOWN_TOPS, CHART_DAYS, CHART_TOPS, FIGURE_AGGS, FIGURE_FORMATS, GLOBAL_FILTER_KINDS, MAX_BREAKDOWN_MEASURES,
+  MAX_TABLE_COLUMNS, MULTI_SHOWS, SPLIT_AGGS,
   GRID, LAYOUTS, MAX_DEPTH,
   MAX_CAPTION, MAX_COLUMNS, MAX_LABEL, MAX_NOTE, MAX_TITLE, MAY_BE_CONDITIONAL, MAY_HOLD, SIZES, SPAN,
-  STATIC, TONES, WRITTEN, type WrittenName,
+  STATIC, TONES, WRITTEN, type WrittenName, MAX_QUERIES, QUERY_OPS, ON_CLICK,
 } from "@/lib/dashboards/catalog";
 import { CARD_STATUSES, RANGE_STATUSES, RANGE_STATUS_PATH, TAB_PATH } from "@/lib/dashboards/hostState";
 import { MAX_PATCHES } from "@/lib/dashboards/patch";
@@ -91,7 +93,72 @@ function component(name: WrittenName, grid: boolean, structure: boolean): string
 /** The grammar. `grid` tells the writer of a dashboard about a section's grid (Arc AP-1), and `structure` about sections
  *  split into sections (Arc AP-4); the server asks for both (`pramanyx/dashboards/validate.py`). Without them the text is as
  *  it was before Arc AP. */
-export function grammar({ grid = false, structure = false }: { grid?: boolean; structure?: boolean } = {}): string {
+/** The pieces a composer may place (Arc CA, CP-2, 2026-12-02 — the user chose apps composed from the platform's own components,
+ *  each editable in the builder): what each reads and shows, its props, from the same constants the rules read. */
+const PIECES = [
+  "- ObjectFigure: one figure over an entity's objects, narrowed by the reader's filters. props: entity (an entity id), label "
+    + `(text), agg (one of: ${FIGURE_AGGS.join(", ")}), path (the property it aggregates; left out for a count), format (optional, `
+    + `one of: ${FIGURE_FORMATS.join(", ")}), and size or w/h.`,
+  "- MetricBreakdown: a GOVERNED metric, grouped by one dimension or, with no by, as one figure. props: metric (its name), label, "
+    + `by (optional: a property path of its source, or through to-one links, e.g. "order_item_to_product.category"), top (optional, `
+    + `one of: ${BREAKDOWN_TOPS.join(", ")}), and size or w/h. Prefer it whenever a governed metric measures what is asked.`,
+  "- ObjectBreakdown: an entity's objects grouped by one property, largest first, the rest as Other; a click on a group filters "
+    + `the dashboard. props: entity, label, by (a property path), measures (1 to ${MAX_BREAKDOWN_MEASURES} of {agg, path?, label?, `
+    + `format?}), top (optional, one of: ${BREAKDOWN_TOPS.join(", ")}), show (optional, one of: ${BREAKDOWN_SHOWS.join(", ")}), and size or w/h.`,
+  "- ObjectChart: an entity's objects per day over its last days, as bars, all of them as a line behind. props: entity, label, "
+    + `time (its timestamp property), days (optional, one of: ${CHART_DAYS.join(", ")}), agg (optional; one of: ${FIGURE_AGGS.join(", ")}) `
+    + `and path, format, split (optional: a property each bar is split by; only with agg ${SPLIT_AGGS.join(" or ")}), top (optional, `
+    + `one of: ${CHART_TOPS.join(", ")}), and size or w/h.`,
+  "- ObjectTable: an entity's objects (or a segment's) a page at a time: each object's key and the columns named. props: entity, "
+    + `segment (optional), columns (up to ${MAX_TABLE_COLUMNS} property paths), sort (optional path), descending (optional), and size or w/h.`,
+  `- GlobalFilter: a filter every card and piece over its table follows. props: title, kind (one of: ${GLOBAL_FILTER_KINDS.join(", ")}), `
+    + `table and column (the table and column it filters, as the catalog names them), show (optional for multi, one of: `
+    + `${MULTI_SHOWS.join(", ")}), and size or w/h. Placed in a section like a piece, or held by the root's GlobalFilters.`,
+];
+
+/** Arc CA, the model composes (the user, 2026-12-02: "Model composes") — named queries, views of them and what a click on
+ *  one does; and a custom app placed as a piece. From the same constants the rules read. */
+const QUERIES = [
+  `Queries. A dashboard may hold up to ${MAX_QUERIES} named queries beside its elements: "queries": {<name>: {"label", "op", "args"}}. `
+    + "A name is lower-case letters, digits, \"-\" and \"_\", beginning with a letter.",
+  `- op ${QUERY_OPS[0]}: a GOVERNED metric. args: metric (its name, as the catalog lists it), by (optional: a list of one property path `
+    + `of its source or through to-one links, e.g. ["order_item_to_product.category"]), grain (optional: day, week, month, quarter, year — the `
+    + `rows then carry a "period" column), start and end (optional ISO days; end not included), limit (optional). Prefer it whenever a governed metric measures what is asked.`,
+  `- op ${QUERY_OPS[1]}: an entity's objects measured. args: object_type (an entity, as the catalog names it), measures (a list of `
+    + `{"name", "agg": one of ${FIGURE_AGGS.join(", ")}, "path" (left out for a count)}), by (optional list of property paths), time and `
+    + `grain (optional: a timestamp property, and day, week or month), filters (optional: [{"path", "op", "value"}]), order_by, descending, limit (optional).`,
+  `- op ${QUERY_OPS[2]}: a funnel — journeys through ordered steps, counted over every row. args: object_type, journey (the property `
+    + `whose value is one journey: a session, a customer), step (the property whose values are the steps), steps (2 to 8 of its values, `
+    + `in order), start and end (ISO days) or in_last (days up to today), by (optional: one property to split by) or grain (day, week or month: by `
+    + `the period entered), within_hours (optional). Rows: step_index, step, journeys, of_entered, of_previous, entered, lost_from_previous, final `
+    + `(true on the last step's row); split, the split's value first and share_of_step, vs_all (against the whole funnel), standing. Every funnel is one; never assemble one from an object query.`,
+  `- op ${QUERY_OPS[3]}: a cohort table — each key's objects in the cohort of their FIRST period, followed after it. args: object_type, `
+    + `key (whose objects are followed: a customer's id), time, grain (month by default), cohorts and periods (how many; at most 480 cells), `
+    + `measures (optional: counts and sums only), filters. Rows: cohort, period_index, period, cohort_members, members, share, each measure `
+    + `and its _per_member and _per_member_to_date, young (a period not yet reached: no value). Every retention table is one.`,
+  `- op ${QUERY_OPS[4]}: the objects themselves, each a row. args: entity, columns (property paths), filters (a value read `
+    + `with value_from may be moved offset_days), order_by, descending, limit. Rows: the key first, then each column.`,
+  "A query's rows carry one column per thing it groups by — named by the LAST part of its path (\"category\" for "
+    + "\"order_item_to_product.category\") — a \"period\" column when it has a grain, and one per measure: a metric's named by the "
+    + "metric, an object query's by each measure's name. Every query is run when the draft is checked; a column a view names "
+    + "that the query does not return is refused, with the columns it does return.",
+  "- QueryView: one named query drawn. props: query (its name), label (text), shown, on_click (optional), and size or w/h. "
+    + "shown is {\"as\": one of table, figure, bar, line, area, scatter, \"x\": the column along the bottom, \"series\": "
+    + "[{\"column\": a number column, \"agg\": \"sum\"}], \"split\": a column that colours it (optional, \"\" for none), "
+    + "\"summed\": false}. A table needs only {\"as\": \"table\"}; a figure is its first row's first series.",
+  `- on_click: what a click on a view's bar, point or row does: {"do": "${ON_CLICK[0]}"} cuts the whole dashboard — every view, `
+    + "card and custom app — by what was clicked, when the view's x is the column its query is grouped by; "
+    + `{"do": "${ON_CLICK[1]}", "value": <a value the dashboard holds>}; {"do": "${ON_CLICK[3]}", "set": {<a value>: <a column of the query>, …}} `
+    + "sets each value to that column of the cell or row clicked (a cohort heatmap's cohort and period, read by a cohort query listing "
+    + `who is in that cell); {"do": "${ON_CLICK[2]}", "page": <a Tab's element key>} `
+    + "opens that page cut by it. Give the view a reader picks from a filter click; leave the rest without one.",
+  "- CustomApp: a custom app the person has (\"custom_apps\" lists them), placed as a piece in its own frame; the dashboard's "
+    + "filters reach its queries. props: app (its id), label (its title), and size or w/h. Place one only when the person names "
+    + "it or what it does.",
+];
+
+export function grammar({ grid = false, structure = false, pieces = false, queries = false }:
+  { grid?: boolean; structure?: boolean; pieces?: boolean; queries?: boolean } = {}): string {
   return [
     "A dashboard is one JSON object: {\"root\": <element key>, \"state\": {\"tab\": <tab name>}, \"elements\": {<key>: <element>}}.",
     "An element is {\"type\", \"props\", \"children\"} and, where allowed, \"visible\". \"children\" is a list of element keys, "
@@ -99,6 +166,20 @@ export function grammar({ grid = false, structure = false }: { grid?: boolean; s
     "",
     "The components:",
     ...WRITTEN.map(name => component(name, grid, structure)),
+    "",
+    ...(pieces ? [
+      "",
+      "Pieces. A Section also holds these, each read through the object door as the reader may see it, and each a person can "
+        + "move, resize, re-set or take off in the builder afterwards. Every entity, path, metric, table and column must be one "
+        + "the catalog names.",
+      ...PIECES,
+      "A piece holds nothing (children []). Compose the dashboard from pieces: figures across the top, breakdowns and charts "
+        + "beneath, a table of the objects at the bottom, filters where a reader narrows it.",
+    ] : []),
+    ...(queries ? ["", ...QUERIES,
+      "A view and a custom app hold nothing (children []). Compose a dashboard of views where no card fits: figures across "
+        + "the top, the view a reader picks from beside them with a filter click, the rest beneath. On a grid, a figure takes "
+        + "h 3 or more, a chart or a table h 8 or more, a custom app h 20 or more — a smaller box cuts what it draws."] : []),
     "",
     "Every element but the root is held by exactly one other. \"state\" may seed \"tab\" with the name of the tab to open on, "
       + "and nothing else; it is left out when the dashboard has no tabs.",

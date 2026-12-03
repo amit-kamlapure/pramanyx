@@ -402,4 +402,53 @@ describe("what the answer says a column is comes before a guess from its name", 
     expect(col(1)).toEqual(["$44,948.15", "$264,747.20"]);
     expect(col(2)).toEqual(["10.0%", "12.5%"]);
   });
+
+  it("writes a `ratio` column as a fraction at any size: a change of 1.7 is +170%, beside 0.367 (2026-12-03)", () => {
+    render(<SqlResultTable columns={["category", "revenue_change"]} name="groups" columnUnits={{ revenue_change: "ratio" }}
+      rows={[["Jeans", 0.367], ["Blazers & Jackets", 1.7], ["Leggings", -0.285]]} />);
+    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+    expect(col(1)).toEqual(["36.7%", "170.0%", "-28.5%"]);
+  });
+});
+
+describe("a `pp` column is a gap between two percentages (2026-12-02, the user: \"add a pp unit to the platform table\")", () => {
+  it("writes each signed in percentage points, and never sums them", () => {
+    render(<SqlResultTable columns={["category", "revenue", "vs_store"]} name="signals" columnUnits={{ vs_store: "pp" }}
+      rows={[["Jeans", 21659, 0.3], ["Swim", 10929, -3.4], ["Socks", 1200, 0]]} />);
+    const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+    expect(col(2)).toEqual(["+0.3 pts", "-3.4 pts", "+0.0 pts"]);
+    // Totals sum the revenue, and leave the gaps unsummed
+    fireEvent.click(screen.getByRole("button", { name: /Totals/ }));
+    const foot = Array.from(document.querySelectorAll(".ant-table-summary td")).map(td => td.textContent?.trim());
+    expect(foot.some(t => t?.includes("33,788"))).toBe(true);
+    expect(foot.some(t => t?.includes("pts"))).toBe(false);
+  });
+});
+
+describe("a table's signals (2026-12-02, the user: \"add signal column to any table\" — both levels)", () => {
+  const col = (i: number) => Array.from(document.querySelectorAll("tbody tr.ant-table-row")).map(tr => tr.querySelectorAll("td")[i]?.textContent?.trim());
+  it("draws a column whose values are signals as badges, each in the tone it is given", () => {
+    render(<SqlResultTable columns={["category", "signal"]} name="s" rows={[["Jeans", "Watch"], ["Swim", "Promote"], ["Active", "Review"]]}
+      signals={[{ name: "signal", from: "signal", tones: { Promote: "good", Review: "bad" } }]} />);
+    const badges = Array.from(document.querySelectorAll("[data-testid='table-signal']"));
+    expect(badges.map(b => b.textContent)).toEqual(["Watch", "Promote", "Review"]);
+    expect(badges.map(b => b.getAttribute("data-accent-color"))).toEqual(["gray", "green", "red"]);
+  });
+
+  it("adds a column worked out by rules over the others, and reads it as any column", () => {
+    render(<SqlResultTable columns={["category", "revenue_change", "gap"]} name="s"
+      rows={[["Jeans", 0.75, 0.3], ["Swim", 0.55, -3.4], ["Active", 0.96, 2.2]]}
+      signals={[{ name: "Signal", rules: [
+        { when: [{ column: "gap", op: ">=", value: 2 }], label: "Review", tone: "bad" },
+        { when: [{ column: "revenue_change", op: ">", value: 0 }, { column: "gap", op: "<=", value: 0 }], label: "Promote", tone: "good" },
+      ], otherwise: { label: "Watch", tone: "neutral" } }]} />);
+    expect(screen.getAllByRole("columnheader").map(h => h.textContent?.trim())).toContain("Signal");
+    expect(col(3)).toEqual(["Watch", "Promote", "Review"]);
+  });
+
+  it("says a rule that reads a column the table does not hold, rather than drawing a signal of nothing", () => {
+    render(<SqlResultTable columns={["category"]} name="s" rows={[["Jeans"], ["Swim"]]}
+      signals={[{ name: "Signal", rules: [{ when: [{ column: "gap", op: ">", value: 1 }], label: "Review", tone: "bad" }] }]} />);
+    expect(screen.getByTestId("table-signal-said").textContent).toContain("reads gap, which this table does not hold");
+  });
 });

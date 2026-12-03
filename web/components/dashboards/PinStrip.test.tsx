@@ -29,7 +29,7 @@ describe("the pin strip", () => {
       { release: "c/thelook@3", number: 3, kind: "process", target_id: "order_fulfilment", change: "changed", class: "MEANING", pieces: ["board"] },
       { release: "c/thelook@4", number: 4, kind: "action", target_id: "flag_for_review", change: "changed", class: "WARN", pieces: ["flag"] },
     ] })} />);
-    expect(screen.getByTestId("dashboard-pin").textContent).toContain("Composed against release 2; its pieces read release 4. 2 changes since");
+    expect(screen.getByTestId("dashboard-pin").textContent).toContain("Composed against release 2; its modules read release 4. 2 changes since");
     expect(screen.getAllByTestId("dashboard-pin-change").map(li => li.textContent)).toEqual([
       "changes a meaningprocess order_fulfilment changed in release 3 · read by the process board",
       "worth a lookaction flag_for_review changed in release 4 · read by the action button"]);
@@ -40,7 +40,7 @@ describe("the pin strip", () => {
 
   it("offers a reader of a published dashboard no re-pin, and says when one was never pinned", () => {
     render(<PinStrip spec={SPEC} pin={pin({ pinned: "", current: "c/thelook@4" })} />);
-    expect(screen.getByTestId("dashboard-pin").textContent).toContain("Not pinned to a release; its pieces read release 4.");
+    expect(screen.getByTestId("dashboard-pin").textContent).toContain("Not pinned to a release; its modules read release 4.");
     expect(screen.queryByTestId("dashboard-repin")).toBeNull();
   });
 

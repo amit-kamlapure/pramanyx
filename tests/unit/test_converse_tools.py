@@ -640,4 +640,8 @@ def test_a_turn_sends_its_tools_lean_and_adds_a_group_when_the_conversation_need
     weekly = [t.name for t in lean_roster(list(ct.converse_tools("c1")), "Email me revenue every Monday")]
     assert "draft_automation" in weekly                                   # named by its words: there from the first step
     every_grouped = {n for _p, ns in GROUPS.values() for n in ns}
-    assert every_grouped - {"delegate_task"} <= {t.name for t in full}    # every held-back tool is a real one (delegation is optional)
+    # every held-back tool is a real one, in the panel or the coworker (delegation is optional; the coworker's grounding
+    # read is listed while the install has a custom agent)
+    from pramanyx.mcp import server
+    coworker = set(server.mcp._tool_manager._tools) | {server.GROUNDING_TOOL}
+    assert every_grouped - {"delegate_task"} <= {t.name for t in full} | coworker

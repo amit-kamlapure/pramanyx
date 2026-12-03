@@ -18,7 +18,9 @@ def served() -> dict[str, set[str]]:
     from pramanyx.agent.spotlight_roster import spotlight_roster
     from pramanyx.mcp import server
     from pramanyx.mcp.server import GROUNDING_TOOL
-    plain = {t.name for t in converse_tools("fixture")}
+    from pramanyx.agent.tool_groups import lean_roster
+    # what a turn sends: its tools, with the groups it holds back behind `more_tools`
+    plain = {t.name for t in converse_tools("fixture")} | {t.name for t in lean_roster(converse_tools("fixture"), "")}
     # a question beside a sheet, and about one chart of a dashboard the person keeps, adds the tools for those
     beside = {t.name for t in converse_tools("fixture", sheet="s1", dashboard=("ana", "ops", "c1"), person="ana")}
     spotlight = {t.name for t in spotlight_roster("fixture")}
@@ -98,7 +100,11 @@ def test_the_coworker_goes_ahead_with_what_it_did_and_now_also_to_a_staged_card(
     assert now - was == {"set_preference", "draft_agent", "draft_automation", "edit_automation", "draft_monitor",
                          "draft_brief", "pause_or_resume_automation", "set_agent_limit", "propose_agent_grant",
                          # the Areas of the business (the Atlas plan's A8): reads, so they go ahead
-                         "list_areas", "describe_area"}
+                         "list_areas", "describe_area",
+                         # the tools held back until a conversation needs them (2026-12-02): a read
+                         "more_tools",
+                         # Arc CA — a custom app: two reads, and the person's own draft kept, tested first
+                         "app_build"}
     assert was - now == set()
 
 

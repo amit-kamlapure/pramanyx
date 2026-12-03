@@ -49,7 +49,8 @@ describe("the rail's seven destinations", () => {
     // it, onto the Ontology's Relationships view (`OntologyPanel.test.tsx`).
     expect(blurbs).toEqual({
       intelligence: "Cross-domain synthesis",
-      dashboards: "Your own dashboards — the cards you keep watching",
+      // Arc CA (2026-12-02): the area became Apps — the dashboards a person keeps watching, and custom apps written for them
+      dashboards: "Your apps — the dashboards you keep watching, and custom apps written for you",
       ontology: "Object model & relationships",
       evidence: "Claim ledger & feedback",
     });

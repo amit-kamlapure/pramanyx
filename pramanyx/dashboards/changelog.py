@@ -20,7 +20,7 @@ _ROOM = frozenset({"size", "w", "h"})
 #: caption, a figure's label. A list's `title` or a timeline's `label` names a property, and changing it is set-up.
 _NAMES = {"Cockpit": {"title"}, "Section": {"title"}, "Tab": {"label"}, "Image": {"caption"}, "Drawer": {"title"},
           "ObjectFigure": {"label"}, "ObjectChart": {"label"}, "ObjectBreakdown": {"label"}, "ObjectSearch": {"label"},
-          "MetricBreakdown": {"label"}}
+          "MetricBreakdown": {"label"}, "CustomApp": {"label"}, "QueryView": {"label"}}
 
 
 def _elements(spec: Any) -> dict:

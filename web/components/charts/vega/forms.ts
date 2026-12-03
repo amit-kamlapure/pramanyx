@@ -95,6 +95,40 @@ const PROJECTION = { type: "equalEarth" };
 const LAT = /(^|_)(lat|latitude)$/i;
 const LON = /(^|_)(lon|lng|long|longitude)$/i;
 
+/** A magnitude's colour scale, read off the cells it colours. A few cells far above all the rest — a cohort's first
+ *  month, 100% by construction, beside shares of 2 to 16% — would wash every other cell to one shade (2026-12-03: "fix
+ *  the heatmap colour scale"). When at most a fifth of the cells sit at least twice above the next one down, the colour
+ *  stops at that next one: the cells above take the top colour, and the legend's top label says "≥". Otherwise, every
+ *  cell on one scale. */
+/** Room inside a grid's box beyond what Vega reckons its axes and legend take: the page's own font draws a little larger
+ *  than Vega's estimate, and an axis title past the box was cut (2026-12-03: "The X axis is not visible for the cohort"). */
+const GRID_PADDING = { top: 14, bottom: 10, left: 4, right: 6 };
+
+/** A grid's values written on its cells: the page's ink on the dark of the ramp, the ground's on its bright end. */
+function cellLabels(field: string, format: string | undefined): Record<string, unknown> {
+  // a cell with no value (a month not reached yet) says nothing — never "null"
+  return { mark: { type: "text", fontSize: 10 }, transform: [{ filter: { field, valid: true } }],
+    encoding: { text: { field, type: "quantitative", ...(format ? { format } : {}) } } };
+}
+
+export function heatScale(values: unknown[]): { scale: Record<string, unknown>; legend: Record<string, unknown> } {
+  const v = values.filter((x): x is number => typeof x === "number" && Number.isFinite(x)).sort((a, b) => a - b);
+  const scale: Record<string, unknown> = { range: "heatmap" };
+  if (v.length < 8 || v[0] < 0) return { scale, legend: {} };
+  let cut = -1;
+  let widest = 2;
+  for (let i = Math.ceil(v.length * 0.8); i < v.length; i++) {
+    const below = v[i - 1];
+    if (below > 0 && v[i] / below >= widest) { widest = v[i] / below; cut = i - 1; }
+  }
+  if (cut < 0) return { scale, legend: {} };
+  const top = v[cut];
+  return {
+    scale: { ...scale, domain: [0, top], clamp: true },
+    legend: { labelExpr: `datum.value >= ${top} ? '≥ ' + datum.label : datum.label` },
+  };
+}
+
 export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null {
   const { columns, rows, data, numCols, catCols, dateCol, measure, base, exhibit: ex } = c;
   const yT = title(c.yTitle, measure);
@@ -154,20 +188,25 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
       const dims = catCols.length >= 2 ? catCols : columns.filter((n) => n !== measure);
       if (dims.length < 2) return null;
       const [x, y] = dims;
+      const heat = heatScale(rows.map((r) => r[columns.indexOf(measure)]));
       return {
         resolved: "heatmap", defaultH: Math.max(240, new Set(rows.map((r) => r[columns.indexOf(y)])).size * 26 + 60),
         xCategories: 0,
         spec: {
-          ...base,
-          mark: { type: "rect", tooltip: true },
+          ...base, padding: GRID_PADDING,
           encoding: {
             x: { field: x, type: "nominal", axis: bandAxis(title(c.xTitle, x)) },
             y: { field: y, type: "nominal", axis: bandAxis(title(null, y)) },
-            // A magnitude is a single-hue ramp, never a rainbow. `heatmap` is the config's.
-            color: { field: measure, type: "quantitative", scale: { range: "heatmap" },
-                     legend: { title: yT, format: fmt(c.format) } },
             ...lit(x, y),
           },
+          layer: [
+            // A magnitude is a single-hue ramp, never a rainbow. `heatmap` is the config's.
+            { mark: { type: "rect", tooltip: true },
+              encoding: { color: { field: measure, type: "quantitative", scale: heat.scale,
+                                   legend: { title: yT, format: fmt(c.format), ...heat.legend } } } },
+            // its values written on its cells when Labels is on (2026-12-03: "Labels do not appear… even when turned on")
+            ...(c.showLabels ? [cellLabels(measure, fmt(c.format))] : []),
+          ],
         },
       };
     }
@@ -564,10 +603,13 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
       if (!valueCol) return null;
       const cohorts = new Set(rows.map((r) => r[columns.indexOf(cohortCol)])).size;
       const cellFmt = c.format?.trim() || (isShare(valueCol, rows, columns.indexOf(valueCol)) ? ".1%" : "~s");
+      const heat = heatScale(rows.map((r) => r[columns.indexOf(valueCol)]));
+      // its values on its cells when Labels is on, or by default where there are few enough to read
+      const labelled = c.showLabels || rows.length <= 150;
       return {
         resolved: "cohort", defaultH: Math.max(220, cohorts * 26 + 70), xCategories: 0,
         spec: {
-          ...base,
+          ...base, padding: GRID_PADDING,
           encoding: {
             x: { field: periodCol, type: "ordinal", axis: { ...bandAxis(title(c.xTitle, periodCol)), labelAngle: 0 } },
             y: { field: cohortCol, type: "ordinal", sort: "ascending", axis: bandAxis(title(null, cohortCol)) },
@@ -575,11 +617,9 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
           },
           layer: [
             { mark: { type: "rect", tooltip: true },
-              encoding: { color: { field: valueCol, type: "quantitative", scale: { range: "heatmap" },
-                                   legend: { title: title(c.yTitle, valueCol), format: cellFmt } } } },
-            ...(rows.length <= 150
-              ? [{ mark: { type: "text", fontSize: 10 }, encoding: { text: { field: valueCol, type: "quantitative", format: cellFmt } } }]
-              : []),
+              encoding: { color: { field: valueCol, type: "quantitative", scale: heat.scale,
+                                   legend: { title: title(c.yTitle, valueCol), format: cellFmt, ...heat.legend } } } },
+            ...(labelled ? [cellLabels(valueCol, cellFmt)] : []),
           ],
         },
       };
@@ -644,22 +684,36 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
       const lat = columns.find((n) => LAT.test(n));
       const lon = columns.find((n) => LON.test(n));
       if (!lat || !lon) return null;
+      // points all in the United States are drawn on its states, close enough to tell them apart (2026-12-03: ten
+      // distribution centres on a world map sat in one blur); anywhere else, on the world
+      const li = columns.indexOf(lat), oi = columns.indexOf(lon);
+      const inUs = rows.length > 0 && rows.every((r) => {
+        const a = Number(r[li]), o = Number(r[oi]);
+        return Number.isFinite(a) && Number.isFinite(o) && a >= 18 && a <= 50 && o >= -126 && o <= -65;
+      });
+      // sized by its measure; coloured by a second number beside it (a centre's breach rate) — a share as a share
+      const sized = numCols.includes(measure) && measure !== lat && measure !== lon ? measure : "";
+      const colour = numCols.find((n) => n !== sized && n !== lat && n !== lon);
+      const ci = colour ? columns.indexOf(colour) : -1;
+      const named = catCols.find((n) => n !== lat && n !== lon);
       return {
         resolved: "point-map", defaultH: 380, xCategories: 0,
         spec: {
           ...base,
-          projection: PROJECTION,
+          projection: inUs ? { type: "albersUsa" } : PROJECTION,
           layer: [
-            { data: WORLD, mark: { type: "geoshape" } },
+            { data: inUs ? { url: "/geo/us-states.json", format: { property: "features" } } : WORLD, mark: { type: "geoshape" } },
             {
               data,
-              mark: { type: "circle", tooltip: true },
+              mark: { type: "circle", tooltip: true, opacity: 0.85 },
               encoding: {
                 longitude: { field: lon, type: "quantitative" },
                 latitude: { field: lat, type: "quantitative" },
-                ...(numCols.length
-                  ? { size: { field: measure, type: "quantitative", legend: { title: yT } } }
-                  : {}),
+                ...(sized ? { size: { field: sized, type: "quantitative", scale: { range: [40, 900] }, legend: { title: yT } } } : {}),
+                ...(colour ? { color: { field: colour, type: "quantitative", scale: { range: "heatmap" },
+                  legend: { title: cleanLabel(colour), ...(isShare(colour, rows, ci) ? { format: ".0%" } : {}) } } } : {}),
+                ...(named ? { tooltip: [{ field: named }, ...(sized ? [{ field: sized, title: yT }] : []),
+                  ...(colour ? [{ field: colour, title: cleanLabel(colour), ...(isShare(colour, rows, ci) ? { format: ".1%" } : {}) }] : [])] } : {}),
               },
             },
           ],

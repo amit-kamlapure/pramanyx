@@ -70,7 +70,7 @@ describe("the rules a structure is held to", () => {
     expect(issues(tabs).join(" ")).toMatch(/"right" is a tab of "body" and has no title/);
     const untitled = split();
     untitled.elements.left.props = { grid: 12, w: 8 };
-    expect(issues(untitled).join(" ")).toMatch(/"left" has no title\. A section that holds pieces says what it holds/);
+    expect(issues(untitled).join(" ")).toMatch(/"left" has no title\. A section that holds modules says what it holds/);
   });
 
   it("refuse a width out of columns, a grid on a laid-out section, and sections deeper than three", () => {

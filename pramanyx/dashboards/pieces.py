@@ -33,7 +33,7 @@ _WORDS = {"ProcessBoard": "process board", "ObjectTable": "objects table", "Obje
           "ActionButton": "action button", "ObjectFilters": "filter column", "ObjectFigure": "figure",
           "ObjectChart": "chart", "ObjectBreakdown": "breakdown", "ActionButtons": "action buttons", "ObjectList": "object list", "ObjectMap": "map",
           "ObjectTimeline": "timeline", "ChooseOne": "choose-one", "ObjectSearch": "search", "Drawer": "drawer",
-          "MetricBreakdown": "metric breakdown"}
+          "MetricBreakdown": "metric breakdown", "QueryView": "view of a query", "CustomApp": "custom app"}
 #: Arc AP-4 — the pieces that list a set's objects as a table does: the props naming the properties each lists — a list's
 #: sort among them, since the object door sorts by a listed property only — and the prop it is ordered by.
 LISTED = {"ObjectList": (("title", "figure", "mark", "sort"), "sort"), "ObjectMap": (("lat", "lng", "label"), ""),
@@ -44,12 +44,76 @@ _HOLDS = {"ObjectMap": {"lat": "number", "lng": "number"}, "ObjectTimeline": {"s
 SEGMENTED = ("ObjectTable", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne")
 
 
+#: Arc CA, one canvas — a custom app placed on a canvas as a piece (`web/lib/dashboards/catalog.ts` `CustomApp`): bound to
+#: no ontology, but to one of the person's own custom apps, which must stand.
+APP_PIECE = "CustomApp"
+
+
+#: Arc CA, queries and events — a view of one of the canvas's named queries (`web/lib/dashboards/catalog.ts` `QueryView`).
+QUERY_PIECE = "QueryView"
+
+#: 2026-12-03, Pricing What-if on a canvas — the scenarios a reader saved, worked out on one of the canvas's views and
+#: compared (`web/lib/dashboards/catalog.ts` `ScenarioCompare`): it reads a view, never the ontology or a file.
+SCENARIO_PIECE = "ScenarioCompare"
+
+
+def queries_not_resolved(spec: Any) -> list[str]:
+    """A sentence for each of a canvas's named queries an object query could not read as written — what a keep is
+    refused with. A governed metric is read by its name when it is drawn, and says there if it is refused. A condition
+    that compares with a value is checked without it: the value is the reader's."""
+    from pydantic import ValidationError
+
+    from pramanyx.semantic.journeys import CohortQuery, FunnelQuery
+    from pramanyx.semantic.object_query import ObjectQuery
+    models = {"query": ObjectQuery, "funnel": FunnelQuery, "cohort": CohortQuery}
+    said: list[str] = []
+    for name, q in ((spec or {}).get("queries") or {}).items():
+        if not isinstance(q, dict) or q.get("op") not in models or not isinstance(q.get("args"), dict):
+            continue
+        args = dict(q["args"])
+        args["filters"] = [{k: v for k, v in f.items() if k != "value_from"} for f in args.get("filters") or []
+                           if isinstance(f, dict)]
+        # an argument read from the canvas's values is checked with a stand-in of its kind: its value is the reader's
+        for k, v in list(args.items()):
+            if k not in ("filters", "members") and isinstance(v, dict) and v.get("value_from"):
+                args[k] = ["a", "b"] if k == "steps" else 30 if k == "in_last" else 1 if k in ("within_hours", "cohorts", "periods", "limit") else "x"
+        if isinstance(args.get("members"), dict):
+            # a cell read from the canvas's values is checked as a cell: its values are the reader's
+            args["members"] = {k: (0 if k == "period_index" else "2000-01-01") if isinstance(v, dict) else v
+                               for k, v in args["members"].items()}
+        try:
+            models[str(q["op"])].model_validate(args)
+        except ValidationError as exc:
+            first = exc.errors()[0] if exc.errors() else {}
+            said.append(f'The query "{name}" cannot be read as written: {".".join(str(x) for x in first.get("loc", ()))} '
+                        f'{first.get("msg", "is not what an object query takes")}.')
+    return said
+
+
+def apps_not_held(connection_id: str, owner: str, spec: Any) -> list[str]:
+    """A sentence for each custom app a spec places that is not one of this person's standing custom apps here — what a
+    keep is refused with, so a canvas never places a page nobody can open."""
+    from pramanyx.dashboards import versions
+    from pramanyx.dashboards.home import Home, valid_id
+    said: list[str] = []
+    for key, el in ((spec or {}).get("elements") or {}).items():
+        if not isinstance(el, dict) or el.get("type") != APP_PIECE:
+            continue
+        app = str((el.get("props") or {}).get("app") or "")
+        kept = versions.latest(Home(connection_id, owner, app)) if valid_id(app) else None
+        if not kept or kept.get("kind") != versions.CUSTOM_APP or kept.get("retired"):
+            said.append(f'The custom app piece "{key}" places "{app}", which is not one of your standing custom apps on '
+                        "this connection.")
+    return said
+
+
 def title_of(kind: str, props: dict) -> str:
     """A piece as a person approving an edit reads it, by what it names: "Process board · order fulfilment"."""
     named = {"ProcessBoard": props.get("process"), "ActionButton": props.get("action"),
              "ObjectTable": ", ".join(str(v) for v in (props.get("entity") or props.get("set"), props.get("segment")) if v),
              "ObjectFilters": props.get("entity"), "ObjectFigure": props.get("label"),
              "ObjectChart": props.get("label"), "ObjectBreakdown": props.get("label"), "MetricBreakdown": props.get("label"),
+             "QueryView": props.get("label"), "CustomApp": props.get("label"),
              "ObjectSearch": props.get("label"), "Drawer": props.get("title"),
              **{k: props.get("entity") or props.get("set") for k in LISTED},
              "ActionButtons": ", ".join(str(b.get("label") or b.get("action")) for b in props.get("buttons") or []

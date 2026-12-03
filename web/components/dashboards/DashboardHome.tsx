@@ -7,7 +7,7 @@
  * (`/me/preferences`); a dashboard's miniature is its real layout and nothing it read.
  */
 import { DropdownMenu } from "@radix-ui/themes";
-import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 
 import { Chip } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { Icon, type IconName } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { getMyPreferences, putMyPreference } from "@/lib/api";
+import { dashboardPreviewUrl, getMyPreferences, putMyPreference } from "@/lib/api";
 import { certificationTitle } from "@/lib/certification";
 import { HOME_VIEWS, NO_FILTERS, miniatureCell, modifiedWords, shownItems, type HomeFilters, type HomeItem, type HomeSort, type HomeView } from "@/lib/dashboards/homeList";
 
@@ -41,17 +41,36 @@ const lit = (rest = "") => ({
   onMouseLeave: (e: MouseEvent<HTMLElement>) => { e.currentTarget.style.backgroundColor = rest; },
 });
 
-function useHomePrefs(connectionId: string) {
-  const [view, setView] = useState<HomeView>(() => {
-    try { const v = localStorage.getItem(VIEW_CACHE); return isView(v) ? v : "list"; } catch { return "list"; }
-  });
+/** The person's favourite apps on this connection, kept for them — the Apps list's stars, and the star beside an open
+ *  app's name (2026-12-03, the app screens' reference): one list, whichever star is pressed. */
+export function useAppStars(connectionId: string): { stars: string[]; toggleStar: (id: string) => void } {
   const [stars, setStars] = useState<string[]>([]);
   useEffect(() => {
     let alive = true;
     getMyPreferences().then(({ preferences: p }) => {
-      if (!alive) return;
-      if (isView(p.dashboards_view)) setView(p.dashboards_view);
-      if (Array.isArray(p.dashboard_stars)) setStars(p.dashboard_stars.map(String));
+      if (alive && Array.isArray(p.dashboard_stars)) setStars(p.dashboard_stars.map(String));
+    }).catch(() => { /* drawn as it stands: a person's choices are not what it reads */ });
+    return () => { alive = false; };
+  }, []);
+  const key = (id: string) => `${connectionId}:${id}`;
+  const toggleStar = (id: string) => {
+    const before = stars;
+    const next = before.includes(key(id)) ? before.filter(s => s !== key(id)) : [...before, key(id)];
+    setStars(next);
+    putMyPreference("dashboard_stars", next).catch(() => { setStars(before); toast.error("The favorite was not kept"); });
+  };
+  return { stars: stars.filter(s => s.startsWith(`${connectionId}:`)).map(s => s.slice(connectionId.length + 1)), toggleStar };
+}
+
+function useHomePrefs(connectionId: string) {
+  const [view, setView] = useState<HomeView>(() => {
+    try { const v = localStorage.getItem(VIEW_CACHE); return isView(v) ? v : "list"; } catch { return "list"; }
+  });
+  const { stars, toggleStar } = useAppStars(connectionId);
+  useEffect(() => {
+    let alive = true;
+    getMyPreferences().then(({ preferences: p }) => {
+      if (alive && isView(p.dashboards_view)) setView(p.dashboards_view);
     }).catch(() => { /* the list is drawn as it stands: a person's choices are not what it reads */ });
     return () => { alive = false; };
   }, []);
@@ -60,15 +79,7 @@ function useHomePrefs(connectionId: string) {
     try { localStorage.setItem(VIEW_CACHE, next); } catch { /* it is kept for the person below */ }
     putMyPreference("dashboards_view", next).catch(() => toast.error("The view was not kept for next time"));
   };
-  const key = (id: string) => `${connectionId}:${id}`;
-  const toggleStar = (id: string) => {
-    const before = stars;
-    const next = before.includes(key(id)) ? before.filter(s => s !== key(id)) : [...before, key(id)];
-    setStars(next);
-    putMyPreference("dashboard_stars", next).catch(() => { setStars(before); toast.error("The favorite was not kept"); });
-  };
-  const here = stars.filter(s => s.startsWith(`${connectionId}:`)).map(s => s.slice(connectionId.length + 1));
-  return { view, chooseView, stars: here, toggleStar };
+  return { view, chooseView, stars, toggleStar };
 }
 
 function Star({ item, on, onToggle }: { item: HomeItem; on: boolean; onToggle: () => void }) {
@@ -99,9 +110,25 @@ function Marks({ item }: { item: HomeItem }) {
   );
 }
 
-/** A dashboard's layout in small: the room each piece takes on the tab it opens on. */
+/** The connection the home lists, for what a card reads of its own (its picture). */
+const HomeConnection = createContext("");
+
+/** An app in small: the person's own picture of it as they last saw it (2026-12-03, the user: "I want a preview of the
+ *  actual dashboards here inside each dashboard tile.. not blank component structures.."); until they have one — or
+ *  when it cannot be read — the room each piece takes on the tab it opens on. */
 function Miniature({ item, height }: { item: HomeItem; height: number }) {
+  const connectionId = useContext(HomeConnection);
+  const [broken, setBroken] = useState("");
   const frame: CSSProperties = { height, overflow: "hidden", borderRadius: "var(--r2)", background: "color-mix(in srgb, var(--t3) 9%, transparent)" };
+  if (item.preview && connectionId && broken !== item.preview) {
+    return (
+      <div aria-hidden data-testid="dashboard-preview" style={frame}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- the person's own picture, read from the API as they are */}
+        <img src={dashboardPreviewUrl(connectionId, item.appId, item.preview)} alt="" loading="lazy" onError={() => setBroken(item.preview)}
+          style={{ display: "block", width: "100%", height: "100%", objectFit: "cover", objectPosition: "top left" }} />
+      </div>
+    );
+  }
   if (!item.outline.length) {
     return <div aria-hidden style={{ ...frame, display: "grid", placeItems: "center", color: "var(--t3)" }}><Icon name="gauge" size={22} /></div>;
   }
@@ -220,8 +247,9 @@ export function DashboardHome({ connectionId, items, onOpen, children }: {
   const filtering = filters.words.trim() !== "" || CHIPS.some(c => filters[c.key]);
   const Drawn = view === "grid" ? GridView : view === "detail" ? DetailView : ListView;
   return (
+    <HomeConnection.Provider value={connectionId}>
     <div data-testid="dashboards-home" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <Input variant="soft" type="search" aria-label="Search dashboards" placeholder="Search dashboards…" data-testid="dashboards-search"
+      <Input variant="soft" type="search" aria-label="Search apps" placeholder="Search apps…" data-testid="dashboards-search"
         leading={<Icon name="search" size={15} />} value={filters.words} onChange={e => setFilters(f => ({ ...f, words: e.target.value }))} />
       <div role="group" aria-label="Filters" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
         {CHIPS.map(c => (
@@ -232,7 +260,7 @@ export function DashboardHome({ connectionId, items, onOpen, children }: {
         ))}
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
-        <span className="aug-fs-ui" style={{ fontWeight: 600, color: "var(--t1)" }}>{filtering ? "Matching dashboards" : "All dashboards"}</span>
+        <span className="aug-fs-ui" style={{ fontWeight: 600, color: "var(--t1)" }}>{filtering ? "Matching apps" : "All apps"}</span>
         <span className="aug-fs-ui" data-testid="dashboards-count" style={{ color: "var(--t3)", fontVariantNumeric: "tabular-nums" }}>
           {filtering ? `${shown.length} of ${items.length}` : items.length}
         </span>
@@ -267,5 +295,6 @@ export function DashboardHome({ connectionId, items, onOpen, children }: {
       )}
       {children}
     </div>
+    </HomeConnection.Provider>
   );
 }

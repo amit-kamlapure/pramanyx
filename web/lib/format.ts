@@ -169,7 +169,11 @@ export interface FigureFormat { format: string; decimals?: number | null; curren
  *  to its decimals — else as a metric's figure always read, with its unit after it. */
 export function formatFigure(n: number | null | undefined, fmt?: FigureFormat | null, unit?: string | null): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
-  if (!fmt || !fmt.format) return `${formatMetricValue(n)}${unit ? ` ${unit}` : ""}`;
+  if (!fmt || !fmt.format) {
+    // a ratio is written as a share ("10.0%", never "0.1004 ratio"); a count needs no word after it (2026-12-02)
+    if (unit === "ratio") return n.toLocaleString("en-US", { style: "percent", maximumFractionDigits: 1, minimumFractionDigits: 1 });
+    return `${formatMetricValue(n)}${unit && unit !== "count" ? ` ${unit}` : ""}`;
+  }
   const digits = fmt.decimals ?? undefined;
   const fixed = digits !== undefined ? { minimumFractionDigits: digits, maximumFractionDigits: digits } : {};
   if (fmt.format === "currency" && fmt.currency) {

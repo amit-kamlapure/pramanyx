@@ -161,3 +161,37 @@ describe("the home", () => {
     expect(screen.getAllByTestId("dashboard-star")[2]).toHaveAttribute("aria-pressed", "false");
   });
 });
+
+// 2026-12-03, the user: "I want a preview of the actual dashboards here inside each dashboard tile.. not blank component
+// structures.."
+describe("a card's preview", () => {
+  it("is the person's own picture of the app where they have one, its layout where they have none", async () => {
+    prefs.getMyPreferences.mockResolvedValue({ user: "local", preferences: { dashboards_view: "grid" } });
+    const items = homeItems("thelook", "me", OWN, SHARED, {}, "::metrics", { "returns-1": "2026-12-03T10:00:00Z", "sales-1": "2026-12-03T11:00:00Z" });
+    expect(items.map(i => [i.title, i.preview, i.appId])).toEqual([["Metrics", "", "::metrics"],
+      ["Returns", "2026-12-03T10:00:00Z", "returns-1"], ["Pricing", "", "pricing-1"], ["Sales weekly", "2026-12-03T11:00:00Z", "sales-1"]]);
+    render(<DashboardHome connectionId="thelook" items={items} onOpen={vi.fn()} />);
+    expect(await screen.findByTestId("dashboards-grid")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByTestId("dashboard-preview").length).toBe(2));
+    const srcs = screen.getAllByTestId("dashboard-preview").map(p => p.querySelector("img")!.getAttribute("src"));
+    expect(srcs[0]).toContain("/dashboards/returns-1/preview?connection_id=thelook&taken=2026-12-03T10%3A00%3A00Z");
+    expect(srcs[1]).toContain("/dashboards/sales-1/preview");
+    // a picture that cannot be read: the layout instead, never a broken picture
+    fireEvent.error(screen.getAllByTestId("dashboard-preview")[0].querySelector("img")!);
+    await waitFor(() => expect(screen.getAllByTestId("dashboard-preview").length).toBe(1));
+  });
+});
+
+// 2026-12-03 — the star beside an open app's name and the Apps list's stars are one list (the app screens' reference)
+describe("an app's star", () => {
+  it("is the person's favourite, kept for them, whichever star is pressed", async () => {
+    prefs.getMyPreferences.mockResolvedValue({ user: "local", preferences: { dashboard_stars: ["thelook:pricing-1", "other:x"] } });
+    const { useAppStars } = await import("@/components/dashboards/DashboardHome");
+    let seen: { stars: string[]; toggleStar: (id: string) => void } | null = null;
+    function Probe() { seen = useAppStars("thelook"); return null; }
+    render(<Probe />);
+    await waitFor(() => expect(seen!.stars).toEqual(["pricing-1"]));
+    seen!.toggleStar("returns-1");
+    expect(prefs.putMyPreference).toHaveBeenLastCalledWith("dashboard_stars", ["thelook:pricing-1", "other:x", "thelook:returns-1"]);
+  });
+});

@@ -51,7 +51,9 @@ import { choicesOf, doorConditions, isRefused, pieceSet, readSet, readsItself, t
 import { valuesFed } from "@/lib/dashboards/globalFilters";
 import { useMarkRead } from "@/components/dashboards/readSlot";
 import { queryValue, typedValue, valueFits, valueWords, valuesFor, valuesRead } from "@/lib/dashboards/values";
-import { queryMetric, runCard, type MetricQueryResult } from "@/lib/api";
+import { appCall, queryMetric, runCard, type MetricQueryAsk, type MetricQueryResult } from "@/lib/api";
+import { askedArgs, heldNow } from "@/components/dashboards/QueryViewPiece";
+import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import { countNoun, formatCount, formatDateTime, formatFigure, isNumericType, pct } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { objectHref } from "@/lib/objectLinks";
@@ -114,6 +116,25 @@ interface PiecesValue {
   /** The values a reader set on the page, by name — kept in their browser, never in the dashboard. */
   readerValues: Record<string, unknown>;
   setValue: (name: string, value: unknown) => void;
+  /** Scenarios a reader saved — their sliders' values, named — kept in their browser, as their values are (2026-12-03,
+   *  Pricing What-if: "save up to four scenarios and compare them"). */
+  scenarios: SavedScenario[];
+  saveScenario: (values: Record<string, number>) => string;
+  removeScenario: (name: string) => void;
+}
+
+export interface SavedScenario { name: string; values: Record<string, number> }
+
+/** Where the scenarios a reader saved on one canvas are kept: their browser, and only theirs. */
+const scenariosKey = (id: string) => `pramanyx:app-scenarios:${id}`;
+
+function rememberedScenarios(id?: string): SavedScenario[] {
+  if (!id) return [];
+  try {
+    const raw = JSON.parse(localStorage.getItem(scenariosKey(id)) ?? "[]") as unknown;
+    return Array.isArray(raw) ? raw.filter((x): x is SavedScenario => !!x && typeof (x as SavedScenario).name === "string"
+      && !!(x as SavedScenario).values && typeof (x as SavedScenario).values === "object") : [];
+  } catch { return []; }
 }
 
 const PiecesContext = createContext<PiecesValue | null>(null);
@@ -145,7 +166,9 @@ function remembered(cockpit?: string): Filters {
   } catch { return {}; }
 }
 
-export function PiecesProvider({ connectionId, schema, elements, sets, values, onPlaceTable, dashboardId, asGroup = "", onSaid, cardSql, children }: {
+export function PiecesProvider({ connectionId, schema, elements, sets, values, queries, onPlaceTable, dashboardId, asGroup = "", onSaid, cardSql, children }: {
+  /** The canvas's own named queries: a value may read one (2026-12-03, a fit's slope). */
+  queries?: WireSpec["queries"];
   connectionId?: string;
   schema?: string;
   /** Arc AP-6 — preview every read as the person and a member of this group. */
@@ -218,7 +241,7 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
       return next;
     });
   }, [elements]);
-  const wire = useMemo<WireSpec>(() => ({ sets: sets ?? {}, values: values ?? {}, elements }), [sets, values, elements]);
+  const wire = useMemo<WireSpec>(() => ({ sets: sets ?? {}, values: values ?? {}, queries: queries ?? {}, elements }), [sets, values, queries, elements]);
   const followable = useMemo(() => new Map(Object.entries(elements).flatMap(([key, el]): [string, string][] => {
     if (!CHOOSERS.includes(el?.type as PieceName)) return [];
     const named = typeof el?.props?.chooses === "string" && el.props.chooses ? el.props.chooses : "";
@@ -272,6 +295,23 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
     setPicked({});
     setTicked({});
   }, [dashboardId]);
+  const [scenarios, setScenarios] = useState<SavedScenario[]>(() => rememberedScenarios(dashboardId));
+  useEffect(() => { setScenarios(rememberedScenarios(dashboardId)); }, [dashboardId]);
+  const keepScenarios = useCallback((next: SavedScenario[]) => {
+    if (dashboardId) {
+      try { localStorage.setItem(scenariosKey(dashboardId), JSON.stringify(next)); } catch { /* it lasts while the canvas is open */ }
+    }
+    return next;
+  }, [dashboardId]);
+  // each saved under the next free "Scenario n", as a reader saves them one after another
+  const saveScenario = useCallback((values: Record<string, number>) => {
+    let n = scenarios.length + 1;
+    while (scenarios.some(x => x.name === `Scenario ${n}`)) n++;
+    const name = `Scenario ${n}`;
+    setScenarios(keepScenarios([...scenarios, { name, values }]));
+    return name;
+  }, [scenarios, keepScenarios]);
+  const removeScenario = useCallback((name: string) => setScenarios(prev => keepScenarios(prev.filter(x => x.name !== name))), [keepScenarios]);
   const [counted, setCounted] = useState<Record<string, { asked: string; n: number; refused?: string }>>({});
   const [readOff, setReadOff] = useState<Record<string, { pk: string; value: unknown; refused?: string }>>({});
   const [queried, setQueried] = useState<Record<string, { asked: string; value: unknown; refused?: string }>>({});
@@ -379,13 +419,21 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
   // with the values it reads as the page holds them now; again whenever one of them changes
   const queryAsks = useMemo(() => Object.fromEntries(Object.entries(values ?? {}).flatMap(([name, def]): [string, string][] => {
     if (def.from?.by !== "query") return [];
+    // one of the canvas's own named queries (2026-12-03, Pricing What-if: a fit's slope, read into a scenario's formulas) —
+    // asked as a view asks it, with the values its conditions read as they hold now
+    const own = (wire.queries as Record<string, DashboardQueryDef> | null | undefined)?.[def.from.card];
+    if (own) {
+      const { args } = askedArgs(own, n => heldNow(valueOf(n)), [], n => values?.[n]?.kind);
+      return [[name, JSON.stringify({ card: def.from.card, column: def.from.column ?? null, kind: def.kind, placed: true,
+        canvas: { op: own.op, args }, ...(args ? {} : { pending: true }) })]];
+    }
     const sql = cardSql?.(def.from.card);
     const names = valuesRead(sql);
     const now = names.length ? valuesFor(names, values, valueOf) : { values: {} };
     return [[name, JSON.stringify({ card: def.from.card, column: def.from.column ?? null, kind: def.kind, placed: sql !== undefined,
       ...("values" in now ? { sent: now.values } : "refused" in now ? { refused: now.refused }
         : "waiting" in now ? { pending: true, waiting: now.waiting } : { pending: true }) })]];
-  })), [values, cardSql, valueOf]);
+  })), [values, cardSql, valueOf, wire.queries]);
   waitsRef.current = Object.fromEntries(Object.entries(queryAsks).flatMap(([name, asked]) => {
     const w = (JSON.parse(asked) as { waiting?: string }).waiting;
     return w ? [[name, w]] : [];
@@ -397,11 +445,23 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
       const at = `${asked}|${tick}`;
       if (queried[name]?.asked === at) continue;
       const ask = JSON.parse(asked) as { card: string; column: string | null; kind: string; placed: boolean;
-        sent?: Record<string, { kind: string; value: unknown }>; refused?: string; pending?: boolean };
+        sent?: Record<string, { kind: string; value: unknown }>; refused?: string; pending?: boolean;
+        canvas?: { op: string; args: unknown } };
       if (ask.pending) continue;
       if (!ask.placed || ask.refused) {
         const refused = ask.refused ?? "The query it reads is not a card this dashboard places.";
         setQueried(prev => ({ ...prev, [name]: { asked: at, value: null, refused } }));
+        continue;
+      }
+      if (ask.canvas) {
+        appCall(connectionId ?? "", ask.canvas.op, ask.canvas.args)
+          .then(out => {
+            if (!alive) return;
+            const r = (out.result ?? {}) as { columns?: string[]; rows?: unknown[][] };
+            setQueried(prev => ({ ...prev, [name]: { asked: at, ...withValue(out.ok ? queryValue(ask.kind, ask.column, r)
+              : { refused: out.error ?? "The query was refused." }) } }));
+          })
+          .catch(e => { if (alive) setQueried(prev => ({ ...prev, [name]: { asked: at, value: null, refused: (e as Error).message || "The query could not be run." } })); });
         continue;
       }
       runCard(ask.card, null, Object.keys(ask.sent ?? {}).length ? { values: ask.sent } : {})
@@ -413,9 +473,9 @@ export function PiecesProvider({ connectionId, schema, elements, sets, values, o
   }, [queryKey, tick]);
   const value = useMemo<PiecesValue>(() => ({
     connectionId, schema, dashboardId, picked, pick, ticked, tickOne, tickNone, shown, show, wire, followable, tick, bump, tables, onPlaceTable,
-    processes, actions, filters, toggle, clear, search, asGroup, say, valueOf, readerValues, setValue,
+    processes, actions, filters, toggle, clear, search, asGroup, say, valueOf, readerValues, setValue, scenarios, saveScenario, removeScenario,
   }), [connectionId, schema, dashboardId, picked, pick, ticked, tickOne, tickNone, shown, show, wire, followable, tick, bump, tables, onPlaceTable,
-    processes, actions, filters, toggle, clear, search, asGroup, say, valueOf, readerValues, setValue]);
+    processes, actions, filters, toggle, clear, search, asGroup, say, valueOf, readerValues, setValue, scenarios, saveScenario, removeScenario]);
   return <PiecesContext.Provider value={value}>{children}</PiecesContext.Provider>;
 }
 
@@ -1193,6 +1253,14 @@ function Facet({ entity, prop, set }: { entity: string; prop: FilterProperty; se
 const SIDE_BY_SIDE = 6;
 const valueText = (kind: string, v: unknown) => (v === null || v === undefined ? "" : kind === "number" && typeof v === "number" ? formatCount(v)
   : valueWords(kind, v));
+/** A choice as the reader reads it: a name written as code ("traffic_source", "cart") in words ("Traffic source",
+ *  "Cart") — what is held stays the name a query reads. */
+const choiceWords = (kind: string, o: string | number) => {
+  // a property's path is read by its last part ("order_item_to_product.brand" → "Brand")
+  const name = typeof o === "string" && /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(o) ? o.split(".").pop()! : o;
+  return typeof name === "string" && /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(name) && (kind === "text" || kind === "list")
+    ? `${name[0].toUpperCase()}${name.slice(1).replace(/_/g, " ")}` : valueText(kind === "list" ? "text" : kind, o);
+};
 /** A value as a box to type in holds it: never grouped, so it reads back as typed; a list with a comma between. */
 const boxText = (v: unknown) => (v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") : String(v));
 
@@ -1213,7 +1281,7 @@ export function ValuesBar({ spaced = true }: { spaced?: boolean }) {
         const value = "value" in now ? now.value : def.value ?? null;
         return (
           <ReaderValue key={name} name={name} label={def.label} kind={def.kind} value={value}
-            options={def.from?.by === "reader" ? def.from.options ?? [] : []}
+            options={def.from?.by === "reader" ? def.from.options ?? [] : []} ordered={def.from?.by === "reader" && !!def.from.ordered}
             changed={name in readerValues && JSON.stringify(value) !== JSON.stringify(def.value ?? null)} start={def.value ?? null}
             onSet={v => setValue(name, v)} onReset={() => setValue(name, undefined)} />
         );
@@ -1222,8 +1290,8 @@ export function ValuesBar({ spaced = true }: { spaced?: boolean }) {
   );
 }
 
-function ReaderValue({ name, label, kind, value, options, changed, start, onSet, onReset }: {
-  name: string; label: string; kind: string; value: unknown; options: (string | number)[]; changed: boolean; start: unknown;
+function ReaderValue({ name, label, kind, value, options, ordered, changed, start, onSet, onReset }: {
+  name: string; label: string; kind: string; value: unknown; options: (string | number)[]; ordered?: boolean; changed: boolean; start: unknown;
   onSet: (v: unknown) => void; onReset: () => void;
 }) {
   const [text, setText] = useState(boxText(value));
@@ -1231,7 +1299,8 @@ function ReaderValue({ name, label, kind, value, options, changed, start, onSet,
   if (shown !== value) { setShown(value); setText(boxText(value)); }
   const [wrong, setWrong] = useState(false);
   const commit = () => {
-    const v = typedValue(kind, text);
+    // a word its author started empty is a selection: emptied, it lets go — nothing picked, nothing cut by it
+    const v = kind === "text" && start === "" && !text.trim() ? "" : typedValue(kind, text);
     if (v === null) { setWrong(true); return; }
     setWrong(false);
     if (JSON.stringify(v) !== JSON.stringify(value)) onSet(v);
@@ -1241,8 +1310,10 @@ function ReaderValue({ name, label, kind, value, options, changed, start, onSet,
   const held = Array.isArray(value) ? value : [];
   const flip = (o: string | number) => {
     const next = held.some(x => x === o) ? held.filter(x => x !== o) : [...held, o];
-    if (next.length) onSet(options.filter(x => next.some(n => n === x)));
+    // in the order picked: a choice ticked again goes last; else in the order offered
+    if (next.length) onSet(ordered ? next : options.filter(x => next.some(n => n === x)));
   };
+  const place = (o: string | number) => held.findIndex(x => x === o);
   const control = kind === "yesno" ? (
     <Segmented label={label} value={value === true ? "yes" : value === false ? "no" : ""}
       options={[{ value: "yes", label: "Yes" }, { value: "no", label: "No" }]} onChange={v => onSet(v === "yes")} />
@@ -1251,16 +1322,20 @@ function ReaderValue({ name, label, kind, value, options, changed, start, onSet,
       {options.map(o => (
         <Button key={String(o)} size="xs" variant={held.some(x => x === o) ? "secondary" : "ghost"} aria-pressed={held.some(x => x === o)}
           disabled={held.length === 1 && held[0] === o} title={held.length === 1 && held[0] === o ? "A list holds one at least" : undefined}
-          onClick={() => flip(o)}>{valueText("text", o)}</Button>
+          onClick={() => flip(o)}>
+          {ordered && place(o) >= 0 && <span data-testid="dashboard-value-place" style={{ color: "var(--accent-11)", fontVariantNumeric: "tabular-nums" }}>
+            {String(place(o) + 1).padStart(2, "0")}</span>}
+          {choiceWords(kind, o)}
+        </Button>
       ))}
     </span>
   ) : options.length && options.length <= SIDE_BY_SIDE ? (
     <Segmented label={label} value={options.some(o => o === value) ? String(value) : ""}
-      options={options.map(o => ({ value: String(o), label: valueText(kind, o) }))}
+      options={options.map(o => ({ value: String(o), label: choiceWords(kind, o) }))}
       onChange={v => onSet(options.find(o => String(o) === v))} />
   ) : options.length ? (
     <SelectField aria-label={label} value={String(value ?? "")} onChange={e => onSet(options.find(o => String(o) === e.target.value))}>
-      {options.map(o => <option key={String(o)} value={String(o)}>{valueText(kind, o)}</option>)}
+      {options.map(o => <option key={String(o)} value={String(o)}>{choiceWords(kind, o)}</option>)}
     </SelectField>
   ) : (
     <Input aria-label={label} aria-invalid={wrong || undefined} value={text} onChange={e => { setText(e.target.value); setWrong(false); }}
@@ -1793,19 +1868,27 @@ export function ObjectChartPiece({ entity, set, label, time, days, agg, path, fo
 /** A metric grouped by one dimension its source reaches through the ontology's links (`POST /metrics/query`): the
  *  largest groups first, how many more beneath, and the links it joined through. A metric the engine cannot group —
  *  one whole query, or a source no entity stands on — says why. */
-export function MetricBreakdownPiece({ connectionId, metric, by, label, top }: {
+export function MetricBreakdownPiece({ connectionId, metric, by, label, top, focus, onPick, picked }: {
   connectionId?: string; metric: string; by?: string | null; label: string; top?: number | null;
+  /** Arc CA, CP-4 — the dashboard's filters, followed by the server from the metric's entity. */
+  focus?: MetricQueryAsk["focus"];
+  /** A click on a group filters the dashboard by its value — the table and column the server says it is. */
+  onPick?: (on: { table: string; column: string }, value: unknown) => void;
+  /** The values of this piece's own column the dashboard is filtered by now, drawn as chosen. */
+  picked?: (on: { table: string; column: string }) => unknown[];
 }) {
-  const key = `${connectionId ?? ""}|${metric}|${by ?? ""}`;
+  const focusKey = JSON.stringify(focus ?? []);
+  const key = `${connectionId ?? ""}|${metric}|${by ?? ""}|${focusKey}`;
   const [read, setRead] = useState<{ key: string; result: MetricQueryResult | null; failed: string }>({ key: "", result: null, failed: "" });
   useEffect(() => {
     if (!connectionId) return;
     let alive = true;
-    queryMetric({ metric, connection_id: connectionId, by: by ? [by] : [], limit: 1000 })
+    const followed = JSON.parse(focusKey) as NonNullable<MetricQueryAsk["focus"]>;
+    queryMetric({ metric, connection_id: connectionId, by: by ? [by] : [], limit: 1000, ...(followed.length ? { focus: followed } : {}) })
       .then((result) => { if (alive) setRead({ key, result, failed: "" }); })
       .catch((e: unknown) => { if (alive) setRead({ key, result: null, failed: e instanceof Error ? e.message : String(e) }); });
     return () => { alive = false; };
-  }, [connectionId, metric, by, key]);
+  }, [connectionId, metric, by, key, focusKey]);
   if (!connectionId) return <Unread what={label}>The dashboard names no connection to read the metric on.</Unread>;
   if (read.key === key && read.failed) return <Unread what={`${label} cannot be read`}>{read.failed}</Unread>;
   if (read.key !== key || !read.result) return <Reading what={label.toLowerCase()} />;
@@ -1818,12 +1901,39 @@ export function MetricBreakdownPiece({ connectionId, metric, by, label, top }: {
     const x = Number(v);
     return v == null || Number.isNaN(x) ? "—" : formatFigure(x, r.format, r.unit);   // its declared format (M4)
   };
+  const notFollowed = r.unfollowed?.length ? (
+    <div className="aug-fs-xs" data-testid="metric-breakdown-unfollowed" style={{ color: "var(--t3)" }}>
+      {r.unfollowed.map(u => `Not filtered by ${u.column}: ${u.why}.`).join(" ")}
+    </div>
+  ) : null;
+  // Arc CA — a governed metric with no grouping is one figure: drawn as a figure tile, never a list of one group
+  if (at === 0) {
+    return (
+      <Frame testid="metric-breakdown">
+        <Title title={label} />
+        <div data-testid="metric-figure" className="aug-fs-display" style={{ color: "var(--t1)", fontVariantNumeric: "tabular-nums", fontSize: 28, fontWeight: 600, lineHeight: 1.2 }}>
+          {rows.length ? show(rows[0][0]) : "—"}
+        </div>
+        {notFollowed}
+      </Frame>
+    );
+  }
+  const on = r.by_column ?? null;
+  const chosen = on && picked ? picked(on).map(String) : [];
   return (
     <Frame testid="metric-breakdown">
       <Title title={label} />
+      {notFollowed}
       <Body testid="metric-breakdown-rows">
         {rows.slice(0, n).map((x, i) => (
-          <div key={`${i}:${String(x[0])}`} data-testid="metric-breakdown-row" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8 }}>
+          <div key={`${i}:${String(x[0])}`} data-testid="metric-breakdown-row"
+            role={on && onPick ? "button" : undefined} tabIndex={on && onPick ? 0 : undefined}
+            aria-pressed={on && onPick ? chosen.includes(String(x[0])) : undefined}
+            onClick={on && onPick ? () => onPick(on, x[0]) : undefined}
+            onKeyDown={on && onPick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(on, x[0]); } } : undefined}
+            title={on && onPick ? "Filter the dashboard by this" : undefined}
+            style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8, cursor: on && onPick ? "pointer" : undefined,
+              opacity: chosen.length && !chosen.includes(String(x[0])) ? 0.55 : 1 }}>
             <span className="aug-fs-sm" style={{ color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {at === 0 ? r.label : (x.slice(0, at).map((c) => (c == null || c === "" ? "No value" : String(c))).join(" · "))}
             </span>

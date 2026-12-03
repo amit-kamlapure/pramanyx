@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import httpx
 import pytest
@@ -241,7 +242,7 @@ def test_a_read_policy_hides_explore_and_refuses_it_by_name(monkeypatch):
     S.forget_policy()
     listed = {t.name: t for t in _run(S.mcp.list_tools())}
     assert "explore" not in listed and "ask" not in listed and "cancel_job" not in listed
-    assert {"list_connections", "search_graph", "get_table_health", "list_runs"} <= set(listed)
+    assert {"list_connections", "search_graph", "get_table_health", "list_jobs"} <= set(listed)
     assert listed["list_connections"].annotations.readOnlyHint is True
     from mcp.server.fastmcp.exceptions import ToolError
     with pytest.raises(ToolError) as e:
@@ -273,6 +274,7 @@ def test_spotlights_reads_are_reads_and_its_acts_are_acts_on_this_transport(monk
         assert P.tool_level("platform_usage") == "read" and P.tool_level("draft_automation") == "act"
         monkeypatch.setattr(S._client, "agent_policy", _policy_answer("run"))
         S.forget_policy()
+        monkeypatch.setattr(S, "_opened", {"platform": time.monotonic(), "automations": time.monotonic()})
         listed = {t.name: t for t in _run(S.mcp.list_tools())}
         assert "draft_automation" not in listed, "an act stays hidden until a person grants act"
         assert listed["platform_usage"].annotations.readOnlyHint is True

@@ -22,3 +22,4 @@ describe("spanWords", () => {
     expect(spanWords(undefined, "2018-10-17")).toBe("");
   });
 });
+

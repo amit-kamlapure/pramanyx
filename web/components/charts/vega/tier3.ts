@@ -190,7 +190,11 @@ function funnel(columns: string[], rows: unknown[][], title?: string | null, emp
   if (!cols) return null;
   const li = columns.indexOf(cols.label);
   const vi = columns.indexOf(cols.value);
-  const values = rows.map((r) => ({ stage: String(r[li] ?? ""), value: num(r[vi]) }));
+  const counts = rows.map((r) => ({ stage: String(r[li] ?? ""), value: num(r[vi]) }));
+  // each stage written as its count and its share of the first (16,577 · 100%) — never an abbreviation (16.577k) that
+  // reads as a sixteenth of a thousand (2026-12-03, Funnel Studio on a canvas)
+  const first = counts[0]?.value ?? 0;
+  const values = counts.map(c => ({ ...c, share: first ? (c.value ?? 0) / first : null }));
   return {
     tier: 3, resolved: "funnel", defaultH: Math.max(200, values.length * 46 + 40),
     spec: {
@@ -223,7 +227,7 @@ function funnel(columns: string[], rows: unknown[][], title?: string | null, emp
               x: { signal: "width / 2" },
               y: { signal: "scale('y', datum.stage) + bandwidth('y') / 2" },
               align: { value: "center" }, baseline: { value: "middle" },
-              text: { signal: "format(datum.value, '~s')" },
+              text: { signal: "datum.share == null ? format(datum.value, ',') : format(datum.value, ',') + ' · ' + format(datum.share, '.1%')" },
             },
           },
         },

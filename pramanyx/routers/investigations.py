@@ -120,9 +120,24 @@ def _caution_tail(headline: str) -> str:
     return (headline or "")[m.start():] if m else ""
 
 
+#: A typed query's caption leads with its aggregate ("count orders", "avg sale price"): how each is said in a sentence.
+_AGG_SAID = {"sum": "Total", "total": "Total", "avg": "Average", "average": "Average", "mean": "Average",
+             "min": "Lowest", "max": "Highest", "median": "Median"}
+_PERIOD_RE = re.compile(r"\s*\(?\s*from (\S+) up to (\S*?)\s*\)?\s*$")
+
+
+def _plural(words: str) -> str:
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", words).replace("_", " ").strip().lower()
+    if not words or words.endswith("s") and not words.endswith("ss"):
+        return words
+    return words + ("es" if words.endswith(("ss", "x", "ch", "sh")) else "s")
+
+
 def _figure_sentence(caption: str, columns: list, rows: list) -> str:
-    """One sentence stating a platform answer's figure, read off its rows: a single figure as "<what> was <n>.", a
-    breakdown as "<label> has the highest <measure>: <n>, of <k>." "" when the rows carry no figure to state."""
+    """One sentence stating an answer's figure, read off its rows, for when no model's sentence is used (the narrator
+    failed, or its sentence did not hold): "There were 10,089 orders from 2026-11-01 up to 2026-12-01.", "Average sale
+    price was 59.12.", a breakdown as "<label> has the highest <measure>: <n>, of <k> <things>." "" when the rows carry
+    no figure to state. Never "Count: 10,089" — a caption with its figure is not an answer (the user, 2026-12-02)."""
     def num(v):
         try:
             return float(str(v).replace(",", ""))
@@ -132,16 +147,47 @@ def _figure_sentence(caption: str, columns: list, rows: list) -> str:
     def said(f: float) -> str:
         return f"{f:,.0f}" if float(f).is_integer() else f"{f:,.2f}"
 
-    what = re.sub(r"\s*\(from (\S+) up to (\S+)\)", r" from \1 up to \2", caption or "").strip() or "The figure"
+    what = (caption or "").strip()
+    period = ""
+    m = _PERIOD_RE.search(what)
+    if m:
+        what = what[:m.start()].strip()
+        period = f" from {m.group(1)} up to {m.group(2)}" if m.group(2) else f" from {m.group(1)}"
+    what = re.sub(r"\s*\((by [^)]*)\)\s*$", "", what).strip()
     if len(rows) == 1 and rows[0]:
         figures = [f for v in rows[0] if (f := num(v)) is not None]
-        return f"{what} was {said(figures[-1])}." if figures else ""
+        if not figures:
+            return ""
+        n = said(figures[-1])
+        agg, _, thing = what.partition(" ")
+        if agg.lower() in ("count", "count_distinct", "distinct") and thing:
+            distinct = "distinct " if agg.lower() != "count" else ""
+            return f"There were {n} {distinct}{_plural(thing)}{period}."
+        if agg.lower() in _AGG_SAID and thing:
+            return f"{_AGG_SAID[agg.lower()]} {thing}{period} was {n}."
+        what = what or str((columns or ["the figure"])[-1]).replace("_", " ")
+        return f"{what[:1].upper()}{what[1:]}{period} was {n}."
     if len(rows) > 1 and len(columns) >= 2:
         best = max(((num(r[-1]), r) for r in rows if r and num(r[-1]) is not None), default=(None, None), key=lambda x: x[0])
         if best[0] is not None:
             measure = str(columns[-1]).replace("_", " ")
-            return f"{best[1][0]} has the highest {measure}: {said(best[0])}, of {len(rows)}."
+            leader = best[1][0]
+            if num(leader) is not None:          # a bare number says nothing without its column: "x 3", not "3"
+                leader = f"{str(columns[0]).replace('_', ' ')} {leader}"
+            return (f"{leader} has the highest {measure}{period}: {said(best[0])}, "
+                    f"of {len(rows)} {_plural(str(columns[0]))}.")
     return ""
+
+
+#: A label with its figure and nothing else ("Count: 10,089", what `_ground_headline` writes in place of a headline the
+#: rows refute): a caption, not a sentence.
+_LABEL_FIGURE_RE = re.compile(r"[^:.!?]{1,80}:\s*[-$€£¥]?\s?[\d.,]+\s*[%A-Za-z]{0,4}\.?")
+
+
+def _not_a_sentence(headline: str) -> bool:
+    """Whether a headline, less the cautions the guards wrote on it, states no figure or is a label with its figure."""
+    body = _CAUTION_TAIL_RE.split(headline or "")[0].strip()
+    return not re.search(r"\d", body) or bool(_LABEL_FIGURE_RE.fullmatch(body))
 
 
 def _with_declared_filters(sql: str, connection_id: str, question: str, db) -> str:
@@ -1282,6 +1328,7 @@ class _ClarifyingQuestions(BaseModel):
 # can name a leader/number the actual rows contradict ("AMERICA leading at $1.62B" when
 # the data shows EUROPE at $45.8B). We validate the emitted headline against the real
 # rows and replace it with a grounded one ONLY on a genuine contradiction.
+_ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b")
 _HL_NUM_RE = re.compile(r"-?\$?\s?([\d][\d,]*(?:\.\d+)?)\s*([bmk])?\b", re.I)
 _LEADER_RE = re.compile(r"\b(lead|leads|leading|tops?|topping|highest|most|largest|biggest|#1)\b", re.I)
 _MONEY_COL_RE = re.compile(r"revenue|sales|price|value|spend|cost|profit|margin|gmv|income|amount|aov", re.I)
@@ -1469,7 +1516,9 @@ def _ground_headline(headline, columns, rows, sql: str = ""):
         return scalar_like and (_approx_in(n, [p * 100 for p in pool])
                                 or _approx_in(n, [p / 100 for p in pool if p]))
 
-    unmatched = [n for n, d in _headline_numbers_with_precision(headline)
+    # a date the headline names ("from 2026-11-01 up to 2026-12-01") is not a figure the rows must hold: read as numbers
+    # it was "refuted", and a caption that named its period was rewritten to "Count: 10,089" (2026-12-02)
+    unmatched = [n for n, d in _headline_numbers_with_precision(_ISO_DATE_RE.sub(" ", headline))
                  if abs(n) >= floor and not (2000 <= n <= 2099 and n == int(n))
                  and not _grounded(n, d)]
     cat_idx = next((i for i in range(len(columns)) if not _col_is_numeric(rows, i)), None)
@@ -4045,22 +4094,31 @@ def _answer_core(
                     # remains; the frontend already prefers `narrative_delta`.
                     emit("insight_delta", _delta_payload)
             _pa_thread.join()
+            _pa: Optional[_PostAnswer] = _pa_result.get("pa")
             if "exc" in _pa_result:
-                raise _pa_result["exc"]
-            _pa: _PostAnswer = _pa_result["pa"]
+                # no model wrote the sentence (out of time, out of quota, both paths failed): the platform states it
+                # from the rows below, and the rest of what the narrator adds is gone — said where an operator reads it
+                from pramanyx.kernel.errors import tolerate
+                tolerate(_pa_result["exc"], "no model wrote the answer's sentence; it is stated from the rows",
+                         counter="chat.narrator_failed")
+                _pa = None
             # The answer's title, written now that the rows are read (the user, 2026-11-23: "Title: the answer in one
             # sentence, with its figure; never a caution or a query label"). The headline above was the coder's, written
             # with the SQL before it ran, so it names the subject — "Order counts by fulfillment status" — and cannot
             # state a figure it has not seen. Kept only when every figure in it is in the rows (`_narrated_title`); the
             # cautions the guards wrote onto the headline ride on after it, so nothing they said is lost. Not over a
             # verdict the platform checked (not as asked) or a claim a guard qualified in place.
-            _titled = "" if (_not_as_asked is not None or _rcpt.get("narration_inversion")) else \
+            _held_back = _not_as_asked is not None or bool(_rcpt.get("narration_inversion"))
+            _titled = "" if (_held_back or _pa is None) else \
                 _narrated_title(_pa.headline, result.columns, result.rows, final_sql or "")
-            if not _titled and _platform_ran and not re.search(r"\d", _grounded_headline or ""):
-                # the platform answered and the narrator's sentence did not hold: the answer's figure, read off its rows,
-                # never a label in its place (LuxExperience, 2026-11-30: "Gross Profit per Order … (from … up to …)")
-                _titled = _figure_sentence(_reading.caption if _reading is not None else "", result.columns or [],
-                                           result.rows or [])
+            _captions = {c for c in (getattr(_reading, "caption", ""), getattr(_typed, "caption", "")) if c}
+            _was_caption = (answer.headline or "") in _captions or _platform_ran
+            if not _titled and not _held_back and (_was_caption or _not_a_sentence(_grounded_headline)):
+                # no model's sentence holds: the answer's figure stated from its rows, never a caption or "Count: 10,089"
+                # in its place (LuxExperience, 2026-11-30: "Gross Profit per Order … (from … up to …)"; theLook,
+                # 2026-12-02, the model plan's quota spent: "Count: 10,089")
+                _what = (answer.headline or "") if (_was_caption or not re.search(r"\d", answer.headline or "")) else ""
+                _titled = _figure_sentence(_what, result.columns or [], result.rows or [])
             if _titled:
                 # as each guard appends its caution: the sentence without its full stop, then the tail
                 _tail = _caution_tail(_grounded_headline)
@@ -4077,9 +4135,9 @@ def _answer_core(
                         from pramanyx.kernel.errors import tolerate
                         tolerate(exc, "the title's persistence is best-effort; it was already streamed this session",
                                  counter="chat.title_persist")
-            if _narrative_worth_it and _pa.narrative:
+            if _pa is not None and _narrative_worth_it and _pa.narrative:
                 _pa.narrative = narrative_below(_pa.narrative, _grounded_headline)
-            if _narrative_worth_it and _pa.narrative:
+            if _pa is not None and _narrative_worth_it and _pa.narrative:
                 def _as_written(text: str) -> str:
                     return figures_as_written(text, result.columns or [], result.rows or [], _units, _cur_sym, _cur_codes)
                 _narrative_dict = {
@@ -4131,7 +4189,7 @@ def _answer_core(
                     from pramanyx.kernel.errors import tolerate
                     tolerate(exc, "the share of the whole is extra context; the figure stands without it",
                              counter="chat.part_of_whole", conn_id=connection_id)
-            if _pa.questions:
+            if _pa is not None and _pa.questions:
                 _followups = list(_pa.questions[:3])
                 emit("followups", {"questions": _followups})
         except Exception as exc:

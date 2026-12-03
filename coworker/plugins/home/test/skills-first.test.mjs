@@ -24,6 +24,7 @@ test("a skill names the tools it governs in its frontmatter, and nothing else is
 test("the checkout's own skills gate the tools whose how-to moved into them", () => {
   const gates = skillGatesOf(skillsDir());
   assert.deepEqual(Object.fromEntries([...gates].sort()), {
+    mcp__pramanyx__app_build: "building-apps",
     mcp__pramanyx__draft_email: "emailing",
     mcp__pramanyx__remember_for_me: "remembering",
     mcp__pramanyx__schedule: "scheduling",

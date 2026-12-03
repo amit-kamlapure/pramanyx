@@ -172,6 +172,33 @@ describe("a value's setup", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("setup-wire-delete")).toBeDisabled();                         // Placed reads it
   });
+
+  it("puts a reader's number on a slider that plays (2026-12-03: a day replayed hour by hour)", () => {
+    const onChange = vi.fn();
+    const spec = { ...desk(), values: { hour: { label: "Hour", kind: "number", value: 0, from: { by: "reader" } } } } as never;
+    const { rerender } = render(<ValueSetup spec={spec} name="hour" onChange={onChange} onGone={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText("Moved on a slider"));
+    const slid = onChange.mock.calls[0][0];
+    expect(slid.values.hour.from).toEqual({ by: "reader", slider: { min: 0, max: 10, step: 1, unit: "number" } });
+    rerender(<ValueSetup spec={slid} name="hour" onChange={onChange} onGone={vi.fn()} />);
+    const most = screen.getByLabelText("The most it goes to");
+    fireEvent.change(most, { target: { value: "23" } });
+    fireEvent.blur(most);
+    expect(onChange.mock.calls[1][0].values.hour.from.slider.max).toBe(23);
+    rerender(<ValueSetup spec={onChange.mock.calls[1][0]} name="hour" onChange={onChange} onGone={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText("It plays"));
+    expect(onChange.mock.calls[2][0].values.hour.from.slider).toMatchObject({ max: 23, play: true });
+  });
+
+  it("lets a word start from nothing: a selection a click makes (2026-12-03)", () => {
+    const onChange = vi.fn();
+    const spec = { ...desk(), values: { pick: { label: "Candidate", kind: "text", value: "Swim", from: { by: "reader" } } } } as never;
+    render(<ValueSetup spec={spec} name="pick" onChange={onChange} onGone={vi.fn()} />);
+    const v = screen.getByLabelText("The value");
+    fireEvent.change(v, { target: { value: "" } });
+    fireEvent.blur(v);
+    expect(onChange.mock.calls[0][0].values.pick.value).toBe("");
+  });
 });
 
 describe("a piece's wiring", () => {

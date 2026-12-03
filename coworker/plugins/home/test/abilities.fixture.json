@@ -769,6 +769,23 @@
    "same_as": ""
   },
   {
+   "name": "more_tools",
+   "words": "Reached for more tools",
+   "about_to": "Reached for more tools",
+   "which": [
+    "group"
+   ],
+   "needs": "read",
+   "allowed": "goes_ahead",
+   "why": "",
+   "places": [
+    "coworker",
+    "panel"
+   ],
+   "only_when": "some tools are held back until the conversation needs them",
+   "same_as": ""
+  },
+  {
    "name": "list_jobs",
    "words": "Listed the jobs",
    "about_to": "Listed the jobs",
@@ -776,6 +793,22 @@
    "needs": "read",
    "allowed": "goes_ahead",
    "why": "",
+   "places": [
+    "coworker"
+   ],
+   "only_when": "",
+   "same_as": ""
+  },
+  {
+   "name": "app_build",
+   "words": "Built the app",
+   "about_to": "Build the app",
+   "which": [
+    "request"
+   ],
+   "needs": "act",
+   "allowed": "goes_ahead",
+   "why": "it composes the app the person asked for as their own draft dashboard; nobody reads it until they publish it",
    "places": [
     "coworker"
    ],
