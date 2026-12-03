@@ -262,6 +262,9 @@ function MetricRows({ connectionId, schema, args, put, changed }: {
   const splitFrom = isValueRef(args.by) ? args.by.value_from : "";
   const options = d ? d.dimensions.map(x => ({ value: x.path, label: x.via ? `${x.label} via ${x.via}` : x.label })) : [];
   const fields: EntityField[] = d ? d.dimensions.map(x => ({ path: x.path, label: x.label, via: x.via || undefined, role: "", type: x.type, unit: "" })) : [];
+  // and what its entity reaches through many — a condition's only (an order's centres, through its lines)
+  const ef = useEntityFields(d?.entity || undefined, connectionId, schema);
+  const members = ef && "fields" in ef ? ef.members : undefined;
   return (
     <>
       <Row label="Metric" hint="A governed metric, read as the catalogue defines it.">
@@ -311,7 +314,7 @@ function MetricRows({ connectionId, schema, args, put, changed }: {
       <Row label="Against the whole" testid="metric-whole" hint="Each metric over every group too: a rate's gap to it in points, an amount's share of it.">
         <Checkbox checked={!!args.with_whole} aria-label="Read each metric over the whole too" onChange={() => put({ with_whole: args.with_whole ? null : true })} />
       </Row>
-      {fields.length > 0 && <Conditions fields={fields} args={args} put={put} />}
+      {fields.length > 0 && <Conditions fields={[...fields, ...(members ?? [])]} args={args} put={put} />}
       <LimitRow args={args} put={put} sortable={[]} />
     </>
   );

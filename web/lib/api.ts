@@ -1864,7 +1864,9 @@ export async function structureMetrics(connection: string, apply: boolean, names
 
 /** M2 — what a metric may be grouped by: its source's properties and those one to-one link away (`order.status`). */
 export interface MetricDimension { path: string; label: string; type: string; via: string }
-export interface MetricDimensions { metric: string; groupable: boolean; why: string; dimensions: MetricDimension[] }
+export interface MetricDimensions { metric: string; groupable: boolean; why: string; dimensions: MetricDimension[];
+  /** The entity it is read over (its conditions may reach through many from it). */
+  entity?: string }
 
 export async function getMetricDimensions(name: string, connection: string, schema?: string): Promise<MetricDimensions> {
   const q = new URLSearchParams({ connection_id: connection });

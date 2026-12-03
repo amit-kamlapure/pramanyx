@@ -1268,9 +1268,14 @@ def get_metric_dimensions(name: str, connection_id: str, schema: Optional[str] =
     m, graph = _engine_inputs(name, connection_id, schema)
     resolve = lambda ref: get_metric(ref, connection_id=connection_id)  # noqa: E731
     why = E.why_not_grouped(m, graph, resolve)
+    # the entity it is read over: what its conditions may reach through many (a centre, through an order's lines)
+    try:
+        entity = str(getattr(E.entity_of(m, graph), "name", "") or "")
+    except Exception:  # noqa: BLE001 — a metric whose source stands on no entity names none
+        entity = ""
     if why:
-        return {"metric": name, "groupable": False, "why": why, "dimensions": []}
-    return {"metric": name, "groupable": True, "why": "", "dimensions": E.dimensions(m, graph, resolve)}
+        return {"metric": name, "entity": entity, "groupable": False, "why": why, "dimensions": []}
+    return {"metric": name, "entity": entity, "groupable": True, "why": "", "dimensions": E.dimensions(m, graph, resolve)}
 
 
 def metric_of(name: str, connection_id: str, schema_name: Optional[str] = None):
