@@ -10,12 +10,15 @@ import { Figure } from "@/components/clarity/kit";
 import type { QueryShaped } from "@/lib/api";
 import { figureWords } from "@/lib/dashboards/figureText";
 
-export function ShapedFigure({ shaped, label, testId = "shaped-figure", big = false }: {
+export function ShapedFigure({ shaped, label, caption, testId = "shaped-figure", big = false }: {
   shaped: Extract<QueryShaped, { as: "figure" }>; label?: string; testId?: string;
   /** A tile's figure: its name is the tile's title above it, and the number stands large (`Figure`'s `big`). */
   big?: boolean;
+  /** A tile's words under its number, as its author wrote them ("Converted ÷ entered") — its name is the title above. */
+  caption?: string;
 }) {
   const { value, sub } = figureWords(shaped);
   const said = shaped.said.length ? shaped.said.join(" ") : "";
-  return <Figure label={big ? "" : label || shaped.label} value={value} sub={[sub, said].filter(Boolean).join(" ") || undefined} testId={testId} big={big} />;
+  const under = big && caption && caption !== label ? caption : "";
+  return <Figure label={big ? "" : label || shaped.label} value={value} sub={[under, [sub, said].filter(Boolean).join(" ")].filter(Boolean).join(" · ") || undefined} testId={testId} big={big} />;
 }

@@ -231,8 +231,17 @@ function Select({ value, options, onChange, leading, label }: {
 }
 
 /** Words typed into the panel: kept as they are typed, where the caller saves each change; on leaving the field otherwise. */
+/** Words typed here are the field's own until Enter or leaving it: each keystroke kept would race the save of the one
+ *  before, and a save landing mid-typing put back what was there (2026-12-03, a figure's words lost as they were typed). */
 function TextInput({ value, placeholder, onChange, label }: { value: string; placeholder?: string; onChange: (v: string) => void; label?: string }) {
-  return <Input aria-label={label} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
+  const [text, setText] = useState(value);
+  const [shown, setShown] = useState(value);
+  const typing = useRef(false);
+  if (shown !== value && !typing.current) { setShown(value); setText(value); }
+  const commit = () => { typing.current = false; setShown(value); if (text !== value) onChange(text); };
+  return <Input aria-label={label} value={text} placeholder={placeholder}
+    onChange={(e) => { typing.current = true; setText(e.target.value); }} onBlur={commit}
+    onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { typing.current = false; setText(value); } }} />;
 }
 
 /** A condition's value read from a canvas value, as the panel's controls hold it. */

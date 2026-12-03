@@ -57,9 +57,14 @@ const PREVIEW_SHOWN = 5;
 /** A column's kind as a chart reads it — `pramanyx/dashboards/queries.py` `kind_of`. */
 
 /** The setup kept beside a card, else the first one that reads the columns: what a new query starts as. */
+/** A number that counts or orders rather than measures — a step's index, a rank, an id — is never the measure a chart
+ *  starts from (2026-12-03: a funnel drawn by its step index stood widest at purchase). */
+const ORDINAL = /(^|_)(index|rank|position|ordinal|seq|sequence_number|id)$/i;
+
 function firstSetup(columns: TypedColumn[], as: QueryShownAs): QueryShown {
   const time = columns.find(c => ["date", "time"].includes(kindOf(c.type)));
-  const num = columns.find(c => kindOf(c.type) === "number");
+  const numbers = columns.filter(c => kindOf(c.type) === "number");
+  const num = numbers.find(c => !ORDINAL.test(c.name)) ?? numbers[0];
   const text = columns.find(c => kindOf(c.type) === "text");
   const series = [{ column: num?.name ?? "", agg: (num ? "sum" : "count") as QueryAgg }];
   if (as === "table") return { ...QUERY_DEFAULT, as };
