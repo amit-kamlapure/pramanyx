@@ -333,6 +333,9 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
     // a figure from its rows, and the rows a view keeps (2026-12-03) — read off the rows drawn, nothing asked again
     ...(shown.as === "figure" && !pivot ? {
       figureFromValue: shown.from ?? "", figureFromOptions: FIGURE_FROM,
+      // a rate the catalogue gives no unit reads 0.828 unless its author says it is a percent
+      figureFormatValue: shown.format ?? "", setFigureFormat: (v: string) => put({ format: v || undefined }),
+      figureFormatOptions: [{ v: "", t: "As its answer says" }, { v: "number", t: "A number" }, { v: "percent", t: "A percent (of a fraction)" }, { v: "money", t: "Money" }],
       setFigureFrom: (v: string) => put({ from: (v || undefined) as FigureFrom | undefined, ...(v === "avg" ? {} : { weight: undefined }) }),
       weightValue: shown.weight ?? "", setWeight: (v: string) => put({ weight: v || undefined }),
       weightOptions: [{ v: "", t: "Each row alike" }, ...columns.filter(c => kindOf(c.type) === "number").map(opt)],

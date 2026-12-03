@@ -85,3 +85,13 @@ describe("a figure of a query compared with the period before", () => {
     expect(f).toMatchObject({ as: "figure", value: 30, prior: { value: 24, period: "period" } });
   });
 });
+
+describe("a figure written as its author says", () => {
+  it("is a percent of a fraction when the catalogue gives its rate no unit (2026-12-03: dispatch on time read 0.828)", () => {
+    const cols = typedColumns(["dispatch_on_time_rate", "dispatch_on_time_rate_prior"], [[0.828, 0.83]]);
+    const f = shapeAnswer(cols, [[0.828, 0.83]], shown({ as: "figure", series: [{ column: "dispatch_on_time_rate", agg: "sum" }], format: "percent" }));
+    expect(f).toMatchObject({ value: 0.828, format: "percent", prior: { value: 0.83 } });
+    const plain = shapeAnswer(cols, [[0.828, 0.83]], shown({ as: "figure", series: [{ column: "dispatch_on_time_rate", agg: "sum" }] }));
+    expect((plain as { format?: string }).format).toBeUndefined();
+  });
+});

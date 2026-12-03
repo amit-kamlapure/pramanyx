@@ -166,7 +166,9 @@ export function shapeAnswer(columns: TypedColumn[], rows: unknown[][], s: QueryS
   if (s.as === "figure") {
     const ci = first?.column ? at(first.column) : -1;
     const label = s.label || (first?.column ? cleanLabel(first.column) : "");
-    const fmt = formatOfUnit(opts.units?.[first?.column ?? ""]);
+    // written as its author said (a rate the catalogue gives no unit: a percent), else as its answer says
+    const fmt = s.format === "percent" || s.format === "money" ? s.format : s.format === "number" ? undefined
+      : formatOfUnit(opts.units?.[first?.column ?? ""]);
     // A series over time is read at its latest period, beside the one before it (2026-12-02, the user, of a figure that
     // read a weekly series' FIRST week: "Two different Figure modules on the same app?") — the period said by its grain.
     const di = columns.findIndex(c => kindOf(c.type) === "date" || kindOf(c.type) === "time" || /^period$/i.test(c.name));

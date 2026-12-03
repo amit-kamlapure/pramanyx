@@ -191,6 +191,10 @@ export interface VizEditorModel {
   setFigureLabel?: (v: string) => void;
   /** A figure from its rows: the first, the latest period's, or them added up; an average's weight. */
   figureFromValue?: string;
+  /** How a figure is written: as its answer says, a number, a percent of a fraction, or money (2026-12-03). */
+  figureFormatValue?: string;
+  figureFormatOptions?: VizSelectOption[];
+  setFigureFormat?: (v: string) => void;
   figureFromOptions?: VizSelectOption[];
   setFigureFrom?: (v: string) => void;
   weightValue?: string;
@@ -876,6 +880,11 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
             {model.rateSummed && <Warn text="summing a rate — AVG is the grain-correct aggregate" />}
             {figure && model.setFigureLabel && (
               <Field label="Said under it"><TextInput label="Said under the figure" value={model.figureLabel ?? ""} placeholder="The figure's label" onChange={model.setFigureLabel} /></Field>
+            )}
+            {figure && model.figureFormatOptions && model.setFigureFormat && (
+              <Field label="Written as">
+                <Select label="The figure written as" value={model.figureFormatValue ?? ""} options={model.figureFormatOptions} onChange={model.setFigureFormat} />
+              </Field>
             )}
             {figure && model.figureFromOptions && model.setFigureFrom && (
               <Field label="From its rows">
