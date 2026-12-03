@@ -101,7 +101,8 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
   const typed = useMemo(() => (answer ? typedColumns(answer.columns, answer.rows) : []), [answer]);
   const shaped = useMemo(() => {
     if (!answer) return null;
-    try { return shapeAnswer(typed, answer.rows, shown, { transform: viz.transform as never }); } catch { return null; }
+    // the answer's units ride along: a share is written as a share, money in its unit (2026-12-03: a figure of a share read "0.096")
+    try { return shapeAnswer(typed, answer.rows, shown, { transform: viz.transform as never, units: answer.units ?? null }); } catch { return null; }
   }, [answer, typed, shown, viz]);
   // any kind an answer's chart draws — a heatmap, a funnel — drawn as a dashboard card draws one (`DashboardTile`): its
   // points as a grid, every series kept (a cohort's grid is every cohort, never its largest five)
