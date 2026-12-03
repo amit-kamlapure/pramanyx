@@ -1083,6 +1083,14 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     return () => { cancelled = true; };
   }, [connectionId, tick]);
 
+  // back on the home from an app, its list is read again: what changed while the app was open — its picture, its name, a
+  // new version — is what its card shows (2026-12-03: a picture taken a moment before showed the layout still)
+  const wasOpen = useRef("");
+  useEffect(() => {
+    if (wasOpen.current && !chosen) reload();
+    wasOpen.current = chosen;
+  }, [chosen, reload]);
+
   // the board study — what this reader chose by clicking a mark, kept in their browser for the dashboard open
   const fx = useDashboardFocus(chosen && chosen !== METRICS_DASHBOARD && !chosen.startsWith("shared:") ? `${connectionId}:${chosen}` : null);
 
