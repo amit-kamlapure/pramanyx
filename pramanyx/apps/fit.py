@@ -19,6 +19,8 @@ from typing import Any, Optional
 
 #: Below this a sum of squares is no variation at all.
 _TINY = 1e-12
+#: The most points one fit reads: every group of its query over every period, read at once.
+MAX_POINTS = 200_000
 
 
 class FitRefused(ValueError):

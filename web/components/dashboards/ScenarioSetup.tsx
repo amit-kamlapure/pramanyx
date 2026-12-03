@@ -12,6 +12,7 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
+import { withUniqueKeys } from "@/lib/listKeys";
 import type { Compared } from "@/lib/dashboards/scenarioCompare";
 import type { TableSignal } from "@/lib/tableSignals";
 
@@ -72,8 +73,8 @@ export function ScenarioCompareSetup({ p, spec, set }: { p: Record<string, unkno
           ))}
         </div>
       </Row>
-      {compare.map((c, i) => (
-        <Row key={`${c.column}-${i}`} label={`Compared · ${c.label}`} testid="scenario-compare-row"
+      {withUniqueKeys(compare, c => c.column).map(([key, c], i) => (
+        <Row key={key} label={`Compared · ${c.label}`} testid="scenario-compare-row"
           right={compare.length > 1 ? (
             <Button size="icon-xs" variant="ghost" aria-label={`Stop comparing ${c.label}`} onClick={() => set({ compare: compare.filter((_, j) => j !== i) })}>
               <Icon name="close" size={12} />
@@ -84,7 +85,7 @@ export function ScenarioCompareSetup({ p, spec, set }: { p: Record<string, unkno
             <Pick label="Against" value={c.against ?? ""} none="Nothing: the figure alone" options={options.filter(o => o.value !== c.column)}
               onPick={v => putRow(i, { against: v || null })} />
             <Pick label="Written as" value={c.format ?? ""} options={FORMATS} onPick={v => putRow(i, { format: (v || null) as Compared["format"] })} />
-            <Input aria-label="Its name in the table" defaultValue={c.label} key={c.label}
+            <Input aria-label="Its name in the table" defaultValue={c.label} key={`${key}:${c.label}`}
               onBlur={e => { const t = e.target.value.trim(); if (t && t !== c.label) putRow(i, { label: t.slice(0, 60) }); }} />
           </div>
         </Row>
