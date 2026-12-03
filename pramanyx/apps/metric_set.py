@@ -71,6 +71,20 @@ def _key(row: list, n: int, shift: Optional[timedelta], grain: bool) -> tuple:
     return tuple(str(v) for v in head)
 
 
+#: The most reads a set asks at once.
+PARALLEL = 6
+
+
+def _read_all(plan: dict, read_one: ReadOne) -> dict:
+    """Each planned read's answer by its key, read side by side; the first refusal is raised as it was."""
+    from concurrent.futures import ThreadPoolExecutor
+    if len(plan) <= 1:
+        return {k: read_one(*a) for k, a in plan.items()}
+    with ThreadPoolExecutor(max_workers=min(PARALLEL, len(plan))) as pool:
+        futures = {k: pool.submit(read_one, *a) for k, a in plan.items()}
+        return {k: f.result() for k, f in futures.items()}
+
+
 def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) -> dict:
     """The set's rows. ``read_one(metric, by, grain, start, end)`` answers one governed metric as the canvas's metric op
     does (``columns``, ``rows``, ``unit``, ``label``); ``translate(metric, by)`` is ``by`` as that metric reads it."""
@@ -93,6 +107,18 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) 
         shift = YEAR
     n = len(by) + (1 if grain else 0)
 
+    # every read the set needs, asked at once: each is its own governed query, and none waits on another
+    s_day, e_day = _day(start), _day(end)
+    plan: dict[tuple, tuple] = {}
+    for i, name in enumerate(names):
+        mine = by if i == 0 else translate(name, by)
+        plan[("now", name)] = (name, mine, grain, start, end)
+        if compare:
+            plan[("back", name)] = (name, mine, grain, (s_day - shift).isoformat(), (e_day - shift).isoformat())  # type: ignore[operator]
+        if whole:
+            plan[("all", name)] = (name, [], grain, start, end)
+    got = _read_all(plan, read_one)
+
     first: Optional[dict] = None
     keys: list[tuple] = []
     head: list = []
@@ -100,9 +126,8 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) 
     units: dict[str, str] = {}
     labels: dict[str, str] = {}
     said: list[str] = []
-    for i, name in enumerate(names):
-        mine = by if i == 0 else translate(name, by)
-        out = read_one(name, mine, grain, start, end)
+    for name in names:
+        out = got[("now", name)]
         if first is None:
             first = out
             head = list(out.get("columns") or [])[:n]
@@ -121,8 +146,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) 
         if out.get("truncated"):
             said.append(f"{labels[name]} has more groups than were read.")
         if compare:
-            s, e = _day(start), _day(end)
-            back = read_one(name, mine, grain, (s - shift).isoformat(), (e - shift).isoformat())  # type: ignore[operator]
+            back = got[("back", name)]
             was = {_key(r, n, shift, bool(grain)): (_num(r[n]) if len(r) > n else None) for r in back.get("rows") or []}
             tag = "prior" if compare == "prior" else "last_year"
             cols[f"{name}_{tag}"] = was
@@ -141,7 +165,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], list]) 
             cols[cname] = move
             units[cname] = "pp" if _rate(unit) else "percent"
         if whole:
-            all_out = read_one(name, [], grain, start, end)
+            all_out = got[("all", name)]
             alls = {(_key(r, 1, None, True) if grain else ()): _num(r[1 if grain else 0])
                     for r in all_out.get("rows") or [] if r}
             cols[f"{name}_all"] = {k: alls.get(k[len(by):] if grain else ()) for k in here}
