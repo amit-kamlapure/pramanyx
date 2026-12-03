@@ -24,8 +24,8 @@ MAX_BYTES = 800_000
 TYPES = ("image/png", "image/jpeg", "image/webp")
 
 
-def _name(owner: str, cockpit_id: str) -> str:
-    return f"{owner}|{cockpit_id}"
+def _name(owner: str, dashboard_id: str) -> str:
+    return f"{owner}|{dashboard_id}"
 
 
 def _volume(connection_id: str):
@@ -43,7 +43,7 @@ def _mine(connection_id: str, owner: str) -> list[Any]:
     return sorted(rows, key=lambda o: o.created_at or "", reverse=True)
 
 
-def put(connection_id: str, owner: str, cockpit_id: str, data: bytes) -> dict:
+def put(connection_id: str, owner: str, dashboard_id: str, data: bytes) -> dict:
     """Keep a picture of this app as this person saw it, replacing the one before; or refuse it with the reason."""
     from pramanyx.files import ops
     if not (owner or "").strip():
@@ -53,18 +53,18 @@ def put(connection_id: str, owner: str, cockpit_id: str, data: bytes) -> dict:
     content_type, why = sniffed(data)
     if content_type not in TYPES:
         raise Refused(why or "A preview is a PNG, JPEG or WebP picture.")
-    name = _name(owner, cockpit_id)
+    name = _name(owner, dashboard_id)
     for old in _mine(connection_id, owner):
         if old.name == name:
             ops.delete_object(old.id)
     obj = ops.put_object(_volume(connection_id).id, name, data, mime_type=content_type, created_by=owner)
-    return {"cockpit_id": cockpit_id, "taken_at": obj.created_at, "bytes": len(data)}
+    return {"dashboard_id": dashboard_id, "taken_at": obj.created_at, "bytes": len(data)}
 
 
-def read(connection_id: str, owner: str, cockpit_id: str) -> Optional[tuple[bytes, str]]:
+def read(connection_id: str, owner: str, dashboard_id: str) -> Optional[tuple[bytes, str]]:
     """This person's picture of this app, or None when they have none."""
     from pramanyx.files import ops
-    name = _name(owner, cockpit_id)
+    name = _name(owner, dashboard_id)
     for obj in _mine(connection_id, owner):
         if obj.name == name:
             data = ops.read_object(obj.id)

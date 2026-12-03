@@ -655,7 +655,7 @@ def _keep_preview(home: Home, picture: str) -> None:
     import binascii
     from pramanyx.dashboards import previews
     try:
-        previews.put(home.connection_id, home.owner, home.cockpit_id, base64.b64decode(picture))
+        previews.put(*home.as_params().values(), base64.b64decode(picture))  # its connection, keeper and id
     except (previews.Refused, ValueError, OSError, binascii.Error):
         return
 

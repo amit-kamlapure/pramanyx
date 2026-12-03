@@ -13,6 +13,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { entityFields, isNumber, isTime, type EntityField, type EntityFields } from "@/components/dashboards/PieceSetup";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
@@ -775,7 +776,9 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
     const start: DashboardValueDef["value"] = !unique.length ? v.value
       : v.kind === "list" ? (kept.length ? kept : [unique[0]])
         : !unique.some(o => o === v.value) ? unique[0] : v.value;
-    put({ ...v, value: start, from: { by: "reader", ...(unique.length ? { options: unique } : {}) } }, "a value's choices changed by hand");
+    const ordered = v.from?.by === "reader" && v.from.ordered && unique.length > 1;
+    put({ ...v, value: start, from: { by: "reader", ...(unique.length ? { options: unique } : {}), ...(ordered ? { ordered: true } : {}) } },
+      "a value's choices changed by hand");
   };
   const comesFrom = (next: string) => {
     if (next === by) return;
@@ -909,6 +912,17 @@ export function ValueSetup({ spec, name, onChange, onGone, connectionId = "", sc
         <Row label="The reader chooses from" hint={`Choices with a comma between — ${v.kind === "days" ? "7, 14, 30, 90" : v.kind === "text" ? "China, Brasil, Japan" : "the values offered"}; none, the reader types their own. At most ${MAX_VALUE_OPTIONS}.`}>
           <Input aria-label="The choices offered" value={choicesText} placeholder="Any the reader types" onChange={e => setChoicesText(e.target.value)}
             onBlur={commitChoices} onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+        </Row>
+      )}
+      {by === "reader" && v.kind === "list" && options.length > 1 && v.from?.by === "reader" && (
+        <Row label="In the order picked" hint="Each choice numbered as the reader picks it — a funnel's steps. Off, in the order offered.">
+          <Checkbox checked={!!v.from.ordered} aria-label="In the order the reader picks"
+            onChange={() => {
+              const from = v.from as Extract<NonNullable<DashboardValueDef["from"]>, { by: "reader" }>;
+              const { ordered: _o, ...rest } = from;
+              void _o;
+              put({ ...v, from: from.ordered ? rest : { ...rest, ordered: true } }, "a list's order chosen by hand");
+            }} />
         </Row>
       )}
       {said && <div className="aug-fs-xs" data-testid="value-setup-said" style={{ color: "var(--t2)", padding: "0 14px" }}>{said}</div>}

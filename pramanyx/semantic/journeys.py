@@ -216,14 +216,13 @@ def compile_funnel(query: FunnelQuery | dict, graph: Any, *, dialect: str = "duc
     if q.within_hours is not None and not 1 <= q.within_hours <= MAX_WITHIN_HOURS:
         raise ObjectQueryRefused(f"within_hours is a whole number of hours from 1 to {MAX_WITHIN_HOURS}")
     if q.in_last is not None:
-        from pramanyx.semantic.object_query import MAX_IN_LAST_DAYS, _today_utc
+        from pramanyx.semantic.object_query import MAX_IN_LAST_DAYS, last_days
         if q.start or q.end:
             raise ObjectQueryRefused("a funnel's range is its start and end, or the last N days — not both")
         if not 1 <= q.in_last <= MAX_IN_LAST_DAYS:
             raise ObjectQueryRefused(f"in_last takes 1 to {MAX_IN_LAST_DAYS} days")
-        today = _today_utc()
-        q = q.model_copy(update={"start": (today - timedelta(days=q.in_last - 1)).isoformat(),
-                                 "end": (today + timedelta(days=1)).isoformat()})
+        start, end = last_days(q.in_last)
+        q = q.model_copy(update={"start": start, "end": end})
     if q.grain and q.by:
         raise ObjectQueryRefused("a funnel is split by one thing: a property (by) or the period journeys entered (grain)")
     if not q.start or not q.end:
@@ -334,13 +333,33 @@ def shape_funnel(compiled: CompiledJourney, columns: list, rows: list, timing_ro
     if timing_rows:
         median = quantile_cont([(float(m), int(c)) for m, c in timing_rows if m is not None], 0.5)
     columns_out = ([compiled.shape["by"]] if split else []) + ["step_index", "step", "journeys", "of_entered", "of_previous"]
+    # what a canvas's pieces read off a row without knowing how many steps there are (2026-12-03, Funnel Studio on a
+    # canvas): the share lost from the step before, and whether it is the final step — "converted" is the final row's
+    columns_out += ["lost_from_previous", "final"]
+    k = 1 if split else 0
+    out_rows = [r + [round(1 - r[k + 4], 6) if r[k] > 1 and r[k + 4] is not None else None, r[k] == n] for r in out_rows]
+    if split:
+        # a group against the whole: its share of the journeys at the step, and how far its share of those that entered
+        # sits from the whole funnel's — "above", "below" when more than two points under, else "typical"
+        columns_out += ["share_of_step", "vs_all", "standing"]
+        whole = [t / totals[0] if totals[0] else None for t in totals]
+        extra = []
+        for r in out_rows:
+            i, c, of_entered = r[1] - 1, r[3], r[4]
+            vs = round(of_entered - whole[i], 6) if of_entered is not None and whole[i] is not None else None
+            standing = None if vs is None or r[1] == 1 else "above" if vs > 0 else "below" if vs < -0.02 else "typical"
+            extra.append(r + [round(c / totals[i], 6) if totals[i] else None, vs if r[1] > 1 else None, standing])
+        out_rows = extra
     if not split:
         # on the final step's row: the median minutes from entering to it, among the journeys that reached it — what a
         # canvas's figure reads (its other rows have none: it is measured end to end)
         columns_out.append("median_minutes_to_convert")
         out_rows = [r + [round(median, 2) if median is not None and r[0] == n else None] for r in out_rows]
     # a share is written as one (99.4%), never as the fraction it is held as (0.994)
-    return {"columns": columns_out, "rows": out_rows, "units": {"of_entered": "percent", "of_previous": "percent"},
+    units = {"of_entered": "percent", "of_previous": "percent", "lost_from_previous": "percent"}
+    if split:
+        units |= {"share_of_step": "percent", "vs_all": "percent"}
+    return {"columns": columns_out, "rows": out_rows, "units": units,
             "funnel": {"steps": steps, "entered": totals[0], "converted": totals[-1],
                        "conversion": round(totals[-1] / totals[0], 6) if totals[0] else None,
                        "by_step": [{"step": s, "journeys": totals[i]} for i, s in enumerate(steps)],

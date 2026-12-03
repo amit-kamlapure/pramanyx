@@ -53,12 +53,13 @@ def test_an_apps_test_picture_becomes_its_keepers_preview_and_never_part_of_the_
     from pramanyx.dashboards import versions
     from pramanyx.dashboards.home import Home
     conn = _connection()
-    home = Home(conn, "amit", f"retention-{uuid.uuid4().hex[:6]}")
+    app_id = f"retention-{uuid.uuid4().hex[:6]}"
+    home = Home(conn, "amit", app_id)
     html = "<!doctype html><html><head></head><body><div data-pramanyx-block='a'>hi</div></body></html>"
     monkeypatch.setattr(_page, "read", lambda h: type("Seen", (), {"accepted": True, "refused": (), "noted": ()})())
     test = {"hash": _page.page_hash(html), "status": "passed", "findings": [], "preview": base64.b64encode(JPEG).decode()}
     kept = versions.keep_app(home, {"html": html, "title": "Retention", "test": test}, approved_by="user:amit", source="tested")
     assert kept.status == versions.KEPT, kept.as_dict()
-    assert previews.read(conn, "amit", home.cockpit_id) == (JPEG, "image/jpeg")
+    assert previews.read(conn, "amit", app_id) == (JPEG, "image/jpeg")
     stored = (versions.latest(home) or {}).get("app", {}).get("test") or {}
     assert "preview" not in stored and stored.get("status") == "passed"

@@ -43,6 +43,7 @@ import type { CardState } from "@/components/brief/PinnedCardBody";
 import { CanvasScale, CellBoxContext, OFF_GRID, useMeasured, type CellBox } from "@/components/dashboards/cellBox";
 import { CustomAppPiece } from "@/components/apps/CustomAppPiece";
 import { QueryViewPiece, askedArgs, heldNow, useQueryAnswer } from "@/components/dashboards/QueryViewPiece";
+import { isValueRef } from "@/lib/dashboards/argRefs";
 import { QuestionPiece } from "@/components/dashboards/QuestionPiece";
 import { DashboardTile, Frame, SaidTile, Title, WIDE, WithheldTile, tileShape, type QueryWaiting, type TileDoors, type TileFocus } from "@/components/dashboards/DashboardTile";
 import { PlacementLookProvider, ValueColorsProvider, placementLookOf } from "@/components/dashboards/placementLook";
@@ -1760,6 +1761,11 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
       return [{ ...c, value: one as string | number | boolean }];
     }),
   } : p.shown;
+  // a split a reader chooses (Funnel Studio's "Split by"): its column is shown first whatever it names — a table's
+  // columns were picked under one split, and the next names its own
+  const splitNow = def && isValueRef(def.args.by) && typeof args?.by === "string" ? args.by : "";
+  const shownSplit: QueryShown = splitNow && shownNow.as === "table" && shownNow.columns.length && !shownNow.columns.includes(splitNow)
+    ? { ...shownNow, columns: [splitNow, ...shownNow.columns] } : shownNow;
   const waiting = [...argsWait, ...rowWait];
   const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
   const by = Array.isArray(def?.args.by) ? String((def?.args.by as unknown[])[0] ?? "") : "";
@@ -1796,7 +1802,7 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
           <Title title={p.label} />
           <div style={{ flex: 1, minHeight: 0 }}>
             <QueryViewPiece label={p.label} answer={answer} error={error} reading={reading}
-              waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={shownNow} viz={(p.viz ?? {}) as VizConfig}
+              waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={shownSplit} viz={(p.viz ?? {}) as VizConfig}
               emphasis={picked.length ? picked : null}
               onClick={p.on_click && (p.on_click.do === "value" || p.on_click.do === "values" || cuts) ? pick : undefined} />
           </div>

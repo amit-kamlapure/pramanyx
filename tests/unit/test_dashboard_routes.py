@@ -75,7 +75,7 @@ def test_the_list_is_the_persons_cockpits_and_what_they_may_start_from(client, d
     card_store.upsert_card(StoredCard(connection_id=desk.connection, scope="connection",
                                          scope_ref=desk.connection, kind="kpi", title="Pinned"))
     empty = client.get("/dashboards", params=desk.q).json()
-    assert empty == {"person": ME, "cockpits": [], "shared_cards": 1, "own_cards": 3, "from_canvases": []}
+    assert empty == {"person": ME, "cockpits": [], "shared_cards": 1, "own_cards": 3, "from_canvases": [], "previews": {}}
 
     client.put(desk.path, params=desk.q, json={"spec": desk.spec})
     listed = client.get("/dashboards", params=desk.q).json()["cockpits"]

@@ -375,7 +375,8 @@ def test_shares_are_written_as_shares_and_a_summed_measure_in_its_own_unit(graph
     start, end = _range(events)
     f = J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS,
                           "start": start, "end": end}, graph)
-    assert J.shape_funnel(f, *_run(db, f.sql))["units"] == {"of_entered": "percent", "of_previous": "percent"}
+    assert J.shape_funnel(f, *_run(db, f.sql))["units"] == {"of_entered": "percent", "of_previous": "percent",
+                                                            "lost_from_previous": "percent"}
     c = J.compile_cohort({"object_type": "Order", "key": "customer_id", "time": "order_date", "cohorts": 2, "periods": 2,
                           "end": "2023-03-01", "measures": [{"agg": "sum", "path": "total_amount", "name": "spend"},
                                                             {"agg": "count", "name": "orders"}]}, graph)
@@ -495,6 +496,36 @@ def test_the_final_steps_row_says_the_median_minutes_to_convert(graph, db, raw):
     at = shaped["columns"].index("median_minutes_to_convert")
     assert [r[at] for r in shaped["rows"]][:-1] == [None] * (len(STEPS) - 1)
     assert shaped["rows"][-1][at] == round(shaped["funnel"]["median_minutes_to_convert"], 2)
+
+
+def test_a_funnels_rows_say_the_final_step_the_share_lost_and_a_group_against_the_whole(graph, db, raw):
+    start, end = _range(raw[2])
+    base = {"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS, "start": start, "end": end}
+    whole_c = J.compile_funnel(base, graph)
+    whole = J.shape_funnel(whole_c, *_run(db, whole_c.sql))
+    col = {c: i for i, c in enumerate(whole["columns"])}
+    assert [r[col["final"]] for r in whole["rows"]] == [False] * (len(STEPS) - 1) + [True]
+    assert whole["rows"][0][col["lost_from_previous"]] is None
+    for prev, now in zip(whole["rows"], whole["rows"][1:]):
+        assert now[col["lost_from_previous"]] == pytest.approx(1 - now[col["journeys"]] / prev[col["journeys"]], abs=1e-6)
+    # the largest share lost is the one the funnel names as its biggest drop
+    assert max(r[col["lost_from_previous"]] or 0 for r in whole["rows"]) == pytest.approx(whole["funnel"]["biggest_drop"]["share_lost"])
+    split_c = J.compile_funnel({**base, "by": "traffic_source"}, graph)
+    split = J.shape_funnel(split_c, *_run(db, split_c.sql))
+    sc = {c: i for i, c in enumerate(split["columns"])}
+    by_step = {s["step"]: s["journeys"] for s in whole["funnel"]["by_step"]}
+    entered = whole["funnel"]["entered"]
+    for step in STEPS:
+        rows = [r for r in split["rows"] if r[sc["step"]] == step]
+        assert sum(r[sc["share_of_step"]] for r in rows) == pytest.approx(1, abs=1e-4)
+        for r in rows:
+            if r[sc["step_index"]] == 1:
+                assert r[sc["vs_all"]] is None and r[sc["standing"]] is None
+                continue
+            vs = r[sc["of_entered"]] - by_step[step] / entered
+            assert r[sc["vs_all"]] == pytest.approx(vs, abs=1e-5)
+            assert r[sc["standing"]] == ("above" if r[sc["vs_all"]] > 0 else "below" if r[sc["vs_all"]] < -0.02 else "typical")
+    assert split["units"]["vs_all"] == "percent" and "median_minutes_to_convert" not in split["columns"]
 
 
 def test_any_argument_reads_a_canvas_value_as_the_web_does_and_a_draft_is_checked_with_stand_ins():

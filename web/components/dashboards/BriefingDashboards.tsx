@@ -1339,8 +1339,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
 
   // a favourite, as the Apps list keeps it (`useAppStars`)
   const { stars: starredApps, toggleStar } = useAppStars(connectionId);
+  const kept = data?.cockpit;
+  const appName = titleOfSpec(kept?.spec) || (kept as { app?: { title?: string } } | undefined)?.app?.title || chosen;
   const starred = !!chosen && starredApps.includes(chosen);
-  const appName = titleOfSpec(data?.cockpit?.spec) || (data?.cockpit as { app?: { title?: string } } | undefined)?.app?.title || chosen;
   // a favourite, as in the Apps list — the reference's star beside the name, on a canvas and on a written page alike
   const starDoor = (
     <Button size="icon-xs" variant="ghost" data-testid="dashboard-star" aria-pressed={starred}
@@ -1354,14 +1355,13 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const viewed = useRef<HTMLDivElement>(null);
   const settled = !!data && !editing && !draft && !reading && !(fx.focus?.length) && Object.keys(checks).length > 0
     && Object.values(checks).every(c => c.status !== "reading");
-  useKeepPreview(viewed, connectionId, data?.cockpit_id ?? "", data?.cockpit?.version ?? null, settled);
+  useKeepPreview(viewed, connectionId, openId, data?.cockpit?.version ?? null, settled);
 
   if (list === null) {
     return <div className="aug-fs-sm" data-testid="dashboards-loading" style={{ color: "var(--t3)", padding: "24px 32px" }}>Reading your apps…</div>;
   }
 
   const live = list.cockpits.filter(c => !c.retired);
-  const kept = data?.cockpit;
   const drawn = kept && !kept.retired && kept.spec != null;
   // Arc ED-4 — which version an App's readers read, and whether a change since is a draft
   const app = appWords(kept ?? { version: 0, published_to: [] });

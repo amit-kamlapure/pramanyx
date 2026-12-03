@@ -1193,6 +1193,10 @@ function Facet({ entity, prop, set }: { entity: string; prop: FilterProperty; se
 const SIDE_BY_SIDE = 6;
 const valueText = (kind: string, v: unknown) => (v === null || v === undefined ? "" : kind === "number" && typeof v === "number" ? formatCount(v)
   : valueWords(kind, v));
+/** A choice as the reader reads it: a name written as code ("traffic_source", "cart") in words ("Traffic source",
+ *  "Cart") — what is held stays the name a query reads. */
+const choiceWords = (kind: string, o: string | number) => (typeof o === "string" && /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(o) && (kind === "text" || kind === "list")
+  ? `${o[0].toUpperCase()}${o.slice(1).replace(/_/g, " ")}` : valueText(kind === "list" ? "text" : kind, o));
 /** A value as a box to type in holds it: never grouped, so it reads back as typed; a list with a comma between. */
 const boxText = (v: unknown) => (v === null || v === undefined ? "" : Array.isArray(v) ? v.join(", ") : String(v));
 
@@ -1213,7 +1217,7 @@ export function ValuesBar({ spaced = true }: { spaced?: boolean }) {
         const value = "value" in now ? now.value : def.value ?? null;
         return (
           <ReaderValue key={name} name={name} label={def.label} kind={def.kind} value={value}
-            options={def.from?.by === "reader" ? def.from.options ?? [] : []}
+            options={def.from?.by === "reader" ? def.from.options ?? [] : []} ordered={def.from?.by === "reader" && !!def.from.ordered}
             changed={name in readerValues && JSON.stringify(value) !== JSON.stringify(def.value ?? null)} start={def.value ?? null}
             onSet={v => setValue(name, v)} onReset={() => setValue(name, undefined)} />
         );
@@ -1222,8 +1226,8 @@ export function ValuesBar({ spaced = true }: { spaced?: boolean }) {
   );
 }
 
-function ReaderValue({ name, label, kind, value, options, changed, start, onSet, onReset }: {
-  name: string; label: string; kind: string; value: unknown; options: (string | number)[]; changed: boolean; start: unknown;
+function ReaderValue({ name, label, kind, value, options, ordered, changed, start, onSet, onReset }: {
+  name: string; label: string; kind: string; value: unknown; options: (string | number)[]; ordered?: boolean; changed: boolean; start: unknown;
   onSet: (v: unknown) => void; onReset: () => void;
 }) {
   const [text, setText] = useState(boxText(value));
@@ -1241,8 +1245,10 @@ function ReaderValue({ name, label, kind, value, options, changed, start, onSet,
   const held = Array.isArray(value) ? value : [];
   const flip = (o: string | number) => {
     const next = held.some(x => x === o) ? held.filter(x => x !== o) : [...held, o];
-    if (next.length) onSet(options.filter(x => next.some(n => n === x)));
+    // in the order picked: a choice ticked again goes last; else in the order offered
+    if (next.length) onSet(ordered ? next : options.filter(x => next.some(n => n === x)));
   };
+  const place = (o: string | number) => held.findIndex(x => x === o);
   const control = kind === "yesno" ? (
     <Segmented label={label} value={value === true ? "yes" : value === false ? "no" : ""}
       options={[{ value: "yes", label: "Yes" }, { value: "no", label: "No" }]} onChange={v => onSet(v === "yes")} />
@@ -1251,16 +1257,20 @@ function ReaderValue({ name, label, kind, value, options, changed, start, onSet,
       {options.map(o => (
         <Button key={String(o)} size="xs" variant={held.some(x => x === o) ? "secondary" : "ghost"} aria-pressed={held.some(x => x === o)}
           disabled={held.length === 1 && held[0] === o} title={held.length === 1 && held[0] === o ? "A list holds one at least" : undefined}
-          onClick={() => flip(o)}>{valueText("text", o)}</Button>
+          onClick={() => flip(o)}>
+          {ordered && place(o) >= 0 && <span data-testid="dashboard-value-place" style={{ color: "var(--accent-11)", fontVariantNumeric: "tabular-nums" }}>
+            {String(place(o) + 1).padStart(2, "0")}</span>}
+          {choiceWords(kind, o)}
+        </Button>
       ))}
     </span>
   ) : options.length && options.length <= SIDE_BY_SIDE ? (
     <Segmented label={label} value={options.some(o => o === value) ? String(value) : ""}
-      options={options.map(o => ({ value: String(o), label: valueText(kind, o) }))}
+      options={options.map(o => ({ value: String(o), label: choiceWords(kind, o) }))}
       onChange={v => onSet(options.find(o => String(o) === v))} />
   ) : options.length ? (
     <SelectField aria-label={label} value={String(value ?? "")} onChange={e => onSet(options.find(o => String(o) === e.target.value))}>
-      {options.map(o => <option key={String(o)} value={String(o)}>{valueText(kind, o)}</option>)}
+      {options.map(o => <option key={String(o)} value={String(o)}>{choiceWords(kind, o)}</option>)}
     </SelectField>
   ) : (
     <Input aria-label={label} aria-invalid={wrong || undefined} value={text} onChange={e => { setText(e.target.value); setWrong(false); }}

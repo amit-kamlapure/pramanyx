@@ -159,3 +159,21 @@ describe("a value read from a query", () => {
     await waitFor(() => expect(screen.getAllByText(/Top country → Top country read each other in a ring/).length).toBeGreaterThan(0));
   });
 });
+
+describe("a list held in the order its reader picks", () => {
+  it("numbers each choice as picked, a choice picked again goes last — the order a funnel's steps are read in", async () => {
+    const ordered = { ...SPEC, values: { ...SPEC.values,
+      countries: { label: "Countries", kind: "list", value: ["Japan"], from: { by: "reader", options: ["China", "Brasil", "Japan"], ordered: true } } } };
+    draw(ordered);
+    const button = (n: string) => within(value("countries")).getByRole("button", { name: new RegExp(`${n}$`) });
+    fireEvent.click(button("China"));
+    await waitFor(() => expect(listed("user.country").at(-1)).toEqual({ path: "user.country", op: "in", values: ["Japan", "China"] }));
+    expect(within(value("countries")).getAllByTestId("dashboard-value-place").map(e => e.textContent)).toEqual(["02", "01"]);   // China, Japan as offered
+    expect(button("Japan")).toHaveTextContent("01Japan");
+    // Japan picked again goes after China
+    fireEvent.click(button("Japan"));
+    fireEvent.click(button("Japan"));
+    await waitFor(() => expect(listed("user.country").at(-1)).toEqual({ path: "user.country", op: "in", values: ["China", "Japan"] }));
+    expect(button("China")).toHaveTextContent("01China");
+  });
+});

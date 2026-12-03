@@ -282,8 +282,11 @@ function FunnelRows({ connectionId, schema, args, put }: {
   const lists = Object.entries(spec.values ?? {}).filter(([, v]) => v.kind === "list")
     .map(([n, v]) => ({ value: n, label: `The value ${v.label}${v.from?.by === "reader" ? " · the reader's" : ""}` }));
   const stepsFrom = isValueRef(args.steps) ? args.steps.value_from : "";
+  const words = Object.entries(spec.values ?? {}).filter(([, v]) => v.kind === "text")
+    .map(([n, v]) => ({ value: n, label: `The value ${v.label}${v.from?.by === "reader" ? " · the reader's" : ""}` }));
+  const splitFrom = isValueRef(args.by) ? args.by.value_from : "";
   const values = useValues(connectionId, entity, step);
-  const offered = fields ? fieldsFor(fields, [String(args.journey ?? ""), step, String(args.by ?? ""), String(args.time ?? "")]) : [];
+  const offered = fields ? fieldsFor(fields, [String(args.journey ?? ""), step, isValueRef(args.by) ? "" : String(args.by ?? ""), String(args.time ?? "")]) : [];
   const within = args.within_hours == null ? "" : String(args.within_hours);
   const [hours, setHours] = useState(within);
   const [seenHours, setSeenHours] = useState(within);
@@ -354,11 +357,15 @@ function FunnelRows({ connectionId, schema, args, put }: {
             <Pick label="In the order of" value={String(args.time ?? "")} none="Its own time" options={keeping(asOptions(offered.filter(isTime)), String(args.time ?? ""))}
               onPick={v => put({ time: v })} />
           </Row>
-          <Row label="Split by" hint="One property, read on the row each journey entered at — a traffic source, a device — or the day, week or month it entered.">
-            <Pick label="Split by" value={args.grain ? `${GRAIN_SPLIT}${String(args.grain)}` : String(args.by ?? "")} none="Not split"
-              options={[...keeping(asOptions(offered.filter(isCategory)), String(args.by ?? "")),
-                ...(["day", "week", "month"] as const).map(g => ({ value: `${GRAIN_SPLIT}${g}`, label: `The ${g} it entered` }))]}
-              onPick={v => (v.startsWith(GRAIN_SPLIT) ? put({ by: "", grain: v.slice(GRAIN_SPLIT.length) }) : put({ by: v, grain: null }))} />
+          <Row label="Split by" hint={splitFrom ? "The property the value names — the reader chooses the split on the page."
+            : "One property, read on the row each journey entered at — a traffic source, a device — or the day, week or month it entered."}>
+            <Pick label="Split by" value={splitFrom ? `${VALUE_SPLIT}${splitFrom}` : args.grain ? `${GRAIN_SPLIT}${String(args.grain)}` : String(args.by ?? "")} none="Not split"
+              options={[...keeping(asOptions(offered.filter(isCategory)), isValueRef(args.by) ? "" : String(args.by ?? "")),
+                ...(["day", "week", "month"] as const).map(g => ({ value: `${GRAIN_SPLIT}${g}`, label: `The ${g} it entered` })),
+                // a split the reader chooses: a value of the canvas holding a property's name (its choices, the properties)
+                ...words.map(w => ({ ...w, value: `${VALUE_SPLIT}${w.value}` }))]}
+              onPick={v => (v.startsWith(GRAIN_SPLIT) ? put({ by: "", grain: v.slice(GRAIN_SPLIT.length) })
+                : v.startsWith(VALUE_SPLIT) ? put({ by: { value_from: v.slice(VALUE_SPLIT.length) }, grain: null }) : put({ by: v, grain: null }))} />
           </Row>
           <Row label="Converts within" hint="Hours from entering. Left empty, any step reached before the period ends counts.">
             <Input aria-label="Converts within, in hours" inputMode="numeric" value={hours} placeholder="Any time in the period"
@@ -374,6 +381,8 @@ function FunnelRows({ connectionId, schema, args, put }: {
 
 /** What a funnel's split by the period entered is offered as, beside its properties. */
 const GRAIN_SPLIT = "@entered:";
+/** …and a split read from a canvas value. */
+const VALUE_SPLIT = "@value:";
 const LAST_DAYS = [7, 14, 30, 60, 90, 180, 365];
 
 /** A funnel's period: the last days up to today — the same days an "in the last" condition keeps, so a canvas never goes

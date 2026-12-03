@@ -617,27 +617,27 @@ def read_image(request: Request, object_id: str, connection_id: str) -> Response
     return Response(content=data, media_type=content_type, headers=headers)
 
 
-@router.put("/dashboards/{cockpit_id}/preview")
-async def keep_preview(request: Request, cockpit_id: str, connection_id: str) -> dict:
+@router.put("/dashboards/{dashboard_id}/preview")
+async def keep_preview(request: Request, dashboard_id: str, connection_id: str) -> dict:
     """Keep the asker's picture of one of their apps, as they see it now — taken by their own browser once every piece
     has been read — for the Apps list. Kept as theirs alone: no one else is shown it (`previews.py`)."""
     from pramanyx.dashboards import previews
     from pramanyx.dashboards.home import person_of, valid_id
-    if not valid_id(cockpit_id):
+    if not valid_id(dashboard_id):
         raise HTTPException(status_code=404, detail="No such app")
     data = await request.body()
     try:
-        return previews.put(connection_id, person_of(request), cockpit_id, data)
+        return previews.put(connection_id, person_of(request), dashboard_id, data)
     except previews.Refused as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
 
-@router.get("/dashboards/{cockpit_id}/preview")
-def read_preview(request: Request, cockpit_id: str, connection_id: str) -> Response:
+@router.get("/dashboards/{dashboard_id}/preview")
+def read_preview(request: Request, dashboard_id: str, connection_id: str) -> Response:
     """The asker's own picture of an app, or 404 when they have none yet — the card then draws its layout."""
     from pramanyx.dashboards import previews
     from pramanyx.dashboards.home import person_of
-    got = previews.read(connection_id, person_of(request), cockpit_id)
+    got = previews.read(connection_id, person_of(request), dashboard_id)
     if got is None:
         raise HTTPException(status_code=404, detail="No preview yet: it is taken when the app is next opened.")
     data, content_type = got

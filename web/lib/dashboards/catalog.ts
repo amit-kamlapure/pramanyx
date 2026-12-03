@@ -258,7 +258,10 @@ export const valueSource = z.union([
   z.object({ by: z.literal("author") }).strict(),
   z.object({ by: z.literal("reader"), options: z.array(z.union([z.number().finite(), z.string().max(120)])).max(MAX_VALUE_OPTIONS).nullable().optional(),
     /** A number the reader moves on a slider, in a What if tab rather than the bar of values (`ScenarioInputs`). */
-    slider: z.object({ min: z.number().finite(), max: z.number().finite(), step: z.number().positive().finite(), unit: z.enum(["percent", "number"]) }).strict().nullable().optional() }).strict(),
+    slider: z.object({ min: z.number().finite(), max: z.number().finite(), step: z.number().positive().finite(), unit: z.enum(["percent", "number"]) }).strict().nullable().optional(),
+    /** A list held in the order its reader picks, each choice numbered — a funnel's steps (2026-12-03) — rather than in
+     *  the order offered. */
+    ordered: z.boolean().nullable().optional() }).strict(),
   z.object({ by: z.literal("count"), set: z.string().regex(WIRE_NAME) }).strict(),
   z.object({ by: z.literal("chosen"), choice: z.string().regex(WIRE_NAME), path: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/) }).strict(),
   z.object({ by: z.literal("sum"), set: z.string().regex(WIRE_NAME), path: z.string().regex(PROPERTY_PATH) }).strict(),
