@@ -165,8 +165,13 @@ const splitColumn = (d: DashboardQueryDef | null): string => {
 export function carriedShown(shown: QueryShown, from: DashboardQueryDef | null, to: DashboardQueryDef | null): QueryShown | null {
   if (!from || !to || from.op !== to.op) return null;
   const was = splitColumn(from), now = splitColumn(to);
-  if (!was || !now || was === now) return shown;
-  const swap = (c: string) => (c === was ? now : c);
+  // a metric's columns are named by the metric — its value, its prior, its change — so another metric is read by its
+  // own (2026-12-03: a figure copied from dispatch on time to delivery on time read "—", its value still "dispatch…")
+  const mWas = from.op === "metric" ? String(from.args.metric ?? "") : "", mNow = to.op === "metric" ? String(to.args.metric ?? "") : "";
+  const metricMoved = !!mWas && !!mNow && mWas !== mNow;
+  if ((!was || !now || was === now) && !metricMoved) return shown;
+  const swap = (c: string) => (was && now && c === was ? now
+    : metricMoved && (c === mWas || c.startsWith(`${mWas}_`)) ? `${mNow}${c.slice(mWas.length)}` : c);
   return { ...shown, x: swap(shown.x), split: swap(shown.split), sort: swap(shown.sort), columns: shown.columns.map(swap),
     series: shown.series.map(x => ({ ...x, column: swap(x.column) })), ...(shown.where ? { where: shown.where.map(c => ({ ...c, column: swap(c.column) })) } : {}) };
 }

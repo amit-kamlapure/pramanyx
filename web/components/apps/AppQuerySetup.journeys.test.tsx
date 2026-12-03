@@ -227,6 +227,11 @@ describe("a view switched to another query", () => {
     expect(carried?.where).toEqual([{ column: "step", op: "=", value: { value_from: "step" } }]);
     expect(carried?.sort).toBe("journeys");
     expect(carriedShown(shown, funnel("traffic_source"), { label: "R", op: "metric", args: { metric: "revenue" } })).toBeNull();
+    // another metric is read by its own columns: its value, and its prior beside it (2026-12-03)
+    const metric = (m: string) => ({ label: m, op: "metric" as const, args: { metric: m, compare: "prior" } });
+    const figure = { ...(shown as object), as: "figure", series: [{ column: "dispatch_on_time_rate", agg: "sum" }], columns: [], where: [] } as never;
+    expect(carriedShown(figure, metric("dispatch_on_time_rate"), metric("delivery_on_time_rate"))?.series)
+      .toEqual([{ column: "delivery_on_time_rate", agg: "sum" }]);
   });
 });
 
