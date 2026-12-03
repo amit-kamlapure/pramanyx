@@ -173,6 +173,8 @@ export function buildVegaConfig(t: VegaTokens): Record<string, unknown> {
     bar: { stroke: t.surface, strokeWidth: 1 },
     line: { strokeWidth: 2, strokeCap: "round", strokeJoin: "round" },
     point: { size: 70, filled: true, stroke: t.surface, strokeWidth: 2 },
+    // a map's places, ringed in the page's ink: the dark end of a ramp sat unseen on the land (2026-12-03)
+    circle: { stroke: t.t1, strokeWidth: 1, strokeOpacity: 0.7 },
     arc: { stroke: t.surface, strokeWidth: 1 },
     // The base map is chrome, not data: it wears the grid colour so the answer painted on
     // top of it is the only thing carrying a hue — and so no spec has to name one.
