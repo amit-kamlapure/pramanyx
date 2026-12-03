@@ -296,10 +296,17 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     expect(editor.querySelector(".cm-lineNumbers")).not.toBeNull();
     expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({
       filters: [{ path: "status", op: "=", value: "Complete" }] }));
+    // the SQL first; its rows and what it is built from a tab away
+    expect(screen.queryByTestId("data-query-rows")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Rows · 1" }));
     expect(screen.getByTestId("data-query-rows")).toHaveTextContent("1,234.5");
     expect(screen.getByTestId("data-query-count")).toHaveTextContent("1 columns · 1 rows");
-    // its setup is the query's own editor
+    // built from: the query's own editor, said to be what its SQL is written from — named once, above, never again
+    fireEvent.click(screen.getByRole("radio", { name: "Built from" }));
+    expect(screen.getByTestId("data-query-built")).toHaveTextContent("The platform writes this query's SQL from these settings");
     expect(screen.getByTestId("canvas-query-setup")).toHaveAttribute("data-name", "history");
+    expect(screen.getByTestId("data-query-built")).not.toHaveTextContent("Reads history");
+    expect(screen.getAllByText("Sales history", { exact: true }).filter(e => !e.closest("[data-testid=data-query-item]") && e.tagName !== "INPUT")).toHaveLength(1);
     fireEvent.click(screen.getAllByTestId("data-query-item")[1]);
     await waitFor(() => expect(screen.getByTestId("data-query")).toHaveAttribute("data-name", "fit"));
     expect(screen.getByTestId("data-query-words")).toHaveTextContent("OrderItem objects · by product id · monthly · fitted: units with the share of sales off retail");

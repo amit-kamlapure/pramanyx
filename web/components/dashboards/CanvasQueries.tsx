@@ -85,8 +85,10 @@ export async function firstQuery(connectionId: string): Promise<DashboardQueryDe
 export const FIRST_SHOWN: QueryShown = { ...QUERY_DEFAULT, as: "table", summed: false };
 
 /** The canvas's query `name`: its label, what it asks, the views that read it, and the door that takes it away. */
-export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, connectionId, schema }: {
+export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, connectionId, schema, titled = true }: {
   spec: DashboardSpec; name: string; onChange: Change; onGone: () => void; onCopied?: (name: string) => void; connectionId: string; schema?: string;
+  /** Its "Query · name" head: the side panel's, never where the query is named already (the Data tab, 2026-12-03). */
+  titled?: boolean;
 }) {
   // A query set up by hand is unfinished for a while — a cohort chosen has nothing to follow yet. The canvas never holds
   // a query it cannot read, so an unfinished one is held here, said with what it lacks, and kept the moment it is whole
@@ -106,10 +108,12 @@ export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, conne
   };
   return (
     <div data-testid="canvas-query-setup" data-name={name}>
-      <div style={{ padding: "12px 14px 10px" }}>
-        <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Query</div>
-        <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{def.label}</div>
-      </div>
+      {titled && (
+        <div style={{ padding: "12px 14px 10px" }}>
+          <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Query</div>
+          <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{def.label}</div>
+        </div>
+      )}
       {held && (
         <div role="status" data-testid="canvas-query-unfinished" className="aug-fs-sm"
           style={{ margin: "0 14px", padding: "8px 10px", borderRadius: "var(--r2)", background: "var(--amber-3)", color: "var(--t1)" }}>

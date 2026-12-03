@@ -68,13 +68,17 @@ export function AppQuerySetup({ connectionId, schema, name, op, own, patch, onPa
   const changed = (k: string) => !!patch && k in patch;
   return (
     <div data-testid="app-query-setup" data-query={name}>
-      <div className="aug-fs-xs" style={{ padding: "8px 14px 0", color: "var(--t3)", display: "flex", gap: 6, alignItems: "baseline" }}>
-        <span>Reads <span style={{ fontFamily: "var(--font-mono)", color: "var(--t2)" }}>{name}</span></span>
-        {patch && resettable && (
-          <Button size="xs" variant="ghost" style={{ marginLeft: "auto" }} onClick={() => onPatch(null)}
-            data-testid="app-query-reset">As the page asks it</Button>
-        )}
-      </div>
+      {/* the name a page's own code reads the query by — a custom app's; a canvas query has no code reading it, and its
+          name is said where it is chosen (2026-12-03: "Reads fit" under "Price response" said nothing a person could use) */}
+      {resettable && (
+        <div className="aug-fs-xs" style={{ padding: "8px 14px 0", color: "var(--t3)", display: "flex", gap: 6, alignItems: "baseline" }}>
+          <span>Reads <span style={{ fontFamily: "var(--font-mono)", color: "var(--t2)" }}>{name}</span></span>
+          {patch && (
+            <Button size="xs" variant="ghost" style={{ marginLeft: "auto" }} onClick={() => onPatch(null)}
+              data-testid="app-query-reset">As the page asks it</Button>
+          )}
+        </div>
+      )}
       <WithSpec.Provider value={spec}>
         {op === "metric" ? <MetricRows connectionId={connectionId} schema={schema} args={args} put={put} changed={changed} />
           : op === "rows" ? <ListingRows connectionId={connectionId} schema={schema} args={args} put={put} />
