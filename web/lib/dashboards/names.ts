@@ -102,6 +102,9 @@ export function nameOf(elements: Record<string, El | undefined>, key: string,
       // a filter column counting within a set says so: "Customer Order · within Waiting"
       case "ObjectFilters": return p.set ? `${entity(p.entity)} · within ${setTitle(String(p.set)) ?? words(p.set)}` : entity(p.entity);
       case "ObjectFigure": case "ObjectChart": case "ObjectBreakdown": return String(p.label ?? "");
+      // a view of a query by its label (2026-12-03: a canvas of twelve views listed "Query view" twelve times); a
+      // custom app's piece by its own
+      case "QueryView": case "CustomApp": return String(p.label ?? "");
       // Arc AP-4 — the pieces the picker adds, by what they read; a search by what it is called
       case "ObjectList": case "ObjectMap": case "ObjectTimeline": case "ChooseOne":
         if (p.set) return setTitle(String(p.set)) ?? words(p.set);

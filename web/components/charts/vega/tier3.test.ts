@@ -142,3 +142,12 @@ describe("tier 3 — hand-authored Vega", () => {
     expect(h("Paid")).toBeGreaterThan(h("Referral"));
   });
 });
+
+describe("a funnel's stages, written", () => {
+  it("says each stage's count in full and its share of the first — never an abbreviation", async () => {
+    const { view } = await render("funnel");
+    const texts = (view.scenegraph().root as unknown as { items: { items: { marktype: string; items: { text?: string }[] }[] }[] })
+      .items[0].items.filter(m => m.marktype === "text").flatMap(m => m.items.map(i => i.text));
+    expect(texts).toEqual(["10,000 · 100.0%", "3,200 · 32.0%", "1,400 · 14.0%", "900 · 9.0%"]);
+  });
+});

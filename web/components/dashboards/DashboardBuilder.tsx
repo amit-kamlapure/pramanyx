@@ -205,6 +205,8 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   const dataTab = useMemo<DataTab>(() => ({ show: () => setDataView(true), page: askedPage }), [askedPage]);
   // a set, a value, a choice or a query chosen in the Data tab: `set:<name>`, `value:<name>`, `choice:<name>`, `query:<name>`
   const [wire, setWire] = useState<string | null>(null);
+  // another piece chosen is set up from its top — never wherever the last one's setup was scrolled to
+  const setupEl = useRef<HTMLElement | null>(null);
   const wireName = wire ? wire.slice(wire.indexOf(":") + 1) : "";
   const wireKind = wire ? wire.slice(0, wire.indexOf(":")) : "";
   const reads = wire ? readingElements(spec, wireName, cardReads) : [];
@@ -212,6 +214,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   const handle = useRef<DashboardHandle | null>(null);
   // an element taken off, by hand or by an undo, is no longer chosen; nor is an element while a set is
   const selected = !wire && chosen && spec.elements[chosen] ? chosen : null;
+  useEffect(() => { if (setupEl.current) setupEl.current.scrollTop = 0; }, [selected, wire]);
   const choose = (key: string) => { setWire(null); setSelected(key); };
   const justPlaced = placing?.chosen ?? null;
   useEffect(() => { if (justPlaced) { setWire(null); setSelected(justPlaced); } }, [justPlaced]);
@@ -437,7 +440,9 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
             ) : named ? (
               <>
                 <span className="aug-fs-xs" style={{ color: "var(--accent-11)", marginRight: 6 }}>{sentenceCase(named.kind)}</span>
-                <span style={{ color: "var(--t1)", minWidth: 0, maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{named.title}</span>
+                {/* a set width, whatever the name: the doors after it stay where they were when a piece is renamed or another
+                    chosen (2026-12-03: Duplicate moved under the pointer, and a click meant for it took the piece off) */}
+                <span title={named.title} style={{ color: "var(--t1)", width: 200, flexShrink: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{named.title}</span>
                 <span style={{ flex: 1 }} />
                 {movable && (
                   <>
@@ -566,7 +571,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
           )}
         </div>
 
-        <aside aria-label="Setup" data-testid="builder-setup"
+        <aside ref={setupEl} aria-label="Setup" data-testid="builder-setup"
           style={{ minHeight: 0, overflow: "auto", borderLeft: "1px solid var(--divide)", background: "var(--bg-1)" }}>
           {aside ?? (wireKind === "set" ? <SetSetup spec={spec} name={wireName} onChange={apply} onGone={() => setWire(null)} connectionId={connectionId} schema={schema} />
             : wireKind === "value" ? <ValueSetup spec={spec} name={wireName} onChange={apply} onGone={() => setWire(null)}
