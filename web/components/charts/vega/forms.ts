@@ -100,6 +100,16 @@ const LON = /(^|_)(lon|lng|long|longitude)$/i;
  *  the heatmap colour scale"). When at most a fifth of the cells sit at least twice above the next one down, the colour
  *  stops at that next one: the cells above take the top colour, and the legend's top label says "≥". Otherwise, every
  *  cell on one scale. */
+/** Room inside a grid's box beyond what Vega reckons its axes and legend take: the page's own font draws a little larger
+ *  than Vega's estimate, and an axis title past the box was cut (2026-12-03: "The X axis is not visible for the cohort"). */
+const GRID_PADDING = { top: 6, bottom: 10, left: 4, right: 6 };
+
+/** A grid's values written on its cells: the page's ink on the dark of the ramp, the ground's on its bright end. */
+function cellLabels(field: string, format: string | undefined): Record<string, unknown> {
+  return { mark: { type: "text", fontSize: 10 },
+    encoding: { text: { field, type: "quantitative", ...(format ? { format } : {}) } } };
+}
+
 export function heatScale(values: unknown[]): { scale: Record<string, unknown>; legend: Record<string, unknown> } {
   const v = values.filter((x): x is number => typeof x === "number" && Number.isFinite(x)).sort((a, b) => a - b);
   const scale: Record<string, unknown> = { range: "heatmap" };
@@ -182,16 +192,20 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
         resolved: "heatmap", defaultH: Math.max(240, new Set(rows.map((r) => r[columns.indexOf(y)])).size * 26 + 60),
         xCategories: 0,
         spec: {
-          ...base,
-          mark: { type: "rect", tooltip: true },
+          ...base, padding: GRID_PADDING,
           encoding: {
             x: { field: x, type: "nominal", axis: bandAxis(title(c.xTitle, x)) },
             y: { field: y, type: "nominal", axis: bandAxis(title(null, y)) },
-            // A magnitude is a single-hue ramp, never a rainbow. `heatmap` is the config's.
-            color: { field: measure, type: "quantitative", scale: heat.scale,
-                     legend: { title: yT, format: fmt(c.format), ...heat.legend } },
             ...lit(x, y),
           },
+          layer: [
+            // A magnitude is a single-hue ramp, never a rainbow. `heatmap` is the config's.
+            { mark: { type: "rect", tooltip: true },
+              encoding: { color: { field: measure, type: "quantitative", scale: heat.scale,
+                                   legend: { title: yT, format: fmt(c.format), ...heat.legend } } } },
+            // its values written on its cells when Labels is on (2026-12-03: "Labels do not appear… even when turned on")
+            ...(c.showLabels ? [cellLabels(measure, fmt(c.format))] : []),
+          ],
         },
       };
     }
@@ -589,10 +603,12 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
       const cohorts = new Set(rows.map((r) => r[columns.indexOf(cohortCol)])).size;
       const cellFmt = c.format?.trim() || (isShare(valueCol, rows, columns.indexOf(valueCol)) ? ".1%" : "~s");
       const heat = heatScale(rows.map((r) => r[columns.indexOf(valueCol)]));
+      // its values on its cells when Labels is on, or by default where there are few enough to read
+      const labelled = c.showLabels || rows.length <= 150;
       return {
         resolved: "cohort", defaultH: Math.max(220, cohorts * 26 + 70), xCategories: 0,
         spec: {
-          ...base,
+          ...base, padding: GRID_PADDING,
           encoding: {
             x: { field: periodCol, type: "ordinal", axis: { ...bandAxis(title(c.xTitle, periodCol)), labelAngle: 0 } },
             y: { field: cohortCol, type: "ordinal", sort: "ascending", axis: bandAxis(title(null, cohortCol)) },
@@ -602,9 +618,7 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
             { mark: { type: "rect", tooltip: true },
               encoding: { color: { field: valueCol, type: "quantitative", scale: heat.scale,
                                    legend: { title: title(c.yTitle, valueCol), format: cellFmt, ...heat.legend } } } },
-            ...(rows.length <= 150
-              ? [{ mark: { type: "text", fontSize: 10 }, encoding: { text: { field: valueCol, type: "quantitative", format: cellFmt } } }]
-              : []),
+            ...(labelled ? [cellLabels(valueCol, cellFmt)] : []),
           ],
         },
       };

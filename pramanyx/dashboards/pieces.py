@@ -69,6 +69,10 @@ def queries_not_resolved(spec: Any) -> list[str]:
         args = dict(q["args"])
         args["filters"] = [{k: v for k, v in f.items() if k != "value_from"} for f in args.get("filters") or []
                            if isinstance(f, dict)]
+        # an argument read from the canvas's values is checked with a stand-in of its kind: its value is the reader's
+        for k, v in list(args.items()):
+            if k not in ("filters", "members") and isinstance(v, dict) and v.get("value_from"):
+                args[k] = ["a", "b"] if k == "steps" else 30 if k == "in_last" else 1 if k in ("within_hours", "cohorts", "periods", "limit") else "x"
         if isinstance(args.get("members"), dict):
             # a cell read from the canvas's values is checked as a cell: its values are the reader's
             args["members"] = {k: (0 if k == "period_index" else "2000-01-01") if isinstance(v, dict) else v

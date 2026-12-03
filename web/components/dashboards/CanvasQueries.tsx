@@ -56,13 +56,10 @@ const ASKS_HINT: Record<DashboardQueryDef["op"], string> = {
 };
 
 /** What a query asks as it starts, for each kind: a funnel over the last thirty days, twelve monthly cohorts. */
-export function firstArgs(op: DashboardQueryDef["op"], today: Date = new Date()): Record<string, unknown> {
+export function firstArgs(op: DashboardQueryDef["op"]): Record<string, unknown> {
   if (op === "metric") return { grain: "week" };
-  if (op === "funnel") {
-    const day = (d: Date) => d.toISOString().slice(0, 10);
-    const end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 1));
-    return { steps: [], start: day(new Date(end.getTime() - 30 * 86400000)), end: day(end) };
-  }
+  // the last thirty days up to whenever it is read — never two fixed days that go stale on a canvas (2026-12-03)
+  if (op === "funnel") return { steps: [], in_last: 30 };
   if (op === "cohort") return { grain: "month", cohorts: 12, periods: 12, measures: [] };
   return { measures: [{ name: "count", agg: "count" }] };
 }
@@ -166,7 +163,7 @@ export function QueryViewSetup({ p, spec, connectionId, set }: {
       </Row>
       {def && (
         <div data-testid="query-view-chart-setup" style={{ borderTop: "1px solid var(--b0)" }}>
-          <AppPartChart anyKind title={String(p.label ?? name)} query={name} records={records}
+          <AppPartChart anyKind values={values} title={String(p.label ?? name)} query={name} records={records}
             setup={{ query: name, shown, viz }}
             onSetup={next => set({ shown: next.shown, viz: Object.keys(next.viz ?? {}).length ? next.viz : null }, "a query view's chart set up by hand")} />
         </div>

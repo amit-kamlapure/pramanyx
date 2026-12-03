@@ -41,8 +41,10 @@ export function openingSetup(records: AppRecords, opts: { select?: string; mark?
   return opts.as === "figure" ? { ...draft, shown: { ...draft.shown, as: "figure" } } : draft;
 }
 
-export function AppPartChart({ title, query, records, setup, onSetup, anyKind = false }: {
+export function AppPartChart({ title, query, records, setup, onSetup, anyKind = false, values }: {
   title: string;
+  /** A canvas's values a view's row condition may compare with. */
+  values?: { value: string; label: string }[];
   /** Offer every kind an answer's chart draws from these rows — a heatmap, a funnel — as a dashboard card's editor does.
    *  A canvas's query view draws them; a custom app's part is drawn inside its page by the page's own kinds. */
   anyKind?: boolean;
@@ -69,6 +71,7 @@ export function AppPartChart({ title, query, records, setup, onSetup, anyKind = 
     // drawn as now, a table included, so a cohort's rows reach a heatmap from the table every view starts as
     rowsOnly: { otherKinds: anyKind ? availableChartTypes(records.columns, records.rows) : [],
       canPivot: false, label: cleanLabel },
+    values,
     dataset: <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Its rows: <span style={{ fontFamily: "var(--font-mono)" }}>{query}</span>, as Data sets it.</span>,
   });
   return <div data-testid="app-part-chart"><VizEditorPanel model={model} docked onClose={() => {}} /></div>;

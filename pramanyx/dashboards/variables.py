@@ -59,9 +59,16 @@ def unread(spec: Any, card_ids: Any) -> list[str]:
         for c in (args.get("filters") if isinstance(args.get("filters"), list) else ()):
             if isinstance(c, dict) and c.get("value_from"):
                 read.add(str(c["value_from"]))
-        # and through a cohort's cell, read from the canvas's values (a click on its heatmap sets them)
+        # and through any argument (a cohort's cell, a funnel's steps), read from the canvas's values
         from pramanyx.dashboards.canvas_queries import cell_refs
         read.update(cell_refs(args))
+    # a view whose rows are kept by a condition comparing with a value reads it (2026-12-03)
+    for el in _named(spec, "elements").values():
+        shown = (el.get("props") or {}).get("shown") if isinstance(el, dict) and el.get("type") == "QueryView" else None
+        for c in (shown.get("where") if isinstance(shown, dict) and isinstance(shown.get("where"), list) else ()):
+            v = c.get("value") if isinstance(c, dict) else None
+            if isinstance(v, dict) and v.get("value_from"):
+                read.add(str(v["value_from"]))
     said: list[str] = []
     for name, v in _named(spec, "values").items():
         source = v.get("from") if isinstance(v, dict) and isinstance(v.get("from"), dict) else {}

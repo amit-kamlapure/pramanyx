@@ -17,7 +17,7 @@
 import type { ReactNode } from "react";
 import { CHART_TYPE_LABEL, availableChartTypes, type ChartType } from "@/components/charts/chartTypeInference";
 import { LEGEND_POS, NUMBER_FORMATS, TOP_OPTIONS, TRANSFORM_OPTS } from "@/components/charts/vizOptions";
-import type { VizEditorModel, VizFieldKind, VizSelectOption, VizValueColor } from "@/components/charts/VizEditorPanel";
+import { ROW_VALUE, type VizEditorModel, type VizFieldKind, type VizSelectOption, type VizValueColor } from "@/components/charts/VizEditorPanel";
 import type { VizConfig } from "@/components/charts/vizConfig";
 import { readVegaTokens } from "@/components/charts/vega/config";
 import { AGGS, BUCKETS, MAX_SERIES, MAX_TOP, kindOf, setupAs } from "@/components/dashboards/QuerySetup";
@@ -68,6 +68,8 @@ export interface QueryEditorInput {
   dataset?: ReactNode;
   /** Absent: a dashboard card, re-queried. Given: an answer's own rows, charted as they are. */
   rowsOnly?: RowsOnly | null;
+  /** A canvas's values a view's row condition may compare with (2026-12-03): name and label. */
+  values?: { value: string; label: string }[];
 }
 
 export const fieldKind = (type: string): VizFieldKind => {
@@ -329,12 +331,15 @@ export function queryEditorModel(input: QueryEditorInput): VizEditorModel {
       weightValue: shown.weight ?? "", setWeight: (v: string) => put({ weight: v || undefined }),
       weightOptions: [{ v: "", t: "Each row alike" }, ...columns.filter(c => kindOf(c.type) === "number").map(opt)],
     } : {}),
-    rowConditions: (shown.where ?? []).map(c => ({ column: c.column, op: c.op, value: String(c.value) })),
+    rowConditions: (shown.where ?? []).map(c => ({ column: c.column, op: c.op,
+      value: c.value !== null && typeof c.value === "object" ? `${ROW_VALUE}${c.value.value_from}` : String(c.value) })),
     rowColumns: columns.map(opt),
+    ...(input.values?.length ? { rowValues: input.values.map(v => ({ v: `${ROW_VALUE}${v.value}`, t: `The value ${v.label}` })) } : {}),
     setRowConditions: (v: { column: string; op: string; value: string }[]) => put({
       where: v.length ? v.map(c => ({ column: c.column, op: c.op as RowOp,
-        // a number typed for a number column is kept as a number; yes and no as yes and no
-        value: kindOf(typeOf(c.column)) === "number" && c.value.trim() !== "" && Number.isFinite(Number(c.value)) ? Number(c.value)
+        // a canvas value by its name; a number typed for a number column kept as a number; yes and no as yes and no
+        value: c.value.startsWith(ROW_VALUE) ? { value_from: c.value.slice(ROW_VALUE.length) }
+          : kindOf(typeOf(c.column)) === "number" && c.value.trim() !== "" && Number.isFinite(Number(c.value)) ? Number(c.value)
           : /^(true|false)$/i.test(c.value.trim()) ? c.value.trim().toLowerCase() === "true" : c.value })) : undefined,
     }),
     onDownload: ro?.onDownload ?? null,

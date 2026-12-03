@@ -11,7 +11,7 @@
  * the validator bundle and compiles each set before a dashboard is kept (`pramanyx/dashboards/pieces.py`), so the two cannot
  * come to read a set differently.
  */
-import { argRefs } from "@/lib/dashboards/argRefs";
+import { argRefs, isValueRef } from "@/lib/dashboards/argRefs";
 import {
   CHOOSERS, MAX_SET_DEPTH, TICKERS, type ActionButtonDef, type DashboardSetDef, type DashboardValueDef, type PieceName, type SetOp,
 } from "@/lib/dashboards/catalog";
@@ -315,7 +315,10 @@ export function readersOf(spec: WireSpec, name: string): { elements: string[]; s
       .some(f => f?.value_from === name) || argRefs(query.args).includes(name));
     const click = p.on_click as { do?: string; value?: string; set?: Record<string, string> } | undefined;
     const setsIt = el?.type === "QueryView" && (click?.value === name || (click?.do === "values" && !!click.set && name in click.set));
-    const named = [p.set, p.of, p.set_from, p.follows].includes(name) || viaQuery || setsIt
+    // and a view reads a value when its rows are kept by a condition comparing with it (2026-12-03)
+    const keptBy = el?.type === "QueryView" && ((p.shown as { where?: { value?: unknown }[] } | undefined)?.where ?? [])
+      .some(c => isValueRef(c?.value) && c.value.value_from === name);
+    const named = [p.set, p.of, p.set_from, p.follows].includes(name) || viaQuery || setsIt || keptBy
       || (el?.type === "ActionButtons" && ((p.buttons as ActionButtonDef[] | undefined) ?? []).some(b =>
         Object.values(b.params ?? {}).some(s => ("from" in s && s.from === name) || ("set" in s && s.set === name))
         || (b.after?.read ?? []).includes(name)));

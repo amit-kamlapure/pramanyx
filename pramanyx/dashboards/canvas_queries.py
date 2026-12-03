@@ -23,29 +23,60 @@ def _start_of(spec: dict, name: str) -> Any:
     return v.get("value") if isinstance(v, dict) else None
 
 
+#: Read on their own: a condition's value, and a cohort's cell, each by what holds it.
+_OWN_READERS = ("filters", "members")
+#: The arguments that are numbers: a value typed as words is read as the number it says.
+_NUMBERS = ("in_last", "within_hours", "cohorts", "periods", "limit", "period_index")
+
+
+def _ref(v: Any) -> Optional[str]:
+    return str(v["value_from"]) if isinstance(v, dict) and v.get("value_from") else None
+
+
 def cell_refs(args: dict) -> list[str]:
-    """The values a query reads outside its conditions — a cohort's cell, its cohort and its periods since, each a fixed
-    value or ``{"value_from": name}`` (`web/lib/dashboards/argRefs.ts`), each once."""
+    """The values a query reads outside its conditions — any argument (a funnel's steps, its last days) and a cohort's
+    cell, each a fixed value or ``{"value_from": name}`` (`web/lib/dashboards/argRefs.ts`), each once."""
+    refs = [_ref(v) for k, v in args.items() if k not in _OWN_READERS]
     cell = args.get("members") if isinstance(args.get("members"), dict) else {}
-    return list(dict.fromkeys(str(v["value_from"]) for v in cell.values() if isinstance(v, dict) and v.get("value_from")))
+    refs += [_ref(v) for v in cell.values()]
+    return list(dict.fromkeys(r for r in refs if r))
+
+
+def _as_arg(key: str, got: Any) -> Any:
+    if key == "steps":
+        items = got if isinstance(got, list) else str(got).split(",")
+        return [str(x).strip() for x in items if str(x).strip()]
+    one = got[0] if isinstance(got, list) and got else got
+    return int(float(one)) if key in _NUMBERS else one
 
 
 def with_cell(args: dict, value_of) -> Optional[dict]:
-    """The arguments with a cell's values put in place, or None while one holds nothing — never asked as another cell."""
-    cell = args.get("members") if isinstance(args.get("members"), dict) else None
-    if cell is None:
-        return args
+    """The arguments with each value they read put in place, or None while one holds nothing — never asked as another."""
     out: dict = {}
-    for k, v in cell.items():
-        if not (isinstance(v, dict) and v.get("value_from")):
+    for k, v in args.items():
+        name = _ref(v) if k not in _OWN_READERS else None
+        if not name:
             out[k] = v
             continue
-        got = value_of(str(v["value_from"]))
+        got = value_of(name)
+        if got in (None, "", []):
+            return None
+        out[k] = _as_arg(k, got)
+    cell = args.get("members") if isinstance(args.get("members"), dict) else None
+    if cell is None:
+        return out
+    members: dict = {}
+    for k, v in cell.items():
+        name = _ref(v)
+        if not name:
+            members[k] = v
+            continue
+        got = value_of(name)
         got = got[0] if isinstance(got, list) and got else got
         if got in (None, "", []):
             return None
-        out[k] = int(got) if k == "period_index" else str(got)
-    return {**args, "members": out}
+        members[k] = int(got) if k == "period_index" else str(got)
+    return {**out, "members": members}
 
 
 def asked(spec: dict, q: dict) -> dict:
@@ -64,7 +95,9 @@ def asked(spec: dict, q: dict) -> dict:
         rest = {k: v for k, v in f.items() if k != "value_from"}
         filters.append({**rest, "op": "in", "values": start} if isinstance(start, list) else {**rest, "value": start})
     args["filters"] = filters
-    args = with_cell(args, lambda name: _start_of(spec, name)) or {k: v for k, v in args.items() if k != "members"}
+    # a value that holds nothing: a cell is left out (the table is checked), any other argument reading it too
+    args = with_cell(args, lambda name: _start_of(spec, name)) or {
+        k: v for k, v in args.items() if k != "members" and not (_ref(v) and k not in _OWN_READERS)}
     if q.get("op") == "query":
         args["limit"] = min(int(args.get("limit") or PROBE_ROWS), PROBE_ROWS)
     return args

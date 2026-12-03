@@ -244,8 +244,9 @@ function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
     if (parsed.data.op === "funnel" || parsed.data.op === "cohort") {
       const named = (v: unknown) => typeof v === "string" && v.trim() !== "";
       if (!named(args.object_type)) issues.push({ code: "bad_prop", message: `The query ${q(name)} names no entity.` });
+      // steps picked here are two or more; steps read from a value are the reader's (the value's existence is checked below)
       if (parsed.data.op === "funnel" && (!named(args.journey) || !named(args.step)
-        || !Array.isArray(args.steps) || args.steps.length < 2)) {
+        || (!isValueRef(args.steps) && (!Array.isArray(args.steps) || args.steps.length < 2)))) {
         issues.push({ code: "bad_prop", message: `The funnel ${q(name)} needs what makes one journey, the property its steps are values of, and two steps or more in order.` });
       }
       if (parsed.data.op === "cohort" && !named(args.key)) issues.push({ code: "bad_prop", message: `The cohort ${q(name)} names no property whose objects it follows.` });
@@ -268,7 +269,7 @@ function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
       }
     }
     for (const from of argRefs(args)) {
-      if (!values.includes(from)) issues.push({ code: "bad_prop", message: `The cohort ${q(name)} reads its cell from the value ${q(from)}, which the canvas does not hold.` });
+      if (!values.includes(from)) issues.push({ code: "bad_prop", message: `The query ${q(name)} reads the value ${q(from)}, which the canvas does not hold.` });
     }
   }
   for (const [key, el] of Object.entries(elements)) {
@@ -280,6 +281,14 @@ function checkQueries(spec: Obj, issues: DashboardIssue[]): void {
     const click = isObj(p.on_click) ? p.on_click as Obj : null;
     if (click?.do === "value" && typeof click.value === "string" && !values.includes(click.value)) {
       issues.push({ code: "bad_prop", elementKey: key, message: `A click on ${q(key)} sets the value ${q(click.value)}, which the canvas does not hold.` });
+    }
+    // a row condition comparing with a canvas value reads a value the canvas holds
+    const where = isObj(p.shown) && Array.isArray((p.shown as Obj).where) ? (p.shown as Obj).where as unknown[] : [];
+    for (const c of where) {
+      const from = isObj(c) && isValueRef((c as Obj).value) ? ((c as Obj).value as { value_from: string }).value_from : null;
+      if (from && !values.includes(from)) {
+        issues.push({ code: "bad_prop", elementKey: key, message: `The view ${q(key)} keeps the rows where a column is the value ${q(from)}, which the canvas does not hold.` });
+      }
     }
     if (click?.do === "values" && isObj(click.set)) {
       for (const v of Object.keys(click.set as Obj)) {

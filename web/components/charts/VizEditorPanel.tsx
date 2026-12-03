@@ -198,6 +198,8 @@ export interface VizEditorModel {
   /** Only the rows where each condition holds, on the query's own columns (2026-12-03). */
   rowConditions?: { column: string; op: string; value: string }[];
   rowColumns?: VizSelectOption[];
+  /** A canvas's values a condition may compare with — its value then reads "@value:<name>". */
+  rowValues?: VizSelectOption[];
   setRowConditions?: (v: { column: string; op: string; value: string }[]) => void;
   // Export
   onDownload?: (() => void) | null;
@@ -233,13 +235,15 @@ function TextInput({ value, placeholder, onChange, label }: { value: string; pla
   return <Input aria-label={label} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
 }
 
+/** A condition's value read from a canvas value, as the panel's controls hold it. */
+export const ROW_VALUE = "@value:";
 const ROW_OPS: VizSelectOption[] = [{ v: "=", t: "is" }, { v: "!=", t: "is not" }, { v: ">", t: "is over" },
   { v: ">=", t: "is at least" }, { v: "<", t: "is under" }, { v: "<=", t: "is at most" }];
 
 /** Only the rows where each condition holds — a view's own narrowing of its query's rows (2026-12-03): a figure of the
  *  month-3 rows' largest share, a table of one cohort. Each condition a column, how it compares, and the value. */
-function RowsWhere({ conditions, columns, onChange }: {
-  conditions: { column: string; op: string; value: string }[]; columns: VizSelectOption[];
+function RowsWhere({ conditions, columns, values, onChange }: {
+  conditions: { column: string; op: string; value: string }[]; columns: VizSelectOption[]; values?: VizSelectOption[];
   onChange: (v: { column: string; op: string; value: string }[]) => void;
 }) {
   const put = (i: number, patch: Partial<{ column: string; op: string; value: string }>) =>
@@ -254,7 +258,18 @@ function RowsWhere({ conditions, columns, onChange }: {
         <div key={`${c.column}-${i}`} data-testid="viz-row-condition" style={{ display: "grid", gridTemplateColumns: "minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) auto", gap: 4, alignItems: "center" }}>
           <Select label="The column" value={c.column} options={columns} onChange={(v) => put(i, { column: v })} />
           <Select label="How it compares" value={c.op} options={ROW_OPS} onChange={(v) => put(i, { op: v })} />
-          <RowValue value={c.value} onChange={(v) => put(i, { value: v })} />
+          {values?.length ? (
+            // a value the canvas holds — a step a click chose — or one typed here
+            c.value.startsWith(ROW_VALUE) ? (
+              <Select label="The value it compares with" value={c.value} options={[{ v: "", t: "Typed here" }, ...values]}
+                onChange={(v) => put(i, { value: v })} />
+            ) : (
+              <div style={{ display: "flex", gap: 2, minWidth: 0 }}>
+                <RowValue value={c.value} onChange={(v) => put(i, { value: v })} />
+                <Select label="Or a value of the canvas" value="" options={[{ v: "", t: "…" }, ...values]} onChange={(v) => { if (v) put(i, { value: v }); }} />
+              </div>
+            )
+          ) : <RowValue value={c.value} onChange={(v) => put(i, { value: v })} />}
           <Button variant="ghost" size="icon-sm" aria-label={`Take the condition on ${c.column} off`} onClick={() => onChange(conditions.filter((_, j) => j !== i))}>
             <Icon name="close" size={12} />
           </Button>
@@ -910,7 +925,7 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
         )}
 
         {model.rowConditions && model.setRowConditions && model.rowColumns && model.view !== "pivot" && (
-          <RowsWhere conditions={model.rowConditions} columns={model.rowColumns} onChange={model.setRowConditions} />
+          <RowsWhere conditions={model.rowConditions} columns={model.rowColumns} values={model.rowValues} onChange={model.setRowConditions} />
         )}
 
         {model.view !== "pivot" && model.transformOptions.length > 0 && (

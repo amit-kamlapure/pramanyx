@@ -59,9 +59,8 @@ describe("a funnel, set up by hand", () => {
     expect(offered).not.toContain("created_at");
   });
 
-  it("starts over the last thirty days, says what it asks, and a canvas holds it only when it can be read", () => {
-    const first = firstArgs("funnel", new Date(Date.UTC(2026, 11, 2)));
-    expect(first).toEqual({ steps: [], start: "2026-11-03", end: "2026-12-03" });
+  it("starts over the last thirty days — whenever it is read — says what it asks, and a canvas holds it only when it can be read", () => {
+    expect(firstArgs("funnel")).toEqual({ steps: [], in_last: 30 });
     expect(queryWords({ label: "J", op: "funnel", args: { object_type: "Event", steps: ["home", "cart"], by: "traffic_source" } }))
       .toBe("Event funnel · home → cart · by traffic source");
     const spec = (args: Record<string, unknown>) => ({ ...cardsDashboardSpec("T", []),

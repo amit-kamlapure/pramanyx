@@ -360,3 +360,19 @@ describe("a heatmap's colour is not taken by a few cells far above the rest", ()
     expect(heatScale([-3, 1, 2, 3, 4, 5, 6, 7, 40, 50]).scale).toEqual({ range: "heatmap" });
   });
 });
+
+// 2026-12-03, the user: "Labels do not appear as expected even when turned on. The X axis is not visible for the cohort"
+describe("a grid's labels and its axes", () => {
+  const rows: unknown[][] = [];
+  for (let c = 0; c < 13; c++) for (let k = 0; k <= 12; k++) rows.push([k, `2026-${String((c % 12) + 1).padStart(2, "0")}-${c < 12 ? "01" : "15"}`, k ? 0.04 : 1]);
+  const spec = (chartType: string, showLabels: boolean) =>
+    resolveVegaSpec({ columns: ["period_index", "cohort", "share"], rows, chartType, measure: "share", showLabels })!.spec as { layer?: { mark: { type: string } }[]; padding?: unknown };
+  it.each(["heatmap", "cohort"])("%s writes its values on its cells when Labels is on, however many there are", (kind) => {
+    expect(rows.length).toBeGreaterThan(150);
+    expect(spec(kind, true).layer!.some(l => l.mark.type === "text")).toBe(true);
+    expect(spec(kind, false).layer!.some(l => l.mark.type === "text")).toBe(false);
+  });
+  it.each(["heatmap", "cohort"])("%s keeps room inside its box for axes a real font draws larger than estimated", (kind) => {
+    expect(spec(kind, false).padding).toMatchObject({ bottom: 10 });
+  });
+});

@@ -143,3 +143,38 @@ describe("a canvas view asks with what each value holds now", () => {
     expect(askedArgs(def, n => heldNow(now[n]), []).args).toBeNull();
   });
 });
+
+describe("any argument read from a canvas value (2026-12-03, Funnel Studio on a canvas)", () => {
+  it("a funnel's steps in the order the value holds them, its days as a number; it waits while one holds nothing", () => {
+    const def = { label: "F", op: "funnel" as const, args: { object_type: "Event", journey: "session_id", step: "event_type",
+      steps: { value_from: "steps" }, in_last: { value_from: "days" } } };
+    const now: Record<string, unknown> = { steps: ["department", "product", "cart"], days: "14" };
+    expect(askedArgs(def, n => now[n], []).args).toMatchObject({ steps: ["department", "product", "cart"], in_last: 14 });
+    now.steps = "home, cart";
+    expect(askedArgs(def, n => now[n], []).args!.steps).toEqual(["home", "cart"]);
+    now.days = undefined;
+    expect(askedArgs(def, n => now[n], [])).toMatchObject({ args: null, waiting: ["days"] });
+    const base = withView();
+    const spec = { ...base, queries: { ...base.queries, f: def } };
+    expect(messages(spec).join(" ")).toContain('reads the value "steps", which the canvas does not hold');
+    spec.values = { ...spec.values, steps: { label: "Steps", kind: "list", value: ["department", "cart"], from: { by: "reader" } }, days: { label: "Days", kind: "days", value: 30, from: { by: "reader" } } };
+    expect(messages(spec)).toEqual([]);
+  });
+});
+
+describe("a view's rows kept by a condition comparing with a canvas value (2026-12-03, Funnel Studio's step breakdown)", () => {
+  it("reads a value the canvas holds, is one of the value's readers, and keeps every row while the value holds nothing", async () => {
+    const { readersOf } = await import("@/lib/dashboards/sets");
+    const { shapeAnswer, typedColumns } = await import("@/lib/dashboards/answerShape");
+    const s = withView();
+    s.elements.view.props.shown = { as: "table", x: "", series: [], where: [{ column: "category", op: "=", value: { value_from: "brand" } }] };
+    expect(messages(s)).toEqual([]);
+    expect(readersOf(s as never, "brand").elements).toContain("view");
+    const gone = withView();
+    gone.elements.view.props.shown = { as: "table", x: "", series: [], where: [{ column: "category", op: "=", value: { value_from: "nope" } }] };
+    expect(messages(gone).join(" ")).toContain('is the value "nope", which the canvas does not hold');
+    const cols = typedColumns(["category", "n"], [["A", 1], ["B", 2]]);
+    const unread = shapeAnswer(cols, [["A", 1], ["B", 2]], { as: "table", columns: [], where: [{ column: "category", op: "=", value: { value_from: "brand" } }] } as never);
+    expect(unread.as === "table" && unread.rows.length).toBe(2);
+  });
+});

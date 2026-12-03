@@ -18,6 +18,7 @@ import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import { appCall, type QueryShown } from "@/lib/api";
 import { withArgRefs } from "@/lib/dashboards/argRefs";
 import { keepRows, shapeAnswer, typedColumns } from "@/lib/dashboards/answerShape";
+import { pickOf } from "@/components/charts/selection";
 import { isOtherKind, queryChartSpec, queryGrid, queryLookOf, type QueryChart } from "@/lib/dashboards/queryChart";
 import { Chart } from "@/components/Chart";
 import { TYPE_TO_HINT, type ChartType } from "@/components/charts/chartTypeInference";
@@ -202,7 +203,13 @@ function EngineChartIn({ grid, viz, foot, onClick }: {
         <Chart columns={grid.columns} rows={grid.rows} measure={grid.columns[grid.columns.length - 1]}
           chartType={TYPE_TO_HINT[String(viz.type) as ChartType] ?? String(viz.type)} chrome={false}
           showLabels={!!viz.showLabels} fitHeight={height} title={String(viz.type ?? "chart")}
-          onSelect={onClick ? d => { const row = rowOf(d, grid.columns); if (row) onClick(row[grid.columns[0]], row); } : undefined} />
+          onSelect={onClick ? d => {
+            const row = rowOf(d, grid.columns);
+            if (row) { onClick(row[grid.columns[0]], row); return; }
+            // a funnel's stage, a treemap's tile: a mark that names its own field, mapped back to the column it was drawn from
+            const pick = pickOf(d, grid.columns, grid.rows, String(viz.type ?? ""));
+            if (pick) onClick(pick.value, { [pick.field]: pick.value });
+          } : undefined} />
       </div>
       {foot}
     </div>

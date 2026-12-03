@@ -67,6 +67,8 @@ type Transform = VizConfig["transform"];
 
 /** Whether a row's value holds a condition: numbers compared as numbers, a day as its day, yes/no and words as written. */
 function holds(v: unknown, c: RowCondition): boolean {
+  // a value read from the canvas is put in by the view before its rows are shaped; one still unread cuts nothing
+  if (c.value !== null && typeof c.value === "object") return true;
   const a = num(v), b = num(c.value);
   if (a !== null && b !== null) {
     return c.op === "=" ? a === b : c.op === "!=" ? a !== b : c.op === ">" ? a > b : c.op === ">=" ? a >= b : c.op === "<" ? a < b : a <= b;

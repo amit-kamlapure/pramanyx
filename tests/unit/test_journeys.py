@@ -444,3 +444,71 @@ def test_a_cell_read_from_the_canvas_values_is_asked_with_them_and_waits_while_o
     assert queries_not_resolved(spec) == []
     del spec["queries"]["who"]
     assert len(unread(spec, ())) == 2
+
+
+def test_a_funnel_by_the_week_journeys_entered_adds_back_to_the_whole_each_week_as_the_rows_say(graph, db, raw):
+    events = raw[2]
+    start, end = _range(events)
+    base = {"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS, "start": start, "end": end}
+    whole_c = J.compile_funnel(base, graph)
+    whole = J.shape_funnel(whole_c, *_run(db, whole_c.sql))
+    weekly_c = J.compile_funnel({**base, "grain": "week"}, graph)
+    weekly = J.shape_funnel(weekly_c, *_run(db, weekly_c.sql))
+    assert weekly["columns"][:2] == ["week", "step_index"]
+    # by hand: each session in the Monday-week of its first entering row
+    lo, hi = datetime.fromisoformat(start), datetime.fromisoformat(end)
+    weeks = defaultdict(list)
+    for e in events:
+        if lo <= e[3] < hi and e[2] == STEPS[0]:
+            weeks[e[1]].append(e[3])
+    entered_by_week = defaultdict(int)
+    for times in weeks.values():
+        first = min(times).date()
+        entered_by_week[(first - timedelta(days=first.weekday())).isoformat()] += 1
+    seen = {str(r[0])[:10]: r[3] for r in weekly["rows"] if r[1] == 1}
+    assert seen == dict(entered_by_week), (seen, dict(entered_by_week))
+    for i in range(len(STEPS)):
+        assert sum(r[3] for r in weekly["rows"] if r[1] == i + 1) == whole["funnel"]["by_step"][i]["journeys"]
+    periods = [str(r[0]) for r in weekly["rows"] if r[1] == 1]
+    assert periods == sorted(periods), "weeks in their own order"
+
+
+def test_a_funnel_over_the_last_days_is_the_range_an_in_last_condition_keeps(graph, monkeypatch):
+    from pramanyx.semantic import object_query as OQ
+    monkeypatch.setattr(OQ, "_today_utc", lambda: date(2026, 12, 3))
+    base = {"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS}
+    last = J.compile_funnel({**base, "in_last": 30}, graph)
+    fixed = J.compile_funnel({**base, "start": "2026-11-04", "end": "2026-12-04"}, graph)
+    assert last.sql == fixed.sql
+    with pytest.raises(ObjectQueryRefused, match="not both"):
+        J.compile_funnel({**base, "in_last": 30, "start": "2026-11-01"}, graph)
+    with pytest.raises(ObjectQueryRefused, match="one thing"):
+        J.compile_funnel({**base, "in_last": 30, "grain": "week", "by": "traffic_source"}, graph)
+
+
+def test_the_final_steps_row_says_the_median_minutes_to_convert(graph, db, raw):
+    start, end = _range(raw[2])
+    c = J.compile_funnel({"object_type": "Event", "journey": "session_id", "step": "event_type", "steps": STEPS,
+                          "start": start, "end": end}, graph)
+    _, timing = _run(db, c.timing_sql)
+    shaped = J.shape_funnel(c, *_run(db, c.sql), timing)
+    at = shaped["columns"].index("median_minutes_to_convert")
+    assert [r[at] for r in shaped["rows"]][:-1] == [None] * (len(STEPS) - 1)
+    assert shaped["rows"][-1][at] == round(shaped["funnel"]["median_minutes_to_convert"], 2)
+
+
+def test_any_argument_reads_a_canvas_value_as_the_web_does_and_a_draft_is_checked_with_stand_ins():
+    from pramanyx.dashboards import canvas_queries as CQ
+    from pramanyx.dashboards.pieces import queries_not_resolved
+    from pramanyx.dashboards.variables import unread
+    args = {"object_type": "Event", "journey": "session_id", "step": "event_type",
+            "steps": {"value_from": "steps"}, "in_last": {"value_from": "days"}}
+    assert CQ.cell_refs(args) == ["steps", "days"]
+    held = {"steps": ["department", "product", "cart"], "days": "14"}
+    assert CQ.with_cell(args, held.get) == {**args, "steps": ["department", "product", "cart"], "in_last": 14}
+    assert CQ.with_cell(args, {"steps": "home, cart", "days": 7}.get)["steps"] == ["home", "cart"]
+    assert CQ.with_cell(args, {"steps": ["a", "b"]}.get) is None
+    spec = {"values": {"steps": {"label": "Steps", "from": {"by": "reader"}}, "days": {"label": "Days", "from": {"by": "reader"}}},
+            "queries": {"f": {"label": "F", "op": "funnel", "args": args}}}
+    assert "steps" not in CQ.asked(spec, spec["queries"]["f"]) and "in_last" not in CQ.asked(spec, spec["queries"]["f"])
+    assert unread(spec, ()) == [] and queries_not_resolved(spec) == []

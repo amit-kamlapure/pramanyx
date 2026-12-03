@@ -1745,7 +1745,22 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
   // what it is cut by: every filter of the canvas but the one its own click made, so what a reader picks from stays to pick
   const asked = (focus ?? []).filter(f => !key || f.source.card !== key)
     .map(({ table, column, op, value, values, low, high }) => ({ table, column, op, value, values, low, high }));
-  const { args, waiting } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked) : { args: null, waiting: [] as string[] };
+  const { args, waiting: argsWait } = def ? askedArgs(def, n => heldNow(valueOf(n)), asked) : { args: null, waiting: [] as string[] };
+  // its row conditions that compare with a canvas value — a step a click chose — with the value put in; one holding
+  // nothing yet cuts nothing, and the view says which it waits on
+  const rowWait: string[] = [];
+  const shownNow: QueryShown = p.shown.where?.some(c => c.value !== null && typeof c.value === "object") ? {
+    ...p.shown,
+    where: p.shown.where.flatMap(c => {
+      if (c.value === null || typeof c.value !== "object") return [c];
+      const name = c.value.value_from;
+      const got = heldNow(valueOf(name));
+      const one = Array.isArray(got) ? got[0] : got;
+      if (one === undefined || one === null || one === "") { rowWait.push(name); return []; }
+      return [{ ...c, value: one as string | number | boolean }];
+    }),
+  } : p.shown;
+  const waiting = [...argsWait, ...rowWait];
   const { answer, error, reading } = useQueryAnswer(connectionId ?? "", def, args);
   const by = Array.isArray(def?.args.by) ? String((def?.args.by as unknown[])[0] ?? "") : "";
   // a click cuts the canvas only by what the query is grouped by, when that is what runs along its bottom
@@ -1781,7 +1796,7 @@ function DashboardQueryView({ element }: ComponentRenderProps<{
           <Title title={p.label} />
           <div style={{ flex: 1, minHeight: 0 }}>
             <QueryViewPiece label={p.label} answer={answer} error={error} reading={reading}
-              waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={p.shown} viz={(p.viz ?? {}) as VizConfig}
+              waiting={waiting.map(n => wire.values?.[n]?.label ?? n)} shown={shownNow} viz={(p.viz ?? {}) as VizConfig}
               emphasis={picked.length ? picked : null}
               onClick={p.on_click && (p.on_click.do === "value" || p.on_click.do === "values" || cuts) ? pick : undefined} />
           </div>

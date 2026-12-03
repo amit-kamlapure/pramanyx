@@ -66,6 +66,11 @@ class FunnelQuery(BaseModel):
     time: str = ""
     start: str = ""                        # ISO date, inclusive: a journey enters on or after it
     end: str = ""                          # ISO date, EXCLUSIVE: a journey enters before it
+    #: Instead of start and end: the last N days, today (UTC) included — what an `in_last` condition keeps, so a funnel
+    #: on a canvas reads the same fortnight whoever opens it, and never goes stale (2026-12-03, Funnel Studio on a canvas).
+    in_last: Optional[int] = None
+    #: Each journey counted in the day, week or month it entered: the funnel period by period (its weekly conversion).
+    grain: Optional[Literal["day", "week", "month"]] = None
     segment: str = ""
     filters: list[ObjectFilter] = Field(default_factory=list)
     #: One property to split the funnel by, read on the row each journey entered at (a traffic source).
@@ -210,8 +215,19 @@ def compile_funnel(query: FunnelQuery | dict, graph: Any, *, dialect: str = "duc
         raise ObjectQueryRefused("a funnel's steps are each named once, in order")
     if q.within_hours is not None and not 1 <= q.within_hours <= MAX_WITHIN_HOURS:
         raise ObjectQueryRefused(f"within_hours is a whole number of hours from 1 to {MAX_WITHIN_HOURS}")
+    if q.in_last is not None:
+        from pramanyx.semantic.object_query import MAX_IN_LAST_DAYS, _today_utc
+        if q.start or q.end:
+            raise ObjectQueryRefused("a funnel's range is its start and end, or the last N days — not both")
+        if not 1 <= q.in_last <= MAX_IN_LAST_DAYS:
+            raise ObjectQueryRefused(f"in_last takes 1 to {MAX_IN_LAST_DAYS} days")
+        today = _today_utc()
+        q = q.model_copy(update={"start": (today - timedelta(days=q.in_last - 1)).isoformat(),
+                                 "end": (today + timedelta(days=1)).isoformat()})
+    if q.grain and q.by:
+        raise ObjectQueryRefused("a funnel is split by one thing: a property (by) or the period journeys entered (grain)")
     if not q.start or not q.end:
-        raise ObjectQueryRefused("a funnel needs its range: start (inclusive) and end (exclusive), as ISO dates")
+        raise ObjectQueryRefused("a funnel needs its range: start (inclusive) and end (exclusive) as ISO dates, or in_last")
     if _parse(q.start) >= _parse(q.end):
         raise ObjectQueryRefused("a funnel's start comes before its end")
     elapsed = seconds_between("a", "b", dialect)
@@ -243,6 +259,17 @@ def compile_funnel(query: FunnelQuery | dict, graph: Any, *, dialect: str = "duc
         # the split is read on the row the journey entered at; two rows at that very moment: the least value
         ctes.append(f"e AS (SELECT s1.j, MIN(base.b) AS b FROM s1 JOIN base ON base.j = s1.j AND base.s = {lit(steps[0])} "
                     "AND base.t = s1.t1 GROUP BY s1.j)")
+    elif q.grain:
+        # the period a journey entered: its first-step rows bucketed by the object query's own grain — the earliest bucket
+        # is the bucket of its earliest such row, so the same moment `s1` enters it at
+        periods = _inner({"object_type": q.object_type, "segment": q.segment,
+                          "filters": [f.model_dump() for f in q.filters] + [{"path": q.step, "op": "in", "values": [steps[0]]}],
+                          "measures": [{"agg": "count", "name": "rows"}], "by": [q.journey], "time": time, "grain": q.grain,
+                          "start": q.start, "end": q.end}, graph, dialect, overlay, metrics)
+        pc = list(periods.columns)
+        P2, J2 = _quote(pc[0], dialect), _quote(pc[1], dialect)
+        ctes.append(f"e AS (SELECT q.{J2} AS j, MIN(q.{P2}) AS b FROM ({periods.sql}) AS q GROUP BY q.{J2})")
+        B = "period"
     for k in range(2, len(steps) + 1):
         prev = f"s{k - 1}"
         ctes.append(f"s{k} AS (SELECT p.j, p.t1, MIN(base.t) AS t{k} FROM {prev} AS p JOIN base ON base.j = p.j "
@@ -250,8 +277,9 @@ def compile_funnel(query: FunnelQuery | dict, graph: Any, *, dialect: str = "duc
     joins = " ".join(f"LEFT JOIN s{k} ON s{k}.j = s1.j" for k in range(2, len(steps) + 1))
     counts = ", ".join(["COUNT(*) AS n1"] + [f"COUNT(s{k}.j) AS n{k}" for k in range(2, len(steps) + 1)])
     if B:
+        # periods in their own order; a property's values, the largest first
         sql = (f"WITH {', '.join(ctes)} SELECT e.b AS b, {counts} FROM s1 JOIN e ON e.j = s1.j {joins} "
-               "GROUP BY e.b ORDER BY n1 DESC")
+               f"GROUP BY e.b ORDER BY {'e.b' if q.grain else 'n1 DESC'}")
     else:
         sql = f"WITH {', '.join(ctes)} SELECT {counts} FROM s1 {joins}"
     last = len(steps)
@@ -268,10 +296,11 @@ def compile_funnel(query: FunnelQuery | dict, graph: Any, *, dialect: str = "duc
             "first one strictly after the step before"
             + (f", within {q.within_hours} hours of entering." if q.within_hours else f", before {q.end}."),
             *([f"Split by {q.by}, read on the row each journey entered at."] if q.by else []),
+            *([f"Split by the {q.grain} each journey entered."] if q.grain else []),
             "Counted where the rows live, over all of them."]
     caveats = [] if timing else [f"Time to convert is not measured on {dialect} yet; the counts are."]
     return CompiledJourney("funnel", sql, dialect, q.object_type, plan, inner, timing_sql=timing, caveats=caveats,
-                           shape={"steps": steps, "by": q.by})
+                           shape={"steps": steps, "by": q.by or (q.grain or "")})
 
 
 def shape_funnel(compiled: CompiledJourney, columns: list, rows: list, timing_rows: Optional[list] = None) -> dict:
@@ -305,6 +334,11 @@ def shape_funnel(compiled: CompiledJourney, columns: list, rows: list, timing_ro
     if timing_rows:
         median = quantile_cont([(float(m), int(c)) for m, c in timing_rows if m is not None], 0.5)
     columns_out = ([compiled.shape["by"]] if split else []) + ["step_index", "step", "journeys", "of_entered", "of_previous"]
+    if not split:
+        # on the final step's row: the median minutes from entering to it, among the journeys that reached it — what a
+        # canvas's figure reads (its other rows have none: it is measured end to end)
+        columns_out.append("median_minutes_to_convert")
+        out_rows = [r + [round(median, 2) if median is not None and r[0] == n else None] for r in out_rows]
     # a share is written as one (99.4%), never as the fraction it is held as (0.994)
     return {"columns": columns_out, "rows": out_rows, "units": {"of_entered": "percent", "of_previous": "percent"},
             "funnel": {"steps": steps, "entered": totals[0], "converted": totals[-1],

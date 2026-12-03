@@ -3128,7 +3128,8 @@ export interface QueryShown {
 }
 
 export type RowOp = "=" | "!=" | ">" | ">=" | "<" | "<=";
-export interface RowCondition { column: string; op: RowOp; value: string | number | boolean }
+/** A view's row condition: its value typed, or read from a canvas value (a step a click chose). */
+export interface RowCondition { column: string; op: RowOp; value: string | number | boolean | { value_from: string } }
 export type FigureFrom = "first" | "sum" | "avg" | "min" | "max" | "count";
 
 export interface QueryChartPoint { x: string | number | null; s: string; v: number | null }
