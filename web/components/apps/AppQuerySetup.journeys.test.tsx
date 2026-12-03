@@ -98,7 +98,7 @@ describe("a canvas query switched to another kind, by hand", () => {
     const spec = { ...cardsDashboardSpec("T", []), queries: { revenue: { label: "Revenue", op: "metric" as const, args: { metric: "revenue", grain: "week" } } } };
     const onChange = vi.fn();
     render(<CanvasQuerySetup spec={spec} name="revenue" onChange={onChange} onGone={() => {}} connectionId="c1" />);
-    fireEvent.click(screen.getByRole("radio", { name: "Cohorts" }));
+    await choose(screen.getByLabelText("Asks"), "cohort");
     // nothing the canvas cannot read is kept: the cohort waits in its form, with what it lacks
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByTestId("canvas-query-unfinished")).toHaveTextContent(/names no entity/);

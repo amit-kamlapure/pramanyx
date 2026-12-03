@@ -14,7 +14,6 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Segmented } from "@/components/ui/segmented";
 import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
 import { AppPartChart } from "@/components/apps/AppPartChart";
 import { Pick, Row, Words, keeping } from "@/components/dashboards/PieceSetup";
@@ -119,10 +118,11 @@ export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, conne
       )}
       <Row label="Name"><Words label="The query's name" value={def.label} max={MAX_LABEL} onSave={v => put({ ...def, label: v }, "a query renamed by hand")} /></Row>
       <Row label="Asks" hint={ASKS_HINT[def.op]}>
-        <Segmented label="Asks" value={def.op} options={[{ value: "metric", label: "A metric" }, { value: "query", label: "Objects" },
-          { value: "funnel", label: "A funnel" }, { value: "cohort", label: "Cohorts" }, { value: "rows", label: "Each one" }]}
-          onChange={v => {
-            if (v === def.op) return;
+        {/* five kinds, picked: side by side they were wider than the panel and pushed it sideways (2026-12-03) */}
+        <Pick label="Asks" value={def.op} options={[{ value: "metric", label: "A metric" }, { value: "query", label: "Objects, measured" },
+          { value: "funnel", label: "A funnel" }, { value: "cohort", label: "Cohorts" }, { value: "rows", label: "Each object, a row" }]}
+          onPick={v => {
+            if (!v || v === def.op) return;
             put({ ...def, op: v as DashboardQueryDef["op"], args: firstArgs(v as DashboardQueryDef["op"]) }, "what a query asks, chosen by hand");
           }} />
       </Row>
