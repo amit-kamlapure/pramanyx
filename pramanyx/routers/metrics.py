@@ -1270,7 +1270,7 @@ def get_metric_dimensions(name: str, connection_id: str, schema: Optional[str] =
     why = E.why_not_grouped(m, graph, resolve)
     # the entity it is read over: what its conditions may reach through many (a centre, through an order's lines)
     try:
-        entity = str(getattr(E.entity_of(m, graph), "name", "") or "")
+        entity = str(getattr(E.entity_of(m, graph), "id", "") or "")
     except Exception:  # noqa: BLE001 — a metric whose source stands on no entity names none
         entity = ""
     if why:
