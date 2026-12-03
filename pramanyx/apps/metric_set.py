@@ -77,8 +77,10 @@ def _key(row: list, n: int, shift: Optional[timedelta], grain: bool) -> tuple:
 PARALLEL = 6
 
 
-#: The most a metric read group by group asks at once: one small read per group, each the governed query it is.
-PARALLEL_EACH = 16
+#: The most a set asks at once while it reads a metric group by group: one small read per group, each the governed query
+#: it is — every one of a map's centres in one wave (2026-12-03: ten centres × two rates in two waves of sixteen, after
+#: the set's other reads, took 32 s; eight such reads at once take what one takes).
+PARALLEL_EACH = 40
 
 
 def _read_all(plan: dict, read_one: ReadOne, parallel: int = PARALLEL) -> dict:
@@ -131,23 +133,33 @@ def compared(now: dict, back: dict, n: int, grain: bool, compare: str, shift: ti
     return {**now, "columns": [*cols, *added], "rows": rows, "units": units, "compare": compare}
 
 
-def _read_each(each: dict[str, list], first: dict, nby: int, grain: Optional[str], start: Any, end: Any,
-               back: Optional[tuple], read_one: ReadOne) -> dict:
-    """Each such metric read once per group the first metric's rows hold, kept to the group's members by ``paths`` — its
-    answers put together as if it had been grouped: the groups' values, its period (with a grain), its value."""
+def _groups_of(first: dict, nby: int) -> list[tuple]:
     groups: list[tuple] = []
     for r in first.get("rows") or []:
         g = tuple(r[:nby])
         if g not in groups:
             groups.append(g)
+    return groups
+
+
+def _each_plan(each: dict[str, list], first: dict, nby: int, grain: Optional[str], start: Any, end: Any,
+               back: Optional[tuple]) -> dict:
+    """The reads of each metric read group by group: once per group the first metric's rows hold, kept to the group's
+    members by ``paths``."""
     plan: dict[tuple, tuple] = {}
     for name, paths in each.items():
-        for g in groups:
+        for g in _groups_of(first, nby):
             filters = [{"path": p, "op": "=", "value": v} for p, v in zip(paths, g) if v is not None]
             plan[("now", name, g)] = (name, [], grain, start, end, filters)
             if back:
                 plan[("back", name, g)] = (name, [], grain, *back, filters)
-    got = _read_all(plan, read_one, PARALLEL_EACH)
+    return plan
+
+
+def _each_answers(each: dict[str, list], got: dict, first: dict, nby: int, grain: Optional[str], back: Optional[tuple]) -> dict:
+    """Each metric read group by group, its answers put together as if it had been grouped: the groups' values, its
+    period (with a grain), its value."""
+    groups = _groups_of(first, nby)
     out: dict = {}
     for name in each:
         for when in ("now", "back") if back else ("now",):
@@ -161,6 +173,27 @@ def _read_each(each: dict[str, list], first: dict, nby: int, grain: Optional[str
             out[(when, name)] = {"columns": [*head, *(["period"] if grain else []), name], "rows": rows, "unit": unit,
                                  "label": label}
     return out
+
+
+def _read_each(each: dict[str, list], first: dict, nby: int, grain: Optional[str], start: Any, end: Any,
+               back: Optional[tuple], read_one: ReadOne) -> dict:
+    """Each such metric read once per group the first metric's rows hold, kept to the group's members by ``paths`` — its
+    answers put together as if it had been grouped: the groups' values, its period (with a grain), its value."""
+    got = _read_all(_each_plan(each, first, nby, grain, start, end, back), read_one, PARALLEL_EACH)
+    return _each_answers(each, got, first, nby, grain, back)
+
+
+def _read_pipelined(plan: dict, read_one: ReadOne, first_key: tuple, then: Optional[Callable[[dict], dict]]) -> dict:
+    """The set's reads side by side — and, the moment the first metric answers, the reads its groups need (`then`) beside
+    the rest still on their way, never after them. The first refusal is raised as it was."""
+    from concurrent.futures import ThreadPoolExecutor
+    if then is None:
+        return _read_all(plan, read_one)
+    with ThreadPoolExecutor(max_workers=PARALLEL_EACH) as pool:
+        futures = {k: pool.submit(read_one, *a) for k, a in plan.items()}
+        more = then(futures[first_key].result())
+        futures.update({k: pool.submit(read_one, *a) for k, a in more.items()})
+        return {k: f.result() for k, f in futures.items()}
 
 
 def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -> dict:
@@ -202,9 +235,10 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -
                 plan[("back", name)] = (name, mine, grain, *back)
         if whole:
             plan[("all", name)] = (name, [], grain, start, end)
-    got = _read_all(plan, read_one)
+    got = _read_pipelined(plan, read_one, ("now", names[0]),
+                          (lambda first: _each_plan(each, first, len(by), grain, start, end, back)) if each else None)
     if each:
-        got.update(_read_each(each, got[("now", names[0])], len(by), grain, start, end, back, read_one))
+        got.update(_each_answers(each, got, got[("now", names[0])], len(by), grain, back))
 
     first: Optional[dict] = None
     keys: list[tuple] = []

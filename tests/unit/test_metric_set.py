@@ -112,3 +112,34 @@ def test_a_metric_its_groups_reach_only_across_many_is_read_group_by_group():
     rows = {r[0]: dict(zip(out["columns"], r)) for r in out["rows"]}
     assert rows["Memphis"]["dispatch_on_time_rate"] == 0.9 and rows["Chicago"]["dispatch_on_time_rate"] == 0.8
     assert ("dispatch_on_time_rate", (), (("order_to_order_item.order_item_to_inventory_item.stored_at.name", "Chicago"),)) in seen
+
+
+def test_a_metric_read_group_by_group_starts_as_the_first_metric_answers_never_after_the_rest():
+    """2026-12-03, the user: the Fulfilment ops map took ~32 s — ten centres' two order rates read in waves, only after
+    the set's other reads had all answered. They start the moment the first metric answers, beside a slower read still on
+    its way, and every centre's read goes out at once."""
+    import threading
+    import time
+    slow_done = threading.Event()
+    started: dict = {}
+
+    def read(metric, by, grain, start, end, filters=None):
+        started[(metric, (filters or [{}])[0].get("value"))] = time.monotonic()
+        if metric == "units_sold":
+            return {"columns": ["name", "units_sold"], "rows": [[f"C{i}", "1"] for i in range(10)]}
+        if metric == "return_rate":                     # slow: the per-centre reads must not wait for it
+            time.sleep(0.6)
+            slow_done.set()
+            return {"columns": ["name", "return_rate"], "rows": [[f"C{i}", "0.1"] for i in range(10)], "unit": "ratio"}
+        assert not slow_done.is_set(), "a per-centre read waited for the set's slow read"
+        time.sleep(0.2)
+        return {"columns": ["dispatch_on_time_rate"], "rows": [["0.9"]], "unit": "ratio"}
+
+    def translate(metric, by):
+        return by if metric == "return_rate" else {"each": ["order_to_order_item.order_item_to_inventory_item.stored_at.name"]}
+
+    t0 = time.monotonic()
+    out = MS.read({"metrics": ["units_sold", "return_rate", "dispatch_on_time_rate"], "by": ["stored_at.name"]}, read, translate)
+    assert len(out["rows"]) == 10 and time.monotonic() - t0 < 1.0     # 0.6 s slow read beside one 0.2 s wave, not after it
+    per_centre = [t for (m, c), t in started.items() if m == "dispatch_on_time_rate"]
+    assert len(per_centre) == 10 and max(per_centre) - min(per_centre) < 0.15   # all ten in one wave
