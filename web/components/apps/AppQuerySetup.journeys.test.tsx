@@ -59,6 +59,15 @@ describe("a funnel, set up by hand", () => {
     expect(offered).not.toContain("created_at");
   });
 
+  it("says what a metric reads beside it and what it is compared with, as its setup says them (2026-12-04)", () => {
+    expect(queryWords({ label: "M", op: "metric", args: { metric: "revenue", grain: "month" } })).toBe("revenue · monthly");
+    expect(queryWords({ label: "M", op: "metric", args: { metric: "revenue", metrics: ["revenue", "aov", "units_sold"], by: ["of_product.category"],
+      grain: "month", with_whole: true, compare: "prior", counts: [{ name: "order_count", object_type: "Order", agg: "count" }] } }))
+      .toBe("revenue · with aov, units sold and Order counted beside it · by category · monthly · each against the whole · against the period before");
+    expect(queryWords({ label: "Q", op: "query", args: { object_type: "OrderItem", measures: [], compare: "year" } }))
+      .toBe("OrderItem objects · against a year before");
+  });
+
   it("starts over the last thirty days — whenever it is read — says what it asks, and a canvas holds it only when it can be read", () => {
     expect(firstArgs("funnel")).toEqual({ steps: [], in_last: 30 });
     expect(queryWords({ label: "J", op: "funnel", args: { object_type: "Event", steps: ["home", "cart"], by: "traffic_source" } }))

@@ -33,7 +33,10 @@ type Props = Record<string, unknown>;
 
 const words = (id: string) => id.replace(/[_-]+/g, " ");
 
-/** What a query asks, in a few words: "Revenue · by category · weekly". */
+/** "a, b and c". */
+const listWords = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/** What a query asks, in a few words: "Revenue · with Units sold beside it · by category · weekly · against the period before". */
 export function queryWords(def: DashboardQueryDef, values?: DashboardSpec["values"]): string {
   const a = def.args;
   // a value an argument reads, by its label: "the reader's Steps"
@@ -55,7 +58,16 @@ export function queryWords(def: DashboardQueryDef, values?: DashboardSpec["value
   // a query fitted says what it fits (2026-12-03): "fitted: units with the share of sales off retail"
   const fit = def.op === "query" && a.fit && typeof a.fit === "object" ? a.fit as { y?: string; x?: string; per?: string } : null;
   const fitted = fit?.y && fit.x ? ` · fitted: ${words(fit.y)} with ${fit.per ? `the share of ${words(fit.x)} off ${words(fit.per)}` : words(fit.x)}` : "";
-  return `${what}${by}${grain}${fitted}`;
+  // what is read beside it and what it is compared with (2026-12-04): the metrics beside a metric, the objects counted in
+  // the same rows, each against the whole, and the period before or a year before — as its setup says them
+  const beside = def.op === "metric" && Array.isArray(a.metrics)
+    ? (a.metrics as unknown[]).map(String).filter(m => m && m !== String(a.metric ?? "")) : [];
+  const counted = Array.isArray(a.counts) ? (a.counts as { object_type?: string }[]).map(c => words(String(c.object_type ?? ""))).filter(Boolean) : [];
+  const alongside = [...beside.map(words), ...counted.map(c => `${c} counted`)];
+  const besideWords = alongside.length ? ` · with ${listWords(alongside)} beside it` : "";
+  const whole = a.with_whole ? " · each against the whole" : "";
+  const compared = a.compare === "prior" ? " · against the period before" : a.compare === "year" ? " · against a year before" : "";
+  return `${what}${besideWords}${by}${grain}${whole}${compared}${fitted}`;
 }
 
 const ASKS_HINT: Record<DashboardQueryDef["op"], string> = {
