@@ -53,6 +53,20 @@ def _rate(unit: str) -> bool:
     return u.startswith("ratio") or u.startswith("percent") or u == "%" or u.startswith("share")
 
 
+def whole_percent(unit: str) -> bool:
+    """A rate kept as a percent of 100 (``percent 0-100``: a gross margin of 51.9) rather than a fraction (0.519)."""
+    u = (unit or "").strip().lower()
+    return u.startswith("percent") and "100" in u
+
+
+def as_fraction(v: Any, unit: str) -> Optional[float]:
+    """A metric's figure as a canvas reads a rate: a fraction, so 51.9 kept as a percent of 100 is 0.519 — written 51.9%,
+    and its move against another period in points, as every other rate's (2026-12-03, Metrics rebuilt as a canvas: a
+    gross margin of 51.9 was written 5,186% and its move of 0.05 points as 5.37)."""
+    x = _num(v)
+    return x / 100 if x is not None and whole_percent(unit) else x
+
+
 def unit_of(unit: str) -> Optional[str]:
     """A metric's unit as a canvas table writes it: money in dollars, a rate as a fraction (``ratio`` — 0.124 is 12.4%,
     and 1.7 is 170%, never guessed from its size); a count as a number."""
@@ -260,7 +274,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -
         here: dict = {}
         for row in out.get("rows") or []:
             k = _key(row, n, None, bool(grain))
-            here[k] = _num(row[n]) if len(row) > n else None
+            here[k] = as_fraction(row[n], unit) if len(row) > n else None
             if k not in keys:
                 keys.append(k)
         cols[name] = here
@@ -268,7 +282,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -
             said.append(f"{labels[name]} has more groups than were read.")
         if compare:
             then = got[("back", name)]
-            was = {_key(r, n, shift, bool(grain)): (_num(r[n]) if len(r) > n else None) for r in then.get("rows") or []}
+            was = {_key(r, n, shift, bool(grain)): (as_fraction(r[n], unit) if len(r) > n else None) for r in then.get("rows") or []}
             tag = "prior" if compare == "prior" else "last_year"
             cols[f"{name}_{tag}"] = was
             if u:
@@ -287,7 +301,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -
             units[cname] = "pp" if _rate(unit) else "ratio"
         if whole:
             all_out = got[("all", name)]
-            alls = {(_key(r, 1, None, True) if grain else ()): _num(r[1 if grain else 0])
+            alls = {(_key(r, 1, None, True) if grain else ()): as_fraction(r[1 if grain else 0], unit)
                     for r in all_out.get("rows") or [] if r}
             cols[f"{name}_all"] = {k: alls.get(k[len(by):] if grain else ()) for k in here}
             if u:

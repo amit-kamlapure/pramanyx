@@ -1246,6 +1246,8 @@ class _MetricQuery(BaseModel):
     #: Arc CA, CP-4 — the dashboard's filters, said as a table and a column (`dashboards/focus.py`): each followed from the
     #: metric's entity across to-one links as a path filter; one no such walk reaches is said back as unfollowed
     focus: list[dict] = []
+    #: the day a cohort's outcomes are counted before (`metric_engine.outcome_counted_by`); none, today
+    as_of: Optional[str] = None
 
 
 def _engine_inputs(name: str, connection_id: str, schema: Optional[str]):
@@ -1286,12 +1288,12 @@ def metric_of(name: str, connection_id: str, schema_name: Optional[str] = None):
 def answer_metric(metric: str, connection_id: str, *, schema_name: Optional[str] = None, by: Optional[list] = None,
                   grain: Optional[str] = None, start: Optional[str] = None, end: Optional[str] = None,
                   filters: Optional[list] = None, window: Optional[dict] = None, limit: int = 1000,
-                  focus: Optional[list] = None) -> dict:
+                  focus: Optional[list] = None, as_of: Optional[str] = None) -> dict:
     """`POST /metrics/query` for a caller in the platform (a custom app's call, Arc CA): the same answer, the same
     refusals (an `HTTPException` saying why). ``focus`` is the canvas's filters, followed as a dashboard's are."""
     return query_metric(_MetricQuery(metric=metric, connection_id=connection_id, schema_name=schema_name,
                                      by=list(by or []), grain=grain, start=start, end=end, filters=list(filters or []),
-                                     window=window, limit=limit, focus=list(focus or [])))
+                                     window=window, limit=limit, focus=list(focus or []), as_of=as_of))
 
 
 def _one_whole_figure(m: Any, req: "_MetricQuery") -> bool:
@@ -1320,7 +1322,7 @@ def _whole_statement_figure(m: Any, req: "_MetricQuery") -> dict:
         start, end = date.fromisoformat(str(req.start)[:10]), date.fromisoformat(str(req.end)[:10])
     except ValueError:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED", "why": "a period is two days, as YYYY-MM-DD"})
-    window = mt.Window("current", start, end, as_of=max(end, today_for(person_clock())))
+    window = mt.Window("current", start, end, as_of=date.fromisoformat(req.as_of[:10]) if req.as_of else today_for(person_clock()))
     with period_brief.connection_runner(req.connection_id) as (run_sql, dialect):
         sql, _why = mt.measure_sql(m, [window], dialect=dialect)
         rows, why = mt.run_measure_sql(sql, run_sql) if sql else ([], _why)
@@ -1367,7 +1369,8 @@ def query_metric(req: _MetricQuery):
     try:
         with E.runner(req.connection_id, req.schema_name, graph) as run:
             compiled, columns, rows = run(m, resolve=resolve, window=req.window, by=req.by, grain=req.grain,
-                                          start=req.start, end=req.end, filters=filters, limit=req.limit)
+                                          start=req.start, end=req.end, filters=filters, limit=req.limit,
+                                          **({"as_of": req.as_of} if req.as_of else {}))
     except (E.NotCompiled, ObjectQueryRefused) as e:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED", "why": str(e)})
     except RuntimeError as e:

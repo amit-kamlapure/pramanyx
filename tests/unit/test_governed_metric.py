@@ -195,3 +195,29 @@ def test_a_whole_statement_metric_answers_its_one_figure_for_a_period_on_a_canva
             answer_metric("click_rate", conn, start="2026-11-01", end="2026-12-01", **asked)
         assert "cannot be grouped" in str(e.value.detail)
     assert len(ran) == 1, "a refusal reads nothing"
+
+
+def test_a_cohort_metric_on_a_canvas_counts_its_outcomes_before_the_day_it_is_read(monkeypatch):
+    """2026-12-03, Metrics rebuilt as a canvas: theLook's November return rate read 10.1% on the canvas and 7.9% on the
+    Metrics page — the engine counted every return, those dated after today too. Its outcome is counted before the day
+    it is read, as the Metrics page counts it; a period compared with is read at the same age."""
+    from datetime import date
+
+    from pramanyx.apps.calls import _same_age
+    from pramanyx.semantic.metric_engine import outcome_counted_by
+    monkeypatch.setattr("pramanyx.kernel.clock.today_for", lambda *a, **k: date(2026, 12, 3))
+    rate = MetricDefinition(name="return_rate", label="Return rate", connection="c", source="order_items",
+                            measure="SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0)",
+                            sql="SELECT 1", time_column="order_items.created_at", time_kind="cohort",
+                            outcome_column="order_items.returned_at")
+    today = outcome_counted_by(rate, rate.measure)
+    assert "NOT returned_at IS NULL AND CAST(returned_at AS DATE) < CAST('2026-12-03' AS DATE)" in today
+    assert "CAST('2026-11-03' AS DATE)" in outcome_counted_by(rate, rate.measure, "2026-11-03")
+    flow = MetricDefinition(name="revenue", label="Revenue", connection="c", source="order_items", measure="SUM(sale_price)",
+                            sql="SELECT 1", time_column="order_items.created_at", time_kind="flow")
+    assert outcome_counted_by(flow, "SUM(sale_price)") == "SUM(sale_price)", "a flow has no outcome to bound"
+    # November asked on 3 December: October is read as of 3 November, two days after it ended, as November is
+    monkeypatch.setattr("pramanyx.apps.calls.today_for", lambda *a, **k: date(2026, 12, 3), raising=False)
+    assert _same_age("2026-12-01", "2026-11-01") == "2026-11-03"
+    assert _same_age("2026-12-01", "2026-12-01") is None, "the period asked is read as of today"
+    assert _same_age(None, "2026-11-01") is None

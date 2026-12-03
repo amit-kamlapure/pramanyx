@@ -209,7 +209,8 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
         try:
             got = answer_metric(metric, connection_id, schema_name=schema_name, by=by, grain=grain, start=start, end=end,
                                 filters=[*(args.get("filters") or []), *(extra or [])] or None, window=args.get("window"),
-                                limit=int(args.get("limit") or 1000) + 1, focus=args.get("_focus"))
+                                limit=int(args.get("limit") or 1000) + 1, focus=args.get("_focus"),
+                                as_of=_same_age(args.get("end"), end))
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
         except HTTPException as exc:
@@ -276,7 +277,10 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             raise CallRefused(str(exc)) from exc
     out = one(name, args.get("by") or [], args.get("grain"), args.get("start"), args.get("end"))
     said = _cut(_rows_of(out), int(args.get("limit") or 1000))
-    from pramanyx.apps.metric_set import unit_of
+    from pramanyx.apps.metric_set import as_fraction, unit_of, whole_percent
+    if whole_percent(str(out.get("unit") or "")) and name in (said.get("columns") or []):
+        at = list(said["columns"]).index(name)   # a percent of 100 read as the fraction every rate on a canvas is
+        said["rows"] = [[*r[:at], as_fraction(r[at], "percent 0-100"), *r[at + 1:]] for r in said.get("rows") or []]
     if unit_of(str(out.get("unit") or "")):
         said["units"] = {name: unit_of(str(out.get("unit") or ""))}
     if out.get("unfollowed"):
@@ -285,6 +289,22 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
     said["metric"] = name
     said["governed"] = True
     return said
+
+
+def _same_age(asked_end: Any, read_end: Any) -> Optional[str]:
+    """The day a period compared with is read as of: as old as the period asked is today — its end moved back as far as
+    the period was — so a month's returns are never counted against a month that had longer to collect them, as the
+    Metrics page reads its comparisons (`briefing/ranges.RangeSpec.windows`). None for the period asked itself: today."""
+    from datetime import date, timedelta
+
+    from pramanyx.kernel.clock import person_clock, today_for
+    try:
+        asked, read = date.fromisoformat(str(asked_end)[:10]), date.fromisoformat(str(read_end)[:10])
+    except (TypeError, ValueError):
+        return None
+    if read >= asked:
+        return None
+    return (read + max(today_for(person_clock()) - asked, timedelta(0))).isoformat()
 
 
 def _own_sql(connection_id: str, args: dict) -> dict:

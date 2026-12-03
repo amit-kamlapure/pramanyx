@@ -143,3 +143,18 @@ def test_a_metric_read_group_by_group_starts_as_the_first_metric_answers_never_a
     assert len(out["rows"]) == 10 and time.monotonic() - t0 < 1.0     # 0.6 s slow read beside one 0.2 s wave, not after it
     per_centre = [t for (m, c), t in started.items() if m == "dispatch_on_time_rate"]
     assert len(per_centre) == 10 and max(per_centre) - min(per_centre) < 0.15   # all ten in one wave
+
+
+def test_a_percent_kept_of_100_is_read_as_the_fraction_every_rate_is():
+    """2026-12-03, Metrics rebuilt as a canvas: a gross margin kept as 51.9 (``percent 0-100``) was written 5,186% and its
+    move of 0.05 points against the month before as 5.37 points."""
+    margin = {("2026-11-01", "2026-12-01"): "51.86", ("2026-10-02", "2026-11-01"): "51.91"}
+
+    def one(metric, by, grain, start, end):
+        return {"columns": [metric], "rows": [[margin[(start, end)]]], "unit": "percent 0-100", "label": "Gross margin"}
+    out = MS.read({"metrics": ["gross_margin"], "start": "2026-11-01", "end": "2026-12-01", "compare": "prior"}, one, translate)
+    row = dict(zip(out["columns"], out["rows"][0]))
+    assert row["gross_margin"] == pytest.approx(0.5186) and row["gross_margin_prior"] == pytest.approx(0.5191)
+    assert row["gross_margin_change_pts"] == pytest.approx(-0.05)
+    assert out["units"]["gross_margin"] == "ratio" and out["units"]["gross_margin_change_pts"] == "pp"
+    assert MS.as_fraction("0.25", "ratio 0..1") == 0.25 and MS.as_fraction("12", "percent 0-100") == pytest.approx(0.12)
