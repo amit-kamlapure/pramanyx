@@ -84,6 +84,9 @@ const GROUPS: { group: string; pieces: Entry[] }[] = [
   ] },
 ];
 
+/** Every piece a canvas may hold, grouped — what the palette drags from and the picker offers, one list. */
+export const PIECE_GROUPS: readonly { group: string; pieces: readonly { kind: string; label: string; says: string }[] }[] = GROUPS;
+
 const words = (id: string) => id.replace(/[_-]+/g, " ");
 const plural = (w: string) => (/s$/i.test(w) ? w : `${w}s`);
 /** Words kept to `max` characters, cut between words — "Products of the chosen distribution center" never ends "…cent";
@@ -110,8 +113,10 @@ const BY_TYPE: Entry[] = FILTER_TYPES.map(t => ({ kind: "GlobalFilter" as const,
   says: "Cuts every card it can reach. Its field is chosen next, in its own setup." }));
 const idOf = (e: Entry) => (e.type ? `${e.kind}:${e.type}` : e.kind);
 
-export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHandOff, onClose, only }: {
+export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHandOff, onClose, only, start }: {
   spec: DashboardSpec;
+  /** The piece it opens on: the one dragged in from the palette. */
+  start?: string;
   /** The canvas toolbar's ask (2026-11-18): only the pieces for a chart, or for a filter; every piece without one. */
   only?: "chart" | "filter" | "all" | null;
   /** The section a piece goes in; the first that holds pieces when none is named. */
@@ -364,7 +369,8 @@ export function PiecePicker({ spec, section, connectionId, schema, onPlace, onHa
   // global filter by each of its types
   const entries = useMemo(() => (groups ? groups.flatMap(name => GROUPS.filter(g => g.group === name)) : GROUPS)
     .flatMap(g => g.pieces.flatMap(p => (p.kind === "GlobalFilter" ? BY_TYPE : [p])).map(p => ({ ...p, group: g.group }))), [groups]);
-  const [pick, setPick] = useState(() => idOf(entries[0] ?? GROUPS[0].pieces[0]));
+  const [pick, setPick] = useState(() => (start && entries.some(e => idOf(e) === start) ? start
+    : start && entries.find(e => e.kind === start) ? idOf(entries.find(e => e.kind === start)!) : idOf(entries[0] ?? GROUPS[0].pieces[0])));
   const chosenEntry = entries.find(e => idOf(e) === pick) ?? entries[0];
   const why = !chosenEntry ? "" : HANDED.includes(chosenEntry.kind) ? (target ? "" : "There is no section to place it in.")
     : plan(chosenEntry.kind as Placed | "ObjectFilters" | "GlobalFilter" | "Linked" | "Drawer").why;

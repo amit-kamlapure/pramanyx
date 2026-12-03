@@ -23,7 +23,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { CanvasScale } from "@/components/dashboards/cellBox";
 import type { DashboardHandle, ReadState } from "@/components/dashboards/ComposedDashboard";
 import { PlacementShown, type PlacementView } from "@/components/dashboards/placementView";
-import { PLACE_SIZE, PLACE_WORDS, cellOf, freeSpot, measureSection, type PlaceKind, type PlacedBox } from "@/lib/dashboards/placing";
+import {
+  CARRIED_TYPE, PLACE_SIZE, PLACE_WORDS, carriedNow, carry, cellOf, freeSpot, measureSection, type Carried, type PlaceKind, type PlacedBox,
+} from "@/lib/dashboards/placing";
+import { PiecePalette } from "@/components/dashboards/PiecePalette";
 import { DataView, OpenDatasetContext } from "@/components/dashboards/Datasets";
 import { DataTabShown, pagesOf, type DataTab } from "@/components/dashboards/dataTab";
 import { PieceSetup, type CardDate } from "@/components/dashboards/PieceSetup";
@@ -138,6 +141,8 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   /** A box being placed (the user, 2026-11-19): the kind the strip picked up, the box set down and waiting for what it is,
    *  and where a box set down, let go, or clicked goes. */
   placing?: { kind: PlaceKind | null; box: PlacedBox | null; onPlaced: (box: PlacedBox) => void; onCancel: () => void; onBox: () => void;
+    /** A box picked up by a click in the palette or the toolbar: set down with a click on the canvas. */
+    onArm?: (kind: PlaceKind) => void;
     /** The piece just made in a box: chosen, so its own setup opens. */
     chosen?: string | null } | null;
   /** The ontology release its pieces read, when it is the one the dashboard was composed against: said on its own setup. */
@@ -185,10 +190,10 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   children: (p: { selected: string | null; onSelect: (key: string) => void; handle: { current: DashboardHandle | null }; reads: string[] }) => ReactNode;
 }) {
   const [chosen, setSelected] = useState<string | null>(null);
-  const [tab, setTab] = useState<"layout" | "data">("layout");
+  const [tab, setTab] = useState<"layout" | "data" | "pieces">("layout");
   // the layout pane, folded to a strip so the canvas has the room (the dashboards study, R7, 2026-11-18); one click opens it
   const [paneOpen, setPaneOpen] = useState(false);
-  const openPane = (t: "layout" | "data") => { setTab(t); setPaneOpen(true); if (t === "layout") setWire(null); };
+  const openPane = (t: "layout" | "data" | "pieces") => { setTab(t); setPaneOpen(true); if (t === "layout") setWire(null); };
   // the Data tab (2026-11-19): the data that backs the dashboard on a view of its own, in place of the canvas; a dataset
   // opened from a chart built on it is chosen there, and a page chosen there brings the canvas back on it
   const [dataView, setDataView] = useState(false);
@@ -245,10 +250,10 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [placingKind, placing]);
-  const cellUnder = (cx: number, cy: number): { el: HTMLElement | null; ghost: NonNullable<PlacementView["ghost"]> } | null => {
+  const cellUnder = (cx: number, cy: number, kind: PlaceKind | null = placingKind): { el: HTMLElement | null; ghost: NonNullable<PlacementView["ghost"]> } | null => {
     const at = page.current;
-    if (!at || !placingKind) return null;
-    const size = PLACE_SIZE[placingKind];
+    if (!at || !kind) return null;
+    const size = PLACE_SIZE[kind];
     // the section under the pointer, or — below a section's last row — the nearest one above it, in the same column of the page
     let best: HTMLElement | null = null;
     let bestTop = -Infinity;
@@ -263,13 +268,24 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
     if (!best || !section) {
       // no section under the pointer — an empty page, say: the first that holds pieces, from its first row
       const first = sectionsOf(spec).find(sec => (spec.elements[sec.key]?.children ?? []).every(k => spec.elements[k]?.type !== "Section"));
-      return first ? { el: null, ghost: { section: first.key, x: 1, y: 1, ...size, kind: placingKind } } : null;
+      return first ? { el: null, ghost: { section: first.key, x: 1, y: 1, ...size, kind } } : null;
     }
     const cell = cellOf(best.getBoundingClientRect(), best.offsetWidth, cx, cy, size);
     // over a piece already there, the box shows — and goes — in the first free rows below it: nothing placed moves
     const { x, y } = freeSpot({ ...cell, ...size }, Object.values(measureSection(best)));
-    return { el: best, ghost: { section, x, y, ...size, kind: placingKind } };
+    return { el: best, ghost: { section, x, y, ...size, kind } };
   };
+  // a piece dragged in from the palette or the toolbar: its box follows the pointer over the canvas and is set down where it
+  // is let go, its setup open on that piece (2026-12-03, the user: "by hand - drag & drop")
+  const carrying = (e: React.DragEvent): Carried | null =>
+    (placing && e.dataTransfer.types.includes(CARRIED_TYPE) ? carriedNow() : null);
+  const setDown = (c: Carried, cx: number, cy: number) => {
+    const at = cellUnder(cx, cy, c.kind);
+    carry(null);
+    setGhost(null);
+    if (at) placing?.onPlaced({ ...at.ghost, measured: at.el ? measureSection(at.el) : {}, ...(c.piece ? { piece: c.piece } : {}) });
+  };
+  const pickUp = (c: Carried) => { carry(c); placing?.onArm?.(c.kind); };
   const view = useMemo<PlacementView | null>(() => (placing ? { ghost, box: placing.box, onBox: placing.onBox } : null), [placing, ghost]);
   const [room, setRoom] = useState({ width: 0, height: 0 });
   const [whole, setWhole] = useState(false);
@@ -376,13 +392,16 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
         <aside aria-label="Layout" style={{ minHeight: 0, overflow: "auto", borderRight: "1px solid var(--divide)", background: "var(--bg-1)", display: "flex", flexDirection: "column" }}>
           <div style={{ padding: "10px 10px 0", display: "flex", alignItems: "center", gap: 6 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <Segmented label="The left pane" value={tab} options={[{ value: "layout", label: "Layout" }, { value: "data", label: "Variables" }]}
-                onChange={v => { setTab(v as "layout" | "data"); if (v === "layout") setWire(null); }} />
+              <Segmented label="The left pane" value={tab}
+                options={[{ value: "layout", label: "Layout" }, { value: "pieces", label: "Pieces" }, { value: "data", label: "Variables" }]}
+                onChange={v => { setTab(v as "layout" | "data" | "pieces"); if (v === "layout") setWire(null); }} />
             </div>
             <Button size="icon-sm" variant="ghost" aria-label="Fold the layout" title="Fold the layout away: the canvas takes the room"
               data-testid="builder-fold" onClick={() => setPaneOpen(false)}><Icon name="fold" size={16} /></Button>
           </div>
-          {tab === "data" ? (
+          {tab === "pieces" ? (
+            <PiecePalette onPickUp={placing?.onArm ? pickUp : undefined} />
+          ) : tab === "data" ? (
             <DataPane spec={spec} selected={wire} onSelect={key => { setWire(key); setSelected(null); }} onChange={apply}
               connectionId={connectionId} schema={schema} cardReads={cardReads} />
           ) : (
@@ -493,6 +512,15 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
           )}
           {/* the canvas stays drawn under the Data view, as it was: back on a page, nothing is read again */}
           <div ref={canvas} data-testid="builder-canvas" data-dashboard-ground="" hidden={dataView}
+            onDragOver={e => {
+              const c = carrying(e);
+              if (!c) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              setGhost(cellUnder(e.clientX, e.clientY, c.kind)?.ghost ?? null);
+            }}
+            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setGhost(null); }}
+            onDrop={e => { const c = carrying(e); if (!c) return; e.preventDefault(); setDown(c, e.clientX, e.clientY); }}
             style={{ flex: 1, minHeight: 0, overflow: "auto", padding: PAD, background: "var(--bg-0)", display: dataView ? "none" : undefined }}>
             {above}
             <div style={{ position: "relative", width: layout ? layout * scale : undefined, height: room.height ? room.height * scale : undefined }}>
@@ -515,8 +543,11 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
                   onClick={e => {
                     const at = cellUnder(e.clientX, e.clientY);
                     if (!at) return;
+                    // a piece picked up in the palette is set down as that piece; a toolbar's box asks what it is
+                    const piece = carriedNow()?.kind === placingKind ? carriedNow()?.piece : undefined;
+                    carry(null);
                     setGhost(null);
-                    placing?.onPlaced({ ...at.ghost, measured: at.el ? measureSection(at.el) : {} });
+                    placing?.onPlaced({ ...at.ghost, measured: at.el ? measureSection(at.el) : {}, ...(piece ? { piece } : {}) });
                   }} />
               )}
             </div>
@@ -525,9 +556,9 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
           </div>
           {/* the canvas's own tools: nothing to place on the Data view */}
           {!dataView && (
-            <CanvasToolbar tools={tools} onUndo={onUndo} onRedo={onRedo}
-              onChart={onAddPiece ? () => onAddPiece(target, "chart") : undefined}
-              onFilter={onAddPiece ? () => onAddPiece(target, "filter") : undefined} />
+            <CanvasToolbar tools={tools} onUndo={onUndo} onRedo={onRedo} drags={!!placing}
+              onChart={onAddPiece ? () => { carry(null); onAddPiece(target, "chart"); } : undefined}
+              onFilter={onAddPiece ? () => { carry(null); onAddPiece(target, "filter"); } : undefined} />
           )}
         </div>
 
@@ -621,12 +652,19 @@ export interface CanvasTools {
  * Add list and the edit bar (nothing is gone): a chart and a filter open their pieces in the setup panel, placed in the
  * section chosen; words, a picture and buttons open the page's own composers. The open one is filled; each says its name.
  */
-function CanvasToolbar({ tools, onChart, onFilter, onUndo, onRedo }: {
+/** The toolbar's tools that drag a box onto the canvas, and the box each is. */
+const DRAGS: Record<string, PlaceKind> = { "builder-add-piece": "chart", "dashboard-note-new": "text", "builder-tool-filter": "filter", "dashboard-image-new": "image" };
+
+function CanvasToolbar({ tools, onChart, onFilter, onUndo, onRedo, drags = false }: {
   tools?: CanvasTools; onChart?: () => void; onFilter?: () => void; onUndo?: () => void; onRedo?: () => void;
+  /** Its tools may be dragged onto the canvas, a box of their kind (2026-12-03). */
+  drags?: boolean;
 }) {
   const active = tools?.active ?? null;
   const tool = (testid: string, icon: IconName, label: string, onClick: (() => void) | undefined, on = false, accent = false, keys = "") => (
     <Button key={testid} size="icon" variant="ghost" data-testid={testid} aria-label={label} title={keys ? `${label} · ${keys}` : label} aria-pressed={on}
+      draggable={drags && !!DRAGS[testid] && !!onClick}
+      onDragStart={drags && DRAGS[testid] ? e => { carry({ kind: DRAGS[testid] }); e.dataTransfer.setData(CARRIED_TYPE, DRAGS[testid]); e.dataTransfer.effectAllowed = "copy"; } : undefined}
       disabled={!onClick || (tools?.busy && testid !== "builder-tool-choose")} onClick={onClick}
       style={{ width: 34, height: 34, borderRadius: 8, color: accent ? "var(--accent-11)" : undefined,
         background: on ? "color-mix(in srgb, var(--accent) 24%, transparent)" : undefined }}>

@@ -20,6 +20,12 @@ reasoning lives in the wave arc docs under `docs/`.
   way. A primitive is not done when a model can call it; it is done when a person can add it,
   set it up and read it themselves (a cohort table a person builds, not one only an agent
   writes). Tests may exercise code directly; proof that it works is what a person does.
+- **An app is pieces on the one canvas.** (the user, 2026-12-02 and 12-03: "move a bit from
+  anfra to Appsmith"; "You keep drifting from directions") A person composes an app on the
+  dashboards' grid from pieces they drag in, move, resize, set up and take off by hand. A page a
+  model writes is one piece on it, only for what no piece can do — never the whole app, and
+  never a page with hand edits bolted on instead. A piece that is missing is built, then the
+  app is composed by hand.
 - **Measure the premise before building on it.** Wave G's program prose was wrong or stale
   on four of seven items, each found by reading the code first. A pre-check that takes ten
   minutes has repeatedly changed or cancelled a day of work.

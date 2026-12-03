@@ -203,7 +203,8 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
   onChart: (cardId: string, title: string, dataset: string) => void;
 }) {
   // a chart is built on the dashboard's data (the user, 2026-11-19); every other piece a chart box may be is one click away
-  const [others, setOthers] = useState(false);
+  // a piece dragged in from the palette opens on that piece; only a chart of the dashboard's data opens on its data
+  const [others, setOthers] = useState(!!box.piece);
   return (
     <div data-testid="place-setup" data-kind={box.kind} style={{ display: "flex", flexDirection: "column" }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "12px 14px 4px" }}>
@@ -234,7 +235,7 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
               </Button>
             </div>
           )}
-          <PiecePicker key={`${box.section}:${box.x}:${box.y}:${box.kind}`} spec={spec} section={box.section} only={box.kind}
+          <PiecePicker key={`${box.section}:${box.x}:${box.y}:${box.kind}:${box.piece ?? ""}`} spec={spec} section={box.section} only={box.piece ? "all" : box.kind} start={box.piece}
             connectionId={connectionId} schema={schema} onPlace={onPlace} onHandOff={onHandOff} onClose={onCancel} />
         </>
       ) : (
@@ -1488,7 +1489,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           }}
           release={data.ontology?.current && data.ontology.pinned === data.ontology.current ? numberOf(data.ontology.current) : null}
           onAddPiece={(_section, what) => { shut(); setAsking(false); setBox(null); setPlaceKind(what === "filter" ? "filter" : "chart"); }}
-          placing={{ kind: placeKind, box, chosen: justPlaced, onPlaced: b => { setPlaceKind(null); setBox(b); }, onCancel: () => setPlaceKind(null), onBox: () => {} }}
+          placing={{ kind: placeKind, box, chosen: justPlaced, onPlaced: b => { setPlaceKind(null); setBox(b); }, onCancel: () => setPlaceKind(null), onBox: () => {},
+            onArm: k => { shut(); setAsking(false); setBox(null); setPlaceKind(k); } }}
           checks={checks} tools={tools}
           cardReads={id => valuesRead(data.cards.find(c => c.id === id)?.sql)}
           queryCards={placedQueries(current, data.cards)}

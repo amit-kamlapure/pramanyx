@@ -424,3 +424,81 @@ describe("the piece picker", () => {
     await act(async () => {});
   });
 });
+
+// 2026-12-03, the user: "how can a USER add a new component by hand to the app? … Not with a prompt.. by hand - drag & drop"
+describe("a piece dragged onto the canvas, by hand", () => {
+  function drag() {
+    const types: string[] = [];
+    return { types, setData: (t: string) => { types.push(t); }, getData: () => "", effectAllowed: "", dropEffect: "" };
+  }
+  function build() {
+    const onPlaced = vi.fn(), onArm = vi.fn();
+    render(
+      <DashboardBuilder spec={split()} onChange={vi.fn()} connectionId="thelook" bar={null} onAddPiece={vi.fn()}
+        placing={{ kind: null, box: null, onPlaced, onCancel: vi.fn(), onBox: vi.fn(), onArm }}>
+        {() => <div data-testid="dashboard-stub" />}
+      </DashboardBuilder>,
+    );
+    fireEvent.click(screen.getByTestId("builder-open-layout"));
+    fireEvent.click(screen.getByRole("radio", { name: "Pieces" }));
+    return { onPlaced, onArm };
+  }
+
+  it("from the palette: the box is set down where it is let go, as the piece dragged", () => {
+    const { onPlaced } = build();
+    const tile = screen.getAllByTestId("palette-piece").find(b => b.dataset.piece === "QueryView")!;
+    const dt = drag();
+    fireEvent.dragStart(tile, { dataTransfer: dt });
+    const canvas = screen.getByTestId("builder-canvas");
+    // a drag the canvas may take: it says so, so the browser lets the piece be dropped
+    expect(fireEvent.dragOver(canvas, { dataTransfer: dt, clientX: 10, clientY: 10 })).toBe(false);
+    fireEvent.drop(canvas, { dataTransfer: dt, clientX: 10, clientY: 10 });
+    expect(onPlaced).toHaveBeenCalledTimes(1);
+    expect(onPlaced.mock.calls[0][0]).toMatchObject({ kind: "chart", section: "left", piece: "QueryView", w: 6, h: 8 });
+  });
+
+  it("a filter is a filter's box, words a note's; anything else dropped — a file — is not a piece", () => {
+    const { onPlaced } = build();
+    const canvas = screen.getByTestId("builder-canvas");
+    for (const [piece, kind] of [["GlobalFilter", "filter"], ["note", "text"]] as const) {
+      const dt = drag();
+      fireEvent.dragStart(screen.getAllByTestId("palette-piece").find(b => b.dataset.piece === piece)!, { dataTransfer: dt });
+      fireEvent.drop(canvas, { dataTransfer: dt });
+      expect(onPlaced.mock.lastCall![0]).toMatchObject({ kind, piece });
+    }
+    const file = { types: ["Files"], dropEffect: "" };
+    expect(fireEvent.dragOver(canvas, { dataTransfer: file })).toBe(true);
+    fireEvent.drop(canvas, { dataTransfer: file });
+    expect(onPlaced).toHaveBeenCalledTimes(2);
+  });
+
+  it("a tile clicked picks the piece up, for a click on the canvas; the toolbar's tools drag too", () => {
+    const { onArm, onPlaced } = build();
+    fireEvent.click(screen.getAllByTestId("palette-piece").find(b => b.dataset.piece === "ObjectTable")!);
+    expect(onArm).toHaveBeenCalledWith("chart");
+    const tool = screen.getByTestId("builder-tool-filter");
+    expect(tool).toHaveAttribute("draggable", "true");
+    const dt = drag();
+    fireEvent.dragStart(tool, { dataTransfer: dt });
+    fireEvent.drop(screen.getByTestId("builder-canvas"), { dataTransfer: dt });
+    expect(onPlaced.mock.lastCall![0]).toMatchObject({ kind: "filter" });
+    expect(onPlaced.mock.lastCall![0].piece).toBeUndefined();
+  });
+
+  it("finds a piece by what it is called or does", () => {
+    build();
+    change(screen.getByLabelText("Find a piece"), { target: { value: "heatmap" } });
+    expect(screen.getAllByTestId("palette-piece").map(b => b.dataset.piece)).toEqual(["QueryView"]);
+  });
+});
+
+describe("a piece dropped from the palette, set up", () => {
+  it("opens on the piece dragged, among every piece — an action button's box too", () => {
+    for (const [start, shows] of [["QueryView", "Measure · View of a query"], ["ActionButtons", "Act · Action buttons"], ["GlobalFilter", "Filter · Multiple values"]]) {
+      const { unmount } = render(<PiecePicker spec={split()} section="right" connectionId="thelook" onPlace={vi.fn()} onHandOff={vi.fn()}
+        onClose={vi.fn()} only="all" start={start} />);
+      expect(screen.getByLabelText("What it is")).toHaveTextContent(shows);
+      unmount();
+    }
+  });
+});

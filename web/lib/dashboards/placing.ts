@@ -19,8 +19,26 @@ export const PLACE_SIZE: Record<PlaceKind, { w: number; h: number }> = {
 export const PLACE_WORDS: Record<PlaceKind, string> = { chart: "A chart", filter: "A filter", text: "Words", image: "A picture" };
 
 /** A box set down: its kind, the section it is in, its place and room on the grid, and what the section held where, so a
- *  section not yet on the grid keeps every piece's room as it moves onto it. */
-export interface PlacedBox { kind: PlaceKind; section: string; x: number; y: number; w: number; h: number; measured: Record<string, Box> }
+ *  section not yet on the grid keeps every piece's room as it moves onto it. `piece`: the piece it was dragged in as, from
+ *  the palette — its setup opens on that piece already chosen. */
+export interface PlacedBox {
+  kind: PlaceKind; section: string; x: number; y: number; w: number; h: number; measured: Record<string, Box>; piece?: string;
+}
+
+/** What a drag carries from the palette or the toolbar to the canvas (2026-12-03, the user: "how can a USER add a new
+ *  component by hand to the app? … drag & drop"): a box's kind, and the piece it is when one was dragged. */
+export interface Carried { kind: PlaceKind; piece?: string }
+/** The drag's own type: a drop of anything else (a file, a link) is not a piece. */
+export const CARRIED_TYPE = "application/x-pramanyx-piece";
+let carried: Carried | null = null;
+/** A drag over the canvas cannot read what it carries until it is dropped, so the drag says it here as it starts. */
+export function carry(c: Carried | null): void { carried = c; }
+export function carriedNow(): Carried | null { return carried; }
+
+/** The box a piece of the palette is set down in: a filter's slim box, words across the page, a picture's, else a chart's. */
+export function boxKindOf(piece: string, group: string): PlaceKind {
+  return piece === "note" ? "text" : piece === "image" ? "image" : group === "Filter" ? "filter" : "chart";
+}
 
 /** The cell under the pointer for a box of `size`, in a section drawn at `rect` (its on-screen box) whose own width is
  *  `layoutWidth` (the canvas may draw the dashboard scaled): the column and row its top left corner takes, held so the box
