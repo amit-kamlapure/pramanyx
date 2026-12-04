@@ -130,7 +130,7 @@ export function SheetGroups({ sheet, query, group, hidden, editable, tick, onEdi
       {work.bar}
       <div ref={frameRef} role="grid" aria-label={`${sheet.name}, grouped by ${gcol.name}`} tabIndex={0}
         onKeyDown={e => work.keys(e)} onScroll={work.closeMenu}
-        style={{ flex: 1, minHeight: 0, overflow: "auto", background: "var(--bg-0)", outline: "none" }}>
+        style={{ flex: 1, minHeight: 0, overflow: "auto", background: "var(--bg-0)", outlineOffset: -2 }}>
         <div style={{ width: span, minWidth: "100%", position: "relative" }}>
           <GridHeader sheet={sheet} shown={shown} sort={query.sort} onSort={onSort} onWidth={onWidth}
             onAction={onColumnAction ? (a, col) => {

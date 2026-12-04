@@ -552,6 +552,24 @@ describe("placing a box (the user, 2026-11-19)", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it("is placed from the keyboard: it starts at the first free spot, the arrows move it a cell, Enter sets it down", () => {
+    const { onPlaced, layer } = carrying("filter");
+    expect(document.activeElement).toBe(layer);           // the layer has the keyboard while a box is carried
+    fireEvent.keyDown(layer, { key: "ArrowRight" });
+    fireEvent.keyDown(layer, { key: "ArrowRight" });
+    fireEvent.keyDown(layer, { key: "ArrowDown" });
+    expect(layer).toHaveTextContent("Column 3, row 2");     // said, for a reader who cannot see the box
+    fireEvent.keyDown(layer, { key: "Enter" });
+    expect(onPlaced).toHaveBeenCalledWith(expect.objectContaining({ kind: "filter", section: "sec", x: 3, y: 2, w: 4, h: 5 }));
+  });
+
+  it("keeps a keyboard-moved box inside the twelve columns", () => {
+    const { onPlaced, layer } = carrying("chart");
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(layer, { key: "ArrowRight" });
+    fireEvent.keyDown(layer, { key: " " });
+    expect(onPlaced).toHaveBeenCalledWith(expect.objectContaining({ x: 7, y: 1, w: 6 }));   // 12 − 6 + 1
+  });
+
   it("chooses the piece just made in a box, so its own setup opens in the panel", () => {
     render(
       <DashboardBuilder spec={objectDashboard()} onChange={vi.fn()} connectionId="thelook" schema="thelook" bar={<span />}

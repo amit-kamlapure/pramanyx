@@ -609,7 +609,9 @@ export function ResultsGrid({
           ? { flex: 1, minHeight: 0, overflow: "auto" }
           : { maxHeight, overflow: "auto" }),
         position: "relative",
-        outline: "none",
+        // the one focus ring when the keyboard arrives (`globals.css`), inside the frame so the scroller does not clip it;
+        // a click shows the cell it picked instead
+        outlineOffset: -2,
         // The browser's own text selection has to be off, or a shift-click paints a
         // second, different highlight across every column between the two cells —
         // measured on screen: the cell selection was one column of 13, and the page

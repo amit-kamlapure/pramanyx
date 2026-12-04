@@ -452,3 +452,20 @@ describe("a table's signals (2026-12-02, the user: \"add signal column to any ta
     expect(screen.getByTestId("table-signal-said").textContent).toContain("reads gap, which this table does not hold");
   });
 });
+
+describe("a table whose rows are picked (a dashboard's table that filters its page)", () => {
+  it("makes each row a stop, and Enter picks it by its place in the rows given, whatever the sort", () => {
+    const onRowPick = vi.fn();
+    render(<SqlResultTable columns={["sport", "n"]} rows={[["Swim", 3], ["Run", 9]]} onRowPick={onRowPick} />);
+    const rows = document.querySelectorAll<HTMLTableRowElement>("tr[data-row-key]");
+    expect(rows.length).toBe(2);
+    expect(rows[1].tabIndex).toBe(0);
+    fireEvent.keyDown(rows[1], { key: "Enter" });
+    expect(onRowPick).toHaveBeenCalledWith(Number(rows[1].getAttribute("data-row-key")));
+  });
+
+  it("adds no stops to a table nobody picks from", () => {
+    render(<SqlResultTable columns={["sport", "n"]} rows={[["Swim", 3], ["Run", 9]]} />);
+    expect(document.querySelector("tr[data-row-key][tabindex]")).toBeNull();
+  });
+});
