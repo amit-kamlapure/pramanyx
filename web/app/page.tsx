@@ -235,6 +235,15 @@ function freshnessLabel(ts: string | null): string | null {
   return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
 }
 
+/** ⌘K's place: the middle of the top bar, the page's dark ground inside a hairline (2026-12-04, the user: "put the search
+ *  bar in the center"). Held on the element itself as well as in globals.css, so it is where it belongs wherever the
+ *  stylesheet is read from. */
+const COMMAND_CENTRED: React.CSSProperties = {
+  position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, -50%)", width: "min(560px, 38vw)", height: 32,
+  padding: "0 12px", gap: 8, background: "var(--bg-0)", boxShadow: "inset 0 0 0 1px var(--gray-6)", borderRadius: "var(--r3)",
+  fontSize: 13,
+};
+
 function Topbar({
   onSearchOpen,
   connections,
@@ -293,7 +302,7 @@ function Topbar({
       {/* ⌘K — search, ask, or run a command — in the middle of the bar (2026-12-04). The agent-runs strip that stood here
           is gone at the user's word ("remove this entirely"): agent runs are the rail's Agent runs page, and the status
           strip says what is in flight. */}
-      <button onClick={onSearchOpen} className="aug-command" aria-label="Search, ask, or run a command">
+      <button onClick={onSearchOpen} className="aug-command" aria-label="Search, ask, or run a command" style={COMMAND_CENTRED}>
         <Icon name="search" size={15} />
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           Search, ask, or run a command
