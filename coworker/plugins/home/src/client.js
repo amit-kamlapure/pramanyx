@@ -23,11 +23,13 @@ import { inTheApp, withOthers } from "./threads.js";
 const CHOSEN = "pramanyx.coworker.connection";
 const QUESTIONS_SHOWN = 4;
 
-/* Borders are the exception (the platform's rule, 2026-11-20): a card is a surface, an action a soft fill. */
+/* One surface (2026-12-04, the platform's rule since that day): a card is the workspace's own ground with a hairline round
+   it, never a grey slab; an action a soft fill. */
 const soft = "color-mix(in srgb, currentColor 9%, transparent)";
 const faint = "color-mix(in srgb, currentColor 5%, transparent)";
 const quiet = { opacity: 0.66 };
 const surface = `var(--dsw-alias-bg-layer-1, ${faint})`;
+const edge = "1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 12%, transparent))";
 
 async function read(path) {
   const answer = await fetch(`/pramanyx${path}`, { headers: { accept: "application/json" } });
@@ -155,7 +157,7 @@ function Item({ icon, text, note, onPick }) {
 
 function Card({ title, empty, children }) {
   const rows = Array.isArray(children) ? children.filter(Boolean) : children;
-  return h("section", { style: { flex: "1 1 300px", minWidth: 0, background: surface, borderRadius: 10, padding: "16px 12px 10px", minHeight: 150, display: "flex", flexDirection: "column" } },
+  return h("section", { style: { flex: "1 1 300px", minWidth: 0, background: surface, border: edge, borderRadius: 10, padding: "16px 12px 10px", minHeight: 150, display: "flex", flexDirection: "column" } },
     h("div", { style: { ...quiet, fontSize: 13, padding: "0 10px 8px" } }, title),
     rows && rows.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } }, rows)
       : h("div", { style: { ...quiet, flex: "1 1 auto", display: "grid", placeItems: "center", fontSize: 13, padding: "18px 10px" } }, empty));
@@ -373,7 +375,7 @@ function AgentsPage({ ask }) {
           : h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 12 } },
               agents.map((agent) => h("section", {
                 key: agent.id,
-                style: { display: "flex", flexDirection: "column", gap: 8, borderRadius: 10, padding: 14, background: surface },
+                style: { display: "flex", flexDirection: "column", gap: 8, borderRadius: 10, padding: 14, background: surface, border: edge },
               },
                 h("div", { style: { fontSize: 15, fontWeight: 600 } }, agent.name),
                 agent.connection_id ? h("div", { style: { ...quiet, fontSize: 12 } }, `Answers on ${named(agent.connection_id)}`) : null,

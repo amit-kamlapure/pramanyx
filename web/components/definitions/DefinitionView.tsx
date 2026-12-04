@@ -246,7 +246,7 @@ export function DefinitionView({ term, connection, initialArea = "", inApp = fal
           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", padding: "0 20px 10px" }} data-testid="definition-areas">
             <span className="aug-fs-xs" style={MUTED}>Means something different in each of {all.length} areas:</span>
             {all.map((d) => (
-              <Button key={d.area || "-"} size="xs" variant={same(d.area, found?.area ?? "") ? "secondary" : "outline"}
+              <Button key={d.area || "-"} size="xs" variant={same(d.area, found?.area ?? "") ? "secondary" : "outline"} aria-pressed={same(d.area, found?.area ?? "")}
                 onClick={() => { setArea(d.area); setWriting(false); }}>{d.area ? areaName(d.area) : "no area"}</Button>
             ))}
           </div>

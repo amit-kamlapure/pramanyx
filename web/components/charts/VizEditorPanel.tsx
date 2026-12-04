@@ -578,7 +578,7 @@ function FieldPicker({ options, value, onPick, aggs, agg, onAgg, trigger, label 
             <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Calculation</span>
             <div role="radiogroup" aria-label="Calculation" style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
               {aggs.map((a) => (
-                <Button key={a.v} size="xs" variant={a.v === agg ? "secondary" : "ghost"} role="radio" aria-checked={a.v === agg}
+                <Button key={a.v} size="xs" variant={a.v === agg ? "secondary" : "ghost"} aria-pressed={a.v === agg} role="radio" aria-checked={a.v === agg}
                   onClick={() => onAgg(a.v)}>{a.t}</Button>
               ))}
             </div>

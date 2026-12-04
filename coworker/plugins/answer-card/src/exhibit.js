@@ -23,6 +23,10 @@ export const primary = (off) => ({
   color: "var(--dsw-alias-bg-base, #ffffff)", opacity: off ? 0.5 : 1, cursor: off ? "default" : "pointer",
 });
 export const code = `var(--dsw-alias-markdown-code-block, ${faint})`;
+/** A word set as code inside a line keeps a faint chip of its own; a block of code is the ground, inside its hairline. */
+export const inlineCode = `var(--dsw-alias-markdown-inline-code, ${faint})`;
+/** The hairline that parts a card or a block from the workspace it shares (2026-12-04: one surface, no grey slab). */
+export const edge = "1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 12%, transparent))";
 export const quiet = { opacity: 0.68 };
 export const button = (on) => ({
   font: "inherit", fontSize: 12, padding: "3px 10px", borderRadius: 4, cursor: "pointer", color: "inherit",
@@ -189,7 +193,7 @@ function SqlAndResult({ answer }) {
       h("span", { style: heading }, "SQL"), h("span", { style: { flex: "1 1 auto" } }),
       answer.sql ? h("button", { type: "button", style: button(false), onClick: copy }, copied ? "Copied" : "Copy SQL") : null),
     h("pre", {
-      style: { margin: 0, padding: 12, borderRadius: 6, background: code, fontSize: 12,
+      style: { margin: 0, padding: 12, borderRadius: 6, background: code, border: edge, fontSize: 12,
                lineHeight: 1.55, overflowX: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
     }, answer.sql || "No SQL came back with this answer."));
 }
@@ -363,7 +367,7 @@ function AppPage({ path }) {
 
 const isScalar = (v) => v === null || ["string", "number", "boolean"].includes(typeof v);
 const isCode = (key, v) => typeof v === "string" && (/sql|formula|expression|query/i.test(key) || /\bSELECT\b[\s\S]*\bFROM\b/i.test(v));
-const pre = { margin: 0, padding: 10, borderRadius: 6, background: code, fontSize: 12, lineHeight: 1.55,
+const pre = { margin: 0, padding: 10, borderRadius: 6, background: code, border: edge, fontSize: 12, lineHeight: 1.55,
               whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" };
 
 /**

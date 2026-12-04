@@ -28,7 +28,7 @@ import { unstatedFigures } from "../../../../web/lib/statedFigures";
 import { boldable, titleOf as answerTitleOf } from "../../../../web/lib/answerTitle";
 import {
   PANE, PANE_PATTERN, PaneBody, groundingOf, pageFor, PaneTitle, ResultGrid, button, code, faint, hasPane, idOf, line,
-  primary, soft, surface,
+  primary, soft, surface, edge, inlineCode,
   openBeside, quiet, remember, rememberThing, setOpener, shown, unitsOf, sheetsByTable, thingId, useChosen,
 } from "./exhibit";
 
@@ -81,7 +81,7 @@ function inOneShape(answer) {
 
 function Sql({ answer }) {
   return h("pre", {
-    style: { margin: 0, padding: 10, borderRadius: 6, background: code, fontSize: 12,
+    style: { margin: 0, padding: 10, borderRadius: 6, background: code, border: edge, fontSize: 12,
              overflowX: "auto", whiteSpace: "pre" },
   }, answer.sql || "No SQL came back with this answer.");
 }
@@ -1421,7 +1421,7 @@ function rich(text) {
       return boldable(piece.slice(2, -2)) ? h("strong", { key: i, style: { fontWeight: 600 } }, piece.slice(2, -2)) : piece.slice(2, -2);
     }
     if (piece.startsWith("`") && piece.endsWith("`") && piece.length > 2) {
-      return h("code", { key: i, style: { fontFamily: "var(--dsw-font-mono, ui-monospace, monospace)", fontSize: "0.9em", background: code, borderRadius: 4, padding: "0 4px" } }, piece.slice(1, -1));
+      return h("code", { key: i, style: { fontFamily: "var(--dsw-font-mono, ui-monospace, monospace)", fontSize: "0.9em", background: inlineCode, borderRadius: 4, padding: "0 4px" } }, piece.slice(1, -1));
     }
     return piece;
   });
@@ -1899,7 +1899,7 @@ function StagedDecision({ id, title }) {
   if (said.gone) return h(Step, { kind: "read", title, note: "this change could not be read" });
   if (said.status !== "pending") return h(Step, { kind: "read", title, note: ENDED[said.status] || String(said.status || "") });
   const lines = Array.isArray(said.lines) ? said.lines : [];
-  return h("div", { "data-pramanyx-staged": id, style: { margin: "6px 0", background: surface, borderRadius: 10, fontSize: 13 } },
+  return h("div", { "data-pramanyx-staged": id, style: { margin: "6px 0", background: surface, border: edge, borderRadius: 10, fontSize: 13 } },
     h("div", { style: { padding: "10px 12px 4px", fontWeight: 600 } }, String(said.asks || "Allow this change?")),
     lines.length ? h("ul", { style: { margin: 0, padding: "2px 12px 8px 30px", display: "flex", flexDirection: "column", gap: 4 } },
       lines.map((l, i) => h("li", { key: `${i}-${l}`, style: { overflowWrap: "anywhere" } }, String(l)))) : null,

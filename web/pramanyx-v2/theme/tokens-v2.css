@@ -79,31 +79,37 @@
      SURFACES that stand on it a step lighter (dark) or white (light), a CONTROL a step under the surface
      it sits in, and a hairline wherever two surfaces meet. The dark values are here; the light block
      at the foot re-declares the ones that differ. */
-  --bg-0: var(--gray-1);             /* the ground: the page, canvases — dark gray 1; light gray 3 below */
-  --bg-1: var(--gray-2);             /* chrome: topbar, rail, tab strips, a table's header row */
-  /* a card, a panel: in dark the step just above the ground, its hairline doing the parting (2026-11-23, the user, with
-     the reference beside ours: "This light grey on dark bluish grey is painful to the eyes" — it was gray 3, the frame's
-     slab, grey words on it); white in light */
-  --bg-2: var(--gray-2);
-  --bg-3: var(--gray-1);             /* inset, input: a step under the card in dark; gray 3 in light */
-  --bg-4: var(--gray-5);             /* pressed, the active segment */
-  --bg-hover: var(--gray-4);         /* row and nav hover */
+  /* ONE SURFACE (the user, 2026-12-04, beside a peer product's pages: "There are no boxes with grey background. Each of
+     our component has bounding box with a grey colour which is 1990s… DBX has a very clean outlook"): the page is one
+     ground, and everything on it — a card, a panel, a table's header, a tab strip, a field, code — is that same ground,
+     parted from its neighbours by a hairline (--card-edge, --b0) and by space. The page is the darkest step and the frame
+     round it (the rail, the top bar) the lighter grey — "Their main panel is darker blue and the left panel is lighter
+     grey" (the user, the same day); measured on the peer product's pages: page #11171C, frame #1F272D, rules and card
+     edges #1F252A, the open page in the rail #21364C. Only a state — hover, pressed, chosen — is a fill. Before, a card
+     was a step lighter than the page, a field and code a step darker: a box of grey inside a box of grey. */
+  --bg-0: var(--gray-1);             /* the ground: the page, canvases — the one surface */
+  --bg-1: var(--bg-0);               /* a table's header row, a tab strip: the ground itself, under a hairline */
+  --bg-2: var(--bg-0);               /* a card, a panel: the ground, its hairline doing the parting */
+  --bg-3: var(--bg-0);               /* inset, input: the ground, inside its own outline */
+  --bg-4: var(--gray-4);             /* pressed, the active segment */
+  --bg-hover: var(--gray-2);         /* row hover: a breath above the ground */
   /* The frame — the top bar, the rail and the status strip, one surface the page sits in (2026-11-20). With the rules
      between them gone the step from page to frame carries the structure, so it is the reference palette's own step,
      1.19:1 (gray 3 on gray 1), where chrome on --bg-1 was 1.07:1 — in our slate, not its blue (the user: "see what
      makes sense"). */
-  --bg-frame: var(--gray-3);
+  --bg-frame: var(--gray-3);         /* the frame — rail, top bar — the lighter grey round the darker page */
   --bg-nav: var(--bg-frame);         /* the rail is the frame */
-  --bg-nav-sel: var(--gray-5);       /* the rail's open page: a neutral step above the frame, with the accent's bar */
+  /* the rail's open page: the accent through the frame's grey, as the peer product tints it (#21364C there) */
+  --bg-nav-sel: color-mix(in srgb, var(--accent-9) 15%, var(--gray-3));
   --bg-sel: var(--accent-4);         /* selected row, active nav: a tint of the accent */
   --bg-canvas: var(--bg-0);          /* the Data Canvas ground: no tinted ground on chrome */
   --scrim: var(--color-overlay);
-  --code-bg: var(--gray-1);          /* SQL, logs, pre — inset like an input: under the card in dark, gray 4 in light */
+  --code-bg: var(--bg-0);            /* SQL, logs, pre: the ground, as an editor is in the peer product (2026-12-04) */
 
   /* lines — b0 is the row rule and carries most of the structure; b2 is a border you can see.
      In dark a step stronger than before (2026-10-25, D4): rows gray 6, borders gray 7. */
-  --b0: var(--gray-6);
-  --b1: var(--gray-7);
+  --b0: var(--gray-4);               /* the row rule: a hairline on the one surface (2026-12-04) */
+  --b1: var(--gray-6);
   --b2: var(--gray-7);
   --b3: var(--gray-8);
   /* The few rules kept between panes (catalog | editor, editor | results): a step under --b0, as quiet as a line can be
@@ -112,7 +118,7 @@
   --bfocus: var(--focus-8);
   /* a card's edge, in both skins since 2026-10-25 ("fine grey lines at the right places"); the `edges` knob
      turned off takes it away. Before: none in dark (the 2026-10-10 "cards on the ground"). */
-  --card-edge: var(--gray-6);
+  --card-edge: var(--gray-4);        /* the hairline that parts a card from the ground it shares (2026-12-04) */
 
   /* text — Radix has two text steps; t2 and t3 share the quieter one. t4 is never text */
   --t1: var(--gray-12);
@@ -220,14 +226,16 @@
 /* ── LIGHT · the chart palette and the shadows (literals), and the surfaces that differ from dark's
    (2026-10-25, L3): the ground is gray 3, a card is white, a control is gray 3, lines a step softer. ── */
 [data-theme="light"] {
-  --bg-0: var(--gray-3);
-  --bg-2: var(--color-panel-solid);
-  --bg-3: var(--gray-3);
-  --code-bg: var(--gray-4);
+  /* one white surface in light too (2026-12-04): cards, fields, headers and code on it, each parted by a hairline */
+  --bg-0: var(--color-panel-solid);
+  --bg-2: var(--bg-0);
+  --bg-3: var(--bg-0);
+  --code-bg: var(--bg-0);
+  --bg-hover: var(--gray-3);     /* a row's hover on white: a step a person sees */
   --b0: var(--gray-5);
   --b1: var(--gray-6);
   --divide: var(--gray-5);       /* a pane's rule on the light ground: --b0's step, as a softer one is not seen on gray 3 */
-  --bg-frame: var(--gray-1);     /* the frame in light: near white around the gray-3 page */
+  --bg-frame: var(--gray-2);     /* the frame in light: a breath of grey around the white page */
   --bg-nav-sel: var(--gray-4);
   --tab-on: var(--accent-4);     /* the open query tab in light: the accent's tint */
 
@@ -247,19 +255,8 @@
   --shadow-md: 0 1px 2px rgba(31, 31, 31, .10), 0 6px 16px rgba(31, 31, 31, .08);
 }
 
-/* ── DASHBOARDS (the user, 2026-11-18, "Dashboards only"): in dark, a dashboard is drawn on a grey ground and its cards
-   are near-black, without an edge — the chart's ink sits on the darkest tone and the grey between cards parts them.
-   Every other page keeps cards a step above the ground. Light already draws a grey ground and white cards, so only
-   dark changes. Scoped to the containers that paint a dashboard's ground (`data-dashboard-ground`). ── */
-:root:not([data-theme="light"]) [data-dashboard-ground] {
-  --bg-0: var(--gray-3);
-  --bg-2: var(--gray-1);
-  --bg-3: var(--gray-2);
-  --card-edge: transparent;
-  /* a card here keeps the dashboards' own grammar: near-black on the grey ground, no edge */
-  --card-bg: var(--bg-2);
-  --card-line: transparent;
-}
+/* ── DASHBOARDS: since 2026-12-04 a dashboard is drawn as every page is — its cards the ground they stand on, parted by
+   their hairline. The grey ground with near-black cards (2026-11-18) was the boxes-in-boxes look the user retired. ── */
 
 /* ── The reference palette (the user, 2026-11-20: "Lets do other screens as well.. and lets use this setup"), as the slate
    scale in dark. Its anchors are its own: 1 the main workspace (SQL editor, output, canvas) #11171D · 3 the sidebar and
@@ -289,13 +286,13 @@
    inter is what the page was, and edges on is the skin's own grammar, so a person who chose
    nothing sees the skin as it is drawn. ── */
 
-/* edges: on by default in both skins since 2026-10-25; off takes the card's hairline away in light. In dark a card sits
-   a breath above the ground (2026-11-23), so its hairline is what shows it: off makes it fainter, never gone. */
+/* edges: on by default in both skins since 2026-10-25. Since 2026-12-04 a card shares the page's ground in both skins, so
+   its hairline is all that shows it: off makes it fainter, never gone. */
 :root[data-edges="off"] {
-  --card-edge: transparent;
+  --card-edge: var(--gray-4);   /* light: a card shares the white ground (2026-12-04), so off softens its line, never removes it */
 }
 :root:not([data-theme="light"])[data-edges="off"] {
-  --card-edge: var(--gray-5);
+  --card-edge: var(--gray-3);   /* a card shares the ground (2026-12-04): its hairline is all that shows it, so off softens it */
 }
 
 /* ── A CARD — its surface and its line, named for it: --bg-2 and --card-edge (2026-11-23: in dark a breath above the
@@ -336,4 +333,31 @@
   --blue-9: #4399E0;
   --blue-10: #5AA8EA;
   --blue-contrast: #11171D;
+}
+
+/* ── Controls on the one surface (2026-12-04): a field, a picker and a secondary button are an outline on the ground,
+   never a grey slab — Radix's surface variant with its surface colour taken away, and its outline at the card's hairline
+   step a shade stronger, so a control reads as one at rest. A state is a fill: hover, pressed, chosen. ── */
+.radix-themes, [data-is-root-theme] {
+  --color-surface: transparent;
+}
+.rt-TextFieldRoot.rt-variant-surface,
+.rt-TextAreaRoot.rt-variant-surface,
+.rt-SelectTrigger.rt-variant-surface {
+  box-shadow: inset 0 0 0 1px var(--gray-6);
+}
+.rt-SelectTrigger.rt-variant-surface:where(:hover), .rt-SelectTrigger.rt-variant-surface:where([data-state="open"]) {
+  box-shadow: inset 0 0 0 1px var(--gray-7);
+}
+.rt-Button.rt-variant-outline[data-accent-color="gray"],
+.rt-IconButton.rt-variant-outline[data-accent-color="gray"] {
+  box-shadow: inset 0 0 0 1px var(--gray-6);
+}
+.rt-Button.rt-variant-outline[data-accent-color="gray"]:where(:hover),
+.rt-IconButton.rt-variant-outline[data-accent-color="gray"]:where(:hover) {
+  background-color: var(--gray-a3);
+}
+.rt-SegmentedControlRoot {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--gray-6);
 }

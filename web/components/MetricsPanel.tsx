@@ -379,7 +379,7 @@ function DatesSection({ metric, proposals, onChanged, startEditing = false, onEd
           {metric.time_kind && !confirmed && (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => save({})}>Confirm</Button>
           )}
-          <Button size="sm" variant={metric.time_kind ? "ghost" : "secondary"} onClick={() => setEditing(true)}>
+          <Button size="sm" variant={metric.time_kind ? "ghost" : "secondary"} aria-pressed={!(metric.time_kind)} onClick={() => setEditing(true)}>
             {metric.time_kind ? "Correct…" : "Set the date…"}
           </Button>
           {me?.actor && <span className="aug-fs-xs" style={MUTED}>as {me.actor}</span>}

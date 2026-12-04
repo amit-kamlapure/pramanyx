@@ -11,22 +11,22 @@ import { cn } from "@/lib/utils"
  * so the Theme's accent, grey, radius and scaling move every button at once.
  *
  *   default      solid, accent        the one Primary per view
- *   secondary    soft, grey, stronger  a filled secondary, and the pressed or chosen state beside soft ones: the same
- *                                     fill a step stronger (`.aug-btn-on`), no edge (2026-11-20)
- *   soft         soft, grey           a quiet secondary: a faint fill and no outline — still a button at rest (the user,
- *                                     2026-11-20: "Surfaces define structure. Spacing defines groups. Typography defines
- *                                     hierarchy. Borders are the exception.")
- *   outline      soft, grey           (and `minimal` and `ghost`, older names for the same look) — an outline until
- *                                     2026-11-20, the soft fill since, platform-wide
+ *   secondary    outline, grey        a secondary; the CHOSEN one of a set — one that says so, `aria-pressed`,
+ *                                     `aria-expanded`, `aria-selected` or `aria-current` — is filled (`.aug-btn-on`)
+ *   soft         outline, grey        (and `outline`, `minimal` and `ghost`, older names for the same look) — an outline
+ *                                     on the one surface, never a grey slab (the user, 2026-12-04, beside a peer
+ *                                     product: "There are no boxes with grey background… DBX has a very clean outlook").
+ *                                     It was a soft fill from 2026-11-20 ("Borders are the exception"), an outline before.
  *   destructive  soft, red
  *   link         ghost, accent        the "show source" affordance
  *   plain        ghost, grey          no chrome: a whole row, a bare icon, a name that opens what it names,
  *                                     or a button drawing its own edge. Never an action. Counted by lint:elements.
  *
  * An action looks like a button before the pointer reaches it (the user, 2026-11-03: "only when a user hovers do they
- * realise it's something clickable"). So `ghost`, which drew nothing until hover on 1,012 call sites, drew an edge — and
- * since 2026-11-20 a soft fill instead, the user's choice over an outline when borders became the exception. An icon
- * alone keeps none: a glyph already reads as a control.
+ * realise it's something clickable"). So `ghost`, which drew nothing until hover on 1,012 call sites, draws an edge. An
+ * icon alone keeps none: a glyph already reads as a control. Nor does a ROW — a ghost button laid out as one, its content
+ * at the start (`justifyContent: "flex-start"`): a list's line, drawn bare as the peer product draws its lists, filled on
+ * hover, and filled when it is the one chosen (`secondary`).
  *
  * Themes has three heights (24, 32, 40). Ours were 26 and 22; both become 24 — its size 1
  * (the user chose Radix's own density, 2026-10-06).
@@ -37,17 +37,24 @@ import { cn } from "@/lib/utils"
 type Variant = "default" | "secondary" | "soft" | "outline" | "minimal" | "ghost" | "destructive" | "link" | "plain"
 type Size = "default" | "lg" | "sm" | "xs" | "icon" | "icon-lg" | "icon-sm" | "icon-xs"
 
-const LOOK: Record<Variant, { variant: "solid" | "surface" | "soft" | "outline" | "ghost"; color?: "gray" | "red"; highContrast?: boolean }> = {
+type Look = { variant: "solid" | "surface" | "soft" | "outline" | "ghost"; color?: "gray" | "red"; highContrast?: boolean }
+const EDGE: Look = { variant: "outline", color: "gray", highContrast: true }
+const LOOK: Record<Variant, Look> = {
   default: { variant: "solid" },
-  secondary: { variant: "soft", color: "gray", highContrast: true },
-  soft: { variant: "soft", color: "gray", highContrast: true },
-  outline: { variant: "soft", color: "gray", highContrast: true },
-  minimal: { variant: "soft", color: "gray", highContrast: true },
-  ghost: { variant: "soft", color: "gray", highContrast: true },
+  secondary: EDGE,
+  soft: EDGE,
+  outline: EDGE,
+  minimal: EDGE,
+  ghost: EDGE,
   destructive: { variant: "soft", color: "red" },
   link: { variant: "ghost" },
   plain: { variant: "ghost", color: "gray" },
 }
+
+/** The layouts that make a quiet button a list's row. */
+const ROW_JUSTIFY = new Set(["flex-start", "start", "space-between"])
+/** An aria state that is on. */
+const said = (v: unknown) => v === true || v === "true"
 
 function Button({
   variant = "default",
@@ -64,8 +71,14 @@ function Button({
   static?: boolean
   color?: string
 }) {
-  const look = LOOK[variant ?? "default"]
-  const cls = cn((variant ?? "default") === "default" && !isStatic && "aug-press", variant === "secondary" && "aug-btn-on", className)
+  const v = variant ?? "default"
+  // a row: a quiet button laid out as a list's line draws no edge — the chosen row (`secondary`) its fill
+  const row = LOOK[v] === EDGE && ROW_JUSTIFY.has(String((props.style as React.CSSProperties | undefined)?.justifyContent ?? ""))
+  const look = row ? LOOK.plain : LOOK[v]
+  // the chosen one of a set is filled; a secondary on its own is an outline
+  const on = v === "secondary" && (row || said(props["aria-pressed"]) || said(props["aria-expanded"]) || said(props["aria-selected"])
+    || (props["aria-current"] !== undefined && props["aria-current"] !== false && props["aria-current"] !== "false"))
+  const cls = cn(v === "default" && !isStatic && "aug-press", on && "aug-btn-on", className)
   if (String(size).startsWith("icon")) {
     const iconLook = variant === "ghost" ? LOOK.plain : look
     return <ThemesIconButton data-slot="button" size="1" {...iconLook} className={cls} {...props}>{children}</ThemesIconButton>

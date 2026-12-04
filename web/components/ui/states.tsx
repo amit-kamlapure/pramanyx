@@ -33,7 +33,7 @@ function Doors({ doors }: { doors?: StateDoor[] }) {
   return (
     <div className="aug-state-actions">
       {doors.map(d => (
-        <Button key={d.label} variant={d.primary ? "secondary" : "outline"} size="xs" title={d.title} onClick={d.onClick}>
+        <Button key={d.label} variant={d.primary ? "secondary" : "outline"} aria-pressed={d.primary} size="xs" title={d.title} onClick={d.onClick}>
           {d.label}
         </Button>
       ))}

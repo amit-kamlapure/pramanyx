@@ -59,12 +59,12 @@ export const CHART_DEEMPH: Record<ChartMode, string> = {
 };
 
 /** The surface charts render on — the validator's contrast reference. Mirrors --bg-2 at the product's
- *  default grey: gray 2 in dark (a card a breath above the ground with a hairline round it, 2026-11-23; it was
- *  gray 3 from 2026-10-25), white in light. A person who picks another grey moves the live surface by a shade;
+ *  default grey: gray 1 in dark (a card is the page's own ground with a hairline round it, 2026-12-04; gray 2 from
+ *  2026-11-23, gray 3 from 2026-10-25), white in light. A person who picks another grey moves the live surface by a shade;
  *  the palette is validated here. */
 export const CHART_SURFACE: Record<ChartMode, string> = {
   light: "#FFFFFF",
-  dark: "#191919",
+  dark: "#111111",
 };
 
 /** Sign-diverging pair (change metrics: positive/negative). Sign is a good/bad meaning,

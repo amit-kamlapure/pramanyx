@@ -463,7 +463,7 @@ export function ResultsGrid({
       padding: "4px 12px", position: "relative", flexWrap: atFoot ? "wrap" : undefined,
       ...(atFoot ? { minHeight: 33 } : {}) }}>
       {footLead}
-      <Button size="xs" variant={transposed ? "secondary" : "soft"}
+      <Button size="xs" variant={transposed ? "secondary" : "soft"} aria-pressed={transposed}
         // `hidden` is keyed by column INDEX, and transposing changes what an index
         // means — keeping it would hide a different column than the one the user
         // ticked. Cleared with the selection, for the same reason.
@@ -472,7 +472,7 @@ export function ResultsGrid({
         data-testid="grid-transpose">
         <Icon name="flow" size={12} /> Transpose
       </Button>
-      <Button size="xs" variant={hidden.size ? "secondary" : "soft"}
+      <Button size="xs" variant={hidden.size ? "secondary" : "soft"} aria-pressed={hidden.size > 0}
         onClick={() => setShowColumnMenu(m => !m)} data-testid="grid-columns">
         <Icon name="column" size={12} />
         {hidden.size ? `Columns · ${hidden.size} hidden` : "Columns"}
@@ -506,13 +506,13 @@ export function ResultsGrid({
         </>
       )}
       {sel && (
-        <Button size="xs" variant={showValue ? "secondary" : "soft"}
+        <Button size="xs" variant={showValue ? "secondary" : "soft"} aria-pressed={showValue}
           onClick={() => setShowValue(v => !v)}
           title="Show this cell in full — ⇧↵" data-testid="grid-value-viewer">
           <Icon name="text" size={12} /> Value
         </Button>
       )}
-      <Button size="xs" variant={find !== null ? "secondary" : "soft"}
+      <Button size="xs" variant={find !== null ? "secondary" : "soft"} aria-pressed={find !== null}
         onClick={() => { setFind(f => (f === null ? "" : null)); setTimeout(() => findRef.current?.focus(), 0); }}
         title="Find a value in these rows — ⌘F" data-testid="grid-find-toggle">
         <Icon name="search" size={12} /> Find

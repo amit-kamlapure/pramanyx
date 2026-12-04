@@ -141,9 +141,10 @@ a:hover { color: var(--blue4); }
 /* The page is a surface set into the frame (2026-11-20): its own ground, and a rounded corner where the top bar and the
    rail meet it — the frame and the work told apart by surface, not by a rule. */
 .aug-page-surface { background: var(--bg-0); border-top-left-radius: 10px; }
-/* A secondary button — filled, or the pressed one of a set — is the soft fill a step stronger, never an edge (2026-11-20). */
-.rt-BaseButton.aug-btn-on { background-color: var(--gray-a5); }
-.rt-BaseButton.aug-btn-on:where(:hover) { background-color: var(--gray-a6); }
+/* The chosen one of a set — pressed, open, selected, current — is filled; every other secondary is an outline on the
+   one surface (2026-12-04). */
+.rt-BaseButton.aug-btn-on { background-color: var(--gray-a4); }
+.rt-BaseButton.aug-btn-on:where(:hover) { background-color: var(--gray-a5); }
 .aug-screen { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
 
 /* ── Shell · topbar 48 ───────────────────────────────────────────────────── */
@@ -191,24 +192,31 @@ a:hover { color: var(--blue4); }
 }
 .aug-workspace-switcher:hover { background: var(--bg-4); }
 .aug-workspace-switcher[aria-expanded="true"] { background: var(--bg-4); }
+/* ⌘K — search, ask, or run a command — in the middle of the top bar, as a peer product's search sits (the user,
+   2026-12-04: "move the Search, ask bar in the middle similar to DBX"): the page's own dark ground inside a hairline, on
+   the lighter frame, its icon at the start and its keys at the end. */
 .aug-command {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 236px;
-  height: 26px;
-  padding: 0 9px;
-  /* a field set into the frame: a darker fill, no outline */
-  background: var(--bg-3);
+  width: min(560px, 38vw);
+  height: 32px;
+  padding: 0 12px;
+  background: var(--bg-0);
   border: none;
-  border-radius: var(--r2);
-  font-size: 12px;
+  box-shadow: inset 0 0 0 1px var(--gray-6);
+  border-radius: var(--r3);
+  font-size: 13px;
   color: var(--t3);
   text-align: left;
   cursor: text;
-  transition: background var(--dur-1) var(--ease-out);
+  transition: box-shadow var(--dur-1) var(--ease-out);
 }
-.aug-command:hover { background: var(--bg-0); color: var(--t2); }
+.aug-command:hover { box-shadow: inset 0 0 0 1px var(--gray-7); color: var(--t2); }
 .aug-command kbd { margin-left: auto; font-size: 11px; color: var(--t3); }
 .aug-user-menu {
   display: inline-flex;
@@ -368,29 +376,6 @@ a:hover { color: var(--blue4); }
   font-size: 0; background: var(--t3);
 }
 :root[data-nav="collapsed"] .aug-sidebar .aug-nav-badge-waiting { background: var(--amb3); }
-
-/* ── Shell · the LIVE activity strip ─────────────────────────────────────────
-   The only always-on motion in the app: ticks of the same feed the Agent Ops activity tail
-   reads, so the warehouse is visibly thinking from every screen. A tick's height is a count;
-   its hue, when it has one, is the series colour of the agent that dominated that bucket. */
-.aug-activity-strip {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  margin-left: 14px;
-}
-.aug-activity-label { font-size: 12px; font-weight: 600; color: var(--t3); }
-.aug-activity-ticks { display: flex; align-items: flex-end; gap: 3px; height: 16px; flex: none; }
-.aug-activity-tick { width: 3px; min-height: 2px; background: var(--b3); }
-.aug-activity-status {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--t2);
-}
 
 /* A group header's count: amber when something inside is waiting on a human, neutral when it is
    only a count. It resets the header's tracking and case — a figure is never letter-spaced. */

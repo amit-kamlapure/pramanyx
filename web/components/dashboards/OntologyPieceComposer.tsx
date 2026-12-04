@@ -158,7 +158,7 @@ export function OntologyPieceComposer({ connectionId, schema, spec, busy, onPlac
     <div data-testid="dashboard-piece-composer" style={{ background: "var(--bg-2)", borderRadius: "var(--r3)", padding: 14, marginBottom: 16, display: "flex", flexDirection: "column", gap: 10 }}>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="radiogroup" aria-label="What to place">
         {withUniqueKeys(KINDS, x => x.kind).map(([key, k]) => (
-          <Button key={key} size="xs" variant={kind === k.kind ? "secondary" : "ghost"} role="radio" aria-checked={kind === k.kind}
+          <Button key={key} size="xs" variant={kind === k.kind ? "secondary" : "ghost"} aria-pressed={kind === k.kind} role="radio" aria-checked={kind === k.kind}
             aria-label={k.label} title={k.says} onClick={() => setKind(k.kind)}>{k.label}</Button>
         ))}
       </div>

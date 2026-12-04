@@ -930,7 +930,7 @@ export function SqlMode({
                       <span style={{ color: "var(--t3)", width: 74, flexShrink: 0 }}>{label}</span>
                       {opts.map(([v, name]) => (
                         <Button key={v} size="xs" className="aug-fs-ui"
-                          variant={fmtPrefs[field] === v ? "secondary" : "ghost"}
+                          variant={fmtPrefs[field] === v ? "secondary" : "ghost"} aria-pressed={fmtPrefs[field] === v}
                           onClick={() => patchFmt({ [field]: v })}>
                           {name}
                         </Button>
@@ -941,7 +941,7 @@ export function SqlMode({
                     <span style={{ color: "var(--t3)", width: 74, flexShrink: 0 }}>Indent</span>
                     {([2, 4] as const).map(w => (
                       <Button key={w} size="xs" className="aug-fs-ui"
-                        variant={fmtPrefs.tabWidth === w ? "secondary" : "ghost"}
+                        variant={fmtPrefs.tabWidth === w ? "secondary" : "ghost"} aria-pressed={fmtPrefs.tabWidth === w}
                         onClick={() => patchFmt({ tabWidth: w })}>
                         {w} spaces
                       </Button>
@@ -951,7 +951,7 @@ export function SqlMode({
                     <span style={{ color: "var(--t3)", width: 74, flexShrink: 0 }}>Line width</span>
                     {([80, 100, 120] as const).map(w => (
                       <Button key={w} size="xs" className="aug-fs-ui" data-testid={`sql-format-width-${w}`}
-                        variant={fmtPrefs.lineWidth === w ? "secondary" : "ghost"}
+                        variant={fmtPrefs.lineWidth === w ? "secondary" : "ghost"} aria-pressed={fmtPrefs.lineWidth === w}
                         onClick={() => patchFmt({ lineWidth: w })}>
                         {w}
                       </Button>

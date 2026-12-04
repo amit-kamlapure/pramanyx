@@ -314,7 +314,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
           {(["app", "workspace"] as const).map((sc) => (
             <Button
               key={sc}
-              variant={scope === sc ? "secondary" : "ghost"}
+              variant={scope === sc ? "secondary" : "ghost"} aria-pressed={scope === sc}
               size="xs"
               onClick={() => { setSaved(false); setScope(sc); }}
             >

@@ -448,7 +448,7 @@ describe("asking about the edition, in the one Ask panel", () => {
     expect(panel.opened).toEqual(["dcc63d83"]);
   });
 
-  it("offers Ask about this on every part that says or draws something, as a button at rest (a soft fill)", async () => {
+  it("offers Ask about this on every part that says or draws something, as a button at rest (an outline)", async () => {
     api.readBriefingEdition.mockResolvedValue(WRITTEN);
     page();
     await screen.findByTestId("edition-lead");
@@ -457,7 +457,7 @@ describe("asking about the edition, in the one Ask panel", () => {
     expect(offered).toEqual(["lead", "bridge", "compare", "table", "map", "decision"]);   // a control chooses; a type the page cannot draw says so
     for (const b of screen.getAllByRole("button", { name: "Ask about this" })) {
       expect(b.tagName).toBe("BUTTON");
-      expect(b).toHaveClass("rt-variant-soft");                                      // a button before the pointer reaches it
+      expect(b).toHaveClass("rt-variant-outline");                                      // a button before the pointer reaches it
       expect(b).toHaveAttribute("aria-pressed", "false");
     }
   });

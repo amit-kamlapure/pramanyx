@@ -353,12 +353,12 @@ function TrustedQueryRows({ e, set }: {
   return (
     <>
       <div style={{ display: "flex", gap: 4, marginBottom: 4 }}>
-        <Button variant={authored ? "ghost" : "secondary"} size="sm"
+        <Button variant={authored ? "ghost" : "secondary"} aria-pressed={!(authored)} size="sm"
           className="h-auto font-normal" style={{ ...ghostBtn, padding: "3px 8px" }}
           onClick={() => set({ sql: undefined, question: undefined })}>
           Pick a query
         </Button>
-        <Button variant={authored ? "secondary" : "ghost"} size="sm"
+        <Button variant={authored ? "secondary" : "ghost"} aria-pressed={authored} size="sm"
           className="h-auto font-normal" style={{ ...ghostBtn, padding: "3px 8px" }}
           onClick={() => set({ query_id: undefined, sql: String(e.config.sql ?? ""),
                                question: String(e.config.question ?? "") })}>

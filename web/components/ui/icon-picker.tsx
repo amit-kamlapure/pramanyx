@@ -76,7 +76,7 @@ export function IconPicker({ value, onChange, groups, find, label, testId }: {
                 {g.group && <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>{g.group}</span>}
                 <div style={{ display: "grid", gridTemplateColumns: `repeat(${PER_ROW}, minmax(0, 1fr))`, gap: 4 }}>
                   {g.icons.map((name) => (
-                    <Button key={name} type="button" size="icon-sm" variant={name === value ? "secondary" : "ghost"}
+                    <Button key={name} type="button" size="icon-sm" variant={name === value ? "secondary" : "ghost"} aria-pressed={name === value}
                       role="radio" aria-checked={name === value} aria-label={name} title={name} data-glyph={name}
                       tabIndex={name === (at ?? value) || (!order.includes(at ?? value) && name === order[0]) ? 0 : -1}
                       onFocus={() => setAt(name)} onClick={() => pick(name)}

@@ -1678,7 +1678,7 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
       borderRadius: "var(--r-chip)",
       background: "var(--gray-a3)" }}>
       {(["design", "execution"] as const).map((m) => (
-        <Button key={m} variant={mode === m ? "secondary" : "ghost"} size="xs"
+        <Button key={m} variant={mode === m ? "secondary" : "ghost"} aria-pressed={mode === m} size="xs"
           // An unsaved chain has no runs; Execution opens there only for a preview.
           disabled={m === "execution" && !automationId && !preview}
           onClick={() => {
@@ -1775,7 +1775,7 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
             display: "flex", flexDirection: "column", gap: 4, alignItems: "center",
             paddingTop: 2 }}>
             {(!!automation || !!create) && (
-              <Button variant={palette ? "secondary" : "ghost"} size="icon-sm"
+              <Button variant={palette ? "secondary" : "ghost"} aria-pressed={!!palette} size="icon-sm"
                 aria-label={palette ? "Collapse the palette" : "Open the palette"}
                 title="Palette"
                 onClick={() => {
@@ -1788,7 +1788,7 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
               </Button>
             )}
             {!!automationId && (
-              <Button variant={runsOpen && mode === "execution" ? "secondary" : "ghost"}
+              <Button variant={runsOpen && mode === "execution" ? "secondary" : "ghost"} aria-pressed={runsOpen && mode === "execution"}
                 size="icon-sm"
                 aria-label={runsOpen && mode === "execution"
                   ? "Collapse the runs list" : "Open the runs list"}

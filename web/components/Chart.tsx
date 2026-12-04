@@ -163,7 +163,7 @@ export function Chart({
           {/* Number-format picker: the viewer names what the value axis IS. */}
           <div className="relative">
             <Button
-              variant={userFormat ? "secondary" : "ghost"} size="xs"
+              variant={userFormat ? "secondary" : "ghost"} aria-pressed={!!userFormat} size="xs"
               onClick={() => setFmtOpen((o) => !o)}
               title="Number format"
             >
@@ -186,7 +186,7 @@ export function Chart({
             )}
           </div>
           <Button
-            variant={showLabels ? "secondary" : "ghost"} size="icon-xs"
+            variant={showLabels ? "secondary" : "ghost"} aria-pressed={showLabels} size="icon-xs"
             onClick={() => setShowLabels((s) => !s)}
             title={showLabels ? "Hide data labels" : "Show data labels"}
           >

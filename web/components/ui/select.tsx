@@ -54,10 +54,9 @@ function SelectTrigger({
   style,
   ...props
 }: React.ComponentProps<typeof ThemesSelect.Trigger> & { size?: "sm" | "default"; bespoke?: boolean }) {
-  // A picker that is not a form field — a toolbar's connection, a sort — is a soft fill with no outline (2026-11-20,
-  // borders are the exception); a form field keeps its edge, where the eye goes looking for what to fill in.
-  const quiet = bespoke && props.variant === undefined ? { variant: "soft" as const, color: "gray" as const } : {}
-  return <ThemesSelect.Trigger data-slot="select-trigger" {...quiet} {...props}
+  // Every picker is an outline on the ground it stands on (the user, 2026-12-04: "There are no boxes with grey
+  // background"), a toolbar's as a form's; a "soft" one asked for is drawn the same.
+  return <ThemesSelect.Trigger data-slot="select-trigger" {...props} variant="surface"
     className={bespoke ? className : fieldClass(className)} style={bespoke ? style : fieldStyle(style)} />
 }
 
@@ -123,7 +122,7 @@ function SelectField({
   "aria-labelledby": ariaLabelledBy,
   "data-testid": testId,
   bespoke,
-  variant,
+  variant: _variant,
   ...rest
 }: {
   value?: string | number
@@ -147,7 +146,7 @@ function SelectField({
   autoFocus?: boolean
   /** A select that draws itself and is not a form field — see `ui/field.ts`. */
   bespoke?: boolean
-  /** "soft": a faint fill and no outline, on a surface where borders are the exception (2026-11-20). */
+  /** "soft": once a faint fill (2026-11-20); every picker is the same outline since 2026-12-04 — the name is kept. */
   variant?: "surface" | "soft"
 }) {
   const opts = optionsOf(children)
@@ -168,7 +167,7 @@ function SelectField({
       {/* `data-value` on the trigger is the native select's `.value`, for whatever reads it. */}
       <SelectTrigger id={id} className={className} style={style} bespoke={bespoke} title={title} aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy} data-testid={testId} data-value={shown ?? String(defaultValue ?? first ?? "")}
-        {...(variant === "soft" ? { variant: "soft" as const, color: "gray" as const } : {})} {...rest} />
+        {...rest} />
       <SelectContent>
         {opts.map((o, i) => ("options" in o
           ? <ThemesSelect.Group key={`g${i}`}><ThemesSelect.Label>{o.label}</ThemesSelect.Label>{o.options.map(item)}</ThemesSelect.Group>
