@@ -1,6 +1,7 @@
 /**
- * The rail's seven destinations (2026-11-10, the user's call after the two mockups in
- * `design-mockups/evidence-to-action/`): Home · Ask · Data · Analyze · Define · Decide · Operations.
+ * The rail's groups (2026-12-04, after a peer product's rail): an unlabelled head of the places everyone opens, then a
+ * labelled group per kind of work — Analytics · Semantics · Decisions · AI · Admin. They replaced the seven verbs of
+ * 2026-11-10 (Home · Ask · Data · Analyze · Define · Decide · Operations, after `design-mockups/evidence-to-action/`).
  *
  * Each destination holds the sections a person can open from it. Only the destination that holds the
  * open page shows its sections, so the rail is seven rows plus at most eight, where it had been 22 rows
@@ -20,7 +21,7 @@
  * Pure data and lookups, no React: `lib/navDestinations.test.ts` holds the shape.
  */
 
-export type NavDestinationId = "home" | "ask" | "data" | "analyze" | "define" | "decide" | "operations";
+export type NavDestinationId = "home" | "analytics" | "semantics" | "decisions" | "ai" | "admin";
 
 export interface NavSection {
   /** The screen id the row opens — a `NavTab` the shell routes. */
@@ -40,59 +41,62 @@ export interface NavDestination {
 }
 
 export const NAV_DESTINATIONS: readonly NavDestination[] = [
+  // The rail's head, unlabelled: the places everyone opens, whatever their work — as a peer product's rail opens on Home,
+  // Recents, Catalog and Discover before any labelled group (the user, 2026-12-04: "Get some inspiration on how sections
+  // are created in DBX and then re-arrange ours"). The Inbox joined the head from Decide: what waits on a person is not
+  // one kind of work. Discover is everything a person may open, by Area; Profile and Documents sit beside the Catalog.
   { id: "home", icon: "home", label: "Home", sections: [
-    { id: "home",         label: "Home",     icon: "home" },
-    { id: "intelligence", label: "Briefing", icon: "brief", blurb: "Cross-domain synthesis" },
-    { id: "now",          label: "Now",      icon: "bell" },
+    { id: "home",         label: "Home",      icon: "home" },
+    { id: "intelligence", label: "Briefing",  icon: "brief", blurb: "Cross-domain synthesis" },
+    { id: "now",          label: "Now",       icon: "bell" },
+    { id: "inbox",        label: "Inbox",     icon: "inbox" },
+    { id: "discover",     label: "Discover",  icon: "compass" },
+    { id: "catalog",      label: "Catalog",   icon: "catalog" },
+    { id: "intel-hub",    label: "Profile",   icon: "eye" },
+    // The corpus is global — `index_file` takes no connection — so Documents claims no connection scope of its own.
+    { id: "documents",    label: "Documents", icon: "folder" },
   ] },
-  { id: "ask", icon: "chat", label: "Ask", sections: [
-    { id: "canvases", label: "Data Canvas", icon: "canvas" },
-    { id: "recents",  label: "Agent runs",  icon: "run" },
-  ] },
-  // Documents left "what Pramanyx knows" for Data on 2026-11-10. The corpus is still global — `index_file`
-  // takes no connection — and the Data destination claims no connection scope of its own.
-  // Discover is Data's first row (the user, 2026-11-23): everything a person may open, by Area — so Data opens on it.
-  { id: "data", icon: "db", label: "Data", sections: [
-    { id: "discover",  label: "Discover",  icon: "compass" },
-    { id: "catalog",   label: "Catalog",   icon: "catalog" },
-    { id: "intel-hub", label: "Profile",   icon: "eye" },
-    { id: "documents", label: "Documents", icon: "folder" },
-  ] },
-  { id: "analyze", icon: "chart", label: "Analyze", sections: [
-    { id: "builder",      label: "SQL Editor",   icon: "sql" },
+  // Then a labelled group per kind of work, as the peer's Analytics, Lakehouse, Data Engineering and AI/ML.
+  // Analytics: asking, reading and watching the numbers — the Data Canvas, Apps, the SQL Editor, Spreadsheets and the
+  // Monitors that watch a metric for a person (the peer keeps its Alerts beside its Dashboards).
+  { id: "analytics", icon: "chart", label: "Analytics", sections: [
+    { id: "canvases",     label: "Data Canvas",  icon: "canvas" },
     { id: "dashboards",   label: "Apps",         icon: "apps", blurb: "Your apps — the dashboards you keep watching, and custom apps written for you" },
+    { id: "builder",      label: "SQL Editor",   icon: "sql" },
     { id: "spreadsheets", label: "Spreadsheets", icon: "table" },
+    { id: "monitors",     label: "Monitors",     icon: "monitor" },
   ] },
-  { id: "define", icon: "node", label: "Define", sections: [
+  // Semantics: what the organisation means by its data.
+  { id: "semantics", icon: "node", label: "Semantics", sections: [
     { id: "semantic",         label: "Semantic Layer", icon: "layers" },
     { id: "ontology",         label: "Ontology",       icon: "node", blurb: "Object model & relationships" },
     { id: "declared-actions", label: "Actions",        icon: "bolt" },
     { id: "memory",           label: "Memory",         icon: "memory" },
-    // 2026-11-23 — what the organisation defined, learned by models of its own (`pramanyx/training/`); named the AI
-    // Factory by the user on 2026-11-24.
-    { id: "ai-factory",       label: "AI Factory",     icon: "model" },
-    // Org (the findings promoted to the organisation) and the Brain map (every store, counted) are parts of the Atlas's
-    // Overview since 2026-11-25 (the Atlas plan §7, decision 1); `?tab=org-intel` and `?tab=brain` open the Atlas.
-    // The Graph (the connection knowledge graph) is a connection's Relationships on the Ontology since 2026-11-26 (A6; the
-    // user: "Yes, fold it"); `?tab=graph`, with or without `&table=`, opens it there.
+    // Org (the findings promoted to the organisation) and the Brain map are parts of the Atlas's Overview since
+    // 2026-11-25; `?tab=org-intel` and `?tab=brain` open the Atlas. The Graph is a connection's Relationships on the
+    // Ontology since 2026-11-26; `?tab=graph`, with or without `&table=`, opens it there.
   ] },
-  // The Record stays one row for its five views (the 2027 study §V): a person reads a decision's
-  // claims and its inquiry together, so splitting them across destinations would split one story.
-  { id: "decide", icon: "check", label: "Decide", sections: [
-    { id: "inbox",    label: "Inbox",    icon: "inbox" },
+  // Decisions: the Record and its claims, one story (the 2027 study §V: a decision's claims and its inquiry read together).
+  { id: "decisions", icon: "check", label: "Decisions", sections: [
     { id: "record",   label: "Record",   icon: "bookmark" },
     { id: "evidence", label: "Evidence", icon: "check", blurb: "Claim ledger & feedback" },
   ] },
-  { id: "operations", icon: "activity", label: "Operations", sections: [
-    { id: "health",      label: "Health",           icon: "health" },
-    { id: "monitors",    label: "Monitors",         icon: "monitor" },
-    { id: "agentic-ops", label: "Agent Ops",        icon: "agents" },
-    // "Notifications" was where messages GO — Slack, webhooks, Jira — not a list of messages for a person (the user,
-    // 2026-11-25: renamed Delivery; the Inbox is what waits on a person). The id stays: every link to it still opens it.
-    { id: "actions",     label: "Delivery",         icon: "send" },
-    { id: "spend",       label: "Spend",            icon: "spend" },
-    { id: "security",    label: "Security & Audit", icon: "shield" },
-    { id: "evals",       label: "Evals",            icon: "flask" },
+  // AI: the platform's models and agents at work — their runs, their operations, the models the organisation trains
+  // (`pramanyx/training/`, the AI Factory, named by the user 2026-11-24) and the evals that hold them to account.
+  { id: "ai", icon: "model", label: "AI", sections: [
+    { id: "recents",     label: "Agent runs", icon: "run" },
+    { id: "agentic-ops", label: "Agent Ops",  icon: "agents" },
+    { id: "ai-factory",  label: "AI Factory", icon: "model" },
+    { id: "evals",       label: "Evals",      icon: "flask" },
+  ] },
+  // Admin: running the install — its health, where its messages go, what it spends, who may do what.
+  { id: "admin", icon: "activity", label: "Admin", sections: [
+    { id: "health",   label: "Health",           icon: "health" },
+    // "Notifications" was where messages GO — Slack, webhooks, Jira (the user, 2026-11-25: renamed Delivery; the Inbox is
+    // what waits on a person). The id stays: every link to it still opens it.
+    { id: "actions",  label: "Delivery",         icon: "send" },
+    { id: "spend",    label: "Spend",            icon: "spend" },
+    { id: "security", label: "Security & Audit", icon: "shield" },
   ] },
 ];
 

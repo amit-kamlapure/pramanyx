@@ -4,7 +4,7 @@ import { glyphOf } from "@/components/ui/icon";
 
 import { NAV_DESTINATIONS, NAV_SECTION_IDS, destinationOf, entryFor } from "./navDestinations";
 
-describe("the rail's seven destinations", () => {
+describe("the rail's groups", () => {
   it("draw each row with a glyph of its own, and one that exists — no two rows alike, Settings included", () => {
     // The user, 2026-11-11: Health and Monitors drew the same pulse line, Briefing and Data Canvas the same sheet, and
     // Agent Ops a vendor's logo. A row is told from its neighbour by its glyph before its word is read.
@@ -15,8 +15,10 @@ describe("the rail's seven destinations", () => {
     expect([...by.values()].filter(labels => labels.length > 1)).toEqual([]);
   });
 
-  it("are seven, in order, under the glossary's names", () => {
-    expect(NAV_DESTINATIONS.map(d => d.label)).toEqual(["Home", "Ask", "Data", "Analyze", "Define", "Decide", "Operations"]);
+  it("are an unlabelled head and a group per kind of work, as a peer product's rail (2026-12-04)", () => {
+    expect(NAV_DESTINATIONS.map(d => d.label)).toEqual(["Home", "Analytics", "Semantics", "Decisions", "AI", "Admin"]);
+    // the head holds the places everyone opens, whatever their work
+    expect(NAV_DESTINATIONS[0].sections.map(s => s.label)).toEqual(["Home", "Briefing", "Now", "Inbox", "Discover", "Catalog", "Profile", "Documents"]);
   });
 
   it("name each screen once", () => {
@@ -61,15 +63,17 @@ describe("the rail's seven destinations", () => {
   });
 
   it("find the destination of a section, and none for a screen no row names", () => {
-    expect(destinationOf("dashboards")?.label).toBe("Analyze");
-    expect(destinationOf("evals")?.label).toBe("Operations");
+    expect(destinationOf("dashboards")?.label).toBe("Analytics");
+    expect(destinationOf("monitors")?.label).toBe("Analytics");
+    expect(destinationOf("evals")?.label).toBe("AI");
+    expect(destinationOf("security")?.label).toBe("Admin");
     expect(destinationOf("chat")).toBeNull();
   });
 
   it("reopen the section last used in a destination, else its first", () => {
-    const define = NAV_DESTINATIONS.find(d => d.id === "define")!;
-    expect(entryFor(define, undefined)).toBe("semantic");
-    expect(entryFor(define, "memory")).toBe("memory");
-    expect(entryFor(define, "catalog")).toBe("semantic");   // a section of another destination is not an entry here
+    const semantics = NAV_DESTINATIONS.find(d => d.id === "semantics")!;
+    expect(entryFor(semantics, undefined)).toBe("semantic");
+    expect(entryFor(semantics, "memory")).toBe("memory");
+    expect(entryFor(semantics, "catalog")).toBe("semantic");   // a section of another destination is not an entry here
   });
 });
