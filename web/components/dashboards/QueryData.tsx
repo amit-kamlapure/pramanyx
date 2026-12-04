@@ -160,7 +160,9 @@ export function QueryData({ spec, name, connectionId, onChange, onGone }: {
           {/* the SQL editor itself (the user: "SQL editor and this one can have same UX"): its colours, line numbers,
               folding, search, ⌘↵ to run and an /ask line written for you — keyed to what it starts from */}
           <div data-testid="data-query-sql" style={{ display: "flex", borderRadius: "var(--r2)", overflow: "hidden",
-            height: Math.min(380, Math.max(6, lines + 1) * 21 + 16), flex: "none" }}>
+            // as tall as its statement, up to about a quarter of the window: the rows it returns get as much room below it
+            // (2026-12-04, matched to a peer product's Data tab — editor and result table about equal)
+            height: `min(${Math.max(6, lines + 1) * 21 + 16}px, max(140px, 27vh))`, flex: "none" }}>
             <SqlEditorPane key={`${name}:${kept}`} value={text} onChange={v => setDraft(v)} onRun={run} onRunStatement={run} ariaLabel="The query's SQL"
               onCursor={pos => { cursor.current = pos; }}
               onFormat={sql => formatSql(sql, { dialect: read?.dialect || null })}
