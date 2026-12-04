@@ -404,7 +404,7 @@ function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
         </div>
       ) : (
         <div style={{ display: "flex", gap: 6 }}>
-          <Input value={text} onChange={e => setText(e.target.value)} style={{ flex: 1 }}
+          <Input aria-label={mode === "decide" ? "What was decided?" : "Why is it not worth it?"} value={text} onChange={e => setText(e.target.value)} style={{ flex: 1 }}
             placeholder={mode === "decide" ? "What was decided?" : "Why is it not worth it?"} />
           <Button size="sm" disabled={!text.trim()} onClick={mode === "decide" ? decide : dismiss}>
             {mode === "decide" ? "Book it" : "Set aside"}

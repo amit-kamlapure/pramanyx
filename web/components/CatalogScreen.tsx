@@ -535,7 +535,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
 
         {/* Search */}
         <div style={{ padding: "6px 10px 8px", flexShrink: 0 }}>
-          <Input variant="soft" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search catalog…"
+          <Input variant="soft" aria-label="Search catalog" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search catalog…"
             leading={<Icon name="search" size={11} />} style={{ width: "100%" }} />
         </div>
 

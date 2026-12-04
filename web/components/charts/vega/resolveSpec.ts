@@ -669,7 +669,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
                             { calculate: linePct ? SI_TEXT(lineField, ".1%", "")
                                                  : SI_TEXT(lineField, valueFormat(format), moneyPrefix(measure)),
                               as: "__valueLabel" }],
-                mark: { type: "text", align: "left", baseline: "middle", dx: 6, fontSize: 10.5 },
+                mark: { type: "text", align: "left", baseline: "middle", dx: 6, fontSize: 11 },
                 encoding: { text: { field: "__valueLabel", type: "nominal" } } }] : []),
             ] },
           { transform: [...(seriesCol ? [{ pivot: seriesCol, value: lineField, groupby: [x] }] : []),
@@ -835,7 +835,7 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
                       ...(horizontalForm ? { y: { value: 0 }, y2: { value: { expr: "height" } } }
                                          : { x: { value: 0 }, x2: { value: { expr: "width" } } }) } },
         { mark: { type: "text", align: horizontalForm ? "left" : "right",
-                  dx: horizontalForm ? 4 : -4, dy: -4, fontSize: 10 },
+                  dx: horizontalForm ? 4 : -4, dy: -4, fontSize: 11 },
           encoding: { [horizontalForm ? "x" : "y"]: { field: "__ref", type: "quantitative" },
                       ...(horizontalForm ? { y: { value: 0 } } : { x: { value: { expr: "width" } } }),
                       text: { field: "__label" } } },

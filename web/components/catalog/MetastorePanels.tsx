@@ -77,7 +77,7 @@ export function VolumesPanel({ catalogId }: { catalogId: string }) {
       <div style={{ width: 220, borderRight: "0.5px solid var(--divide)", display: "flex", flexDirection: "column", minHeight: 0 }}>
         <div style={{ padding: "10px 12px 12px" }}>
           <div style={{ display: "flex", gap: 6 }}>
-            <Input value={newName} onChange={e => setNewName(e.target.value)}
+            <Input aria-label="New volume name" value={newName} onChange={e => setNewName(e.target.value)}
               onKeyDown={e => e.key === "Enter" && create()} placeholder="New volume…"
               style={{ flex: 1 }} />
             <Button variant="default" size="xs" disabled={busy || !newName.trim()} onClick={create}>Add</Button>

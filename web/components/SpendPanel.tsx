@@ -485,7 +485,7 @@ function GovernanceCard() {
               {f.sub && <span className="aug-fs-sm" style={{ ...muted, marginLeft: 6 }}>{f.sub}</span>}
             </span>
             <span style={{ color: "var(--t2)", textAlign: "right", minWidth: 36, ...tabular }}>{formatCount(f.count)}</span>
-            {f.tone === "amber" ? <Button size="xs" variant="secondary" onClick={() => view(f)}>View</Button> : <span />}
+            {f.tone === "amber" ? <Button size="xs" variant="secondary" onClick={() => view(f)} aria-label={`View ${f.title}`}>View</Button> : <span />}
           </div>
         ))}
       {full && feed && (

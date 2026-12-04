@@ -1495,6 +1495,8 @@ export function EvidenceDrawer({ insight, domain, onClose, connectionId }: {
                   <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--t2)" }}>
                     <span style={{ width: 7, height: 7, borderRadius: "50%", background: receipt.job.state === "SUCCEEDED" ? "var(--grn4)" : "var(--amb4)", flexShrink: 0 }} />
                     Computed by {receipt.job.kind} job <span style={{ color: "var(--t1)", fontWeight: 500 }}>{receipt.job.id}</span>
+                    {/* the dot's colour said how it ended; the words say it to a reader who cannot tell green from amber */}
+                    {` · ${receipt.job.state === "SUCCEEDED" ? "succeeded" : receipt.job.state.toLowerCase()}`}
                     {receipt.job.finished_at ? ` · finished ${formatTimestamp(receipt.job.finished_at)}` : ""}
                   </div>
                 )}

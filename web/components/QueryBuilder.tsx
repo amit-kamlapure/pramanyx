@@ -120,12 +120,12 @@ function SemanticStepPanel({
           </div>
 
           {op === "filter" && (
-            <Input value={predicate} onChange={e => setPredicate(e.target.value)}
+            <Input aria-label="Keep rows where" value={predicate} onChange={e => setPredicate(e.target.value)}
               placeholder="keep rows where… e.g. 'the ticket is a billing complaint'" className={inputCls} />
           )}
           {op === "top_k" && (
             <div className="flex items-center gap-2">
-              <Input value={criterion} onChange={e => setCriterion(e.target.value)}
+              <Input aria-label="Rank by" value={criterion} onChange={e => setCriterion(e.target.value)}
                 placeholder="rank by… e.g. 'most severe outage'" className={`${inputCls} flex-1`} />
               <span className="aug-fs-xs text-zinc-500">keep</span>
               <Input type="number" min={1} value={k}
@@ -133,7 +133,7 @@ function SemanticStepPanel({
             </div>
           )}
           {op === "aggregate" && (
-            <Input value={instruction} onChange={e => setInstruction(e.target.value)}
+            <Input aria-label="Synthesize" value={instruction} onChange={e => setInstruction(e.target.value)}
               placeholder="synthesize… e.g. 'summarize the recurring complaint themes'" className={inputCls} />
           )}
           {op === "extract" && (
@@ -670,7 +670,7 @@ function AggPicker({ col, table, onAdd, onCancel }: {
         {agg === "CUSTOM" && (
           <div className="mb-5">
             <p className="aug-label mb-2">SQL expression</p>
-            <Input ref={exprRef} value={expr} onChange={e => setExpr(e.target.value)}
+            <Input aria-label="SQL expression" ref={exprRef} value={expr} onChange={e => setExpr(e.target.value)}
               placeholder="e.g. ROUND(SUM(revenue) / COUNT(*), 2)"
               className="w-full" />
           </div>
@@ -678,7 +678,7 @@ function AggPicker({ col, table, onAdd, onCancel }: {
 
         <div className="mb-5">
           <p className="aug-label mb-2">Column alias</p>
-          <Input value={alias} onChange={e => { aliasEdited.current = true; setAlias(e.target.value); }}
+          <Input aria-label="Column alias" value={alias} onChange={e => { aliasEdited.current = true; setAlias(e.target.value); }}
             placeholder="metric_name"
             className="w-full" />
         </div>
@@ -1731,7 +1731,7 @@ export function QueryBuilder({
                 <div className="absolute right-0 top-full mt-2 z-50 w-80 rounded-md border border-zinc-700 bg-zinc-900 shadow-[var(--shadow-sm)] p-3">
                   <p className="aug-fs-xs font-semibold text-zinc-300 mb-1">Pin to briefing dashboard</p>
                   <p className="aug-fs-xs text-zinc-500 mb-2.5 leading-snug">Re-run through the trust guards on save — a query that fails a guard is refused, not pinned.</p>
-                  <Input autoFocus value={pinName} onChange={e => setPinName(e.target.value)}
+                  <Input aria-label="Card title" autoFocus value={pinName} onChange={e => setPinName(e.target.value)}
                     onKeyDown={e => { if (e.key === "Enter") doPinQuery(pinName); if (e.key === "Escape") setShowPinName(false); }}
                     placeholder="Card title"
                     className="w-full" />
@@ -2051,7 +2051,7 @@ export function QueryBuilder({
                       </SelectField>
                       {!NO_VAL_OPS.includes(nfOp) && (
                         <>
-                          <Input value={nfVal} onChange={e=>setNfVal(e.target.value)} list="qb-nf-distinct"
+                          <Input aria-label="Filter value" value={nfVal} onChange={e=>setNfVal(e.target.value)} list="qb-nf-distinct"
                             onKeyDown={e=>{if(e.key==="Enter")commitFilter();}} placeholder="value" autoFocus
                             className="w-40" />
                           {nfDistinct.length > 0 && (
@@ -2107,13 +2107,13 @@ export function QueryBuilder({
               <div className="pt-4 flex items-end gap-6">
                 <div>
                   <p className="aug-fs-sm text-zinc-500 mb-2">ORDER BY</p>
-                  <Input value={orderBy} onChange={e=>setOrderBy(e.target.value)}
+                  <Input aria-label="ORDER BY" value={orderBy} onChange={e=>setOrderBy(e.target.value)}
                     placeholder="e.g. total_revenue DESC"
                     className="w-56" />
                 </div>
                 <div>
                   <p className="aug-fs-sm text-zinc-500 mb-2">LIMIT</p>
-                  <Input type="number" min={0} max={50000} value={limit || ""} onChange={e=>{
+                  <Input aria-label="LIMIT" type="number" min={0} max={50000} value={limit || ""} onChange={e=>{
                       const v = e.target.value;
                       setLimit(v === "" ? 0 : Math.max(0, parseInt(v) || 0));
                     }}
@@ -2181,7 +2181,7 @@ export function QueryBuilder({
                 <>
                   <div>
                     <p className="aug-label mb-2">Chart title</p>
-                    <Input value={chartTitle} onChange={e=>setChartTitle(e.target.value)} placeholder="(auto)"
+                    <Input aria-label="Chart title" value={chartTitle} onChange={e=>setChartTitle(e.target.value)} placeholder="(auto)"
                       className="w-full" />
                   </div>
                   <div>
@@ -2216,12 +2216,12 @@ export function QueryBuilder({
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <p className="aug-label mb-2">X axis title</p>
-                      <Input value={xTitle} onChange={e=>setXTitle(e.target.value)} placeholder="(auto)"
+                      <Input aria-label="X axis title" value={xTitle} onChange={e=>setXTitle(e.target.value)} placeholder="(auto)"
                         className="w-full" />
                     </div>
                     <div>
                       <p className="aug-label mb-2">Y axis title</p>
-                      <Input value={yTitle} onChange={e=>setYTitle(e.target.value)} placeholder="(auto)"
+                      <Input aria-label="Y axis title" value={yTitle} onChange={e=>setYTitle(e.target.value)} placeholder="(auto)"
                         className="w-full" />
                     </div>
                   </div>

@@ -284,7 +284,7 @@ function InputBox({ textareaRef, multiline, input, setInput, streaming, mode, se
       )}
 
       {/* Textarea row */}
-      <textarea
+      <textarea aria-label="Your question"
         ref={textareaRef}
         rows={multiline || assist ? 2 : 1}
         value={input}
@@ -614,7 +614,7 @@ function ClarifyCard({ turn, onClarify, onAnswerAnyway }: {
         </div>
       )}
       <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-        <Input
+        <Input aria-label="Add the detail"
           value={val}
           onChange={e => setVal(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); submit(); } }}

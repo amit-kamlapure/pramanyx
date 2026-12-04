@@ -114,7 +114,7 @@ function CanvasCard({ row, onSelect, onDelete }: { row: CanvasRow; onSelect: () 
         {onDelete && !canvas.is_legacy && (
           <Button variant="plain" size="xs"
             onClick={e => { e.stopPropagation(); onDelete(); }}
-            title="Delete Data Canvas"
+            title="Delete Data Canvas" aria-label={`Delete ${canvas.name}`}
             className="aug-canvas-card-delete"
             style={{ background: "none", border: "none", cursor: "pointer", color: "var(--t3)",
               padding: 3, marginTop: -2, marginRight: -2, borderRadius: 4, opacity: 0, transition: "opacity .12s, color .1s" }}
@@ -363,7 +363,7 @@ export function CanvasBrowser({ connections, onSelect, onNew, workspaceId }: Pro
         canvas.is_legacy ? null : (
           <Button variant="plain" size="xs"
             onClick={e => { e.stopPropagation(); askDelete(canvas); }}
-            title="Delete Data Canvas"
+            title="Delete Data Canvas" aria-label={`Delete ${canvas.name}`}
             style={{
               background: "none", border: "none", cursor: "pointer",
               color: "var(--t3)", padding: "4px", opacity: 0,
@@ -395,7 +395,7 @@ export function CanvasBrowser({ connections, onSelect, onNew, workspaceId }: Pro
       onBlurCapture={e => { (e.currentTarget as HTMLDivElement).style.borderColor = "transparent"; }}
     >
       <Icon name={SEARCH_ICON} size={14} color="var(--t3)" />
-      <Input
+      <Input aria-label="Search Data Canvases and connections"
         value={search}
         onChange={e => setSearch(e.target.value)}
         placeholder="Search Data Canvases, connections…"

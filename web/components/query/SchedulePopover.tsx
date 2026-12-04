@@ -136,7 +136,7 @@ export function SchedulePopover({
         )}
 
         <Label>Add schedule</Label>
-        <Input style={{ width: "100%", marginBottom: 6 }}
+        <Input aria-label="Schedule name" style={{ width: "100%", marginBottom: 6 }}
           value={name} onChange={e => setName(e.target.value)} placeholder="Schedule name"
         />
         <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
@@ -154,7 +154,7 @@ export function SchedulePopover({
           </Button>
         </div>
         {customCron && (
-          <Input style={{ width: "100%", marginBottom: 6 }}
+          <Input aria-label="Cron expression" style={{ width: "100%", marginBottom: 6 }}
             value={cron} onChange={e => setCron(e.target.value)}
             placeholder="m h dom mon dow"
           />

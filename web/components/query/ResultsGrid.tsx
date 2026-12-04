@@ -520,7 +520,7 @@ export function ResultsGrid({
       </Button>
       {find !== null && (
         <>
-          <Input bespoke
+          <Input aria-label="Find in these rows" bespoke
             ref={findRef}
             className="aug-fs-sm"
             value={find}
@@ -545,7 +545,7 @@ export function ResultsGrid({
         </>
       )}
       {goto !== null && (
-        <Input bespoke
+        <Input aria-label="Go to row" bespoke
           autoFocus
           className="aug-fs-sm"
           value={goto}

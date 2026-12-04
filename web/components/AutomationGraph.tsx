@@ -665,7 +665,7 @@ function DesignStepNodeInner({ data, selected }: { data: DesignNodeData; selecte
                   onChange={v => handlers?.patch(data.alias, field, v)} placeholder="a governed metric"
                   consequence="the step fails: it reads a governed metric by its name" style={{ width: "100%" }} />
               ) : (
-                <Input
+                <Input aria-label={field}
                   className="nodrag"
                   style={inputStyle}
                   placeholder={placeholder}

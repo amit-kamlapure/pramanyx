@@ -367,7 +367,7 @@ function TrustedQueryRows({ e, set }: {
       </div>
       {authored ? (
         <>
-          <Input style={inputStyle} value={String(e.config.question ?? "")}
+          <Input aria-label="What this query answers" style={inputStyle} value={String(e.config.question ?? "")}
             onChange={ev => set({ question: ev.target.value })}
             placeholder="what this query answers, in a sentence" />
           <Textarea style={{ ...inputStyle,
@@ -386,7 +386,7 @@ function TrustedQueryRows({ e, set }: {
           </div>
         </>
       ) : (
-        <Input style={inputStyle} value={String(e.config.query_id ?? "")}
+        <Input aria-label="Trusted query id" style={inputStyle} value={String(e.config.query_id ?? "")}
           onChange={ev => set({ query_id: ev.target.value })}
           placeholder="trusted query id" />
       )}
@@ -625,10 +625,10 @@ export function ConditionRow({ c, onChange, onRemove, timezone }: {
             timezone={timezone} />
         )}
         {c.kind === "metric" && (
-          <Input style={inputStyle} value={String(c.config.monitor_id ?? "")} onChange={e => set({ monitor_id: e.target.value })} placeholder="monitor id" />
+          <Input aria-label="Monitor id" style={inputStyle} value={String(c.config.monitor_id ?? "")} onChange={e => set({ monitor_id: e.target.value })} placeholder="monitor id" />
         )}
         {(c.kind === "source_change" || c.kind === "entity_appears") && (
-          <Input style={inputStyle} value={String(c.config.table ?? "")} onChange={e => set({ table: e.target.value })} placeholder="table (schema.table)" />
+          <Input aria-label="Table" style={inputStyle} value={String(c.config.table ?? "")} onChange={e => set({ table: e.target.value })} placeholder="table (schema.table)" />
         )}
         {/* Arc FA, FA-5 — the entity, and the segment on it whose newly admitted objects fire
             the chain. The save door checks both resolve, in the compiler's own words. */}
@@ -961,7 +961,7 @@ export function EffectRow({ e, agents, bots = [], siblings, index = 0, onChange,
           </div>
         )}
         {e.kind === "brief" && (
-          <Input style={inputStyle} value={String(e.config.subscription_id ?? "")} onChange={ev => set({ subscription_id: ev.target.value })} placeholder="briefing subscription id" />
+          <Input aria-label="Briefing subscription id" style={inputStyle} value={String(e.config.subscription_id ?? "")} onChange={ev => set({ subscription_id: ev.target.value })} placeholder="briefing subscription id" />
         )}
         {e.kind === "slack_post" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -1021,8 +1021,8 @@ export function EffectRow({ e, agents, bots = [], siblings, index = 0, onChange,
         {e.kind === "mcp_call" && <McpCallRows e={e} onChange={onChange} />}
         {e.kind === "kinetic_action" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <Input style={inputStyle} value={String(e.config.action_id ?? "")} onChange={ev => set({ action_id: ev.target.value })} placeholder="declared action id" />
-            <Input style={inputStyle} value={paramsTextOf(e)} onChange={ev => set({ paramsText: ev.target.value })} placeholder='params JSON e.g. {"amount": 500}' />
+            <Input aria-label="Declared action id" style={inputStyle} value={String(e.config.action_id ?? "")} onChange={ev => set({ action_id: ev.target.value })} placeholder="declared action id" />
+            <Input aria-label="Parameters (JSON)" style={inputStyle} value={paramsTextOf(e)} onChange={ev => set({ paramsText: ev.target.value })} placeholder='params JSON e.g. {"amount": 500}' />
           </div>
         )}
         {/* DS-12 — one field each, and it is a NAME, not SQL. The governed object is
@@ -1055,7 +1055,7 @@ export function EffectRow({ e, agents, bots = [], siblings, index = 0, onChange,
             in that order, because that is the sentence: "take this, and say that". */}
         {e.kind === "synthesize" && (
           <>
-            <Input style={inputStyle} value={fieldText(e.config.data)}
+            <Input aria-label="Data" style={inputStyle} value={fieldText(e.config.data)}
               onChange={ev => set({ data: ev.target.value })}
               title={BINDING_HINT}
               placeholder={'data — drag a gives port here, or {"$from": "step1.rows"}'} />

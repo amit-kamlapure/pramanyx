@@ -586,7 +586,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
         {/* Input row */}
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px" }}>
           <PIcon name="spark" size={13} color="var(--t3)" />
-          <Input bespoke
+          <Input aria-label="Search, or ask anything" bespoke
             ref={inputRef}
             value={query}
             onChange={e => setQuery(e.target.value)}

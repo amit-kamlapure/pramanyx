@@ -529,7 +529,7 @@ function AskChange({ connectionId, appId, target, onChanged, placeholder }: {
   };
   return (
     <div data-testid="custom-app-ask" style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-      <Textarea value={words} onChange={e => setWords(e.target.value)} rows={3} placeholder={placeholder} disabled={busy} />
+      <Textarea aria-label={target ? "Change this block" : "Change the app"} value={words} onChange={e => setWords(e.target.value)} rows={3} placeholder={placeholder} disabled={busy} />
       <div>
         <Button size="xs" variant="secondary" disabled={busy || words.trim().length < 4} onClick={ask}>
           <Icon name="wand" size={13} /> {busy ? "Changing…" : target ? "Change this block" : "Change the app"}

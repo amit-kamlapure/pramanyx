@@ -94,7 +94,7 @@ export function CardAlertForm({ card, direction, onSet }: {
         <option value="below">below</option>
         <option value="above">above</option>
       </SelectField>
-      <Input type="number" value={alertVal} onChange={e => setAlertVal(e.target.value)} placeholder="threshold"
+      <Input aria-label="Alert threshold" type="number" value={alertVal} onChange={e => setAlertVal(e.target.value)} placeholder="threshold"
         onKeyDown={e => { if (e.key === "Enter") saveAlert(); }}
         style={{ width: 74 }} />
       <Button variant="ghost" size="xs" onClick={saveAlert} disabled={!alertVal || alertBusy}

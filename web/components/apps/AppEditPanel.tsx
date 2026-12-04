@@ -386,7 +386,7 @@ function AskSection({ connectionId, appId, picked, onChanged }: {
   return (
     <div style={{ ...SECTION, padding: "10px 14px 0", display: "flex", flexDirection: "column", gap: 6 }}>
       <div className="aug-fs-sm" style={{ color: "var(--t2)", fontWeight: 600 }}>Or ask for anything else</div>
-      <Textarea data-testid="custom-app-edit-words" value={words} onChange={e => setWords(e.target.value)} rows={3} disabled={busy}
+      <Textarea aria-label="Or ask for anything else" data-testid="custom-app-edit-words" value={words} onChange={e => setWords(e.target.value)} rows={3} disabled={busy}
         placeholder={picked ? "Show this as a weekly line against last year, and let a click filter the page"
           : "Add a country filter, put returns beside revenue, make the shortlist the first thing on the page"} />
       <div style={{ display: "flex", gap: 6 }}>

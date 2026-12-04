@@ -121,7 +121,7 @@ export function HistoryPanel({ selectedId, onSelect }: Props) {
             <span className="aug-fs-xs text-[var(--t3)]">{items.length}</span>
           </div>
         </div>
-        <Input
+        <Input aria-label="Search history"
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}

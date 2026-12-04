@@ -108,10 +108,10 @@ export function KnowledgeSourcesSection({ onSources }: {
         <div style={{ background: "var(--bg-1)", borderRadius: "var(--r2)", padding: 12, marginBottom: 10,
           display: "flex", flexDirection: "column", gap: 8 }}>
           <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 500 }}>Connect {connecting.label}</div>
-          <Input value={name} onChange={e => setName(e.target.value)}
+          <Input aria-label="Name" value={name} onChange={e => setName(e.target.value)}
                  placeholder={`Name (e.g. Team ${connecting.label})`} />
           {connecting.fields.map(f => (
-            <Input key={f.key}
+            <Input key={f.key} aria-label={f.label}
                    type={f.secret ? "password" : "text"}
                    value={form[f.key] ?? ""}
                    onChange={e => setForm(prev => ({ ...prev, [f.key]: e.target.value }))}

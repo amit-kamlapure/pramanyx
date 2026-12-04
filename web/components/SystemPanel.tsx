@@ -451,7 +451,7 @@ function FeatureFlags() {
   return (
     <Section title="Feature flags">
       <div className="flex items-center gap-2 pb-2">
-        <Input
+        <Input aria-label="Search flags"
           value={query} onChange={e => setQuery(e.target.value)}
           placeholder={`Search ${entries.length} flags`}
           className="w-full"

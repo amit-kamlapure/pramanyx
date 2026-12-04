@@ -624,7 +624,7 @@ function MonitorRow({ monitor, proof, proofRead, metricLabel, channel, alerts, r
       </span>
       <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, color: channel.startsWith("sends nowhere") ? "var(--amb4)" : "var(--t2)" }} title={channel}>{channel}</span>
       <span role="cell" onClick={stop} onKeyDown={stop} style={{ justifySelf: "end" }}>
-        <Button size="xs" variant="outline" onClick={onRun} title={runResult || "Run its check now"}>Run now</Button>
+        <Button size="xs" variant="outline" onClick={onRun} title={runResult || "Run its check now"} aria-label={`Run ${monitor.name} now`}>Run now</Button>
       </span>
     </div>
   );
@@ -934,7 +934,7 @@ function MonitorForm({
     <div data-testid="monitor-form" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
       {/* Name — the dialog's title says New or Edit; the form does not say it again. */}
       <Field label="Name">
-        <Input
+        <Input aria-label="Name"
           value={form.name}
           onChange={e => setField("name", e.target.value as any)}
           placeholder="e.g. Daily revenue drop alert"
@@ -955,7 +955,7 @@ function MonitorForm({
             ))}
           </SelectField>
         ) : (
-          <Textarea
+          <Textarea aria-label="Custom SQL"
             rows={3}
             value={form.custom_sql ?? ""}
             onChange={e => setField("custom_sql", e.target.value as any)}
@@ -984,12 +984,12 @@ function MonitorForm({
         <>
           <div style={{ display: "flex", gap: 12 }}>
             <Field label="Warning threshold" style={{ flex: 1 }}>
-              <Input type="number" value={form.warning_threshold ?? ""}
+              <Input aria-label="Warning threshold" type="number" value={form.warning_threshold ?? ""}
                 onChange={e => setField("warning_threshold", e.target.value ? Number(e.target.value) as any : null as any)}
                 placeholder="e.g. 10000" style={{ width: "100%" }} />
             </Field>
             <Field label="Critical threshold" style={{ flex: 1 }}>
-              <Input type="number" value={form.critical_threshold ?? ""}
+              <Input aria-label="Critical threshold" type="number" value={form.critical_threshold ?? ""}
                 onChange={e => setField("critical_threshold", e.target.value ? Number(e.target.value) as any : null as any)}
                 placeholder="e.g. 8000" style={{ width: "100%" }} />
             </Field>
@@ -1026,7 +1026,7 @@ function MonitorForm({
       {alertOn === "segment_drift" && (
         <div style={{ display: "flex", gap: 12 }}>
           <Field label="Dimension column" style={{ flex: 2 }}>
-            <Input value={form.dimension_column ?? ""}
+            <Input aria-label="Dimension column" value={form.dimension_column ?? ""}
               onChange={e => setField("dimension_column", e.target.value as any)}
               placeholder="e.g. region, channel" style={{ width: "100%" }} />
           </Field>
@@ -1043,7 +1043,7 @@ function MonitorForm({
         <>
           <div style={{ display: "flex", gap: 12 }}>
             <Field label="Table" style={{ flex: 2 }}>
-              <Input value={form.freshness_table ?? ""}
+              <Input aria-label="Table" value={form.freshness_table ?? ""}
                 onChange={e => setField("freshness_table", e.target.value as any)}
                 placeholder="e.g. orders" style={{ width: "100%" }} />
             </Field>
@@ -1069,7 +1069,7 @@ function MonitorForm({
           onChange={label => onCronPreset(CRON_PRESETS.find(p => p.label === label)?.cron ?? "")}
           options={CRON_PRESETS.map(p => ({ value: p.label, label: p.label }))} />
         {isCustomCron && (
-          <Input value={form.check_cron ?? ""}
+          <Input aria-label="Custom schedule (cron)" value={form.check_cron ?? ""}
             onChange={e => onCustomCronChange(e.target.value)}
             placeholder="cron expression, e.g. 0 9 * * 1-5"
             style={{ width: "100%" }} />

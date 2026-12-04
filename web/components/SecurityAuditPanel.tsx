@@ -394,7 +394,7 @@ function GroupRow({ g, open, onToggle, connections }: {
         </span>
         <span className="aug-fs-chrome" style={{ ...MUTED, ...ONE_LINE, fontVariantNumeric: "tabular-nums" }}>{span(g.earliest, g.latest)}</span>
         <span style={{ justifySelf: "end" }}>
-          <Button size="xs" variant="ghost" aria-expanded={open} onClick={onToggle}>
+          <Button size="xs" variant="ghost" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${word.toLowerCase()} · ${g.name}`} onClick={onToggle}>
             {open ? "Hide" : "Show"} <Icon name={open ? "chevu" : "chevd"} size={12} />
           </Button>
         </span>
@@ -782,7 +782,7 @@ function ActionApprovalsSection() {
                       </div>
                     </div>
                     <span className="aug-fs-chrome" style={{ color: "var(--t2)", fontVariantNumeric: "tabular-nums" }}>{entries.length}</span>
-                    <Button size="xs" variant="ghost" aria-expanded={isOpen}
+                    <Button size="xs" variant="ghost" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} ${actionWords(action)}`}
                       onClick={() => setOpenAction(p => { const n = new Set(p); if (n.has(action)) n.delete(action); else n.add(action); return n; })}>
                       {isOpen ? "Hide" : "Show"} <Icon name={isOpen ? "chevu" : "chevd"} size={12} />
                     </Button>

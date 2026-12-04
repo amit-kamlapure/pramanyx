@@ -751,7 +751,7 @@ function AddConnectionForm({
           {/* Name */}
           <div>
             <div className="aug-label" style={{ marginBottom: 5 }}>Name</div>
-            <Input
+            <Input aria-label="Name"
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder="My Data Source"
@@ -811,7 +811,7 @@ function AddConnectionForm({
                     {f.label}
                     {f.optional && <span style={{ color: "var(--t3)", fontWeight: 400, marginLeft: 4 }}>(optional)</span>}
                   </div>
-                  <Input
+                  <Input aria-label={f.label}
                     value={fields[f.key] ?? ""}
                     onChange={e => setField(f.key, e.target.value)}
                     placeholder={f.placeholder}
@@ -874,7 +874,7 @@ function DeleteConnModal({
         <div style={{ fontSize: 11, color: "var(--t3)" }}>
           Type <span style={{ fontFamily: "var(--font-mono)", color: "var(--t2)" }}>{conn.name}</span> to confirm
         </div>
-        <Input
+        <Input aria-label={`Type ${conn.name} to confirm`}
           autoFocus
           value={text}
           onChange={e => setText(e.target.value)}
