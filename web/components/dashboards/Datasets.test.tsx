@@ -301,21 +301,20 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     // a canvas with no dataset opens on its first query, its SQL a clause a line as the editor's Format lays it out
     await waitFor(() => expect(screen.getByLabelText("The query's SQL")).toHaveValue("SELECT SUM(t0.sale_price) AS sales\nFROM order_items AS t0\nWHERE t0.status = 'Complete';"));
     expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({ filters: [{ path: "status", op: "=", value: "Complete" }] }));
-    expect(screen.getByTestId("data-query-words")).toHaveTextContent("OrderItem objects · the SQL the platform writes from the ontology · no view reads it yet");
+    // one bar over the editor: Run, its name, who reads it, Copy and its setup (2026-12-04)
+    expect(screen.getByTestId("data-query-bar")).toHaveTextContent("Run" + "Sales history" + "no view reads it yet");
     // its rows under its SQL, in the results grid the SQL editor draws
     expect(screen.getByTestId("data-query-rows")).toHaveTextContent("1,234.5");
     expect(screen.getByTestId("data-query-rows-count")).toHaveTextContent("1 columns · 1 row");
-    // no setup open at first: the SQL is the thing (the user, 2026-12-03: "I don't need Visual section in here") — what it
-    // asks is changed by hand, folded under its words, in the one query editor (2026-12-03, rebuilding Metrics by hand)
+    // SQL only (the user, 2026-12-04: "I dont want anything without an SQL.. so that form should not exist"): no setup to
+    // open; what it asks is said on its name's tooltip
+    expect(screen.queryByTestId("data-query-asks")).toBeNull();
     expect(screen.queryByTestId("canvas-query-setup")).toBeNull();
-    fireEvent.click(screen.getByTestId("data-query-asks"));
-    expect(screen.getByTestId("canvas-query-setup")).toHaveAttribute("data-name", "history");
-    expect(screen.getByLabelText("The query's name")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Done changing what it asks/ }));
-    expect(screen.queryByTestId("canvas-query-setup")).toBeNull();
+    expect(screen.getByText("Sales history", { selector: "[data-testid=data-query-bar] span" }))
+      .toHaveAttribute("title", "OrderItem objects · the SQL the platform writes from the ontology");
     fireEvent.click(screen.getAllByTestId("data-query-item")[1]);
     await waitFor(() => expect(screen.getByTestId("data-query")).toHaveAttribute("data-name", "fit"));
-    expect(screen.getByTestId("data-query-words")).toHaveTextContent("fitted: units with the share of sales off retail");
+    expect(screen.getByTestId("data-query-bar").querySelector("[title]")?.getAttribute("title")).toMatch(/fitted: units with the share of sales off retail/);
   });
 
   it("is edited as SQL: Run runs the statement as written, Keep makes it the query every view reads — the person's own from then on", async () => {

@@ -9,7 +9,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { CanvasQuerySetup, queryWords } from "@/components/dashboards/CanvasQueries";
+import { queryWords } from "@/components/dashboards/CanvasQueries";
 import { askedArgs } from "@/components/dashboards/QueryViewPiece";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -103,10 +103,6 @@ export function QueryData({ spec, name, connectionId, onChange, onGone }: {
   const [draft, setDraft] = useState<string | null>(null);
   const [runSql, setRunSql] = useState<{ sql: string; n: number } | null>(null);
   const [copied, setCopied] = useState(false);
-  // what a query the platform writes asks — its metric and those beside it, its groups, grain, period and what it is
-  // compared with — changed by hand in the one query editor, folded under its words (2026-12-03, rebuilding Metrics by
-  // hand: without it a governed query could only be changed by writing its SQL, which makes it the person's own)
-  const [asking, setAsking] = useState(false);
   const cursor = useRef(0);
   const text = draft ?? kept;
   const edited = draft !== null && bare(draft) !== bare(kept);
@@ -132,27 +128,25 @@ export function QueryData({ spec, name, connectionId, onChange, onGone }: {
   const views = Object.values(spec.elements).filter(el => el?.type === "QueryView" && (el.props as { query?: string }).query === name).length;
   const shown = runSql ? ran : { read, problem, running, waiting };
   const lines = text.split("\n").length;
+  // what it asks, in words: on the name's tooltip
+  const said = own ? "Your own SQL" : `${queryWords(def, spec.values)} · the SQL the platform writes from the ontology`;
   return (
     <div data-testid="data-query" data-name={name} style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
-      <div>
-        <div className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>{def.label}</div>
-        <div className="aug-fs-sm" data-testid="data-query-words" style={{ color: "var(--t2)", marginTop: 2 }}>
-          {own ? "Your own SQL" : `${queryWords(def, spec.values)} · the SQL the platform writes from the ontology`}
-          {" · "}{views ? `read by ${formatCount(views)} ${views === 1 ? "view" : "views"}` : "no view reads it yet"}
-        </div>
-        {!own && (
-          <div style={{ marginTop: 6 }}>
-            <Button size="xs" variant="secondary" data-testid="data-query-asks" aria-expanded={asking} onClick={() => setAsking(a => !a)}>
-              <Icon name={asking ? "chevu" : "chevd"} size={13} /> {asking ? "Done changing what it asks" : "Change what it asks"}
-            </Button>
-          </div>
-        )}
+      {/* one bar over the editor, as a peer product's Data tab has it (the user, 2026-12-04: "I don't want it at the top
+          here"): Run, the query's name — what it asks on its tooltip — who reads it, and Copy. The Data tab is SQL only:
+          "I dont want anything without an SQL.. so that form should not exist" (2026-12-04) */}
+      <div data-testid="data-query-bar" style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+        <Button size="xs" data-testid="data-query-run" disabled={!text.trim()} onClick={run}><Icon name="run" size={13} /> Run</Button>
+        <span className="aug-fs-ui" title={said} style={{ color: "var(--t1)", fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {def.label}
+        </span>
+        <span className="aug-fs-xs" style={{ color: "var(--t3)", whiteSpace: "nowrap" }}>
+          {own ? "your own SQL · " : ""}{views ? `read by ${formatCount(views)} ${views === 1 ? "view" : "views"}` : "no view reads it yet"}
+        </span>
+        <span style={{ marginLeft: "auto", display: "flex", gap: 4, flexShrink: 0 }}>
+          <Button size="xs" variant="ghost" data-testid="data-query-copy" onClick={copy}><Icon name={copied ? "check" : "copy"} size={13} /> {copied ? "Copied" : "Copy"}</Button>
+        </span>
       </div>
-      {!own && asking && (
-        <div data-testid="data-query-asks-setup" style={{ maxWidth: 560, borderRadius: "var(--r2)", background: "var(--bg-2)", padding: "4px 0" }}>
-          <CanvasQuerySetup spec={spec} name={name} onChange={onChange} onGone={() => onGone?.()} connectionId={connectionId} titled={false} />
-        </div>
-      )}
       {!own && !read && !problem ? (
         <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>{running || !waiting.length ? "Reading it…" : `It waits for ${waiting.join(" and ")}: a value with nothing in it as the canvas starts.`}</div>
       ) : (
@@ -176,10 +170,6 @@ export function QueryData({ spec, name, connectionId, onChange, onGone }: {
             <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
               {edited && !own ? "Kept, it is your own SQL from then on: the canvas's clicks and filters reach it only through the values it reads as {{name}} — one holding nothing is NULL, so ({{centre}} IS NULL OR …) reads every one until one is picked."
                 : "Write it, or type /ask and what you want on a line of its own. Run and Keep take the statement at the cursor."}
-            </span>
-            <span style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
-              <Button size="xs" variant="ghost" data-testid="data-query-copy" onClick={copy}><Icon name={copied ? "check" : "copy"} size={13} /> {copied ? "Copied" : "Copy"}</Button>
-              <Button size="xs" variant="secondary" data-testid="data-query-run" onClick={run}><Icon name="run" size={13} /> Run</Button>
             </span>
           </div>
           {/* what it returns as the canvas starts: a condition on a value holding nothing (a reader's selection) is left
