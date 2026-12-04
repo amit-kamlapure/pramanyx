@@ -56,8 +56,7 @@ function SelectTrigger({
 }: React.ComponentProps<typeof ThemesSelect.Trigger> & { size?: "sm" | "default"; bespoke?: boolean }) {
   // Every picker is an outline on the ground it stands on (the user, 2026-12-04: "There are no boxes with grey
   // background"), a toolbar's as a form's; a "soft" one asked for is drawn the same.
-  const { variant: _variant, ...rest } = props
-  return <ThemesSelect.Trigger data-slot="select-trigger" {...rest} variant="surface"
+  return <ThemesSelect.Trigger data-slot="select-trigger" {...props} variant="surface"
     className={bespoke ? className : fieldClass(className)} style={bespoke ? style : fieldStyle(style)} />
 }
 
@@ -123,7 +122,7 @@ function SelectField({
   "aria-labelledby": ariaLabelledBy,
   "data-testid": testId,
   bespoke,
-  variant,
+  variant: _variant,
   ...rest
 }: {
   value?: string | number
