@@ -5,17 +5,15 @@
  * "Queries and events first").
  *
  *   - A query is named once on the canvas — a governed metric, or an entity's objects measured and grouped — and read by
- *     any number of query views; changed here, every view that reads it reads the change. Its data is set up with the
- *     data editor a custom app's parts use (`AppQuerySetup`: the dashboards' own pickers and conditions), whose
- *     conditions may compare with the canvas's values, so a reader's choice asks it again.
+ *     any number of query views; changed in the Data tab's SQL editor — SQL only, no setup without it (2026-12-04) —
+ *     every view that reads it reads the change.
  *   - A query view says which query it draws, is set up in the one chart editor (`AppPartChart`, rows only), and says what
  *     a click on it does — its event: cut the canvas by what was clicked, set a value to it, or open a page filtered to it.
  */
-import { useContext, useState } from "react";
+import { useContext } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { AppQuerySetup } from "@/components/apps/AppQuerySetup";
 import { AppPartChart } from "@/components/apps/AppPartChart";
 import { Pick, Row, Words, keeping } from "@/components/dashboards/PieceSetup";
 import { DataTabShown, pagesOf } from "@/components/dashboards/dataTab";
@@ -23,12 +21,10 @@ import { askedArgs, useQueryAnswer } from "@/components/dashboards/QueryViewPiec
 import { getMetrics, type QueryShown } from "@/lib/api";
 import type { VizConfig } from "@/components/charts/vizConfig";
 import { MAX_CLICK_VALUES, MAX_LABEL, type DashboardQueryDef } from "@/lib/dashboards/catalog";
-import { dropQuery, freshWireName, putQuery, queryReaders, type DashboardSpec } from "@/lib/dashboards/edit";
+import type { DashboardSpec } from "@/lib/dashboards/edit";
 import { isValueRef } from "@/lib/dashboards/argRefs";
-import { checkDashboardSpec } from "@/lib/dashboards/rules";
 import { QUERY_DEFAULT } from "@/lib/dashboards/queryShown";
 
-type Change = (next: DashboardSpec, note: string) => void;
 type Props = Record<string, unknown>;
 
 const words = (id: string) => id.replace(/[_-]+/g, " ");
@@ -70,15 +66,6 @@ export function queryWords(def: DashboardQueryDef, values?: DashboardSpec["value
   return `${what}${besideWords}${by}${grain}${whole}${compared}${fitted}`;
 }
 
-const ASKS_HINT: Record<DashboardQueryDef["op"], string> = {
-  metric: "A governed metric, as the Semantic Layer defines it.",
-  query: "An entity's objects, measured and grouped.",
-  funnel: "Journeys — a session, a customer — through steps in order: how many reach each, worked out over every row.",
-  cohort: "Members followed from the period they began: how many come back, and what they add up to, period by period.",
-  rows: "The objects themselves, each a row: their properties, in an order, a page of them — the oldest orders waiting.",
-  sql: "A statement of your own, written in the Data tab or asked for in words: the canvas's values read as {{name}}.",
-};
-
 /** What a query asks as it starts, for each kind: a funnel over the last thirty days, twelve monthly cohorts. */
 export function firstArgs(op: DashboardQueryDef["op"]): Record<string, unknown> {
   if (op === "metric") return { grain: "week" };
@@ -99,91 +86,6 @@ export async function firstQuery(connectionId: string): Promise<DashboardQueryDe
 
 /** A view of a query as it starts: its rows as a table, set up from there in the one chart editor. */
 export const FIRST_SHOWN: QueryShown = { ...QUERY_DEFAULT, as: "table", summed: false };
-
-/** The canvas's query `name`: its label, what it asks, the views that read it, and the door that takes it away. */
-export function CanvasQuerySetup({ spec, name, onChange, onGone, onCopied, connectionId, schema, titled = true }: {
-  spec: DashboardSpec; name: string; onChange: Change; onGone: () => void; onCopied?: (name: string) => void; connectionId: string; schema?: string;
-  /** Its "Query · name" head: the side panel's, never where the query is named already (the Data tab, 2026-12-03). */
-  titled?: boolean;
-}) {
-  // A query set up by hand is unfinished for a while — a cohort chosen has nothing to follow yet. The canvas never holds
-  // a query it cannot read, so an unfinished one is held here, said with what it lacks, and kept the moment it is whole
-  // (2026-12-02: choosing Cohorts, or Objects, was refused outright — "names no entity" — and could never be set up).
-  const [pending, setPending] = useState<{ name: string; def: DashboardQueryDef; lacks: string[] } | null>(null);
-  const dataTab = useContext(DataTabShown);
-  const kept = spec.queries?.[name];
-  if (!kept) return null;
-  const held = pending && pending.name === name ? pending : null;
-  const def = held?.def ?? kept;
-  const readers = queryReaders(spec, name);
-  const put = (next: DashboardQueryDef, note: string) => {
-    const before = new Set(checkDashboardSpec(spec).issues.map(i => i.message));
-    const lacks = checkDashboardSpec(putQuery(spec, name, next)).issues.map(i => i.message).filter(m => !before.has(m));
-    if (lacks.length) { setPending({ name, def: next, lacks }); return; }
-    setPending(null);
-    onChange(putQuery(spec, name, next), note);
-  };
-  return (
-    <div data-testid="canvas-query-setup" data-name={name}>
-      {titled && (
-        <div style={{ padding: "12px 14px 10px" }}>
-          <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Query</div>
-          <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{def.label}</div>
-        </div>
-      )}
-      {held && (
-        <div role="status" data-testid="canvas-query-unfinished" className="aug-fs-sm"
-          style={{ margin: "0 14px", padding: "8px 10px", borderRadius: "var(--r2)", background: "var(--amber-3)", color: "var(--t1)" }}>
-          Not kept yet — {held.lacks.join(" ")} The canvas keeps it as soon as it is set up.
-          <div style={{ marginTop: 6 }}>
-            <Button size="xs" variant="ghost" data-testid="canvas-query-unfinished-back" onClick={() => setPending(null)}>Back to what is kept</Button>
-          </div>
-        </div>
-      )}
-      <Row label="Name"><Words label="The query's name" value={def.label} max={MAX_LABEL} onSave={v => put({ ...def, label: v }, "a query renamed by hand")} /></Row>
-      <Row label="Asks" hint={ASKS_HINT[def.op]}>
-        {/* five kinds, picked: side by side they were wider than the panel and pushed it sideways (2026-12-03) */}
-        <Pick label="Asks" value={def.op} options={[{ value: "metric", label: "A metric" }, { value: "query", label: "Objects, measured" },
-          { value: "funnel", label: "A funnel" }, { value: "cohort", label: "Cohorts" }, { value: "rows", label: "Each object, a row" },
-          { value: "sql", label: "Your own SQL" }]}
-          onPick={v => {
-            if (!v || v === def.op) return;
-            put({ ...def, op: v as DashboardQueryDef["op"], args: firstArgs(v as DashboardQueryDef["op"]) }, "what a query asks, chosen by hand");
-          }} />
-      </Row>
-      {def.op === "sql" ? (
-        <Row label="SQL" hint="Written, or asked for in words, in the Data tab's SQL editor; it runs as written there.">
-          <pre className="aug-fs-xs" style={{ margin: 0, fontFamily: "var(--font-mono)", whiteSpace: "pre-wrap", color: "var(--t2)", maxHeight: 160, overflow: "auto" }}>
-            {String(def.args.sql ?? "")}
-          </pre>
-          {dataTab && <div><Button size="xs" variant="secondary" data-testid="canvas-query-open-data" onClick={dataTab.show}>Open it in the Data tab</Button></div>}
-        </Row>
-      ) : (
-        <AppQuerySetup connectionId={connectionId} schema={schema} name={name} op={def.op} own={{}} patch={def.args} resettable={false}
-          spec={spec} onPatch={next => put({ ...def, args: next ?? {} }, "a query's data set up by hand")} />
-      )}
-      <Row label="Read by" hint={readers.length ? undefined : "No view reads it yet: place a query view and choose it."}>
-        <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
-          {readers.length ? readers.map(k => String(spec.elements[k]?.props?.label ?? k)).join(", ") : "Nothing"}
-        </div>
-        {!readers.length && (
-          <div><Button size="xs" variant="ghost" data-testid="canvas-query-drop" onClick={() => { onChange(dropQuery(spec, name), "a query taken off by hand"); onGone(); }}>
-            Take this query off
-          </Button></div>
-        )}
-      </Row>
-      {/* one funnel split three ways starts as a copy of the first (2026-12-03, Funnel Studio built by hand) */}
-      <Row label="Copy" hint="A query of its own, asking what this one asks — changed from there.">
-        <div><Button size="xs" variant="secondary" data-testid="canvas-query-copy" onClick={() => {
-          const label = `${kept.label} copy`.slice(0, MAX_LABEL);
-          const copyName = freshWireName(spec, label);
-          onChange(putQuery(spec, copyName, { ...kept, label, args: JSON.parse(JSON.stringify(kept.args)) as Record<string, unknown> }), "a query copied by hand");
-          onCopied?.(copyName);
-        }}>Duplicate this query</Button></div>
-      </Row>
-    </div>
-  );
-}
 
 /** A split's column, as a funnel's or a cohort's rows name it: the property's last part. */
 const splitColumn = (d: DashboardQueryDef | null): string => {

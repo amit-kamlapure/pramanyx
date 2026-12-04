@@ -32,7 +32,6 @@ import { DataTabShown, pagesOf, type DataTab } from "@/components/dashboards/dat
 import { PieceSetup, type CardDate } from "@/components/dashboards/PieceSetup";
 import type { CardHolds } from "@/lib/dashboards/cardHolds";
 import { ChoiceSetup, DataPane, SetSetup, ValueSetup, readingElements } from "@/components/dashboards/WiringSetup";
-import { CanvasQuerySetup } from "@/components/dashboards/CanvasQueries";
 import { BrandSpark } from "@/components/ui/brand";
 import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
@@ -205,7 +204,8 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   const [queryOpen, setQueryOpen] = useState<{ name: string; n: number } | null>(null);
   const dataTab = useMemo<DataTab>(() => ({ show: () => setDataView(true), page: askedPage,
     showQuery: (name: string) => { setDataView(true); setQueryOpen(o => ({ name, n: (o?.n ?? 0) + 1 })); } }), [askedPage]);
-  // a set, a value, a choice or a query chosen in the Data tab: `set:<name>`, `value:<name>`, `choice:<name>`, `query:<name>`
+  // a set, a value or a choice chosen in the Variables pane: `set:<name>`, `value:<name>`, `choice:<name>` — a query is
+  // the Data tab's, in SQL only (2026-12-04)
   const [wire, setWire] = useState<string | null>(null);
   // another piece chosen is set up from its top — never wherever the last one's setup was scrolled to
   const setupEl = useRef<HTMLElement | null>(null);
@@ -585,7 +585,6 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
               connectionId={connectionId} schema={schema} cardReads={cardReads} cardTitle={cardTitle}
               onRenamed={n => setWire(`value:${n}`)} queryCards={queryCards} />
               : wireKind === "choice" ? <ChoiceSetup spec={spec} name={wireName} />
-              : wireKind === "query" ? <CanvasQuerySetup spec={spec} name={wireName} onChange={apply} onGone={() => setWire(null)} onCopied={n => setWire(`query:${n}`)} connectionId={connectionId} schema={schema} />
                 : <><PieceSetup spec={spec} selected={selected} onChange={apply} connectionId={connectionId} schema={schema} cardTitle={cardTitle}
                   // the variables have one home, the left pane's Variables — never a second list here (2026-12-03, the user:
                   // "Doesnt this section the same as Variables on left side… do we really need this section on the right")

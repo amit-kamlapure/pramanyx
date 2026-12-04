@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DataView, DatasetLine, OpenDatasetContext, addDatasets, followDataset, moveToDataset, tableDataset } from "@/components/dashboards/Datasets";
 import { MAX_DATASETS, builtOn, cardsBuiltOn, datasetOfCard, dropDataset, freshDatasetName, placeCard, type DashboardSpec } from "@/lib/dashboards/edit";
 import { cardsDashboardSpec } from "@/lib/dashboards/start";
+import { useState } from "react";
 
 const api = vi.hoisted(() => ({ getCatalogTree: vi.fn(), previewDashboardQuery: vi.fn(), keepDashboardQuery: vi.fn(), askForSql: vi.fn(), appCall: vi.fn() }));
 vi.mock("@/components/query/editor/SqlEditorPane", () => import("@/components/query/editor/SqlEditorPane.stand-in"));
@@ -302,7 +303,8 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     await waitFor(() => expect(screen.getByLabelText("The query's SQL")).toHaveValue("SELECT SUM(t0.sale_price) AS sales\nFROM order_items AS t0\nWHERE t0.status = 'Complete';"));
     expect(api.appCall).toHaveBeenCalledWith("c", "query", expect.objectContaining({ filters: [{ path: "status", op: "=", value: "Complete" }] }));
     // one bar over the editor: Run, its name, who reads it, Copy and its setup (2026-12-04)
-    expect(screen.getByTestId("data-query-bar")).toHaveTextContent("Run" + "Sales history" + "no view reads it yet");
+    expect(screen.getByTestId("data-query-bar")).toHaveTextContent("Run" + "no view reads it yet");
+    expect(screen.getByLabelText("The query's name")).toHaveValue("Sales history");
     // its rows under its SQL, in the results grid the SQL editor draws
     expect(screen.getByTestId("data-query-rows")).toHaveTextContent("1,234.5");
     expect(screen.getByTestId("data-query-rows-count")).toHaveTextContent("1 columns · 1 row");
@@ -310,11 +312,33 @@ describe("the canvas's queries in its Data tab (2026-12-03, the user: \"I don't 
     // open; what it asks is said on its name's tooltip
     expect(screen.queryByTestId("data-query-asks")).toBeNull();
     expect(screen.queryByTestId("canvas-query-setup")).toBeNull();
-    expect(screen.getByText("Sales history", { selector: "[data-testid=data-query-bar] span" }))
-      .toHaveAttribute("title", "OrderItem objects · the SQL the platform writes from the ontology");
+    expect(screen.getByLabelText("The query's name")).toHaveAttribute("title", "OrderItem objects · the SQL the platform writes from the ontology");
     fireEvent.click(screen.getAllByTestId("data-query-item")[1]);
     await waitFor(() => expect(screen.getByTestId("data-query")).toHaveAttribute("data-name", "fit"));
-    expect(screen.getByTestId("data-query-bar").querySelector("[title]")?.getAttribute("title")).toMatch(/fitted: units with the share of sales off retail/);
+    expect(screen.getByLabelText("The query's name").getAttribute("title")).toMatch(/fitted: units with the share of sales off retail/);
+  });
+
+  it("is renamed, duplicated and taken off from its bar — taken off only while no view reads it (2026-12-04)", async () => {
+    api.appCall.mockResolvedValue({ ok: true, result: { dialect: "bigquery", sql: "SELECT 1 AS n", columns: ["n"], rows: [[1]] } });
+    const kept: DashboardSpec[] = [];
+    function Builder() {
+      const [spec, setSpec] = useState<DashboardSpec>(withQueries());
+      return <DataView spec={spec} connectionId="c" onChange={next => { kept.push(next); setSpec(next); }} pages={[]} onPage={vi.fn()} />;
+    }
+    render(<Builder />);
+    await waitFor(() => expect(screen.getByLabelText("The query's name")).toHaveValue("Sales history"));
+    const nameField = screen.getByLabelText("The query's name");
+    fireEvent.change(nameField, { target: { value: "Sales by month" } });
+    fireEvent.blur(nameField);
+    expect(kept.at(-1)!.queries!.history.label).toBe("Sales by month");
+    // a copy, opened in its place
+    fireEvent.click(screen.getByTestId("data-query-duplicate"));
+    expect(kept.at(-1)!.queries!["sales-by-month-copy"]).toEqual({ ...withQueries().queries!.history, label: "Sales by month copy" });
+    await waitFor(() => expect(screen.getByTestId("data-query")).toHaveAttribute("data-name", "sales-by-month-copy"));
+    // no view reads the copy: it is taken off, and the tab lets go of it
+    fireEvent.click(screen.getByTestId("data-query-drop"));
+    expect(kept.at(-1)!.queries!["sales-by-month-copy"]).toBeUndefined();
+    expect(screen.queryByTestId("data-query")).toBeNull();
   });
 
   it("is edited as SQL: Run runs the statement as written, Keep makes it the query every view reads — the person's own from then on", async () => {

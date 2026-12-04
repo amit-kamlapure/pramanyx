@@ -101,27 +101,6 @@ describe("a cohort table, set up by hand", () => {
   });
 });
 
-describe("a canvas query switched to another kind, by hand", () => {
-  it("is held in its form, saying what it lacks, and kept to the canvas the moment it is whole", async () => {
-    const { CanvasQuerySetup } = await import("@/components/dashboards/CanvasQueries");
-    const spec = { ...cardsDashboardSpec("T", []), queries: { revenue: { label: "Revenue", op: "metric" as const, args: { metric: "revenue", grain: "week" } } } };
-    const onChange = vi.fn();
-    render(<CanvasQuerySetup spec={spec} name="revenue" onChange={onChange} onGone={() => {}} connectionId="c1" />);
-    await choose(screen.getByLabelText("Asks"), "cohort");
-    // nothing the canvas cannot read is kept: the cohort waits in its form, with what it lacks
-    expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByTestId("canvas-query-unfinished")).toHaveTextContent(/names no entity/);
-    await choose(await screen.findByLabelText("Reads"), "Order");
-    expect(onChange).not.toHaveBeenCalled();
-    await choose(await screen.findByLabelText("Follows each"), "user_id");
-    // whole now: kept, and the form says nothing is waiting
-    expect(onChange).toHaveBeenCalledTimes(1);
-    const [next] = onChange.mock.calls[0];
-    expect(next.queries.revenue).toMatchObject({ op: "cohort", args: { object_type: "Order", key: "user_id", grain: "month" } });
-    expect(screen.queryByTestId("canvas-query-unfinished")).toBeNull();
-  });
-});
-
 describe("a cohort's measure, set up by hand", () => {
   it("is named for what it adds up, and a sum of nothing is not kept", async () => {
     const onPatch = vi.fn();
@@ -202,22 +181,13 @@ describe("a cohort heatmap's click, set up by hand", () => {
   });
 });
 
-describe("a canvas query copied by hand, and said with the values it reads", () => {
-  it("copies the query whole under a name of its own, and says a funnel's steps and split by the values they read", async () => {
-    const { CanvasQuerySetup } = await import("@/components/dashboards/CanvasQueries");
+describe("a canvas query said with the values it reads", () => {
+  it("says a funnel's steps and split by the values they read", () => {
     const args = { object_type: "Event", journey: "session_id", step: "event_type", steps: { value_from: "steps" }, in_last: { value_from: "days" } };
     const spec = { ...cardsDashboardSpec("T", []), queries: { funnel: { label: "Funnel", op: "funnel" as const, args } },
       values: { steps: { label: "Steps", kind: "list" as const, value: ["home", "cart"], from: { by: "reader" as const } },
         days: { label: "Days", kind: "days" as const, value: 30, from: { by: "reader" as const } },
         split: { label: "Split by", kind: "text" as const, value: "browser", from: { by: "reader" as const } } } };
-    const onChange = vi.fn();
-    const onCopied = vi.fn();
-    render(<CanvasQuerySetup spec={spec} name="funnel" onChange={onChange} onGone={() => {}} onCopied={onCopied} connectionId="c1" />);
-    fireEvent.click(screen.getByTestId("canvas-query-copy"));
-    const [next] = onChange.mock.calls[0];
-    expect(next.queries["funnel-copy"]).toEqual({ label: "Funnel copy", op: "funnel", args });
-    expect(next.queries.funnel.args).toEqual(args);
-    expect(onCopied).toHaveBeenCalledWith("funnel-copy");
     expect(queryWords(spec.queries.funnel, spec.values)).toBe("Event funnel · steps from Steps");
     expect(queryWords({ ...spec.queries.funnel, args: { ...args, by: { value_from: "split" } } }, spec.values)).toBe("Event funnel · steps from Steps · by Split by");
     expect(queryWords({ ...spec.queries.funnel, args: { ...args, grain: "week" } }, spec.values)).toBe("Event funnel · steps from Steps · by the week entered");

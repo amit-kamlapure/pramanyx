@@ -13,14 +13,15 @@ import { queryWords } from "@/components/dashboards/CanvasQueries";
 import { askedArgs } from "@/components/dashboards/QueryViewPiece";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import { SqlResultTable } from "@/components/AugTable";
 import { appCall, askForSql } from "@/lib/api";
-import { putQuery } from "@/lib/dashboards/edit";
+import { dropQuery, freshWireName, putQuery } from "@/lib/dashboards/edit";
 import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
 import { cmDialect } from "@/lib/query/dialect";
 import { formatSql } from "@/lib/query/format";
 import { splitStatements, statementAt } from "@/lib/query/parserClient";
-import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
+import { MAX_LABEL, type DashboardQueryDef } from "@/lib/dashboards/catalog";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
 import { formatCount, formatSeconds } from "@/lib/format";
 
@@ -90,9 +91,25 @@ function RowsOf({ read, name, testid }: { read: Read; name: string; testid: stri
  *  an `/ask` line — Run to see what it returns, Keep to make it the query every view reads, and its rows under it. A
  *  query the platform writes from the ontology opens on the SQL it writes; kept with changes, it is the person's own SQL
  *  from then on, and says so. */
-export function QueryData({ spec, name, connectionId, onChange, onGone }: {
+/** A query's name, changed where it is shown: kept on Enter or on leaving it, put back on Escape; never emptied. */
+function QueryName({ value, title, onSave }: { value: string; title: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const [shown, setShown] = useState(value);
+  if (shown !== value) { setShown(value); setText(value); }
+  const save = () => { const t = text.trim().slice(0, MAX_LABEL); if (t && t !== value) onSave(t); else setText(value); };
+  return (
+    <Input bespoke variant="soft" aria-label="The query's name" title={title} value={text} maxLength={MAX_LABEL}
+      onChange={e => setText(e.target.value)} onBlur={save}
+      onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setText(value); (e.target as HTMLInputElement).blur(); } }}
+      style={{ width: 220, minWidth: 0, fontWeight: 600 }} />
+  );
+}
+
+export function QueryData({ spec, name, connectionId, onChange, onGone, onCopied }: {
   spec: DashboardSpec; name: string; connectionId: string;
   onChange: (next: DashboardSpec, note: string) => void; onGone?: () => void;
+  /** A copy made of it, opened in its place. */
+  onCopied?: (name: string) => void;
 }) {
   const def = (spec.queries?.[name] ?? null) as DashboardQueryDef | null;
   const { read, problem, running, waiting } = useQueryRead(connectionId, spec, def);
@@ -137,13 +154,24 @@ export function QueryData({ spec, name, connectionId, onChange, onGone }: {
           "I dont want anything without an SQL.. so that form should not exist" (2026-12-04) */}
       <div data-testid="data-query-bar" style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
         <Button size="xs" data-testid="data-query-run" disabled={!text.trim()} onClick={run}><Icon name="run" size={13} /> Run</Button>
-        <span className="aug-fs-ui" title={said} style={{ color: "var(--t1)", fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {def.label}
-        </span>
+        <QueryName value={def.label} title={said} onSave={v => onChange(putQuery(spec, name, { ...def, label: v }), "a query renamed by hand")} />
         <span className="aug-fs-xs" style={{ color: "var(--t3)", whiteSpace: "nowrap" }}>
           {own ? "your own SQL · " : ""}{views ? `read by ${formatCount(views)} ${views === 1 ? "view" : "views"}` : "no view reads it yet"}
         </span>
         <span style={{ marginLeft: "auto", display: "flex", gap: 4, flexShrink: 0 }}>
+          {/* a query of its own, asking what this one asks; taken off only when no view reads it (they moved here from the
+              query's setup, 2026-12-04) */}
+          <Button size="xs" variant="ghost" data-testid="data-query-duplicate" onClick={() => {
+            const label = `${def.label} copy`.slice(0, MAX_LABEL);
+            const copyName = freshWireName(spec, label);
+            onChange(putQuery(spec, copyName, { ...def, label, args: JSON.parse(JSON.stringify(def.args)) as Record<string, unknown> }), "a query copied by hand");
+            onCopied?.(copyName);
+          }}><Icon name="copy" size={13} /> Duplicate</Button>
+          {!views && (
+            <Button size="xs" variant="ghost" data-testid="data-query-drop" onClick={() => { onChange(dropQuery(spec, name), "a query taken off by hand"); onGone?.(); }}>
+              <Icon name="close" size={13} /> Take off
+            </Button>
+          )}
           <Button size="xs" variant="ghost" data-testid="data-query-copy" onClick={copy}><Icon name={copied ? "check" : "copy"} size={13} /> {copied ? "Copied" : "Copy"}</Button>
         </span>
       </div>

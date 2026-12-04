@@ -884,7 +884,7 @@ export function DataView({ spec, connectionId, onChange, onFollow, opened = null
         </aside>
         <section aria-label={adding ? "Add data" : queryOn ? spec.queries?.[queryOn]?.label ?? "Query" : def?.label ?? "Add data"} style={{ minHeight: 0, minWidth: 0, overflow: "auto", padding: "14px 18px" }}>
           {!adding && queryOn ? (
-            <QueryData spec={spec} name={queryOn} connectionId={connectionId} onChange={onChange} onGone={() => setQuery(null)} />
+            <QueryData spec={spec} name={queryOn} connectionId={connectionId} onChange={onChange} onGone={() => setQuery(null)} onCopied={n => setQuery(n)} />
           ) : adding ? (
             <div style={{ maxWidth: 640 }}>
               <AddData spec={spec} connectionId={connectionId} way={adding} onClose={() => setAdding("")}
