@@ -58,21 +58,24 @@ describe("the card's panel", () => {
     expect(screen.getByText("Edge")).toBeInTheDocument();
   });
 
-  it("with nothing chosen, is the dashboard's own setup: its name, what it holds, and the way to its layout", () => {
-    let opened = 0;
-    render(<PieceSetup spec={SPEC} selected={null} onChange={() => {}} connectionId="thelook" onOpenLayout={() => { opened += 1; }} />);
-    expect(screen.getByTestId("setup-empty")).toHaveTextContent("Sales");
-    expect(screen.getByTestId("setup-empty")).toHaveTextContent(/Cards\s*1/);
-    fireEvent.click(screen.getByTestId("setup-open-layout"));
-    expect(opened).toBe(1);
+  it("with nothing chosen, draws nothing: the panel is for something chosen (2026-12-04)", () => {
+    render(<PieceSetup spec={SPEC} selected={null} onChange={() => {}} connectionId="thelook" />);
+    expect(screen.queryByTestId("piece-setup")).toBeNull();
+    expect(screen.queryByText(/Nothing is chosen/)).toBeNull();
+    expect(screen.queryByLabelText("Name")).toBeNull();
+  });
+
+  it("the app chosen — its own line in the layout — is its setup: its name", () => {
+    render(<PieceSetup spec={SPEC} selected={SPEC.root} onChange={() => {}} connectionId="thelook" />);
+    expect(screen.getByLabelText("Name")).toHaveValue("Sales");
   });
 });
 
 describe("the dashboard's own setup", () => {
   it("says the ontology release its pieces read, where the canvas no longer does", () => {
-    const { rerender } = render(<PieceSetup spec={SPEC} selected={null} onChange={() => {}} connectionId="thelook" release="6" />);
+    const { rerender } = render(<PieceSetup spec={SPEC} selected={SPEC.root} onChange={() => {}} connectionId="thelook" release="6" />);
     expect(screen.getByTestId("setup-release")).toHaveTextContent("Its modules read release 6, the one it was composed against.");
-    rerender(<PieceSetup spec={SPEC} selected={null} onChange={() => {}} connectionId="thelook" />);
+    rerender(<PieceSetup spec={SPEC} selected={SPEC.root} onChange={() => {}} connectionId="thelook" />);
     expect(screen.queryByTestId("setup-release")).toBeNull();
   });
 });

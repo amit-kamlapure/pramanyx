@@ -82,7 +82,8 @@ describe("the layout", () => {
     expect(line("chart")).toHaveTextContent("12 × 6");
     expect(line("table")).toHaveTextContent("order");
     expect(line("note")).toHaveTextContent("Watch the overdue ones");
-    expect(screen.getByTestId("setup-empty")).toBeInTheDocument();
+    // nothing chosen: no setup panel, the canvas has the width (2026-12-04)
+    expect(screen.getByTestId("builder-setup")).not.toBeVisible();
   });
 
   it("names an entity as the ontology names it, once its catalog is read", async () => {
@@ -376,7 +377,7 @@ describe("with the dashboard itself drawn", () => {
     fireEvent.click(screen.getAllByTestId("data-view-page")[1]);
     expect(screen.queryByTestId("data-view")).toBeNull();
     expect(screen.getByTestId("builder-canvas")).toBeVisible();
-    expect(screen.getByTestId("builder-setup")).toBeVisible();
+    expect(screen.getByTestId("builder-setup")).not.toBeVisible();     // nothing chosen: no panel (2026-12-04)
     expect(screen.getByText("On page two")).toBeInTheDocument();
   });
 
@@ -436,14 +437,14 @@ describe("the Data tab (Arc AP-2)", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Layout" }));
     expect(reads.at(-1)).toEqual([]);
     expect(screen.getByTestId("builder-layout")).toBeInTheDocument();
-    expect(screen.getByTestId("setup-empty")).toBeInTheDocument();
+    expect(screen.getByTestId("builder-setup")).not.toBeVisible();
   });
 
   it("with nothing chosen, its setup never lists the variables a second time: they are in Variables, on the left (2026-12-03)", () => {
     wire(wired());
     // the user: "Doesnt this section the same as Variables on left side… do we really need this section on the right side again?"
     expect(screen.queryByTestId("setup-data")).toBeNull();
-    expect(screen.getByTestId("setup-empty")).toHaveTextContent("its values and sets are in Variables, on the left");
+    expect(screen.getByTestId("builder-setup")).not.toBeVisible();
     fireEvent.click(screen.getByTestId("builder-open-variables"));
     expect(screen.getAllByTestId("builder-data")).toHaveLength(1);
     // a set chosen there opens its setup in the panel

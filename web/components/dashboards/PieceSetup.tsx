@@ -1214,97 +1214,16 @@ function Fold({ label, testid, children }: { label: string; testid?: string; chi
   );
 }
 
-/** With nothing chosen, the dashboard's own setup (the dashboards study, R6, 2026-11-18): its name, what it holds, the
- *  way to its layout, and the keys. */
-function DashboardSetup({ spec, onChange, onOpenLayout, release, data }: { spec: DashboardSpec; onChange: Change; onOpenLayout?: () => void; release?: string | null;
-  /** Its queries, values and sets, each one a click from its setup and a + from a new one — the app screens' reference
-   *  (2026-12-03: Fields +, Parameters +, Variables + when nothing is chosen), the Variables pane's own list. */
-  data?: ReactNode }) {
-  const root = spec.root;
-  const top = spec.elements[root];
-  const count = (types: string[]) => Object.values(spec.elements).filter(e => types.includes(e.type)).length;
-  const holds: [string, number][] = [
-    ["Datasets", Object.keys(spec.datasets ?? {}).length],
-    ["Sections", count(["Section"])],
-    ["Cards", count(["Card"])],
-    ["Modules from the ontology", Object.values(spec.elements).filter(e => e.type.startsWith("Object") || e.type === "ProcessBoard").length],
-    ["Notes and pictures", count(["Note", "Image"])],
-    ["Variables", Object.keys(spec.sets ?? {}).length + Object.keys(spec.values ?? {}).length],
-  ];
-  const lines = Object.keys(spec.elements).length;
-  return (
-    <div data-testid="setup-empty">
-      <div style={{ padding: "12px 14px 10px" }}>
-        <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Dashboard</div>
-        <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{String(top?.props.title ?? "") || "This dashboard"}</div>
-        <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 4, lineHeight: 1.45 }}>
-          Nothing is chosen: this is the dashboard's own setup; its values and sets are in Variables, on the left. Choose a
-          module on the dashboard to set it up; its size moves
-          one grade at a time — drag an edge or a corner, or Alt and the arrow keys.
-        </div>
-      </div>
-      {top && (
-        <Row label="Name"><Words label="Name" value={String(top.props.title ?? "")} max={MAX_TITLE} onSave={v => onChange(rename(spec, root, v), "renamed by hand")} /></Row>
-      )}
-      {top && Object.keys((top.props.colors ?? {}) as object).length > 0 && (
-        <Row label="Colours kept" testid="setup-kept-colors" hint="Every card colouring by one of these fields shows each value in its colour. Choose a card to change them.">
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            {Object.entries(top.props.colors as Record<string, Record<string, number>>).map(([field, values]) => (
-              <div key={field} className="aug-fs-sm" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                <span style={{ color: "var(--t2)" }}>{words(field)}</span>
-                {Object.entries(values).map(([value, n]) => (
-                  <span key={value} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    <span aria-hidden style={{ width: 10, height: 10, borderRadius: 2, background: `var(--chart-${n})` }} />{value}
-                  </span>
-                ))}
-                <Button size="xs" variant="ghost" style={{ marginLeft: "auto" }} onClick={() => {
-                  const next = { ...(top.props.colors as Record<string, unknown>) };
-                  delete next[field];
-                  onChange(setProps(spec, root, { colors: Object.keys(next).length ? next : null }), "a field's colours let go by hand");
-                }}>Let go</Button>
-              </div>
-            ))}
-          </div>
-        </Row>
-      )}
-      {release && (
-        <Row label="Ontology release" testid="setup-release">
-          <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>Its modules read release {release}, the one it was composed against.</span>
-        </Row>
-      )}
-      {data && <div data-testid="setup-data" style={{ padding: "4px 8px 0" }}>{data}</div>}
-      <Row label="What it holds">
-        {/* one line of what it holds, the pieces each a line of the layout */}
-        <div className="aug-fs-sm" data-testid="setup-holds" style={{ color: "var(--t2)", lineHeight: 1.6 }}>
-          {holds.filter(([, n]) => n > 0).map(([what, n]) => `${what} ${n}`).join(" · ") || "Nothing yet"}
-        </div>
-        {onOpenLayout && (
-          <Button size="xs" variant="ghost" data-testid="setup-open-layout" onClick={onOpenLayout} style={{ alignSelf: "flex-start" }}>
-            Open the layout · {lines} {lines === 1 ? "line" : "lines"}
-          </Button>
-        )}
-      </Row>
-      <div className="aug-fs-xs" style={{ padding: "14px 14px 10px", color: "var(--t3)", lineHeight: 1.5 }}>
-        Keys: ⌘Z undo · ⇧⌘Z redo · Delete takes off · ⌘D duplicates · Esc lets go
-      </div>
-    </div>
-  );
-}
-
 // ── the panel ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function PieceSetup({ spec, selected, onChange, connectionId, schema, cardTitle, entityTitle, cardSetup, cardChart, cardSql, onOpenLayout, cardDates, cardHolds, release, dataList }: {
+export function PieceSetup({ spec, selected, onChange, connectionId, schema, cardTitle, entityTitle, cardSetup, cardChart, cardSql, cardDates, cardHolds, release }: {
   spec: DashboardSpec;
-  /** With nothing chosen, the canvas's queries, values and sets (the Variables pane's list). */
-  dataList?: ReactNode;
   /** The ontology release its pieces read, when it is the one the dashboard was composed against. */
   release?: string | null;
   /** v17 — what a placed card holds that its panel offers to draw: number columns, and fields whose values it colours. */
   cardHolds?: (cardId: string) => CardHolds;
   /** v15 — each placed card and the date the period cuts it by, for the Period piece's setup. */
   cardDates?: () => CardDate[];
-  /** Open the layout pane, folded away by default (the dashboards study, R7, 2026-11-18). */
-  onOpenLayout?: () => void;
   selected: string | null;
   onChange: Change;
   connectionId: string;
@@ -1326,7 +1245,7 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
   const entity = el && (own || SET_READERS.includes(el.type as PieceName))
     ? (!own && read && !isRefused(read) ? read.entity : String(el.props.entity ?? "")) : undefined;
   const ef = useEntityFields(entity, connectionId, schema);
-  if (!selected || !el) return <DashboardSetup spec={spec} onChange={onChange} onOpenLayout={onOpenLayout} release={release} data={dataList} />;
+  if (!selected || !el) return null;
   const k = selected;
   const p = el.props as Props;
   const set = (patch: Props, note: string) => onChange(setProps(spec, k, patch), note);
@@ -1348,7 +1267,37 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
         <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis" }}>{title || kind}</div>
       </div>
       {el.type === "Cockpit" && (
-        <Row label="Name"><Words label="Name" value={String(p.title ?? "")} max={MAX_TITLE} onSave={v => onChange(rename(spec, k, v), "renamed by hand")} /></Row>
+        <>
+          <Row label="Name"><Words label="Name" value={String(p.title ?? "")} max={MAX_TITLE} onSave={v => onChange(rename(spec, k, v), "renamed by hand")} /></Row>
+          {/* what the app keeps of its own, opened from its line in the layout: with nothing chosen there is no panel since
+              2026-12-04 ("Only viz editor should appear here once a module is selected") */}
+        {Object.keys((p.colors ?? {}) as object).length > 0 && (
+          <Row label="Colours kept" testid="setup-kept-colors" hint="Every card colouring by one of these fields shows each value in its colour. Choose a card to change them.">
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              {Object.entries(p.colors as Record<string, Record<string, number>>).map(([field, values]) => (
+                <div key={field} className="aug-fs-sm" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                  <span style={{ color: "var(--t2)" }}>{words(field)}</span>
+                  {Object.entries(values).map(([value, n]) => (
+                    <span key={value} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <span aria-hidden style={{ width: 10, height: 10, borderRadius: 2, background: `var(--chart-${n})` }} />{value}
+                    </span>
+                  ))}
+                  <Button size="xs" variant="ghost" style={{ marginLeft: "auto" }} onClick={() => {
+                    const next = { ...(p.colors as Record<string, unknown>) };
+                    delete next[field];
+                    onChange(setProps(spec, k, { colors: Object.keys(next).length ? next : null }), "a field's colours let go by hand");
+                  }}>Let go</Button>
+                </div>
+              ))}
+            </div>
+          </Row>
+        )}
+        {release && (
+          <Row label="Ontology release" testid="setup-release">
+            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>Its modules read release {release}, the one it was composed against.</span>
+          </Row>
+        )}
+        </>
       )}
       {el.type === "Tab" && (
         <Row label="Label"><Words label="Label" value={String(p.label ?? "")} max={MAX_LABEL} onSave={v => onChange(rename(spec, k, v), "a tab renamed by hand")} /></Row>
