@@ -98,7 +98,7 @@ export function LookPanel() {
           <div role="radiogroup" aria-label="Preset" style={{ display: "flex", gap: 6 }}>
             {PRESET_NAMES.map(name => (
               <Tooltip key={name} content={PRESET_SAID[name]}>
-                <Button variant={preset === name ? "secondary" : "outline"} size="xs" role="radio"
+                <Button variant={preset === name ? "secondary" : "outline"} aria-pressed={preset === name} size="xs" role="radio"
                   aria-checked={preset === name} onClick={() => chooseLook(PRESETS[name])}>
                   {PRESET_WORD[name]}
                 </Button>

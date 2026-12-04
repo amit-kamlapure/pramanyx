@@ -350,7 +350,7 @@ function Doors({ connId, schema, onStaged, knowledgeConns }: {
       background: "var(--bg-2)", padding: 12 }}>
       <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 10 }}>
         {DOORS.filter(d => d.id !== "wiki" || knowledgeConns.length > 0).map(d => (
-          <Button key={d.id} size="xs" variant={door === d.id ? "secondary" : "ghost"}
+          <Button key={d.id} size="xs" variant={door === d.id ? "secondary" : "ghost"} aria-pressed={door === d.id}
             onClick={() => { setDoor(d.id); setErr(""); setNote(""); }}>
             <Icon name={d.icon} size={12} /> {d.word}
           </Button>

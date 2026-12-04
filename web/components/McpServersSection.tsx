@@ -242,7 +242,7 @@ export function McpServersSection() {
         borderRadius: "var(--r-chip)" }}>
         {(["http", "stdio"] as const).map(m => (
           <Button key={m} size="xs" className="aug-fs-xs"
-            variant={transport === m ? "secondary" : "ghost"}
+            variant={transport === m ? "secondary" : "ghost"} aria-pressed={transport === m}
             onClick={() => setTransport(m)}>
             {m === "http" ? "URL" : "Local process"}
           </Button>
@@ -259,7 +259,7 @@ export function McpServersSection() {
               borderRadius: "var(--r-chip)" }}>
             {([["signin", "Sign in"], ["key", "API key"], ["none", "None"]] as const).map(([m, label]) => (
               <Button key={m} size="xs" className="aug-fs-xs"
-                variant={access === m ? "secondary" : "plain"}
+                variant={access === m ? "secondary" : "plain"} aria-pressed={access === m}
                 onClick={() => setAccess(m)}>
                 {label}
               </Button>

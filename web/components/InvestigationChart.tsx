@@ -73,7 +73,7 @@ export function InvestigationChart({ columns, rows, title, controlled, typeOverr
       onChartTypeChange={controlled ? undefined : setOverride}
       actions={controlled ? undefined : (
         <Button
-          variant={showLabels ? "secondary" : "ghost"} size="icon-xs"
+          variant={showLabels ? "secondary" : "ghost"} aria-pressed={showLabels} size="icon-xs"
           onClick={() => setShowLabels(s => !s)}
           title={showLabels ? "Hide data labels" : "Show data labels"}
         >

@@ -329,7 +329,7 @@ export function QuerySetup({ connectionId, card, onKept, onClose, values = NO_VA
       <Row label="Shown as" testid="query-shown-as">
         <div role="radiogroup" aria-label="Shown as" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4 }}>
           {SHOWN.map(o => (
-            <Button key={o.value} size="xs" role="radio" aria-checked={setup.as === o.value} variant={setup.as === o.value ? "secondary" : "ghost"}
+            <Button key={o.value} size="xs" role="radio" aria-checked={setup.as === o.value} variant={setup.as === o.value ? "secondary" : "ghost"} aria-pressed={setup.as === o.value}
               data-testid="query-shown" onClick={() => shownAs(o.value)} style={{ flexDirection: "column", height: "auto", padding: "6px 0", gap: 3 }}>
               <Icon name={o.icon} size={14} />{o.label}
             </Button>

@@ -142,13 +142,13 @@ export function SchedulePopover({
         <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
           {CRON_PRESETS.map(p => (
             <Button key={p.cron} size="xs" className="aug-fs-ui"
-              variant={!customCron && cron === p.cron ? "secondary" : "ghost"}
+              variant={!customCron && cron === p.cron ? "secondary" : "ghost"} aria-pressed={!customCron && cron === p.cron}
               onClick={() => { setCron(p.cron); setCustomCron(false); }}>
               {p.label}
             </Button>
           ))}
           <Button size="xs" className="aug-fs-ui"
-            variant={customCron ? "secondary" : "ghost"}
+            variant={customCron ? "secondary" : "ghost"} aria-pressed={customCron}
             onClick={() => setCustomCron(true)}>
             Cron…
           </Button>

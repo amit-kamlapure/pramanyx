@@ -3337,7 +3337,7 @@ export function BriefingPanel({
                   >{explorerPending === "Stopping…" ? "Stopping…" : "Stop"}</Button>
                 )}
                 {/* PX-6 — the scheduled-delivery door. */}
-                <Button variant={showSchedule ? "secondary" : "ghost"} size="xs"
+                <Button variant={showSchedule ? "secondary" : "ghost"} aria-pressed={showSchedule} size="xs"
                   onClick={() => setShowSchedule(s => !s)}>Schedule</Button>
                 {/* The canvas (B1) — the Briefing's switches: a person's own view of the platform's Briefing. */}
                 <Button variant={sectionsOpen ? "secondary" : "ghost"} size="xs" data-testid="briefing-sections-open"

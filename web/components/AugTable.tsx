@@ -425,7 +425,7 @@ export function SqlResultTable({
       {rows.length > 0 && (
         <div className="flex items-center gap-2">
           {showToggle && (<Button
-            variant={showTotals ? "secondary" : "outline"} size="xs"
+            variant={showTotals ? "secondary" : "outline"} aria-pressed={showTotals} size="xs"
             onClick={() => setShowTotals(v => !v)}
             title="Show a totals row summing numeric columns"
           >

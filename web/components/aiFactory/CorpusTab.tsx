@@ -135,7 +135,7 @@ function DatasetInspector({ kinds }: { kinds: string[] }) {
       <div style={{ ...ROW, gap: 6 }}>
         <span className="aug-fs-xs" style={MUTED}>Inspect a corpus:</span>
         {kinds.map(k => (
-          <Button key={k} size="xs" variant={kind === k ? "secondary" : "ghost"} onClick={() => inspect(k)}>
+          <Button key={k} size="xs" variant={kind === k ? "secondary" : "ghost"} aria-pressed={kind === k} onClick={() => inspect(k)}>
             {keyToWords(k)}
           </Button>
         ))}

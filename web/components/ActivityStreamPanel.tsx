@@ -144,10 +144,10 @@ export function ActivityStreamPanel({ onOpenTrace, filter, range }: {
       {/* ── filter bar: kinds come from the data ── */}
       <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "12px 20px 14px",
         flexWrap: "wrap" }}>
-        <Button variant={kindFilter === null ? "secondary" : "ghost"} size="xs"
+        <Button variant={kindFilter === null ? "secondary" : "ghost"} aria-pressed={kindFilter === null} size="xs"
           onClick={() => setKindFilter(null)}>all</Button>
         {Object.entries(kinds).map(([k, n]) => (
-          <Button key={k} variant={kindFilter === k ? "secondary" : "ghost"} size="xs"
+          <Button key={k} variant={kindFilter === k ? "secondary" : "ghost"} aria-pressed={kindFilter === k} size="xs"
             onClick={() => setKindFilter(kindFilter === k ? null : k)}>
             {k} · {compactNumber(n)}
           </Button>
@@ -163,7 +163,7 @@ export function ActivityStreamPanel({ onOpenTrace, filter, range }: {
             routine checks shown · hide
           </Button>
         )}
-        <Button variant={errorsOnly ? "secondary" : "ghost"} size="xs"
+        <Button variant={errorsOnly ? "secondary" : "ghost"} aria-pressed={errorsOnly} size="xs"
           onClick={() => setErrorsOnly(v => !v)}>errors only</Button>
         <StatusChip hue={live ? "positive" : "muted"} strength="soft"
           title={live ? "SSE tail connected" : "stream down — polling every 15s"}>

@@ -32,7 +32,7 @@ export function PinStrip({ pin, spec, busy, onRepin }: {
   const pieceWords = (keys: string[]) => [...new Set(keys.map(k => kindWord(elements[k]?.type) || "piece"))].join(", ");
   const now = pin.current ? `release ${numberOf(pin.current)}` : "no release";
   const repin = onRepin && pin.current && (
-    <Button size="xs" variant={pin.changes.length ? "secondary" : "ghost"} disabled={busy} data-testid="dashboard-repin"
+    <Button size="xs" variant={pin.changes.length ? "secondary" : "ghost"} aria-pressed={pin.changes.length > 0} disabled={busy} data-testid="dashboard-repin"
       title={`Keep this dashboard as it is, composed against ${now}`} onClick={onRepin}>
       {pin.pinned ? `Re-pin to ${now}` : `Pin to ${now}`}
     </Button>

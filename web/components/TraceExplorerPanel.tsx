@@ -174,7 +174,7 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
                 live at 53 of 73, the oldest four days old. */}
             {([["", "All"], ["ok", "OK"], ["error", "Failed"], ["unfinished", "No result"]] as const)
               .map(([value, label]) => (
-                <Button key={label} variant={(filters.status ?? "") === value ? "secondary" : "ghost"}
+                <Button key={label} variant={(filters.status ?? "") === value ? "secondary" : "ghost"} aria-pressed={(filters.status ?? "") === value}
                   size="sm" className="aug-fs-xs"
                   onClick={() => setFilters(f => ({ ...f, status: value || undefined }))}>
                   {label}
@@ -504,7 +504,7 @@ export function TraceView({ traceId, answer = "" }: {
                 background: "var(--bg-1)" }}>
                 {([["flow", "Flow"], ["timeline", "Waterfall"], ["events", "Events"],
                    ["logs", "Logs"], ["feedback", "Feedback"]] as const).map(([key, label]) => (
-                  <Button key={key} variant={tab === key ? "secondary" : "ghost"} size="xs"
+                  <Button key={key} variant={tab === key ? "secondary" : "ghost"} aria-pressed={tab === key} size="xs"
                     onClick={() => setTab(key)}>{label}</Button>
                 ))}
               </div>

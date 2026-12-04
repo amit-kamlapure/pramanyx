@@ -510,7 +510,7 @@ export function ResultsPanel({
   const filtersVisible = showFilters || filters.length > 0;
   const headerIcon = (name: Parameters<typeof Icon>[0]["name"], title: string,
     onClick: () => void, active = false, testid?: string) => (
-    <Button variant={active ? "secondary" : "soft"} size="xs" title={title} aria-label={title}
+    <Button variant={active ? "secondary" : "soft"} aria-pressed={active} size="xs" title={title} aria-label={title}
       onClick={onClick} data-testid={testid}>
       <Icon name={name} size={14} />
     </Button>

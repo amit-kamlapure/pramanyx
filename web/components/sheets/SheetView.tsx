@@ -548,11 +548,11 @@ export function SheetView({ sheetId, onBack, onOpen, asReference = false }: {
         onDone={() => setPop("")} onChanged={() => void readDefinition()} />}
       <SheetOntologyButton sheetId={sheet.id} sheetName={sheet.name} editable={editable} narrow={narrow} />
       {editable && (
-        <Button variant={panel === "combine" ? "secondary" : "outline"} size="sm"
+        <Button variant={panel === "combine" ? "secondary" : "outline"} aria-pressed={panel === "combine"} size="sm"
           onClick={() => setPanel(panel === "combine" ? "" : "combine")}><Icon name="link" /> Combine</Button>
       )}
       {/* the one conversation, beside the sheet: the Ask panel, asking about this sheet and the view on screen */}
-      <Button variant={askingHere ? "secondary" : "outline"} size="sm" data-testid="sheet-ask"
+      <Button variant={askingHere ? "secondary" : "outline"} aria-pressed={askingHere} size="sm" data-testid="sheet-ask"
         onClick={() => (askingHere ? hideAskPanel() : openAskPanelOn("sheets"))}><Icon name="chat" /> Ask</Button>
     </span>
   );

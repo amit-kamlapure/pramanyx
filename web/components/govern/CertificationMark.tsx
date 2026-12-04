@@ -77,8 +77,8 @@ export function CertificationMark({ target, initial, compact = false, menu = fal
       )}
       {open && (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <Button size="xs" variant={status === "certified" ? "secondary" : "ghost"} onClick={() => setStatus("certified")}>Certified</Button>
-          <Button size="xs" variant={status === "deprecated" ? "secondary" : "ghost"} onClick={() => setStatus("deprecated")}>Deprecated</Button>
+          <Button size="xs" variant={status === "certified" ? "secondary" : "ghost"} aria-pressed={status === "certified"} onClick={() => setStatus("certified")}>Certified</Button>
+          <Button size="xs" variant={status === "deprecated" ? "secondary" : "ghost"} aria-pressed={status === "deprecated"} onClick={() => setStatus("deprecated")}>Deprecated</Button>
           <Input aria-label="Why" value={why} onChange={(e) => setWhy(e.target.value)} style={{ width: 260 }}
             placeholder={status === "deprecated" ? "Why, and what to use instead (required)" : "Why (optional)"} />
           <Button size="xs" disabled={busy || (status === "deprecated" && !why.trim())} onClick={() => void save(status)}>Save</Button>

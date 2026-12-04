@@ -11,17 +11,18 @@ function Input({ className, style, size: _size, color: _color, bespoke, leading,
     size?: number; color?: string; bespoke?: boolean; leading?: React.ReactNode;
     /** At the field's right end, inside it — a search's clear. */
     trailing?: React.ReactNode;
-    /** "soft": a faint fill and no outline, for a field on a quiet surface (the SQL Editor's catalog search, 2026-11-20). */
+    /** "soft": once a faint fill with no outline (2026-11-20); since 2026-12-04 every field is the same outline on the one
+     *  surface — no grey slab — and the name is kept so its callers need not change. */
     variant?: "surface" | "soft";
   }) {
-  // Soft when asked, and by default for a field that is not a form's — a toolbar's search, a rename in place
-  // (2026-11-20, borders are the exception); a form's field keeps its edge, where the eye looks for what to fill in.
+  // Every field is an outline on the ground it stands on (the user, 2026-12-04: "There are no boxes with grey background"):
+  // Radix's surface variant, its surface colour taken away in the theme (pramanyx-v2/theme/tokens-v2.css).
+  void variant
   return (
     <TextField.Root data-slot="input" data-field={bespoke ? undefined : "form"} size={bespoke ? "1" : "2"}
       className={bespoke ? className : fieldClass(className)} style={bespoke ? style : fieldStyle(style)}
       {...(value !== undefined ? { value: value as string | number } : {})}
       {...(defaultValue !== undefined ? { defaultValue: defaultValue as string | number } : {})}
-      {...(variant === "soft" || (bespoke && variant === undefined) ? { variant: "soft" as const, color: "gray" as const } : {})}
       {...(props as Record<string, unknown>)}>
       {leading != null && <TextField.Slot>{leading}</TextField.Slot>}
       {trailing != null && trailing !== false && <TextField.Slot side="right">{trailing}</TextField.Slot>}
