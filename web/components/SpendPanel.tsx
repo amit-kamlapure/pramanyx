@@ -23,6 +23,7 @@
  *    reads is named as that, not counted as an alarm.
  */
 
+import { pressKeys } from "@/lib/pressable";
 import React, { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import {
   deleteUsageCap, downloadAuditFeed, getAuditFeed, getConnections, getCostSql, getOrgAllows, getRouteMix,
@@ -484,7 +485,7 @@ function GovernanceCard() {
               {f.sub && <span className="aug-fs-sm" style={{ ...muted, marginLeft: 6 }}>{f.sub}</span>}
             </span>
             <span style={{ color: "var(--t2)", textAlign: "right", minWidth: 36, ...tabular }}>{formatCount(f.count)}</span>
-            {f.tone === "amber" ? <Button size="xs" variant="secondary" onClick={() => view(f)}>View</Button> : <span />}
+            {f.tone === "amber" ? <Button size="xs" variant="secondary" onClick={() => view(f)} aria-label={`View ${f.title}`}>View</Button> : <span />}
           </div>
         ))}
       {full && feed && (
@@ -530,7 +531,8 @@ function FeedRow({ ev }: { ev: AuditFeedEvent }) {
   return (
     <>
       <tr style={{ borderBottom: "1px solid var(--b0)", cursor: hasDetail ? "pointer" : "default" }}
-        onClick={() => hasDetail && setOpen(o => !o)} data-testid="governance-feed-row">
+        onClick={() => hasDetail && setOpen(o => !o)} {...pressKeys(hasDetail && (() => setOpen(o => !o)))}
+        aria-expanded={hasDetail ? open : undefined} data-testid="governance-feed-row">
         <td style={{ ...cell, color: "var(--t3)", ...tabular }}>{formatTimestamp(ev.at, "short")}</td>
         <td style={{ ...cell, color: "var(--t3)" }}>{ev.category.replace(/_/g, " ")}</td>
         <td style={{ ...cell, color: "var(--t3)", fontFamily: "var(--font-mono)" }}>{ev.kind}</td>

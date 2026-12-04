@@ -107,7 +107,7 @@ const GRID_PADDING = { top: 14, bottom: 10, left: 4, right: 6 };
 /** A grid's values written on its cells: the page's ink on the dark of the ramp, the ground's on its bright end. */
 function cellLabels(field: string, format: string | undefined): Record<string, unknown> {
   // a cell with no value (a month not reached yet) says nothing — never "null"
-  return { mark: { type: "text", fontSize: 10 }, transform: [{ filter: { field, valid: true } }],
+  return { mark: { type: "text", fontSize: 11 }, transform: [{ filter: { field, valid: true } }],
     encoding: { text: { field, type: "quantitative", ...(format ? { format } : {}) } } };
 }
 
@@ -160,7 +160,7 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
       const layers: Record<string, unknown>[] = [{ mark: { type: "point", tooltip: true }, encoding: { ...lit(label ?? catCols[0]) } }];
       if (ex?.label_points && label) {
         layers.push({
-          mark: { type: "text", align: "left", dx: 6, dy: -4, fontSize: 10 },
+          mark: { type: "text", align: "left", dx: 6, dy: -4, fontSize: 11 },
           encoding: { text: { field: label, type: "nominal" } },
         });
       }

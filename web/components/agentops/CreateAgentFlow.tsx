@@ -319,7 +319,7 @@ export function CreateAgentFlow({ onCreated, onCancel, onSaved, inDialog = false
             </Field>
             <Field label="What should it answer?"
               hint="Plain words. Name the decisions it should support, not the tables.">
-              <Textarea rows={3} value={description}
+              <Textarea aria-label="What should it answer?" rows={3} value={description}
                 onChange={e => setDescription(e.target.value)}
                 placeholder="e.g. Answer questions about order volume and returns for the retail team, and always flag when a day is still partial."
                 style={{ width: "100%", maxWidth: 640 }} />
@@ -438,13 +438,13 @@ export function CreateAgentFlow({ onCreated, onCancel, onSaved, inDialog = false
         <>
           <Section title="Name it">
             <Field label="Name" hint="Appears in its answers — the agent is told who it is.">
-              <Input value={name} maxLength={120} autoFocus
+              <Input aria-label="Name" value={name} maxLength={120} autoFocus
                 onChange={e => setName(e.target.value)}
                 placeholder="e.g. Retention Analyst" style={{ width: "100%", maxWidth: 420 }} />
             </Field>
             <Field label="What it is for"
               hint="One line. Other agents read this when deciding whether to hand it a question — never the instructions.">
-              <Input value={purpose} maxLength={240}
+              <Input aria-label="What it is for" value={purpose} maxLength={240}
                 onChange={e => setPurpose(e.target.value)}
                 placeholder="e.g. Churn and retention questions for the subscriptions team"
                 style={{ width: "100%", maxWidth: 560 }} />
@@ -503,7 +503,7 @@ export function CreateAgentFlow({ onCreated, onCancel, onSaved, inDialog = false
               hint={template
                 ? `Prefilled from the ${template.name} pack — edit freely, it is only a starting stance.`
                 : "Standing instructions, prepended to every answer this agent gives."}>
-              <Textarea value={instructions} rows={8} maxLength={8000}
+              <Textarea aria-label="Instructions" value={instructions} rows={8} maxLength={8000}
                 onChange={e => setInstructions(e.target.value)}
                 placeholder="What this agent is for, what it should prioritise, how it should present findings."
                 style={{ width: "100%", resize: "vertical" }} />

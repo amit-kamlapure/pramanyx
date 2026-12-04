@@ -29,6 +29,7 @@
  * re-draws them over that set, and an incompatible pick degrades rather than throws
  * (the card's own rule).
  */
+import { pressKeys } from "@/lib/pressable";
 import { Suspense, lazy, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { countNoun, formatCount, formatSeconds, formatTableNumber, formatTimestamp, utcDayWords } from "@/lib/format";
 import { ResultsGrid, type ResultColumnFilters } from "@/components/query/ResultsGrid";
@@ -829,7 +830,7 @@ export function ResultsPanel({
                   const pr = profileColumn(rawRows, i, type);
                   const show = (v: unknown) => (typeof v === "number" ? formatTableNumber(v) : v == null ? "—" : String(v));
                   return (
-                    <tr key={k} data-testid="results-profile-row" onClick={() => inspectColumn(i)} style={{ cursor: "pointer" }}>
+                    <tr key={k} data-testid="results-profile-row" onClick={() => inspectColumn(i)} {...pressKeys(() => inspectColumn(i))} style={{ cursor: "pointer" }}>
                       <td className="aug-mono" style={{ color: "var(--t1)" }}>{c}</td>
                       <td>{type || "—"}</td>
                       <td className="num">{formatCount(pr.empty)}</td>
@@ -876,7 +877,7 @@ export function ResultsPanel({
               <thead className="aug-fs-xs"><tr><th>#</th><th>Statement</th><th className="num">Rows</th><th className="num">Took</th><th>Outcome</th></tr></thead>
               <tbody>
                 {results.map((r, i) => (
-                  <tr key={`log-${i}`} data-testid="results-log-row" onClick={() => onResultIdx(i)}
+                  <tr key={`log-${i}`} data-testid="results-log-row" onClick={() => onResultIdx(i)} {...pressKeys(results.length > 1 && (() => onResultIdx(i)))}
                     style={{ cursor: results.length > 1 ? "pointer" : undefined, background: i === resultIdx ? "var(--bg-sel)" : undefined }}>
                     <td className="num">{formatCount(i + 1)}</td>
                     <td className="aug-mono" style={{ maxWidth: 520, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}

@@ -64,15 +64,17 @@ function del(path: string)                   { return apiFetch(path, { method: "
 
 // ── Shared pieces ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-function Input({ value, onChange, placeholder, multiline, hint, mono, label }: {
+function Input({ value, onChange, placeholder, multiline, hint, mono, label, ariaLabel }: {
   value: string; onChange: (v: string) => void; placeholder?: string;
   multiline?: boolean; hint?: string; mono?: boolean; label?: string;
+  /** The field's name when nothing on screen beside it says it (a dialog whose title does). */
+  ariaLabel?: string;
 }) {
   const mono_ = mono ? { fontFamily: "var(--font-mono)" } : undefined;
   const field = multiline
-    ? <Textarea rows={3} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} aria-label={label}
+    ? <Textarea rows={3} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} aria-label={label ?? ariaLabel}
         style={{ width: "100%", ...mono_ }} />
-    : <UiInput value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} aria-label={label}
+    : <UiInput value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} aria-label={label ?? ariaLabel}
         style={{ width: "100%", ...mono_ }} />;
   if (!label && !hint) return field;
   return (
@@ -288,7 +290,7 @@ function AnnotationsTab({ connId, scopeTable }: { connId: string; scopeTable: st
 
       <FormDialog open={!!editingTable} title={`Edit ${editingColumn ? `${editingTable}.${editingColumn}` : editingTable ?? ""}`}
         onClose={() => { setEditingTable(null); setEditingColumn(null); }} onSave={saveEdit} saving={saving} error="" width="440px">
-        <Input value={editDesc} onChange={setEditDesc} placeholder="Business description" multiline />
+        <Input value={editDesc} onChange={setEditDesc} placeholder="Business description" ariaLabel="Business description" multiline />
       </FormDialog>
     </Page>
   );

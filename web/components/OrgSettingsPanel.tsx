@@ -416,7 +416,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
               </Field>
             </div>
             <Note>What the Explorer spends on its own each month, across every connection. Empty = no budget.</Note>
-            <Details>
+            <Details about="the exploration budget">
               A connection may set its own in the Catalog; the tighter holds, and a held run says so. A person&apos;s own
               Start is capped at what is left, and once it is spent asks before it runs.
             </Details>
@@ -444,7 +444,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
               )}
             </div>
             <Note>None by default: an answer&apos;s shapes and points are drawn on a blank ground, and its rows never leave.</Note>
-            <Details>
+            <Details about="the base map">
               With a base map, each viewer&apos;s browser fetches the map squares they look at from that tile server, so
               which squares are viewed leave this install. OpenFreeMap is free and needs no key, sets no cookies and keeps
               no IP addresses in its logs; its data is © OpenStreetMap contributors, credited under every map.

@@ -15,6 +15,7 @@
  *
  * Pure/presentational (no data fetching, no interaction state).
  */
+import { pressable } from "@/lib/pressable";
 import type { ReactNode } from "react";
 import { Sparkline } from "@/components/brief/Sparkline";
 
@@ -70,7 +71,8 @@ export function StatTile({
     <div
       className="aug-tile"
       data-open={open ? "true" : undefined}
-      onClick={onClick}
+      {...pressable(onClick)}
+      aria-expanded={onClick && expandable ? open : undefined}
       title={title}
       style={{
         position: "relative", flex: `1 1 ${flexBasis}px`, minWidth,

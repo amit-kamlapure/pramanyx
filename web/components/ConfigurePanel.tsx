@@ -120,7 +120,7 @@ function AboutTab({
     <div className="flex-1 overflow-y-auto p-4 space-y-5">
       <div>
         <p className="aug-label mb-2">Data Canvas name</p>
-        <Input
+        <Input aria-label="Data Canvas name"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Data Canvas name"
@@ -129,7 +129,7 @@ function AboutTab({
 
       <div>
         <p className="aug-label mb-2">Description</p>
-        <Textarea
+        <Textarea aria-label="Description"
           value={desc}
           onChange={(e) => setDesc(e.target.value)}
           rows={4}
@@ -367,7 +367,7 @@ function DataTab({
             </Button>
           </div>
         </div>
-        <Input
+        <Input aria-label="Filter tables"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           placeholder="Filter tables…"

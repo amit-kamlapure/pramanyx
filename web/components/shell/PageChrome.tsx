@@ -189,6 +189,8 @@ export function PageHeader({ place, fallbackTitle }: {
   if (spec.bare) {
     return (
       <div className="aug-page-chrome aug-page-chrome-bare">
+        {/* a bare page draws no title, but it still has one for a screen reader */}
+        {title && <h1 className="sr-only">{title}</h1>}
         <div className="aug-bare-row">
           <div className="aug-page-toolbar" ref={toolbarRef} />
           <div className="aug-title-actions" ref={actionsRef} />

@@ -37,7 +37,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { toast } from "@/components/ui/toast";
-import { FILTER_DEFAULT_PX, FILTER_WIDTH, GRADE, LIMITS, type GridKind } from "@/lib/dashboards/catalog";
+import { FILTER_DEFAULT_PX, FILTER_WIDTH, GRADE, GRID, LIMITS, type GridKind } from "@/lib/dashboards/catalog";
 import {
   addSectionInside, canMove, duplicate, inColumns, moveWithin, outline, sectionsOf, setFilterWidth, setSectionWidth, splitSection, takeOffAll,
   type Box, type DashboardDataset, type DashboardSpec, type Side,
@@ -294,6 +294,42 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
     if (at) placing?.onPlaced({ ...at.ghost, measured: at.el ? measureSection(at.el) : {}, ...(c.piece ? { piece: c.piece } : {}) });
   };
   const pickUp = (c: Carried) => { carry(c); placing?.onArm?.(c.kind); };
+  // the keyboard's way to the same place (the unslop audit, 2026-12-04: a box could be set down only by a pointer): the
+  // layer takes focus while a box is carried, the box starts at the first free spot of the first section, the arrows move
+  // it a grid cell at a time — past a placed piece as the pointer's box does, never onto it — and Enter sets it down
+  const sectionGrid = (key: string) => page.current?.querySelector<HTMLElement>(`section[data-key="${CSS.escape(key)}"] > [data-columns]`) ?? null;
+  const keyGhost = (): NonNullable<PlacementView["ghost"]> | null => {
+    if (ghost) return ghost;
+    const first = page.current?.querySelector<HTMLElement>("section[data-key] > [data-columns]");
+    const r = first?.getBoundingClientRect();
+    return (r ? cellUnder(r.left + 1, r.top + 1) : cellUnder(0, 0))?.ghost ?? null;
+  };
+  const onPlaceKey = (e: React.KeyboardEvent) => {
+    const at = keyGhost();
+    if (!at) return;
+    const step: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (step[e.key]) {
+      e.preventDefault();
+      const [dx, dy] = step[e.key];
+      const x = Math.min(Math.max(1, at.x + dx), GRID.columns - Math.min(at.w, GRID.columns) + 1);
+      const y = Math.max(1, at.y + dy);
+      const el = sectionGrid(at.section);
+      // moving up into a piece goes above it no further than the rows above it allow; down, past it
+      const spot = el ? freeSpot({ x, y, w: at.w, h: at.h }, Object.values(measureSection(el))) : { x, y };
+      setGhost({ ...at, x: spot.x, y: dy < 0 && spot.y > at.y ? at.y : spot.y });
+      return;
+    }
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      const el = sectionGrid(at.section);
+      const piece = carriedNow()?.kind === placingKind ? carriedNow()?.piece : undefined;
+      carry(null);
+      setGhost(null);
+      placing?.onPlaced({ ...at, measured: el ? measureSection(el) : {}, ...(piece ? { piece } : {}) });
+    }
+  };
+  const placeLayer = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (placingKind) placeLayer.current?.focus({ preventScroll: true }); }, [placingKind]);
   const view = useMemo<PlacementView | null>(() => (placing ? { ghost, box: placing.box, onBox: placing.onBox } : null), [placing, ghost]);
   const [room, setRoom] = useState({ width: 0, height: 0 });
   const [whole, setWhole] = useState(false);
@@ -555,7 +591,10 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
               </div>
               {placingKind && (
                 // over the whole page while a box is carried: it follows the pointer, a click sets it down, Esc lets it go
-                <div data-testid="place-layer" aria-label={`${PLACE_WORDS[placingKind]}: click where it goes · Esc lets it go`} role="application"
+                <div data-testid="place-layer" ref={placeLayer} tabIndex={0} onKeyDown={onPlaceKey}
+                  // only when the keyboard brought it here: a pointer's box keeps following the pointer, as it did
+                  onFocus={e => { if (!ghost && e.currentTarget.matches(":focus-visible")) setGhost(keyGhost()); }}
+                  aria-label={`${PLACE_WORDS[placingKind]}: click where it goes, or move it with the arrow keys and press Enter · Esc lets it go`} role="application"
                   title={`${PLACE_WORDS[placingKind]}: click where it goes · Esc lets it go`}
                   // the page and twelve rows under it: a box goes below the last piece as readily as beside it
                   style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: -GRADE * PLACE_BELOW * scale, zIndex: 20, cursor: "crosshair" }}
@@ -569,7 +608,10 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
                     carry(null);
                     setGhost(null);
                     placing?.onPlaced({ ...at.ghost, measured: at.el ? measureSection(at.el) : {}, ...(piece ? { piece } : {}) });
-                  }} />
+                  }}>
+                  {/* where the box is, said to a reader who cannot see it */}
+                  <span className="sr-only" aria-live="polite">{ghost ? `Column ${ghost.x}, row ${ghost.y}` : ""}</span>
+                </div>
               )}
             </div>
             {/* room under the dashboard, so the floating toolbar never covers its last row */}

@@ -244,7 +244,9 @@ export function QueryViewPiece({ label, answer, error, reading, waiting, shown, 
           const i = key != null && /^\d+$/.test(key) ? Number(key) : -1;
           if (i >= 0 && rows[i]) onClick(rows[i][0], Object.fromEntries(names.map((n, j) => [n, rows[i][j]])));
         } : undefined} style={{ cursor: onClick ? "pointer" : undefined, minHeight: 0, flex: 1 }}>
-          <TableIn columns={names} rows={rows} signals={viz.signals ?? null} units={answer?.units ?? null} />
+          <TableIn columns={names} rows={rows} signals={viz.signals ?? null} units={answer?.units ?? null}
+            // the keyboard's way to the same pick: Enter on a row (the click above reads the row it lands on)
+            onRowPick={onClick ? i => { if (rows[i]) onClick(rows[i][0], Object.fromEntries(names.map((n, j) => [n, rows[i][j]]))); } : undefined} />
         </div>
         {foot}
       </div>
@@ -294,14 +296,15 @@ function EngineChartIn({ grid, viz, foot, onClick }: {
 
 /** A table that scrolls inside the room its cell gives it — never past the piece's own edge (2026-12-02: a cohort's
  *  rows ran over the canvas below a fixed 600px). */
-function TableIn({ columns, rows, signals, units }: {
+function TableIn({ columns, rows, signals, units, onRowPick }: {
   columns: string[]; rows: (string | number | boolean | null)[][]; signals: VizConfig["signals"] | null; units: Record<string, string> | null;
+  onRowPick?: (row: number) => void;
 }) {
   const [room, size] = useMeasured<HTMLDivElement>();
   const height = Math.max(120, Math.floor(size.height || 320));
   return (
     <div ref={room} style={{ height: "100%", minHeight: 120, overflow: "hidden" }}>
-      <SqlResultTable columns={columns} rows={rows} maxHeight={height} signals={signals ?? null} columnUnits={units} />
+      <SqlResultTable columns={columns} rows={rows} maxHeight={height} signals={signals ?? null} columnUnits={units} onRowPick={onRowPick} />
     </div>
   );
 }

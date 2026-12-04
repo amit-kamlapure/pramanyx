@@ -984,7 +984,7 @@ function AgentBenchmark({ agent, onChanged, onError }: {
               )}
               {certifying?.id === c.id && (
                 <>
-                  <Textarea rows={3} value={certifying.sql}
+                  <Textarea aria-label="The reference SQL you certify" rows={3} value={certifying.sql}
                     placeholder="The reference SQL you certify (read-only)"
                     onChange={e => setCertifying({ id: c.id, sql: e.target.value })} />
                   <span style={{ display: "flex", gap: 6 }}>

@@ -192,7 +192,7 @@ export function ParamBar({
                 <Icon name="bolt" size={11} /> {value}
               </Button>
             ) : (
-              <Input bespoke
+              <Input aria-label={name} bespoke
                 className="aug-fs-ui"
                 style={{ width: def.widget === "date" ? 130 : 120 }}
                 type={def.widget === "number" ? "number" : def.widget === "date" ? "date" : "text"}

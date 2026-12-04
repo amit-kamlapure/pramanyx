@@ -25,6 +25,7 @@
  * from the package's own shipped docs after checking the installed exports — v8
  * idioms from memory compile to nothing here, the same way the Langfuse v2 calls did.
  */
+import { pressKeys } from "@/lib/pressable";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useRowHeight } from "@/lib/look";
@@ -519,7 +520,7 @@ export function ResultsGrid({
       </Button>
       {find !== null && (
         <>
-          <Input bespoke
+          <Input aria-label="Find in these rows" bespoke
             ref={findRef}
             className="aug-fs-sm"
             value={find}
@@ -544,7 +545,7 @@ export function ResultsGrid({
         </>
       )}
       {goto !== null && (
-        <Input bespoke
+        <Input aria-label="Go to row" bespoke
           autoFocus
           className="aug-fs-sm"
           value={goto}
@@ -608,7 +609,9 @@ export function ResultsGrid({
           ? { flex: 1, minHeight: 0, overflow: "auto" }
           : { maxHeight, overflow: "auto" }),
         position: "relative",
-        outline: "none",
+        // the one focus ring when the keyboard arrives (`globals.css`), inside the frame so the scroller does not clip it;
+        // a click shows the cell it picked instead
+        outlineOffset: -2,
         // The browser's own text selection has to be off, or a shift-click paints a
         // second, different highlight across every column between the two cells —
         // measured on screen: the cell selection was one column of 13, and the page
@@ -669,6 +672,7 @@ export function ResultsGrid({
                     userSelect: "none",
                   }}
                   onClick={header.column.getToggleSortingHandler()}
+                  {...pressKeys(header.column.getCanSort() && (e => header.column.getToggleSortingHandler()?.(e)))}
                   onContextMenu={e => {
                     e.preventDefault();
                     setMenu({ x: e.clientX, y: e.clientY, col: ci, column: name, value: null, header: true });

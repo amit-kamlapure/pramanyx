@@ -405,7 +405,7 @@ export function RailHead({ crumbs, area = "", workspaceId, onOpen, areaNames, ch
     <>
       <div style={{ ...ROW, gap: 6, justifyContent: "space-between", minHeight: 28 }}>
         {searching ? (
-          <span style={{ ...ROW, gap: 6, flex: 1, minWidth: 0 }}>
+          <span className="aug-ring-frame" style={{ ...ROW, gap: 6, flex: 1, minWidth: 0, borderRadius: "var(--r2)" }}>
             <Icon name="search" size={14} />
             <input ref={box} value={q} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${where}`} placeholder={`Search ${where}`}
               onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setSearching(false); setQ(""); } }}

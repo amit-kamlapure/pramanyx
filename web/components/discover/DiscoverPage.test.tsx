@@ -140,10 +140,10 @@ describe("Discover", () => {
     expect(rows.map(r => r.querySelector("a")?.getAttribute("href"))).toEqual(["/metrics/revenue?conn=8233e4fd", "/"]);
     expect(rows[1].textContent).toContain("Deprecated");
     expect(rows[1].textContent).toContain("Margin & pricing");
-    expect(within(metrics).getByRole("button", { name: "View all" })).toBeTruthy();
+    expect(within(metrics).getByRole("button", { name: /^View all/ })).toBeTruthy();
     expect(within(metrics).queryByRole("button", { name: /Ask about/ })).toBeNull();   // a metric has no Ask subject yet
     const tables = screen.getByTestId("discover-kind-table");
-    expect(within(tables).queryByRole("button", { name: "View all" })).toBeNull();      // all of them are shown
+    expect(within(tables).queryByRole("button", { name: /^View all/ })).toBeNull();      // all of them are shown
     fireEvent.click(within(tables).getByRole("button", { name: "Ask about orders" }));
     expect(askAbout).toHaveBeenCalledWith(expect.objectContaining({ kind: "table", table: "thelook.orders" }));
   });

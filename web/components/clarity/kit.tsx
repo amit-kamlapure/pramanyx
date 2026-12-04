@@ -311,7 +311,7 @@ export function Fold({ title, meta, right, open, onOpenChange, height, children,
         <span className="aug-section-title" style={{ whiteSpace: "nowrap" }}>{title}</span>
         <span className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE, flex: "1 1 auto", ...NUM }}>{meta}</span>
         {right}
-        <Button variant="ghost" size="xs" aria-expanded={open} onClick={() => onOpenChange(!open)}>
+        <Button variant="ghost" size="xs" aria-expanded={open} onClick={() => onOpenChange(!open)} aria-label={`${open ? "Hide" : "Show"} ${title}`}>
           {open ? "Hide" : "Show"} <Icon name={open ? "chevu" : "chevd"} size={12} />
         </Button>
       </div>

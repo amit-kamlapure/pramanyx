@@ -166,7 +166,7 @@ export function PlaybookPanel() {
                 : `${ruleOutCount} data-quality rule-outs run in the Verifier — not listed`}
             </Button>
           )}
-          <Input variant="soft"
+          <Input aria-label="Search recommendations" variant="soft"
             value={filter}
             onChange={e => setFilter(e.target.value)}
             placeholder="Search recommendations…"

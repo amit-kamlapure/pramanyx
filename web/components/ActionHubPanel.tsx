@@ -115,7 +115,7 @@ function TriggerForm({
       style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10, padding: "10px 0 12px" }}>
       <div>
         <FieldLabel>Name</FieldLabel>
-        <Input value={name} onChange={e => setName(e.target.value)} required placeholder="My Slack Webhook" />
+        <Input aria-label="Name" value={name} onChange={e => setName(e.target.value)} required placeholder="My Slack Webhook" />
       </div>
       <div>
         <FieldLabel>Sends to</FieldLabel>
@@ -127,25 +127,25 @@ function TriggerForm({
       </div>
       <div>
         <FieldLabel>{type === "jira" ? "Jira base URL" : "Webhook URL"}</FieldLabel>
-        <Input value={url} onChange={e => setUrl(e.target.value)} required
+        <Input aria-label={type === "jira" ? "Jira base URL" : "Webhook URL"} value={url} onChange={e => setUrl(e.target.value)} required
           placeholder={type === "slack" ? "https://hooks.slack.com/services/…" : type === "jira" ? "https://yourorg.atlassian.net/rest/api/3/issue" : "https://…"}
         />
       </div>
       {type === "slack" && (
         <div>
           <FieldLabel>Channel (optional)</FieldLabel>
-          <Input value={channel} onChange={e => setChannel(e.target.value)} placeholder="#general" />
+          <Input aria-label="Channel (optional)" value={channel} onChange={e => setChannel(e.target.value)} placeholder="#general" />
         </div>
       )}
       {type === "jira" && (
         <>
           <div>
             <FieldLabel>Project key</FieldLabel>
-            <Input value={project} onChange={e => setProject(e.target.value)} placeholder="OPS" />
+            <Input aria-label="Project key" value={project} onChange={e => setProject(e.target.value)} placeholder="OPS" />
           </div>
           <div>
             <FieldLabel>Issue type</FieldLabel>
-            <Input value={issueType} onChange={e => setIssue(e.target.value)} placeholder="Task" />
+            <Input aria-label="Issue type" value={issueType} onChange={e => setIssue(e.target.value)} placeholder="Task" />
           </div>
         </>
       )}

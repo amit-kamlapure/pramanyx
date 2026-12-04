@@ -35,7 +35,7 @@ export function FixItForm({
       className="flex flex-col gap-1.5 rounded-[var(--r2)] p-2 my-1"
       style={{ background: "var(--bg-2)" }}
     >
-      <Textarea
+      <Textarea aria-label="What was wrong?"
         autoFocus
         rows={2}
         value={note}
@@ -54,7 +54,7 @@ export function FixItForm({
         </Button>
       )}
       {withSql && showSql && (
-        <Textarea
+        <Textarea aria-label="The corrected SQL"
           rows={3}
           value={sql}
           onChange={(e) => setSql(e.target.value)}

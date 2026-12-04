@@ -1,5 +1,6 @@
 "use client";
 
+import { pressKeys } from "@/lib/pressable";
 import React, { useEffect, useRef, useState } from "react";
 import {
   getExplorationEpisodes,
@@ -266,7 +267,7 @@ function RetryPanel({ ep, connectionId, errorMsg, canvasId }: { ep: ExplorationE
     <div className="rounded-md p-3 space-y-2 mt-2" style={{ background: "var(--bg-0)" }}>
       <p className="aug-label">Guidance (optional)</p>
       <div className="flex gap-2">
-        <Input type="text" value={hint} onChange={e => setHint(e.target.value)}
+        <Input aria-label="Guidance (optional)" type="text" value={hint} onChange={e => setHint(e.target.value)}
           onKeyDown={e => e.key === "Enter" && !loading && handleRetry()}
           placeholder="e.g. use click_ts instead of click_id…"
           className="flex-1" />
@@ -416,7 +417,8 @@ function LogTable({ items, connectionId, canvasId, sortCol, sortDir, onSort }: L
   };
 
   function thClick(col: SortCol) {
-    return { className: "aug-fs-xs", style: { ...TH, color: sortCol === col ? "var(--blue4)" : "var(--t3)" }, onClick: () => onSort(col) };
+    return { className: "aug-fs-xs", style: { ...TH, color: sortCol === col ? "var(--blue4)" : "var(--t3)" }, onClick: () => onSort(col),
+      "aria-sort": sortCol === col ? (sortDir === "asc" ? "ascending" as const : "descending" as const) : undefined, ...pressKeys(() => onSort(col)) };
   }
 
   return (
@@ -471,7 +473,7 @@ function LogTable({ items, connectionId, canvasId, sortCol, sortDir, onSort }: L
             return (
               <React.Fragment key={fkey}>
                 <TableRow
-                  onClick={() => toggle(ekey)}
+                  onClick={() => toggle(ekey)} {...pressKeys(() => toggle(ekey))} aria-expanded={isOpen}
                   style={{
                     borderBottom: isOpen ? "none" : "0.5px solid var(--b0)",
                     cursor: "pointer",

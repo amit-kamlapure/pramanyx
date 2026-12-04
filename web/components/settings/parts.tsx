@@ -59,11 +59,13 @@ export function Note({ children, tone, testId }: { children: ReactNode; tone?: "
 }
 
 /** Long help behind *Details*: a quiet button that opens what most readers do not need. */
-export function Details({ children, label = "Details", testId }: { children: ReactNode; label?: string; testId?: string }) {
+/** `about` names what the fold explains, so two folds on one page are not both just "Details" to a screen reader. */
+export function Details({ children, label = "Details", testId, about }: { children: ReactNode; label?: string; testId?: string; about?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button size="xs" variant="ghost" aria-expanded={open} data-testid={testId} onClick={() => setOpen(o => !o)}
+        aria-label={about ? `${label} about ${about}` : undefined}
         style={{ alignSelf: "flex-start" }}>
         {label} <Icon name={open ? "chevu" : "chevd"} size={12} />
       </Button>

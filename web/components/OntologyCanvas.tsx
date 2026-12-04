@@ -8,6 +8,7 @@
  * detail drawer; hover to highlight the local neighbourhood.
  */
 
+import { pressKeys } from "@/lib/pressable";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { verbLabel } from "@/lib/format";
@@ -406,6 +407,7 @@ function EntityNode({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onClick={() => { if (!draggable) onClick(); }}
+        role="button" aria-pressed={isSelected} {...pressKeys(() => onClick())}
         onMouseEnter={onMouseEnter}
         onMouseLeave={onMouseLeave}
       >
@@ -435,6 +437,7 @@ function EntityNode({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onClick={() => { if (!draggable) onClick(); }}
+        role="button" aria-pressed={isSelected} {...pressKeys(() => onClick())}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >

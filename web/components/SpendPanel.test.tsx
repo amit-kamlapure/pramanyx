@@ -157,9 +157,9 @@ describe("SpendPanel", () => {
     const [failed, checks] = within(gov).getAllByTestId("governance-fold");
     expect(failed.textContent).toMatch(/An action's check failed.*resolve case · LuxExperience/);
     expect(checks.textContent).toMatch(/Query checks2 safe · 1 flagged were the platform's own reads3/);
-    expect(within(checks).queryByRole("button", { name: "View" })).toBeNull();
+    expect(within(checks).queryByRole("button", { name: /^View/ })).toBeNull();
 
-    fireEvent.click(within(failed).getByRole("button", { name: "View" }));
+    fireEvent.click(within(failed).getByRole("button", { name: /^View/ }));
     const shown = await within(gov).findAllByTestId("governance-feed-row");
     expect(shown).toHaveLength(1);
     expect(shown[0].textContent).toMatch(/criterion_failed x\.resolve_case/);

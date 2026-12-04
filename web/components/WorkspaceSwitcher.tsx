@@ -303,7 +303,7 @@ export function WorkspaceSwitcher({
 
               {creating ? (
                 <div style={{ display: "flex", gap: 6, padding: "2px 8px 6px" }}>
-                  <Input
+                  <Input aria-label="New workspace name"
                     autoFocus
                     value={newName}
                     onChange={e => setNewName(e.target.value)}

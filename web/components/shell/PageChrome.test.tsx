@@ -114,7 +114,8 @@ describe("the page's chrome", () => {
       </PageChromeProvider>,
     );
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    // no title row is drawn; the page keeps its heading for a screen reader only (the unslop audit, 2026-12-04)
+    expect(screen.queryByRole("heading", { level: 1 })?.className).toBe("sr-only");
     // an action a workspace still says lands at the end of the one row left, never nowhere
     expect(screen.getByRole("button", { name: "Create agent" }).closest(".aug-bare-row")).toBeTruthy();
   });

@@ -278,13 +278,13 @@ export function AgentSlackDoor({
               ) : (
                 <>
                   <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>{app.steps[0]}</div>
-                  <Input style={inputStyle} value={pastedBotToken} autoComplete="off"
+                  <Input aria-label="Bot token" style={inputStyle} value={pastedBotToken} autoComplete="off"
                     spellCheck={false} onChange={e => setPastedBotToken(e.target.value)} placeholder="xoxb-…" />
                 </>
               )}
               <div className="aug-fs-sm" style={{ fontWeight: 500 }}>3 · The app-level token (the one Slack has no API for)</div>
               <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>{app.steps[1]}</div>
-              <Input style={inputStyle} value={pastedAppToken} autoComplete="off"
+              <Input aria-label="App-level token" style={inputStyle} value={pastedAppToken} autoComplete="off"
                 spellCheck={false} onChange={e => setPastedAppToken(e.target.value)} placeholder="xapp-…" />
               <Button variant="default" size="sm" style={{ alignSelf: "flex-start" }}
                 disabled={finishing || !pastedAppToken.trim() || (!app.oauth_available && !pastedBotToken.trim())}

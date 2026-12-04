@@ -113,7 +113,7 @@ export function OwnersPanel({ connectionId }: { connectionId?: string }) {
                   placeholder="user:ana@corp"
                   style={{ width: 176 }}
                 />
-                <Button size="sm" variant="secondary" disabled={busy === e.owner_key} onClick={() => void link(e)}>Link</Button>
+                <Button size="sm" variant="secondary" disabled={busy === e.owner_key} onClick={() => void link(e)} aria-label={`Link ${e.owner_text}`}>Link</Button>
               </div>
             ) : (
               <div style={{ ...ROW, flexWrap: "nowrap" }}>

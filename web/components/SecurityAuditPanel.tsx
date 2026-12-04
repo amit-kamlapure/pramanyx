@@ -13,6 +13,7 @@
  * flag written before each statement ran, then the same statement logged again as it ran (`lib/auditFold.ts` says
  * why). Folded, that is two rows, and the flags are named as the platform's own reads rather than counted as alarm.
  */
+import { pressKeys } from "@/lib/pressable";
 import { GateMapView, PoliciesView } from "@/components/operations/GateMapPanel";
 import { requestTab } from "@/lib/navigate";
 import { Loading, ReadFailed } from "@/components/ui/states";
@@ -226,7 +227,7 @@ function AuditTable({ records, connections, testId }: { records: AuditRecord[]; 
             const active = h.col != null && sortCol === h.col;
             return (
               <span key={h.label} role="columnheader" aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
-                onClick={h.col ? () => sortBy(h.col!) : undefined}
+                onClick={h.col ? () => sortBy(h.col!) : undefined} {...pressKeys(h.col && (() => sortBy(h.col!)))}
                 style={{ textAlign: h.right ? "right" : "left", color: active ? "var(--blue3)" : "var(--t3)", whiteSpace: "nowrap",
                   cursor: h.col ? "pointer" : "default", userSelect: "none" }}>
                 {h.label}{h.col && <SortMark active={active} dir={sortDir} />}
@@ -393,7 +394,7 @@ function GroupRow({ g, open, onToggle, connections }: {
         </span>
         <span className="aug-fs-chrome" style={{ ...MUTED, ...ONE_LINE, fontVariantNumeric: "tabular-nums" }}>{span(g.earliest, g.latest)}</span>
         <span style={{ justifySelf: "end" }}>
-          <Button size="xs" variant="ghost" aria-expanded={open} onClick={onToggle}>
+          <Button size="xs" variant="ghost" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} ${word.toLowerCase()} · ${g.name}`} onClick={onToggle}>
             {open ? "Hide" : "Show"} <Icon name={open ? "chevu" : "chevd"} size={12} />
           </Button>
         </span>
@@ -781,7 +782,7 @@ function ActionApprovalsSection() {
                       </div>
                     </div>
                     <span className="aug-fs-chrome" style={{ color: "var(--t2)", fontVariantNumeric: "tabular-nums" }}>{entries.length}</span>
-                    <Button size="xs" variant="ghost" aria-expanded={isOpen}
+                    <Button size="xs" variant="ghost" aria-expanded={isOpen} aria-label={`${isOpen ? "Hide" : "Show"} ${actionWords(action)}`}
                       onClick={() => setOpenAction(p => { const n = new Set(p); if (n.has(action)) n.delete(action); else n.add(action); return n; })}>
                       {isOpen ? "Hide" : "Show"} <Icon name={isOpen ? "chevu" : "chevd"} size={12} />
                     </Button>

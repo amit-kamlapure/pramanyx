@@ -21,6 +21,7 @@
  * What a row does not have says so. A type's definition is not on its row: the read that has it also counts each
  * type's lifecycle, so it is read when the type's page opens, never for the whole register.
  */
+import { pressKeys } from "@/lib/pressable";
 import React, { useState } from "react";
 
 import { CARD, Chip, Empty, Fold, Label, MUTED, NUM, ONE_LINE, Page, ROW, RULE } from "@/components/clarity/kit";
@@ -237,7 +238,7 @@ const cell: React.CSSProperties = { padding: "7px 12px 7px 0", verticalAlign: "t
 
 function ProcessLine({ p, on, onOpen }: { p: ProcessRow; on: string; onOpen: () => void }) {
   return (
-    <tr data-testid="ontology-process-row" style={{ ...RULE, cursor: "pointer" }} onClick={onOpen} title={`Open ${p.display_name}`}>
+    <tr data-testid="ontology-process-row" style={{ ...RULE, cursor: "pointer" }} onClick={onOpen} {...pressKeys(onOpen)} title={`Open ${p.display_name}`}>
       <td style={{ ...cell, color: "var(--t1)", fontWeight: 600 }}>{p.display_name}</td>
       <td style={{ ...cell, color: "var(--t2)" }}>{on}</td>
       <td style={{ ...cell, color: "var(--t2)" }}>{p.stages.join(" → ")}</td>
@@ -258,7 +259,7 @@ function ProcessLine({ p, on, onOpen }: { p: ProcessRow; on: string; onOpen: () 
 
 function RuleLine({ r, on, onOpen }: { r: RuleRow; on: string; onOpen: () => void }) {
   return (
-    <tr data-testid="ontology-rule-row" style={{ ...RULE, cursor: "pointer" }} onClick={onOpen} title={`Open ${on}, where ${r.display_name} lives`}>
+    <tr data-testid="ontology-rule-row" style={{ ...RULE, cursor: "pointer" }} onClick={onOpen} {...pressKeys(onOpen)} title={`Open ${on}, where ${r.display_name} lives`}>
       <td style={{ ...cell, color: "var(--t1)", fontWeight: 600 }}>{r.display_name} <span className="aug-fs-xs" style={{ ...MUTED, fontWeight: 400 }}>· rule</span></td>
       <td style={{ ...cell, color: "var(--t2)" }}>{on}</td>
       <td style={{ ...cell, color: "var(--t2)" }}>{r.kind === "value_set" ? "a set of values" : "a condition"}</td>

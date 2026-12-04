@@ -421,7 +421,7 @@ describe("the deep runs, by their question", () => {
       : { measured: true, recording: true, traces: [], total: 2_478, scanned_events: 4_000 });
     mount();
     const row = (await screen.findAllByTestId("ao-deep-run"))[0];
-    fireEvent.click(within(row).getByRole("button", { name: "Open" }));
+    fireEvent.click(within(row).getByRole("button", { name: /^Open/ }));
     await within(row).findByTestId("ao-deep-run-detail");
     await vi.waitFor(() => expect(calls.getTrace?.[0]?.[0]).toBe("25c6cf71"));
     expect(calls.phases?.[0]?.[0]).toBe("9ee01977");

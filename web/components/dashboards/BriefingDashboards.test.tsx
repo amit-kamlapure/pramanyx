@@ -1364,7 +1364,8 @@ describe("inside the app's shell (2026-11-10, the dashboard mockup)", () => {
     // the saved readout and its doors, Done last
     fireEvent.click(screen.getByTestId("dashboard-edit"));
     await screen.findByTestId("dashboard-builder");
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    // no title row is drawn; the page keeps its heading for a screen reader only (the unslop audit, 2026-12-04)
+    expect(screen.queryByRole("heading", { level: 1 })?.className).toBe("sr-only");
     expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
     const bar = screen.getByTestId("builder-bar");
     expect(bar).toHaveTextContent("Editing");

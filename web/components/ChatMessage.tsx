@@ -972,7 +972,7 @@ function InsightActions({ turn, connectionId }: { turn: ChatTurn; connectionId?:
       {annotateOpen && (
         <div className="flex flex-col gap-1.5 rounded-[var(--r2)] p-2 my-1"
              style={{ background: "var(--bg-2)" }}>
-          <Textarea autoFocus rows={2} value={annotateText}
+          <Textarea aria-label={`Note on ${annotateTarget}`} autoFocus rows={2} value={annotateText}
             onChange={(e) => setAnnotateText(e.target.value)}
             placeholder={`Note on ${annotateTarget} (e.g. 'March data is a partial load — totals run low')`}
             className="w-full resize-none" />

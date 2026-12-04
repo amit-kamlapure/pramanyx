@@ -245,7 +245,7 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
               padding: "0 12px", height: 40, background: "var(--gray-a3)",
             }}>
               <Icon name={SEARCH_ICON} size={14} color="var(--t3)" />
-              <Input
+              <Input aria-label="Search tables"
                 placeholder="Search"
                 value={search}
                 onChange={e => setSearch(e.target.value)}

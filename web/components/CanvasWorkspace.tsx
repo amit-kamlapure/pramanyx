@@ -7,6 +7,7 @@
  * a landing that opens on the canvas itself (its mark, its name, what it reads), the history with a question asked eleven times said
  * once, and the saved artifacts — each saying when it could not be read, never showing that as empty.
  */
+import { pressable } from "@/lib/pressable";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
@@ -318,7 +319,7 @@ function AskedRow({ q, first, now, removing, open, onToggle, onOpen, onRemove }:
   return (
     <div data-testid="canvas-history-row" style={{ ...(first ? {} : RULE), padding: "7px 2px",
       opacity: removing === q.latest.id && !many ? 0.4 : 1 }}>
-      <div className="group/run" onClick={() => onOpen(q.latest)}
+      <div className="group/run" {...pressable(() => onOpen(q.latest))}
         style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto", gap: 12, alignItems: "center", cursor: "pointer" }}>
         <div style={{ ...ROW, flexWrap: "nowrap", minWidth: 0 }}>
           <span className="aug-fs-chrome" title={q.question} style={{ ...ONE_LINE, color: "var(--t1)" }}>{q.question}</span>

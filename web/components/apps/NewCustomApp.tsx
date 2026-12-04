@@ -69,7 +69,7 @@ export function NewCustomApp({ connectionId, schema, onClose, onBuilt }: {
         platform&apos;s own look and charts, every figure read as each reader may see it, and tests it before it is kept. Ask for
         changes afterwards — to the whole app, or to any part of it from Inspect.
       </div>
-      <Textarea data-testid="new-custom-app-words" value={words} onChange={e => setWords(e.target.value)} rows={9}
+      <Textarea aria-label="Describe the app" data-testid="new-custom-app-words" value={words} onChange={e => setWords(e.target.value)} rows={9}
         placeholder={PLACEHOLDER} disabled={busy} maxLength={6000} />
       <div style={{ display: "flex", gap: 8 }}>
         <Button size="sm" variant="default" data-testid="new-custom-app-build" disabled={busy || words.trim().length < 12} onClick={build}>

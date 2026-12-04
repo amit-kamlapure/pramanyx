@@ -698,7 +698,7 @@ export function TraceView({ traceId, answer = "" }: {
                     runs on this store do not have; it used to be the only control here,
                     so on a quick turn the buttons did nothing at all. */}
                 <div className="aug-fs-sm" style={{ marginBottom: 8 }}>Was this run helpful?</div>
-                <Textarea value={note} rows={2}
+                <Textarea aria-label="Note on this run (optional)" value={note} rows={2}
                   placeholder="Optional note (what was right or wrong)"
                   onChange={e => setNote(e.target.value)}
                   style={{ width: "100%", marginBottom: 8 }} />
@@ -751,7 +751,7 @@ export function TraceView({ traceId, answer = "" }: {
                         accepts. Offered only when ONE statement ran, because otherwise
                         there is no single query this would be correcting. */}
                     {runSql && (
-                      <Textarea rows={3}
+                      <Textarea aria-label="The SQL that would have been right (optional)" rows={3}
                         value={correctedSql}
                         placeholder="Optional: the SQL that WOULD have been right (used with “Needs correction”)"
                         onChange={e => setCorrectedSql(e.target.value)}

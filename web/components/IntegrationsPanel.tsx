@@ -546,7 +546,7 @@ export function IntegrationsPanel() {
                 </Button>
               ) : null}
             </>)}
-            <Button variant="ghost" size="xs" aria-expanded={open} onClick={() => toggleDetails(p.id)}>
+            <Button variant="ghost" size="xs" aria-expanded={open} aria-label={`${p.name} details`} onClick={() => toggleDetails(p.id)}>
               Details <Icon name={open ? "chevu" : "chevd"} size={12} />
             </Button>
           </div>
@@ -941,7 +941,7 @@ export function IntegrationsPanel() {
                   Restart
                 </Button>
               )}
-              <Button variant="ghost" size="xs" aria-expanded={open} onClick={() => toggleDetails("supervisor")}>
+              <Button variant="ghost" size="xs" aria-expanded={open} aria-label="Supervisor details" onClick={() => toggleDetails("supervisor")}>
                 Details <Icon name={open ? "chevu" : "chevd"} size={12} />
               </Button>
             </div>

@@ -13,6 +13,7 @@
  * and each of its columns carries a ▾ that sorts and filters the rows on the page (`components/query/ColumnFilterMenu`).
  */
 
+import { pressKeys } from "@/lib/pressable";
 import React, { useEffect, useMemo, useState } from "react";
 import { Table, ConfigProvider, theme, type ThemeConfig } from "antd";
 import type { TableProps, TableColumnsType } from "antd";
@@ -222,6 +223,9 @@ interface SqlResultTableProps {
   /** The table's signals (`lib/tableSignals.ts`): a column's values drawn as badges, or a new column worked out by rules
    *  over the others — added to the rows before anything reads them, so sort, the ▾ menu, Copy and CSV read them too. */
   signals?: TableSignal[] | null;
+  /** A row the reader can pick (a dashboard's table that filters the page by its row): each row is then a stop in the tab
+   *  order, and Enter or Space picks it as a click does. Called with the row's place in `rows`, whatever is sorted. */
+  onRowPick?: (row: number) => void;
 }
 
 /** The column position a data key names: "c3" → 3. */
@@ -237,6 +241,7 @@ export function SqlResultTable({
   name = "table",
   columnUnits,
   signals = null,
+  onRowPick,
 }: SqlResultTableProps) {
   const signed = useMemo(() => withSignals(givenColumns, givenRows as unknown[][], signals), [givenColumns, givenRows, signals]);
   const columns = signed.columns;
@@ -455,6 +460,7 @@ export function SqlResultTable({
         scroll={{ x: "max-content", y: maxHeight }}
         pagination={dataSource.length > 100 ? { pageSize: 100, size: "small", showSizeChanger: false } : false}
         summary={summary}
+        onRow={onRowPick ? record => pressKeys(() => onRowPick(Number(record.key))) : undefined}
         style={{ fontSize: 13 }}
         locale={filtering ? { emptyText: "No rows match these filters" } : undefined}
         onChange={(_p, _f, sorter, extra) => {

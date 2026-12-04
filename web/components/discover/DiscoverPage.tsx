@@ -591,8 +591,8 @@ function KindTile({ view, areaNames, many, more, add }: {
         {view.withheld > 0 && <span>· {withheldWords(view.kind, view.withheld)}</span>}
         {(more || add) && (
           <span className="right" style={{ display: "inline-flex", gap: 6 }}>
-            {add && <Button size="xs" variant="outline" onClick={add}><Icon name="plus" size={12} />New</Button>}
-            {more && <Button size="xs" variant="link" onClick={more}>View all</Button>}
+            {add && <Button size="xs" variant="outline" onClick={add} aria-label={`New ${view.title}`}><Icon name="plus" size={12} />New</Button>}
+            {more && <Button size="xs" variant="link" onClick={more} aria-label={`View all ${view.title}`}>View all</Button>}
           </span>
         )}
       </div>
