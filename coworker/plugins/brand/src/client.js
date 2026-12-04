@@ -47,7 +47,7 @@ const LOOK = `
   background: linear-gradient(var(--pramanyx-ground), var(--pramanyx-ground)) padding-box, linear-gradient(115deg, ${STOPS}) border-box !important;
   box-shadow: none !important;
 }
-body[data-ds-dark-theme] [data-composer-card][data-composer-card] { --pramanyx-ground: #171e24; }
+body[data-ds-dark-theme] [data-composer-card][data-composer-card] { --pramanyx-ground: #11171d; }
 [data-composer-card] [class*="_primary"] { background: #46a0c4 !important; color: #ffffff !important; }
 body[data-ds-dark-theme] [data-composer-card] [class*="_primary"] { background: #4399e0 !important; color: #11171d !important; }
 [data-composer-card] [class*="_primary"]:disabled { background: #2e3135 !important; color: #8b9099 !important; opacity: 1 !important; }
@@ -103,13 +103,15 @@ body {
 body[data-ds-dark-theme][data-ds-dark-theme] {
   /* the platform's dark scale: 1 the workspace · 2 · 3 the sidebar and surfaces · 4 hover · 5 selected · 6-7 rules */
   --dsw-alias-bg-base: #11171d;
-  --dsw-alias-bg-layer-1: #171e24;
+  /* one surface (the user, 2026-12-04, beside a peer product: "There are no boxes with grey background"): what stands on
+     the workspace — a card, a settings block, code — is the workspace's own ground, parted by a hairline */
+  --dsw-alias-bg-layer-1: #11171d;
   --dsw-alias-bg-layer-2: #1f272d;
   --dsw-alias-bg-layer-3: #27343e;
   --dsw-specific-sidebar-fill: #1f272d;
-  --dsw-alias-settings-card-fill: #1f272d;
-  --dsw-alias-settings-card-stroke: transparent;
-  --dsw-alias-markdown-code-block: #171e24;
+  --dsw-alias-settings-card-fill: #11171d;
+  --dsw-alias-settings-card-stroke: #232e36;
+  --dsw-alias-markdown-code-block: #11171d;
   --dsw-alias-markdown-inline-code: #1f272d;
   --dsw-alias-interactive-bg-hover-solid: #232e36;
   --dsw-alias-button-floating-fill: #1f272d;
