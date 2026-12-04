@@ -286,10 +286,10 @@
    inter is what the page was, and edges on is the skin's own grammar, so a person who chose
    nothing sees the skin as it is drawn. ── */
 
-/* edges: on by default in both skins since 2026-10-25; off takes the card's hairline away in light. In dark a card sits
-   a breath above the ground (2026-11-23), so its hairline is what shows it: off makes it fainter, never gone. */
+/* edges: on by default in both skins since 2026-10-25. Since 2026-12-04 a card shares the page's ground in both skins, so
+   its hairline is all that shows it: off makes it fainter, never gone. */
 :root[data-edges="off"] {
-  --card-edge: transparent;
+  --card-edge: var(--gray-4);   /* light: a card shares the white ground (2026-12-04), so off softens its line, never removes it */
 }
 :root:not([data-theme="light"])[data-edges="off"] {
   --card-edge: var(--gray-3);   /* a card shares the ground (2026-12-04): its hairline is all that shows it, so off softens it */
