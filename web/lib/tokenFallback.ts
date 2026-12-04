@@ -10,19 +10,19 @@
  * write here.
  */
 export const TOKEN_FALLBACK = {
-  // 2026-10-25, the surface grammar: a card one step above the ground, a control a step under the card,
-  // lines a step stronger in dark; in light a grey ground under white cards.
+  // 2026-12-04, one surface: a card, a header, a field and code are the page's own ground, parted by a hairline;
+  // in light the same, on white.
   dark: {
-    "--bg-0": "#11171D", "--bg-1": "#171E24", "--bg-2": "#171E24", "--bg-3": "#11171D", "--bg-4": "#27343E",
-    "--bg-hover": "#232E36", "--bg-sel": "#003362",
-    "--b0": "#2E3D49", "--b1": "#3A4A57", "--b2": "#3A4A57",
+    "--bg-0": "#11171D", "--bg-1": "#11171D", "--bg-2": "#11171D", "--bg-3": "#11171D", "--bg-4": "#232E36",
+    "--bg-hover": "#171E24", "--bg-sel": "#003362",
+    "--b0": "#232E36", "--b1": "#2E3D49", "--b2": "#3A4A57",
     "--t1": "#E8ECF0", "--t2": "#92A4B3", "--t3": "#92A4B3", "--t4": "#637584",
     "--blue3": "#4399E0", "--blue4": "#70B8FF",
-    "--chart-axis": "#3A4A57", "--chart-grid": "#2E3D49", "--chart-tick": "#637584",
+    "--chart-axis": "#3A4A57", "--chart-grid": "#232E36", "--chart-tick": "#637584",
   },
   light: {
-    "--bg-0": "#F0F0F3", "--bg-1": "#F9F9FB", "--bg-2": "#FFFFFF", "--bg-3": "#F0F0F3", "--bg-4": "#E0E1E6",
-    "--bg-hover": "#E8E8EC", "--bg-sel": "#D5EFFF",
+    "--bg-0": "#FFFFFF", "--bg-1": "#FFFFFF", "--bg-2": "#FFFFFF", "--bg-3": "#FFFFFF", "--bg-4": "#E8E8EC",
+    "--bg-hover": "#F0F0F3", "--bg-sel": "#D5EFFF",
     "--b0": "#E0E1E6", "--b1": "#D9D9E0", "--b2": "#CDCED6",
     "--t1": "#1C2024", "--t2": "#60646C", "--t3": "#60646C", "--t4": "#8B8D98",
     "--blue3": "#0B63B5", "--blue4": "#0B63B5",

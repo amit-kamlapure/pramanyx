@@ -231,6 +231,7 @@
   --bg-2: var(--bg-0);
   --bg-3: var(--bg-0);
   --code-bg: var(--bg-0);
+  --bg-hover: var(--gray-3);     /* a row's hover on white: a step a person sees */
   --b0: var(--gray-5);
   --b1: var(--gray-6);
   --divide: var(--gray-5);       /* a pane's rule on the light ground: --b0's step, as a softer one is not seen on gray 3 */

@@ -361,7 +361,7 @@ describe("the ▾ at each column's head (2026-11-09) — a spreadsheet's AutoFil
 
   it("is there at rest as a button; OK makes one chip, the rows narrow, the figures say so, the funnel shows", () => {
     mount(orders());
-    expect(arrow(0).className).toContain("rt-variant-soft");
+    expect(arrow(0).className).toContain("rt-variant-outline");
     expect(arrow(0).querySelector(".tabler-icon-chevron-down")).not.toBeNull();
     fireEvent.click(arrow(0));
     fireEvent.click(screen.getByRole("checkbox", { name: "Shipped" }));
