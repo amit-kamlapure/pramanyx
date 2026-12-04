@@ -1,5 +1,6 @@
 "use client";
 
+import { pressable } from "@/lib/pressable";
 import { ErrorState } from "@/components/ui/states";
 import { GuardChip } from "@/components/ui/trust";
 
@@ -161,7 +162,16 @@ function CitationChip({
       <span
         onMouseEnter={() => setTooltip(true)}
         onMouseLeave={() => setTooltip(false)}
-        onClick={e => { if (citation) { setTooltip(false); onCitationClick(citation, e); } }}
+        onFocus={() => setTooltip(true)}
+        onBlur={() => setTooltip(false)}
+        aria-label={`Source ${refNum}`}
+        {...pressable<HTMLSpanElement>(citation && (e => {
+          setTooltip(false);
+          // a key has no pointer: the source opens under the mark, where a click on it would have opened it
+          const at = e.currentTarget.getBoundingClientRect(), m = e as unknown as { clientX?: number; clientY?: number };
+          onCitationClick(citation, m.clientX != null && m.clientY != null ? { clientX: m.clientX, clientY: m.clientY }
+            : { clientX: at.left + at.width / 2, clientY: at.bottom });
+        }))}
         className="aug-fs-xs"
         style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center",
@@ -2199,7 +2209,7 @@ function PatternRow({ pattern, onInvestigate }: {
 
   return (
     <div
-      onClick={() => onInvestigate(`Investigate the pattern: ${pattern.title}`)}
+      {...pressable(() => onInvestigate(`Investigate the pattern: ${pattern.title}`))}
       className="group"
       style={{
         display: "flex", alignItems: "flex-start", gap: 10,

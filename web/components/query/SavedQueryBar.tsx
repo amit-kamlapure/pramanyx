@@ -21,6 +21,7 @@
  * and loading a hand-written statement into the builder would show an empty composer
  * next to SQL it cannot explain.
  */
+import { pressable } from "@/lib/pressable";
 import { useCallback, useEffect, useState } from "react";
 import {
   listSavedQueries, createSavedQuery, updateSavedQuery, deleteSavedQuery,
@@ -279,7 +280,7 @@ export function SavedQueryBar({
               ) : list.map(q => (
                 <div
                   key={q.id}
-                  onClick={() => load(q)}
+                  {...pressable(() => load(q))}
                   className="group/sq"
                   style={{
                     display: "flex", alignItems: "center", gap: 8, padding: "8px 12px",

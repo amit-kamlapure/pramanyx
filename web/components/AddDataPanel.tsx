@@ -12,6 +12,7 @@
  * (a DuckDB-backed scratch space) as new tables.
  */
 
+import { pressable } from "@/lib/pressable";
 import { createUploadTarget, resolveUploadTarget, type UploadTarget } from "@/lib/uploadTarget";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatCount } from "@/lib/format";
@@ -513,7 +514,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
       {/* Dropzone — per-file review flow */}
       {mode === "review" && (
       <div
-        onClick={() => inputRef.current?.click()}
+        {...pressable(() => inputRef.current?.click())}
         onDragOver={e => { e.preventDefault(); setDrag(true); }}
         onDragLeave={() => setDrag(false)}
         onDrop={e => { e.preventDefault(); setDrag(false); handleFiles(e.dataTransfer.files); }}
@@ -558,7 +559,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
         </div>
 
         <div
-          onClick={() => { if (!bulkBusy) bulkInputRef.current?.click(); }}
+          {...pressable(() => { if (!bulkBusy) bulkInputRef.current?.click(); })}
           onDragOver={e => { e.preventDefault(); if (!bulkBusy) setDrag(true); }}
           onDragLeave={() => setDrag(false)}
           onDrop={e => { e.preventDefault(); setDrag(false); if (!bulkBusy) bulkUpload(e.dataTransfer.files); }}

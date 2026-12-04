@@ -25,6 +25,7 @@
  * from the package's own shipped docs after checking the installed exports — v8
  * idioms from memory compile to nothing here, the same way the Langfuse v2 calls did.
  */
+import { pressKeys } from "@/lib/pressable";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useRowHeight } from "@/lib/look";
@@ -669,6 +670,7 @@ export function ResultsGrid({
                     userSelect: "none",
                   }}
                   onClick={header.column.getToggleSortingHandler()}
+                  {...pressKeys(header.column.getCanSort() && (e => header.column.getToggleSortingHandler()?.(e)))}
                   onContextMenu={e => {
                     e.preventDefault();
                     setMenu({ x: e.clientX, y: e.clientY, col: ci, column: name, value: null, header: true });

@@ -13,6 +13,7 @@
  * flag written before each statement ran, then the same statement logged again as it ran (`lib/auditFold.ts` says
  * why). Folded, that is two rows, and the flags are named as the platform's own reads rather than counted as alarm.
  */
+import { pressKeys } from "@/lib/pressable";
 import { GateMapView, PoliciesView } from "@/components/operations/GateMapPanel";
 import { requestTab } from "@/lib/navigate";
 import { Loading, ReadFailed } from "@/components/ui/states";
@@ -226,7 +227,7 @@ function AuditTable({ records, connections, testId }: { records: AuditRecord[]; 
             const active = h.col != null && sortCol === h.col;
             return (
               <span key={h.label} role="columnheader" aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
-                onClick={h.col ? () => sortBy(h.col!) : undefined}
+                onClick={h.col ? () => sortBy(h.col!) : undefined} {...pressKeys(h.col && (() => sortBy(h.col!)))}
                 style={{ textAlign: h.right ? "right" : "left", color: active ? "var(--blue3)" : "var(--t3)", whiteSpace: "nowrap",
                   cursor: h.col ? "pointer" : "default", userSelect: "none" }}>
                 {h.label}{h.col && <SortMark active={active} dir={sortDir} />}

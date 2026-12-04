@@ -28,7 +28,7 @@ export function CardPrompt({ subject, onClose }: { subject: AskSubject; onClose:
     onClose();
   };
   return (
-    <div data-testid="card-prompt" role="group" aria-label={words}
+    <div data-testid="card-prompt" className="aug-ring-frame" role="group" aria-label={words}
       style={{ ...brandEdge("var(--bg-2)"), position: "absolute", top: 6, left: 6, right: 6, zIndex: 5, borderRadius: 10,
         display: "flex", alignItems: "center", gap: 2, padding: "3px 4px 3px 10px", boxShadow: "var(--shadow-md)" }}>
       <input autoFocus aria-label={words} placeholder={`${words}…`} value={text} maxLength={MAX_PROMPT} className="aug-fs-sm"

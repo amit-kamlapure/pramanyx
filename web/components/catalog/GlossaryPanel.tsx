@@ -18,6 +18,7 @@
  * and writes carry the schema — otherwise editing `orders` here overwrote the `orders`
  * comment belonging to every other schema. Pass the BARE table name plus its schema.
  */
+import { pressable } from "@/lib/pressable";
 import { useEffect, useState } from "react";
 import {
   getGlossary, lookupGlossaryTable, modelWrote, updateTableGlossary, updateColumnGlossary,
@@ -41,7 +42,7 @@ function EditableField({ value, placeholder, multiline = true, onSave }: {
 
   if (!editing) {
     return (
-      <div onClick={() => setEditing(true)}
+      <div {...pressable(() => setEditing(true))}
         style={{ fontSize: 12, lineHeight: 1.5, cursor: "text", padding: "4px 6px", borderRadius: 4,
           color: value ? "var(--t2)" : "var(--t3)", whiteSpace: "pre-wrap" }}
         onMouseEnter={e => (e.currentTarget.style.background = "var(--bg-hover)")}

@@ -1,5 +1,6 @@
 "use client";
 
+import { pressable } from "@/lib/pressable";
 import { useEffect, useState } from "react";
 import { formatCount } from "@/lib/format";
 import { ColumnTypeIcon } from "@/components/icons/columnType";
@@ -278,8 +279,8 @@ function TableCard({
                 padding: "5px 14px", borderBottom: "1px solid var(--b0)", alignItems: "center",
                 cursor: conceptIfConfident(col) ? "pointer" : "default",
               }}
-              onClick={() => conceptIfConfident(col) &&
-                setOpenConcept(c => (c === col.column ? null : col.column))}
+              {...pressable(conceptIfConfident(col) && (() => setOpenConcept(c => (c === col.column ? null : col.column))))}
+              aria-expanded={conceptIfConfident(col) ? openConcept === col.column : undefined}
               onMouseEnter={e => (e.currentTarget.style.background = "var(--bg-hover)")}
               onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
             >

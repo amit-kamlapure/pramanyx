@@ -112,7 +112,6 @@ export const pramanyxEditorTheme = EditorView.theme({
     borderRadius: "var(--r1)",
     padding: "3px 7px",
     minWidth: "180px",
-    outline: "none",
   },
   ".cm-panel.cm-search input[type=text]:focus": { borderColor: "var(--blue3)" },
   ".cm-panel.cm-search button:not([name=close])": {
@@ -137,7 +136,7 @@ export const pramanyxEditorTheme = EditorView.theme({
   ".cm-textfield": {
     backgroundColor: "var(--bg-1)", color: "var(--t1)", fontFamily: "var(--font-ui)",
     fontSize: "var(--aug-fs-sm)",
-    border: "1px solid var(--b1)", borderRadius: "var(--r1)", padding: "3px 7px", outline: "none",
+    border: "1px solid var(--b1)", borderRadius: "var(--r1)", padding: "3px 7px",
   },
   ".cm-textfield:focus": { borderColor: "var(--blue3)" },
   ".cm-button": {

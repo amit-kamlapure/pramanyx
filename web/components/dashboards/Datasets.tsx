@@ -414,7 +414,7 @@ function SqlAsk({ connectionId, sql, onSql, onClose }: {
   };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 640 }}>
-      <div data-testid="data-dataset-ask" role="group" aria-label="Ask to change this SQL"
+      <div data-testid="data-dataset-ask" className="aug-ring-frame" role="group" aria-label="Ask to change this SQL"
         style={{ ...brandEdge("var(--bg-2)"), borderRadius: 10, display: "flex", alignItems: "center", gap: 2, padding: "3px 4px 3px 10px" }}>
         <input autoFocus aria-label="Ask to change this SQL" placeholder="Ask to change this SQL… (only orders since 2018, add the customer's state)" value={text}
           maxLength={500} disabled={writing} className="aug-fs-sm" data-testid="data-dataset-ask-input" onChange={e => setText(e.target.value)}

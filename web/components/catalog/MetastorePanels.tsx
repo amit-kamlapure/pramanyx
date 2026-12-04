@@ -11,6 +11,7 @@
  * Both wire to the /metastore endpoints. Styled with the app's .aug-* classes +
  * design tokens (var(--…)), matching CatalogScreen.
  */
+import { pressable } from "@/lib/pressable";
 import { useEffect, useState } from "react";
 import { previewKind, TEXT_SHOWN, type PreviewKind } from "@/lib/filePreview";
 import {
@@ -85,7 +86,7 @@ export function VolumesPanel({ catalogId }: { catalogId: string }) {
         <div style={{ flex: 1, overflowY: "auto" }}>
           {volumes.length === 0 && <p style={{ padding: 12, fontSize: 11, color: "var(--t3)" }}>No volumes yet.</p>}
           {volumes.map(v => (
-            <div key={v.id} onClick={() => setSelected(v.id)}
+            <div key={v.id} {...pressable(() => setSelected(v.id))} aria-pressed={v.id === selected}
               style={{ padding: "9px 12px", cursor: "pointer", borderBottom: "0.5px solid var(--b0)",
                 background: v.id === selected ? "var(--bg-1)" : "transparent", display: "flex", alignItems: "center", gap: 8 }}>
               <IcoVolume />

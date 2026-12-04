@@ -75,6 +75,9 @@
 }
 /* A field inside a framed control (the chat composer): the frame draws the ring. */
 .aug-focus-frame:focus-visible { outline: none; }
+/* A frame around a bare field (a prompt box, a search row) draws that one ring itself while the field has
+   focus — never while a button inside the frame has it, which draws its own. */
+.aug-ring-frame:has(:is(input, textarea):focus-visible) { outline: 2px solid var(--bfocus); outline-offset: 2px; }
 
 html, body {
   height: 100%;

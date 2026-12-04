@@ -21,6 +21,7 @@
  * (Saying that without writing the tag name, because the icon gate text-matches source and
  * does not skip comments — a prose mention of the thing you avoided still trips it.)
  */
+import { pressable } from "@/lib/pressable";
 import { useMemo, useState } from "react";
 
 import type { TimelineNode, TraceTimeline } from "@/lib/api";
@@ -120,7 +121,7 @@ export function TraceWaterfall({ timeline, onSelect }: {
               key={n.id}
               onMouseEnter={() => setHover(n.id)}
               onMouseLeave={() => setHover(null)}
-              onClick={() => onSelect?.(n)}
+              {...pressable(onSelect && (() => onSelect(n)))}
               style={{
                 display: "grid", gridTemplateColumns: "minmax(150px, 22%) 1fr auto",
                 gap: 10, alignItems: "center", padding: "3px 6px",

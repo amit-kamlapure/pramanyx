@@ -373,27 +373,50 @@ function Sidebar({
     // labelled row's is — that one only needs one once the rail is collapsed.
     alwaysTip?: boolean;
     className?: string;
-  }) => (
-    <Tooltip key={key} content={row.tip} side="right" sideOffset={10} delayDuration={600}
-      disabled={!collapsed && !row.alwaysTip}>
-      <button
-        className={`aug-nav-item${row.active ? " active" : ""}${row.className ? ` ${row.className}` : ""}`}
-        onClick={row.onClick}
-        // WP-11 a11y (§1.7-7): the visible <span> label wasn't computing an accessible name,
-        // so every nav button read as anonymous. An explicit aria-label guarantees the name
-        // (and now the badge's count); aria-current marks the active destination.
-        aria-label={row.name}
-        aria-current={row.active ? "page" : undefined}
-        aria-expanded={row.expanded}
-      >
+    /** The page's own address. A row with one is a link: a plain click goes there in place, as it always did, and
+     *  a ⌘/Ctrl-click, a middle click or "Open in new tab" opens the page beside this one. */
+    href?: string;
+  }) => {
+    const className = `aug-nav-item${row.active ? " active" : ""}${row.className ? ` ${row.className}` : ""}`;
+    const body = (
+      <>
         {row.active && <BrandBar />}
         {/* A section's glyph is drawn only on the collapsed rail; open, it is its words under its destination's icon. */}
         {row.icon && (collapsed || !row.className?.includes("aug-nav-sub")) && <NavIcon name={row.icon} size={14.7} className="aug-nav-glyph" />}
         <span className="aug-nav-label">{row.label}</span>
         {row.trailing}
-      </button>
-    </Tooltip>
-  );
+      </>
+    );
+    return (
+      <Tooltip key={key} content={row.tip} side="right" sideOffset={10} delayDuration={600}
+        disabled={!collapsed && !row.alwaysTip}>
+        {row.href ? (
+          <a href={row.href} className={className} aria-label={row.name} aria-current={row.active ? "page" : undefined}
+            onClick={e => {
+              // a modified or middle click is the browser's: a new tab or window at the page's address
+              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              row.onClick();
+            }}>
+            {body}
+          </a>
+        ) : (
+          <button
+            className={className}
+            onClick={row.onClick}
+            // WP-11 a11y (§1.7-7): the visible <span> label wasn't computing an accessible name,
+            // so every nav button read as anonymous. An explicit aria-label guarantees the name
+            // (and now the badge's count); aria-current marks the active destination.
+            aria-label={row.name}
+            aria-current={row.active ? "page" : undefined}
+            aria-expanded={row.expanded}
+          >
+            {body}
+          </button>
+        )}
+      </Tooltip>
+    );
+  };
   const badgeTrail = (badge: { value: number; waiting: boolean } | null) => badge && (
     <span className={`aug-nav-badge${badge.waiting ? " aug-nav-badge-waiting" : ""}`}>{formatCount(badge.value)}</span>
   );
@@ -412,6 +435,9 @@ function Sidebar({
       onClick: () => { if (tab === item.id && backToStart) backToStart(); else onNavigate(item.id as NavTab); },
       trailing: badgeTrail(badge),
       className,
+      // the same address a shared link to this section carries (`?tab=`, resolved by `resolveDeepLinkTab`)
+      href: VALID_TABS.has(item.id as NavTab)
+        ? `?tab=${encodeURIComponent(item.id)}${selectedConn ? `&conn=${encodeURIComponent(selectedConn)}` : ""}` : undefined,
     });
   };
 
