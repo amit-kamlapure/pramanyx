@@ -37,7 +37,6 @@ import { CommandPalette, GlobalCommands } from "@/components/CommandPalette";
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { SkeletonRows } from "@/components/ui/motion";
-import { ActivityStrip } from "@/components/shell/ActivityStrip";
 import { useNavCounts, waitingOnAPerson, type NavCounts } from "@/components/shell/useNavCounts";
 import { UpgradeModal } from "@/components/UpgradeModal";
 import { ApprovalModal } from "@/components/ApprovalModal";
@@ -238,7 +237,6 @@ function freshnessLabel(ts: string | null): string | null {
 
 function Topbar({
   onSearchOpen,
-  onNavigate,
   connections,
   selectedConn,
   workspaces,
@@ -251,7 +249,6 @@ function Topbar({
   theme,
 }: {
   onSearchOpen: () => void;
-  onNavigate: (t: NavTab) => void;
   connections: Connection[];
   selectedConn: string;
   workspaces: Workspace[];
@@ -292,16 +289,20 @@ function Topbar({
         onUpdateWorkspace={onUpdateWorkspace}
         onDeleteWorkspace={onDeleteWorkspace}
       />
-      <ActivityStrip connectionId={selectedConn || undefined} onOpen={() => onNavigate("agentic-ops")} />
 
-      {/* Right: ⌘K — search, ask, or run a command — and the user menu */}
+      {/* ⌘K — search, ask, or run a command — in the middle of the bar (2026-12-04). The agent-runs strip that stood here
+          is gone at the user's word ("remove this entirely"): agent runs are the rail's Agent runs page, and the status
+          strip says what is in flight. */}
+      <button onClick={onSearchOpen} className="aug-command" aria-label="Search, ask, or run a command">
+        <Icon name="search" size={15} />
+        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          Search, ask, or run a command
+        </span>
+        <kbd>⌘K</kbd>
+      </button>
+
+      {/* Right: Ask, the way to the coworker, and the user menu */}
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-        <button onClick={onSearchOpen} className="aug-command" aria-label="Search, ask, or run a command">
-          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            Search, ask, or run a command
-          </span>
-          <kbd>⌘K</kbd>
-        </button>
         {/* Ask, on every page (Stage 1 of the plan, 2026-11-19): the one icon that shows or hides the panel */}
         <AskPanelToggle connectionId={selectedConn} />
         {/* The nine dots — the way to the coworker. Drawn only while one is running. */}
@@ -1956,7 +1957,6 @@ export default function Home() {
       <Topbar
         theme={theme}
         onSearchOpen={() => setShowSearch(true)}
-        onNavigate={handleNavigate}
         connections={wsConnections}
         selectedConn={selectedConn}
         workspaces={workspaces}
