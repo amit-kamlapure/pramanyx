@@ -28801,6 +28801,8 @@ export interface components {
         };
         /** _MetricQuery */
         _MetricQuery: {
+            /** As Of */
+            as_of?: string | null;
             /**
              * By
              * @default []

@@ -158,3 +158,79 @@ def test_a_governed_metric_is_computed_one_way_the_compiler_only_for_what_none_g
     assert src.index("_read_structure(") < src.index("_ask_typed(")
     assert "compile_question(" not in src
     assert "PRAMANYX_COMPILER\", " not in src
+
+
+def test_a_whole_statement_metric_answers_its_one_figure_for_a_period_on_a_canvas(conn, monkeypatch):
+    """2026-12-03, Metrics rebuilt as a canvas by hand: a metric kept as one whole statement was refused "cannot be
+    grouped" when nothing was grouped. Its one figure over a period is measured as the Metrics page measures it; grouped,
+    by a grain or under a condition it is still refused, with why."""
+    import contextlib
+
+    from fastapi import HTTPException
+
+    from pramanyx.knowledge import period_brief
+    from pramanyx.routers.metrics import answer_metric
+    save_metric(MetricDefinition(name="click_rate", label="Email click rate", connection=conn, status="approved",
+                                 sql="SELECT SUM(e.clicked) * 1.0 / NULLIF(SUM(e.sent), 0) FROM consent c JOIN email e ON "
+                                     "e.customer_id = c.customer_id", time_column="consent.updated", time_kind="flow",
+                                 tables=["consent", "email"]))
+    ran: list[str] = []
+
+    def run_sql(sql: str):
+        ran.append(sql)
+        return ["_w", "_v", "_first", "_last", "_n"], [("current", 0.25, "2026-11-01", "2026-11-30", 40)], None
+    monkeypatch.setattr(period_brief, "connection_runner", lambda conn_id, **kw: contextlib.nullcontext((run_sql, "duckdb")))
+    got = answer_metric("click_rate", conn, start="2026-11-01", end="2026-12-01")
+    assert got["columns"] == ["click_rate"] and got["rows"] == [[0.25]]
+    assert len(ran) == 1 and "2026-11-01" in ran[0] and "2026-12-01" in ran[0], "measured for the period asked, once"
+    assert "one whole statement" in got["caveats"][0] and got["sql"] == ran[0]
+    from pramanyx.semantic import metric_engine as E
+
+    @contextlib.contextmanager
+    def engine(cid, schema, graph):   # the engine as it compiles, no warehouse behind it
+        yield lambda m, **ask: E.plan(m, graph)
+    monkeypatch.setattr(E, "runner", engine)
+    for asked in ({"by": ["country"]}, {"grain": "month"}, {"filters": [{"path": "x", "op": "=", "value": 1}]}):
+        with pytest.raises(HTTPException) as e:
+            answer_metric("click_rate", conn, start="2026-11-01", end="2026-12-01", **asked)
+        assert "cannot be grouped" in str(e.value.detail)
+    assert len(ran) == 1, "a refusal reads nothing"
+
+
+def test_a_cohort_metric_on_a_canvas_counts_its_outcomes_before_the_day_it_is_read(monkeypatch):
+    """2026-12-03, Metrics rebuilt as a canvas: theLook's November return rate read 10.1% on the canvas and 7.9% on the
+    Metrics page — the engine counted every return, those dated after today too. Its outcome is counted before the day
+    it is read, as the Metrics page counts it; a period compared with is read at the same age."""
+    from datetime import date
+
+    from pramanyx.apps.calls import _same_age
+    from pramanyx.semantic.metric_engine import outcome_counted_by
+    monkeypatch.setattr("pramanyx.kernel.clock.today_for", lambda *a, **k: date(2026, 12, 3))
+    rate = MetricDefinition(name="return_rate", label="Return rate", connection="c", source="order_items",
+                            measure="SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0)",
+                            sql="SELECT 1", time_column="order_items.created_at", time_kind="cohort",
+                            outcome_column="order_items.returned_at")
+    today = outcome_counted_by(rate, rate.measure)
+    assert "NOT returned_at IS NULL AND CAST(returned_at AS DATE) < CAST('2026-12-03' AS DATE)" in today
+    assert "CAST('2026-11-03' AS DATE)" in outcome_counted_by(rate, rate.measure, "2026-11-03")
+    flow = MetricDefinition(name="revenue", label="Revenue", connection="c", source="order_items", measure="SUM(sale_price)",
+                            sql="SELECT 1", time_column="order_items.created_at", time_kind="flow")
+    assert outcome_counted_by(flow, "SUM(sale_price)") == "SUM(sale_price)", "a flow has no outcome to bound"
+    # November asked on 3 December: October is read as of 3 November, two days after it ended, as November is
+    monkeypatch.setattr("pramanyx.apps.calls.today_for", lambda *a, **k: date(2026, 12, 3), raising=False)
+    assert _same_age("2026-12-01", "2026-11-01") == "2026-11-03"
+    assert _same_age("2026-12-01", "2026-12-01") is None, "the period asked is read as of today"
+    assert _same_age(None, "2026-11-01") is None
+
+
+def test_a_measured_row_says_its_owner_and_stands_against_its_target():
+    """2026-12-03, the Metrics ledger as a module: a row says who owns the metric and is scored against its target by the
+    scorecard's one rule — and says nothing a metric does not declare."""
+    from pramanyx.briefing.ranges import held_to
+    m = MetricDefinition(name="return_rate", label="Return rate", connection="c", sql="SELECT 1", owner="Ops team",
+                         approved_by="user1", target_value=0.08, target_direction="lower", warning_threshold=0.01,
+                         critical_threshold=0.03)
+    assert held_to(m, 0.079) == {"owner": "Ops team", "approved_by": "user1", "held_to": {
+        "value": 0.08, "direction": "lower", "warning": 0.01, "critical": 0.03, "status": "green"}}
+    assert held_to(m, 0.095)["held_to"]["status"] == "yellow" and held_to(m, 0.12)["held_to"]["status"] == "red"
+    assert held_to(MetricDefinition(name="x", label="X", connection="c", sql="SELECT 1"), 1.0) == {}

@@ -148,6 +148,7 @@ export const LIMITS = {
   Question: { w: [4, 12], h: [6, 30] },
   ScenarioInputs: { w: [4, 12], h: [3, 10] },
   ScenarioCompare: { w: [4, 12], h: [3, 20] },
+  MetricsLedger: { w: [6, 12], h: [6, 40] },
   AddRow: { w: [3, 12], h: [2, 10] },
   Period: { w: [3, 12], h: [2, 3] },
 } as const satisfies Record<string, { w: readonly [number, number]; h: readonly [number, number] }>;
@@ -331,6 +332,10 @@ export const BREAKDOWN_TOPS = [5, 8, 10, 12] as const;
 export const BREAKDOWN_SHOWS = ["table", "bars"] as const;
 /** The periods a dashboard may open on (v15): as written, the current or the last day, week, month or year — the
  *  PeriodPicker's choices less a custom range, which a reader chooses on the page. */
+/** The columns a metrics ledger may leave out (2026-12-03): its trend, each comparison, its target, what is expected next and
+ *  its readout. The metric and its figure always show. */
+export const LEDGER_COLUMNS = ["trend", "previous", "year", "target", "expected", "readout"] as const;
+export type LedgerColumn = (typeof LEDGER_COLUMNS)[number];
 export const PERIOD_OPENS = ["standing", "current_day", "current_week", "current_month", "current_year",
   "previous_week", "previous_month", "previous_year"] as const;
 export type PeriodOpens = (typeof PERIOD_OPENS)[number];
@@ -810,6 +815,39 @@ export const dashboardCatalog = defineCatalog(schema, {
       }),
       description: "Each scenario a reader saved, worked out on a view's rows and compared: its values, each compared figure and its change.",
     },
+    // 2026-12-03, the Metrics page rebuilt as an app by hand ("a structure similar to what we had"): its ledger as a module —
+    // one row per approved metric, its figure for a period, its trend, against the period before and a year earlier, what is
+    // expected next and its readout; a metric's name opens it in its own row
+    MetricsLedger: {
+      props: z.object({
+        /** What it is called on the canvas. */
+        label: z.string().min(1).max(MAX_LABEL),
+        /** The governed metrics it lists, by their names; left out, every approved metric of the connection. */
+        metrics: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,79}$/)).min(1).max(60).nullable().optional(),
+        /** The period its own picker opens on; left out, the last whole month. */
+        opens_on: z.enum(PERIOD_OPENS).nullable().optional(),
+        /** Or its period read from two of the canvas's days: the first day, and the day after the last. */
+        from: z.string().regex(WIRE_NAME).nullable().optional(),
+        up_to: z.string().regex(WIRE_NAME).nullable().optional(),
+        /** Metrics held at the top, in this order, whatever it is sorted by. */
+        pinned: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,79}$/)).max(20).nullable().optional(),
+        /** The columns it leaves out; left out, every one it can fill. */
+        hidden: z.array(z.enum(LEDGER_COLUMNS)).max(LEDGER_COLUMNS.length).nullable().optional(),
+        /** Its rows under the areas of the map they read on, each folding away. */
+        grouped: z.boolean().nullable().optional(),
+        /** How it opens: a row each, or a tile each; a reader switches. */
+        view: z.enum(["ledger", "tiles"]).nullable().optional(),
+        /** What an open row offers beyond how it reads: the groups that drove its move, and a monitor set on it. */
+        drivers: z.boolean().nullable().optional(),
+        watch: z.boolean().nullable().optional(),
+        /** Who owns each metric and who approved it, said under its name. */
+        trust: z.boolean().nullable().optional(),
+        /** A metric chosen sets one of the canvas's words to its name, so the modules reading that word follow it. */
+        on_click: z.object({ value: z.string().regex(WIRE_NAME) }).strict().nullable().optional(),
+        size, w, h, x, y,
+      }),
+      description: "The governed metrics measured for a period, a row each: the figure, its trend, against the period before and a year earlier, what is expected next and what it means; a metric opens in its own row.",
+    },
   },
   actions: {},
 });
@@ -819,12 +857,12 @@ export const dashboardCatalog = defineCatalog(schema, {
 export type PieceName = "ProcessBoard" | "ObjectTable" | "ObjectDetail" | "ActionButton" | "ObjectFilters" | "ObjectFigure"
   | "ObjectChart" | "ObjectBreakdown" | "MetricBreakdown" | "CustomApp" | "QueryView" | "ActionButtons" | "ObjectList" | "ObjectMap" | "ObjectTimeline"
   | "ChooseOne" | "ObjectSearch" | "Drawer" | "Question" | "QueryFilters" | "ScenarioInputs" | "ScenarioCompare" | "AddRow" | "Period" | "GlobalFilters"
-  | "GlobalFilter";
+  | "GlobalFilter" | "MetricsLedger";
 export const PIECE_NAMES: readonly PieceName[] = [
   "ProcessBoard", "ObjectTable", "ObjectDetail", "ActionButton", "ObjectFilters", "ObjectFigure", "ObjectChart",
   "ObjectBreakdown", "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch",
   "Drawer", "Question", "QueryFilters", "ScenarioInputs", "AddRow", "Period", "GlobalFilters", "GlobalFilter", "CustomApp", "QueryView",
-  "ScenarioCompare",
+  "ScenarioCompare", "MetricsLedger",
 ];
 /** Arc AP-4 — what the picker adds — its pieces and the drawer — each placed by hand and held to the structure's flag on
  *  the server. */
@@ -849,7 +887,7 @@ export const COMPONENT_NAMES: readonly ComponentName[] = [...WRITTEN, ...PIECE_N
 export const PLACED: readonly ComponentName[] = [
   "Card", "Note", "Image", "ProcessBoard", "ObjectTable", "ObjectDetail", "ObjectFigure", "ObjectChart", "ObjectBreakdown",
   "MetricBreakdown", "ActionButtons", "ObjectList", "ObjectMap", "ObjectTimeline", "ChooseOne", "ObjectSearch", "Question", "ScenarioInputs", "ScenarioCompare",
-  "AddRow", "Period", "CustomApp", "QueryView",
+  "AddRow", "Period", "CustomApp", "QueryView", "MetricsLedger",
 ];
 /** The two that are a person's own: a model arranges them and never makes one. */
 export const STATIC: readonly ComponentName[] = ["Note", "Image"];
@@ -888,6 +926,7 @@ export const MAY_HOLD: Record<ComponentName, readonly ComponentName[]> = {
   GlobalFilter: [],
   ScenarioInputs: [],
   ScenarioCompare: [],
+  MetricsLedger: [],
   AddRow: [],
   Period: [],
   // the pieces a section holds, stacked one under another beside the page

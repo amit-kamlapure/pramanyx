@@ -209,7 +209,9 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
         try:
             got = answer_metric(metric, connection_id, schema_name=schema_name, by=by, grain=grain, start=start, end=end,
                                 filters=[*(args.get("filters") or []), *(extra or [])] or None, window=args.get("window"),
-                                limit=int(args.get("limit") or 1000) + 1, focus=args.get("_focus"))
+                                limit=int(args.get("limit") or 1000) + 1, focus=args.get("_focus"),
+                                as_of=_same_age(args.get("end"), end)
+                                or (str(args["as_of"]) if args.get("as_of") and end == args.get("end") else None))
         except ValidationError as exc:
             raise CallRefused(_said(exc)) from exc
         except HTTPException as exc:
@@ -276,7 +278,10 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
             raise CallRefused(str(exc)) from exc
     out = one(name, args.get("by") or [], args.get("grain"), args.get("start"), args.get("end"))
     said = _cut(_rows_of(out), int(args.get("limit") or 1000))
-    from pramanyx.apps.metric_set import unit_of
+    from pramanyx.apps.metric_set import as_fraction, unit_of, whole_percent
+    if whole_percent(str(out.get("unit") or "")) and name in (said.get("columns") or []):
+        at = list(said["columns"]).index(name)   # a percent of 100 read as the fraction every rate on a canvas is
+        said["rows"] = [[*r[:at], as_fraction(r[at], "percent 0-100"), *r[at + 1:]] for r in said.get("rows") or []]
     if unit_of(str(out.get("unit") or "")):
         said["units"] = {name: unit_of(str(out.get("unit") or ""))}
     if out.get("unfollowed"):
@@ -285,6 +290,40 @@ def _answer(connection_id: str, op: str, args: dict, schema_name: Optional[str])
     said["metric"] = name
     said["governed"] = True
     return said
+
+
+def _same_age(asked_end: Any, read_end: Any) -> Optional[str]:
+    """The day a period compared with is read as of: as old as the period asked is today — its end moved back as far as
+    the period was — so a month's returns are never counted against a month that had longer to collect them, as the
+    Metrics page reads its comparisons (`briefing/ranges.RangeSpec.windows`). None for the period asked itself: today."""
+    from datetime import date, timedelta
+
+    from pramanyx.kernel.clock import person_clock, today_for
+    try:
+        asked, read = date.fromisoformat(str(asked_end)[:10]), date.fromisoformat(str(read_end)[:10])
+    except (TypeError, ValueError):
+        return None
+    if read >= asked:
+        return None
+    return (read + max(today_for(person_clock()) - asked, timedelta(0))).isoformat()
+
+
+#: The SQL type a value of each kind is, by dialect — what a value holding nothing is written as a NULL of.
+_NULL_TYPES = {
+    "text": {"bigquery": "STRING", "": "VARCHAR"}, "list": {"bigquery": "STRING", "": "VARCHAR"},
+    "date": {"": "DATE"}, "number": {"bigquery": "FLOAT64", "postgres": "DOUBLE PRECISION", "": "DOUBLE"},
+    "days": {"bigquery": "INT64", "": "INTEGER"}, "yesno": {"bigquery": "BOOL", "": "BOOLEAN"},
+}
+
+
+def typed_null(kind: str, dialect: str) -> str:
+    """A NULL of a value's type in the connection's dialect, so a comparison with it is a comparison every engine takes;
+    a bare NULL where the kind is not known."""
+    types = _NULL_TYPES.get(kind)
+    if not types:
+        return "NULL"
+    d = (dialect or "").lower()
+    return f"CAST(NULL AS {types.get(d) or types.get('postgres' if d.startswith('postgres') else '') or types['']})"
 
 
 def _own_sql(connection_id: str, args: dict) -> dict:
@@ -298,14 +337,29 @@ def _own_sql(connection_id: str, args: dict) -> dict:
     if not sql:
         raise CallRefused("the query has no SQL yet")
     run_sql, params = sql, None
-    if queries.params_of(sql):
-        try:
-            run_sql, params = queries.bind(sql, args.get("values") if isinstance(args.get("values"), dict) else {})
-        except queries.Refused as exc:
-            raise CallRefused(str(exc)) from exc
+    values = args.get("values") if isinstance(args.get("values"), dict) else {}
+    # a value holding nothing — a reader's selection with nothing picked — is NULL in the statement, so the SQL says what
+    # nothing means: `({{centre}} IS NULL OR dc.name = {{centre}})` reads every centre until one is picked (2026-12-03).
+    # NULL is the platform's own word put in, never what a reader typed
+    empty = {n for n in queries.params_of(sql) if isinstance(values.get(n), dict) and values[n].get("value") in (None, "", [])}
+    if empty:
+        quoted = queries.quoted_params(sql)
+        if quoted:                                   # inside quotes it would be the word NULL: refused, as `bind` refuses it
+            raise CallRefused(f"{{{{{quoted[0]}}}}} is written inside quotes or a comment, where it is read as those words "
+                              f"and never as the value. Write it bare: WHERE country = {{{{{quoted[0]}}}}}.")
     db = open_connection_for(connection_id)
     try:
         dialect = queries.dialect_of(db)
+        if empty:
+            # a NULL of the value's own type: BigQuery refuses `dc.name = NULL` ("Operands of = cannot be literal NULL")
+            # where it takes `dc.name = CAST(NULL AS STRING)` (2026-12-03, Fulfilment ops' backlog written by hand)
+            kinds = {n: str((values.get(n) or {}).get("kind") or "") for n in empty}
+            run_sql = queries.PARAM.sub(lambda m: typed_null(kinds[m.group(1)], dialect) if m.group(1) in empty else m.group(0), run_sql)
+        if queries.params_of(run_sql):
+            try:
+                run_sql, params = queries.bind(run_sql, {k: v for k, v in values.items() if k not in empty})
+            except queries.Refused as exc:
+                raise CallRefused(str(exc)) from exc
         tables = queries.tables_of(sql, dialect)
         try:
             graph = pieces.served_graph(connection_id)

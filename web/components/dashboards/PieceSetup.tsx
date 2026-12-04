@@ -44,6 +44,7 @@ import { choicesOf, isRefused, pieceSet, readSet } from "@/lib/dashboards/sets";
 import { ButtonsSetup } from "@/components/dashboards/ButtonsSetup";
 import { QueryViewSetup } from "@/components/dashboards/CanvasQueries";
 import { ScenarioCompareSetup, ScenarioInputsSetup } from "@/components/dashboards/ScenarioSetup";
+import { MetricsLedgerSetup } from "@/components/dashboards/MetricsLedgerSetup";
 import { Checkbox as Tick } from "@/components/ui/checkbox";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { getDeclaredActions, type DeclaredAction } from "@/lib/objects";
@@ -134,7 +135,11 @@ export function entityFields(entity: string, connectionId: string, schema?: stri
       const seen = new Set<string>();
       const toOne = [...type.links].filter(l => l.kind === "to-one" && l.traversable).sort((a, b) => a.name.length - b.name.length);
       // one link per object linked to — the shortest name — so a property is offered once, not once per link
-      const links = toOne.filter(l => (seen.has(l.to) ? false : (seen.add(l.to), true))).slice(0, MAX_LINKS);
+      const distinct = toOne.filter(l => (seen.has(l.to) ? false : (seen.add(l.to), true)));
+      // …and every object it is one-to-one with besides, whatever the bound: an order line's own inventory unit is the one
+      // whose cost and list price a sum reads without counting a product once per line (2026-12-03, Pricing what-if
+      // rebuilt by hand: it fell past the bound, and a sum over the product was refused as a fan-out)
+      const links = [...distinct.slice(0, MAX_LINKS), ...distinct.slice(MAX_LINKS).filter(l => l.cardinality === "1:1")];
       const linked = await Promise.all(links.map(async l => {
         try {
           const lt = await getObjectType(l.to, connectionId, schema);
@@ -1171,7 +1176,7 @@ function FigureWiring({ spec, p, set }: { spec: DashboardSpec; p: Props; set: (p
 export interface CardDate { id: string; title: string; date: string | null; standing: boolean }
 
 /** The period's choices as a person reads them (the PeriodPicker's words). */
-const OPENS_WORDS: Record<(typeof PERIOD_OPENS)[number], string> = {
+export const OPENS_WORDS: Record<(typeof PERIOD_OPENS)[number], string> = {
   standing: "As written", current_day: "Current day", current_week: "Current week", current_month: "Current month",
   current_year: "Current year", previous_week: "Last week", previous_month: "Last month", previous_year: "Last year",
 };
@@ -1233,7 +1238,8 @@ function DashboardSetup({ spec, onChange, onOpenLayout, release, data }: { spec:
         <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>Dashboard</div>
         <div className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600, marginTop: 2 }}>{String(top?.props.title ?? "") || "This dashboard"}</div>
         <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 4, lineHeight: 1.45 }}>
-          Nothing is chosen: this is the dashboard's own setup. Choose a module on the dashboard to set it up; its size moves
+          Nothing is chosen: this is the dashboard's own setup; its values and sets are in Variables, on the left. Choose a
+          module on the dashboard to set it up; its size moves
           one grade at a time — drag an edge or a corner, or Alt and the arrow keys.
         </div>
       </div>
@@ -1450,6 +1456,7 @@ export function PieceSetup({ spec, selected, onChange, connectionId, schema, car
       {el.type === "QueryView" && <QueryViewSetup p={p} spec={spec} connectionId={connectionId} set={set} />}
       {el.type === "ScenarioInputs" && <ScenarioInputsSetup p={p} set={patch => set(patch as Props, "how many scenarios a reader saves")} />}
       {el.type === "ScenarioCompare" && <ScenarioCompareSetup p={p} spec={spec} set={patch => set(patch as Props, "what the scenarios are compared on")} />}
+      {el.type === "MetricsLedger" && <MetricsLedgerSetup p={p} spec={spec} connectionId={connectionId} set={(patch, note) => set(patch as Props, note)} />}
       {needsFields && el.type === "ObjectFilters" && fieldsBody(f => <FiltersSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectList" && fieldsBody(f => <ListSetup p={p} ef={f} set={set} />)}
       {needsFields && el.type === "ObjectMap" && fieldsBody(f => <MapSetup p={p} ef={f} set={set} />)}

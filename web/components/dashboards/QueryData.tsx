@@ -13,14 +13,15 @@ import { queryWords } from "@/components/dashboards/CanvasQueries";
 import { askedArgs } from "@/components/dashboards/QueryViewPiece";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { Input } from "@/components/ui/input";
 import { SqlResultTable } from "@/components/AugTable";
 import { appCall, askForSql } from "@/lib/api";
-import { putQuery } from "@/lib/dashboards/edit";
+import { dropQuery, freshWireName, putQuery } from "@/lib/dashboards/edit";
 import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
 import { cmDialect } from "@/lib/query/dialect";
 import { formatSql } from "@/lib/query/format";
 import { splitStatements, statementAt } from "@/lib/query/parserClient";
-import type { DashboardQueryDef } from "@/lib/dashboards/catalog";
+import { MAX_LABEL, type DashboardQueryDef } from "@/lib/dashboards/catalog";
 import type { DashboardSpec } from "@/lib/dashboards/edit";
 import { formatCount, formatSeconds } from "@/lib/format";
 
@@ -30,15 +31,17 @@ interface Read { sql: string; dialect: string; columns: string[]; rows: unknown[
 const startOf = (spec: DashboardSpec) => (name: string): unknown => spec.values?.[name]?.value ?? null;
 
 /** What a query returns, and the SQL it ran, read once per setup. */
-function useQueryRead(connectionId: string, spec: DashboardSpec, def: DashboardQueryDef | null):
+function useQueryRead(connectionId: string, spec: DashboardSpec, def: DashboardQueryDef | null, run = 0):
   { read: Read | null; problem: string; running: boolean; waiting: string[] } {
   const asked = def ? askedArgs(def, startOf(spec), [], n => spec.values?.[n]?.kind) : null;
-  const key = def && asked?.args ? JSON.stringify([connectionId, def.op, asked.args]) : "";
+  // `run` counts the presses of Run: the same statement run again is read again — the warehouse may answer otherwise now
+  // (2026-12-03: Run after a fix on the server showed the error it had cached)
+  const key = def && asked?.args ? JSON.stringify([connectionId, def.op, asked.args, run]) : "";
   const [got, setGot] = useState<{ key: string; read: Read | null; problem: string } | null>(null);
   useEffect(() => {
     if (!key) return;
     let alive = true;
-    const [conn, op, args] = JSON.parse(key) as [string, string, unknown];
+    const [conn, op, args] = JSON.parse(key) as [string, string, unknown, number];
     appCall(conn, op, args).then(out => {
       if (!alive) return;
       if (!out.ok) { setGot({ key, read: null, problem: out.error ?? "The query was refused." }); return; }
@@ -88,9 +91,25 @@ function RowsOf({ read, name, testid }: { read: Read; name: string; testid: stri
  *  an `/ask` line — Run to see what it returns, Keep to make it the query every view reads, and its rows under it. A
  *  query the platform writes from the ontology opens on the SQL it writes; kept with changes, it is the person's own SQL
  *  from then on, and says so. */
-export function QueryData({ spec, name, connectionId, onChange }: {
+/** A query's name, changed where it is shown: kept on Enter or on leaving it, put back on Escape; never emptied. */
+function QueryName({ value, title, onSave }: { value: string; title: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const [shown, setShown] = useState(value);
+  if (shown !== value) { setShown(value); setText(value); }
+  const save = () => { const t = text.trim().slice(0, MAX_LABEL); if (t && t !== value) onSave(t); else setText(value); };
+  return (
+    <Input bespoke variant="soft" aria-label="The query's name" title={title} value={text} maxLength={MAX_LABEL}
+      onChange={e => setText(e.target.value)} onBlur={save}
+      onKeyDown={e => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setText(value); (e.target as HTMLInputElement).blur(); } }}
+      style={{ width: 220, minWidth: 0, fontWeight: 600 }} />
+  );
+}
+
+export function QueryData({ spec, name, connectionId, onChange, onGone, onCopied }: {
   spec: DashboardSpec; name: string; connectionId: string;
   onChange: (next: DashboardSpec, note: string) => void; onGone?: () => void;
+  /** A copy made of it, opened in its place. */
+  onCopied?: (name: string) => void;
 }) {
   const def = (spec.queries?.[name] ?? null) as DashboardQueryDef | null;
   const { read, problem, running, waiting } = useQueryRead(connectionId, spec, def);
@@ -108,7 +127,7 @@ export function QueryData({ spec, name, connectionId, onChange }: {
   const runDef = useMemo<DashboardQueryDef | null>(() => (runSql && def ? { label: def.label, op: "sql", args: { sql: runSql.sql } } : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run when Run is pressed, with the statement as it stood then
     [runSql]);
-  const ran = useQueryRead(connectionId, spec, runDef);
+  const ran = useQueryRead(connectionId, spec, runDef, runSql?.n ?? 0);
   if (!def) return null;
   const run = () => { void statementHere(text, cursor.current).then(sql => setRunSql(r => ({ sql, n: (r?.n ?? 0) + 1 }))); };
   const keep = async () => {
@@ -126,14 +145,35 @@ export function QueryData({ spec, name, connectionId, onChange }: {
   const views = Object.values(spec.elements).filter(el => el?.type === "QueryView" && (el.props as { query?: string }).query === name).length;
   const shown = runSql ? ran : { read, problem, running, waiting };
   const lines = text.split("\n").length;
+  // what it asks, in words: on the name's tooltip
+  const said = own ? "Your own SQL" : `${queryWords(def, spec.values)} · the SQL the platform writes from the ontology`;
   return (
     <div data-testid="data-query" data-name={name} style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
-      <div>
-        <div className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>{def.label}</div>
-        <div className="aug-fs-sm" data-testid="data-query-words" style={{ color: "var(--t2)", marginTop: 2 }}>
-          {own ? "Your own SQL" : `${queryWords(def, spec.values)} · the SQL the platform writes from the ontology`}
-          {" · "}{views ? `read by ${formatCount(views)} ${views === 1 ? "view" : "views"}` : "no view reads it yet"}
-        </div>
+      {/* one bar over the editor, as a peer product's Data tab has it (the user, 2026-12-04: "I don't want it at the top
+          here"): Run, the query's name — what it asks on its tooltip — who reads it, and Copy. The Data tab is SQL only:
+          "I dont want anything without an SQL.. so that form should not exist" (2026-12-04) */}
+      <div data-testid="data-query-bar" style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+        <Button size="xs" data-testid="data-query-run" disabled={!text.trim()} onClick={run}><Icon name="run" size={13} /> Run</Button>
+        <QueryName value={def.label} title={said} onSave={v => onChange(putQuery(spec, name, { ...def, label: v }), "a query renamed by hand")} />
+        <span className="aug-fs-xs" style={{ color: "var(--t3)", whiteSpace: "nowrap" }}>
+          {own ? "your own SQL · " : ""}{views ? `read by ${formatCount(views)} ${views === 1 ? "view" : "views"}` : "no view reads it yet"}
+        </span>
+        <span style={{ marginLeft: "auto", display: "flex", gap: 4, flexShrink: 0 }}>
+          {/* a query of its own, asking what this one asks; taken off only when no view reads it (they moved here from the
+              query's setup, 2026-12-04) */}
+          <Button size="xs" variant="ghost" data-testid="data-query-duplicate" onClick={() => {
+            const label = `${def.label} copy`.slice(0, MAX_LABEL);
+            const copyName = freshWireName(spec, label);
+            onChange(putQuery(spec, copyName, { ...def, label, args: JSON.parse(JSON.stringify(def.args)) as Record<string, unknown> }), "a query copied by hand");
+            onCopied?.(copyName);
+          }}><Icon name="copy" size={13} /> Duplicate</Button>
+          {!views && (
+            <Button size="xs" variant="ghost" data-testid="data-query-drop" onClick={() => { onChange(dropQuery(spec, name), "a query taken off by hand"); onGone?.(); }}>
+              <Icon name="close" size={13} /> Take off
+            </Button>
+          )}
+          <Button size="xs" variant="ghost" data-testid="data-query-copy" onClick={copy}><Icon name={copied ? "check" : "copy"} size={13} /> {copied ? "Copied" : "Copy"}</Button>
+        </span>
       </div>
       {!own && !read && !problem ? (
         <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>{running || !waiting.length ? "Reading it…" : `It waits for ${waiting.join(" and ")}: a value with nothing in it as the canvas starts.`}</div>
@@ -142,7 +182,9 @@ export function QueryData({ spec, name, connectionId, onChange }: {
           {/* the SQL editor itself (the user: "SQL editor and this one can have same UX"): its colours, line numbers,
               folding, search, ⌘↵ to run and an /ask line written for you — keyed to what it starts from */}
           <div data-testid="data-query-sql" style={{ display: "flex", borderRadius: "var(--r2)", overflow: "hidden",
-            height: Math.min(380, Math.max(6, lines + 1) * 21 + 16), flex: "none" }}>
+            // as tall as its statement, up to about a quarter of the window: the rows it returns get as much room below it
+            // (2026-12-04, matched to a peer product's Data tab — editor and result table about equal)
+            height: `min(${Math.max(6, lines + 1) * 21 + 16}px, max(140px, 27vh))`, flex: "none" }}>
             <SqlEditorPane key={`${name}:${kept}`} value={text} onChange={v => setDraft(v)} onRun={run} onRunStatement={run} ariaLabel="The query's SQL"
               onCursor={pos => { cursor.current = pos; }}
               onFormat={sql => formatSql(sql, { dialect: read?.dialect || null })}
@@ -154,12 +196,8 @@ export function QueryData({ spec, name, connectionId, onChange }: {
             <Button size="xs" variant="secondary" data-testid="data-query-keep" disabled={!edited} onClick={() => void keep()}>Keep</Button>
             <Button size="xs" variant="ghost" disabled={!edited} onClick={() => { setDraft(null); setRunSql(null); }}>Undo my edits</Button>
             <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-              {edited && !own ? "Kept, it is your own SQL from then on: the canvas's clicks and filters reach it only through the values it reads as {{name}}."
+              {edited && !own ? "Kept, it is your own SQL from then on: the canvas's clicks and filters reach it only through the values it reads as {{name}} — one holding nothing is NULL, so ({{centre}} IS NULL OR …) reads every one until one is picked."
                 : "Write it, or type /ask and what you want on a line of its own. Run and Keep take the statement at the cursor."}
-            </span>
-            <span style={{ marginLeft: "auto", display: "flex", gap: 4 }}>
-              <Button size="xs" variant="ghost" data-testid="data-query-copy" onClick={copy}><Icon name={copied ? "check" : "copy"} size={13} /> {copied ? "Copied" : "Copy"}</Button>
-              <Button size="xs" variant="secondary" data-testid="data-query-run" onClick={run}><Icon name="run" size={13} /> Run</Button>
             </span>
           </div>
           {/* what it returns as the canvas starts: a condition on a value holding nothing (a reader's selection) is left

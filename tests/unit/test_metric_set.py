@@ -112,3 +112,105 @@ def test_a_metric_its_groups_reach_only_across_many_is_read_group_by_group():
     rows = {r[0]: dict(zip(out["columns"], r)) for r in out["rows"]}
     assert rows["Memphis"]["dispatch_on_time_rate"] == 0.9 and rows["Chicago"]["dispatch_on_time_rate"] == 0.8
     assert ("dispatch_on_time_rate", (), (("order_to_order_item.order_item_to_inventory_item.stored_at.name", "Chicago"),)) in seen
+
+
+def test_a_metric_read_group_by_group_starts_as_the_first_metric_answers_never_after_the_rest():
+    """2026-12-03, the user: the Fulfilment ops map took ~32 s — ten centres' two order rates read in waves, only after
+    the set's other reads had all answered. They start the moment the first metric answers, beside a slower read still on
+    its way, and every centre's read goes out at once."""
+    import threading
+    import time
+    slow_done = threading.Event()
+    started: dict = {}
+
+    def read(metric, by, grain, start, end, filters=None):
+        started[(metric, (filters or [{}])[0].get("value"))] = time.monotonic()
+        if metric == "units_sold":
+            return {"columns": ["name", "units_sold"], "rows": [[f"C{i}", "1"] for i in range(10)]}
+        if metric == "return_rate":                     # slow: the per-centre reads must not wait for it
+            time.sleep(0.6)
+            slow_done.set()
+            return {"columns": ["name", "return_rate"], "rows": [[f"C{i}", "0.1"] for i in range(10)], "unit": "ratio"}
+        assert not slow_done.is_set(), "a per-centre read waited for the set's slow read"
+        time.sleep(0.2)
+        return {"columns": ["dispatch_on_time_rate"], "rows": [["0.9"]], "unit": "ratio"}
+
+    def translate(metric, by):
+        return by if metric == "return_rate" else {"each": ["order_to_order_item.order_item_to_inventory_item.stored_at.name"]}
+
+    t0 = time.monotonic()
+    out = MS.read({"metrics": ["units_sold", "return_rate", "dispatch_on_time_rate"], "by": ["stored_at.name"]}, read, translate)
+    assert len(out["rows"]) == 10 and time.monotonic() - t0 < 1.0     # 0.6 s slow read beside one 0.2 s wave, not after it
+    per_centre = [t for (m, c), t in started.items() if m == "dispatch_on_time_rate"]
+    assert len(per_centre) == 10 and max(per_centre) - min(per_centre) < 0.15   # all ten in one wave
+
+
+def test_a_percent_kept_of_100_is_read_as_the_fraction_every_rate_is():
+    """2026-12-03, Metrics rebuilt as a canvas: a gross margin kept as 51.9 (``percent 0-100``) was written 5,186% and its
+    move of 0.05 points against the month before as 5.37 points."""
+    margin = {("2026-11-01", "2026-12-01"): "51.86", ("2026-10-02", "2026-11-01"): "51.91"}
+
+    def one(metric, by, grain, start, end):
+        return {"columns": [metric], "rows": [[margin[(start, end)]]], "unit": "percent 0-100", "label": "Gross margin"}
+    out = MS.read({"metrics": ["gross_margin"], "start": "2026-11-01", "end": "2026-12-01", "compare": "prior"}, one, translate)
+    row = dict(zip(out["columns"], out["rows"][0]))
+    assert row["gross_margin"] == pytest.approx(0.5186) and row["gross_margin_prior"] == pytest.approx(0.5191)
+    assert row["gross_margin_change_pts"] == pytest.approx(-0.05)
+    assert out["units"]["gross_margin"] == "ratio" and out["units"]["gross_margin_change_pts"] == "pp"
+    assert MS.as_fraction("0.25", "ratio 0..1") == 0.25 and MS.as_fraction("12", "percent 0-100") == pytest.approx(0.12)
+
+
+def test_a_set_says_every_statement_it_ran_each_under_what_it_reads():
+    """2026-12-03: a canvas's metric query showed no SQL in the Data tab — the set ran a statement a metric and said none."""
+    def one(metric, by, grain, start, end):
+        return {"columns": [metric], "rows": [["1"]], "unit": "$", "label": metric.title(), "dialect": "bigquery",
+                "sql": f"SELECT SUM(x) AS {metric} FROM t WHERE d >= '{start}'"}
+    out = MS.read({"metrics": ["revenue", "units"], "start": "2026-11-01", "end": "2026-12-01", "compare": "prior"}, one, translate)
+    assert out["dialect"] == "bigquery"
+    assert out["sql"].count("SELECT") == 4 and out["sql"].endswith(";")
+    assert "-- Revenue, the period\nSELECT SUM(x) AS revenue FROM t WHERE d >= '2026-11-01'" in out["sql"]
+    assert "-- Units, the period before\nSELECT SUM(x) AS units FROM t WHERE d >= '2026-10-02'" in out["sql"]
+    assert "sql" not in MS.read({"metrics": ["revenue"]}, lambda *a: {"columns": ["revenue"], "rows": [["1"]], "unit": ""}, translate)
+
+
+def test_the_join_guard_measures_a_pair_once_and_keeps_only_a_measurement():
+    """2026-12-03, app speed: the join guard probed both directions of every join of every statement with nothing kept —
+    a canvas's Centres read ran ~250 BigQuery probe jobs per open. A measured overlap is kept a few minutes per
+    connection; a probe that failed runs again."""
+    from pramanyx.sql import join_guard as JG
+
+    class Conn:
+        _connection_id = "c1"
+    calls: list[int] = []
+    probe = lambda: calls.append(1) or 0.97  # noqa: E731
+    assert JG._OVERLAPS.read(Conn(), ("stored", "a", "x", "b", "y"), probe) == 0.97
+    assert JG._OVERLAPS.read(Conn(), ("stored", "a", "x", "b", "y"), probe) == 0.97 and len(calls) == 1
+    other = type("Other", (), {"_connection_id": "c2"})()
+    JG._OVERLAPS.read(other, ("stored", "a", "x", "b", "y"), probe)
+    assert len(calls) == 2, "another connection measures its own"
+    failing: list[int] = []
+    JG._OVERLAPS.read(Conn(), ("stored", "p", "q", "r", "s"), lambda: failing.append(1) or None)
+    JG._OVERLAPS.read(Conn(), ("stored", "p", "q", "r", "s"), lambda: failing.append(1) or None)
+    assert len(failing) == 2, "a failed probe is not kept"
+
+
+@pytest.mark.parametrize("names, kept", [(["Memphis", "Chicago"], 1), (["Memphis", "Memphis"], 3)])
+def test_a_group_its_name_alone_names_is_kept_to_its_name(names, kept):
+    """2026-12-03, app speed: a map's centres are grouped by name, latitude and longitude; each centre's read was kept to
+    all three — three joins, and a float matched exactly. Where every name is its own centre's, the name alone keeps it;
+    where two share a name, all three still do."""
+    seen: list = []
+    lat = {0: "35.1", 1: "41.8"}
+
+    def read(metric, by, grain, start, end, filters=None):
+        seen.append(len(filters or []))
+        if metric == "return_rate":
+            return {"columns": ["name", "latitude", "longitude", "return_rate"],
+                    "rows": [[n, lat[i], "-90.0", "0.1"] for i, n in enumerate(names)], "unit": "ratio"}
+        return {"columns": ["dispatch_on_time_rate"], "rows": [["0.9"]], "unit": "ratio"}
+
+    def translate(metric, by):
+        return {"each": [f"c.{p}" for p in ("name", "latitude", "longitude")]}
+
+    MS.read({"metrics": ["return_rate", "dispatch_on_time_rate"], "by": ["c.name", "c.latitude", "c.longitude"]}, read, translate)
+    assert seen[1:] and set(seen[1:]) == {kept}

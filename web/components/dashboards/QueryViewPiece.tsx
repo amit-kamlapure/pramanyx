@@ -55,14 +55,14 @@ export const heldNow = (now: { value: unknown } | { waiting: string } | { readin
  *  the value has none; the canvas's filters beside them. */
 export function askedArgs(def: DashboardQueryDef, valueOf: (name: string) => unknown, focus: unknown[],
   kindOf: (name: string) => string | undefined = () => undefined): { args: Arg | null; waiting: string[] } {
-  // a query written as SQL (2026-12-03): each value it names as {{name}} sent with its kind, bound by the engine — and,
-  // while one holds nothing, not asked at all. The canvas's filters do not reach a statement of one's own.
+  // a query written as SQL (2026-12-03): each value it names as {{name}} sent with its kind, bound by the engine — one
+  // holding nothing sent as nothing, NULL in the statement, so the SQL says what nothing means
+  // (`({{centre}} IS NULL OR …)`). The canvas's filters do not reach a statement of one's own.
   if (def.op === "sql") {
     const sql = String(def.args.sql ?? "");
     const names = valuesRead(sql);
-    const empty = names.filter(n => { const v = valueOf(n); return v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length); });
-    if (empty.length) return { args: null, waiting: empty };
-    return { args: { sql, ...(names.length ? { values: Object.fromEntries(names.map(n => [n, { kind: kindOf(n) ?? "text", value: valueOf(n) }])) } : {}) }, waiting: [] };
+    const held = (n: string) => { const v = valueOf(n); return v === undefined || v === "" || (Array.isArray(v) && !v.length) ? null : v; };
+    return { args: { sql, ...(names.length ? { values: Object.fromEntries(names.map(n => [n, { kind: kindOf(n) ?? "text", value: held(n) }])) } : {}) }, waiting: [] };
   }
   const waiting: string[] = [];
   const filters = (Array.isArray(def.args.filters) ? def.args.filters as Arg[] : []).flatMap(f => {

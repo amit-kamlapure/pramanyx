@@ -66,9 +66,35 @@ def _time_property(metric: Any, entity: Any) -> str:
     return column
 
 
+def outcome_counted_by(metric: Any, measure: str, as_of: Any = None) -> str:
+    """A cohort metric's measure with its outcome counted only before ``as_of`` — today in the person's clock when none
+    is said — as the Metrics page and the Briefing count it (`metric_time.bound_outcome`): a return dated after the day
+    it is read is not yet a return (2026-12-03, Metrics rebuilt as a canvas: theLook's November return rate read 10.1%
+    on the canvas and 7.9% on the Metrics page, every return dated after today counted). Any other metric's measure, or
+    one whose outcome the bound cannot rewrite, as written."""
+    from datetime import date
+
+    from pramanyx.semantic import metric_time as mt
+    from pramanyx.semantic.metric_statement import split_grain
+    if _f(metric, "time_kind") != "cohort" or not _f(metric, "outcome_column"):
+        return measure
+    try:
+        import sqlglot
+        tree = sqlglot.parse_one(measure)
+    except Exception:  # noqa: BLE001 — a measure the parser cannot read is compiled as written, as before
+        return measure
+    if as_of:
+        day = date.fromisoformat(str(as_of)[:10])
+    else:
+        from pramanyx.kernel.clock import person_clock, today_for
+        day = today_for(person_clock())
+    got, _why = mt.bound_outcome(tree, split_grain(str(_f(metric, "outcome_column")))[1], day)
+    return got.sql() if got is not None else measure
+
+
 def plan(metric: Any, graph: Any, *, by: Optional[list[str]] = None, grain: Optional[str] = None,
          start: Optional[str] = None, end: Optional[str] = None, filters: Optional[list[dict]] = None,
-         limit: int = 1000) -> tuple[Any, dict]:
+         limit: int = 1000, as_of: Optional[str] = None) -> tuple[Any, dict]:
     """``(graph copy, object query)`` measuring ``metric`` grouped ``by`` dimensions (property paths of its source's
     entity, or through its to-one links: ``user.country``), by ``grain`` over ``[start, end)``, with ``filters``
     (the object query's own typed filters) — or :class:`NotCompiled`, saying why."""
@@ -85,7 +111,7 @@ def plan(metric: Any, graph: Any, *, by: Optional[list[str]] = None, grain: Opti
     key = f"{ENGINE_METRIC_PREFIX}{_f(metric, 'name')}"
     g.metrics = {**(g.metrics or {}), key: OntologyMetric(
         id=key, display_name=_f(metric, "label") or _f(metric, "name"), entity=ent.id,
-        formula_sql=str(_f(metric, "measure")), tables=[str(_f(metric, "source"))], verified=True,
+        formula_sql=outcome_counted_by(metric, str(_f(metric, "measure")), as_of), tables=[str(_f(metric, "source"))], verified=True,
         verification_note="the metric's own measure, approved where its definition is")}
     query: dict = {"object_type": ent.id, "measures": [{"metric": key}], "by": list(by or []), "limit": int(limit)}
     conds = [str(c).strip() for c in (_f(metric, "filters") or []) if str(c).strip()]

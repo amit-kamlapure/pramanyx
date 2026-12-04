@@ -2,7 +2,7 @@
  * A figure drafted from a file, written as its statement says it is: money, a percent, or a plain number
  * (`pramanyx/dashboards/queries.py`, `Shown.format` and `Beside.format`).
  */
-import { formatCount, formatPoints, formatWholeMoney, pct } from "@/lib/format";
+import { formatFigureNumber, formatPoints, formatWholeMoney, pct } from "@/lib/format";
 import { effectiveCurrencySymbol } from "@/lib/orgSettings";
 import { isPlainLook, writeNumber, type NumberLook } from "@/lib/dashboards/numberLook";
 
@@ -15,7 +15,7 @@ export function draftedFigure(value: number | null | undefined, format?: string,
   }
   if (format === "money") return formatWholeMoney(value, effectiveCurrencySymbol() || "$");
   if (format === "percent") return pct(value, 1);
-  return formatCount(value);
+  return formatFigureNumber(value);
 }
 
 /** A figure's words as the platform writes one: its value, and — for a series over time — its change on the period before,

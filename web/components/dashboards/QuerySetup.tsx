@@ -81,7 +81,12 @@ function firstSetup(columns: TypedColumn[], as: QueryShownAs): QueryShown {
 /** The setup shown another way — a table, a figure, a kind of chart: a table or a setup with nothing along the bottom
  *  starts again from the columns, a chart keeps what it is set up with. The one rule wherever the kind is chosen. */
 export function setupAs(s: QueryShown, as: QueryShownAs, columns: TypedColumn[]): QueryShown {
-  return columns.length && (s.as === "table" || !s.x) ? firstSetup(columns, as) : { ...s, as,
+  // what the view works out, the rows it keeps and adds up, and its label stay whatever it is drawn as (2026-12-03, Pricing
+  // what-if rebuilt by hand: a table of sixteen formulas switched to a figure lost them all, and the figure could not read
+  // the scenario's sales it was made to show)
+  const own = { ...(s.worked ? { worked: s.worked } : {}), ...(s.where ? { where: s.where } : {}),
+    ...(s.totals_by ? { totals_by: s.totals_by } : {}), ...(s.label ? { label: s.label } : {}) };
+  return columns.length && (s.as === "table" || !s.x) ? { ...firstSetup(columns, as), ...own } : { ...s, as,
     summed: as === "scatter" ? false : s.summed, segments: as === "line" || as === "scatter" ? "stacked" : s.segments };
 }
 

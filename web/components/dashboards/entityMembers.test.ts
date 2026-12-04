@@ -7,7 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 
 const prop = (name: string, role: string, data_type: string, is_key = false) =>
   ({ name, display_name: name, role, data_type, unit: "", is_key, null_rate: 0, description: "", source: "column" });
-const link = (name: string, to: string, to_name: string, kind: "to-one" | "to-many") => ({ name, to, to_name, kind, traversable: true });
+const link = (name: string, to: string, to_name: string, kind: "to-one" | "to-many", cardinality = kind === "to-one" ? "N:1" : "1:N") =>
+  ({ name, to, to_name, kind, traversable: true, cardinality });
 const TYPES: Record<string, unknown> = {
   Order: { id: "Order", object_type: "order", segments: [], properties: [prop("order_id", "key", "BIGINT", true), prop("status", "dimension", "VARCHAR")],
     links: [link("order_to_order_item", "OrderItem", "Order Line", "to-many")],
@@ -17,6 +18,10 @@ const TYPES: Record<string, unknown> = {
     links: [link("order_item_to_order", "Order", "Order", "to-one"), link("order_item_to_inventory_item", "InventoryItem", "Inventory Unit", "to-one")] },
   InventoryItem: { id: "InventoryItem", object_type: "inventory_item", segments: [], properties: [prop("id", "key", "BIGINT", true), prop("product_brand", "dimension", "VARCHAR")],
     links: [link("stored_at", "DistributionCenter", "Distribution Center", "to-one")] },
+  // a line with three objects it is one of, and the inventory unit it is one-to-one with, its link's name the longest
+  Line: { id: "Line", object_type: "line", segments: [], properties: [prop("id", "key", "BIGINT", true), prop("sale_price", "measure", "DOUBLE")],
+    links: [link("of_a", "Order", "Order", "to-one"), link("of_bb", "OrderItem", "Order Line", "to-one"), link("of_ccc", "DistributionCenter", "Centre", "to-one"),
+      link("line_to_inventory_item", "InventoryItem", "Inventory Unit", "to-one", "1:1")] },
   DistributionCenter: { id: "DistributionCenter", object_type: "distribution_center", segments: [], properties: [prop("id", "key", "BIGINT", true), prop("name", "dimension", "VARCHAR")], links: [] },
 };
 vi.mock("@/lib/objectTypes", async original => ({
@@ -49,5 +54,13 @@ describe("what a process derives on an object", () => {
     const ef = await entityFields("Order", "c-derived");
     expect(ef.fields.find(f => f.path === "dispatch_lag_days")).toMatchObject({ role: "measure", type: "DOUBLE" });
     expect(ef.fields.some(f => f.path === "broken_lag")).toBe(false);
+  });
+});
+
+describe("the objects whose properties are offered", () => {
+  it("offers an object it is one-to-one with past the bound — what a sum reads without counting one object a line", async () => {
+    const ef = await entityFields("Line", "c-one-to-one");
+    expect(ef.fields.map(f => f.path)).toEqual(expect.arrayContaining(["line_to_inventory_item.product_brand", "of_a.status", "of_ccc.name"]));
+    expect(ef.fields.find(f => f.path === "line_to_inventory_item.product_brand")?.via).toBe("Inventory Unit");
   });
 });

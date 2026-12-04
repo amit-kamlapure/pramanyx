@@ -6,14 +6,17 @@
  * industry's areas read: the figure, its trend against its usual range, the two comparisons, what is expected next, and one line of
  * what it means. Key movements are the same rows, most concerning first. A metric opens in its own row, never over it.
  *
- * Nothing true the figures view said is lost: what was not measured stays at the foot of the list with why, and the expected-next bands are still booked as predictions the first time a period is read, because this table reads them.
+ * Nothing true the figures view said is lost: what was not measured stays at the foot of the list with why — and only
+ * there: no "Needs you" box above the list repeats it (the user, 2026-12-03: "such a sad UX"), and the expected-next bands are still booked as predictions the first time a period is read, because this table reads them.
  */
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "react";
 
 import { rangeOf, useAskWhy, useOpenMetric, whyQuestion } from "@/components/brief/MetricDetail";
-import { Chip, Dot, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, ROW } from "@/components/clarity/kit";
+import { Chip, Dot, MUTED, NUM, ONE_LINE, ROW } from "@/components/clarity/kit";
 import { useLoad } from "@/components/record/kit";
 import { useMeasured } from "@/components/dashboards/cellBox";
+import { Drivers, TargetCell, Tiles, Watch, shortOfTarget } from "@/components/dashboards/LedgerParts";
+import type { LedgerColumn } from "@/lib/dashboards/catalog";
 import { TableActions, rawCells } from "@/components/TableActions";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -85,8 +88,9 @@ function scaleOf(values: number[], low: number | undefined, high: number | undef
 }
 
 /** A row's trend: the line, its usual range as a band behind it, the newest point marked. */
-function Spark({ trend, tone }: { trend: MetricTrend | undefined; tone: string }) {
-  const values = (trend?.series ?? []).map(p => p.value).filter((v): v is number => typeof v === "number");
+function Spark({ trend, tone, unit }: { trend: MetricTrend | undefined; tone: string; unit?: string }) {
+  const points = (trend?.series ?? []).filter((p): p is typeof p & { value: number } => typeof p.value === "number");
+  const values = points.map(p => p.value);
   if (values.length < 2) return null;
   const [w, h] = [72, 20];
   const y = scaleOf(values, trend?.usual?.low, trend?.usual?.high);
@@ -99,6 +103,12 @@ function Spark({ trend, tone }: { trend: MetricTrend | undefined; tone: string }
       <polyline points={values.map((v, i) => `${x(i).toFixed(1)},${at(v).toFixed(1)}`).join(" ")} fill="none" strokeWidth={1.2}
         style={{ stroke: "var(--t3)" }} />
       <circle cx={x(values.length - 1)} cy={at(values[values.length - 1])} r={2.2} style={{ fill: tone ? DOT[tone] : "var(--t1)" }} />
+      {/* each reading says itself on hover (2026-12-03, the ledger as a module: "a fuller trend") */}
+      {unit !== undefined && points.map((p, i) => (
+        <circle key={p.start} cx={x(i)} cy={at(p.value)} r={4} style={{ fill: "transparent" }} data-testid="ledger-spark-point">
+          <title>{`${p.label}: ${figureWords(p.value, unit)}${p.settling ? " · may still move" : ""}`}</title>
+        </circle>
+      ))}
     </svg>
   );
 }
@@ -210,10 +220,37 @@ function Reasons({ m, trend, work, meaning, expected, block, briefing }: {
   );
 }
 
-type Filter = "all" | "key" | "unmeasured";
+type Filter = "all" | "key";
 
-export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
-  connectionId: string; schema?: string; block: BriefingRangeBlock;
+/** What a ledger placed on a canvas as a module adds to the Metrics page's (2026-12-03, "Add more features to Metrics
+ *  ledger… All of them"): each off on the Metrics page, which passes none. */
+export interface LedgerOptions {
+  /** Metrics held at the top, in this order, whatever it is sorted by. */
+  pinned?: string[];
+  /** Columns left out. */
+  hidden?: LedgerColumn[];
+  /** Its rows under their areas, each folding away. */
+  grouped?: boolean;
+  /** How it opens; a reader switches. */
+  view?: "ledger" | "tiles";
+  /** An open row offers the groups that drove its move, and a monitor set on it. */
+  drivers?: boolean;
+  watch?: boolean;
+  /** Who owns each metric and who approved it, under its name. */
+  trust?: boolean;
+  /** A metric chosen: what the canvas does with it (a value set to its name), and which one is chosen. */
+  onPick?: (m: BriefingRangeMeasure) => void;
+  picked?: string | null;
+  /** The canvas's filters, followed into what drove a move; and the metrics they could not cut, said as the whole's. */
+  focus?: unknown[];
+  whole?: string[];
+  cutWords?: string;
+}
+
+type Sort = "areas" | "previous" | "year" | "target" | "usual";
+
+export function MetricsLedger({ connectionId, schema, block: measuredBlock, options }: {
+  connectionId: string; schema?: string; block: BriefingRangeBlock; options?: LedgerOptions;
 }) {
   const block = useMemo(() => ownFigures(measuredBlock), [measuredBlock]);
   const { trends, done } = useTrends(connectionId, schema, block);
@@ -229,7 +266,11 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
   const [filter, setFilter] = useState<Filter>("all");
   const [term, setTerm] = useState("");
   const [open, setOpen] = useState("");
+  const [sort, setSort] = useState<Sort>("areas");
+  const [view, setView] = useState<"ledger" | "tiles">(options?.view ?? "ledger");
+  const [folded, setFolded] = useState<Set<string>>(new Set());
   useEffect(() => { setOpen(""); setFilter("all"); setTerm(""); }, [block.key]);
+  const shows = (c: LedgerColumn) => !(options?.hidden ?? []).includes(c);
 
   const twins = useMemo(() => (done ? twinsOf(block.measured, trends) : {}), [done, block.measured, trends]);
   const moveOf = (m: BriefingRangeMeasure) => keyMove(m, trends[m.metric]);
@@ -246,11 +287,12 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
   // Nor of a live source's (a sheet, Arc SH-6): none of its days ever settles — it is read live, and says so.
   const live = liveWords(block);
   const settling = live ? 0 : block.measured.filter(m => m.status === "provisional" && !unequal(m)).length;
-  const ended = block.unmeasured.filter(u => u.data_ends).length;
   const { current, previous } = figurePeriods(block);
-  const hasYear = block.measured.some(m => m.last_year !== null);
-  const target = expected.data?.target;
-  const columns = 5 + (hasYear ? 1 : 0) + (target ? 1 : 0);
+  const hasYear = block.measured.some(m => m.last_year !== null) && shows("year");
+  const target = shows("expected") ? expected.data?.target : undefined;
+  const scored = !!options && shows("target") && block.measured.some(m => m.held_to);
+  const columns = 2 + (shows("trend") ? 1 : 0) + (shows("previous") ? 1 : 0) + (hasYear ? 1 : 0) + (target ? 1 : 0)
+    + (scored ? 1 : 0) + (shows("readout") ? 1 : 0);
   const shown = new Set(areas.map(d => d.name));
   const untouched = (coverage.data?.areas ?? []).filter(a => a.has_data && a.metrics.length === 0 && !shown.has(a.name)).map(a => a.name);
 
@@ -277,7 +319,7 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
           <td style={CELL}>
             <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
               <Button variant="link" size="xs" aria-expanded={isOpen} title={m.name}
-                onClick={() => setOpen(isOpen ? "" : m.metric)}
+                onClick={() => { setOpen(isOpen ? "" : m.metric); if (!isOpen) options?.onPick?.(m); }}
                 style={{ padding: 0, height: "auto", color: "var(--t1)", fontWeight: 500, minWidth: 0, flex: "0 1 auto" }}>
                 <span style={{ display: "inline-flex", flexShrink: 0 }}><Icon name={isOpen ? "chevd" : "chevr"} size={11} /></span>
                 <span className="aug-fs-chrome" style={ONE_LINE}>{m.name}</span>
@@ -286,19 +328,26 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
                 {unequal(m) ? null
                   : live && m.status !== "to_date" ? <Chip testId={`ledger-live-${m.metric}`} title={live}>live</Chip>
                   : m.status !== "final" && <Chip title="Its newest days are still settling, so this figure can still move">{m.status === "to_date" ? "to date" : "still settling"}</Chip>}
+                {options?.whole?.includes(m.name) && <Chip title="One whole statement: the canvas's filters cannot cut it, so this is the whole's figure">the whole</Chip>}
               </span>
             </div>
+            {options?.trust && (m.owner || m.approved_by) && (
+              <div className="aug-fs-xs" data-testid={`ledger-trust-${m.metric}`} style={{ ...MUTED, paddingLeft: 18, ...ONE_LINE }}>
+                {[m.owner && `Owned by ${m.owner}`, m.approved_by && `approved by ${m.approved_by}`].filter(Boolean).join(" · ")}
+              </div>
+            )}
           </td>
           <td style={NUMBER}><span className="aug-fs-ui" style={{ fontWeight: 600, color: "var(--t1)" }}>{figureWords(m.current, m.unit, m.current_text)}</span></td>
-          <td style={CELL}><Spark trend={trend} tone={tone} /></td>
-          <td style={NUMBER} className="aug-fs-sm">{cell("previous", previous)}</td>
+          {shows("trend") && <td style={CELL}><Spark trend={trend} tone={tone} unit={options ? m.unit : undefined} /></td>}
+          {shows("previous") && <td style={NUMBER} className="aug-fs-sm">{cell("previous", previous)}</td>}
           {hasYear && <td style={NUMBER} className="aug-fs-sm">{cell("last_year", "A year earlier")}</td>}
           {target && (
             <td style={{ ...CELL, ...NUM, whiteSpace: "nowrap" }} className="aug-fs-xs" title={band?.expected ? bandBasisWords(band.expected) : band?.why || undefined}>
               <span style={MUTED}>{band?.expected ? expectedWords(band.expected, m.unit) : "not predicted"}</span>
             </td>
           )}
-          <td style={CELL} className="aug-fs-sm">
+          {scored && <td style={CELL}><TargetCell m={m} /></td>}
+          {shows("readout") && <td style={CELL} className="aug-fs-sm">
             <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, color: said.plain ? "var(--t3)" : "var(--t1)" }}>
               {move && <Dot color={DOT[tone]} title={`A key movement: ${move} its usual range`} />}
               <span data-testid="ledger-readout" title={said.words} style={{ ...ONE_LINE, flex: "0 1 auto" }}>{said.words}</span>
@@ -307,13 +356,19 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
               ))}
               {bandDoubt(band?.expected) && <Chip title={bandBasisWords(band!.expected!)}>{bandDoubt(band?.expected)}</Chip>}
             </div>
-          </td>
+          </td>}
         </tr>
         {isOpen && (
           <tr data-testid="ledger-open" style={{ background: "var(--bg-3)" }}>
             <td colSpan={columns} style={{ ...CELL, padding: "4px 12px 14px 27px", borderBottom: "1px solid var(--b1)" }}>
               <Reasons m={m} trend={trend} work={work} meaning={meaningOf(m, edition)} expected={expected.data} block={block}
                 briefing={{ loading: read.loading, error: read.error, built: !!edition?.built }} />
+              {(options?.drivers || options?.watch) && (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "14px 26px", marginTop: 14 }}>
+                  {options.drivers && <Drivers connectionId={connectionId} schema={schema} m={m} block={block} focus={options.focus} />}
+                  {options.watch && <Watch connectionId={connectionId} m={m} />}
+                </div>
+              )}
             </td>
           </tr>
         )}
@@ -321,8 +376,18 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
     );
   };
 
-  // one list, in the order the areas read; what was not measured at its foot, one row per reason
-  const listed = filter === "key" ? key : filter === "unmeasured" ? [] : areas.flatMap(d => d.rows);
+  // one list, in the order the areas read — or by the move a reader sorts it by, pins first; what was not measured at its foot
+  const by: Record<Sort, (m: BriefingRangeMeasure) => number> = {
+    areas: () => 0,
+    previous: m => Math.abs(m.rel ?? (m.current !== null && m.previous !== null ? m.current - m.previous : 0)),
+    year: m => Math.abs(m.rel_last_year ?? 0),
+    target: m => shortOfTarget(m),
+    usual: m => zOf(m),
+  };
+  const pins = options?.pinned ?? [];
+  const pinRank = (m: BriefingRangeMeasure) => { const i = pins.indexOf(m.metric); return i < 0 ? pins.length : i; };
+  const ordered = (list: BriefingRangeMeasure[]) => [...list].sort((a, b) => pinRank(a) - pinRank(b) || by[sort](b) - by[sort](a));
+  const listed = ordered(filter === "key" ? key : areas.flatMap(d => d.rows));
   const rows = listed.filter(m => hit(m.name));
   const held = filter === "key" ? [] : [...areas.flatMap(d => d.notMeasured).reduce((by, n) => {
     const names = n.names.filter(hit);
@@ -330,9 +395,30 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
     return by;
   }, new Map<string, (typeof areas)[number]["notMeasured"][number]>()).values()];
   const found = rows.length + held.reduce((t, n) => t + n.names.length, 0);
+  const grouped = !!options?.grouped && filter === "all" && sort === "areas" && !q;
   const bodies = (
     <>
-      {rows.map(m => row(m))}
+      {grouped ? areas.map(d => {
+        const mine = ordered(d.rows);
+        const shut = folded.has(d.id);
+        const moving = mine.filter(m => moveOf(m)).length;
+        return (
+          <Fragment key={d.id}>
+            <tr data-testid={`ledger-area-${d.id}`}>
+              <td colSpan={columns} style={{ ...CELL, background: "var(--bg-1)", padding: "6px 12px" }}>
+                <Button variant="link" size="xs" aria-expanded={!shut} onClick={() => setFolded(f => { const n = new Set(f); if (shut) n.delete(d.id); else n.add(d.id); return n; })}
+                  style={{ padding: 0, height: "auto", color: "var(--t1)", fontWeight: 600 }}>
+                  <Icon name={shut ? "chevr" : "chevd"} size={11} /> {d.name}
+                </Button>
+                <span className="aug-fs-xs" style={{ ...MUTED, marginLeft: 8 }}>
+                  {`${formatCount(mine.length)} ${mine.length === 1 ? "metric" : "metrics"}${done && moving ? ` · ${countNoun(moving, "key movement")}` : ""}`}
+                </span>
+              </td>
+            </tr>
+            {!shut && mine.map(m => row(m))}
+          </Fragment>
+        );
+      }) : rows.map(m => row(m))}
       {held.map(n => (
         <tr key={n.why} data-testid="ledger-not-measured" style={{ background: HATCH }}>
           <td colSpan={2} className="aug-fs-sm" style={{ ...CELL, paddingLeft: 27, color: "var(--t2)" }}>{n.names.join(", ")}</td>
@@ -370,47 +456,59 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
         {block.unmeasured.length > 0 && ` · ${formatCount(block.unmeasured.length)} not measured`}
       </div>
 
-      <NeedsYou testId="dashboard-needs" empty="Nothing needs you — every approved metric is measured for this period">
-        {block.unmeasured.length > 0 && (
-          <NeedsRow testId="needs-unmeasured" title={`${countNoun(block.unmeasured.length, "approved metric")} ${block.unmeasured.length === 1 ? "is" : "are"} not measured for ${current}`}
-            detail={[ended > 0 ? `${formatCount(ended)} ${ended === 1 ? "has" : "have"} no data this recent` : "",
-              block.unmeasured.length > ended ? `${formatCount(block.unmeasured.length - ended)} for another reason` : ""].filter(Boolean).join(", ")}
-            actions={<Button size="xs" variant="secondary" onClick={() => { setFilter("unmeasured"); setTerm(""); }}>See them</Button>} />
-        )}
-      </NeedsYou>
-
       <div style={{ ...ROW, gap: 10 }}>
-        <Segmented label="Which metrics" value={filter === "unmeasured" ? "" : filter} onChange={v => setFilter(v as Filter)}
+        <Segmented label="Which metrics" value={filter} onChange={v => setFilter(v as Filter)}
           options={[{ value: "all", label: `All ${formatCount(block.measured.length)}` },
             { value: "key", label: `Key movements${done ? ` ${formatCount(key.length)}` : ""}`, title: "Metrics outside their usual range, what needs watching first" }]} />
         <div style={{ width: 220 }}>
           <Input variant="soft" value={term} onChange={e => setTerm(e.target.value)} placeholder="Find a metric" aria-label="Find a metric" />
         </div>
         {q && <span data-testid="ledger-found" className="aug-fs-xs" style={MUTED}>{`${formatCount(found)} of ${formatCount(total)}`}</span>}
-        {filter === "unmeasured" && (
-          <span className="aug-fs-xs" style={{ ...ROW, gap: 8, ...MUTED }}>
-            {`${formatCount(block.unmeasured.length)} not measured`}
-            <Button size="xs" variant="ghost" onClick={() => setFilter("all")}>Show all</Button>
-          </span>
+        {options && (
+          <select aria-label="Sorted by" value={sort} onChange={e => setSort(e.target.value as Sort)} className="aug-fs-sm"
+            style={{ background: "var(--bg-2)", color: "var(--t1)", border: "1px solid var(--b1)", borderRadius: "var(--r2)", padding: "3px 8px" }}>
+            <option value="areas">As the areas read</option>
+            {shows("previous") && <option value="previous">{`Biggest move vs ${previous}`}</option>}
+            {hasYear && <option value="year">Biggest move vs a year ago</option>}
+            {scored && <option value="target">Furthest from target</option>}
+            <option value="usual">Furthest outside usual</option>
+          </select>
+        )}
+        {options && (
+          <Segmented label="Shown as" value={view} onChange={v => setView(v as "ledger" | "tiles")}
+            options={[{ value: "ledger", label: "Ledger" }, { value: "tiles", label: "Tiles" }]} />
         )}
         <span style={{ marginLeft: "auto" }}><TableActions name={`Metrics ${current}`} read={flat} /></span>
       </div>
 
-      <div ref={frame} data-testid="ledger-frame" style={{ border: "1px solid var(--card-edge)", borderRadius: "var(--r3)", background: "var(--bg-2)",
+      {options?.cutWords && (
+        <div className="aug-fs-xs" data-testid="ledger-cut" style={{ color: "var(--t2)" }}>{options.cutWords}</div>
+      )}
+      {view === "tiles" && options ? (
+        <Tiles rows={rows} previous={previous} picked={options.picked}
+          spark={m => <Spark trend={trends[m.metric]} tone={toneOf(m)} unit={m.unit} />}
+          onOpen={m => { options.onPick?.(m); setView("ledger"); setOpen(m.metric); }} />
+      ) : <div ref={frame} data-testid="ledger-frame" style={{ border: "1px solid var(--card-edge)", borderRadius: "var(--r3)", background: "var(--bg-2)",
         ...(narrow ? { overflowX: "auto" } : { overflow: "clip" }) }}>
         <table className="aug-fs-sm" style={{ width: "100%", minWidth: narrow ? TABLE_MIN : undefined, borderCollapse: "separate", borderSpacing: 0, tableLayout: "fixed" }}>
           <colgroup>
-            <col style={{ width: "25%" }} /><col style={{ width: "9%" }} /><col style={{ width: 96 }} /><col style={{ width: "8%" }} />
-            {hasYear && <col style={{ width: "8%" }} />}{target && <col style={{ width: "13%" }} />}<col />
+            {/* the one column without a width takes what is left: the readout's words, or — the readout off — the metric's
+                name, never the trend, whose line is drawn 96 wide (2026-12-04: "why are the columns at so much distance") */}
+            <col data-testid="ledger-col-metric" style={shows("readout") ? { width: "25%" } : undefined} /><col style={{ width: "9%" }} />
+            {shows("trend") && <col style={{ width: 96 }} />}
+            {shows("previous") && <col style={{ width: "8%" }} />}
+            {hasYear && <col style={{ width: "8%" }} />}{target && <col style={{ width: "13%" }} />}{scored && <col style={{ width: "14%" }} />}
+            {shows("readout") && <col />}
           </colgroup>
           <thead><tr className="aug-fs-xs">
             <th style={HEAD}>Metric</th>
             <th style={{ ...HEAD, textAlign: "right" }}>{current}</th>
-            <th style={HEAD}>Trend</th>
-            <th style={{ ...HEAD, textAlign: "right" }}>{`vs ${previous}`}</th>
+            {shows("trend") && <th style={HEAD}>Trend</th>}
+            {shows("previous") && <th style={{ ...HEAD, textAlign: "right" }}>{`vs ${previous}`}</th>}
             {hasYear && <th style={{ ...HEAD, textAlign: "right" }}>vs a year ago</th>}
             {target && <th style={HEAD} title="A band each metric's own past puts on the next range, not a target">{`Expected ${targetWords(target, block.period)}`}</th>}
-            <th style={HEAD}>Readout</th>
+            {scored && <th style={HEAD} title="Its declared target, scored as the health scorecard scores it">Target</th>}
+            {shows("readout") && <th style={HEAD}>Readout</th>}
           </tr></thead>
           <tbody>
             {found === 0 ? (
@@ -425,7 +523,7 @@ export function MetricsLedger({ connectionId, schema, block: measuredBlock }: {
             )}
           </tbody>
         </table>
-      </div>
+      </div>}
       <div className="aug-fs-xs" style={MUTED}>
         A key movement is a metric outside its usual range: the band in each trend. Colour marks only those. Select a metric to see how it is read.
       </div>

@@ -649,10 +649,12 @@ def _reset_guard_process_caches():
     from pramanyx.sql import time_order_guard as _tog
     _tog._PROBE_CACHE.clear()
     _jg._DOMAINS._held.clear()
+    _jg._OVERLAPS.clear()
     _ont._PARSED.clear()
     yield
     _tog._PROBE_CACHE.clear()
     _jg._DOMAINS._held.clear()
+    _jg._OVERLAPS.clear()
     _ont._PARSED.clear()
 
 

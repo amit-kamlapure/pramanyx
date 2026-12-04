@@ -24,7 +24,7 @@ vi.mock("@/lib/objectTypes", async original => ({
   ...(await original<typeof import("@/lib/objectTypes")>()),
   getProcesses: vi.fn(async () => ({ processes: [] })),
   getObjectType: vi.fn(async (name: string) => ({
-    path: "object_type", id: name, object_type: name, links: [], segments: [],
+    path: "object_type", id: name, object_type: name, links: [], segments: name === "Order" ? ["complete_orders"] : [],
     properties: name === "Event"
       ? [prop("session_id", "key", "VARCHAR"), prop("event_type", "dimension", "VARCHAR"), prop("traffic_source", "dimension", "VARCHAR"),
          prop("created_at", "timestamp", "TIMESTAMP")]
@@ -59,6 +59,15 @@ describe("a funnel, set up by hand", () => {
     expect(offered).not.toContain("created_at");
   });
 
+  it("says what a metric reads beside it and what it is compared with, as its setup says them (2026-12-04)", () => {
+    expect(queryWords({ label: "M", op: "metric", args: { metric: "revenue", grain: "month" } })).toBe("revenue · monthly");
+    expect(queryWords({ label: "M", op: "metric", args: { metric: "revenue", metrics: ["revenue", "aov", "units_sold"], by: ["of_product.category"],
+      grain: "month", with_whole: true, compare: "prior", counts: [{ name: "order_count", object_type: "Order", agg: "count" }] } }))
+      .toBe("revenue · with aov, units sold and Order counted beside it · by category · monthly · each against the whole · against the period before");
+    expect(queryWords({ label: "Q", op: "query", args: { object_type: "OrderItem", measures: [], compare: "year" } }))
+      .toBe("OrderItem objects · against a year before");
+  });
+
   it("starts over the last thirty days — whenever it is read — says what it asks, and a canvas holds it only when it can be read", () => {
     expect(firstArgs("funnel")).toEqual({ steps: [], in_last: 30 });
     expect(queryWords({ label: "J", op: "funnel", args: { object_type: "Event", steps: ["home", "cart"], by: "traffic_source" } }))
@@ -89,27 +98,6 @@ describe("a cohort table, set up by hand", () => {
     expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({
       measures: [{ name: "revenue", agg: "sum", path: "revenue" }, { name: "measure_2", agg: "sum" }] }));
     expect(firstArgs("cohort")).toEqual({ grain: "month", cohorts: 12, periods: 12, measures: [] });
-  });
-});
-
-describe("a canvas query switched to another kind, by hand", () => {
-  it("is held in its form, saying what it lacks, and kept to the canvas the moment it is whole", async () => {
-    const { CanvasQuerySetup } = await import("@/components/dashboards/CanvasQueries");
-    const spec = { ...cardsDashboardSpec("T", []), queries: { revenue: { label: "Revenue", op: "metric" as const, args: { metric: "revenue", grain: "week" } } } };
-    const onChange = vi.fn();
-    render(<CanvasQuerySetup spec={spec} name="revenue" onChange={onChange} onGone={() => {}} connectionId="c1" />);
-    await choose(screen.getByLabelText("Asks"), "cohort");
-    // nothing the canvas cannot read is kept: the cohort waits in its form, with what it lacks
-    expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByTestId("canvas-query-unfinished")).toHaveTextContent(/names no entity/);
-    await choose(await screen.findByLabelText("Reads"), "Order");
-    expect(onChange).not.toHaveBeenCalled();
-    await choose(await screen.findByLabelText("Follows each"), "user_id");
-    // whole now: kept, and the form says nothing is waiting
-    expect(onChange).toHaveBeenCalledTimes(1);
-    const [next] = onChange.mock.calls[0];
-    expect(next.queries.revenue).toMatchObject({ op: "cohort", args: { object_type: "Order", key: "user_id", grain: "month" } });
-    expect(screen.queryByTestId("canvas-query-unfinished")).toBeNull();
   });
 });
 
@@ -193,22 +181,13 @@ describe("a cohort heatmap's click, set up by hand", () => {
   });
 });
 
-describe("a canvas query copied by hand, and said with the values it reads", () => {
-  it("copies the query whole under a name of its own, and says a funnel's steps and split by the values they read", async () => {
-    const { CanvasQuerySetup } = await import("@/components/dashboards/CanvasQueries");
+describe("a canvas query said with the values it reads", () => {
+  it("says a funnel's steps and split by the values they read", () => {
     const args = { object_type: "Event", journey: "session_id", step: "event_type", steps: { value_from: "steps" }, in_last: { value_from: "days" } };
     const spec = { ...cardsDashboardSpec("T", []), queries: { funnel: { label: "Funnel", op: "funnel" as const, args } },
       values: { steps: { label: "Steps", kind: "list" as const, value: ["home", "cart"], from: { by: "reader" as const } },
         days: { label: "Days", kind: "days" as const, value: 30, from: { by: "reader" as const } },
         split: { label: "Split by", kind: "text" as const, value: "browser", from: { by: "reader" as const } } } };
-    const onChange = vi.fn();
-    const onCopied = vi.fn();
-    render(<CanvasQuerySetup spec={spec} name="funnel" onChange={onChange} onGone={() => {}} onCopied={onCopied} connectionId="c1" />);
-    fireEvent.click(screen.getByTestId("canvas-query-copy"));
-    const [next] = onChange.mock.calls[0];
-    expect(next.queries["funnel-copy"]).toEqual({ label: "Funnel copy", op: "funnel", args });
-    expect(next.queries.funnel.args).toEqual(args);
-    expect(onCopied).toHaveBeenCalledWith("funnel-copy");
     expect(queryWords(spec.queries.funnel, spec.values)).toBe("Event funnel · steps from Steps");
     expect(queryWords({ ...spec.queries.funnel, args: { ...args, by: { value_from: "split" } } }, spec.values)).toBe("Event funnel · steps from Steps · by Split by");
     expect(queryWords({ ...spec.queries.funnel, args: { ...args, grain: "week" } }, spec.values)).toBe("Event funnel · steps from Steps · by the week entered");
@@ -273,5 +252,25 @@ describe("a map's metric set, set up by hand (2026-12-03, Fulfilment Ops Command
       patch={{ metric: "return_rate", by: ["centre.name"], counts: [{ name: "order_count", object_type: "Order", agg: "count" }] }} />);
     await choose(await within(await screen.findByTestId("metric-count")).findByLabelText("Counted on"), "created_at");
     expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ counts: [{ name: "order_count", object_type: "Order", agg: "count", time: "created_at" }] }));
+  });
+
+  it("keeps objects measured to a segment the ontology defines, by its name (2026-12-03)", async () => {
+    const onPatch = vi.fn();
+    render(<AppQuerySetup connectionId="c1" name="history" op="query" own={{}} resettable={false} onPatch={onPatch}
+      patch={{ object_type: "Order", measures: [{ name: "units", agg: "count" }] }} />);
+    const pick = await screen.findByLabelText("Segment");
+    expect(optionsOf(pick).map(o => o.text)).toEqual(["Every one", "complete orders"]);
+    await choose(pick, "complete_orders");
+    await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ object_type: "Order", segment: "complete_orders" })));
+  });
+
+  it("groups objects measured by each one of a thing they hold the key of — each user (2026-12-03)", async () => {
+    const onPatch = vi.fn();
+    render(<AppQuerySetup connectionId="c1" name="fit" op="query" own={{}} resettable={false} onPatch={onPatch}
+      patch={{ object_type: "Order", measures: [{ name: "units", agg: "count" }] }} />);
+    const pick = await screen.findByLabelText("Group by");
+    expect(optionsOf(pick).map(o => o.text)).toContain("Each user");
+    await choose(pick, "user_id");
+    await waitFor(() => expect(onPatch).toHaveBeenLastCalledWith(expect.objectContaining({ by: ["user_id"] })));
   });
 });

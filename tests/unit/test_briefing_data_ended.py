@@ -129,7 +129,8 @@ def test_the_narrator_is_told_there_is_no_data_and_never_another_period():
     assert "The data ended on 2018-10-17, before this month: there are no rows for it" in note
     assert "state no figure for it" in note and "settling" not in note and "final" not in note
     aug = period_note(ranges.range_block(_ended("custom", start=date(2018, 8, 1), end=date(2018, 8, 31))), today=TODAY)
-    assert "every figure in this range is final" in aug and "settling lag" not in aug
+    # a custom range of one whole month is read as that month (2026-12-04)
+    assert "every figure in this month is final" in aug and "settling lag" not in aug
     year = period_note(ranges.range_block(_ended("last_year", edge={**MID, "from": date(2024, 3, 1)})), today=TODAY)
     assert "It is not compared with an earlier period, because the data starts on 2024-03-01" in year
     assert "compares it with" not in year

@@ -16,6 +16,7 @@
  * and a condition that reads anything the host does not publish.
  */
 import { argRefs, isValueRef } from "@/lib/dashboards/argRefs";
+import { KIND_WORDS as PIECE_WORDS } from "@/lib/dashboards/names";
 import { validateSpec, type Spec } from "@json-render/core";
 import type { z } from "zod";
 
@@ -794,8 +795,12 @@ export function checkDashboardSpec(spec: unknown): DashboardCheck {
           : `The dashboard ${q(key)} holds only drawers. It holds one Tabs, or sections, for a drawer to open beside.` });
     } else if (MAY_HOLD[el.type].length && !PLACED.includes(el.type) && el.type !== "Section" && el.type !== "Drawer" && !el.children.length) {
       // Arc AP-4 — a section may hold nothing yet: the builder offers it a piece, and a reader is drawn none
+      // said in the builder's words, never the element's type (2026-12-03: taking an app's last module off was refused in
+      // the type's own name, with no way forward)
       issues.push({ code: "bad_child", elementKey: key,
-        message: `The ${el.type.toLowerCase()} ${q(key)} holds nothing. An empty ${el.type} is refused.` });
+        message: el.type === "Cockpit"
+          ? "An app holds at least one module. Place another before taking off its last."
+          : `The ${PIECE_WORDS[el.type]} ${q(key)} holds nothing. An empty ${PIECE_WORDS[el.type]} is refused.` });
     }
 
     if (key !== spec.root && el.type === "Cockpit") {

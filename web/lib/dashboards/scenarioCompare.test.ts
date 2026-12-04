@@ -71,10 +71,29 @@ describe("what reads a value", () => {
       elements: {
         sales: { type: "QueryView", props: { query: "q", shown: { worked: [{ name: "s", op: "formula", column: "", expr: "sales * (1 + @price / 100)" }] } }, children: [] },
         sliders: { type: "ScenarioInputs", props: { values: ["price", "growth"] }, children: [] },
+        map: { type: "QueryView", props: { query: "q", shown: { split: "@value:layer" } }, children: [] },
       },
     };
+    // a map coloured by the column a value names reads it (2026-12-03: Layer said "not used yet")
+    expect(readersOf(spec as never, "layer").elements).toEqual(["map"]);
     expect(readersOf(spec as never, "price").elements).toEqual(["sales", "sliders"]);
     expect(readersOf(spec as never, "growth").elements).toEqual(["sliders"]);
     expect(readersOf(spec as never, "horizon").elements).toEqual([]);
+  });
+});
+
+describe("a query written as SQL", () => {
+  it("is asked with a value holding nothing as nothing — NULL in the statement — never waiting on it (2026-12-03)", async () => {
+    const { askedArgs } = await import("@/components/dashboards/QueryViewPiece");
+    const def = { label: "Mine", op: "sql" as const, args: { sql: "SELECT 1 WHERE ({{centre}} IS NULL OR name = {{centre}})" } };
+    expect(askedArgs(def, () => "", [], () => "text")).toEqual({ args: { sql: def.args.sql, values: { centre: { kind: "text", value: null } } }, waiting: [] });
+    expect(askedArgs(def, () => "Houston TX", [], () => "text").args).toEqual({ sql: def.args.sql, values: { centre: { kind: "text", value: "Houston TX" } } });
+  });
+});
+
+describe("a figure's own number", () => {
+  it("is written to the digits that read: whole from 100, one decimal from 10, two below (2026-12-03: 7,142.243)", async () => {
+    const { formatFigureNumber } = await import("@/lib/format");
+    expect([7142.243, 42.18, 3.14159, 10089, -0.5].map(formatFigureNumber)).toEqual(["7,142", "42.2", "3.14", "10,089", "-0.5"]);
   });
 });

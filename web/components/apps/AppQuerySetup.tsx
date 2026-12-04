@@ -102,16 +102,29 @@ function ObjectRows({ connectionId, schema, args, put }: {
   const measures = (Array.isArray(args.measures) ? args.measures : []) as Measure[];
   const by = (Array.isArray(args.by) ? args.by : []) as string[];
   const offered = fields ? fieldsFor(fields, [...by, String(args.time ?? "")]) : [];
-  const groups = offered.filter(f => isCategory(f) || isTime(f));
+  // …and each one of a thing the objects hold the key of — each product, each order (2026-12-03, Pricing what-if rebuilt by
+  // hand: its fit reads each product's months as its points, and nothing offered "each product")
+  const each = offered.filter(f => f.role === "key" && !f.path.includes(".") && f.path !== "id")
+    .map(f => ({ ...f, label: `Each ${f.label.replace(/\s*id$/i, "").trim().toLowerCase() || "one"}`, via: undefined }));
+  const groups = [...offered.filter(f => isCategory(f) || isTime(f)), ...each];
   const times = offered.filter(isTime);
   const setMeasure = (i: number, m: Partial<Measure>) => put({ measures: measures.map((x, j) => (j === i ? { ...x, ...m } : x)) });
   return (
     <>
       <Row label="Reads" hint="The objects it measures. Another entity starts its measures, groups and conditions again.">
         <Pick label="Reads" value={entity} options={keeping(entities, entity)}
-          onPick={v => put({ object_type: v, measures: [{ name: measures[0]?.name ?? "count", agg: "count" }], by: [], time: "", filters: [] })} />
+          onPick={v => put({ object_type: v, measures: [{ name: measures[0]?.name ?? "count", agg: "count" }], by: [], time: "", filters: [], segment: null })} />
       </Row>
       {ef && "problem" in ef && <Said>{ef.problem}</Said>}
+      {/* a segment the ontology defines — completed order lines — kept to by name, never written again as conditions
+          (2026-12-03, Pricing what-if rebuilt by hand: the query read "complete order items", and nothing here chose one) */}
+      {fields && fields.segments.length > 0 && (
+        <Row label="Kept to" testid="app-query-segment" hint={args.segment ? "Only the segment's objects, as the ontology defines it." : "Every object it reads, or a segment the ontology defines."}>
+          <Pick label="Segment" value={String(args.segment ?? "")} none="Every one"
+            options={keeping(fields.segments.map(sg => ({ value: sg, label: words(sg) })), String(args.segment ?? ""))}
+            onPick={v => put({ segment: v || null })} />
+        </Row>
+      )}
       {fields && measures.map((m, i) => (
         <div key={`${m.name}-${i}`} data-testid="app-query-measure">
           <Row label={`Measure · ${words(m.name)}`}

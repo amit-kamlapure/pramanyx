@@ -297,6 +297,9 @@ def test_measures_that_cannot_open_the_connection_say_so():
     ({"start": date(2026, 8, 17), "end": date(2026, 8, 26)}, 3,
      [(date(2026, 7, 28), date(2026, 8, 7)), (date(2026, 8, 7), date(2026, 8, 17)),
       (date(2026, 8, 17), date(2026, 8, 27))]),
+    # a custom range of whole months steps back by whole months, staying on the 1st (2026-12-04)
+    ({"start": date(2026, 4, 1), "end": date(2026, 6, 30)}, 3,
+     [(date(2025, 10, 1), date(2026, 1, 1)), (date(2026, 1, 1), date(2026, 4, 1)), (date(2026, 4, 1), date(2026, 7, 1))]),
 ])
 def test_earlier_ranges_step_back_the_way_the_ranges_own_comparison_does(kw, n, expected):
     preset = kw.pop("preset", None)
@@ -842,3 +845,37 @@ def test_a_direction_that_cannot_be_read_is_no_colour_and_never_a_failure(monkey
     monkeypatch.setattr(G, "current", broken)
     assert ranges.directions_of("c1", [NS(name="x", label="X", lineage=[])]) == {}
     assert ranges.directions_of("c1", []) == {}
+
+
+@pytest.mark.parametrize("start, last, prev, ly, period, compared", [
+    # one whole month: the month before, by name, and the same month a year earlier — as a month picked by name
+    (date(2026, 8, 1), date(2026, 8, 31), (date(2026, 7, 1), date(2026, 8, 1)), (date(2025, 8, 1), date(2025, 9, 1)),
+     "month", "July"),
+    (date(2026, 1, 1), date(2026, 1, 31), (date(2025, 12, 1), date(2026, 1, 1)), (date(2025, 1, 1), date(2025, 2, 1)),
+     "month", "December 2025"),
+    # a quarter: the three months before, back to back
+    (date(2026, 4, 1), date(2026, 6, 30), (date(2026, 1, 1), date(2026, 4, 1)), (date(2025, 4, 1), date(2025, 7, 1)),
+     "range", "the 3 months before"),
+    # twelve whole months: the twelve before already is a year earlier
+    (date(2025, 1, 1), date(2025, 12, 31), (date(2024, 1, 1), date(2025, 1, 1)), (None, None), "range", "the 12 months before"),
+    # anything else keeps the rule of 2026-10-08: the same number of days just before
+    (date(2026, 8, 2), date(2026, 8, 31), (date(2026, 7, 3), date(2026, 8, 2)), (date(2025, 8, 3), date(2025, 9, 2)),
+     "range", "the span before it"),
+])
+def test_a_custom_range_of_whole_months_is_compared_with_the_months_before(start, last, prev, ly, period, compared):
+    """The Metrics app's From / Up to marked November and read it against 2–31 October (2026-12-04)."""
+    spec, why = ranges.resolve_range("custom", start=start, end=last, today=SEP26 if last < SEP26 else date(2026, 12, 4))
+    assert why == ""
+    assert (spec.previous_start, spec.previous_end) == prev
+    assert (spec.last_year_start, spec.last_year_end) == ly
+    assert spec.period == period and ranges.compared_word(spec) == compared
+    words = ranges.phrases(spec)
+    if period == "month":
+        assert words["covers"].startswith(start.strftime("%B %Y")) and words["compared_with"].startswith(prev[0].strftime("%B %Y"))
+
+
+def test_the_range_after_a_custom_quarter_is_the_next_quarter():
+    spec, _ = ranges.resolve_range("custom", start=date(2026, 1, 1), end=date(2026, 3, 31), today=SEP26)
+    nxt = ranges.later_spec(spec)
+    assert (nxt.start, nxt.end, nxt.previous_start, nxt.previous_end) == (
+        date(2026, 4, 1), date(2026, 7, 1), date(2026, 1, 1), date(2026, 4, 1))

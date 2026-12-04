@@ -9,9 +9,12 @@
  * It belongs to the connection, not to the person, so it is not in "Your dashboards" and cannot be
  * arranged or retired. A person's own dashboards sit beside it, as before.
  */
+import { useMemo } from "react";
+
 import type { RangeChoice } from "@/components/brief/BriefRange";
 import { Chip, MUTED } from "@/components/clarity/kit";
-import { MetricsLedger } from "@/components/dashboards/MetricsLedger";
+import { useCut } from "@/components/dashboards/LedgerParts";
+import { MetricsLedger, type LedgerOptions } from "@/components/dashboards/MetricsLedger";
 import { PeriodPicker, choiceName } from "@/components/dashboards/PeriodPicker";
 import { Absent, Gate, useLoad } from "@/components/record/kit";
 import { Button } from "@/components/ui/button";
@@ -36,13 +39,22 @@ function showing(block: BriefingRangeBlock): DashboardRange {
   };
 }
 
-export function MetricsDashboard({ connectionId, schema, value, onChange }: {
+export function MetricsDashboard({ connectionId, schema, value, onChange, inline = false, fixed = null, only = null, options, focus }: {
   connectionId: string;
   schema?: string;
   value: RangeChoice;
   onChange: (c: RangeChoice) => void;
+  /** Placed on a canvas as a module (2026-12-03): its picker and facts in its own box, never in the page's chrome. */
+  inline?: boolean;
+  /** Its period held by the canvas (two of its days), so it shows no picker of its own. */
+  fixed?: BriefingRange | null;
+  /** The metrics it lists, by name; null, every approved one. */
+  only?: string[] | null;
+  options?: LedgerOptions;
+  /** The canvas's filters, cutting every figure the engine can cut (`useCut`). */
+  focus?: unknown[];
 }) {
-  const range: BriefingRange | null = value.preset === "standing" ? null : value;
+  const range: BriefingRange | null = fixed ?? (value.preset === "standing" ? null : value);
   const rangeKey = JSON.stringify(range);
   const load = useLoad(
     () => (range ? measureRange(connectionId, range, schema) : Promise.resolve(null)),
@@ -55,8 +67,16 @@ export function MetricsDashboard({ connectionId, schema, value, onChange }: {
   const reading = load.loading && !!range;
 
   const block = !reading && load.data ? load.data.period : null;
-  const inShell = useInShell();
-  const picker = (
+  // the metrics a module lists, and the canvas's filters cutting them
+  const chosen = useMemo(() => {
+    const p = load.data?.period;
+    if (!p || !only) return p ?? null;
+    const keep = new Set(only);
+    return { ...p, measured: p.measured.filter(m => keep.has(m.metric)), unmeasured: p.unmeasured.filter(u => !u.metric || keep.has(u.metric)) };
+  }, [load.data, only]);
+  const cut = useCut(connectionId, chosen, focus);
+  const inShell = useInShell() && !inline;
+  const picker = fixed ? null : (
     <PeriodPicker value={value} onChange={onChange} reading={reading}
       showing={load.data && !reading ? showing(load.data.period) : null} />
   );
@@ -122,7 +142,10 @@ export function MetricsDashboard({ connectionId, schema, value, onChange }: {
                 <Button size="xs" variant="secondary" onClick={load.reload}>Try again</Button>
               </div>
             ) : (d && (d.period.measured.length > 0 || d.period.unmeasured.length > 0)
-              ? <MetricsLedger connectionId={connectionId} schema={schema} block={d.period} />
+              ? (cut.reading || !cut.block ? <Loading what="the figures, cut by the canvas's filters" style={{ padding: "12px 0" }} />
+                : <MetricsLedger connectionId={connectionId} schema={schema} block={cut.block}
+                  options={options ? { ...options, focus, whole: cut.whole,
+                    cutWords: focus?.length ? (cut.problem ? `Not cut by the canvas's filters: ${cut.problem}` : "Cut by the canvas's filters. Each trend, usual range and expected band is still the whole's.") : undefined } : undefined} />)
               : <Absent>No approved metric is on this connection yet. Approve one in the Semantic Layer and it is measured here.</Absent>)}
           </Gate>
         </div>

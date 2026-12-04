@@ -23,7 +23,7 @@ const ICON: Record<string, IconName> = {
   Linked: "link", Drawer: "panel", ontology: "kgraph", ObjectFigure: "num", ObjectChart: "chart", ObjectBreakdown: "pie",
   MetricBreakdown: "metric", QueryView: "addchart", ProcessBoard: "process", card: "card", query: "sql", finding: "idea",
   question: "chat", CustomApp: "apps", GlobalFilter: "filter", ObjectFilters: "sliders", ObjectSearch: "search",
-  ChooseOne: "pointer", ActionButtons: "bolt", note: "words", image: "image",
+  ChooseOne: "pointer", ActionButtons: "bolt", note: "words", image: "image", MetricsLedger: "gauge",
 };
 
 /** What a tile carries: the box its piece is set down in, and the piece. */

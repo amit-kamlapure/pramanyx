@@ -162,7 +162,8 @@ describe("each edit", () => {
     } };
     s = takeOff(s, "k");
     expect(checkDashboardSpec(s).valid).toBe(false);
-    expect(checkDashboardSpec(s).issues.map(i => i.message).join(" ")).toContain("holds nothing");
+    // said as a person builds it, with the way forward (2026-12-03)
+    expect(checkDashboardSpec(s).issues.map(i => i.message).join(" ")).toContain("An app holds at least one module. Place another before taking off its last.");
   });
 });
 

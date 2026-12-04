@@ -83,6 +83,9 @@ export interface VizEditorModel {
   removeMeasure?: ((i: number) => void) | null;
   /** The calculations a measure of `measures` may take; a count needs no column. */
   measureAggOptions?: VizSelectOption[];
+  /** each measure's name on a chart of several, and the name a person gives it ("" leaves the column's own) */
+  measureNames?: { value: string; placeholder: string }[];
+  setMeasureName?: (i: number, name: string) => void;
   runningValue?: boolean;
   setRunning?: (b: boolean) => void;
   summedValue?: boolean;
@@ -793,6 +796,16 @@ export function VizEditorPanel({ model, onClose, docked = false }: { model: VizE
   const yProps = (
     <>
       {withheldAt("y")}
+      {model.measureNames && model.setMeasureName && (
+        <Field label="Named">
+          <div style={{ display: "grid", gap: 6 }}>
+            {model.measureNames.map((n, i) => (
+              <TextInput key={i} label={`The name of ${n.placeholder}`} value={n.value} placeholder={n.placeholder}
+                onChange={(v) => model.setMeasureName?.(i, v)} />
+            ))}
+          </div>
+        </Field>
+      )}
       {model.summedValue !== undefined && model.setSummed && (
         <Field label="Rows">
           <SegToggle label="Rows" value={model.summedValue ? "summed" : "as"} onChange={(v) => model.setSummed?.(v === "summed")}

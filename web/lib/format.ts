@@ -141,6 +141,15 @@ export function formatCount(n: number | null | undefined): string {
   return n.toLocaleString("en-US");
 }
 
+/** A figure's own number, written to the digits that read (2026-12-03: a projection's units read "7,142.243"): whole from
+ *  100 up, one decimal from 10, two below; whole numbers as they are. */
+export function formatFigureNumber(n: number | null | undefined): string {
+  if (n === null || n === undefined || isNaN(n)) return "—";
+  if (Number.isInteger(n)) return n.toLocaleString("en-US");
+  const a = Math.abs(n);
+  return n.toLocaleString("en-US", { maximumFractionDigits: a >= 100 ? 0 : a >= 10 ? 1 : 2 });
+}
+
 /**
  * Compact metric value for a TILE or BADGE — somewhere with no room for twelve digits:
  *   ≥1B → "1.23B", ≥1M → "4.56M", ≥1K → "12,345" (thousands separators),

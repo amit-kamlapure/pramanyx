@@ -53,6 +53,20 @@ def _rate(unit: str) -> bool:
     return u.startswith("ratio") or u.startswith("percent") or u == "%" or u.startswith("share")
 
 
+def whole_percent(unit: str) -> bool:
+    """A rate kept as a percent of 100 (``percent 0-100``: a gross margin of 51.9) rather than a fraction (0.519)."""
+    u = (unit or "").strip().lower()
+    return u.startswith("percent") and "100" in u
+
+
+def as_fraction(v: Any, unit: str) -> Optional[float]:
+    """A metric's figure as a canvas reads a rate: a fraction, so 51.9 kept as a percent of 100 is 0.519 — written 51.9%,
+    and its move against another period in points, as every other rate's (2026-12-03, Metrics rebuilt as a canvas: a
+    gross margin of 51.9 was written 5,186% and its move of 0.05 points as 5.37)."""
+    x = _num(v)
+    return x / 100 if x is not None and whole_percent(unit) else x
+
+
 def unit_of(unit: str) -> Optional[str]:
     """A metric's unit as a canvas table writes it: money in dollars, a rate as a fraction (``ratio`` — 0.124 is 12.4%,
     and 1.7 is 170%, never guessed from its size); a count as a number."""
@@ -73,12 +87,14 @@ def _key(row: list, n: int, shift: Optional[timedelta], grain: bool) -> tuple:
     return tuple(str(v) for v in head)
 
 
-#: The most reads a set asks at once.
-PARALLEL = 6
+#: The most reads a set asks at once (12 since 2026-12-03: a set of nine groups read in two waves).
+PARALLEL = 12
 
 
-#: The most a metric read group by group asks at once: one small read per group, each the governed query it is.
-PARALLEL_EACH = 16
+#: The most a set asks at once while it reads a metric group by group: one small read per group, each the governed query
+#: it is — every one of a map's centres in one wave (2026-12-03: ten centres × two rates in two waves of sixteen, after
+#: the set's other reads, took 32 s; eight such reads at once take what one takes).
+PARALLEL_EACH = 40
 
 
 def _read_all(plan: dict, read_one: ReadOne, parallel: int = PARALLEL) -> dict:
@@ -131,23 +147,38 @@ def compared(now: dict, back: dict, n: int, grain: bool, compare: str, shift: ti
     return {**now, "columns": [*cols, *added], "rows": rows, "units": units, "compare": compare}
 
 
-def _read_each(each: dict[str, list], first: dict, nby: int, grain: Optional[str], start: Any, end: Any,
-               back: Optional[tuple], read_one: ReadOne) -> dict:
-    """Each such metric read once per group the first metric's rows hold, kept to the group's members by ``paths`` — its
-    answers put together as if it had been grouped: the groups' values, its period (with a grain), its value."""
+def _groups_of(first: dict, nby: int) -> list[tuple]:
     groups: list[tuple] = []
     for r in first.get("rows") or []:
         g = tuple(r[:nby])
         if g not in groups:
             groups.append(g)
+    return groups
+
+
+def _each_plan(each: dict[str, list], first: dict, nby: int, grain: Optional[str], start: Any, end: Any,
+               back: Optional[tuple]) -> dict:
+    """The reads of each metric read group by group: once per group the first metric's rows hold, kept to the group's
+    members by ``paths``."""
     plan: dict[tuple, tuple] = {}
+    groups = _groups_of(first, nby)
+    # A group its first value names alone — every centre's name its own — is kept to that value alone: a centre's latitude
+    # and longitude beside its name tripled the joins each read ran, and matched a float exactly (2026-12-03, app speed).
+    firsts = [g[0] for g in groups] if groups and nby > 1 else []
+    named = bool(firsts) and None not in firsts and len(set(map(str, firsts))) == len(firsts)
     for name, paths in each.items():
         for g in groups:
-            filters = [{"path": p, "op": "=", "value": v} for p, v in zip(paths, g) if v is not None]
+            filters = [{"path": p, "op": "=", "value": v} for p, v in (zip(paths[:1], g[:1]) if named else zip(paths, g)) if v is not None]
             plan[("now", name, g)] = (name, [], grain, start, end, filters)
             if back:
                 plan[("back", name, g)] = (name, [], grain, *back, filters)
-    got = _read_all(plan, read_one, PARALLEL_EACH)
+    return plan
+
+
+def _each_answers(each: dict[str, list], got: dict, first: dict, nby: int, grain: Optional[str], back: Optional[tuple]) -> dict:
+    """Each metric read group by group, its answers put together as if it had been grouped: the groups' values, its
+    period (with a grain), its value."""
+    groups = _groups_of(first, nby)
     out: dict = {}
     for name in each:
         for when in ("now", "back") if back else ("now",):
@@ -161,6 +192,49 @@ def _read_each(each: dict[str, list], first: dict, nby: int, grain: Optional[str
             out[(when, name)] = {"columns": [*head, *(["period"] if grain else []), name], "rows": rows, "unit": unit,
                                  "label": label}
     return out
+
+
+def _read_each(each: dict[str, list], first: dict, nby: int, grain: Optional[str], start: Any, end: Any,
+               back: Optional[tuple], read_one: ReadOne) -> dict:
+    """Each such metric read once per group the first metric's rows hold, kept to the group's members by ``paths`` — its
+    answers put together as if it had been grouped: the groups' values, its period (with a grain), its value."""
+    got = _read_all(_each_plan(each, first, nby, grain, start, end, back), read_one, PARALLEL_EACH)
+    return _each_answers(each, got, first, nby, grain, back)
+
+
+def _read_pipelined(plan: dict, read_one: ReadOne, first_key: tuple, then: Optional[Callable[[dict], dict]]) -> dict:
+    """The set's reads side by side — and, the moment the first metric answers, the reads its groups need (`then`) beside
+    the rest still on their way, never after them. The first refusal is raised as it was."""
+    from concurrent.futures import ThreadPoolExecutor
+    if then is None:
+        return _read_all(plan, read_one)
+    with ThreadPoolExecutor(max_workers=PARALLEL_EACH) as pool:
+        futures = {k: pool.submit(read_one, *a) for k, a in plan.items()}
+        more = then(futures[first_key].result())
+        futures.update({k: pool.submit(read_one, *a) for k, a in more.items()})
+        return {k: f.result() for k, f in futures.items()}
+
+
+#: What each of a set's reads is, said above its statement.
+READ_WORDS = {"now": "the period", "back": "the period it is compared with", "all": "over every group"}
+
+
+def statements_of(got: dict, labels: dict, compare: Optional[str]) -> dict:
+    """Every statement a set ran, each under a line saying which metric and which read it is (2026-12-03: a canvas's metric
+    query showed no SQL in the Data tab — a set ran a statement for each metric and said none of them). ``{}`` when no read
+    said its statement; a read group by group says its first."""
+    out: list[str] = []
+    dialect = ""
+    for key, answer in got.items():
+        if not (isinstance(key, tuple) and len(key) == 2 and key[0] in READ_WORDS and isinstance(answer, dict)):
+            continue
+        sql = str(answer.get("sql") or "").strip().rstrip(";")
+        if not sql:
+            continue
+        dialect = dialect or str(answer.get("dialect") or "")
+        what = READ_WORDS[key[0]] if key[0] != "back" else ("the period before" if compare == "prior" else "a year earlier")
+        out.append(f"-- {labels.get(key[1], key[1])}, {what}\n{sql}")
+    return {"sql": ";\n\n".join(out) + ";", **({"dialect": dialect} if dialect else {})} if out else {}
 
 
 def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -> dict:
@@ -202,9 +276,10 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -
                 plan[("back", name)] = (name, mine, grain, *back)
         if whole:
             plan[("all", name)] = (name, [], grain, start, end)
-    got = _read_all(plan, read_one)
+    got = _read_pipelined(plan, read_one, ("now", names[0]),
+                          (lambda first: _each_plan(each, first, len(by), grain, start, end, back)) if each else None)
     if each:
-        got.update(_read_each(each, got[("now", names[0])], len(by), grain, start, end, back, read_one))
+        got.update(_each_answers(each, got, got[("now", names[0])], len(by), grain, back))
 
     first: Optional[dict] = None
     keys: list[tuple] = []
@@ -226,7 +301,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -
         here: dict = {}
         for row in out.get("rows") or []:
             k = _key(row, n, None, bool(grain))
-            here[k] = _num(row[n]) if len(row) > n else None
+            here[k] = as_fraction(row[n], unit) if len(row) > n else None
             if k not in keys:
                 keys.append(k)
         cols[name] = here
@@ -234,7 +309,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -
             said.append(f"{labels[name]} has more groups than were read.")
         if compare:
             then = got[("back", name)]
-            was = {_key(r, n, shift, bool(grain)): (_num(r[n]) if len(r) > n else None) for r in then.get("rows") or []}
+            was = {_key(r, n, shift, bool(grain)): (as_fraction(r[n], unit) if len(r) > n else None) for r in then.get("rows") or []}
             tag = "prior" if compare == "prior" else "last_year"
             cols[f"{name}_{tag}"] = was
             if u:
@@ -253,7 +328,7 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -
             units[cname] = "pp" if _rate(unit) else "ratio"
         if whole:
             all_out = got[("all", name)]
-            alls = {(_key(r, 1, None, True) if grain else ()): _num(r[1 if grain else 0])
+            alls = {(_key(r, 1, None, True) if grain else ()): as_fraction(r[1 if grain else 0], unit)
                     for r in all_out.get("rows") or [] if r}
             cols[f"{name}_all"] = {k: alls.get(k[len(by):] if grain else ()) for k in here}
             if u:
@@ -273,5 +348,5 @@ def read(args: dict, read_one: ReadOne, translate: Callable[[str, list], Any]) -
     order = list(cols)
     rows = [[*k, *[cols[c].get(k) for c in order]] for k in keys]
     return {"columns": [*head, *order], "rows": rows, "units": units, "labels": labels,
-            "said": said, "metric": names[0], "metrics": names, "governed": True,
+            "said": said, "metric": names[0], "metrics": names, "governed": True, **statements_of(got, labels, compare),
             **({"by_column": first.get("by_column")} if first and first.get("by_column") else {})}

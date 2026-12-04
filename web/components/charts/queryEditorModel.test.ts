@@ -29,6 +29,22 @@ describe("the one editor's model", () => {
     expect(m.vizOptions?.map(o => o.v)).not.toContain("pivot");
   });
 
+  it("names each measure of a chart of several, and drops a name when another measure takes its place (2026-12-04)", () => {
+    const two: QueryShown = { ...SHOWN, split: "", series: [{ column: "orders", agg: "sum" }, { column: "orders", agg: "count", label: "Counted" }] };
+    expect(build({ shown: { ...SHOWN, split: "" }, viz: {} }).measureNames).toBeUndefined();   // one measure: its column says it
+    const m = build({ shown: two, viz: {} });
+    expect(m.measureNames).toEqual([{ value: "", placeholder: "Orders" }, { value: "Counted", placeholder: "Orders" }]);
+    const named = vi.fn();
+    build({ shown: two, viz: {} }, false, named).setMeasureName?.(0, " Baseline ");
+    expect(named.mock.calls[0][0].shown.series.map((x: { label?: string }) => x.label)).toEqual(["Baseline", "Counted"]);
+    const cleared = vi.fn();
+    build({ shown: two, viz: {} }, false, cleared).setMeasureName?.(1, "");
+    expect(cleared.mock.calls[0][0].shown.series[1]).toEqual({ column: "orders", agg: "count" });
+    const swapped = vi.fn();
+    build({ shown: two, viz: {} }, false, swapped).setMeasure?.(1, { column: "status" });
+    expect(swapped.mock.calls[0][0].shown.series[1].label).toBeUndefined();
+  });
+
   it("rows only: no bucket, no calculation, no summing — each said to need the question asked again", () => {
     const m = build({ shown: { ...SHOWN, summed: false, bucket: "" }, viz: {} }, true);
     expect(m.dimLabel).toBe("month");
