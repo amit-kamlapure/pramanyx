@@ -135,7 +135,7 @@ function Short({ label, rows, empty, testId, mono = false, unit }: {
           </div>
           <span className="aug-fs-chrome" style={{ ...NUM, color: "var(--t1)", fontWeight: 600 }}>{compactNumber(r.value)}</span>
           {r.onOpen ? (
-            <Button variant="ghost" size="xs" onClick={r.onOpen} title={`The live events behind ${r.name}`}
+            <Button variant="ghost" size="xs" onClick={r.onOpen} title={`The live events behind ${r.name}`} aria-label={`Explore the live events behind ${r.name}`}
               style={{ color: "var(--blue4)" }}>Explore ›</Button>
           ) : <span />}
         </div>

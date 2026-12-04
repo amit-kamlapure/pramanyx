@@ -618,6 +618,8 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
                 const name = s.label || "(unattributed)";
                 return (
                   <Button key={s.key} variant="plain" size="xs" aria-pressed={!off}
+                    // pressed = drawn; named apart from the agent's own row below, which opens it
+                    aria-label={`${name} on the chart`}
                     title={off ? `Show ${name}` : `Hide ${name}`}
                     onClick={() => toggleSeries(s.key)}
                     style={{ height: "auto", padding: "1px 6px", margin: 0, color: "var(--t2)", opacity: off ? 0.45 : 1,
@@ -791,8 +793,8 @@ function AgentRow({ row, first, live, expanded, onToggle, onPause, busy, onOpen,
           {row.last_run_at ? `${relTime(row.last_run_at)} ago` : "—"}
         </span>
         <span style={{ display: "inline-flex", gap: 4, justifyContent: "flex-end" }}>
-          <Button variant="ghost" size="xs" disabled={busy} onClick={onPause}>{row.enabled ? "Pause" : "Resume"}</Button>
-          {onOpen && <Button variant="ghost" size="xs" onClick={() => onOpen(row.id, isBuiltIn ? "charter" : row.kind)}>Open</Button>}
+          <Button variant="ghost" size="xs" disabled={busy} onClick={onPause} aria-label={`${row.enabled ? "Pause" : "Resume"} ${row.name}`}>{row.enabled ? "Pause" : "Resume"}</Button>
+          {onOpen && <Button variant="ghost" size="xs" onClick={() => onOpen(row.id, isBuiltIn ? "charter" : row.kind)} aria-label={`Open ${row.name}`}>Open</Button>}
         </span>
       </div>
       {expanded && (
