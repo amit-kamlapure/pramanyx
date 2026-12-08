@@ -309,8 +309,8 @@ Each `uv sync` leaves exactly the extras it names and removes any others — so 
 | `semantic` | Semantic search over past analyses (embedded Qdrant — no server needed) | Reads return no hits, writes no-op |
 | `fastread` | Faster bulk table reads (polars) | Falls back to DuckDB automatically |
 | `warehouse` | Snowflake, BigQuery, MySQL and MariaDB, Exasol, Trino, SQL Server, Oracle, ClickHouse, Databricks, Athena | Those connectors are unavailable |
-| `crm`, `cloud-storage`, `knowledge-sync` | Stripe/HubSpot/Salesforce, Azure Blob, Confluence/Notion | Those connectors are unavailable |
-| `observability`, `evals` | OTel/Langfuse export, eval harnesses | Tracing and harnesses unavailable |
+| `crm`, `knowledge-sync` | Stripe/HubSpot/Salesforce, Confluence/Notion | Those connectors are unavailable |
+| `observability` | OTel/Langfuse export | Tracing unavailable |
 
 Every extra degrades with a message naming the install command, and a footprint test keeps heavy packages off the API's import path. Sizes drift with platform — measure rather than trust: `uv run python scripts/measure_footprint.py --compare`.
 

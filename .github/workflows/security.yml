@@ -61,3 +61,11 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: web
         run: npm audit --omit=dev --audit-level=high
+      # The Slack bot is a second Node.js program with its own lockfile, run by every install that has a bot. Until
+      # 2026-12-08 only web/ was audited, so an advisory in the bot's dependencies was never looked for. Its own
+      # step, so one lockfile's findings never hide another's. (coworker/ has no lockfile: it is built from a
+      # separately fetched harness.) tests/unit/test_security_audit_runs_whole.py holds every tracked lockfile here.
+      - name: npm audit (production) · bots/slack
+        if: ${{ !cancelled() }}
+        working-directory: bots/slack
+        run: npm audit --omit=dev --audit-level=high

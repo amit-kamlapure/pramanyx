@@ -1,0 +1,42 @@
+{
+  "industry": "Banking / Lending",
+  "aliases": ["banking", "bank", "banks", "lending", "lender", "lenders", "commercial bank", "commercial banking", "retail banking", "savings institution", "insured institution", "credit union", "mortgage lender", "consumer lending", "commercial lending"],
+  "generic_aliases": ["lending", "lender", "lenders"],
+  "kb_files": [],
+  "description": "Taking deposits and lending them: an institution earns interest on its earning assets and pays it to depositors and other creditors. Levers are the net interest margin (the yield on earning assets less the cost of funding them), returns on assets and equity, efficiency (noninterest expense against revenue), credit quality (charge-offs, noncurrent and past-due loans, reserve coverage), liquidity and capital. Measured the way the FDIC measures insured institutions.",
+  "metrics": [],
+  "statement": [
+    {"line": "gross_sales", "label": "Interest and noninterest income"},
+    {"line": "cogs", "label": "Interest expense"},
+    {"line": "gross_profit", "label": "Net interest income"},
+    {"line": "opex", "label": "Noninterest expense and provisions"},
+    {"line": "profit", "label": "Net income and returns"},
+    {"line": "volume", "label": "Loans, deposits and assets"},
+    {"line": "rate", "label": "Yields"},
+    {"line": "operations", "label": "Credit quality, liquidity and capital"}
+  ],
+  "reading_order": [
+    {"metric": "Interest Income", "aliases": ["total interest income", "interest and dividend income"], "kind": "gross_sales"},
+    {"metric": "Noninterest Income", "aliases": ["fee income", "non-interest income"], "kind": "gross_sales"},
+    {"metric": "Interest Expense", "aliases": ["total interest expense"], "kind": "cogs"},
+    {"metric": "Cost of funding earning assets", "aliases": ["cost of funds", "funding cost"], "kind": "cogs"},
+    {"metric": "Net Interest Income", "aliases": ["NII"], "kind": "gross_profit"},
+    {"metric": "Net interest margin", "aliases": ["NIM", "margin on earning assets"], "kind": "gross_profit"},
+    {"metric": "Noninterest Expense", "aliases": ["operating expense", "non-interest expense"], "kind": "opex"},
+    {"metric": "Provision for Credit Losses", "aliases": ["provision expense", "loan loss provision"], "kind": "opex"},
+    {"metric": "Efficiency ratio", "aliases": ["cost-to-income ratio", "cost income ratio"], "kind": "opex"},
+    {"metric": "Net Income", "aliases": ["net profit", "earnings"], "kind": "profit"},
+    {"metric": "Return on assets", "aliases": ["ROA", "return on average assets"], "kind": "profit"},
+    {"metric": "Return on equity", "aliases": ["ROE", "return on average equity"], "kind": "profit"},
+    {"metric": "Total Loans", "aliases": ["loans and leases", "loan book"], "kind": "volume"},
+    {"metric": "Total Deposits", "aliases": ["deposits"], "kind": "volume"},
+    {"metric": "Total Assets", "aliases": ["assets"], "kind": "volume"},
+    {"metric": "Yield on earning assets", "aliases": ["asset yield", "earning asset yield"], "kind": "rate"},
+    {"metric": "Net charge-off rate", "aliases": ["NCO rate", "net charge-offs to loans", "loss rate"], "kind": "operations"},
+    {"metric": "Noncurrent loan rate", "aliases": ["noncurrent rate", "noncurrent loans to loans"], "kind": "operations"},
+    {"metric": "Past-due and nonaccrual rate", "aliases": ["PDNA rate", "delinquency rate"], "kind": "operations"},
+    {"metric": "Reserve coverage ratio", "aliases": ["coverage ratio", "reserve coverage", "allowance to noncurrent loans"], "kind": "operations"},
+    {"metric": "Loans-to-deposits ratio", "aliases": ["LDR", "loan-to-deposit ratio", "loans to deposits"], "kind": "operations"},
+    {"metric": "Equity capital ratio", "aliases": ["equity-to-assets ratio", "equity to assets"], "kind": "operations"}
+  ]
+}

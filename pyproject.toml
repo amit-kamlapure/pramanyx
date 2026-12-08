@@ -7,7 +7,7 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Sidha Sadhak" }]
-keywords = ["sql", "llm", "agent", "data-analysis", "nl2sql", "duckdb", "langgraph"]
+keywords = ["sql", "llm", "agent", "data-analysis", "nl2sql", "duckdb"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -18,7 +18,6 @@ classifiers = [
 ]
 
 dependencies = [
-    "langgraph>=0.2.0",
     "langchain-core>=0.3.0",
     "openai>=1.50.0",
     # PENDING item 17: the `anthropic` backend is offered in every install's Settings, and its
@@ -180,9 +179,6 @@ warehouse = [
 crm = [
     "requests>=2.32.0",
 ]
-cloud-storage = [
-    "azure-storage-blob>=12.0.0",
-]
 knowledge-sync = [
     "atlassian-python-api>=3.41.0",
     "notion-client>=2.2.0",
@@ -208,10 +204,6 @@ observability = [
     # older cryptography, which would downgrade the whole lock (CVE-audit
     # regressions). The server runs in Docker; the app only needs the client.
     "mlflow-skinny>=3.13",
-]
-evals = [
-    "braintrust>=0.0.150",
-    "autoevals>=0.0.70",
 ]
 
 [project.urls]

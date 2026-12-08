@@ -133,7 +133,7 @@ STATEMENT_PACKS = sorted(f.parent.name for f in PACKS.glob("*/industry.json")
 def test_every_industry_with_a_reading_order_reads_as_an_income_statement():
     with_order = sorted(f.parent.name for f in PACKS.glob("*/industry.json")
                         if json.loads(f.read_text(encoding="utf-8")).get("reading_order"))
-    assert STATEMENT_PACKS == with_order == ["airline", "food-delivery", "logistics", "manufacturing", "retail", "saas"]
+    assert STATEMENT_PACKS == with_order == ["airline", "banking", "food-delivery", "logistics", "manufacturing", "retail", "saas"]
 
 
 @pytest.mark.parametrize("pack", STATEMENT_PACKS)

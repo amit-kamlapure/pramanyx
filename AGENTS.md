@@ -90,7 +90,11 @@ reasoning lives in the wave arc docs under `docs/`.
   when it is for a connection that has no builtin id (PENDING item 14) — and a column config in
   `data/shipped/ontology_column_config/`. Snapshot before any migration and verify with
   `git ls-files data/` after.
-- **Frontend has four gates**, and `tsc --noEmit` is silently useless while the dev server
+- **Frontend has ten gates in CI** (`.github/workflows/ci.yml`, job `frontend`): the typecheck,
+  six lint gates (`lint:tokens`, `lint:format`, `lint:elements`, `lint:vars`, `lint:palette`,
+  `lint:icons`), two bundle-drift checks (`build:chart-ssr`, `build:dashboard-validate`, each
+  followed by a `git diff --exit-code` on the committed bundle) and the production build.
+  vitest runs locally, not in CI. `tsc --noEmit` is silently useless while the dev server
   runs (a generated `.next/dev/types` file carries a parse error and tsc aborts). Delete it
   first. Adding a route means regenerating the typed client: `cd web && npm run gen:api`.
 - **Never `git stash` while the web dev server is watching.**
