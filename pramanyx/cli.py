@@ -190,6 +190,11 @@ def _api_env(web_port: Optional[int]) -> dict:
         origin = f"http://localhost:{web_port}"
         if origin not in _DEFAULT_CORS_ORIGINS.split(","):
             env["PRAMANYX_CORS_ORIGINS"] = f"{_DEFAULT_CORS_ORIGINS},{origin}"
+    # Where a person opens the web app this command starts — what an "Open in Pramanyx" link in a Slack post, an
+    # alert or an export points at. The API cannot know it; this command starts both, so it does. One the user set
+    # (a public address) is left exactly as it is.
+    if web_port is not None and not env.get("PRAMANYX_WEB_URL"):
+        env["PRAMANYX_WEB_URL"] = f"http://localhost:{web_port}"
     return env
 
 

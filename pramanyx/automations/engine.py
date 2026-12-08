@@ -795,6 +795,66 @@ DELIVERY_KEY_KEY = "_delivery_key"
 #: The step kinds that send through a transport keyed by it.
 KEYED_SENDS = frozenset({"slack_post", "notify", "brief", "email"})
 
+#: Engine→dispatcher plumbing, as the keys above: where a Slack post's "Open in Pramanyx" line points — the report
+#: the post is about, else the automation that posted it. '' when the install does not know its web address.
+OPEN_LINK_KEY = "_open_link"
+
+#: The run outcomes that mean "a step that was meant to reach people did not". A run with one is ``failed``.
+DELIVERY_FAILED = frozenset({"failed", "dispatch_error"})
+
+
+def delivery_key(automation: Automation, run_id: str, label: str, *, manual: bool, now: datetime) -> str:
+    """The key one send is sent once under (Track C3).
+
+    The run's own — the automation, the run, the step — for everything but a report on a daily-or-slower clock that
+    the clock itself fired: there the DAY stands in for the run, on the schedule's own clock, so two runs of one
+    day's report post it once. Measured 2026-12-08: a daily briefing posted twice five minutes apart on 29 November —
+    the API restarted while the first catch-up run was still analysing, and the second catch-up, a different run with
+    a different key, posted the same day's report again. A person's own Run now is its own send, and posts."""
+    if not manual:
+        from pramanyx.automations.temporal import fires_once_a_day_at_most
+        cron = next((str((c.config or {}).get("cron") or "") for c in (automation.conditions or [])
+                     if c.kind == "schedule"), "")
+        if cron and fires_once_a_day_at_most(cron):
+            from pramanyx.kernel.clock import now_in, person_clock
+            day = now_in(str(getattr(automation, "timezone", "") or "") or person_clock(), now).date().isoformat()
+            return f"{automation.id}:day:{day}:{label}"
+    return f"{automation.id}:{run_id}:{label}"
+
+
+def open_link(basis: dict, automation: Automation) -> str:
+    """Where "Open in Pramanyx" under a Slack post leads: the report the post is about (the first analysis its words
+    come from), else the automation that sent it. '' when the install does not know its own web address
+    (``PRAMANYX_WEB_URL``) — a link that guesses the host is worse than none."""
+    import os as _os
+    base = _os.environ.get("PRAMANYX_WEB_URL", "").strip().rstrip("/")
+    if not base:
+        return ""
+    from urllib.parse import quote, urlencode
+    analyses = [a for a in ((basis or {}).get("analyses") or []) if a]
+    if analyses:
+        return f"{base}/report/{quote(str(analyses[0]), safe='')}"
+    return f"{base}/automations?{urlencode({'conn': automation.conn_id or '', 'focus': automation.id})}"
+
+
+def lead_with_headline(effect: Effect, bound: dict, context: dict) -> dict:
+    """A Slack step that posts an analysis's SUMMARY and binds no headline of its own leads with that analysis's
+    headline — the "headline, then summary" a step made since 2026-11-06 binds itself. Chains from before it posted
+    one ~120-word paragraph with no first sentence to read (the daily briefing, every morning). The authored config is
+    what is read: only ``{"$from": "<step>.summary"}`` — a message a person wrote out is theirs, word for word."""
+    authored = effect.config or {}
+    if authored.get("headline") or authored.get("envelope"):
+        return bound
+    ref = authored.get("message")
+    if not (isinstance(ref, dict) and isinstance(ref.get("$from"), str)):
+        return bound
+    alias, _, field = ref["$from"].partition(".")
+    if field != "summary":
+        return bound
+    entry = context.get(alias)
+    headline = str((entry or {}).get("answer") or "").strip() if isinstance(entry, dict) else ""
+    return {**bound, "headline": headline} if headline else bound
+
 #: RC-2 on the unattended path — the grid an outward Slack post should draw a picture of.
 #: Engine→dispatcher plumbing on the `DEPARTURE_BASIS_KEY` precedent: by dispatch time the
 #: message is a bound string and the rows behind it are gone, so the chart would have
@@ -1318,7 +1378,8 @@ def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcom
     bot = get_bot_decrypted(bot_id)
     if bot is None:
         return EffectOutcome(kind=effect.kind, target=bot_id, status="dispatch_error",
-                             message=f"unknown Slack bot: {bot_id}")
+                             message=f"unknown Slack bot: {bot_id} — this step posts as a bot that is not in "
+                                     "Settings ▸ Integrations ▸ Slack bots; open the step and choose one that is")
     if not bot.enabled:
         # A verdict, not a fault: the platform's off switch was thrown deliberately, and
         # retrying would make that switch a lie.
@@ -1329,8 +1390,11 @@ def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcom
     # unnecessary for business functions"): the receipt is still taken, recorded on the
     # departure row and reachable from the departures screen via the filed link below —
     # it no longer travels on the Slack message itself. Tickets (Jira) keep theirs.
+    # The way back into the app, under the words the gate judged (2026-12-08: the daily report had none). A link,
+    # never a receipt: the 2026-09-22 rule above stands.
+    _link = str(effect.config.get(OPEN_LINK_KEY) or "")
     ok, info = post_as_bot(
-        bot.bot_token, channel, message_text,
+        bot.bot_token, channel, f"{message_text}\n\n<{_link}|Open in Pramanyx>" if _link else message_text,
         thread_ts=str(effect.config.get("thread_ts") or "") or None,
         delivery_key=str(effect.config.get(DELIVERY_KEY_KEY) or ""),     # Track C3
         departure_id=getattr(verdict, "record_id", "") or "",
@@ -1895,7 +1959,8 @@ def subchain_outcome(kind: str, child_id: str, child_name: str,
         return EffectOutcome(kind=kind, target=child_id, status="skipped",
                              message=f"'{child_name}' did not run: {run.reason}",
                              data=published)
-    if run.outcome == "error":
+    if run.outcome in ("error", "failed"):
+        # `failed` (2026-12-08): the child ran and its delivery did not arrive — the reason says which.
         return EffectOutcome(kind=kind, target=child_id, status="failed",
                              message=f"'{child_name}' failed: {run.error or run.reason}",
                              data=published)
@@ -2751,8 +2816,13 @@ def _walk_automation(
             # and produce a chart nothing could ever post.
             if effect.kind == "slack_post" and not dry_run:
                 bound = {**bound, CHART_GRID_KEY: chart_grid(effect, step_context)}
+            if effect.kind == "slack_post":
+                # in a preview too: what the step shows it will post is what it posts
+                bound = lead_with_headline(effect, bound, step_context)
+                if not dry_run:
+                    bound = {**bound, OPEN_LINK_KEY: open_link(bound.get(DEPARTURE_BASIS_KEY) or {}, automation)}
             if effect.kind in KEYED_SENDS and not dry_run:
-                bound = {**bound, DELIVERY_KEY_KEY: f"{automation.id}:{run_id}:{label}"}
+                bound = {**bound, DELIVERY_KEY_KEY: delivery_key(automation, run_id, label, manual=manual, now=now)}
             if effect.kind == "synthesize":
                 # Read off the AUTHORED config, which still holds the reference.
                 ref = (effect.config or {}).get("data")
@@ -3088,6 +3158,18 @@ def _walk_automation(
                 "outcome_counts": [[n, c] for n, c in sorted(step_counts.items())],
             }), finished=False)
 
+    # A run whose delivery did not arrive did not do its job, and is not recorded as if it had. Measured 2026-12-08:
+    # a daily report failed its Slack step every morning ("unknown Slack bot") and every one of those runs read
+    # `fired`, so nothing anywhere said the report had stopped arriving. A HELD send is a verdict and an UNCERTAIN one
+    # may have arrived: neither is a failure. Not on a partial walk — a reader who stopped early failed nothing.
+    undelivered = [o for o in outcomes if o.kind in OUTWARD_EFFECT_KINDS and o.status in DELIVERY_FAILED]
+    if undelivered and not partial and not dry_run:
+        first = undelivered[0]
+        why = (f"{len(undelivered)} deliveries failed" if len(undelivered) > 1 else "the delivery failed")
+        return _finish(AutomationRun(
+            **base, outcome="failed",
+            reason=f"{reason} — {why}: {first.kind} · {(first.message or first.status)[:300]}",
+            conditions_fired=details, effects=outcomes, fallback_used=fallback_used))
     return _finish(AutomationRun(**base, outcome="fired", reason=reason,
                                  conditions_fired=details, effects=outcomes,
                                  fallback_used=fallback_used))

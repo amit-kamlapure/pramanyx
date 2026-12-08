@@ -99,7 +99,9 @@ describe("createAskStream", () => {
       ]),
     );
     const chunks = await drain(ask("q", { sessionId: "s" }));
-    expect(chunks.join("")).toBe("Part\n\n⚠️ the model is in quota cooldown");
+    // The failure is the whole reply: a draft that was streaming when the run failed is not an answer, and under a
+    // failure it reads as half of one.
+    expect(chunks.join("")).toBe("⚠️ the model is in quota cooldown");
   });
 
   it("a rate-limit wall becomes one bounded sentence — hint first, raw text capped", async () => {
@@ -245,7 +247,7 @@ describe("createAskStream — RC-2", () => {
           start(c) {
             const enc = new TextEncoder();
             c.enqueue(enc.encode('data: {"type":"start","investigation_id":"inv-live"}\n\n'));
-            c.enqueue(enc.encode('data: {"type":"headline_delta","headline":"partial"}\n\n'));
+            c.enqueue(enc.encode('data: {"type":"converse_step","index":1,"tool":"answer_question","ok":true}\n\n'));
             // Never closed: the run is still going when the reader walks away.
           },
         }),
@@ -253,8 +255,10 @@ describe("createAskStream — RC-2", () => {
       );
     });
 
-    for await (const chunk of ask("q", { sessionId: "s", signal: ctl.signal })) {
-      if (typeof chunk === "string") { ctl.abort(); break; }
+    // The reader walks away on the first thing the run shows (a progress card: the text is said at the turn's end).
+    for await (const _chunk of ask("q", { sessionId: "s", signal: ctl.signal })) {
+      ctl.abort();
+      break;
     }
 
     expect(posted.map((p) => p.url)).toEqual([

@@ -129,7 +129,7 @@ Every piece of the platform's own state, by class (Track B3 of the 10× program,
 | `pramanyx.duckdb` | `pramanyx/demo/setup.py` | the demo warehouse, seeded again on demand |
 | `samples.duckdb` | `pramanyx/demo/setup.py` | the sample warehouse, seeded again on demand |
 | `beautycommerce*.duckdb` | `pramanyx/demo/beautycommerce.py` | a demo warehouse, seeded again on demand |
-| `supervisor.log` | `pramanyx/slackbots/managed.py` | the Slack bot supervisor's log |
+| `supervisor.log*` | `pramanyx/slackbots/managed.py` | the Slack bot supervisor's log, and the older pieces it was cut into |
 | `.serving.pid` | `pramanyx/db/serving.py` | which process serves this folder |
 | `.restart.lock` | scripts/restart_api.py | a restart in progress |
 

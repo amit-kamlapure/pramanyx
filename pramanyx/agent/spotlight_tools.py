@@ -430,11 +430,11 @@ def platform_premortem(args: dict) -> dict:
             # tick, so an unfiltered window put one at index 0 and the streak walk below
             # broke on it — this scan could never see an errored streak on precisely the
             # automations that run unattended.
-            runs = get_runs(automation_id=a.id, outcomes=("fired", "error"),
+            runs = get_runs(automation_id=a.id, outcomes=("fired", "error", "failed"),
                             limit=_PREMORTEM_STREAK + 2)
             streak = []
             for r in runs:                       # newest first; stop at the first non-error
-                if r.outcome != "error":
+                if r.outcome not in ("error", "failed"):     # `failed`: its delivery did not arrive
                     break
                 streak.append(r)
             if len(streak) >= _PREMORTEM_STREAK:

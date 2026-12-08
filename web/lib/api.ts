@@ -6429,6 +6429,21 @@ export interface SlackBotSummary {
   /** Slack's Agent messaging mode. Set with the manifest at creation; carried through
    *  every update unchanged (`patchBodyFor`), because the app and the record must agree. */
   agent_view: boolean;
+  /** What Slack granted this bot's app against what the manifest asks for (`slackbots/manifest.py`). */
+  permissions?: SlackBotPermissions;
+}
+
+/** A bot's Slack app, checked against the manifest Pramanyx renders for it. `unchecked` — never read from Slack,
+ *  which is said rather than shown as fine. The subscribed events cannot be read with a bot token: `events` is the
+ *  list the manifest sets and `events_note` says they are not checked. */
+export interface SlackBotPermissions {
+  state: "unchecked" | "missing" | "ok";
+  checked_at: string;
+  expected_scopes: string[];
+  granted_scopes: string[];
+  missing: { scope: string; why: string }[];
+  events: string[];
+  events_note: string;
 }
 
 /** The plain fields an update sends — ALL of them, every time. The server replaces each
@@ -6980,8 +6995,11 @@ export interface SlackManifest {
 
 export async function getSlackBotManifest(params: {
   name?: string; description?: string; agentId?: string; agentView?: boolean;
+  /** An existing bot: its manifest is rendered from its own record (name, agent, mode) — what its app is updated to. */
+  botId?: string;
 }): Promise<SlackManifest> {
   const qs = new URLSearchParams();
+  if (params.botId) qs.set("bot_id", params.botId);
   if (params.name) qs.set("name", params.name);
   if (params.description) qs.set("description", params.description);
   if (params.agentId) qs.set("agent_id", params.agentId);
@@ -7063,10 +7081,31 @@ export async function unlinkMySlack(externalId: string): Promise<void> {
 }
 
 export async function getSlackBots(): Promise<SlackBotSummary[]> {
+  return (await getSlackBotList()).bots;
+}
+
+/** The bots this workspace lists, and how many it does not: `elsewhere` counts the bots bound to another workspace's
+ *  connection (and how many of those are listening), so a card that says "1 listening" beside a supervisor holding
+ *  two sockets can say where the other one is. */
+export async function getSlackBotList(): Promise<{ bots: SlackBotSummary[]; elsewhere: { bots: number; listening: number } }> {
+  const none = { bots: 0, listening: 0 };
   const res = await fetch(`${getApiBase()}/slack-bots`);
-  if (res.status === 404) return [];
+  if (res.status === 404) return { bots: [], elsewhere: none };
   if (!res.ok) throw new Error("Failed to fetch Slack bots");
-  return (await res.json()).bots ?? [];
+  const body = await res.json();
+  return { bots: body.bots ?? [], elsewhere: body.elsewhere ?? none };
+}
+
+/** Ask Slack, now, what this bot's app was granted; the bot comes back with its `permissions` re-read. Slack's own
+ *  refusal is the error's message. */
+export async function checkSlackBotPermissions(botId: string): Promise<SlackBotSummary> {
+  const res = await fetch(`${getApiBase()}/slack-bots/${encodeURIComponent(botId)}/permissions/check`, { method: "POST" });
+  if (!res.ok) {
+    let detail = "";
+    try { detail = fastApiError(await res.json(), ""); } catch { /* non-JSON body */ }
+    throw new Error(detail || `Could not check the Slack app (${res.status})`);
+  }
+  return res.json();
 }
 
 /** Update a record's plain fields. Whole-record semantics — see `SlackBotPatch`. The
@@ -7310,6 +7349,9 @@ export interface Automation {
   updated_at: string;
   last_run_at: string | null;
   last_status: string | null;
+  /** What is wrong with the chain that its last run alone would not say — today, a Post to Slack step naming a bot
+   *  that does not exist. Computed by the list read; absent on a record read any other way. */
+  problems?: { step: number; alias: string; bot_id: string; why: string }[];
   /** VA-9b — the agent this whole chain RUNS AS ("" = nobody in particular). On the wire
    *  since VA-9b; undeclared here until DS-5 needed to ask which chains an agent
    *  operates. A per-STEP delegation lives on the effect's own config instead. */
@@ -7347,7 +7389,8 @@ export interface AutomationRun {
   // DS-8 — `paused` is the one NON-TERMINAL outcome: the run reached a governed write that
   // needs a human and stopped mid-chain. It ends when its proposal resolves, in this same
   // row. Readers that branch on "did it work" must not fold it in with `error`.
-  outcome: "fired" | "not_fired" | "gated" | "error" | "paused";
+  /** `failed`: the chain ran and a step meant to reach people (a Slack post, an email, a notify) did not arrive. */
+  outcome: "fired" | "not_fired" | "gated" | "error" | "paused" | "failed";
   reason: string;
   conditions_fired: string[];
   effects: EffectOutcome[];

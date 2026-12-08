@@ -718,7 +718,9 @@ class AutomationRun(BaseModel):
     finished_at: Optional[str] = None
     duration_ms: int = 0
 
-    outcome: Literal["fired", "not_fired", "gated", "error", "paused"]
+    #: ``failed`` (2026-12-08): the chain ran and a step meant to reach people — a Slack post, an email, a notify —
+    #: did not arrive. Not ``error`` (the engine itself broke) and never ``fired`` (which reads as "it worked").
+    outcome: Literal["fired", "not_fired", "gated", "error", "paused", "failed"]
     reason: str = ""
     conditions_fired: list[str] = Field(default_factory=list)
     effects: list[EffectOutcome] = Field(default_factory=list)

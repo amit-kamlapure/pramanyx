@@ -117,3 +117,28 @@ describe("createProgressCards", () => {
     expect(card.output.endsWith("…")).toBe(true);
   });
 });
+
+describe("a quick answer's one card (2026-12-08)", () => {
+  // The answer's text is said once, at the turn's end; a quick run streams no phases. The route frame — the
+  // platform's own account of what it is doing — is the one live sign the thread gets while it works.
+  it("opens on the route frame with the platform's reason, and completes on done", () => {
+    const cards = createProgressCards();
+    expect(cards({ type: "route", depth: "quick", why: "a direct lookup" })).toEqual([
+      { type: "task_update", id: "answering", title: "Answering", status: "in_progress", details: "a direct lookup" }]);
+    expect(cards({ type: "route", depth: "quick", why: "again" })).toEqual([]);          // one card, once
+    expect(cards({ type: "done" })).toEqual([
+      { type: "task_update", id: "answering", title: "Answering", status: "complete" }]);
+    expect(cards({ type: "done" })).toEqual([]);
+  });
+
+  it("ends as an error when the run fails, and a deep run gets no such card — it has its phases", () => {
+    const failing = createProgressCards();
+    failing({ type: "route", depth: "quick", why: "a direct lookup" });
+    expect(failing({ type: "error", message: "boom" })).toEqual([
+      { type: "task_update", id: "answering", title: "Answering", status: "error" }]);
+
+    const deep = createProgressCards();
+    expect(deep({ type: "route", depth: "deep", why: "this asks for a cause" })).toEqual([]);
+    expect(deep({ type: "done" })).toEqual([]);
+  });
+});

@@ -120,3 +120,57 @@ def render_manifest(*, name: str, description: str = "", agent_view: bool = True
         manifest["oauth_config"]["scopes"]["bot"].append("assistant:write")
         manifest["settings"]["event_subscriptions"]["bot_events"] += list(AGENT_EVENTS)
     return manifest
+
+
+# ── What the installed app has, against what the manifest asks (2026-12-08) ──────────────────────
+#
+# Measured on the owner's workspace: one bot's Slack app held 8 of its 12 scopes and 3 of its events — created from an
+# older manifest and never updated — so it could not name who asked, its channel reading was refused for three weeks,
+# and a "that's wrong" reply never reached it. Nothing on the platform said so. The scopes are readable (Slack names
+# them on `auth.test`); the subscribed events are not readable with a bot token, and that is SAID, with the list.
+
+#: What a person loses without each scope, in their words.
+SCOPE_WHY = {
+    "app_mentions:read": "it never hears an @mention",
+    "chat:write": "it cannot post an answer",
+    "channels:history": "it cannot read the thread it is asked in",
+    "groups:history": "it cannot read a private channel's thread",
+    "im:history": "it cannot read a direct message",
+    "im:write": "it cannot open a direct message",
+    "files:write": "its charts and CSV files are refused",
+    "reactions:read": "a ✅ or ❌ on an answer is not recorded",
+    "users:read": "it cannot name who asked",
+    "channels:read": "it cannot read its channels as knowledge",
+    "groups:read": "it cannot read its private channels as knowledge",
+    "users:read.email": "it cannot match a channel's members to people here",
+    "assistant:write": "agent mode's status and titles are refused",
+}
+
+#: Said wherever events are listed: the platform cannot check them, so it does not pretend to.
+EVENTS_NOTE = ("Slack does not let an app's subscribed events be read with its bot token, so they are not checked "
+               "here — compare the app's Event Subscriptions with this list, or paste the manifest, which sets them.")
+
+
+def expected(agent_view: bool) -> tuple[list[str], list[str]]:
+    """The scopes and events the manifest for a bot in this mode asks for — read off the rendered manifest itself,
+    so this can never list something the manifest does not."""
+    m = render_manifest(name="x", agent_view=agent_view)
+    return (list(m["oauth_config"]["scopes"]["bot"]),
+            list(m["settings"]["event_subscriptions"]["bot_events"]))
+
+
+def permissions(granted: "list[str] | None", checked_at: str, agent_view: bool) -> dict:
+    """What a bot's card says about its Slack app's permissions.
+
+    ``state``: ``unchecked`` (never read from Slack — said, never shown as fine), ``missing`` or ``ok``.
+    ``missing`` names each scope the manifest asks for that Slack did not grant, with what it costs.
+    """
+    scopes, events = expected(agent_view)
+    base = {"expected_scopes": scopes, "events": events, "events_note": EVENTS_NOTE,
+            "checked_at": checked_at or ""}
+    if not checked_at:
+        return {**base, "state": "unchecked", "granted_scopes": [], "missing": []}
+    have = set(granted or [])
+    missing = [{"scope": s, "why": SCOPE_WHY.get(s, "")} for s in scopes if s not in have]
+    return {**base, "state": "missing" if missing else "ok",
+            "granted_scopes": sorted(have), "missing": missing}

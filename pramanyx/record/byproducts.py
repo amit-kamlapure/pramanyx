@@ -447,7 +447,7 @@ def declare_decision(*, question: str, chosen: str, options: Optional[list[str]]
         ids = relied_on_claims(connection_id, run_id)
         cited += [c for c in ids if c not in cited]
         if not ids:
-            notes.append(f"run {run_id} booked no claim — what it answered is not in the Record to cite")
+            notes.append(f"the answer it follows recorded nothing a decision can cite (run {run_id})")
     if figure:
         cid, why = reading_claim(connection_id, str(figure.get("metric") or ""), str(figure.get("start") or ""),
                                  str(figure.get("end") or ""))

@@ -823,6 +823,49 @@ describe("the decide verb", () => {
     expect(approvals).toEqual([{ decisionId: "dec-7", verdict: "dissent", author: "eve", authorRef: "slack:U5" }]);
   });
 
+  // 2026-12-08 — seen in #all-luxexperience: "approvers <@Sidha> Sadhak". The transport writes each mention out as the
+  // person's display name, so the text the bot reads holds "@Sidha Sadhak" and the Slack id is only in the raw event.
+  async function decideAs(text: string, rawText: string, cited = 1) {
+    const adapter = mockPramanyxAdapter();
+    const decisions: DecisionBody[] = [];
+    const postDecision = async (b: DecisionBody): Promise<DecisionResult> => {
+      decisions.push(b);
+      return { ok: true, status: 200, detail: "run 10f253c3fa2a booked no claim", decisionId: "dec-8", reviewOn: "2026-11-25", cited };
+    };
+    const { ask } = askYielding(["Paid social brought 132 of 923 orders."], { investigationId: "inv-3", question: "what did paid social bring?" });
+    const bot = buildBot({ ask, postDecision, adapters: { slack: adapter }, state: createMockState() });
+    await bot.handleIncomingMessage(adapter, THREAD, createTestMessage("m1", "@pramanyx what did paid social bring?", author("U9", "Amit")));
+    await bot.handleIncomingMessage(adapter, THREAD, createTestMessage("m2", text,
+      { ...author("U9", "Amit"), raw: { text: rawText } }));
+    return { adapter, decisions };
+  }
+
+  it("an approver whose display name has a space is the person, not a word left in the decision", async () => {
+    const { adapter, decisions } = await decideAs(
+      "@pramanyx decide: pause paid social — approvers @Sidha Sadhak",
+      "<@UBOT> decide: pause paid social — approvers <@U2>");
+    expect(decisions[0].decided).toBe("pause paid social");
+    expect(decisions[0].approverRefs).toEqual(["slack:U2"]);
+    expect(adapter).toHavePosted(THREAD, /Approver <@U2>: react ✅ on this message to approve, ❌ to dissent\./);
+    // and with only the written-out name to go on, the name still does not end up in the decision's words
+    expect(parseDecision("@pramanyx decide: pause paid social — approvers @Sidha Sadhak").decided).toBe("pause paid social");
+  });
+
+  it("the person deciding cannot name themself approver — refused at booking, nothing booked", async () => {
+    const { adapter, decisions } = await decideAs(
+      "@pramanyx decide: pause paid social — approvers @Amit",
+      "<@UBOT> decide: pause paid social — approvers <@U9>");
+    expect(decisions).toHaveLength(0);
+    expect(adapter).toHavePosted(THREAD, /Not booked: you named yourself as an approver/);
+  });
+
+  it("a decision that cites nothing says why in a plain sentence, never the door's internals", async () => {
+    const { adapter } = await decideAs("@pramanyx decide: pause paid social", "<@UBOT> decide: pause paid social", 0);
+    expect(adapter).toHavePosted(THREAD, /It cites nothing, because the answer above recorded nothing a decision can cite\./);
+    expect(adapter).not.toHavePosted(THREAD, /booked no claim|run 10f253c3fa2a/);
+    expect(adapter).toHavePosted(THREAD, /Anyone but the person who decided can react ✅/);
+  });
+
   it("a refused approval is said, and with no door the verb is asked like any text", async () => {
     const { adapter, bot } = await decided({ approvalOk: false });
     bot.processReaction(reaction(adapter, "white_check_mark", "card-1", "U2", "ana"));

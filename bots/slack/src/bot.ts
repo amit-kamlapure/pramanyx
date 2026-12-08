@@ -60,10 +60,20 @@ export function parseDecision(raw: string): { decided: string; approverIds: stri
   if (at < 0) return { decided: "", approverIds: [] };
   const rest = raw.slice(at + "decide:".length);
   const ids = [...rest.matchAll(MENTION)].map(m => m[1] ?? m[2]).filter((x): x is string => Boolean(x));
-  const decided = rest.replace(MENTION, " ").replace(/\s+/g, " ")
-    .replace(/[\s,;:—–-]*\b(approvers?|approved by|to approve)\b[\s,;:—–-]*$/i, "")
+  // Everything from the "approvers" label on names people, not the decision. The label is cut with what follows it,
+  // so a name the transport already wrote out ("approvers @Sidha Sadhak") never ends up inside the decision's words.
+  const decided = rest.replace(/[\s,;:—–-]*\b(approvers?|approved by|to approve)\b[\s\S]*$/i, "")
+    .replace(MENTION, " ").replace(/\s+/g, " ")
     .replace(/[\s,;:—–-]+$/, "").trim();
   return { decided, approverIds: [...new Set(ids)] };
+}
+
+/** The message as Slack sent it — mentions still `<@U…>`. The transport's own `text` writes each mention out as the
+ *  person's display name ("@Sidha Sadhak"), which no parser can turn back into a person: a name with a space in it
+ *  booked the decision with no approver and the name left in its words (seen in #all-luxexperience, 25 Oct 2026). */
+export function rawText(message: Pick<Message, "text" | "raw">): string {
+  const raw = (message.raw as { text?: unknown } | null | undefined)?.text;
+  return typeof raw === "string" && raw.trim() ? raw : (message.text ?? "");
 }
 
 const mention = (ref: string) => `<@${ref.replace(/^slack:/, "")}>`;
@@ -227,7 +237,7 @@ export function buildBot({
     }
     const origin = bot.thread(rehearsal.originThreadId);
     await origin.post(rehearsal.text || rehearsal.turn?.envelope?.headline || "(the answer had no text)");
-    const exhibit = await postExhibits(origin, rehearsal.turn, { renderChart, renderTable });
+    const exhibit = await postExhibitsSaid(origin, rehearsal.turn, { renderChart, renderTable });
     // The promoted copy is an answer in its own right: a ✅ on it in the channel is a verdict.
     remember(origin.id, rehearsal.turn, exhibit?.id);
     const ref = parseSlackThreadRef(rehearsal.originThreadId);
@@ -271,12 +281,11 @@ export function buildBot({
       principalRef: `slack:${author.userId}`,
       onTurn: (a) => { turn = a; },
     });
-    const captured: string[] = [];
-    await dm.post(new StreamingPlan(captureText(withoutTables(stream), captured), { groupTasks: "plan" }));
-    const exhibit = await postExhibits(dm, turn, { renderChart, renderTable });
+    const captured = await postAnswer(dm, stream);
+    const exhibit = await postExhibitsSaid(dm, turn, { renderChart, renderTable });
     remember(dm.id, turn, exhibit?.id, prelude?.id);
     const keys = [prelude?.id, exhibit?.id, dm.id].filter((k): k is string => Boolean(k));
-    const held: Rehearsal = { originThreadId: thread.id, question, text: captured.join(""), turn, keys };
+    const held: Rehearsal = { originThreadId: thread.id, question, text: captured, turn, keys };
     for (const k of keys) rehearsals.set(k, held);
   };
 
@@ -333,14 +342,21 @@ export function buildBot({
         await thread.post("I can't tell which thread this is, so I can't book the decision.");
         return;
       }
-      const { decided, approverIds } = parseDecision(message.text ?? "");
+      const { decided, approverIds } = parseDecision(rawText(message));
       if (!decided) {
         await thread.post("Write what was decided after `decide:`, and name its approvers with @ if it has any.");
         return;
       }
       const turn = byThread.get(thread.id);
       const authorRef = message.author?.userId ? `slack:${message.author.userId}` : "";
-      const approverRefs = approverIds.map(id => `slack:${id}`).filter(r => r !== authorRef);
+      const approverRefs = approverIds.map(id => `slack:${id}`);
+      // The person deciding cannot also approve it. Said now, before anything is booked — until 2026-12-08 they were
+      // dropped from the approvers without a word, the card asked for "a ✅", and their ✅ was then refused.
+      if (authorRef && approverRefs.includes(authorRef)) {
+        await thread.post("Not booked: you named yourself as an approver, and the person who decides cannot approve "
+          + "their own decision. Send it again naming someone else — or with no approvers, and anyone else here can approve it.");
+        return;
+      }
       const result = await postDecision({
         channel: ref.channel, threadTs: ref.ts, decided, question: turn?.question ?? "",
         investigationId: turn?.investigationId, author: message.author?.fullName ?? "", authorRef, approverRefs,
@@ -350,11 +366,12 @@ export function buildBot({
         return;
       }
       const cites = result.cited
-        ? `It cites ${turn ? "the answer above" : `${result.cited} claim${result.cited === 1 ? "" : "s"}`}.`
-        : `It cites nothing${result.detail ? ` — ${result.detail}` : ""}.`;
+        ? `It cites ${turn ? "the answer above" : `${result.cited} recorded finding${result.cited === 1 ? "" : "s"}`}.`
+        : turn ? "It cites nothing, because the answer above recorded nothing a decision can cite."
+          : "It cites nothing, because there is no answer in this thread to cite.";
       const asks = approverRefs.length
-        ? `Approvers ${approverRefs.map(mention).join(" ")}: react ✅ on this message to approve, ❌ to dissent.`
-        : "React ✅ on this message to approve it, ❌ to dissent.";
+        ? `${approverRefs.length === 1 ? "Approver" : "Approvers"} ${approverRefs.map(mention).join(" ")}: react ✅ on this message to approve, ❌ to dissent.`
+        : "Anyone but the person who decided can react ✅ on this message to approve it, or ❌ to dissent.";
       const posted = await thread.post(`Booked as a decision: “${decided}”. Review ${result.reviewOn || "on its date"}. ${cites}\n${asks}`);
       if (posted?.id) decisionCards.set(posted.id, { decisionId: result.decisionId, approverRefs, decidedByRef: authorRef });
       return;
@@ -416,20 +433,13 @@ export function buildBot({
       onTurn: (a) => { turn = a; },
     });
 
-    await thread.post(new StreamingPlan(
-      // CP-4 — the grid is ONE field of the answer, and this door renders it once, in
-      // the exhibits. A table the model typed into its prose is the same rows again, so
-      // it is held back as it streams: the platform's envelope carries the lifted copy.
-      withoutTables(stream),
-      // One plan block beats a scatter of inline cards: a deep run's phases are
-      // one piece of work with parts, and a thread reads better with a single
-      // block that fills in than with eight cards interleaved through prose.
-      { groupTasks: "plan" },
-    ));
+    // CP-4 — the grid is ONE field of the answer, and this door renders it once, in the exhibits: a table the
+    // model typed into its prose is held back as it streams. One plan block beats a scatter of inline cards.
+    await postAnswer(thread, stream);
 
     // The streamed answer's post hands back the plan, not a message id, so the exhibits'
     // message is the one remembered by id and the answer itself resolves by its thread.
-    const exhibit = await postExhibits(thread, turn, { renderChart, renderTable });
+    const exhibit = await postExhibitsSaid(thread, turn, { renderChart, renderTable });
     remember(thread.id, turn, exhibit?.id);
     // Follow the thread, so a reply that names no one still arrives — it is how "that's
     // wrong" under an answer becomes a correction. Best-effort: a transport that cannot
@@ -496,6 +506,64 @@ interface Rehearsal {
   turn: TurnArtifacts | null;
   /** Every key this rehearsal sits under, so promotion or drop removes all of them at once. */
   keys: string[];
+}
+
+const reason = (err: unknown): string => String((err as Error)?.message ?? err).slice(0, 200);
+
+/**
+ * Post the streamed answer — and never leave the thread with silence or with half of it.
+ *
+ * The stream is the fast path. When the post of it fails (Slack refused the stream, the socket dropped, a scope is
+ * missing), the rest of the answer is still read to its end, so the turn settles and its exhibits exist, and the
+ * whole text is posted again as an ordinary message. When that fails too the thread is told the answer could not be
+ * posted, and why. Every failure is logged as an error: until 2026-12-08 a reply that stopped after its first line
+ * left nothing in the log at all.
+ */
+async function postAnswer(thread: Pick<Thread, "post" | "id">, stream: AsyncIterable<AskChunk>): Promise<string> {
+  const captured: string[] = [];
+  const source = captureText(withoutTables(stream), captured)[Symbol.asyncIterator]();
+  const rest: AsyncIterable<AskChunk> = { [Symbol.asyncIterator]: () => source };
+  try {
+    await thread.post(new StreamingPlan(rest, { groupTasks: "plan" }));
+    return captured.join("");
+  } catch (err) {
+    console.error(`[slack-bot] the streamed answer could not be posted in ${thread.id}: ${reason(err)}`);
+    try {
+      // What the stream had not handed over yet: read it out, so the text is whole and the turn settles.
+      for (;;) { const next = await source.next(); if (next.done) break; }
+    } catch (inner) {
+      console.error(`[slack-bot] the answer's stream ended early in ${thread.id}: ${reason(inner)}`);
+    }
+    const text = captured.join("").trim();
+    try {
+      await thread.post(text
+        || `⚠️ I couldn't post the answer here (${reason(err)}). Ask again, or open Pramanyx to read it.`);
+    } catch (again) {
+      console.error(`[slack-bot] the answer could not be posted in ${thread.id} at all: ${reason(again)}`);
+      try {
+        await thread.post(`⚠️ I couldn't post the answer here (${reason(again)}). Ask again, or open Pramanyx to read it.`);
+      } catch { /* logged above: there is no door left to say it through */ }
+    }
+    return text;
+  }
+}
+
+/** The exhibits, with their failure said: a table or chart that cannot be posted is told to the thread and logged,
+ *  never dropped under an answer that reads as complete. */
+async function postExhibitsSaid(
+  thread: Pick<Thread, "post" | "id">,
+  turn: TurnArtifacts | null,
+  renderers: { renderChart?: ChartRenderer; renderTable?: TableRenderer },
+): Promise<SentMessage | null> {
+  try {
+    return await postExhibits(thread, turn, renderers);
+  } catch (err) {
+    console.error(`[slack-bot] the answer's table and chart could not be posted in ${thread.id}: ${reason(err)}`);
+    try {
+      await thread.post(`⚠️ The table and chart for this answer couldn't be posted here (${reason(err)}).`);
+    } catch { /* logged above */ }
+    return null;
+  }
 }
 
 /** Pass the stream through unchanged while keeping its text, for the promoted copy. */

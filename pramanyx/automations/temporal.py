@@ -79,6 +79,14 @@ def cadence_of(cron: str) -> str:
     return "daily"
 
 
+def fires_once_a_day_at_most(cron: str) -> bool:
+    """Whether a schedule fires no more than once in a day: a 5-field cron whose minute and hour are each one number.
+    Anything else — every N minutes, a list of hours, a recurrence, a shape this does not read — is False: only a
+    schedule KNOWN to be once a day has one send per day (`engine.delivery_key`)."""
+    fields = (cron or "").split()
+    return len(fields) == 5 and fields[0].isdigit() and fields[1].isdigit()
+
+
 def clamp_lag(raw) -> int:
     try:
         lag = int(raw)
@@ -206,6 +214,9 @@ def observation_note(now: datetime, cron: str, lag_days: int = DEFAULT_LAG_DAYS,
         f"Never treat the current, in-progress period (today is {today.isoformat()} "
         f"{zone} and it is partial by construction) as an observation period, and never "
         "compare a partial period against a complete one.")
+    # One sentence first. Measured 2026-12-08: the daily report reached Slack as one ~120-word paragraph of figures,
+    # with no sentence a reader could take away.
+    lines.append("Open with ONE sentence that states the most important finding with its figure; the detail follows it.")
     if lag > 1:
         # A person's own setting on the step: the theLook briefing posted "On September 5th..." on September 8 with
         # nothing saying why, and the first thing its owner said was "today's date is wrong".
@@ -214,6 +225,28 @@ def observation_note(now: datetime, cron: str, lag_days: int = DEFAULT_LAG_DAYS,
             f"period you observed AND that it is {lag} days behind today ({today.isoformat()} {zone}). A reader must "
             "never have to guess why the newest figure you quote is dated earlier than today.")
     return "\n".join(lines)
+
+
+def like_with_like_line(settle_days: int, clock: str = "", now: Optional[datetime] = None) -> str:
+    """What a scheduled report may compare a still-settling day WITH, on a source that keeps revising its recent days.
+
+    Seven mornings running (27 Nov – 4 Dec 2026) theLook's daily report led with a "gap" of about −65%: a day one day
+    old, a third recorded, set beside days a week old and fully recorded. Each then added that this was "not evidence
+    of a business decline" — and 2 December, reported as a gap on the 3rd, settled as the month's peak. The figures
+    were exact; the comparison was not like with like. "" for a source whose days settle the day after."""
+    from pramanyx.kernel.clock import today_for
+    n = int(settle_days or 0)
+    if n <= 1:
+        return ""
+    since = today_for(clock, now) - timedelta(days=n)
+    return (
+        "Compare like with like. A provisional day has only part of its rows so far, so it reads lower than it will: "
+        "its difference from a settled day, or from an average of settled days, is how much of the day has been "
+        "recorded — NOT a change in the business. Never lead with that difference, and never call it a drop, a gap, "
+        "a decline, a fall, a rise or a change. For a provisional day, say its figure, that it is provisional and "
+        "will be revised, and — if the previous scheduled report below gives the figure it measured for ITS day at "
+        "the same age — compare with that figure, naming both as provisional readings. State a change only between "
+        f"periods that have both settled (on or before {since.isoformat()}).")
 
 
 _WHERE = re.compile(r"\bWHERE\b(.*?)(?=\bGROUP\s+BY\b|\bORDER\s+BY\b|\bLIMIT\b|\bHAVING\b|$)",
@@ -388,10 +421,17 @@ def scheduled_grounding(automation, effect_config: dict,
     explicit = (effect_config or {}).get("observation_lag_days")
     lag = clamp_lag(explicit if explicit is not None else DEFAULT_LAG_DAYS)
     parts = [observation_note(now, cron, lag, clock)]
+    # How long this source's days keep moving: what the platform learned, or what the step's owner declared, whichever
+    # is longer. The owner's own ``observation_lag_days`` used to be read ONLY as "where to look when the question
+    # names no period" — so a briefing that asks about "the last day" kept its 8-day declaration and lost every effect
+    # of it, and compared a day one day old with days eight days old, every morning (2026-12-08). The day asked about
+    # is still the day observed (2026-11-17: settling never moves the day); what the declaration changes is what may
+    # be COMPARED with it.
+    settle_days = max(int(learned_lag or 0), lag if explicit is not None else 0)
     if never_settles:
         parts[0] = parts[0] + "\n" + never_settles
-    elif (provisional := provisional_line(int(learned_lag or 0), clock, now)):
-        parts[0] = parts[0] + "\n" + provisional
+    elif (provisional := provisional_line(settle_days, clock, now)):
+        parts[0] = parts[0] + "\n" + provisional + "\n" + like_with_like_line(settle_days, clock, now)
     prev = previous_report_note(getattr(automation, "id", ""))
     if prev:
         parts.append(prev)

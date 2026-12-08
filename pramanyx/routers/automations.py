@@ -237,7 +237,10 @@ def write_layout(automation_id: str, body: LayoutRequest, request: Request):
 def list_all(conn_id: Optional[str] = None, enabled_only: bool = False):
     from pramanyx.metastore import scoped_to_workspace
     rows = scoped_to_workspace(list_automations(conn_id, enabled_only), key="conn_id")
-    return {"automations": [a.model_dump() for a in rows]}
+    # `problems`: what is wrong with a chain that its last run alone would not say — today, a Post to Slack step
+    # naming a bot that does not exist. Computed on the read, never stored: re-pointing the step clears it.
+    from pramanyx.automations.doors import broken_slack_steps
+    return {"automations": [{**a.model_dump(), "problems": broken_slack_steps(a)} for a in rows]}
 
 
 @router.get("/automations/runs")
@@ -547,6 +550,24 @@ def _a_schedule_that_can_run(automation: Automation, wait_for_first: bool) -> Au
     return automation
 
 
+def _slack_steps_name_real_bots(automation: Automation, existing: Optional[Automation] = None) -> None:
+    """Refuse a save that points a Post to Slack step at a bot that does not exist (422, naming the step and the bots
+    there are). Before 2026-12-08 any string was accepted — "1234" was — and the step failed later, on its own, as
+    "unknown Slack bot". An edit that leaves an ALREADY broken step as it was is let through: muting, renaming or
+    switching off a chain must not be held hostage to a step its list already marks as broken."""
+    from pramanyx.automations.doors import broken_slack_steps
+    known = {(b["step"], b["bot_id"]) for b in broken_slack_steps(existing)} if existing is not None else set()
+    fresh = [b for b in broken_slack_steps(automation) if (b["step"], b["bot_id"]) not in known]
+    if not fresh:
+        return
+    from pramanyx.slackbots import store as _bots
+    names = ", ".join(sorted(b.name for b in _bots.list_bots() if b.name)) or "none yet — add one in Settings ▸ Integrations ▸ Slack bots"
+    first = fresh[0]
+    where = "The fallback step" if first["step"] == 0 else f"Step {first['step']}"
+    raise HTTPException(status_code=422, detail=(
+        f"{where} posts as a Slack bot that does not exist ({first['bot_id']}). Choose one of the bots there are: {names}."))
+
+
 @router.post("/automations")
 def create(body: CreateAutomationRequest):
     """Create an automation. A malformed condition or effect is rejected HERE, at construction —
@@ -568,6 +589,7 @@ def create(body: CreateAutomationRequest):
         if get_agent(automation.agent_id) is None:
             raise HTTPException(status_code=422,
                                 detail=f"no agent with id {automation.agent_id!r} to run this chain as")
+    _slack_steps_name_real_bots(automation)
     automation = _a_schedule_that_can_run(automation, wait_for_first)
     # HB-2 — a DECLARED automation is born on probation, addressed to its declarer.
     # With identity off `current_user_id()` is "" and the gate's probation check is
@@ -606,6 +628,7 @@ def update(automation_id: str, body: CreateAutomationRequest):
                                 last_status=existing.last_status)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=_validation_detail(exc)) from exc
+    _slack_steps_name_real_bots(automation, existing)
     return _save(automation)
 
 
@@ -744,7 +767,7 @@ def _what_runs_found(automation_id: str) -> list[dict]:
     to show. How it was answered — the tables, the window, the SQL — is the investigation's page, not the card's."""
     from pramanyx.runners.investigation import submitted_job, what_the_job_became
     out: list[dict] = []
-    for run in get_runs(automation_id=automation_id, limit=RUNS_SHOWN, outcomes=("fired", "paused", "error")):
+    for run in get_runs(automation_id=automation_id, limit=RUNS_SHOWN, outcomes=("fired", "paused", "error", "failed")):
         found = []
         for e in run.effects:
             data = e.data or {}
@@ -941,7 +964,7 @@ def _starved(effect) -> bool:
 #: Slack that morning was unreachable from its own canvas. The tick history stays whole and
 #: unfiltered on `/runs` — that audit trail is the point of the table — but "which run?" is
 #: a question about runs that DID something.
-EXECUTED_OUTCOMES = ("fired", "error")
+EXECUTED_OUTCOMES = ("fired", "error", "failed")
 
 
 @router.get("/automations/{automation_id}/graph")

@@ -40,6 +40,41 @@ BACKOFF_S = (5, 15, 60, 180)
 #: that dies every minute is a configuration fault, not a transient.
 MAX_RESTARTS_PER_HOUR = 10
 _WATCH_S = 5
+#: The child's log is cut over once it passes this size, and this many older pieces are kept beside it
+#: (`supervisor.log.1` the newest). Measured 2026-12-08: one install's log had grown to 8 MB and 50,000 lines in ten
+#: weeks, never cut, 37,000 of them one refusal repeated.
+LOG_MAX_BYTES = 2 * 1024 * 1024
+LOG_KEEP = 3
+
+
+def rotate_log(path: Path, *, max_bytes: Optional[int] = None, keep: Optional[int] = None) -> bool:
+    """Cut the supervisor's log over when it has grown past ``max_bytes``. True when it was cut.
+
+    Copy, then truncate — never rename: the running child holds the file open for append, so its next line lands at
+    the start of the emptied file and nothing is lost to a renamed inode nobody reads. The oldest piece past ``keep``
+    is dropped. Best-effort: a log that cannot be cut is a log that keeps growing, never a supervisor that stops."""
+    max_bytes = LOG_MAX_BYTES if max_bytes is None else max_bytes
+    keep = LOG_KEEP if keep is None else keep
+    try:
+        if not path.is_file() or path.stat().st_size <= max_bytes:
+            return False
+        for n in range(keep, 0, -1):
+            older = path.with_name(f"{path.name}.{n}")
+            if not older.exists():
+                continue
+            if n == keep:
+                older.unlink()
+            else:
+                older.replace(path.with_name(f"{path.name}.{n + 1}"))
+        shutil.copyfile(path, path.with_name(f"{path.name}.1"))
+        with open(path, "r+b") as fh:
+            fh.truncate(0)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"--- log cut over {_now_iso()}: the lines before this are in {path.name}.1\n")
+        return True
+    except OSError as exc:
+        logger.warning("managed supervisor: could not cut its log over (%s): %s", path, exc)
+        return False
 
 
 def supervisor_dir(root: Optional[Path] = None) -> Path:
@@ -125,6 +160,11 @@ class ManagedSupervisor:
             "PRAMANYX_RUNTIME_KEY": self._runtime_key,
             "PRAMANYX_MANAGED_BY_API": "1",
         })
+        # Where a person opens Pramanyx, for anything the child links back to. Inherited from the API's own
+        # environment when set there; passed by name so it is plain here that the child gets it.
+        web = (os.environ.get("PRAMANYX_WEB_URL") or "").strip()
+        if web:
+            env["PRAMANYX_WEB_URL"] = web
         # The managed child reads the registry, never a .env.local bot.
         for k in ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_SIGNING_SECRET"):
             env.pop(k, None)
@@ -142,6 +182,7 @@ class ManagedSupervisor:
         dated line between runs — so "exited with code 1" has a reason a person can read."""
         path = self.log_path()
         path.parent.mkdir(parents=True, exist_ok=True)
+        rotate_log(path)
         with open(path, "a", encoding="utf-8") as log:
             log.write(f"--- supervisor started {_now_iso()} by the API ({' '.join(cmd)})\n")
             log.flush()
@@ -198,6 +239,9 @@ class ManagedSupervisor:
         failures = 0
         while not self._stop.is_set():
             time.sleep(_WATCH_S)
+            # A child that never restarts would never pass through `_real_spawn` again: the log is cut here too.
+            if self._spawn == self._real_spawn:
+                rotate_log(self.log_path())
             with self._lock:
                 proc = self._proc
                 if proc is None:

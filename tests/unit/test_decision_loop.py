@@ -502,7 +502,7 @@ def test_a_decision_on_a_runs_answer_cites_what_its_receipt_booked():
     did = B.declare_decision(question="Pause paid social?", chosen="pause it", connection_id=conn,
                              decided_by="user:amit", run_id="inv-none")
     d = D.get_decision(did)
-    assert d.relied_on == [] and "booked no claim" in d.extra["relied_on_note"]
+    assert d.relied_on == [] and "recorded nothing a decision can cite" in d.extra["relied_on_note"]
 
 
 def test_a_decision_on_a_briefing_figure_books_the_reading_it_relied_on(metric, monkeypatch):

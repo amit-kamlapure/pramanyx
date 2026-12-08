@@ -52,10 +52,11 @@ const OUTCOME_COLOR: Record<string, string> = {
   not_fired: "var(--t3)",
   gated:     "var(--amb3)",
   error:     "var(--red3)",
+  failed:    "var(--red3)",
 };
 /** The same outcomes as a badge: the hue names the state (INSTRUMENT.md §2). */
 const OUTCOME_BADGE: Record<string, "green" | "secondary" | "amber" | "destructive"> = {
-  fired: "green", not_fired: "secondary", gated: "amber", error: "destructive",
+  fired: "green", not_fired: "secondary", gated: "amber", error: "destructive", failed: "destructive",
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -141,8 +142,10 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
       // DS-8 — `paused` is neither "ran" nor "did not run": the chain ran, did real work,
       // and stopped in the middle for a person. Flashing it red as "Did not run" would tell
       // the author their automation is broken at the exact moment it behaved correctly.
-      flash(run.outcome === "error" ? "err" : "ok",
+      flash(run.outcome === "error" || run.outcome === "failed" ? "err" : "ok",
             run.outcome === "fired" ? "Ran"
+              // the chain ran and what it was meant to deliver did not arrive: said, never "Ran"
+              : run.outcome === "failed" ? `Ran, but not delivered — ${run.reason}`
               : run.outcome === "paused" ? `Waiting on approval — ${run.reason}`
               : `Did not run — ${run.reason || run.outcome}`);
     } catch (e) {
@@ -316,7 +319,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
   const onRun = async (a: Automation) => {
     try {
       const run = await runAutomation(a.id);
-      flash(run.outcome === "error" ? "err" : "ok",
+      flash(run.outcome === "error" || run.outcome === "failed" ? "err" : "ok",
         `${a.name}: ${run.outcome}${run.reason ? ` — ${run.reason}` : ""}`);
       await load();
       if (runsFor?.id === a.id) setRuns(await getAutomationRuns(a.id));
@@ -585,7 +588,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
 
 // ── List card ─────────────────────────────────────────────────────────────────
 
-function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, onRuns, onCanvas }: {
+export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, onRuns, onCanvas }: {
   a: Automation;
   onToggle: () => void; onPause: () => void; onRun: () => void;
   onEdit: () => void; onDelete: () => void; onRuns: () => void;
@@ -593,6 +596,8 @@ function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, onRuns,
   onCanvas: () => void;
 }) {
   const muted = isFuture(a.paused_until);
+  // 2026-12-08 — a Post to Slack step naming a bot that does not exist: the chain looks live and its post fails.
+  const broken = (a.problems ?? []).length > 0;
   // VA-4b — collapsed by default. The one-line summary is the right density for a list;
   // the graph is what you open when you want to see what feeds what. Mounted only when
   // open, so a page of automations does not fetch a graph per row.
@@ -607,6 +612,7 @@ function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, onRuns,
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span className="aug-fs-chrome" style={{ fontWeight: 600 }}>{a.name}</span>
             {muted && <Badge variant="amber">muted</Badge>}
+            {broken && <Badge variant="destructive">broken</Badge>}
             {a.last_status && <span className="aug-fs-xs" style={{ color: OUTCOME_COLOR[a.last_status] || "var(--t3)" }}>● {a.last_status}</span>}
           </div>
           <div className="aug-fs-sm" style={{ color: "var(--t3)", marginTop: 2 }}>
@@ -614,6 +620,13 @@ function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, onRuns,
             {" → "}
             {a.effects.map(describeEffect).join(", ")}
           </div>
+          {(a.problems ?? []).map(p => (
+            <div key={`${p.step}:${p.bot_id}`} data-testid="automation-problem" className="aug-fs-sm"
+              style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, color: "var(--red3)" }}>
+              <span style={{ minWidth: 0 }}>{p.why}</span>
+              <Button variant="outline" size="xs" onClick={onEdit}>Choose a bot</Button>
+            </div>
+          ))}
         </div>
         <div style={{ display: "flex", gap: 6 }}>
           <Button variant="ghost" onClick={onCanvas} className="font-normal"

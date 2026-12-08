@@ -151,6 +151,10 @@ def main() -> int:
     ap.add_argument("--host", default="127.0.0.1",
                     help="address to listen on. This machine only by default; another address "
                          "opens the API to the network and is refused while sign-in is off.")
+    ap.add_argument("--web-url", default=os.environ.get("PRAMANYX_WEB_URL") or "http://localhost:3000",
+                    help="where a person opens the web app — what an 'Open in Pramanyx' link in a Slack post, "
+                         "an alert or an export points at (PRAMANYX_WEB_URL). Defaults to the web app "
+                         "scripts/start_all.sh starts; pass '' for no links.")
     ap.add_argument("--log", default=DEFAULT_LOG)
     ap.add_argument("--grace", type=float, default=25.0,
                     help="seconds to wait for a clean exit before SIGKILL")
@@ -234,8 +238,15 @@ def main() -> int:
             fh.write(f"\n=== restart by pid {os.getpid()} at "
                      f"{time.strftime('%Y-%m-%d %H:%M:%S')} ===\n".encode())
             fh.flush()
+            # The API does not know where its web app is; the one who starts both does. Unset, every link back
+            # into the app was left off the daily Slack report, alerts and exports (measured 2026-12-08).
+            env = dict(os.environ)
+            if args.web_url:
+                env["PRAMANYX_WEB_URL"] = args.web_url
+            else:
+                env.pop("PRAMANYX_WEB_URL", None)
             proc = subprocess.Popen(
-                cmd, cwd=str(repo), stdout=fh, stderr=subprocess.STDOUT,
+                cmd, cwd=str(repo), stdout=fh, stderr=subprocess.STDOUT, env=env,
                 start_new_session=True,     # survives this script exiting
             )
 

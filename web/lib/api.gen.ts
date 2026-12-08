@@ -20681,6 +20681,10 @@ export interface paths {
          *
          *     A bot bound to no connection is org-level and stays listed everywhere — it answers
          *     about whatever the caller asks, so no workspace owns it yet.
+         *
+         *     ``elsewhere`` counts the bots this workspace does not list — bound to a connection of another workspace — and
+         *     how many of those are listening. Measured 2026-12-08: the card read "1 listening" beside a supervisor holding
+         *     two sockets, and nothing said a second bot existed. Counted, never named: a workspace is a boundary.
          */
         get: operations["list_slack_bots_slack_bots_get"];
         put?: never;
@@ -20991,6 +20995,29 @@ export interface paths {
          *     deployment's own credentials alone, as the bot runtime's other doors are.
          */
         post: operations["send_link_code_slack_bots__bot_id__link_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/slack-bots/{bot_id}/permissions/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Slack Bot Permissions
+         * @description Ask Slack what this bot's app was granted, now (`auth.test`), keep it, and return the card.
+         *
+         *     A read of Slack with the bot's own token: nothing is posted and no socket is opened. 502 when Slack cannot be
+         *     reached or refuses the token — said, never recorded as "nothing granted".
+         */
+        post: operations["check_slack_bot_permissions_slack_bots__bot_id__permissions_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24754,6 +24781,13 @@ export interface components {
              * @default []
              */
             running: string[];
+            /**
+             * Scopes
+             * @default {}
+             */
+            scopes: {
+                [key: string]: string[];
+            };
             /** Supervisor Id */
             supervisor_id: string;
         };
@@ -65561,6 +65595,7 @@ export interface operations {
                 description?: string;
                 agent_id?: string;
                 agent_view?: boolean;
+                bot_id?: string;
             };
             header?: never;
             path?: never;
@@ -65958,6 +65993,37 @@ export interface operations {
                 "application/json": components["schemas"]["LinkCodeBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_slack_bot_permissions_slack_bots__bot_id__permissions_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

@@ -229,9 +229,12 @@ def test_a_raising_dispatcher_becomes_a_failed_outcome_not_a_crashed_tick():
 
     run = run_automation(_automation(), now=NOW, probe=_probe(True), dispatch=dispatch,
                          sleeper=lambda s: None, rng=lambda: 0.0, persist=False)
-    assert run.outcome == "fired"
+    # The tick did not crash — and the run is not recorded as if it had worked: its one send did not arrive
+    # (2026-12-08; until then this read `fired`).
+    assert run.outcome == "failed"
     assert run.effects[0].status == "failed"
     assert "webhook exploded" in run.effects[0].message
+    assert "the delivery failed" in run.reason and "webhook exploded" in run.reason
 
 
 def test_retry_backoff_is_jittered():

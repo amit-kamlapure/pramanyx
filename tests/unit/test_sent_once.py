@@ -265,7 +265,7 @@ def test_each_send_in_a_run_has_its_own_key_and_its_retry_keeps_it():
         return EffectOutcome(kind=effect.kind, target=effect.target(), status="failed")
 
     auto = Automation(id=f"c3-keys-{uuid.uuid4().hex[:6]}", conn_id="c1", name="two sends", max_retries=1,
-                      conditions=[Condition(kind="schedule", config={"cron": "0 8 * * *"})],
+                      conditions=[Condition(kind="schedule", config={"cron": "*/30 * * * *"})],
                       effects=[Effect(kind="notify", config={"trigger_id": "a"}),
                                Effect(kind="notify", config={"trigger_id": "b"})])
     now = datetime(2026, 11, 6, 9, 0, tzinfo=timezone.utc)
@@ -415,3 +415,38 @@ def test_every_keyless_exemption_still_names_a_real_send():
     assert not stale, f"KEYLESS_BY_DESIGN excuses call sites that no longer send: {stale}"
     keyed = sorted(s for s in sent_once.KEYLESS_BY_DESIGN if sites.get(s))
     assert not keyed, f"KEYLESS_BY_DESIGN excuses call sites that now pass a key: {keyed}"
+
+
+def test_a_daily_report_is_one_send_a_day_whatever_run_carries_it():
+    """2026-12-08 — the daily briefing reached Slack twice on 29 November, five minutes apart: the API restarted while
+    the first catch-up run was still analysing, and the second catch-up was a different run with a different key. On a
+    schedule that fires once a day at most, the DAY is the send's identity (on the schedule's clock); a person's own
+    Run now is its own send; a schedule that fires more often keeps one send per run."""
+    from datetime import datetime, timezone
+
+    from pramanyx.automations.engine import delivery_key
+    from pramanyx.automations.models import Automation, Condition, Effect
+    from pramanyx.automations.temporal import fires_once_a_day_at_most
+
+    def chain(cron: str, tz: str = "") -> Automation:
+        return Automation(id="daily-1", conn_id="c1", name="daily", timezone=tz,
+                          conditions=[Condition(kind="schedule", config={"cron": cron})],
+                          effects=[Effect(kind="notify", config={"trigger_id": "a"})])
+
+    assert fires_once_a_day_at_most("0 9 * * *") and fires_once_a_day_at_most("30 8 * * 1")
+    assert not fires_once_a_day_at_most("*/5 * * * *") and not fires_once_a_day_at_most("0 9,17 * * *")
+    assert not fires_once_a_day_at_most("") and not fires_once_a_day_at_most("FREQ=DAILY")
+
+    at = datetime(2026, 11, 29, 17, 14, tzinfo=timezone.utc)
+    five_minutes_on = datetime(2026, 11, 29, 17, 19, tzinfo=timezone.utc)
+    daily = chain("0 9 * * *", "UTC")
+    first = delivery_key(daily, "run-a", "step1", manual=False, now=at)
+    assert first == delivery_key(daily, "run-b", "step1", manual=False, now=five_minutes_on) == "daily-1:day:2026-11-29:step1"
+    assert first != delivery_key(daily, "run-c", "step1", manual=False, now=datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc))
+    assert first != delivery_key(daily, "run-a", "step2", manual=False, now=at)          # another step, another send
+    assert delivery_key(daily, "run-d", "step1", manual=True, now=at) == "daily-1:run-d:step1"   # a person's Run now
+    # the day is the schedule's own: 20:00 UTC on the 29th is already the 30th in Calcutta
+    assert delivery_key(chain("0 9 * * *", "Asia/Calcutta"), "r", "step1", manual=False,
+                        now=datetime(2026, 11, 29, 20, 0, tzinfo=timezone.utc)) == "daily-1:day:2026-11-30:step1"
+    often = chain("*/5 * * * *")
+    assert delivery_key(often, "run-a", "step1", manual=False, now=at) == "daily-1:run-a:step1"

@@ -42,34 +42,59 @@ class SlackBotBody(BaseModel):
     rehearse: bool = False
 
 
+def _card(bot: SlackBot) -> dict:
+    """A bot as its card reads it: the record with its secrets masked, whether anything is listening for it, and
+    what its Slack app was granted against what the manifest asks (`manifest.permissions`)."""
+    from pramanyx.slackbots.manifest import permissions
+    return {**bot.to_safe_dict(), **store.liveness_fields(bot.id),
+            "permissions": permissions(bot.granted_scopes, bot.scopes_checked_at, bot.agent_view)}
+
+
 @router.get("/slack-bots")
 def list_slack_bots():
     """The active workspace's bots, tokens masked.
 
     A bot bound to no connection is org-level and stays listed everywhere — it answers
-    about whatever the caller asks, so no workspace owns it yet."""
+    about whatever the caller asks, so no workspace owns it yet.
+
+    ``elsewhere`` counts the bots this workspace does not list — bound to a connection of another workspace — and
+    how many of those are listening. Measured 2026-12-08: the card read "1 listening" beside a supervisor holding
+    two sockets, and nothing said a second bot existed. Counted, never named: a workspace is a boundary."""
     from pramanyx.metastore import scoped_to_workspace
+    every = store.list_bots()
     # AO-2a — each row says whether anything is LISTENING for it, from the supervisor's
     # last heartbeat; "enabled" alone read as alive on a machine where nothing ran.
-    return {"bots": [{**b.to_safe_dict(), **store.liveness_fields(b.id)}
-                     for b in scoped_to_workspace(store.list_bots(), key="connection_id")]}
+    here = scoped_to_workspace(every, key="connection_id")
+    shown = {b.id for b in here}
+    hidden = [b for b in every if b.id not in shown]
+    return {"bots": [_card(b) for b in here],
+            "elsewhere": {"bots": len(hidden),
+                          "listening": sum(1 for b in hidden if b.enabled and store.liveness_fields(b.id)["listening"])}}
 
 
 @router.get("/slack-bots/manifest")
 def slack_bot_manifest(name: str = DEFAULT_BOT_NAME, description: str = "", agent_id: str = "",
-                       agent_view: bool = True):
+                       agent_view: bool = True, bot_id: str = ""):
     """The Slack app manifest to paste at api.slack.com/apps?new_app=1.
 
     Rendered rather than documented: the scopes and the socket-mode/agent-view settings
     have to match what the running bot actually does, and a manifest a human retypes
     from a README drifts from the code the first time either changes.
     """
+    existing = None
+    if bot_id:
+        # The manifest for a bot that already exists — what its Slack app should be UPDATED to. Its name, its agent
+        # and its mode come from the record: the mode above all, which must agree with the app (see `manifest.py`).
+        existing = store.get_bot(bot_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="no such slack bot")
+        name, agent_id, agent_view = existing.name or name, existing.agent_id, existing.agent_view
     if agent_id:
         try:
             from pramanyx.custom_agents.store import get_agent
             agent = get_agent(agent_id)
             if agent:
-                name = name if name not in _DEFAULT_BOT_NAMES else agent.name
+                name = name if (existing is not None or name not in _DEFAULT_BOT_NAMES) else agent.name
                 description = description or agent.purpose or ""
         except Exception:
             logger.warning("manifest: agent lookup failed; rendering with the given name",
@@ -80,6 +105,13 @@ def slack_bot_manifest(name: str = DEFAULT_BOT_NAME, description: str = "", agen
         "agent_view": agent_view,
         # Named here rather than in a doc so the UI can render the steps beside the JSON.
         "instructions": [
+            f"This manifest names the app “{name}”, the bot's name here — rename the bot first if Slack should "
+            "show another name.",
+            "Open api.slack.com/apps and choose this bot's app.",
+            "Open **App Manifest**, switch to the **JSON** tab — not YAML — and replace what is there with this.",
+            "Save. Slack then shows a banner to reinstall the app: press it, and allow the new permissions.",
+            "Come back here and press Check again.",
+        ] if existing is not None else [
             "Open api.slack.com/apps?new_app=1 and choose 'From a manifest'.",
             "Pick your workspace, then paste this JSON on the **JSON** tab — not YAML.",
             "Create the app, then Install to Workspace.",
@@ -377,6 +409,9 @@ class HeartbeatBody(BaseModel):
     running: list[str] = []
     failed: list[dict] = []
     reconcile_ms: int = 30000
+    #: What Slack told the supervisor each bot's app was granted (bot id → scopes), read from `auth.test` with the
+    #: token it holds. Absent for a bot it has not read yet; an older supervisor sends none.
+    scopes: dict[str, list[str]] = {}
 
 
 @router.post("/slack-bots/runtime/heartbeat")
@@ -392,6 +427,8 @@ def slack_bots_heartbeat(body: HeartbeatBody, request: Request):
     _refuse_without_a_front_door(request)
     row = store.record_heartbeat(body.supervisor_id.strip()[:200] or "unnamed",
                                  body.running, body.failed, body.reconcile_ms)
+    for bot_id, scopes in (body.scopes or {}).items():
+        store.record_granted_scopes(str(bot_id), [str(s) for s in scopes][:100])
     return {"recorded": True, "supervisor_id": row["id"], "since": row["since"],
             "running": len(row["running"]), "failed": len(row["failed"])}
 
@@ -521,7 +558,29 @@ def get_slack_bot(bot_id: str):
     bot = store.get_bot(bot_id)
     if bot is None:
         raise HTTPException(status_code=404, detail="no such slack bot")
-    return bot.to_safe_dict()
+    return _card(bot)
+
+
+@router.post("/slack-bots/{bot_id}/permissions/check")
+def check_slack_bot_permissions(bot_id: str):
+    """Ask Slack what this bot's app was granted, now (`auth.test`), keep it, and return the card.
+
+    A read of Slack with the bot's own token: nothing is posted and no socket is opened. 502 when Slack cannot be
+    reached or refuses the token — said, never recorded as "nothing granted"."""
+    bot = store.get_bot_decrypted(bot_id)
+    if bot is None:
+        raise HTTPException(status_code=404, detail="no such slack bot")
+    if not bot.bot_token:
+        raise HTTPException(status_code=409, detail="this bot has no token yet — install its Slack app first")
+    from pramanyx.slackbots.verify import auth_test
+    ok, info = auth_test(bot.bot_token)
+    if not ok:
+        raise HTTPException(status_code=502, detail=f"Slack did not answer the check: {info.get('error', 'unknown')}")
+    if info.get("scopes") is None:
+        raise HTTPException(status_code=502, detail="Slack answered without naming the app's permissions, so nothing "
+                                                    "was recorded — try again")
+    store.record_granted_scopes(bot_id, info["scopes"], asked=True)
+    return _card(store.get_bot(bot_id))
 
 
 @router.post("/slack-bots")
@@ -536,7 +595,7 @@ def create_slack_bot(body: SlackBotBody):
                             detail=f"missing credential(s): {', '.join(missing)}")
     bot = SlackBot(**body.model_dump())
     verified = _verify(bot)
-    return store.save_bot(verified).to_safe_dict()
+    return _card(store.save_bot(verified))
 
 
 @router.patch("/slack-bots/{bot_id}")
@@ -548,6 +607,9 @@ def update_slack_bot(bot_id: str, body: SlackBotBody):
                            "created_at": stored.created_at,
                            "team_id": stored.team_id, "slack_app_id": stored.slack_app_id,
                            "bot_user_id": stored.bot_user_id,
+                           # what Slack granted is Slack's to say, never an edit's to blank
+                           "granted_scopes": stored.granted_scopes,
+                           "scopes_checked_at": stored.scopes_checked_at,
                            # AO-1e — a platform-written reason survives an edit and is
                            # cleared the moment a person switches the bot back on.
                            "disabled_reason": "" if body.enabled else stored.disabled_reason})
@@ -570,7 +632,7 @@ def update_slack_bot(bot_id: str, body: SlackBotBody):
     if (not stored.enabled and stored.disabled_reason.startswith(("not installed", "installed"))
             and merged.bot_token and merged.app_token and not body.enabled):
         merged = merged.model_copy(update={"enabled": True, "disabled_reason": ""})
-    return store.save_bot(merged).to_safe_dict()
+    return _card(store.save_bot(merged))
 
 
 @router.delete("/slack-bots/{bot_id}")
@@ -591,8 +653,12 @@ def _verify(bot: SlackBot) -> SlackBot:
     if not ok:
         raise HTTPException(status_code=422,
                             detail=f"Slack rejected the bot token: {info.get('error', 'unknown')}")
+    from pramanyx.util.time import now_iso_z
     return bot.model_copy(update={
         "team_id": info.get("team_id", "") or bot.team_id,
         "bot_user_id": info.get("user_id", "") or bot.bot_user_id,
         "slack_app_id": info.get("app_id", "") or bot.slack_app_id,
+        # what the app was granted, read in the same round trip (None: Slack named none — left as it was)
+        **({"granted_scopes": sorted(info["scopes"]), "scopes_checked_at": now_iso_z()}
+           if info.get("scopes") is not None else {}),
     })

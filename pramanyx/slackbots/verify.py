@@ -40,6 +40,9 @@ def auth_test(bot_token: str) -> tuple[bool, dict]:
         with external_call("slack", "auth.test"):
             with urllib.request.urlopen(req, timeout=_TIMEOUT_S) as resp:
                 body = json.loads(resp.read().decode("utf-8") or "{}")
+                # What the installed app was GRANTED. Slack says it on every Web API answer, in this header,
+                # and nowhere in the body — it is the only way to read an app's scopes with a bot token.
+                granted = resp.headers.get("x-oauth-scopes") if getattr(resp, "headers", None) else None
     except OutboundBlocked as blocked:
         # Reported as a failure to VERIFY, not a bad token — the same distinction the
         # network branch below makes, and for the same reason.
@@ -54,4 +57,13 @@ def auth_test(bot_token: str) -> tuple[bool, dict]:
         "user_id": body.get("user_id", ""),     # the BOT's own user id
         "app_id": body.get("app_id", ""),
         "team": body.get("team", ""),
+        # None when Slack sent no header (not the same as an app granted nothing).
+        "scopes": parse_scopes(granted),
     }
+
+
+def parse_scopes(header) -> "list[str] | None":
+    """The scopes in Slack's ``x-oauth-scopes`` header, sorted; None when there is no header."""
+    if not isinstance(header, str):
+        return None
+    return sorted({s.strip() for s in header.split(",") if s.strip()})

@@ -32,7 +32,7 @@ import {
   deleteSlackBot,
   getConnections,
   getManagedSupervisor,
-  getSlackBots,
+  getSlackBotList,
   getSupervisorKeyStatus,
   issueSupervisorKey,
   listUserAgents,
@@ -48,6 +48,7 @@ import { dayMonth } from "@/lib/monitorSummary";
 import { bindingProblem, patchBodyFor, type SlackBotChanges } from "@/lib/slackBots";
 
 import { SlackKnowledgeRow } from "./SlackKnowledgeRow";
+import { SlackPermissionsRow } from "./SlackPermissionsRow";
 import {
   Card, Chip, Dot, Empty, Figure, Figures, MUTED, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE, type Tone,
 } from "@/components/clarity/kit";
@@ -161,6 +162,8 @@ export function IntegrationsPanel() {
   /** The rows whose Details are open: a provider's id, or "supervisor". */
   const [details, setDetails] = useState<ReadonlySet<string>>(new Set());
   const [bots, setBots] = useState<SlackBotSummary[]>([]);
+  /** The bots this workspace does not list — bound to another workspace's connection — and how many are listening. */
+  const [elsewhere, setElsewhere] = useState({ bots: 0, listening: 0 });
   const [agents, setAgents] = useState<UserAgent[]>([]);
   /** For the "asks on" choice — a bot's connection is what its @mentions run against. */
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -194,11 +197,12 @@ export function IntegrationsPanel() {
       // provider should not be asking about Slack bots on every load.
       if (d.providers.some(p => p.alt_door === "slack_app")) {
         const [b, a, c] = await Promise.all([
-          getSlackBots().catch(() => []),
+          getSlackBotList().catch(() => ({ bots: [], elsewhere: { bots: 0, listening: 0 } })),
           listUserAgents().catch(() => []),
           getConnections().catch(() => []),
         ]);
-        setBots(b);
+        setBots(b.bots);
+        setElsewhere(b.elsewhere);
         setAgents(a);
         setConnections(c);
         // AO-2b — read apart from the three above: an older API without the route must
@@ -802,6 +806,8 @@ export function IntegrationsPanel() {
         </div>
         {/* The coworker plan, Slack first (2026-11-15) — the bot's channels as knowledge, members only. */}
         <SlackKnowledgeRow botId={b.id} />
+        {/* 2026-12-08 — what its Slack app was granted against the manifest, with the manifest to update it from. */}
+        <SlackPermissionsRow bot={b} onChecked={load} />
         {/* The records themselves — every field a person can change, changed here. Before this the page could only
             ADD a bot, and a bot bound to the wrong connection sat answering "did not answer (HTTP 409)" in Slack. */}
         {editing && (
@@ -989,7 +995,9 @@ export function IntegrationsPanel() {
             tone={enabledBots.length > listening ? "amber" : undefined}
             sub={!bots.length ? "none added"
               : `${listening === enabledBots.length ? `${listening}` : `${listening} of ${enabledBots.length}`} listening`
-                + (bots.length > enabledBots.length ? ` · ${bots.length - enabledBots.length} paused` : "")} />
+                + (bots.length > enabledBots.length ? ` · ${bots.length - enabledBots.length} paused` : "")
+                // said, not hidden: a supervisor holding two sockets beside "1 listening" read as a miscount
+                + (elsewhere.bots ? ` · ${elsewhere.bots} more in another workspace` : "")} />
         )}
         {slack && supervisorShown && supervisor && (
           <Figure label="Supervisor" testId="fig-supervisor" value={SUPERVISOR_WORD[supervisor.state]}
@@ -1027,6 +1035,12 @@ export function IntegrationsPanel() {
         <Card label="Slack bots" testId="slack-bots">
           {bots.length === 0 && <Empty>A bot is added with Add Slack app, on the Slack row under Providers.</Empty>}
           {bots.map(botRow)}
+          {elsewhere.bots > 0 && (
+            <div data-testid="slack-bots-elsewhere" className="aug-fs-sm" style={{ ...(bots.length ? RULE : {}), ...MUTED, padding: "9px 2px" }}>
+              {`${elsewhere.bots} more bot${s(elsewhere.bots)} ${elsewhere.bots === 1 ? "belongs" : "belong"} to another workspace and ${elsewhere.bots === 1 ? "is" : "are"} not listed here`
+                + ` (${elsewhere.listening} listening). The supervisor below serves every workspace's bots; switch workspace to see ${elsewhere.bots === 1 ? "it" : "them"}.`}
+            </div>
+          )}
           {supervisorShown && supervisorRows()}
           {bots.length > 0 && !supervisor?.managed && keyRow(true)}
         </Card>

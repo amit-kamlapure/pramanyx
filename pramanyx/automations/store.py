@@ -779,7 +779,7 @@ def failure_counts_since(day_floor: str, conn_id: Optional[str] = None) -> dict[
                 params).fetchall()
             stepped = conn.execute(
                 "SELECT automation_id, outcome, effects FROM automation_runs "
-                f"WHERE substr(started_at, 1, 10) >= ?{scope} AND outcome IN ('fired', 'paused')",
+                f"WHERE substr(started_at, 1, 10) >= ?{scope} AND outcome IN ('fired', 'paused', 'failed')",
                 params).fetchall()
         finally:
             conn.close()
@@ -797,7 +797,8 @@ def failure_counts_since(day_floor: str, conn_id: Optional[str] = None) -> dict[
             steps = json.loads(r["effects"] or "[]")
         except (TypeError, ValueError):
             steps = []
-        if any(isinstance(s, dict) and s.get("status") in FAILED_STEP_STATUSES for s in steps):
+        # a run recorded `failed` (its delivery did not arrive, 2026-12-08) is a failed run whatever its steps say
+        if str(r["outcome"] or "") == "failed" or any(isinstance(s, dict) and s.get("status") in FAILED_STEP_STATUSES for s in steps):
             out.setdefault(str(r["automation_id"]), {"ran": 0, "failed": 0, "gated": 0})["failed"] += 1
     return out
 
