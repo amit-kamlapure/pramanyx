@@ -39,7 +39,6 @@ platform's own.
 """
 from __future__ import annotations
 
-import ipaddress
 import logging
 import re
 import time
@@ -64,14 +63,8 @@ def _now() -> float:
 
 
 def _on_this_machine(host: Optional[str]) -> bool:
-    if not host:
-        return False
-    if host.lower() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host.strip("[]")).is_loopback
-    except ValueError:
-        return False
+    from pramanyx.security.exposure import on_this_machine
+    return on_this_machine(host)
 
 
 class CoworkerAddress(BaseModel):

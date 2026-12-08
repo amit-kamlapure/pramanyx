@@ -125,6 +125,13 @@ async def _lifespan(app: "FastAPI"):
     defined below — they are resolved at call time (startup), not import time.
     """
     # ── Startup ────────────────────────────────────────────────────────────────
+    # This machine only, unless an operator opened it AND sign-in is on (audit 2026-12-08, R1). Refused here, at
+    # the cause, so it holds however the server was started — a launcher says the same sentence before it starts.
+    from pramanyx.security import exposure
+    closed = exposure.refusal(exposure.bind_host())
+    if closed:
+        logger.error("refusing to start: %s", closed)
+        raise RuntimeError(closed)
     # Before anything, and before the state directory is claimed: a migrated install that still owes a tree's move
     # into its data home (`db.migrate.top_up`) does not serve — served, that tree would go on taking people's writes
     # outside every backup. The move happens in `pramanyx migrate-state`, with this process stopped.
@@ -149,6 +156,15 @@ async def _lifespan(app: "FastAPI"):
     unverifiable = identity_unverifiable()
     if unverifiable:
         logger.error("refusing every request: %s", unverifiable)
+    # The install's own keys for the model door and the clock's tick, made now if this is the first start — so
+    # neither door is ever without one (security/install_keys.py).
+    if not os.environ.get("VERCEL"):
+        try:
+            from pramanyx.security import install_keys
+            for _name in install_keys.ENV:
+                install_keys.get(_name)
+        except Exception as _exc:  # noqa: BLE001 — the doors make their key on first ask as well
+            logger.warning("the install's door keys could not be made at start (non-fatal): %s", _exc)
     await _register_agent_plugins()
     # Then: make contextvars (current job id + per-run metering) cross the
     # run_in_executor boundary, before any startup step dispatches into a thread.

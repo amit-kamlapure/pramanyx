@@ -49,7 +49,7 @@ def api(path, method="GET", body=None, timeout=15):
 
 def start_server():
     proc = subprocess.Popen(
-        [PY, "-m", "uvicorn", "pramanyx.api:app", "--host", "0.0.0.0", "--port", "8000"],
+        [PY, "-m", "uvicorn", "pramanyx.api:app", "--host", "127.0.0.1", "--port", "8000"],
         cwd=REPO, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     for _ in range(60):

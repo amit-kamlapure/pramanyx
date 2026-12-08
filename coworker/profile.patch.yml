@@ -416,8 +416,8 @@
 # ── the model: asked through Pramanyx's model door (pramanyx/routers/model_door.py), never with a key of the
 #    shell's own. The three "models" are the organisation's three roles; which model each one is, is chosen in
 #    Pramanyx, and the door refuses a model's own name. The door is an organisation's setting, off by default: closed,
-#    the coworker shows the door's own sentence saying so and where an admin opens it. The key below is a
-#    placeholder the shell's provider plugin insists on; the door takes none.
+#    the coworker shows the door's own sentence saying so and where an admin opens it. The key below is the
+#    install's door key, handed to the coworker when it starts (start.sh); the door refuses a call without it.
 - id: llm-pi-ai
   config:
     providers:

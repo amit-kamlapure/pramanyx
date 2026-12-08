@@ -5216,14 +5216,22 @@ export interface paths {
         };
         /**
          * Confirmed Divergences
-         * @description Detection plus execution in one call, ranked by the gap between the answers.
-         *
-         *     The expensive-but-honest view: only divergences whose variants genuinely return
-         *     different data, ordered by how much separates them.
+         * @description The last confirmed run on this connection — only divergences whose variants genuinely returned different
+         *     data, ranked by the gap between the answers. A read: it runs nothing. Before any run, ``ran_at`` is null and
+         *     it says so rather than answering an empty list that would read as "nothing disagrees".
          */
         get: operations["confirmed_divergences_consistency_confirmed_get"];
         put?: never;
-        post?: never;
+        /**
+         * Run Confirmed Divergences
+         * @description Start the expensive-but-honest check as a job: detection plus execution, every variant of up to
+         *     ``max_questions`` contested questions run on the warehouse. It answers at once with the job; the result is
+         *     read with ``GET /consistency/confirmed`` when the job has finished. One run per connection at a time.
+         *
+         *     A POST because it runs warehouse queries — it was a GET that ran up to 25 questions' variants (142 s on
+         *     BigQuery, audit 2026-12-08), which a prefetch, a crawler or a retry could start by reading a link.
+         */
+        post: operations["run_confirmed_divergences_consistency_confirmed_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11997,6 +12005,30 @@ export interface paths {
          *     that may be a different model entirely.
          */
         post: operations["test_llm_config_llm_config_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/llm/door/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Door Key
+         * @description The install's door key, for a coworker starting on this machine (`coworker/start.sh` asks once, before the
+         *     shell starts). Given only to a caller on this machine that asked this machine by its own name: a page from
+         *     elsewhere cannot read another origin's answer, and a name pointed at this machine is refused by the second
+         *     check. On an install with sign-in the caller is a signed-in person too, as on every route — there the API
+         *     starts each person's coworker itself and hands the key in its environment (`pramanyx/coworkers.py`).
+         */
+        get: operations["door_key_llm_door_key_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -22953,6 +22985,21 @@ export interface components {
              * @default
              */
             question: string;
+        };
+        /** ConfirmIn */
+        ConfirmIn: {
+            /** Connection Id */
+            connection_id: string;
+            /**
+             * Limit
+             * @default 2000
+             */
+            limit: number;
+            /**
+             * Max Questions
+             * @default 25
+             */
+            max_questions: number;
         };
         /** ConfirmRequest */
         ConfirmRequest: {
@@ -38792,8 +38839,6 @@ export interface operations {
         parameters: {
             query: {
                 connection_id: string;
-                max_questions?: number;
-                limit?: number;
             };
             header?: never;
             path?: never;
@@ -38803,6 +38848,39 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_confirmed_divergences_consistency_confirmed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -49777,6 +49855,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    door_key_llm_door_key_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

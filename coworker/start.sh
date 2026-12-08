@@ -25,15 +25,22 @@ export PRAMANYX_CLOCK_FILE="${PRAMANYX_CLOCK_FILE:-$DSH_HOME/clock}"
 export PRAMANYX_ATTACHMENTS_DIR="${PRAMANYX_ATTACHMENTS_DIR:-$DSH_HOME/attachments}"
 # The coworker's skills — its how-tos, read when they fit — are this checkout's; the profile reads no other root.
 export PRAMANYX_COWORKER_SKILLS="${PRAMANYX_COWORKER_SKILLS:-$here/skills}"
-# The shell's provider plugin will not send a request without a key. The model door takes none, so this is a
-# placeholder and not a secret.
-export PRAMANYX_DOOR_KEY="${PRAMANYX_DOOR_KEY:-no-key-the-door-takes-none}"
 if [ -z "${PRAMANYX_PYTHON:-}" ] && [ -x "$repo/.venv/bin/python" ]; then PRAMANYX_PYTHON="$repo/.venv/bin/python"; fi
 export PRAMANYX_PYTHON="${PRAMANYX_PYTHON:-python}"
 
 command -v pnpm >/dev/null 2>&1 || { echo "start: pnpm is not on PATH — the shell needs it to install the answer card" >&2; exit 1; }
 curl -fsS -o /dev/null --max-time 5 "$PRAMANYX_API_URL/health" \
   || { echo "start: no Pramanyx API at $PRAMANYX_API_URL — start it first" >&2; exit 1; }
+
+# The model door takes the install's door key (pramanyx/security/install_keys.py). A coworker the API starts is
+# handed it in its environment; one started by hand asks the API on this machine for it, once, here. Without it
+# the coworker still starts, and the door says in a sentence that the key is missing.
+if [ -z "${PRAMANYX_DOOR_KEY:-}" ] || [ "$PRAMANYX_DOOR_KEY" = "no-key-the-door-takes-none" ]; then
+  PRAMANYX_DOOR_KEY=$(curl -fsS --max-time 5 "$PRAMANYX_API_URL/llm/door/key" 2>/dev/null \
+    | sed -n 's/.*"key"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p') || true
+  [ -n "$PRAMANYX_DOOR_KEY" ] || { echo "start: the API did not give the model door's key — the coworker will start, and its model calls will be refused until it is restarted with one" >&2; PRAMANYX_DOOR_KEY=no-door-key; }
+fi
+export PRAMANYX_DOOR_KEY
 
 # Built when a plugin's bundle is missing or older than its source — a checkout moved to new code serves the new card.
 for plugin in "$here"/plugins/*/; do

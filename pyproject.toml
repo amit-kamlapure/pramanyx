@@ -131,7 +131,7 @@ export = [
     # into a reportlab drawing the PDF embeds as VECTOR (`export/pdf.py`).
     # Rasterization moved to resvg in the core deps — renderPM needed an rlPyCairo
     # backend that was absent far more often than present. matplotlib's port is gone.
-    "svglib>=1.5.1",
+    "svglib>=2.3.1",
 ]
 # Document ingestion. `firecrawl-anydoc` is the converter for every binary format
 # (Word/PowerPoint/Excel/OpenDocument/RTF/EPUB/CSV/PDF → Markdown): a pure-Rust

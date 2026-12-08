@@ -62,7 +62,9 @@ turned back on from the interface.
   as the narrator role; which model that is, is chosen in Pramanyx. The roles — narrator, coder, fast — are how
   Pramanyx routes its own work, so the shell's model picker and its page of models are off: a person asking a
   question is not shown them. The door is an organisation's setting, off by default; closed, the coworker shows the door's own
-  sentence saying so and where an admin opens it.
+  sentence saying so and where an admin opens it. The door takes the install's door key: `start.sh` asks the API on
+  this machine for it once, before the shell starts (a coworker the API starts is handed it), and a call without it
+  is refused in a sentence — so restart the coworker after the API's first start on this version.
 - **Two ways to answer, in the app's own words.** Above the question box: **Agent**, the default, works the
   question through — reads the approved definitions, asks for each figure, checks what looks off, runs a deep
   analysis for a why. **Quick** puts the question to the governed path once and says what came back. These are

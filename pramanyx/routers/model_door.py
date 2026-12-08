@@ -80,6 +80,20 @@ def _off() -> Optional[JSONResponse]:
                       f"An admin can allow it in {WHERE}. Nothing was sent.", "door_closed")
 
 
+def _unkeyed(request: Request) -> Optional[JSONResponse]:
+    """The refusal when a call does not carry the install's door key, or None when it does (audit 2026-12-08, R1).
+
+    The door spends the organisation's model allowance, and it answered anyone who could reach the port — another
+    machine while the API listened on the network, and a web page in the person's own browser at any time. The
+    key is the install's (`security/install_keys.py`); the coworker is handed it when it starts."""
+    from pramanyx.security import install_keys
+    if install_keys.presented("door", request.headers.get("authorization")):
+        return None
+    return _said(401, "The model door takes the install's door key as a bearer, and this call carried none or "
+                      "another. The coworker is given the key when it starts (coworker/start.sh); restart the "
+                      "coworker after the API. Nothing was sent.", "door_key")
+
+
 def _role_of(model: Any) -> str:
     name = str(model or "").strip()
     return name[len("pramanyx/"):] if name.startswith("pramanyx/") else name
@@ -96,6 +110,21 @@ def _binding(role: str):
         return None, _said(501, f"{exc} Nothing was sent.", "not_on_the_wire")
     except RuntimeError as exc:                      # a stored key that cannot be decrypted, said by name
         return None, _said(503, str(exc), "key_unreadable")
+
+
+@router.get("/llm/door/key")
+def door_key(request: Request):
+    """The install's door key, for a coworker starting on this machine (`coworker/start.sh` asks once, before the
+    shell starts). Given only to a caller on this machine that asked this machine by its own name: a page from
+    elsewhere cannot read another origin's answer, and a name pointed at this machine is refused by the second
+    check. On an install with sign-in the caller is a signed-in person too, as on every route — there the API
+    starts each person's coworker itself and hands the key in its environment (`pramanyx/coworkers.py`)."""
+    from pramanyx.security import install_keys
+    from pramanyx.security.exposure import on_this_machine
+    asked = request.url.hostname          # the name the caller used for this API, from its Host header
+    if not on_this_machine(request.client.host if request.client else None) or not on_this_machine(asked):
+        return _said(403, "The door key is given only to a coworker on this machine.", "not_this_machine")
+    return {"key": install_keys.get("door")}
 
 
 @router.get("/llm/door/v1/models")
@@ -155,6 +184,9 @@ async def door_chat(request: Request):
     from pramanyx.govern.outbound import OutboundBlocked, external_call
     from pramanyx.llm.provider import record_door_call
 
+    unkeyed = _unkeyed(request)
+    if unkeyed is not None:
+        return unkeyed
     closed = _off()
     if closed is not None:
         return closed

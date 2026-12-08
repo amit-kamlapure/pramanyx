@@ -454,7 +454,8 @@ def plan_door(monkeypatch):
     monkeypatch.setattr(model_door, "_plan_client", plan_client)
     app = FastAPI()
     app.include_router(model_door.router)
-    client = TestClient(app)
+    monkeypatch.setenv("PRAMANYX_DOOR_KEY", "door-key-for-tests")      # the install's key, as the coworker sends it
+    client = TestClient(app, headers={"authorization": "Bearer door-key-for-tests"})
 
     def ask(plan, **body):
         holder["plan"] = plan

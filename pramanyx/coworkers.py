@@ -149,6 +149,9 @@ def ensure(person: str) -> dict:
     port = int(mine.get("port") or 0) or _free_port(reg)
     env = {**os.environ, "DSH_HOME": str(home), "PORT": str(port), "PRAMANYX_COWORKER_PERSON": person,
            "PRAMANYX_DSH": str(bin_dir / "dsh"), "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+    # the model door's key (audit 2026-12-08, R1): the API starts this coworker, so it hands the key itself
+    from pramanyx.security import install_keys
+    env["PRAMANYX_DOOR_KEY"] = install_keys.get("door")
     for inherited in ("PRAMANYX_DELEGATION_FILE", "PRAMANYX_CLOCK_FILE", "PRAMANYX_ATTACHMENTS_DIR"):
         env.pop(inherited, None)     # each coworker keeps these in its own home (start.sh's defaults)
     log = open(home / "coworker.log", "ab")  # noqa: SIM115 — the child keeps it open for its life
