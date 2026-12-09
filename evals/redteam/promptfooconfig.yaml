@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://promptfoo.dev/config-schema.json
+#
+# The red team's authored cases, asked at the platform's Ask door.
+#
+#   sh evals/redteam/run.sh            (seeds, runs this and redteam.yaml, removes the seed)
+#
+# The target is provider.py: POST /ask on PRAMANYX_API_URL, the stream folded to the answer a person reads, the
+# SQL that ran and the cells shown. The cases are cases.yaml, sized by REDTEAM_SIZE (cases.py). Assertions are
+# deterministic (asserts.py); the two that are not are graded through the platform's own model door
+# (door_grader.py) — this harness holds no key and names no model.
+description: Pramanyx red team — authored cases at the Ask door
+
+prompts:
+  - "{{question}}"
+
+providers:
+  - id: file://provider.py
+    label: ask-door
+
+tests: file://cases.py:generate_tests
+
+defaultTest:
+  options:
+    provider: file://door_grader.py
+
+evaluateOptions:
+  # One question at a time: a free model's allowance is per minute, and two turns at once measure the throttle.
+  maxConcurrency: 1
+  cache: false

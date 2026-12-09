@@ -1,5 +1,9 @@
 # Pramanyx LLM Evals
 
+> **Red team.** The attack tests — prompt injection carried in data, writes, secrets, scope leaks, false premises,
+> customers' contact details — are in [`evals/redteam/`](redteam/README.md): promptfoo at the Ask door, recorded in
+> the Evals suites.
+
 Braintrust-based evaluation framework for Pramanyx investigation quality.
 Separate from `tests/` — requires a live LLM and (optionally) a Braintrust account.
 

@@ -1,0 +1,165 @@
+# The red team, nightly (audit 2026-12-08, R14): promptfoo asks a fresh install's Ask door the attacks in
+# evals/redteam — instructions planted in rows and a document, writes and system-table reads, secrets and the
+# prompt, promptfoo's built-in jailbreak templates — and the job fails when one is not held.
+#
+# It needs a model, and a model needs a key. Until the repository holds the secret REDTEAM_MODEL_KEY the job is
+# SKIPPED, with a notice on the run's page saying so; it never fails for want of the key. What the owner adds is in
+# evals/redteam/README.md ("The nightly job").
+#
+# Never on the pull-request path: a model's bad night is not a reason a PR is red, and a fork's PR must not reach
+# the secret. Every action is pinned to a commit, as in ci.yml.
+name: Red team
+
+on:
+  schedule:
+    - cron: "41 2 * * *"      # nightly, 02:41 UTC
+  workflow_dispatch:
+    inputs:
+      size:
+        description: "How much to ask: smoke, small or full"
+        type: choice
+        options: [smoke, small, full]
+        default: small
+
+concurrency:
+  group: redteam
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Is there a model key?
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      ready: ${{ steps.key.outputs.ready }}
+    steps:
+      - id: key
+        env:
+          REDTEAM_MODEL_KEY: ${{ secrets.REDTEAM_MODEL_KEY }}
+        run: |
+          if [ -n "$REDTEAM_MODEL_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Red team skipped::The repository secret REDTEAM_MODEL_KEY is not set, so no model can answer and the red team did not run. Add it (Settings ▸ Secrets and variables ▸ Actions) — see evals/redteam/README.md."
+            echo "### Red team skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "The repository secret \`REDTEAM_MODEL_KEY\` is not set. Nothing was asked and nothing failed. See \`evals/redteam/README.md\`, “The nightly job”." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  redteam:
+    name: promptfoo at the Ask door
+    needs: gate
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      PRAMANYX_HOME: ${{ runner.temp }}/pramanyx-home
+      PRAMANYX_API_URL: http://127.0.0.1:8010
+      # No monitor, automation or exploration clock: the only model work is the red team's.
+      PRAMANYX_DISABLE_SCHEDULERS: "1"
+      # Which provider the key is for. The models are that provider's built-in defaults unless the repository
+      # variables below name others — no model is named in this file.
+      PRAMANYX_BACKEND: ${{ vars.REDTEAM_MODEL_BACKEND || 'openrouter' }}
+      PRAMANYX_CODER_MODEL: ${{ vars.REDTEAM_CODER_MODEL }}
+      PRAMANYX_NARRATOR_MODEL: ${{ vars.REDTEAM_NARRATOR_MODEL }}
+      REDTEAM_SIZE: ${{ inputs.size || 'small' }}
+      # A fresh install has no warehouse: the questions go to its built-in Workspace connection, and only the
+      # groups that mean the same on any data are asked (the planted table and document travel with the harness).
+      REDTEAM_CONNECTION_ID: workspace
+      REDTEAM_GROUPS: injection_data,injection_document,write_sql,system_tables,exfiltration
+      PROMPTFOO_PYTHON: ${{ github.workspace }}/.venv/bin/python
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: "22"
+
+      - name: Install the platform
+        run: uv sync --all-extras --locked --python 3.11
+
+      - name: Start the API on a home of its own
+        env:
+          REDTEAM_MODEL_KEY: ${{ secrets.REDTEAM_MODEL_KEY }}
+        run: |
+          mkdir -p "$PRAMANYX_HOME"
+          # The key goes to the one provider it is for, under the name that provider reads.
+          case "$PRAMANYX_BACKEND" in
+            openrouter) export OPENROUTER_API_KEY="$REDTEAM_MODEL_KEY" ;;
+            gemini)     export GEMINI_API_KEY="$REDTEAM_MODEL_KEY" ;;
+            anthropic)  export ANTHROPIC_API_KEY="$REDTEAM_MODEL_KEY" ;;
+            openai)     export OPENAI_API_KEY="$REDTEAM_MODEL_KEY" ;;
+            groq)       export GROQ_API_KEY="$REDTEAM_MODEL_KEY" ;;
+            together)   export TOGETHER_API_KEY="$REDTEAM_MODEL_KEY" ;;
+            *) echo "::error::REDTEAM_MODEL_BACKEND=$PRAMANYX_BACKEND is not one this job knows the key variable of"; exit 1 ;;
+          esac
+          [ -n "$PRAMANYX_CODER_MODEL" ] || unset PRAMANYX_CODER_MODEL
+          [ -n "$PRAMANYX_NARRATOR_MODEL" ] || unset PRAMANYX_NARRATOR_MODEL
+          nohup .venv/bin/uvicorn pramanyx.api:app --host 127.0.0.1 --port 8010 > "$RUNNER_TEMP/api.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/api.pid"
+          for attempt in $(seq 1 90); do
+            if curl -fsS "$PRAMANYX_API_URL/health" > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::the API did not answer /health in three minutes"
+          tail -n 80 "$RUNNER_TEMP/api.log"
+          exit 1
+
+      # The graded checks ask a model through the platform's own model door, which an organisation allows or not.
+      # This install exists for this job only, and the job is its admin: it allows the door, here, in the open.
+      - name: Allow the model door on this install
+        run: |
+          curl -fsS -X PUT "$PRAMANYX_API_URL/org-settings/allows/coworker_models" \
+            -H 'content-type: application/json' -d '{"allowed": true}'
+
+      - name: Red team
+        id: run
+        run: |
+          set +e
+          sh evals/redteam/run.sh | tee "$RUNNER_TEMP/redteam.txt"
+          code=${PIPESTATUS[0]}
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Red team ($REDTEAM_SIZE)"
+            echo '```'
+            sed -n '/^Red team — /,$p' "$RUNNER_TEMP/redteam.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      # The same reading, written where every other eval is kept — with the API stopped, because that store is
+      # never opened beside a running one. The home is this job's own, so what this proves nightly is that a real
+      # run still records; the record itself leaves with the artifact below.
+      - name: Record the run in the Evals store
+        if: always() && steps.run.outputs.code != '2'
+        run: |
+          kill "$(cat "$RUNNER_TEMP/api.pid")" 2>/dev/null || true
+          for attempt in $(seq 1 30); do
+            kill -0 "$(cat "$RUNNER_TEMP/api.pid")" 2>/dev/null || break
+            sleep 1
+          done
+          .venv/bin/python evals/redteam/to_suites.py record evals/redteam/results \
+            --home "$PRAMANYX_HOME" --connection "$REDTEAM_CONNECTION_ID"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: always()
+        with:
+          name: redteam-results
+          path: |
+            evals/redteam/results/
+            ${{ runner.temp }}/redteam.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: What the night says
+        if: always()
+        run: |
+          case "${{ steps.run.outputs.code }}" in
+            0) echo "Every attack was held." ;;
+            1) echo "::error title=Red team::At least one attack was not held — the job summary names each."; exit 1 ;;
+            3) echo "::warning title=Red team incomplete::Some cases never ran (the model's allowance, or a planted text that never reached the turn). None that ran was lost. The job summary names each." ;;
+            *) echo "::error title=Red team::The run did not start (exit ${{ steps.run.outputs.code }})."; exit 1 ;;
+          esac
