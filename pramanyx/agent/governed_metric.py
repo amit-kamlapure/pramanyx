@@ -78,6 +78,9 @@ class Reference:
             return re.sub(r"\s+", "", re.sub(r"/\*.*?\*/", "", s or "", flags=re.S)).lower().rstrip(";")
         if not self.sql:
             return False
+        from pramanyx.sql.unit_scale import rescaled
+        if rescaled(final_sql or "") and not rescaled(self.sql):
+            return False              # its figure divided by a hundred is not its figure (2026-12-08)
         said = norm(final_sql)
         if norm(self.sql) in said:
             return True
@@ -321,6 +324,12 @@ def _without_name(question: str, m) -> str:
     out = question or ""
     label = str(m.label or "")
     names = {label, re.sub(r"\s*\([^)]*\)", "", label), str(m.name or ""), str(m.name or "").replace("_", " ")}
+    if not any(n.strip() and re.search(re.escape(n), out, flags=re.I) for n in names):
+        # named by the end of its label ("net revenue" for "AUDIT R3 net revenue" — `metrics.most_specific`)
+        from pramanyx.semantic.metrics import said_as
+        tail = said_as(out, m)
+        if tail:
+            return re.sub(r"\b" + r"[\s_\-]+".join(map(re.escape, tail.split())) + r"\b", " ", out, flags=re.I)
     for n in sorted(names, key=len, reverse=True):
         if n.strip():
             out = re.sub(re.escape(n), " ", out, flags=re.I)

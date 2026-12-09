@@ -2319,17 +2319,69 @@ def run_analyst(
             ask=ask, run_id=run_id)
     except BaseException as exc:
         if made.get("inv_id"):
-            _say_how_it_stopped(made["inv_id"], exc)
+            _say_how_it_stopped(made["inv_id"], exc, made.get("state"))
         raise
 
 
-def _say_how_it_stopped(inv_id: str, exc: BaseException) -> None:
-    """Mark a turn that stopped on the way failed, with why. The answer path's own cancel (``cancels``: its reader
-    leaving, or its job cancelled) is said as a cancel — with the kernel's reason, inside a job."""
+#: What a report written up because the run's time budget was running short says.
+AT_ITS_TIME_LIMIT = ("Written up at this run's time limit: some of the steps it planned did not run, so it says less "
+                     "than it might have.")
+#: The share of a run's time budget kept back for its write-up, and the least that is kept.
+_WRITE_UP_SHARE, _WRITE_UP_FLOOR_S = 0.3, 240.0
+
+
+def _time_short(turn: "AnalystTurn") -> bool:
+    """Whether the run's own time budget has too little left to keep looking: what is left is kept for the write-up.
+    A deep run on a slow model (a fallback that took over mid-run) used to be stopped at the budget with its queries
+    run and nothing written (theLook, 2026-12-08: 1800 s, 31 model calls, 16 queries, no report). Only once it has
+    something to write up — a run with no finished stage keeps looking, and the budget's own stop says why."""
+    from pramanyx.kernel import metering
+    left = metering.time_left()
+    if left is None or not stages_done(turn.state):
+        return False
+    remaining, budget = left
+    short = remaining < max(_WRITE_UP_FLOOR_S, _WRITE_UP_SHARE * budget)
+    if short and not turn.state.get("_time_short"):
+        turn.state["_time_short"] = True
+        logger.info("analyst: %.0fs of %.0fs left — writing up what was found", remaining, budget)
+    return short
+
+
+def stages_done(state: Optional[dict]) -> list[dict]:
+    """The stages a turn finished, as its report would carry them — what a stopped run keeps on its row."""
+    return [p for p in ((state or {}).get("investigation_phases") or []) if isinstance(p, dict) and not p.get("_hidden")]
+
+
+def what_was_done(state: Optional[dict]) -> str:
+    """What a turn had finished when it stopped, in a sentence: its stages by name and how many statements returned
+    rows. "" when it had finished nothing — the reason then stands alone."""
+    phases = stages_done(state)
+    if not phases:
+        return ""
+    names = [str(p.get("phase_name") or p.get("phase_id") or "a stage") for p in phases]
+    ran = [f for p in phases for f in (p.get("findings") or []) if f.get("sql")]
+    with_rows = [f for f in ran if (f.get("row_count") or 0) > 0 or f.get("rows")]
+    listed = ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+    return (f"It had finished {len(names)} stage{'s' if len(names) != 1 else ''} ({listed}): {len(ran)} "
+            f"statement{'s' if len(ran) != 1 else ''} ran, {len(with_rows)} returned rows. They are kept on this "
+            "run's Activity; no report was written.")
+
+
+def _stopped_record(state: Optional[dict]) -> Optional[dict]:
+    phases = stages_done(state)
+    return {"_report_type": "investigate", "phases": phases} if phases else None
+
+
+def _say_how_it_stopped(inv_id: str, exc: BaseException, state: Optional[dict] = None) -> None:
+    """Mark a turn that stopped on the way failed, with why and with what it had finished (its stages are kept on its
+    row — 2026-12-08: a run stopped at its time budget after 16 queries read "Its record holds no stages"). The answer
+    path's own cancel (``cancels``: its reader leaving, or its job cancelled) is said as a cancel — with the kernel's
+    reason, inside a job."""
     try:
         from pramanyx.db.history import fail_if_running
         from pramanyx.kernel.jobs import describe_stop
-        fail_if_running(inv_id, describe_stop(None if getattr(exc, "cancels", False) else exc))
+        why = describe_stop(None if getattr(exc, "cancels", False) else exc)
+        fail_if_running(inv_id, f"{why} {what_was_done(state)}".strip(), _stopped_record(state))
     except Exception as e:  # noqa: BLE001 — the stop itself is re-raised; recording it is best-effort
         from pramanyx.kernel.errors import tolerate
         tolerate(e, "a stopped analyst turn could not record how it stopped", counter="analyst.stop_recorded")
@@ -2412,6 +2464,8 @@ def _run_analyst(
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "analyst: the business calendar could not be read", counter="analyst.events")
     turn = AnalystTurn(connection_id=eff_conn_id, conn=conn, state=state, emit=emit)
+    if made is not None:
+        made["state"] = turn.state        # what it finishes is on hand for whoever records how it stopped
 
     # Every statement this turn runs is in answer to ONE question, and the declared
     # filters it must carry are that question's (`semantic.enforcement`). Bound for the
@@ -2446,7 +2500,10 @@ def _run_analyst(
             if persist and inv_id:
                 try:
                     from pramanyx.db.history import fail_investigation
-                    fail_investigation(inv_id, status="failed")
+                    fail_investigation(inv_id, status="failed", partial=_stopped_record(turn.state), reason=(
+                        "Stopped at its first stage: the question could not be read into a metric, a period and a "
+                        "table to measure it from, so nothing was measured. "
+                        + str(turn.state.get("_intake_failed") or "")).strip())
                 except Exception as exc:                # noqa: BLE001 — the stop stands
                     from pramanyx.kernel.errors import tolerate
                     tolerate(exc, "recording an intake-stopped run as failed is best-effort",
@@ -2517,8 +2574,9 @@ def _run_analyst(
             site="analyst.tool",
             stop_check=lambda _answer: _every_result_warned(turn) or _not_concluded(tools),
             preface=_measured_preface(turn),
-            # Answer now (punch list 89): the person's word ends the looking, and what was found is written up.
-            finish_now=lambda: answer_now.was_asked(inv_id),
+            # Answer now (punch list 89): the person's word ends the looking, and what was found is written up. So does
+            # the run's own time budget running short (`_time_short`): written up, never stopped with nothing said.
+            finish_now=lambda: answer_now.was_asked(inv_id) or _time_short(turn),
             # JD-4: the builder's arguments. `intake` is MODEL OUTPUT (the intake step's) and cannot be
             # recomputed, and it is where the analyst's state lives — `_spec_section(intake)` sits
             # mid-prompt — so it is the argument a shuffle actually swaps. Serialised to a string
@@ -2536,7 +2594,8 @@ def _run_analyst(
         )
 
     answer = (result.answer or "").strip()
-    early = {"answered_early": answer_now.SAID} if answer_now.was_asked(inv_id) else {}
+    early = ({"answered_early": answer_now.SAID} if answer_now.was_asked(inv_id)
+             else {"answered_early": AT_ITS_TIME_LIMIT} if turn.state.get("_time_short") else {})
     state["_analyst_conclusion"] = answer
     # P1 — the structured conclusion, when the turn ended on `conclude`; None when it ended in
     # prose (the flag off, or the budget's tool-free closing request), which is the path as before.
@@ -2598,7 +2657,9 @@ def _run_analyst(
                 }, hypotheses=[], query_history=[], question=question,
                     connection_id=eff_conn_id, skip_index=True)
             else:
-                fail_investigation(inv_id, status="failed")
+                fail_investigation(inv_id, status="failed", partial=_stopped_record(turn.state), reason=(
+                    f"It ended without an answer (it stopped as “{result.stop_reason or 'no answer'}”) and wrote no "
+                    f"report. {what_was_done(turn.state)}"))
         except Exception:
             logger.warning("analyst: persisting the run outcome failed; the stream "
                            "already carried it", exc_info=True)

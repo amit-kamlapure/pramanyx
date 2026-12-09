@@ -59,13 +59,25 @@ _SCALE = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billio
 
 def answer_figure(text: str) -> Optional[float]:
     """The figure an answer states: its largest number, years (1900–2100 written bare) aside."""
-    best: Optional[float] = None
-    for raw, unit in _NUM.findall(text or ""):
+    said = figure_said(text)
+    return said[0] if said else None
+
+
+def figure_said(text: str) -> Optional[tuple[float, str]]:
+    """The figure an answer states and the unit it was written with: ``"%"`` for a percentage ("a 69.76% increase"),
+    ``"$"`` for money, ``""`` for a bare number. A percentage is a figure of its own kind: printed back with a
+    currency sign it read "$69.76" beside the dollar answers it was compared with (the Briefing, 2026-12-08)."""
+    best: Optional[tuple[float, str]] = None
+    for m in _NUM.finditer(text or ""):
+        raw, unit = m.group(1), m.group(2) or ""
         if not unit and "," not in raw and "." not in raw and (1900 <= int(raw) <= 2100 or int(raw) < 1000):
             continue                                # a year, or a small count ("3 runs") — not the answer
         v = float(raw.replace(",", "")) * _SCALE.get(unit.lower(), 1.0)
-        if best is None or abs(v) > abs(best):
-            best = v
+        after, before = (text[m.end():m.end() + 20]).lstrip(), text[max(0, m.start() - 4):m.start()]
+        kind = ("%" if re.match(r"%|percent|pp\b|percentage point", after, re.I)
+                else "$" if (re.search(r"[$€£]\s?$", before) or re.match(r"(USD|EUR|GBP|dollars?)\b", after, re.I)) else "")
+        if best is None or abs(v) > abs(best[0]):
+            best = (v, kind)
     return best
 
 
@@ -87,13 +99,29 @@ def disagreeing_answers(runs: list[dict]) -> list[float]:
     days = {d for r in runs if r.get("verdict") == "answered" for d in _DATE.findall(r.get("why", ""))}
     if len(days) > 1:
         return []
-    figs = [f for f in (answer_figure(r.get("why", "")) for r in runs if r.get("verdict") == "answered") if f is not None]
+    return disagreeing_said(runs)[0]
+
+
+def disagreeing_said(runs: list[dict]) -> tuple[list[float], str]:
+    """`disagreeing_answers` with the unit the figures were written in. Only figures of one kind are compared — a
+    percentage change and a dollar amount are two answers to two readings, not one figure that disagrees — and the
+    kind most of the runs stated is the one read."""
+    days = {d for r in runs if r.get("verdict") == "answered" for d in _DATE.findall(r.get("why", ""))}
+    if len(days) > 1:
+        return [], ""
+    said = [f for f in (figure_said(r.get("why", "")) for r in runs if r.get("verdict") == "answered") if f is not None]
+    if len(said) < 2:
+        return [], ""
+    percent = [v for v, kind in said if kind == "%"]
+    other = [(v, kind) for v, kind in said if kind != "%"]
+    figs, unit = (percent, "%") if len(percent) > len(other) else (
+        [v for v, _k in other], "$" if any(k == "$" for _v, k in other) else "")
     figs = figs if len(figs) >= 2 else []
     distinct: list[float] = []
     for f in figs:
         if all(abs(f - d) > DISAGREE * max(abs(f), abs(d), 1e-9) for d in distinct):
             distinct.append(f)
-    return sorted(distinct) if len(distinct) >= 2 else []
+    return (sorted(distinct), unit) if len(distinct) >= 2 else ([], "")
 
 
 def _source(kind: str, ref: str, label: str) -> dict:
@@ -158,14 +186,15 @@ def gaps(inquiries: list[Any], metrics: list[Any], period: Optional[dict]) -> li
     said: set[str] = set()
     for q in inquiries:                                   # one question, different numbers
         runs = [r.model_dump() if hasattr(r, "model_dump") else r for r in q.runs]
-        figs = disagreeing_answers(runs)
+        figs, unit = disagreeing_said(runs)
         if figs:
-            money = any(("$" in r.get("why", "") or "USD" in r.get("why", "")) for r in runs)
+            money = unit != "%" and any(("$" in r.get("why", "") or "USD" in r.get("why", "")) for r in runs)
             said.add(q.id)
+            pct = "%" if unit == "%" else ""
             answered = sum(1 for r in runs if r.get("verdict") == "answered")
             out.append({"kind": "disagree", "title": q.question,
                         "text": f"{answered} runs gave {len(figs)} different answers: "
-                                f"{', '.join(human(f, money) for f in figs[:-1])} and {human(figs[-1], money)}. "
+                                f"{', '.join(human(f, money) + pct for f in figs[:-1])} and {human(figs[-1], money)}{pct}. "
                                 "Don't quote it until one is confirmed.",
                         "action": {"verb": "Settle it", "kind": "inquiry", "ref": q.id},
                         "source": _source("inquiry", q.id, f"Inquiry · {q.question} ({len(runs)} runs)")})

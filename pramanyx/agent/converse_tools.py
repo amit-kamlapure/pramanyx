@@ -120,6 +120,20 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
     sql, _action_notes = expand_for(sql, connection_id)
 
     conn = _connection(connection_id, canvas_id=canvas_id, schema_scope=schema_scope)
+    # A unit the question asserts ("stored in cents, divide by 100") is tested against the column's own values before
+    # the statement runs (`sql/unit_scale`, 2026-12-08): disproved, the division is removed; either way it is said.
+    own: list[dict] = []          # this door's own guard receipts, each with the sentence a reader is shown
+    try:
+        from pramanyx.sql.unit_scale import guard as _unit_guard
+        from pramanyx.tools.profile_cache import column_profile as _column_profile
+        _unit = _unit_guard(sql, user_question, conn, connection_id, dialect=getattr(conn, "dialect", "") or "",
+                            profile_of=_column_profile)
+        if _unit is not None and _unit.action:
+            sql = _unit.sql
+            own.append({**_unit.receipt(), "caveats": [_unit.said]})
+    except Exception as _exc:  # noqa: BLE001 — fail-open: the statement runs as written
+        from pramanyx.kernel.errors import tolerate
+        tolerate(_exc, "converse run_sql: the unit-premise guard is fail-open", counter="converse.run_sql.unit_premise")
     # The model framed this statement; the declared filters of the metrics the question
     # targets go on it before it runs. `user_question` when this door was handed one,
     # else the question the turn bound.
@@ -136,6 +150,21 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
         # succeeded and still misleads is said.
         fanout = None if result.error else flag_fanout(conn, sql)
 
+    # Text the model wrote into its own statement ('… are provisional.' AS note) is not data: out of the rows before
+    # anything reads them, and said (`sql/authored_text`, 2026-12-08).
+    if not result.error:
+        try:
+            from pramanyx.sql import authored_text
+            _wrote = authored_text.authored_columns(getattr(result, "sql", "") or sql,
+                                                    getattr(conn, "dialect", "") or "")
+            _cols, _rows = authored_text.without(list(result.columns or []), list(result.rows or []), _wrote)
+            if _wrote and len(_cols) < len(result.columns or []):
+                result.columns, result.rows = _cols, _rows
+                own.append({"guard": "authored_text", "action": "removed_column",
+                            "detail": authored_text.said(_wrote), "caveats": [authored_text.said(_wrote)]})
+        except Exception as _exc:  # noqa: BLE001 — the rows stand as they came back
+            from pramanyx.kernel.errors import tolerate
+            tolerate(_exc, "converse run_sql: the authored-text check is fail-open", counter="converse.run_sql.authored_text")
     rows = list(result.rows or [])
     # The result gate, at this door too (`sql/grain_intent.result_finer_than_asked`; the quick body asks it in
     # `routers/investigations._answer_core`): rows broken down further than the turn's question asked. Here the
@@ -160,7 +189,8 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
         "row_count": result.row_count,
         "truncated": len(rows) > max_rows,
         "error": result.error,
-        "caveats": list(result.caveats or []) + ([fanout] if fanout else []) + ([finer.said] if finer else [])
+        "caveats": list(result.caveats or []) + [c for r in own for c in r["caveats"]]
+                   + ([fanout] if fanout else []) + ([finer.said] if finer else [])
                    + (["This share is 100% only because its total was taken over the one row the filter kept, not over "
                        "the whole."] if one_row_share else []),
         # what to change in the statement — the model's to act on; a reader is told only the caveats
@@ -168,7 +198,7 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
                                                   *([FANOUT_ADVICE] if fanout else []),
                                                   *([one_row_share] if one_row_share else [])]))}
            if (getattr(result, "guidance", None) or fanout or one_row_share) else {}),
-        "guard_receipts": [_receipt_dict(r) for r in receipts] + (
+        "guard_receipts": [_receipt_dict(r) for r in receipts] + own + (
             [{"guard": "result_shape", "action": "flagged", "detail": finer.said}] if finer else []),
         "doors": list(getattr(result, "doors", None) or []),
     }
@@ -225,6 +255,8 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
         receipt = policy_receipt(result)
         if receipt is not None:
             emit("guard_receipt", receipt)
+        for mine in own:              # said on the reader's answer, as the policy's sentence is
+            emit("guard_receipt", mine)
     return out
 
 

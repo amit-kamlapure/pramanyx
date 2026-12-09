@@ -344,7 +344,7 @@ def pause_investigation(inv_id: str) -> None:
 
 
 def fail_investigation(inv_id: str, status: InvStatus = "timed_out",
-                       reason: str = "", *, when_running: bool = False) -> bool:
+                       reason: str = "", *, when_running: bool = False, partial: Optional[dict] = None) -> bool:
     """Mark an investigation timed_out or failed, and say WHY.
 
     Deliberately does NOT index — partial results must not pollute the cache.
@@ -367,6 +367,21 @@ def fail_investigation(inv_id: str, status: InvStatus = "timed_out",
     if when_running and not cur.rowcount:
         c.close()
         return False          # it ended some other way first; what it recorded stands
+    if partial:
+        # What it finished before it stopped (2026-12-08): a run stopped at its time budget after 16 queries left a
+        # row whose Activity read "Its record holds no stages". The stages it completed are kept on the row, marked
+        # `partial` — never a report, never indexed, never replayed as an answer (`get_session_turns`).
+        try:
+            row = c.execute("SELECT report_json FROM investigations WHERE id = ?", (inv_id,)).fetchone()
+            held = json.loads((row["report_json"] if row else "") or "{}") or {}
+            if not held.get("phases"):
+                held.update({**partial, "partial": True})
+                c.execute("UPDATE investigations SET report_json = ? WHERE id = ?",
+                          (json.dumps(held, default=str), inv_id))
+                c.commit()
+        except Exception as exc:  # noqa: BLE001 — the failure and its reason are already written
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "a stopped run's completed stages could not be kept on its row", counter="history.partial")
     _conn_scope, _canvas_scope = _inv_scope(c, inv_id)
     c.close()
     _emit_lifecycle(inv_id, "investigation.failed", conn_id=_conn_scope,
@@ -996,7 +1011,7 @@ def get_session_turns(session_id: str) -> list[dict]:
                  if require_identity_enabled() else ("", []))
     rows = c.execute(
         f"""SELECT id, question, headline, report_json, started_at, status, kind, trace_id, asked_by,
-                  COALESCE(handed_to, '') AS handed_to
+                  COALESCE(handed_to, '') AS handed_to, COALESCE(error, '') AS error
            FROM investigations
            WHERE session_id = ? AND {_THREAD_TURN_KINDS}{_org}
            ORDER BY started_at ASC""",
@@ -1073,7 +1088,8 @@ def _shaped_turns(rows) -> list[dict]:
         else:
             # FL-6 — report_json IS the deep report here. Quick fields stay
             # present-and-empty so every existing consumer is type-stable.
-            d["deep_report"] = report if isinstance(report, dict) and report else None
+            # the stages a stopped run kept (`fail_investigation`'s ``partial``) are its record, not a report
+            d["deep_report"] = report if isinstance(report, dict) and report and not report.get("partial") else None
             d["sql"] = ""
             d["columns"], d["rows"] = [], []
             d["chart_type"] = "auto"
@@ -1113,7 +1129,7 @@ def get_run_turns(run_id: str) -> tuple[str, list[dict]]:
         c = _conn()
     rows = c.execute(
         f"""SELECT id, question, headline, report_json, started_at, status, kind, trace_id, asked_by,
-                  COALESCE(handed_to, '') AS handed_to
+                  COALESCE(handed_to, '') AS handed_to, COALESCE(error, '') AS error
            FROM investigations
            WHERE id = ? AND {_THREAD_TURN_KINDS}{_org}""",
         (run_id, *_op),
@@ -1575,12 +1591,13 @@ def asked_before(question: str, connection_id: str, *, scan: int = 2000) -> dict
         return empty
 
 
-def fail_if_running(inv_id: str, reason: str) -> bool:
+def fail_if_running(inv_id: str, reason: str, partial: Optional[dict] = None) -> bool:
     """Mark a run failed with ``reason`` when — and only when — it is still 'running': a run that completed, failed, or
     paused for a person keeps what it recorded, even one that completed a moment before (the test and the write are
     one statement). True when this call ended it. The one test every caller that reconciles a run's end makes (the K1
     bridge, `agent/analyst.run_analyst`)."""
-    return bool(inv_id) and fail_investigation(inv_id, status="failed", reason=reason, when_running=True)
+    return bool(inv_id) and fail_investigation(inv_id, status="failed", reason=reason, when_running=True,
+                                               partial=partial)
 
 
 def hand_back_investigation(inv_id: str, reason: str, handed_to: str = "") -> bool:

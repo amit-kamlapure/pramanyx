@@ -1364,6 +1364,9 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
                 ...(status === "approved" ? [["Measured", sm.measured
                   ? <span key="ms" data-testid="metric-measured" title={sm.measured.question}>an answer used its formula · {dayWords(sm.measured.at)} — it stands on a person&apos;s word and a measured result</span>
                   : <NotSet key="ms" word="Not yet" what="No answer has been shown using its formula in the last 45 days — Evals › Context layer" />] as [string, ReactNode]] : []),
+                // read, and no month of its data has a figure: said here, where its definition is read (2026-12-08)
+                ...(p.standing === "no_figure" ? [["Figure", <span key="nf" data-testid="metric-no-figure" style={{ color: "var(--amb4)" }}>
+                  {`None — ${sm.figure_check?.why || "no period of its data has one"}.`}</span>] as [string, ReactNode]] : []),
                 ["Unit", sm.unit?.trim() || <NotSet key="u" what="No unit is set" />],
                 ["Additivity", sm.additivity ? (sm.additivity === "additive" ? "additive — its figures may be summed, across groups and periods" : "non-additive — its figures may not be summed, across groups or periods")
                   : <NotSet key="a" what="Whether its figures may be summed is not set" />],
@@ -1439,7 +1442,7 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
   const groups = grouped(placed);
   const last = lastDecision(placed.map(p => p.stored).filter((m): m is Metric => !!m), removed);
   const proposedAt = placed.filter(p => p.standing === "proposed").map(p => p.stored?.proposed_at).filter((a): a is string => !!a).sort();
-  const unmeasured = f.noDate + f.dateUnread + f.noSql;
+  const unmeasured = f.noDate + f.dateUnread + f.noSql + f.noFigure;
 
   return (
     <Page testId="metrics-tab">
@@ -1462,12 +1465,13 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
                 ? (proposedAt.length ? `proposed ${dayWords(proposedAt[0])}` : "proposed")
                 : f.drafts ? `${countNoun(f.drafts, "draft")} not yet proposed` : "nothing proposed"} />
             <Figure label="Can't be measured" value={formatCount(unmeasured)} tone={unmeasured ? "amber" : undefined} testId="fig-unmeasured"
-              title="Approved, but with no SQL, or no date column — so no figure for a period"
+              title="Approved, but with no SQL, no date column, or a formula that matches no rows — so no figure for a period"
               sub={registryError ? "the definitions could not be read"
                 : unmeasured === 0 ? (f.approved ? "every approved one has SQL and a date" : "nothing approved yet")
                 : [f.noDate ? `${unmeasured > f.noDate ? `${formatCount(f.noDate)} ` : ""}no date column` : "",
                    f.dateUnread ? `${unmeasured > f.dateUnread ? `${formatCount(f.dateUnread)} ` : ""}date on a table the SQL doesn't read` : "",
-                   f.noSql ? `${unmeasured > f.noSql ? `${formatCount(f.noSql)} ` : ""}no SQL` : ""].filter(Boolean).join(" · ")} />
+                   f.noSql ? `${unmeasured > f.noSql ? `${formatCount(f.noSql)} ` : ""}no SQL` : "",
+                   f.noFigure ? `${unmeasured > f.noFigure ? `${formatCount(f.noFigure)} ` : ""}no figure in any month` : ""].filter(Boolean).join(" · ")} />
             <Figure label="Last decision" value={last ? dayWords(last.at) : "—"} testId="fig-last"
               title={last ? formatTimestamp(last.at) : "Approvals, proposals and removals are dated; an edit is not"}
               sub={last
@@ -1494,7 +1498,8 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
       </FormDialog>
 
       {/* Arc MC — the areas a business like this one is read by, and how far its metrics cover them. */}
-      {connId && !every && <CoverageCard connId={connId} schema={schema || undefined} rows={rows} onAdopted={() => { load(); }} />}
+      {connId && !every && <CoverageCard connId={connId} schema={schema || undefined} rows={rows} onAdopted={() => { load(); }}
+        onFiguresRead={() => { load(); }} />}
 
       {/* The proposals, adopted as a set: dated, proposed and approved together, approved once (2026-10-23). */}
       {connId && !every && <AdoptProposals connId={connId} schema={schema || undefined} rows={rows} onDone={() => { load(); }} />}

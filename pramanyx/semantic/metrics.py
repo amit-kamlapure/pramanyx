@@ -691,6 +691,97 @@ def _is_acronym(s: str) -> bool:
     return bool(re.fullmatch(r"[A-Z][A-Z0-9&]{1,7}", s)) and s.lower() not in _UNIT_WORDS
 
 
+#: Words in front of a metric's name that do not make it another metric — "total <name>", "our <name>".
+_NOT_A_QUALIFIER = frozenset("""the a an our my your their its total overall all what was is were are of in for by and
+or show me us tell give how much many this that these those current average mean per each every vs versus compare
+with to from on at did do does have has had which when where last past previous prior next""".split())
+
+
+def _spans(tokens: list[str], phrase: list[str]) -> list[tuple[int, int]]:
+    n = len(phrase)
+    return [(i, i + n) for i in range(len(tokens) - n + 1) if n and tokens[i:i + n] == phrase]
+
+
+def _label_words(m) -> list[str]:
+    return [w for w in _normal(re.sub(r"\s*\([^)]*\)", "", str(getattr(m, "label", "") or ""))).split("_") if w]
+
+
+def said_as(question: str, m) -> str:
+    """The words of ``question`` that name ``m`` when it does not say its whole label: the longest run of two or more
+    words that ends the label (the last two words of a label of four) — or ""."""
+    tokens = [w for w in _normal(question).split("_") if w]
+    label = _label_words(m)
+    for k in range(len(label) - 1, 1, -1):
+        tail = label[-k:]
+        if tail[0] not in _NOT_A_QUALIFIER and _spans(tokens, tail):
+            return " ".join(tail)
+    return ""
+
+
+def most_specific(question: str, named: list, metrics: list) -> list:
+    """``named`` with the metric a longer phrase of the question names put in place of the one a shorter phrase inside
+    it names (2026-12-08, theLook: an approved metric whose label ended "net <measure>" existed, and a question asking
+    for "net <measure> by category" ran the metric named "<measure>" alone — the first in the list — under a governed
+    stamp).
+
+    * Two named metrics: the one whose words lie wholly inside the other's is dropped — a qualified name is not the
+      bare one.
+    * A named metric whose words are the end of a longer phrase that ends exactly one other APPROVED metric's label
+      gives way to that metric. Two labels ending the same way decide nothing, and a word that only asks ("total",
+      "our") qualifies nothing.
+
+    Only an approved metric takes another's place: a proposal or a retired definition is nobody's governed figure.
+    The most specific comes first."""
+    tokens = [w for w in _normal(question).split("_") if w]
+    if not tokens or not named:
+        return list(named)
+
+    def approved(m) -> bool:
+        return str(getattr(m, "status", "") or "") == "approved"
+
+    def own_spans(m) -> list[tuple[int, int]]:
+        out: list[tuple[int, int]] = []
+        for spelling in (getattr(m, "name", ""), " ".join(_label_words(m))):
+            out.extend(_spans(tokens, [w for w in _normal(spelling).split("_") if w]))
+        return out
+
+    spans: dict[int, list[tuple[int, int]]] = {id(m): own_spans(m) for m in named}
+    chosen = list(named)
+    # a longer phrase ending another approved metric's label
+    seen = {id(m) for m in named}
+    for g in list(named):
+        for (a, b) in spans.get(id(g)) or []:
+            takers = []
+            for s_ in metrics:
+                if id(s_) in seen or not approved(s_) or getattr(s_, "name", None) == getattr(g, "name", None):
+                    continue
+                phrase = said_as(question, s_).split()
+                if any(x < a and y == b for (x, y) in _spans(tokens, phrase)):
+                    takers.append(s_)
+            names = {getattr(t, "name", "") for t in takers}
+            if len(names) == 1:
+                taker = takers[0]
+                phrase = said_as(question, taker).split()
+                spans[id(taker)] = _spans(tokens, phrase)
+                seen.add(id(taker))
+                chosen.append(taker)
+
+    def inside(inner: tuple[int, int], outer: tuple[int, int]) -> bool:
+        return outer[0] <= inner[0] and inner[1] <= outer[1] and (outer[1] - outer[0]) > (inner[1] - inner[0])
+
+    kept = []
+    for m in chosen:
+        mine = spans.get(id(m)) or []
+        shadowed = bool(mine) and all(
+            any(approved(o) and getattr(o, "name", None) != getattr(m, "name", None)
+                and any(inside(sp, osp) for osp in spans.get(id(o)) or []) for o in chosen)
+            for sp in mine)
+        if not shadowed:
+            kept.append(m)
+    width = lambda m: max((y - x for x, y in spans.get(id(m)) or []), default=0)  # noqa: E731
+    return sorted(kept, key=lambda m: -width(m))
+
+
 def metrics_named_in(question: str, connection_id: str,
                      schema_name: Optional[str] = None) -> list[MetricDefinition]:
     """The metrics of ``connection_id`` that ``question`` names, by name, by label or by a word people call it
@@ -698,7 +789,10 @@ def metrics_named_in(question: str, connection_id: str,
 
     Words only, no model and no embedding: "What is GMV?" names ``gmv``; "what is our net
     margin" names a metric labelled "Net margin". Every status counts — a metric a connection
-    has proposed or retired is still this connection's own word for the term."""
+    has proposed or retired is still this connection's own word for the term.
+
+    The most specific first (`most_specific`): a qualified name names the approved metric labelled so, not the metric
+    whose name is its last word."""
     said = f" {_normal(question).replace('_', ' ')} "
     named = []
     try:
@@ -708,7 +802,8 @@ def metrics_named_in(question: str, connection_id: str,
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "metrics named in a question: the synonyms could not be read", counter="metrics.named_in")
         known_as = {}
-    for m in list_metrics(connection_id=connection_id, schema_name=schema_name):
+    every = list_metrics(connection_id=connection_id, schema_name=schema_name)
+    for m in every:
         # a label's parenthesised acronym is optional, and a name of its own: a label "Xyz Abc Def (XAD)" is named by
         # "xyz abc def" and by "XAD" alike (2026-11-30: a question that said the label without its acronym named no
         # metric, and the answer re-derived it)
@@ -719,7 +814,7 @@ def metrics_named_in(question: str, connection_id: str,
             if words and f" {words} " in said:
                 named.append(m)
                 break
-    return named
+    return most_specific(question, named, every)
 
 
 def get_metric(name: str, path: Path | None = None,

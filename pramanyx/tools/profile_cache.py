@@ -155,6 +155,18 @@ def latest_profile_entry(connection_id: str) -> dict:
     return entry if isinstance(entry, dict) else {}
 
 
+def column_profile(connection_id: str, table: str, column: str) -> Optional[dict]:
+    """One column's profile from the connection's newest entry, by its bare table and column names — or None: never
+    profiled, not found, or (no table given) a column name more than one table carries. Read by the unit-premise guard
+    (`sql/unit_scale`), which is handed this function rather than importing it."""
+    cols = (latest_profile_entry(connection_id) or {}).get("columns") or {}
+    want_t, want_c = str(table or "").split(".")[-1].lower(), str(column or "").split(".")[-1].lower()
+    hits = [c for c in (cols.values() if isinstance(cols, dict) else cols) if isinstance(c, dict)
+            and str(c.get("column") or "").lower() == want_c
+            and (not want_t or str(c.get("table") or "").lower() == want_t)]
+    return hits[0] if hits and (want_t or len(hits) == 1) else None
+
+
 def profile_entry_for(connection_id: str, tables) -> dict:
     """The profiler's newest entry for this connection that covers ``tables`` — every one of
     them, else any of them — and the newest entry of all when none does or none are named.

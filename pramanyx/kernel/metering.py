@@ -330,6 +330,17 @@ def current_budget() -> Optional[tuple]:
     return None if b is None else (b.token_budget, b.time_budget_s)
 
 
+def time_left() -> Optional[tuple[float, float]]:
+    """``(seconds left, the time budget)`` of the armed in-context budget, or None when no time budget is armed. Read by
+    a run that would rather write up what it has than be stopped mid-step (`agent/analyst`, 2026-12-08: a deep run on
+    a slow model was stopped at 1800 s with 16 queries run and nothing written)."""
+    b = _budget.get()
+    if b is None or not b.time_budget_s:
+        return None
+    import time as _time
+    return float(b.time_budget_s) - (_time.monotonic() - b.t0), float(b.time_budget_s)
+
+
 def check_budget() -> None:
     """Raise BudgetExceeded if the active run is over its in-context budget. No-op
     when no budget is armed. Armed by the ask stream (the Responder's budget) and by

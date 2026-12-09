@@ -60,6 +60,10 @@ const GUARD_LABEL: Record<string, string> = {
   structured_reading: "Compiled from your definitions: the metric or the object the question names",
   time_limit: "The answer's time was spent: what it did not do, said",
   answer_caveats: "What qualifies this figure, said with it",
+  unit_premise: "A unit the question or the statement assumed, tested against the column's own values",
+  authored_text: "Text the statement wrote itself kept out of the data",
+  empty_result: "An empty result said in words: why there is no figure",
+  source_scope: "A source the question names that cannot be read from here, said",
 };
 
 /** The mechanism's short name, for its chip. */
@@ -94,6 +98,10 @@ const GUARD_SHORT: Record<string, string> = {
   structured_reading: "your definitions",
   time_limit: "time limit",
   answer_caveats: "caveats",
+  unit_premise: "unit premise",
+  authored_text: "authored text",
+  empty_result: "empty result",
+  source_scope: "source scope",
 };
 
 /** A repair means the check ran and the figure survived it; a flag or a caveat means the check
@@ -122,6 +130,9 @@ const ACTION_VERB: Record<string, string> = {
   refused: "refused it — it reads what you may not see",
   answered_at_the_limit: "answered at the time limit, and said what it left undone",
   as_it_stands: "gave the platform's statement as it stands",
+  removed_column: "left the column out of the result",
+  not_answered: "did not answer it, and said why",
+  said_empty: "said so in place of an empty figure",
 };
 
 function truncate(s: string, n = 90): string {

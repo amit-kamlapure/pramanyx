@@ -107,6 +107,52 @@ def _targets(question: str, metric) -> bool:
     return bool(words) and all(w in q for w in words)
 
 
+def _filters_dropped(metric, normal_sql: str) -> list[str]:
+    """The filters ``metric`` always applies that the statement does not hold. A filter is held when it is there as
+    written, as a parser writes it (``NOT status IN (…)`` for ``status NOT IN (…)``), or — a statement may say a
+    stricter thing in other words — when every column and every value it names is there. Only a metric written as
+    parts declares filters; a statement's own are part of its one formula."""
+    out: list[str] = []
+    for f in (getattr(metric, "filters", None) or []):
+        text = str(f or "").strip()
+        if not text:
+            continue
+        if bare_signature(_norm(text)) in normal_sql:
+            continue
+        try:
+            import sqlglot
+            if bare_signature(_norm(sqlglot.parse_one(text).sql())) in normal_sql:
+                continue
+        except Exception:  # noqa: BLE001 — the words below still decide
+            pass
+        literals = [x.lower() for x in re.findall(r"'([^']*)'", text)]
+        columns = [c.lower().split(".")[-1] for c in re.findall(r"[A-Za-z_][\w.]*", re.sub(r"'[^']*'", " ", text))
+                   if c.lower() not in _SQL_WORDS]
+        if (literals or columns) and all(f"'{x}'" in normal_sql for x in literals) and all(c in normal_sql for c in columns):
+            continue
+        out.append(text)
+    return out
+
+
+_SQL_WORDS = frozenset("""and or not in is null like between true false as case when then else end coalesce lower upper
+date timestamp current_date interval cast""".split())
+
+
+def targeted_names(question: str, metrics: list) -> set[str]:
+    """The names of the metrics ``question`` targets, the most specific reading of its words: a metric whose name lies
+    inside the words that name another approved metric is not targeted (`semantic.metrics.most_specific`). One reading
+    for the receipt's verdict and for the declared-filter rules — the two disagreed on 2026-12-08, and the rule of the
+    metric NOT asked for was put on the statement of the one that was, in place of its own stricter filter."""
+    aimed = [m for m in metrics or [] if _targets(question, m)]
+    try:
+        from pramanyx.semantic.metrics import most_specific
+        aimed = most_specific(question, aimed, list(metrics or []))
+    except Exception as exc:  # noqa: BLE001 — the plain reading still stands
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the most specific metric a question names could not be read", counter="metric.targeted")
+    return {getattr(m, "name", "") for m in aimed}
+
+
 def _wrong_columns(metric) -> list[str]:
     """Column names the metric's wrong_usage_examples warn against (e.g.
     line_total for order-grain revenue) — a positive drift signal."""
@@ -156,13 +202,27 @@ def check_metric_enforcement(question: str, sql: str, metrics: list) -> list[dic
     if not s:
         return []
     out: list[dict] = []
+    # the metric the question's own words name (2026-12-08): "net revenue" asks for an approved net-revenue metric,
+    # and `revenue` — whose name is inside those words — is not the one being judged
+    names = targeted_names(question, metrics)
+    from pramanyx.sql.unit_scale import rescaled
     for m in metrics or []:
-        if not _targets(question, m):
+        if getattr(m, "name", "") not in names:
             continue
         formula = formula_signature(m)
         if formula and formula in s:
-            out.append({"metric": m.name, "status": "used",
-                        "formula": m.sql, "detail": "answer used the governed formula"})
+            # the formula alone is not the definition: a figure divided by a hundred, or one that dropped a filter the
+            # metric always applies, is not the metric's figure and is never recorded as "used"
+            dropped = _filters_dropped(m, s)
+            if rescaled(sql or ""):
+                out.append({"metric": m.name, "status": "drift", "formula": m.sql,
+                            "detail": "rescaled the governed figure (divides it by a constant) — not the metric as defined"})
+            elif dropped:
+                out.append({"metric": m.name, "status": "drift", "formula": m.sql,
+                            "detail": "did not keep the metric's filter: " + "; ".join(dropped)[:300]})
+            else:
+                out.append({"metric": m.name, "status": "used",
+                            "formula": m.sql, "detail": "answer used the governed formula"})
             continue
         # Targeted but the governed formula isn't present → drift. Enrich with a
         # named wrong-form if one is visible in the SQL (e.g. line_total grain).
@@ -335,8 +395,9 @@ def declared_filter_rules(question: str, metrics: list, dialect: str = "duckdb")
     from pramanyx.sql.metric_filter_guard import measure_of, same_condition, same_formula
 
     found: list[tuple[int, dict]] = []
+    aimed = targeted_names(question, metrics)
     for m in metrics or []:
-        if (getattr(m, "status", "") or "") != "approved" or not _targets(question, m):
+        if (getattr(m, "status", "") or "") != "approved" or getattr(m, "name", "") not in aimed:
             continue
         measure = measure_of(getattr(m, "sql", "") or "", dialect)
         if measure is None:

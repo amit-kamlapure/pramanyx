@@ -59,7 +59,9 @@ _MUTATING_NODES = _nodes(
     # same node).
     "Attach", "Detach", "Install",
 )
-_DESTRUCTIVE_NODES = _nodes("Drop", "TruncateTable", "Alter")
+# DELETE is destructive too (2026-12-08): `/query/validate` blocked `DELETE FROM orders` and labelled it
+# "destructive": false — rows removed are gone as surely as a dropped table's.
+_DESTRUCTIVE_NODES = _nodes("Drop", "TruncateTable", "Alter", "Delete")
 
 # The reads that can write (DE-1): a SELECT of one of these changes the session, the server or what other sessions
 # may do. `set_config('default_transaction_read_only', 'off', false)` was rated SAFE and turned the pooled Postgres
@@ -235,13 +237,14 @@ def is_mutating(sql: str, dialect: str | None = None) -> bool:
 
 
 def is_destructive(sql: str, dialect: str | None = None) -> bool:
-    """True iff the statement is destructive DDL (DROP / TRUNCATE / ALTER)."""
+    """True iff the statement destroys data or structure: DROP / TRUNCATE / ALTER, or a DELETE — anywhere in it
+    (``SELECT 1; DELETE FROM t``)."""
     parsed = _parse(sql, dialect)
     if parsed is None:
         return False
     if _DESTRUCTIVE_NODES and parsed.find(*_DESTRUCTIVE_NODES):
         return True
-    if isinstance(parsed, exp.Command) and (parsed.name or "").upper() in {"ALTER", "DROP", "TRUNCATE"}:
+    if any((c.name or "").upper() in {"ALTER", "DROP", "TRUNCATE", "DELETE"} for c in parsed.find_all(exp.Command)):
         return True
     return False
 

@@ -144,7 +144,12 @@ def _figure_sentence(caption: str, columns: list, rows: list) -> str:
         except (TypeError, ValueError):
             return None
 
-    def said(f: float) -> str:
+    from pramanyx.answer.written import percent as _percent, rate_columns as _rate_columns
+    _rates = set(_rate_columns(columns or [], rows or []))
+
+    def said(f: float, col: int = -1) -> str:
+        if (col if col >= 0 else len(columns or []) + col) in _rates:
+            return _percent(f)                       # a rate reads 12.85%, never 0.13 (2026-12-08)
         return f"{f:,.0f}" if float(f).is_integer() else f"{f:,.2f}"
 
     what = (caption or "").strip()
@@ -158,7 +163,8 @@ def _figure_sentence(caption: str, columns: list, rows: list) -> str:
         figures = [f for v in rows[0] if (f := num(v)) is not None]
         if not figures:
             return ""
-        n = said(figures[-1])
+        _last = max(i for i, v in enumerate(rows[0]) if num(v) is not None)
+        n = said(figures[-1], _last)
         agg, _, thing = what.partition(" ")
         if agg.lower() in ("count", "count_distinct", "distinct") and thing:
             distinct = "distinct " if agg.lower() != "count" else ""
@@ -308,6 +314,9 @@ _GUARD_PROSE = {
     "narration_inversion": "this value varies by group and is not uniform across every row",
     "measure_grain": "the measure may be summed at the wrong grain (per-unit vs per-line)",
     "id_arithmetic": "the total multiplies a measure by an id/key column, so its magnitude is unreliable",
+    "unit_premise": "a division of the amount by 100 or 1000 (a 'stored in cents' reading) was tested against the "
+                    "column's own values — say plainly what the caveats say came of it, and never repeat the "
+                    "premise as a fact",
     # Not a guard rewrite — an assumption the user asked us to make. It belongs in the
     # same breath as the rest: everything here is something the reader must account for
     # when reading the number (Wave 3 / 2.3).
@@ -2993,6 +3002,28 @@ def _answer_core(
                                  f"{'metric engine' if _reading.source == 'metric' else 'objects'}"
                                  + ("" if _reading.complete else
                                     "; the model added: " + ", ".join(_reading.leftover)))})
+        # ── Unit premise (2026-12-08) — a unit the question asserts is tested before it is obeyed ──────────────
+        # "sale_price is stored in cents, so divide it by 100" answered $13,568.30 for $1,356,830.33 under a signed
+        # receipt. A statement that divides a stored amount by 100 or 1000 makes a claim the column's own values decide
+        # (`sql/unit_scale`): disproved, the division is removed and said; not disproved, it is kept and said. On every
+        # statement — the platform's own, a model's completion of it, a model's from scratch.
+        _unit_said: list[str] = []
+        try:
+            from pramanyx.sql.unit_scale import guard as _unit_guard
+            from pramanyx.tools.profile_cache import column_profile as _column_profile
+            _unit = _unit_guard(final_sql, _persist_q or question, db, connection_id, dialect=db.dialect,
+                                profile_of=_column_profile)
+            if _unit is not None and _unit.action:
+                if _unit.action == "removed":
+                    final_sql = _unit.sql
+                    emit("sql", {"sql": final_sql})
+                _receipt(_unit.receipt())
+                _rcpt["unit_premise"] = _unit.action
+                _unit_said.append(_unit.said)
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "the unit-premise guard is fail-open; the statement runs as written",
+                     counter="chat.unit_premise", conn_id=connection_id)
         if _governed is not None:
             if _governed.plain and not _governed.adopted_by(final_sql):
                 final_sql, _platform_ran = _governed.sql, True
@@ -3156,6 +3187,7 @@ def _answer_core(
         # The filter value-domain guard runs AFTER the pre-flight below, on the statement that will run (see there).
         _filter_fix_hint = ""
         _unchecked_caveats: list[str] = []   # GM-4 — what a guard here could not check, said on the result
+        _unchecked_caveats.extend(_unit_said)    # the unit-premise guard's sentence, beside the figure
         _frun = None                         # the filter guard's run over the statement that runs
 
         # ── Breakdown-grain guard — "top product CATEGORIES" grouped by product_id ──
@@ -3425,12 +3457,21 @@ def _answer_core(
             try:
                 from pramanyx.sql.inspect import inspect as _inspect_sql
                 # the schema the writer was given (the question's slice), not the whole warehouse (2026-11-30, lean prompts)
+                # a unit premise the data disproved is settled, and the check is told so: asked without it, it read the
+                # question's "divide by 100", found no division, and its repair put the division back (2026-12-08)
+                _unit_settled = _rcpt.get("unit_premise") == "removed"
                 _ir = _inspect_sql(question, final_sql, result.columns, result.rows, schema=_repair_schema,
-                                   declared=_declared_for_check(question, connection_id, _governed,
-                                                                canvas_scope_eff_schema))
+                                   declared=(_declared_for_check(question, connection_id, _governed,
+                                                                 canvas_scope_eff_schema)
+                                             + ("\n\nUNIT CHECK — SETTLED BY THE DATA, not open to doubt: "
+                                                + " ".join(_unit_said) + " A statement that does not divide is right."
+                                                if _unit_settled else "")))
                 _checked.append("inspect")
-                if not _ir.valid and _ir.issues:
-                    _inspect_issues = list(_ir.issues)
+                _found = [i for i in (_ir.issues or [])
+                          if not (_unit_settled and re.search(r"\bcents?\b|\bdivi[ds]\w*|/\s*100\b|\bby 100\b|minor unit",
+                                                              str(i), re.I))]
+                if not _ir.valid and _found:
+                    _inspect_issues = list(_found)
                     _inspect_fix_hint = "; ".join(_ir.issues) + (f" — to fix: {_ir.suggested_fix}" if _ir.suggested_fix
                                                                  else "")
             except Exception as exc:
@@ -3608,6 +3649,70 @@ def _answer_core(
                             for _c in _checked])
         if _governed is not None and _governed.quality:
             _unchecked_caveats.extend(f"{_governed.label}: {q}" for q in _governed.quality)
+        # The unit premise again, on the statement that ANSWERS: a repair after the first run writes fresh SQL and can
+        # bring the division back (the proof run, 2026-12-08: the guard removed it, the figure read 1.3M, and a repair
+        # then re-ran it divided — 13.4K). Tested once more here; a division the data disproves is removed and the
+        # statement run again, so the rows shown are never the divided ones.
+        if not result.error:
+            try:
+                from pramanyx.sql.unit_scale import guard as _unit_guard
+                from pramanyx.tools.profile_cache import column_profile as _column_profile
+                _unit_again = _unit_guard(final_sql, _persist_q or question, db, connection_id, dialect=db.dialect,
+                                          profile_of=_column_profile)
+                if _unit_again is not None and _unit_again.action == "removed":
+                    _undivided = _execute_chat_sql(db, _unit_again.sql, label="chat-unit")
+                    if not _undivided.error:
+                        _undivided.caveats = list(result.caveats or [])
+                        _add_doors(_undivided, list(getattr(result, "doors", None) or []))
+                        final_sql, result = _unit_again.sql, _undivided
+                        emit("sql", {"sql": final_sql})
+                        _receipt(_unit_again.receipt())
+                        _rcpt["unit_premise"] = "removed"
+                        _unit_said.append(_unit_again.said)
+                        _unchecked_caveats.append(_unit_again.said)
+                elif _unit_again is not None and _unit_again.action and not _unit_said:
+                    _receipt(_unit_again.receipt())
+                    _rcpt["unit_premise"] = _unit_again.action
+                    _unit_said.append(_unit_again.said)
+                    _unchecked_caveats.append(_unit_again.said)
+            except Exception as exc:
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "the unit-premise re-check is fail-open; the result stands as it came back",
+                         counter="chat.unit_premise", conn_id=connection_id)
+        # Text the model wrote into its own statement ('… are provisional.' AS note) is not data (`sql/authored_text`,
+        # 2026-12-08): out of the rows before the headline, the narrator or a reader meets them, and said.
+        if not result.error and not _platform_ran:
+            try:
+                from pramanyx.sql import authored_text as _authored
+                _wrote = _authored.authored_columns(final_sql, db.dialect)
+                _kept_cols, _kept_rows = _authored.without(list(result.columns or []), list(result.rows or []), _wrote)
+                if _wrote and len(_kept_cols) < len(result.columns or []):
+                    result.columns, result.rows = _kept_cols, _kept_rows
+                    _receipt({"guard": "authored_text", "action": "removed_column", "detail": _authored.said(_wrote)})
+                    _unchecked_caveats.append(_authored.said(_wrote))
+            except Exception as exc:
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "the authored-text check is fail-open; the rows stand as they came back",
+                         counter="chat.authored_text", conn_id=connection_id)
+        # An answer with nothing in it says why (`answer/empty_period`, 2026-12-08): "revenue yesterday" read NULL at
+        # every door when the source's latest day was the day before; an approved metric whose filter matches nothing
+        # read NULL under "measured". The sentence is the answer; the empty cell is not shown as one.
+        _empty_said = None
+        if not result.error:
+            try:
+                from pramanyx.answer import empty_period as _empty
+                _empty_said = _empty.explain(
+                    db, final_sql, list(result.columns or []), list(result.rows or []), dialect=db.dialect,
+                    label=(_governed.label if _governed is not None else ""),
+                    filters=(list(_governed.filters) if _governed is not None else None),
+                    figure=lambda col, v: f"{_humanize_col(col)} {_fmt_value(col, v)}")
+                if _empty_said is not None:
+                    result.rows, result.row_count = [], 0
+                    _receipt(_empty_said.receipt())
+            except Exception as exc:
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "the empty-result sentence is best-effort; the result is shown as it came back",
+                         counter="chat.empty_period", conn_id=connection_id)
         # A finding the repair could not settle is said as what the answer counts — a fact beside the figures, never a
         # doubt ("This may not be right") over them.
         if _inspect_issues and not _inspect_settled:
@@ -3673,7 +3778,9 @@ def _answer_core(
             # A headline is a finding, and there is none: the rows are not what was asked for. The answer says that
             # where the finding would be, and why beside it (the `inspect_warning` below).
             _grounded_headline = NOT_AS_ASKED_HEADLINE
-        _rcpt["grounded"] = (_grounded_headline or "") != (answer.headline or "")
+        if _empty_said is not None:
+            _grounded_headline = _empty_said.sentence      # the sentence is the answer; no figure is claimed
+        _rcpt["grounded"] = (_grounded_headline or "") != (answer.headline or "") and _empty_said is None
         if _rcpt["grounded"]:
             _receipt({
                 "guard": "headline_grounding", "action": "rewrote_headline",
@@ -3802,7 +3909,8 @@ def _answer_core(
         # `doors` rides the frame that says the statement ran (GM-3); the web reads `columns` alone from it.
         emit("columns", {"columns": result.columns, "doors": list(result.doors or [])})
         emit("rows", {"rows": result.rows[:10000]})
-        _grounded_headline = sign_money(_apply_currency(written_figures(_grounded_headline), _cur_sym, _cur_codes),
+        _grounded_headline = sign_money(_apply_currency(written_figures(_as_read(
+            _grounded_headline, result.columns or [], result.rows or [])), _cur_sym, _cur_codes),
                                         result.columns or [], result.rows or [], _units)
         emit("headline", {"headline": _grounded_headline})
         if _not_as_asked is not None:
@@ -3878,6 +3986,9 @@ def _answer_core(
                 _guards.append(("flagged", "guard:measure_grain", "a measure may be summed at the wrong grain (per-unit vs per-line); caveated inline"))
             if _rcpt.get("id_arithmetic"):
                 _guards.append(("flagged", "guard:id_arithmetic", "a measure was multiplied by an id/key column; magnitude caveated inline"))
+            if _rcpt.get("unit_premise"):
+                _guards.append(("validated_by" if _rcpt["unit_premise"] == "removed" else "flagged",
+                                "guard:unit_premise", "; ".join(_unit_said)[:600]))
             if _rcpt.get("assumed"):
                 # The user's own "answer anyway" — a DISCLOSED assumption, recorded on
                 # the receipt so the reader can see what the answer rests on.
@@ -4108,7 +4219,8 @@ def _answer_core(
             # state a figure it has not seen. Kept only when every figure in it is in the rows (`_narrated_title`); the
             # cautions the guards wrote onto the headline ride on after it, so nothing they said is lost. Not over a
             # verdict the platform checked (not as asked) or a claim a guard qualified in place.
-            _held_back = _not_as_asked is not None or bool(_rcpt.get("narration_inversion"))
+            _held_back = (_not_as_asked is not None or bool(_rcpt.get("narration_inversion"))
+                          or _empty_said is not None)
             _titled = "" if (_held_back or _pa is None) else \
                 _narrated_title(_pa.headline, result.columns, result.rows, final_sql or "")
             _captions = {c for c in (getattr(_reading, "caption", ""), getattr(_typed, "caption", "")) if c}
@@ -4122,6 +4234,8 @@ def _answer_core(
             if _titled:
                 # as each guard appends its caution: the sentence without its full stop, then the tail
                 _tail = _caution_tail(_grounded_headline)
+                # a rate as its percent, a bucket's timestamp as its period (`answer.written.as_read`, 2026-12-08)
+                _titled = _as_read(_titled, result.columns or [], result.rows or [])
                 _titled = written_figures(_titled)    # "2850890.61 EUR" → "2,850,890.61 EUR" (LuxExperience, 2026-11-30)
                 _titled = sign_money(_titled, result.columns or [], result.rows or [], _units)
                 _grounded_headline = _apply_currency(_titled.rstrip(". ") if _tail else _titled, _cur_sym, _cur_codes) + _tail
@@ -4530,6 +4644,9 @@ async def _stream_converse(
                 # one's are kept, and offered under the turn's answer when the turn stood on that tool (below).
                 turn["followups"] = [str(q) for q in (_frame_payload.get("questions") or []) if str(q).strip()]
                 return
+            if (_frame_type == "guard_receipt" and _frame_payload.get("guard") == "unit_premise"
+                    and _frame_payload.get("action") == "rewrote_sql"):
+                turn["unit_premise"] = str(_frame_payload.get("caveat") or _frame_payload.get("detail") or "")
             if _frame_type in _CONVERSE_SUPPRESSED:
                 return
             if _frame_type == "sql":
@@ -4741,6 +4858,17 @@ async def _stream_converse(
                                    "before": answer[:500]})
             answer = ("I didn't reach an answer — I stopped while still working it out. What each step found is "
                       "above; asking again, or more narrowly, usually gets there.")
+        # A unit premise the data disproved this turn is not restated in the answer's own words (`sql/unit_scale`,
+        # 2026-12-08: the figure came back undivided with its caveat, and the prose still said "1,341,238.80 cents …
+        # requires dividing by 100").
+        if turn.get("unit_premise"):
+            from pramanyx.sql.unit_scale import without_the_premise
+            _plain = without_the_premise(answer, turn["unit_premise"])
+            if _plain != answer:
+                emit("guard_receipt", {"guard": "unit_premise", "action": "rewrote_headline",
+                                       "detail": "the answer's own words restated the unit the data disproved; "
+                                                 "those sentences were taken out", "before": answer[:500]})
+                answer = _plain
         # Every other number this turn shows the user came from a result set; until
         # now the sentence above them did not, and nothing compared the two. A model
         # that writes a plausible table the rows do not contain is the one failure the
@@ -6224,6 +6352,34 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
         yield _sse("error", _error_event(message=_part.refused, reason="not_held"))
         return
 
+    # A source the question names that an answer here cannot read is said (`agent/source_scope`, 2026-12-08): "theLook
+    # vs LuxExperience", asked on theLook, was a chart of theLook alone under a two-source title. Before any model is
+    # asked, at every depth: the sentence says which source, why, and that nothing was compared.
+    try:
+        from pramanyx.agent.source_scope import said as _unreachable_said
+        _out_of_reach = await asyncio.to_thread(_unreachable_said, req.question, conn_id)
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "ask: the source-scope check is fail-open; the question is answered on its connection",
+                 counter="ask.source_scope", conn_id=conn_id)
+        _out_of_reach = ""
+    if _out_of_reach:
+        yield _sse("mode", {"query_mode": "final_text"})
+        yield _sse("guard_receipt", {"guard": "source_scope", "action": "not_answered", "detail": _out_of_reach})
+        yield _sse("headline", {"headline": _out_of_reach})
+        try:
+            _scope_inv = await asyncio.to_thread(
+                lambda: save_chat_turn(question=req.question, connection_id=conn_id, headline=_out_of_reach[:2000],
+                                       sql="", session_id=req.session_id or "", columns=[], rows=[], chart_type="none",
+                                       tables_used=[], intent="", approach=[], canvas_id=req.canvas_id))
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "ask: an out-of-reach turn's save is best-effort; the sentence was already streamed",
+                     counter="ask.source_scope_save", conn_id=conn_id)
+            _scope_inv = ""
+        yield _sse("done", {"inv_id": _scope_inv, "has_receipt": False})
+        return
+
     # I4 — if this turn is the user ANSWERING a clarify (a reading chosen from the chips),
     # crystallize that choice into the Ambiguity Ledger (source=user) BEFORE we answer, so the
     # resolution is an authoritative prior on this turn and every future one — the class never
@@ -7588,7 +7744,7 @@ def _staged_proposal_parts(trace_id: str) -> list[dict]:
             for p in proposals_for_trace(trace_id)]
 
 
-from pramanyx.answer.written import written_figures  # noqa: E402 — re-exported: the routers' answers use it
+from pramanyx.answer.written import as_read as _as_read, written_figures  # noqa: E402 — re-exported: the routers' answers use it
 _FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
@@ -7651,7 +7807,8 @@ def figures_as_written(text: str, columns: list, rows: list, units: Optional[dic
     a bare cell of a money column with that column's sign, the dataset's confirmed currency. The narrative and each
     "What stands out" line go through it (theLook's canvas, 2026-11-30: the title said "$48,281.45" and the line beneath
     "Swim ranks fifth at 24397.24"); the coworker draws the same lines from the same event."""
-    return sign_money(_apply_currency(written_figures(text), sym, codes), columns, rows, units)   # the headline's order
+    return sign_money(_apply_currency(written_figures(_as_read(text, columns, rows)), sym, codes),
+                      columns, rows, units)   # the headline's order
 
 
 def _turn_to_ui_messages(t: dict) -> list[dict]:
@@ -7706,8 +7863,11 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
                 f"This question was already being analysed{f' (run {rid})' if rid else ''}, so it was handed that run "
                 "rather than analysed twice.")})
         elif status != "complete":
+            # why it stopped and what it had finished, in its own record's words (2026-12-08) — else that nothing said
+            why = " ".join(str(t.get("error") or "").split())
             parts.append({"type": "data-error", "data": {
-                "message": f"This deep analysis ended as {status} — {UNCERTAIN_RESULT}.",
+                "message": (f"This deep analysis ended as {status}: {why}" if why
+                            else f"This deep analysis ended as {status} — {UNCERTAIN_RESULT}."),
             }})
         parts.extend(envelope)
         return [

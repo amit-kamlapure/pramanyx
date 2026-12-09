@@ -2626,10 +2626,23 @@ def _apply_no_usable_data_floor(synth, phases: list, intake_data: dict,
     synth.recommendations = []
     _ml = (intake_data or {}).get("metric_label") or "the requested metric"
     synth.headline = f"{NO_DATA_HEADLINE_PREFIX}{_ml} could not be analyzed"
+    # The honest verdict ALONE (2026-12-08): the model's own summary used to be appended and cut at 600 characters, and
+    # its bottom line left standing — so a run whose every query failed read "Data unavailable …" and then "Bottom
+    # line: the shift is consistent with routine variation", its summary ending mid-sentence. Nothing was measured, so
+    # nothing a model wrote about the measure is kept: not its summary, not its bottom line, not its size of change.
+    tried = [f for f in all_f if f.get("sql")]
+    failed = [f for f in tried if f.get("error")]
     synth.executive_summary = (
         "Every diagnostic query failed or returned zero rows, so no cause can be "
-        "attributed and no recommendation can be made. " + (synth.executive_summary or "")
-    ).strip()[:600]
+        "attributed and no recommendation can be made."
+        + (f" {len(tried)} statement{'s' if len(tried) != 1 else ''} ran: {len(failed)} failed and "
+           f"{len(tried) - len(failed)} returned no rows." if tried else " No statement ran."))
+    for _field, _said in (("closing_summary", "Nothing was measured, so nothing is concluded — not a cause, and not "
+                                              "that nothing changed."), ("total_change_label", "")):
+        try:
+            setattr(synth, _field, _said)
+        except (AttributeError, ValueError):          # a report shape without the field has nothing to take back
+            pass
     return True
 
 
@@ -5824,7 +5837,10 @@ def _detect_unit_conversion(sql: str) -> Optional[str]:
         return None
     m = _UNIT_CONVERSION_RE.search(sql)
     if not m:
-        return None
+        # SAFE_DIVIDE(SUM(x), 100) · DIV(x, 100): the same claim in a function's clothes (`sql/unit_scale`)
+        from pramanyx.sql.unit_scale import rescales_by_words
+        found = rescales_by_words(sql)
+        return (found[0].column or None) if found else None
     col = (m.group(1) or m.group(3) or "").split(".")[-1].strip()
     return col or None
 
@@ -5876,7 +5892,12 @@ def _unit_conversion_disproved(conn, connection_id: str, metric_table: str, col:
         vals = [float(v) for v in row
                 if isinstance(v, (int, float)) or (isinstance(v, str) and v.replace(".", "", 1).isdigit())]
         # col == a*b for (nearly) every row — same unit as its factors
-        return any(v >= 0.999 for v in vals)
+        if any(v >= 0.999 for v in vals):
+            return True
+        # …or its own values carry fractions, which a whole number of cents never does (`sql/unit_scale`)
+        from pramanyx.sql.unit_scale import stored_in_base_units
+        from pramanyx.tools.profile_cache import column_profile
+        return bool(stored_in_base_units(conn, connection_id, ref, col, column_profile)[0])
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "unit-conversion probe is best-effort (unproven conversion is "
@@ -5884,7 +5905,17 @@ def _unit_conversion_disproved(conn, connection_id: str, metric_table: str, col:
         return False
 
 
-_STRIP_CONVERSION_RE = re.compile(r"\s*(?:/\s*(?:100|1000)(?:\.0+)?|\*\s*0?\.0*1)\b")
+class _StripConversion:
+    """The deep path's strip, by the one reading every path shares (`sql/unit_scale`): ``/ 100`` and ``* 0.01`` as
+    before, and now the function forms a planner writes on BigQuery — ``SAFE_DIVIDE(SUM(x), 100)`` (2026-12-08)."""
+
+    @staticmethod
+    def sub(_repl: str, sql: str) -> str:
+        from pramanyx.sql.unit_scale import strip_words
+        return strip_words(sql)
+
+
+_STRIP_CONVERSION_RE = _StripConversion()
 
 
 def _is_substitutable_metric_sql(sql: str) -> bool:

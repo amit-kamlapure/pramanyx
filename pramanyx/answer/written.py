@@ -106,3 +106,104 @@ def written_report(report: dict) -> dict:
                     if isinstance(f.get(k), str):
                         f[k] = written_figures(f[k])
     return report
+
+
+# ── a rate read as a percent, a period read as its name (2026-12-08) ────────────────────────────────────────────────
+
+#: A column that holds a share of a whole, by its name.
+RATE_COLUMN = re.compile(r"rate|percent|pct|share|ratio|_of_total|conversion", re.I)
+_FRACTION = re.compile(r"(?<![\w.,$€£¥₹₩])(0?\.\d{2,})(?!\d|\s?%|\s?percent|\w)")
+_MIDNIGHT = re.compile(r"\b((?:19|20)\d{2})-(\d{2})-(\d{2})[ T]00:00:00(?:\.0+)?(?:\s?(?:\+00(?::?00)?|Z|UTC))?(?![\d:])")
+_MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+                "November", "December")
+
+
+def _float(v):
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def rate_columns(columns: list, rows: list) -> list[int]:
+    """The columns that hold a share written as a fraction: named like one, and every figure in them between 0 and 1."""
+    out = []
+    for i, c in enumerate(columns or []):
+        if not RATE_COLUMN.search(str(c)):
+            continue
+        vals = [f for r in (rows or [])[:500] if i < len(r) and (f := _float(r[i])) is not None]
+        if vals and all(0.0 <= v <= 1.0 for v in vals) and any(0.0 < v < 1.0 for v in vals):
+            out.append(i)
+    return out
+
+
+def percent(value: float, places: int = 2) -> str:
+    """A fraction as a reader reads a rate: 0.1285 → "12.85%", 0.13 → "13%"."""
+    return f"{value * 100:.{places}f}".rstrip("0").rstrip(".") + "%" if places else f"{value * 100:.0f}%"
+
+
+def rates_as_percent(text: str, columns: list, rows: list) -> str:
+    """A rate an answer's sentence states as a fraction, written as the percent its table shows: "Pants had the highest
+    return rate at 0.1285" → "… at 12.85%" (the Ask panel, 2026-12-08: the headline said 0.1285 and the grid 12.9%).
+    Only a figure that IS a cell of a rate column of this answer — any other decimal is left as written."""
+    idx = rate_columns(columns, rows)
+    if not text or not idx:
+        return text
+    cells = [f for r in (rows or [])[:500] for i in idx if i < len(r) and (f := _float(r[i])) is not None]
+
+    def put(m: "re.Match") -> str:
+        raw = m.group(1)
+        places = len(raw.split(".", 1)[1])
+        v = float(raw)
+        if not any(round(c, places) == round(v, places) for c in cells):
+            return m.group(0)
+        return percent(v, max(0, places - 2))
+    return _FRACTION.sub(put, text)
+
+
+def period_label(year: int, month: int, day: int, grain: str = "day") -> str:
+    if grain == "year":
+        return str(year)
+    if grain == "quarter":
+        return f"Q{(month - 1) // 3 + 1} {year}"
+    if grain == "month":
+        return f"{_MONTH_NAMES[month - 1]} {year}"
+    return f"{day} {_MONTH_NAMES[month - 1]} {year}"
+
+
+def bucket_grain(rows: list) -> str:
+    """What the midnight timestamps of an answer's rows are buckets of: every one a first of the month → months (all in
+    January, with two or more → years; three or more all on a quarter's first month → quarters); else days."""
+    seen = []
+    for r in (rows or [])[:500]:
+        for cell in r or []:
+            m = _MIDNIGHT.fullmatch(str(cell).strip()) if isinstance(cell, str) or cell is not None else None
+            if m:
+                seen.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+    if not seen or any(d != 1 for _y, _m, d in seen):
+        return "day"
+    months = {m for _y, m, _d in seen}
+    distinct = set(seen)
+    if months == {1} and len(distinct) >= 2:
+        return "year"
+    if months <= {1, 4, 7, 10} and len(distinct) >= 3 and len(months) >= 2:
+        return "quarter"
+    return "month"
+
+
+def periods_as_written(text: str, rows: list | None = None) -> str:
+    """A bucket's timestamp in an answer's sentence written as the period it is: "2024-12-01 00:00:00+00:00 has the
+    highest revenue" → "December 2024 has the highest revenue" (the Data Canvas, 2026-12-08). The grain is read off
+    the answer's own rows (`bucket_grain`); with none, a midnight timestamp is its day."""
+    if not text or not _MIDNIGHT.search(text):
+        return text
+    grain = bucket_grain(rows or [])
+    if grain == "day" and not rows:
+        hits = [(int(m.group(2)), int(m.group(3))) for m in _MIDNIGHT.finditer(text)]
+        grain = "month" if hits and all(d == 1 for _m, d in hits) else "day"
+    return _MIDNIGHT.sub(lambda m: period_label(int(m.group(1)), int(m.group(2)), int(m.group(3)), grain), text)
+
+
+def as_read(text: str, columns: list, rows: list) -> str:
+    """Both: a rate as its percent, a bucket as its period."""
+    return periods_as_written(rates_as_percent(text, columns, rows), rows)

@@ -1128,6 +1128,9 @@ export interface Metric {
    *  older client of the list. */
   measurable?: boolean | null;
   measurable_why?: string | null;
+  /** What its figures said when they were last read, within the hour (`metric_gates`): `ok` false with reason
+   *  `no_figures` — approved, and no month of its own data has a figure. Absent when its figures were not read. */
+  figure_check?: { ok: boolean | null; reason?: string; why: string } | null;
   /** Arc OC-3 — the entity whose objects it measures, confirmed by a person through its own door
    *  (`confirmMetricEntity`); never sent with an edit, which keeps it. */
   entity?: string | null;

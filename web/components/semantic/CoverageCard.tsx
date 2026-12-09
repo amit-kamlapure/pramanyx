@@ -71,12 +71,14 @@ export function gateLine(gates: Record<string, CoverageGate>): string {
     .filter(Boolean).join(" — ");
 }
 
-export function CoverageCard({ connId, schema, rows, onAdopted }: {
+export function CoverageCard({ connId, schema, rows, onAdopted, onFiguresRead }: {
   connId: string;
   schema?: string;
   /** The catalogue's rows — what each area's adopt door adopts. */
   rows: CatalogueMetric[];
   onAdopted: () => void;
+  /** The approved metrics' figures were just read: the list beside this card can now say which have none. */
+  onFiguresRead?: () => void;
 }) {
   const [coverage, setCoverage] = useState<MetricCoverage | undefined>(undefined);
   const [error, setError] = useState("");
@@ -98,7 +100,7 @@ export function CoverageCard({ connId, schema, rows, onAdopted }: {
       setError("");
       if (!figures && got.areas.some(a => a.state === "unchecked")) {
         setReading(true);
-        try { setCoverage(await getMetricCoverage(connId, schema, true)); } finally { setReading(false); }
+        try { setCoverage(await getMetricCoverage(connId, schema, true)); onFiguresRead?.(); } finally { setReading(false); }
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

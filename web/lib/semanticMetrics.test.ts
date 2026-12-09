@@ -90,6 +90,24 @@ describe("where one row stands", () => {
     expect(standingOf(row(), metric())).toBe("no_date");
   });
 
+  it("an approved metric whose figures were read and are empty in every month is not measured, and says so", () => {
+    // theLook's Cart-to-order conversion rate filtered a value the data does not hold, read NULL for every period, and
+    // wore "✓ measured" (the audit, 2026-12-08).
+    const why = "it has no figure in any of the last 6 months of its own data";
+    const cart = metric({ ...dated, name: "cart_rate", label: "Cart rate", measurable: true,
+                          figure_check: { ok: false, reason: "no_figures", why } });
+    expect(standingOf(row({ name: "cart_rate" }), cart)).toBe("no_figure");
+    // a constant figure is the gate's other refusal, not this one; unread stays measured, as before
+    expect(standingOf(row(), metric({ ...dated, figure_check: { ok: false, reason: "reads_constant", why: "x" } }))).toBe("measured");
+    expect(standingOf(row(), metric({ ...dated, figure_check: null }))).toBe("measured");
+    const placed = place([row({ name: "cart_rate", label: "Cart rate" })], [cart]);
+    expect(figures(placed)).toMatchObject({ approved: 1, measured: 0, noFigure: 1 });
+    const chip = standingChip(placed[0]);
+    expect(chip.tone).toBe("amber");
+    expect(chip.text).toBe("no figure");
+    expect(chip.title).toContain(why);
+  });
+
   it("a date on a table the SQL does not read is not measured, and says so — the server read it", () => {
     // Gross Margin % stood as "✓ measured" for two days (2026-10-15) with its date on `orders`, a table its
     // statement never read.
