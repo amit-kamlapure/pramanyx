@@ -1860,9 +1860,35 @@ def purge_ids(inv_ids: list[str]) -> int:
     return n
 
 
-def list_investigations(limit: int = 50, *, asked_by: str = "") -> list[dict]:
+#: The statuses of a run that ended without an answer — the run list's "Didn't finish".
+UNFINISHED_STATUSES: tuple[str, ...] = ("failed", "timed_out", "interrupted", "cancelled")
+#: What ``list_investigations(kind=...)`` takes: every run, the deep analyses only, or the conversations only.
+RUN_KINDS: tuple[str, ...] = ("", "investigation", "chat")
+
+
+def _like(text: str) -> str:
+    """A LIKE pattern matching ``text`` anywhere, its own ``%`` and ``_`` taken literally (escaped with ``\\``)."""
+    t = (text or "").strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{t}%"
+
+
+def list_investigations(limit: int = 50, *, asked_by: str = "", offset: int = 0, kind: str = "", q: str = "",
+                        status: str = "", connection_ids: Optional[set] = None) -> list[dict]:
     """Return summary rows newest-first, collapsing chat turns into one item per session. ``asked_by`` keeps the rows
-    one person asked (group conversations, 2026-11-17: a person's own coworker lists their own questions)."""
+    one person asked (group conversations, 2026-11-17: a person's own coworker lists their own questions).
+
+    Every run, not a window of them (R7b, 2026-12-09: the run list read the newest 50 of 1,930 and searched only those,
+    so a real run of 1 December answered "No run matches."): ``offset`` pages, and the filters narrow in SQL, before the
+    page is cut — ``kind`` (``investigation`` / ``chat``), ``q`` (words in the question, the answer's headline or the
+    run's id; a conversation matches when any of its turns does), ``status`` (``unfinished``: ended without an answer —
+    a conversation turn is never one) and ``connection_ids`` (a workspace's connections; an empty set holds nothing).
+    Each part is read to ``offset + limit`` rows and the merge is cut, so a page is the same page however the parts
+    interleave."""
+    if kind not in RUN_KINDS:
+        raise ValueError(f"kind must be one of {RUN_KINDS}")
+    if connection_ids is not None and not connection_ids:
+        return []
+    upto = max(0, int(offset)) + max(0, int(limit))
     c = _conn()
     ensure_once(c, _ensure_schema)
 
@@ -1873,23 +1899,43 @@ def list_investigations(limit: int = 50, *, asked_by: str = "") -> list[dict]:
     _org, _op = (" AND org_id = ?", [current_org_id()]) if require_identity_enabled() else ("", [])
     if asked_by:
         _org, _op = _org + " AND asked_by = ?", [*_op, _clean_person(asked_by)]
+    if connection_ids is not None:
+        ids = sorted(connection_ids)
+        _org, _op = _org + f" AND connection_id IN ({','.join('?' * len(ids))})", [*_op, *ids]
+    _q, _qp = "", []
+    if (q or "").strip():
+        pat = _like(q)
+        _q = (" AND (LOWER(COALESCE(question, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(headline, '')) LIKE ? ESCAPE '\\'"
+              " OR LOWER(id) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(session_id, '')) LIKE ? ESCAPE '\\')")
+        _qp = [pat, pat, pat, pat]
+    _st, _sp = "", []
+    if status == "unfinished":
+        _st, _sp = f" AND status IN ({','.join('?' * len(UNFINISHED_STATUSES))})", list(UNFINISHED_STATUSES)
+    elif status:
+        raise ValueError("status must be '' or 'unfinished'")
+    chats = kind != "investigation" and not status   # a conversation's turn always completes
 
     # Non-chat rows (investigations)
-    inv_rows = c.execute(
+    inv_rows = [] if kind == "chat" else c.execute(
         f"""SELECT id, question, connection_id, canvas_id, started_at, completed_at,
                   status, hypothesis_count, query_count, headline,
                   COALESCE(kind, 'investigation') as kind,
                   NULL as session_id, COALESCE(agent_id, '') as agent_id,
                   COALESCE(handed_to, '') as handed_to
            FROM investigations
-           WHERE (kind IS NULL OR kind = 'investigation'){_org}
+           WHERE (kind IS NULL OR kind = 'investigation'){_org}{_q}{_st}
            ORDER BY started_at DESC
            LIMIT ?""",
-        (*_op, limit),
+        (*_op, *_qp, *_sp, upto),
     ).fetchall()
 
-    # Chat turns grouped by session_id
-    session_rows = c.execute(
+    # Chat turns grouped by session_id — a session matches a search when any of its turns does
+    _having = ""
+    if _q:
+        _having = (" HAVING SUM(CASE WHEN LOWER(COALESCE(question, '')) LIKE ? ESCAPE '\\'"
+                   " OR LOWER(COALESCE(headline, '')) LIKE ? ESCAPE '\\' OR LOWER(session_id) LIKE ? ESCAPE '\\'"
+                   " THEN 1 ELSE 0 END) > 0")
+    session_rows = [] if not chats else c.execute(
         f"""SELECT
                session_id as id,
                MIN(question) as question,
@@ -1906,28 +1952,91 @@ def list_investigations(limit: int = 50, *, asked_by: str = "") -> list[dict]:
                COALESCE(MAX(agent_id), '') as agent_id
            FROM investigations
            WHERE kind = 'chat' AND session_id IS NOT NULL AND session_id != ''{_org}
-           GROUP BY session_id, connection_id
-           ORDER BY started_at DESC""",
-        (*_op,),
+           GROUP BY session_id, connection_id{_having}
+           ORDER BY started_at DESC
+           LIMIT ?""",
+        (*_op, *(_qp[:3] if _q else []), upto),
     ).fetchall()
 
     # Also pick up legacy chat rows without a session_id (treat each as own session)
-    legacy_rows = c.execute(
+    legacy_rows = [] if not chats else c.execute(
         f"""SELECT id, question, connection_id, started_at, completed_at,
                   'complete' as status, 0 as hypothesis_count, 1 as query_count,
                   headline, 'chat' as kind, id as session_id, canvas_id,
                   COALESCE(agent_id, '') as agent_id
            FROM investigations
-           WHERE kind = 'chat' AND (session_id IS NULL OR session_id = ''){_org}
-           ORDER BY started_at DESC""",
-        (*_op,),
+           WHERE kind = 'chat' AND (session_id IS NULL OR session_id = ''){_org}{_q}
+           ORDER BY started_at DESC
+           LIMIT ?""",
+        (*_op, *_qp, upto),
     ).fetchall()
 
     c.close()
 
     combined = [dict(r) for r in list(inv_rows) + list(session_rows) + list(legacy_rows)]
-    combined.sort(key=lambda r: r.get("started_at", ""), reverse=True)
-    return combined[:limit]
+    combined.sort(key=lambda r: r.get("started_at") or "", reverse=True)
+    return combined[max(0, int(offset)):upto]
+
+
+def count_investigations(*, asked_by: str = "", q: str = "", connection_ids: Optional[set] = None) -> dict:
+    """The true totals of what :func:`list_investigations` lists under the same filters — every run, never a page of
+    them (R7b: "Didn't finish 0" sat over 84 runs that had not, because it was counted on the newest 50).
+
+    ``runs`` (a conversation is one run), ``deep`` and ``chat``; ``unfinished``, ``running`` and ``paused``; ``questions``
+    — the runs folded the way the run list folds them, by kind, connection and the question as ASKED (a scheduled run's
+    code-written grounding stripped, `automations.temporal.ask_of`); and ``since``, the oldest run's start."""
+    from pramanyx.automations.temporal import ask_of
+    rows = list_investigations(limit=10**9, asked_by=asked_by, q=q, connection_ids=connection_ids)
+    folded = {(("chat" if r.get("kind") == "chat" else "investigation"), r.get("connection_id") or "",
+               _normalize_question(ask_of(str(r.get("question") or "")))) for r in rows}
+    statuses = [str(r.get("status") or "") for r in rows]
+    deep = sum(1 for r in rows if r.get("kind") != "chat")
+    return {
+        "runs": len(rows), "deep": deep, "chat": len(rows) - deep, "questions": len(folded),
+        "unfinished": sum(1 for s in statuses if s in UNFINISHED_STATUSES),
+        "running": statuses.count("running"), "paused": statuses.count("paused"),
+        "since": min((str(r.get("started_at") or "") for r in rows if r.get("started_at")), default=""),
+    }
+
+
+def deep_runs_with_recommendations(*, connection_ids: Optional[set] = None) -> tuple[list[dict], int]:
+    """``(runs, read)`` — every finished deep analysis whose report recommends something, newest first, each row the run
+    list's summary plus ``recommendations`` and ``recommended_actions`` as the report keeps them (the shape the Inbox
+    reads, `RecommendationInbox.readRecs`); ``read`` is how many finished deep analyses were looked at. Org-scoped like
+    :func:`list_investigations`; ``connection_ids`` keeps a workspace's (an empty set holds nothing). Reports that do
+    not name a recommendation are not parsed (the LIKE prefilter); a report that names the key with an empty list is
+    parsed and left out."""
+    if connection_ids is not None and not connection_ids:
+        return [], 0
+    c = _conn()
+    ensure_once(c, _ensure_schema)
+    from pramanyx.security.authz import require_identity_enabled
+    _w, _p = (" AND org_id = ?", [current_org_id()]) if require_identity_enabled() else ("", [])
+    if connection_ids is not None:
+        ids = sorted(connection_ids)
+        _w, _p = _w + f" AND connection_id IN ({','.join('?' * len(ids))})", [*_p, *ids]
+    base = f"FROM investigations WHERE (kind IS NULL OR kind = 'investigation') AND status = 'complete'{_w}"
+    read = int(c.execute(f"SELECT COUNT(*) {base}", _p).fetchone()[0] or 0)
+    rows = c.execute(
+        f"""SELECT id, question, connection_id, canvas_id, started_at, completed_at, status, headline,
+                   COALESCE(kind, 'investigation') as kind, report_json
+            {base} AND (report_json LIKE '%"recommendations"%' OR report_json LIKE '%"recommended_actions"%')
+            ORDER BY started_at DESC""", _p).fetchall()
+    c.close()
+    out: list[dict] = []
+    for r in rows:
+        row = dict(r)
+        try:
+            report = json.loads(row.pop("report_json") or "{}") or {}
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(report, dict):
+            continue
+        recs = report.get("recommendations") if isinstance(report.get("recommendations"), list) else []
+        acts = report.get("recommended_actions") if isinstance(report.get("recommended_actions"), list) else []
+        if recs or acts:
+            out.append({**row, "recommendations": recs, "recommended_actions": acts})
+    return out, read
 
 
 def list_investigations_for_session(session_id: str, limit: int = 50) -> list[dict]:

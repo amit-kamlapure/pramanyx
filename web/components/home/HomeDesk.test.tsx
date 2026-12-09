@@ -36,13 +36,13 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   getMetrics: vi.fn(async () => []),
 }));
 
-import { SCHEDULED_HEADER, type Analysis } from "@/lib/home";
+import { type Analysis } from "@/lib/home";
 import { forgetMe } from "@/lib/useMe";
 import { HomeDesk } from "./HomeDesk";
 
 const ANALYSES: Analysis[] = [
   { id: "r27", started_at: "2026-10-05T09:01:00Z", status: "complete", connection_id: "c1",
-    question: `${SCHEDULED_HEADER}\n\nWhat changed?`,
+    question: "What changed?", scheduled: true,   // as the run list returns a scheduled run (R7b)
     headline: "Revenue decreased 15.0% on September 27, 2026, alongside a 23.2% decline in average order value." },
   { id: "aug", started_at: "2026-10-05T21:16:00Z", status: "complete", connection_id: "c1", question: "Why did revenue move?",
     headline: "August 2026 Revenue Increased by 13.2% Driven by Search Traffic and Men's Department Growth" },

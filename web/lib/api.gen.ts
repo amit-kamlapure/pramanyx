@@ -2229,9 +2229,10 @@ export interface paths {
          *     reads them under one category vocabulary. An unknown category is a 400 rather than an
          *     empty list — "no events" and "that category does not exist" are different answers.
          *
-         *     Arc TC, TC-5 (`govern.justifications`, off by default): `since`/`until` bound the window
-         *     and `cursor` pages past the newest thousand — a position in the feed's own order, so a
-         *     page never shifts as events arrive. Off, those three are read by nothing.
+         *     `since`/`until` bound the window and `cursor` pages past the newest thousand — a position in the feed's own
+         *     order, so a page never shifts as events arrive. Always: they came with Arc TC-5 and were read only while the
+         *     organisation asked for a reason to read runs, a switch that says nothing about the feed (R7b, 2026-12-09: turning
+         *     it on silently unlocked the dates and the export, and off the export answered 404 "Not Found").
          */
         get: operations["get_audit_feed_audit_feed_get"];
         put?: never;
@@ -2251,9 +2252,9 @@ export interface paths {
         };
         /**
          * Export Audit Feed
-         * @description Arc TC, TC-5 (`govern.justifications`) — the feed's whole window as a file, streamed
-         *     page by page through the same cursor, with the same filters as the feed. Off: the answer
-         *     of a route that does not exist.
+         * @description The feed's whole window as a file, streamed page by page through the same cursor, with the same filters as the
+         *     feed. Served whatever the organisation's settings: the reason-to-read switch gates reading a run's payload and
+         *     exporting the ledger, never the audit feed (R7b).
          */
         get: operations["export_audit_feed_audit_feed_export_get"];
         put?: never;
@@ -10108,6 +10109,10 @@ export interface paths {
          *     connection belongs to that workspace are returned (data-path tenancy). ``mine`` keeps the caller's own questions
          *     (2026-11-17: a person's own coworker lists theirs, not everyone's); on an install without sign-in there is one
          *     person, and it changes nothing.
+         *
+         *     Pages over every run (R7b, 2026-12-09): ``offset`` with ``limit``, and ``kind`` / ``q`` / ``status`` narrow in the
+         *     store before the page is cut — a search reaches a run of any age, not the newest page. `GET /investigations/counts`
+         *     says how many there are under the same filters.
          */
         get: operations["get_investigations_investigations_get"];
         put?: never;
@@ -10119,6 +10124,28 @@ export interface paths {
          *     index; the runs' findings stay in the Record, which supersedes and never deletes. Returns a count summary of what was removed.
          */
         delete: operations["clear_investigations_investigations_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/investigations/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Investigation Counts
+         * @description How many runs there are — every one, under the list's own filters (``q`` searches as the list does): runs, deep
+         *     analyses, conversations, the questions they fold into, how many did not finish, run or wait now, and the oldest
+         *     run's start. The run list's figures are these, so a page of 50 never reads as the whole (R7b).
+         */
+        get: operations["get_investigation_counts_investigations_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10158,6 +10185,31 @@ export interface paths {
         };
         /** Get Indexed Ids */
         get: operations["get_indexed_ids_investigations_indexed_ids_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/investigations/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Recommendations
+         * @description The deep analyses that recommended something, newest first, each with its recommendations as its report keeps
+         *     them and what became of each (`playbook.outcomes`) — read in the store, over every deep analysis, not the newest
+         *     page of runs of any kind (R7b, 2026-12-09: the Inbox read the newest 20 runs, kept the deep ones — none that day —
+         *     and said "No recommendation in the newest 20 deep analyses" while 254 carried one). ``with_recommendations`` is how
+         *     many deep analyses carry one; ``deep_analyses`` how many finished deep analyses were read; ``runs`` holds the newest
+         *     ``limit`` of them, so a capped page says so.
+         */
+        get: operations["get_recommendations_investigations_recommendations_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10980,6 +11032,10 @@ export interface paths {
          *     and suggested edits, proposed synonyms, an import's candidates, answers marked wrong or unhelpful) and conflicts (a
          *     word meaning two things across areas, a question answered two ways). Busiest first; each row names its area's
          *     owners and the page it is decided on. A view over the stores that hold them — a source not read is named.
+         *
+         *     Kept for `REVIEW_KEPT_S` (R8): it reads a dozen stores — four seconds on theLook — and the Now page reads every
+         *     connection's on each visit. Never across a write this API served; a kept reading says when it was read
+         *     (``kept_said``).
          */
         get: operations["read_review_knowledge__connection_id__review_get"];
         put?: never;
@@ -33769,11 +33825,11 @@ export interface operations {
                 /** @description data_access | governance_change | action_decision | model_call | human_verdict | enforcement */
                 category?: string | null;
                 limit?: number;
-                /** @description govern.justifications: from this date or moment (ISO-8601), inclusive */
+                /** @description from this date or moment (ISO-8601), inclusive */
                 since?: string | null;
-                /** @description govern.justifications: before this date or moment, exclusive */
+                /** @description before this date or moment, exclusive */
                 until?: string | null;
-                /** @description govern.justifications: the `next_cursor` of the page before */
+                /** @description the `next_cursor` of the page before */
                 cursor?: string | null;
             };
             header?: never;
@@ -46895,6 +46951,10 @@ export interface operations {
                 limit?: number;
                 workspace_id?: string | null;
                 mine?: boolean;
+                offset?: number;
+                kind?: string;
+                q?: string;
+                status?: string;
             };
             header?: never;
             path?: never;
@@ -46926,6 +46986,39 @@ export interface operations {
         parameters: {
             query?: {
                 workspace_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_investigation_counts_investigations_counts_get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+                mine?: boolean;
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -47002,6 +47095,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    get_recommendations_investigations_recommendations_get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

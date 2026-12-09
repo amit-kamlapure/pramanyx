@@ -14,12 +14,14 @@
  * row — what an agent may do, what may be spent, the groups, identity, and the ledger's way out — including what is
  * recorded and not yet enforced.
  */
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 
 import { CARD, Card, Chip, Empty, HBars, Label, MUTED, NUM, ONE_LINE, Page, ROW, RULE } from "@/components/clarity/kit";
 import { Gate, useLoad } from "@/components/record/kit";
 import { TableActions } from "@/components/TableActions";
+import { ReasonToRead, rememberedReason } from "@/components/govern/ReasonToRead";
 import { Button } from "@/components/ui/button";
+import { ReasonRequired, downloadLedger } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { compactNumber, countNoun, formatCount, formatTableNumber, MONTHS_SHORT } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
@@ -412,15 +414,37 @@ export function PoliciesView({ onOpenSettings, onOpenSpend }: {
           </Gate>
         </Rule>
 
-        <Rule name="The ledger"
-          action={<a href={`${getApiBase()}/ledger/v1/export`} download="pramanyx-ledger.jsonl" className="aug-fs-sm"
-            style={{ color: "var(--blue4)", whiteSpace: "nowrap" }}>Download</a>}>
-          <div className="aug-fs-ui" style={SENTENCE}>
-            Leaves as one file of JSON lines: every claim, decision, outcome, inquiry and mission as it stands.
-          </div>
-          <div className="aug-fs-sm" style={{ ...MUTED, marginTop: 4 }}>The governance events of every audit sink are in the Spend page&apos;s feed.</div>
-        </Rule>
+        <LedgerRule />
       </section>
     </Page>
+  );
+}
+
+
+/** The ledger leaves as one file. When the organisation asks for a reason before a run's details are read, the export
+ *  asks "Why are you reading this?" in place, and the file is saved once it is given — never the refusal saved as the
+ *  file (R7b, 2026-12-09). */
+function LedgerRule() {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = (reason?: string) => {
+    setBusy(true);
+    setError(null);
+    downloadLedger(reason ?? (rememberedReason("ledger") || undefined))
+      .then(() => setAsking(false))
+      .catch(e => { if (e instanceof ReasonRequired) setAsking(true); else setError(String(e?.message || e)); })
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Rule name="The ledger"
+      action={<Button size="xs" variant="outline" disabled={busy} onClick={() => save()}>{busy ? "Preparing…" : "Download"}</Button>}>
+      <div className="aug-fs-ui" style={SENTENCE}>
+        Leaves as one file of JSON lines: every claim, decision, outcome, inquiry and mission as it stands.
+      </div>
+      <div className="aug-fs-sm" style={{ ...MUTED, marginTop: 4 }}>The governance events of every audit sink are in the Spend page&apos;s feed.</div>
+      {asking && <ReasonToRead subject="ledger" what="the ledger's export" onReason={r => save(r)} style={{ padding: "10px 0 0" }} />}
+      {error && <div role="alert" className="aug-fs-sm" style={{ color: "var(--red4)", marginTop: 4 }}>{error}</div>}
+    </Rule>
   );
 }

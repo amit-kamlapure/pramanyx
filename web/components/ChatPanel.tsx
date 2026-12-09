@@ -540,7 +540,8 @@ function DepthBanner({ turn, onRerun }: { turn: ChatTurn; onRerun: (depth: "quic
   // a change asked in the conversation is not re-run as an answer, nor read as a question; a turn the conversation
   // decided already chose its depth, and asking again at the other would reach the same conversation
   const change = turn.stagedProposals.length > 0;
-  const rerun = done && !overview && !change && !r.conversationDecided;
+  // …and a turn the uploaded documents answered (R7b) is the documents' answer at either depth: asking again would say it again
+  const rerun = done && !overview && !change && !r.conversationDecided && r.engine !== "documents";
   // Why the router chose this depth ("answering directly, as you asked") is the receipt's, under the answer's source —
   // never a line over the turn (the user, 2026-12-01, of the same words under the answer: "unnecessary & stupid").
   if (!r.subject && !r.downgradedFrom && !rerun) return null;

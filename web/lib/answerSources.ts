@@ -1,10 +1,11 @@
 /**
  * What an answer stood on, as the app's own pages to open beside the conversation: the metric's definition, the Definition a
- * person wrote, the spreadsheet it read, the ontology's object. Each page shows only that one thing.
+ * person wrote, the uploaded document it rests on, the spreadsheet it read, the ontology's object. Each page shows only
+ * that one thing.
  */
 import type { ReceiptSources } from "@/lib/api";
 
-export type SourceKind = "metric" | "definition" | "sheet" | "object" | "table";
+export type SourceKind = "metric" | "definition" | "document" | "sheet" | "object" | "table";
 
 export interface AnswerSource {
   key: string;
@@ -40,6 +41,11 @@ export function answerSources(read: ReceiptSources, connection: string, sheets: 
     ...read.definitions.map((term): AnswerSource => ({
       key: `definition:${term}`, kind: "definition", label: term, title: "A Definition this answer was given. Opens it.",
       page: `/definitions/${encodeURIComponent(term)}${on(connection)}`,
+    })),
+    ...(read.documents ?? []).map((d): AnswerSource => ({
+      key: `document:${d.id}`, kind: "document", label: d.name || d.id,
+      title: "An uploaded document this answer rests on. Opens what it says.",
+      page: `/documents/${encodeURIComponent(d.id)}?name=${encodeURIComponent(d.name || d.id)}`,
     })),
   ];
   for (const name of read.objects) {

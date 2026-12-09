@@ -364,6 +364,15 @@ def ask_of(question: str) -> str:
     return rest.strip() if stripped else (question or "")
 
 
+def is_scheduled_question(question: str) -> bool:
+    """True when the stored question opens with the code-written context `scheduled_grounding` puts in front of a
+    scheduled run's question — the one mark a schedule leaves on the run it starts. Read where the stored question is
+    still whole (the run list's `_as_asked` carries it as ``scheduled``); a reader of the list's stripped question tests
+    that field, since the words that said it are gone."""
+    head = (question or "").lstrip()
+    return head.startswith(OBSERVATION_HEADER) or head.startswith(PREVIOUS_REPORT_HEADER)
+
+
 def resolve_lag(effect_config: dict, learned_lag: Optional[int] = None) -> int:
     """The lag this dispatch observes at: a person's ``observation_lag_days`` on the step
     wins; otherwise the lag the platform LEARNED for the connection (idea 4 — the age after

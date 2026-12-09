@@ -146,7 +146,40 @@ describe("PoliciesView", () => {
 
     const identity = screen.getByRole("group", { name: "Identity" });
     expect(await within(identity).findByText(/every caller is treated as the owner/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Download" })).toHaveAttribute("download", "pramanyx-ledger.jsonl");
+    expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
+  });
+
+  it("the ledger's Download asks why when the organisation asks a reason, and saves the file once it is given (R7b)", async () => {
+    // the server's own refusal without a reason, as `govern/justifications.require_reason` writes it
+    const asked: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname === "/ledger/v1/export") {
+        asked.push(url.searchParams.get("reason") ?? "");
+        return url.searchParams.get("reason")
+          ? new Response("{\"kind\":\"claim\"}\n", { status: 200 })
+          : new Response(JSON.stringify({ detail: { refused: "reason_required", why: "Exporting the ledger needs a reason" } }),
+            { status: 422, headers: { "Content-Type": "application/json" } });
+      }
+      const body = ({ "/org-settings/agent-policy": POLICY, "/governance/caps": { caps: [] }, "/rbac/roles": ROLES,
+        "/rbac/assignments": [], "/rbac/me": { user_id: null, org_id: "default", roles: ["owner"] } } as Record<string, unknown>)[url.pathname];
+      return new Response(JSON.stringify(body ?? {}), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const saved = vi.fn(() => "blob:ledger");
+    Object.assign(URL, { createObjectURL: saved, revokeObjectURL: vi.fn() });
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});   // the browser's save
+    render(<Theme><PoliciesView onOpenSettings={() => {}} onOpenSpend={() => {}} /></Theme>);
+    fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+    const form = await screen.findByRole("form", { name: "Why are you reading this?" });
+    expect(form).toHaveTextContent("Your organisation asks for a reason before anyone reads the ledger's export");
+    expect(saved).not.toHaveBeenCalled();                     // the refusal is never saved as the file
+    fireEvent.change(within(form).getByRole("textbox", { name: "Your reason" }), { target: { value: "quarterly audit" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Read it" }));
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled());
+    expect(asked).toEqual(["", "quarterly audit"]);
+    expect(clicked).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("form", { name: "Why are you reading this?" })).toBeNull();
+    clicked.mockRestore();
   });
 
   it("a cap reads back as a sentence; a failed read says so on its own row", async () => {

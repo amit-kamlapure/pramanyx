@@ -538,11 +538,12 @@ function HomeScreen({
   useEffect(() => {
     // The whole recent list, not a five-row table: Home picks its lead, its question and its
     // standing questions from it (`components/home/HomeDesk.tsx`). Workspace-scoped, so it
-    // runs without a connection too.
+    // runs without a connection too. The newest 200, not the list's default 50: a day of scheduled metric
+    // conversations pushed the daily run and a person's third ask out of 50 (R7b, 2026-12-09).
     if (!ready) return;
     let alive = true;
     setRecentErr(null);
-    fetch(`${getApiBase()}/investigations${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`)
+    fetch(`${getApiBase()}/investigations?limit=200${workspaceId ? `&workspace_id=${encodeURIComponent(workspaceId)}` : ""}`)
       .then(r => { if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); })
       .then(d => { if (alive) setRecentInvs(Array.isArray(d) ? d : []); })
       .catch(e => { if (alive) setRecentErr(e instanceof Error ? e.message : "it could not be reached"); });

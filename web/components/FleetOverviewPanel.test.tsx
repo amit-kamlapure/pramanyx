@@ -40,8 +40,11 @@ vi.mock("@/lib/api", async importOriginal => ({
   getActivityEvents: spy("getActivityEvents"),
   getTraces: spy("getTraces"),
   getTrace: spy("getTrace"),
-  // The run list and one run's phases, stubbed as `runs` and `phases`.
+  // The run list and one run's phases, stubbed as `runs` and `phases`; the deep runs are asked of the store by kind, and
+  // their total comes from the run list's counts (R7b).
   getInvestigationsList: spy("runs"),
+  getRunsPage: spy("runs"),
+  getRunCounts: spy("runCounts"),
   getInvestigationGraph: spy("phases"),
 }));
 
@@ -145,6 +148,7 @@ beforeEach(() => {
   stubs.getTraces = () => Promise.resolve({ measured: true, recording: true, traces: [], total: 2_478, scanned_events: 4_000 });
   stubs.getTrace = () => Promise.resolve(null);
   stubs.runs = () => Promise.resolve([]);
+  stubs.runCounts = () => Promise.resolve({ runs: 0, deep: 0, chat: 0, questions: 0, unfinished: 0, running: 0, paused: 0, since: "" });
   stubs.phases = () => Promise.resolve(null);
   streams.length = 0;
 });
@@ -436,6 +440,16 @@ describe("the deep runs, by their question", () => {
     await vi.waitFor(() => expect(calls.getTrace?.[0]?.[0]).toBe("f7a6d188"));
     // The log holds none under that id either: said, not "select a trace".
     expect(await within(row).findByText("The log holds no trace under this id.")).toBeInTheDocument();
+  });
+
+  it("asks the store for deep runs and says the page is the newest of all of them (R7b: it showed 2 of 580)", async () => {
+    stubs.runs = () => Promise.resolve([deepRun("f7a6d188", "What is causing delivery delays?", "2026-10-10T08:21:22Z")]);
+    stubs.runCounts = () => Promise.resolve({ runs: 1930, deep: 580, chat: 1350, questions: 300, unfinished: 84, running: 0,
+      paused: 0, since: "" });
+    mount();
+    const card = await screen.findByTestId("ao-deep-runs");
+    expect(await within(card).findByTestId("ao-deep-runs-window")).toHaveTextContent("the newest 1 of 580 deep runs");
+    expect((calls.runs ?? []).at(-1)?.[1]).toEqual({ kind: (await import("@/lib/api")).DEEP_RUN_KIND });
   });
 
   it("says a failed read of the deep runs, never that there are none", async () => {

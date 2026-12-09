@@ -26,7 +26,7 @@
 import { pressKeys } from "@/lib/pressable";
 import React, { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  deleteUsageCap, downloadAuditFeed, getAuditFeed, getConnections, getCostSql, getOrgAllows, getRouteMix,
+  deleteUsageCap, downloadAuditFeed, getAuditFeed, getConnections, getCostSql, getRouteMix,
   getUsageCaps, getUsageReport, getUsageSummary, putUsageCap,
   type AuditFeedEvent, type UsageCap, type UsageCapsResponse, type UsageReport, type UsageSummary,
 } from "@/lib/api";
@@ -431,9 +431,6 @@ function GovernanceCard() {
   const [full, setFull] = useState(false);
   const [focus, setFocus] = useState<Focus | null>(null);
   const [shown, setShown] = useState<AuditFeedEvent[] | null>(null);
-  // Arc TC, TC-5 — while the organisation asks for a reason to read runs (its setting since 2026-10-28), the full
-  // feed takes dates and exports its whole window from the server. A setting that cannot be read leaves both out.
-  const [windowed, setWindowed] = useState(false);
 
   const read = useCallback(() => {
     setErr(null);
@@ -443,7 +440,6 @@ function GovernanceCard() {
     read();
     // Names a connection on a folded row; a read that fails leaves the name out, never the row.
     getConnections().then(cs => setNames(new Map(cs.map(c => [c.id, c.name])))).catch(() => setNames(new Map()));
-    getOrgAllows().then(a => setWindowed(!!a.reason_to_read_runs?.allowed)).catch(() => setWindowed(false));
   }, [read]);
 
   const events = useMemo(() => feed?.events ?? [], [feed]);
@@ -489,7 +485,7 @@ function GovernanceCard() {
           </div>
         ))}
       {full && feed && (
-        <FullFeed base={events} categories={feed.categories} focus={focus} windowed={windowed}
+        <FullFeed base={events} categories={feed.categories} focus={focus}
           onClearFocus={() => setFocus(null)} onRows={setShown} />
       )}
     </section>
@@ -564,8 +560,8 @@ function FeedRow({ ev }: { ev: AuditFeedEvent }) {
  *  SERVER filter (the endpoint rejects an unknown one rather than answering empty); event, actor
  *  and search narrow the fetched window in memory — which is why the count says how many of how
  *  many, rather than presenting a slice as the whole. */
-function FullFeed({ base, categories, focus, windowed = false, onClearFocus, onRows }: {
-  base: AuditFeedEvent[]; categories: string[]; focus: Focus | null; windowed?: boolean;
+function FullFeed({ base, categories, focus, onClearFocus, onRows }: {
+  base: AuditFeedEvent[]; categories: string[]; focus: Focus | null;
   onClearFocus: () => void; onRows: (rows: AuditFeedEvent[]) => void;
 }) {
   const [category, setCategory] = useState("");
@@ -576,12 +572,13 @@ function FullFeed({ base, categories, focus, windowed = false, onClearFocus, onR
   const [sort, setSort] = useState<FeedSort>({ key: "at", desc: true });
   const [err, setErr] = useState("");
   const [attempt, setAttempt] = useState(0);
-  // TC-5: a first and last day, read by the server; "more" when the window holds more than one read.
+  // TC-5: a first and last day, read by the server; "more" when the window holds more than one read. Always offered,
+  // as is the export: until R7b (2026-12-09) both waited on the reason-to-read switch, which says nothing about them.
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [more, setMore] = useState(false);
   const [exportErr, setExportErr] = useState("");
-  const dated = windowed && Boolean(from || to);
+  const dated = Boolean(from || to);
   const serverRead = Boolean(category) || dated;
 
   useEffect(() => {
@@ -647,14 +644,10 @@ function FullFeed({ base, categories, focus, windowed = false, onClearFocus, onR
         </SelectField>
         <Input variant="soft" style={{ ...field, width: 220 }} value={q} onChange={e => setQ(e.target.value)}
           placeholder="Search summary, event, actor…" aria-label="Search the feed" data-testid="feed-search" />
-        {windowed && (
-          <>
-            <Input type="date" variant="soft" style={{ ...field, width: 150 }} value={from} max={to || undefined}
-              onChange={e => setFrom(e.target.value)} aria-label="From" title="From this day" data-testid="feed-since" />
-            <Input type="date" variant="soft" style={{ ...field, width: 150 }} value={to} min={from || undefined}
-              onChange={e => setTo(e.target.value)} aria-label="To" title="To this day, inclusive" data-testid="feed-until" />
-          </>
-        )}
+        <Input type="date" variant="soft" style={{ ...field, width: 150 }} value={from} max={to || undefined}
+          onChange={e => setFrom(e.target.value)} aria-label="From" title="From this day" data-testid="feed-since" />
+        <Input type="date" variant="soft" style={{ ...field, width: 150 }} value={to} min={from || undefined}
+          onChange={e => setTo(e.target.value)} aria-label="To" title="To this day, inclusive" data-testid="feed-until" />
         {(category || kind || actor || q || from || to) && (
           <Button size="xs" variant="ghost"
             onClick={() => { setCategory(""); setKind(""); setActor(""); setQ(""); setFrom(""); setTo(""); }}>
@@ -668,12 +661,10 @@ function FullFeed({ base, categories, focus, windowed = false, onClearFocus, onR
             : countNoun(rows.length, "event")}
           {more ? ` — the newest ${formatCount(events.length)}; the export has every one` : ""}
         </span>
-        {windowed && (
-          <Button size="xs" variant="ghost" onClick={exportFile} data-testid="feed-export"
-            title="Every event in the chosen dates and category, as a CSV file">
-            <Icon name="download" size={12} /> Export
-          </Button>
-        )}
+        <Button size="xs" variant="ghost" onClick={exportFile} data-testid="feed-export"
+          title="Every event in the chosen dates and category, as a CSV file">
+          <Icon name="download" size={12} /> Export
+        </Button>
       </div>
       {exportErr && <div className="aug-fs-sm" style={{ color: "var(--red4)", marginBottom: 8 }}>{exportErr}</div>}
       {focus && (

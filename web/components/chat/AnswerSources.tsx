@@ -51,7 +51,7 @@ export function AnswerSources({ receiptId, connectionId, onOpen }: {
   if (failed) return <p className="aug-fs-xs" data-testid="answer-sources-unread" style={{ margin: "6px 0 0", color: "var(--t3)" }}>What this answer stood on could not be read.</p>;
   if (!sources.length) return null;
   const objects = sources.filter(s => s.kind === "object" || s.kind === "sheet" || s.kind === "table");
-  const held = sources.filter(s => s.kind === "metric" || s.kind === "definition");
+  const held = sources.filter(s => s.kind === "metric" || s.kind === "definition" || s.kind === "document");
   const shown = [...held, ...(all ? objects : objects.slice(0, OBJECTS_SHOWN))];
   return (
     <div role="group" aria-label="What this answer stood on" data-testid="answer-sources" className="aug-fs-xs"

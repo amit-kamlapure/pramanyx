@@ -1932,6 +1932,24 @@ _ANSWER_CONTEXT = ("agent_brief", "pack", "instructions", "person_memory", "syno
                    "sql_examples")
 
 
+def _answer_context_for(question: str, connection_id: str) -> tuple[str, ...]:
+    """The quick answer's context keys for this question: :data:`_ANSWER_CONTEXT`, and the uploaded documents
+    (``docs``) when they define a word the question names — "how many premium orders last month?" with a glossary that
+    says what a premium order is (R7b, 2026-12-09: the quick answer was never given the documents, so it wrote its own
+    reading of the word). A question that names no word the documents define carries no passages."""
+    try:
+        from pramanyx.agent.clarify import qualifiers_in
+        from pramanyx.knowledge.asked_of_documents import asked_terms, passages_holding
+        terms = asked_terms(question, extra=tuple(qualifiers_in(question)))
+        if terms and passages_holding(question, connection_id or None, terms=terms, top_k=1):
+            return (*_ANSWER_CONTEXT, "docs")
+    except Exception as exc:  # noqa: BLE001 — unread, the answer carries what it always did
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "whether the documents define a word of the question could not be read",
+                 counter="chat.documents_context")
+    return _ANSWER_CONTEXT
+
+
 class _SqlOnly:
     """A statement as `_reading_tables` reads one: its SQL, and no words left over."""
     def __init__(self, sql: str):
@@ -2447,7 +2465,7 @@ def _answer_core(
                                      eff_schema=canvas_scope_eff_schema, canvas_id=canvas_id or "",
                                      canvas_schema=canvas_scope_schema or "", session_id=session_id,
                                      surface=surface or "", brief_period=brief_period or "",
-                                     keys=_ANSWER_CONTEXT)
+                                     keys=_answer_context_for(question, connection_id))
             schema = _f_schema.result()
             _qctx = _f_ctx.result()
 
@@ -6515,6 +6533,93 @@ def _already_running(under_way: dict) -> str:
                                     "already_running": one_run.said(under_way)})
 
 
+class _FromDocuments(BaseModel):
+    """What the documents answer of a question, as the model reads the passages it is given."""
+    held: bool = Field(description="true when the passages answer at least part of the question")
+    answer: str = Field(default="", description="the answer, from the passages only, naming the document each part "
+                                                 "comes from; a part they do not answer is said to be unanswered")
+    used: list[int] = Field(default_factory=list, description="the numbers of the passages the answer rests on")
+
+
+#: How the model is asked to answer from the documents. It reads nothing else, and says what they do not answer.
+DOCUMENTS_ANSWER_SYSTEM = (
+    "You answer a person's question from their organisation's own documents, quoted below as numbered passages. Use "
+    "only what the passages say — no outside knowledge and no guess. Answer each thing asked in a plain sentence or two, "
+    "and name the document it comes from by its title — never by the passage's number. Where the passages do not "
+    "answer a part of the question, say that the "
+    "documents do not say. Set held to false only when they answer none of it. List the passages you used.")
+
+
+def _documents_answer(question: str, conn_id: str) -> Optional[dict]:
+    """``{"answer", "cited": [passage…]}`` when the uploaded documents answer the question in so many words, else None
+    — no passage holds a word it asks about, or the model read the passages as not answering it (the question then goes
+    on as before). One model call, made only when a passage holds a word the question asks about."""
+    from pramanyx.knowledge.asked_of_documents import passages_holding
+    from pramanyx.llm.provider import get_provider
+
+    passages = passages_holding(question, conn_id or None)
+    if not passages:
+        return None
+    numbered = "\n\n".join(
+        f"[{i}] {p.get('title') or p.get('filename') or 'a document'} ({p.get('filename') or ''})\n{p.get('text') or ''}"
+        for i, p in enumerate(passages, 1))
+    try:
+        got = get_provider("narrator").complete(
+            system=DOCUMENTS_ANSWER_SYSTEM, user=f"QUESTION: {question}\n\nPASSAGES:\n\n{numbered}",
+            response_model=_FromDocuments)
+    except Exception as exc:  # noqa: BLE001 — unread, the question is answered as before, from the data
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the documents' answer could not be written; the question goes on to the data",
+                 counter="ask.documents_answer")
+        return None
+    answer = (got.answer or "").strip()
+    if not got.held or not answer:
+        return None
+    cited = [passages[i - 1] for i in dict.fromkeys(got.used or []) if 1 <= i <= len(passages)] or passages[:1]
+    return {"answer": answer, "cited": cited, "given": passages}
+
+
+async def _stream_documents_answer(req: "AskRequest", conn_id: str, found: dict) -> AsyncGenerator[str, None]:
+    """The answer the documents gave, as a turn of the conversation: said, saved, and its receipt names each document it
+    rests on (``document_cited``), which the answer's Sources open (`trust.lineage_edges.sources_from_lineage`)."""
+    from pramanyx.trust.answer_inputs import note_given, set_path, start_recording
+    start_recording()
+    for p in found["given"]:
+        note_given("document", str(p.get("doc_id") or ""), str(p.get("title") or p.get("filename") or ""))
+    set_path({"kind": "meaning", "depth": "quick", "engine": "documents",
+              "why": "the question asks what words mean, and the uploaded documents say", "door": req.surface or ""})
+    answer = found["answer"]
+    cited = {str(p.get("doc_id") or ""): str(p.get("title") or p.get("filename") or "") for p in found["cited"]}
+    yield _sse("mode", {"query_mode": "final_text"})
+    yield _sse("route", {"depth": "quick", "mode": "final_text", "tier": "simple", "body": "documents",
+                         "question_shape": "describe", "confidence": 1.0, "score": 0.0,
+                         "why": f"answered from {'the document' if len(cited) == 1 else 'the documents'}: "
+                                + ", ".join(n for n in cited.values() if n),
+                         "alternatives": [], "ambiguous": False, "forced": None, "downgraded_from": None})
+    yield _sse("headline", {"headline": answer})
+    inv = ""
+    try:
+        inv = await asyncio.to_thread(
+            lambda: save_chat_turn(question=req.question, connection_id=conn_id, headline=answer[:2000], sql="",
+                                   session_id=req.session_id or "", columns=[], rows=[], chart_type="none",
+                                   tables_used=[], intent="documents", approach=[], canvas_id=req.canvas_id,
+                                   purpose=req.purpose or ""))
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "ask: a documents answer's save is best-effort; the answer was already streamed",
+                 counter="ask.documents_save", conn_id=conn_id)
+    if inv:
+        written = await asyncio.to_thread(
+            lambda: _write_answer_receipt(
+                kind="chat_answer", natural_key=f"chat:{conn_id}:{inv}", question=req.question, sqls=[],
+                headline=answer, schema="", connection_id=conn_id, canvas_id=req.canvas_id or "",
+                guard_edges=[("document_cited", f"document:{d}", n or None) for d, n in cited.items() if d],
+                payload_extra={"answered_from": "documents"}))
+        if written.get("receipt_id"):
+            yield _sse("receipt_id", receipt_frame(written))
+    yield _sse("done", {"inv_id": inv, "has_receipt": False})
+
+
 async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> AsyncGenerator[str, None]:
     """The unified door: decide depth, emit the `route` receipt, then delegate to a body.
 
@@ -6598,6 +6703,20 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
             yield _sse("headline", {"headline": where_dashboards_are_made()})
             yield _sse("done", {})
             return
+
+    # A question about what a word means or what a rule says, that the uploaded documents answer in so many words, is
+    # answered from them — before the clarify gate asks what the word means and before any statement is written, at
+    # every depth and every door (R7b, 2026-12-09: a glossary in Documents defined "premium order"; Home and the Ask
+    # panel asked "What counts as premium?" and then said "the source documents are needed"). Its sources are the
+    # documents. A question for a figure goes on below, the documents handed to the answer.
+    if not req.insight_id and not req.seed_sql and not (req.seed_context or "").strip():
+        from pramanyx.knowledge.asked_of_documents import asks_a_meaning
+        if asks_a_meaning(req.question):
+            _from_docs = await asyncio.to_thread(_documents_answer, req.question, conn_id)
+            if _from_docs is not None:
+                async for _ev in _stream_documents_answer(req, conn_id, _from_docs):
+                    yield _ev
+                return
 
     # A door that cannot answer a question back (the coworker's tools, an agent's doors: `allow_clarify` false) is never
     # asked one — it answers, and says what it took a word to mean.
@@ -7489,31 +7608,82 @@ def answer_now_route(inv_id: str, request: Request):
 
 
 @router.get("/investigations")
-def get_investigations(limit: int = 50, workspace_id: str | None = None, mine: bool = False):
+def get_investigations(limit: int = 50, workspace_id: str | None = None, mine: bool = False, offset: int = 0,
+                       kind: str = "", q: str = "", status: str = ""):
     """Recent investigations/chats. When `workspace_id` is given, only those whose
     connection belongs to that workspace are returned (data-path tenancy). ``mine`` keeps the caller's own questions
     (2026-11-17: a person's own coworker lists theirs, not everyone's); on an install without sign-in there is one
-    person, and it changes nothing."""
+    person, and it changes nothing.
+
+    Pages over every run (R7b, 2026-12-09): ``offset`` with ``limit``, and ``kind`` / ``q`` / ``status`` narrow in the
+    store before the page is cut — a search reaches a run of any age, not the newest page. `GET /investigations/counts`
+    says how many there are under the same filters."""
+    from pramanyx.db.history import RUN_KINDS
+    if kind not in RUN_KINDS or status not in ("", "unfinished"):
+        raise HTTPException(status_code=422, detail="kind is investigation or chat; status is unfinished")
+    rows = list_investigations(limit=max(0, min(int(limit), 1000)), offset=max(0, int(offset)), kind=kind, q=q,
+                               status=status, **_list_scope(workspace_id, mine))
+    return _as_asked(rows)
+
+
+@router.get("/investigations/counts")
+def get_investigation_counts(workspace_id: str | None = None, mine: bool = False, q: str = ""):
+    """How many runs there are — every one, under the list's own filters (``q`` searches as the list does): runs, deep
+    analyses, conversations, the questions they fold into, how many did not finish, run or wait now, and the oldest
+    run's start. The run list's figures are these, so a page of 50 never reads as the whole (R7b)."""
+    from pramanyx.db.history import count_investigations
+    return count_investigations(q=q, **_list_scope(workspace_id, mine))
+
+
+def _list_scope(workspace_id: str | None, mine: bool) -> dict:
+    """The run list's scope as the store's filters: the caller's own questions (``mine``, with sign-in on) and the
+    workspace's connections (``connection_ids``; absent when the workspace names none — every connection)."""
     from pramanyx.db.history import person_now
     from pramanyx.metastore import accessible_catalog_ids
     asked_by = person_now() if mine and not _single_person() else ""
     allowed = accessible_catalog_ids(workspace_id)
-    if allowed is None:
-        return _as_asked(list_investigations(limit=limit, asked_by=asked_by))
-    # Fetch wider when scoping so a workspace's items aren't truncated by the global
-    # newest-first limit before filtering, then trim back to `limit`.
-    rows = list_investigations(limit=max(limit, 200), asked_by=asked_by)
-    scoped = [r for r in rows if r.get("connection_id") in allowed]
-    return _as_asked(scoped[:limit])
+    return {"asked_by": asked_by, **({"connection_ids": set(allowed)} if allowed is not None else {})}
+
+
+@router.get("/investigations/recommendations")
+def get_recommendations(workspace_id: str | None = None, limit: int = 100):
+    """The deep analyses that recommended something, newest first, each with its recommendations as its report keeps
+    them and what became of each (`playbook.outcomes`) — read in the store, over every deep analysis, not the newest
+    page of runs of any kind (R7b, 2026-12-09: the Inbox read the newest 20 runs, kept the deep ones — none that day —
+    and said "No recommendation in the newest 20 deep analyses" while 254 carried one). ``with_recommendations`` is how
+    many deep analyses carry one; ``deep_analyses`` how many finished deep analyses were read; ``runs`` holds the newest
+    ``limit`` of them, so a capped page says so."""
+    from pramanyx.db.history import deep_runs_with_recommendations
+    from pramanyx.playbook.outcomes import load_all_outcomes
+    scope = _list_scope(workspace_id, False)
+    found, read = deep_runs_with_recommendations(connection_ids=scope.get("connection_ids"))
+    cap = max(1, min(int(limit), 1000))
+    page = _as_asked(found[:cap])
+    ids = {r["id"] for r in page}
+    outcomes: dict[str, list] = {}
+    for o in load_all_outcomes():
+        if o.inv_id in ids:
+            outcomes.setdefault(o.inv_id, []).append(o.model_dump())
+    return {"runs": [{**r, "outcomes": outcomes.get(r["id"], [])} for r in page],
+            "with_recommendations": len(found), "deep_analyses": read, "limit": cap}
 
 
 def _as_asked(rows: list[dict]) -> list[dict]:
     """Each row's question as it was ASKED (`automations.temporal.ask_of`): a scheduled run's question carries the
     code-written context it was answered under, and a list of recent questions read "[Scheduled-run context — written
     by code, not inferred] …" for every one of them (the coworker's "Asked lately", 2026-11-15). The stored question
-    is untouched; only the list shows the ask."""
-    from pramanyx.automations.temporal import ask_of
-    return [{**r, "question": ask_of(str(r.get("question") or ""))} if r.get("question") else r for r in rows]
+    is untouched; only the list shows the ask.
+
+    ``scheduled`` says which rows a schedule ran, read here from the stored question before it is stripped — the one
+    place that still sees the code-written context. Home's lead and its standing questions tested the stripped text for
+    that context and so never found a scheduled run (R7b, 2026-12-09); a reader tests this field, never the words."""
+    from pramanyx.automations.temporal import ask_of, is_scheduled_question
+    out = []
+    for r in rows:
+        raw = str(r.get("question") or "")
+        out.append({**r, "question": ask_of(raw) if raw else r.get("question"),
+                    "scheduled": is_scheduled_question(raw)})
+    return out
 
 
 @router.get("/investigations/indexed-ids")

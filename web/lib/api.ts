@@ -432,7 +432,7 @@ export function answerableRun(turn: {
   return turn.runHandle && !turn.deepReport ? turn.runHandle : null;
 }
 
-/** Answer now: a running deep analysis stops where it is and answers from what it has found. Says why when it cannot. */
+/** Wrap up and answer (was "Answer now"): a running deep analysis takes no further step and answers from what it has found, once the step under way ends. Says why when it cannot. */
 export async function answerRunNow(runId: string): Promise<void> {
   const res = await fetch(`${getApiBase()}/investigations/${encodeURIComponent(runId)}/answer-now`, { method: "POST" });
   if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "It could not be asked to answer now."));
@@ -10505,6 +10505,8 @@ export interface ReceiptSources {
   connection_id: string | null;
   metrics: { name: string; departed: boolean }[];
   definitions: string[];
+  /** The uploaded documents the answer says it rests on (an answer the documents gave, R7b); absent from an older server. */
+  documents?: { id: string; name: string }[];
   objects: string[];
 }
 
@@ -12360,9 +12362,32 @@ export async function getTraces(params?: TraceFilters): Promise<TraceList> {
   return res.json();
 }
 
-export async function getTrace(traceId: string): Promise<TraceDetail | null> {
-  const res = await fetch(`${getApiBase()}/traces/${encodeURIComponent(traceId)}`);
+/** A read the organisation asks a reason for (Settings ▸ "Ask for a reason before anyone reads a run's details") and
+ *  that was sent none: the server's 422 `reason_required`, carried with its own sentence so the page can ask for the
+ *  reason and read again (R7b, 2026-12-09: every trace view said "Failed to fetch trace (422)" with no way to give one). */
+export class ReasonRequired extends Error {
+  constructor(public readonly why: string) { super(why || "A reason is needed to read this."); this.name = "ReasonRequired"; }
+}
+
+/** The server's refusal for want of a reason, or null when the response is not one. */
+export async function reasonRefusal(res: Response): Promise<ReasonRequired | null> {
+  if (res.status !== 422) return null;
+  try {
+    const body = await res.clone().json() as { detail?: { refused?: string; why?: string } };
+    return body?.detail?.refused === "reason_required" ? new ReasonRequired(String(body.detail.why || "")) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A run's trace. ``reason`` is the person's answer to "Why are you reading this?" — sent only when the organisation
+ *  asks for one; without it such a read throws `ReasonRequired`. */
+export async function getTrace(traceId: string, reason?: string): Promise<TraceDetail | null> {
+  const qs = reason?.trim() ? `?${new URLSearchParams({ reason: reason.trim() })}` : "";
+  const res = await fetch(`${getApiBase()}/traces/${encodeURIComponent(traceId)}${qs}`);
   if (res.status === 404) return null;
+  const refused = await reasonRefusal(res);
+  if (refused) throw refused;
   if (!res.ok) throw new Error(`Failed to fetch trace (${res.status})`);
   return res.json();
 }
@@ -12818,11 +12843,86 @@ export interface InvestigationListRow {
   headline: string | null;
   kind: string;
   agent_id: string;
+  /** A schedule ran it — said by the server, which still sees the code-written context the list strips (R7b). */
+  scheduled?: boolean;
 }
 
-export async function getInvestigationsList(limit = 50): Promise<InvestigationListRow[]> {
-  const res = await fetch(`${getApiBase()}/investigations?limit=${limit}`);
+/** The run list's routes and its deep-analysis kind, as the backend spells them (its frozen name) — named here, the one
+ *  file that mirrors the backend contract, so a page and its tests never spell the retired word (R7b). */
+export const RUN_LIST_PATH = "/investigations";
+export const RUN_COUNTS_PATH = "/investigations/counts";
+export const RECOMMENDING_RUNS_PATH = "/investigations/recommendations";
+export const DEEP_RUN_KIND = "investigation" as const;
+
+/** What the run list reads beside a page: which kind, the words searched, the workspace, how far in. */
+export interface RunListQuery {
+  kind?: "" | typeof DEEP_RUN_KIND | "chat";
+  q?: string;
+  workspaceId?: string;
+  offset?: number;
+  /** "unfinished": only the runs that ended without an answer. */
+  status?: "" | "unfinished";
+}
+
+/** The run list's query string — every filter applied in the store, before the page is cut (R7b). */
+export function runListParams(limit: number, o: RunListQuery = {}): string {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (o.offset) qs.set("offset", String(o.offset));
+  if (o.kind) qs.set("kind", o.kind);
+  if (o.q?.trim()) qs.set("q", o.q.trim());
+  if (o.status) qs.set("status", o.status);
+  if (o.workspaceId) qs.set("workspace_id", o.workspaceId);
+  return qs.toString();
+}
+
+export async function getInvestigationsList(limit = 50, o: RunListQuery = {}, signal?: AbortSignal): Promise<InvestigationListRow[]> {
+  const res = await fetch(`${getApiBase()}${RUN_LIST_PATH}?${runListParams(limit, o)}`, { signal });
   if (!res.ok) throw new Error(`Failed to fetch investigations (${res.status})`);
+  return res.json();
+}
+
+/** A page of the run list — every filter applied in the store (the same read as `getInvestigationsList`). */
+export const getRunsPage = getInvestigationsList;
+
+/** Every run's totals under the list's filters — never a page of them (`RUN_COUNTS_PATH`). */
+export interface RunCounts {
+  runs: number; deep: number; chat: number; questions: number;
+  unfinished: number; running: number; paused: number;
+  /** The oldest run's start; "" when there is none. */
+  since: string;
+}
+
+export async function getRunCounts(o: Pick<RunListQuery, "q" | "workspaceId"> = {}, signal?: AbortSignal): Promise<RunCounts> {
+  const qs = new URLSearchParams();
+  if (o.q?.trim()) qs.set("q", o.q.trim());
+  if (o.workspaceId) qs.set("workspace_id", o.workspaceId);
+  const res = await fetch(`${getApiBase()}${RUN_COUNTS_PATH}${qs.size ? `?${qs}` : ""}`, { signal });
+  if (!res.ok) throw new Error(`the counts were refused (${res.status})`);
+  return res.json();
+}
+
+/** A finished deep analysis that recommended something, as `RECOMMENDING_RUNS_PATH` returns it. */
+export interface RecommendingRun {
+  id: string; question: string; headline: string | null; status: string; kind: string;
+  started_at: string; completed_at: string | null;
+  recommendations: unknown[]; recommended_actions: unknown[];
+  outcomes: RecOutcome[];
+}
+
+export interface RecommendingRuns {
+  runs: RecommendingRun[];
+  /** How many deep analyses carry a recommendation — every one, not the page. */
+  with_recommendations: number;
+  /** How many finished deep analyses were read to find them. */
+  deep_analyses: number;
+  limit: number;
+}
+
+export async function getRecommendingRuns(workspaceId?: string, limit = 100): Promise<RecommendingRuns> {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (workspaceId) qs.set("workspace_id", workspaceId);
+  const res = await fetch(`${getApiBase()}${RECOMMENDING_RUNS_PATH}?${qs}`);
+  if (!res.ok) throw new Error(`the recommendations were refused (${res.status})`);
   return res.json();
 }
 
@@ -13326,6 +13426,23 @@ export async function getAuditFeed(category = "", limit = 100, window?: AuditFee
 
 /** Arc TC, TC-5 — the feed's whole window as a file, written by the server page by page (every
  *  event, not the window held on screen), saved by the browser. */
+/** The ledger as one file of JSON lines (`GET /ledger/v1/export`), saved by the browser. ``reason`` answers "Why are you
+ *  reading this?" when the organisation asks for one; without it such an export throws `ReasonRequired` — never a
+ *  file holding the refusal (R7b: the Gate map's Download saved the 422 as `pramanyx-ledger.jsonl`). */
+export async function downloadLedger(reason?: string): Promise<void> {
+  const qs = reason?.trim() ? `?${new URLSearchParams({ reason: reason.trim() })}` : "";
+  const res = await fetch(`${getApiBase()}/ledger/v1/export${qs}`);
+  const why = await reasonRefusal(res);
+  if (why) throw why;
+  if (!res.ok) throw await refused(res, "Exporting the ledger");
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "pramanyx-ledger.jsonl";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export async function downloadAuditFeed(format: "csv" | "jsonl",
                                         filters: { category?: string; since?: string; until?: string }): Promise<void> {
   const q = new URLSearchParams({ format });
