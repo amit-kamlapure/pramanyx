@@ -5,6 +5,7 @@
  * the tables) and one table (its figures, the lifecycle beside its columns). Held on theLook's shapes, with the
  * BigQuery connection that lists the same seven tables — said as exactly that, with Compare and no destructive door.
  */
+import { ConfirmHost } from "@/components/ui/confirm";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -363,14 +364,18 @@ describe("one table", () => {
     expect(api.getQueryHistory).toHaveBeenCalledWith("8233e4fd", 500, "");
   });
 
-  it("keeps the tools behind Tools ▾ — removing it asks first", async () => {
+  it("keeps the tools behind Tools ▾ — removing it asks first, in the app", async () => {
     const onRemoved = table();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<ConfirmHost />);
+    const native = vi.spyOn(window, "confirm");
     fireEvent.keyDown(screen.getByTestId("catalog-tools"), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove table…" }));
-    expect(confirm).toHaveBeenCalled();
+    expect(await screen.findByText("Remove table “orders” from the workspace?")).toBeInTheDocument();
+    expect(api.deleteConnectionTable).not.toHaveBeenCalled();          // nothing goes before the answer
+    fireEvent.click(screen.getByTestId("confirm-yes"));
     await waitFor(() => expect(api.deleteConnectionTable).toHaveBeenCalledWith("8233e4fd", "orders", "thelook"));
     await waitFor(() => expect(onRemoved).toHaveBeenCalled());
-    confirm.mockRestore();
+    expect(native).not.toHaveBeenCalled();                              // never the browser's own dialog
+    native.mockRestore();
   });
 });

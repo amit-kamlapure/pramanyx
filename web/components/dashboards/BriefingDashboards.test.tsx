@@ -293,9 +293,23 @@ describe("a new dashboard started without a model", () => {
     expect(screen.queryByTestId("dashboards-home")).toBeNull();
     expect(screen.getByLabelText("What this dashboard is for")).toBeInTheDocument();
     expect(within(screen.getByTestId("dashboard-new-ways")).getAllByRole("button").map(b => b.textContent?.trim()))
-      .toEqual(["From tables", "From SQL", "From a file", "From an object", "From a pack template", "For a process", "Start empty"]);
+      .toEqual(["From tables", "From SQL", "From a file", "From an object", "From a pack template", "For a process", "Start empty",
+        "A page written for you"]);
     fireEvent.click(screen.getByTestId("dashboard-new-back"));
     expect(await screen.findByTestId("dashboards-home")).toBeInTheDocument();
+  });
+
+  // Audit 2026-12-08, R7a: two doors with two words ("New app" and a primary "Create dashboard") — now one, "New app",
+  // with a page written from a description as one of its ways.
+  it("is one door, New app, and a written page is one of its ways", async () => {
+    show();
+    const door = await screen.findByTestId("dashboard-new-open");
+    expect(door).toHaveTextContent("New app");
+    expect(screen.queryByText("Create dashboard")).toBeNull();
+    expect(screen.queryByTestId("custom-app-new-open")).toBeNull();
+    fireEvent.click(door);
+    expect(screen.getByText("New app", { selector: ".aug-fs-display" })).toBeInTheDocument();
+    expect(screen.getByTestId("custom-app-new-open")).toHaveTextContent("A page written for you");
   });
 
   it("goes to another way and back to describing it, and holds the page while a start is in flight", async () => {

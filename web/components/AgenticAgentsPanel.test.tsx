@@ -6,6 +6,7 @@
  * differing only in schema scope looked identical, and two differing by one sentence of a
  * long prompt looked identical too. The history could be counted but not read.
  */
+import { ConfirmHost } from "@/components/ui/confirm";
 import { render, screen, change, choose, optionsOf, waitFor, within } from "@/lib/testing";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -265,17 +266,16 @@ describe("AgentModelPin", () => {
   it("asks before pinning a paid OpenRouter model, and passes the consent through", async () => {
     getLlmConfigFn.mockResolvedValue(llmConfig({ backend: "openrouter" }));
     const onPin = vi.fn();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    render(<AgentModelPin pinned={null} busy={false} onPin={onPin} />);
+    render(<><AgentModelPin pinned={null} busy={false} onPin={onPin} /><ConfirmHost /></>);
     await screen.findByText(/OpenRouter/);
     await userEvent.type(screen.getByRole("textbox"), "vendor/big-model");
     await userEvent.click(screen.getByRole("button", { name: "Pin" }));
+    await userEvent.click(await screen.findByTestId("confirm-no"));      // asked in the app (audit R7a)
     expect(onPin).not.toHaveBeenCalled();
 
-    confirm.mockReturnValue(true);
     await userEvent.click(screen.getByRole("button", { name: "Pin" }));
-    expect(onPin).toHaveBeenCalledWith("vendor/big-model", true);
-    confirm.mockRestore();
+    await userEvent.click(await screen.findByTestId("confirm-yes"));
+    await waitFor(() => expect(onPin).toHaveBeenCalledWith("vendor/big-model", true));
   });
 
   it("pins a :free OpenRouter model without asking", async () => {

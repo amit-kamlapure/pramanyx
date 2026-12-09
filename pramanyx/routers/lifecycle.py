@@ -74,6 +74,16 @@ class FreezeIn(BaseModel):
 _OWN_DOORS: dict[str, str] = {
     "ontology_declaration": "an ontology declaration changes only through the ontology's own doors, which "
                             "measure it before it is written",
+    # Audit 2026-12-08, R7a: a version written here never reached the canvas — Revert recorded a revision while the
+    # canvas a person asked in stayed as it was, and a published version was read by nobody (a canvas has no draft).
+    "canvas": "a canvas changes when it is changed — there is no draft to publish; an earlier version is made the "
+              "canvas again by POST /canvases/{id}/revert",
+}
+
+#: Kinds a pin is never honoured for: nothing that reads one reads a pin, so a lock would promise what no reader keeps.
+_UNPINNED: dict[str, str] = {
+    "canvas": "a canvas's answers always read the live data and its live tables — nothing reads a pinned canvas, "
+              "so it cannot be frozen",
 }
 
 
@@ -189,6 +199,8 @@ def post_freeze(kind: str, body: FreezeIn, natural_key: str = Query(...)):
     """
     from pramanyx.kernel.freeze import FreezeRefused, freeze
 
+    if kind in _UNPINNED:
+        raise HTTPException(status_code=409, detail=_UNPINNED[kind])
     try:
         pin = freeze(kind, natural_key, version=body.version,
                      connection_id=body.connection_id, tables=body.tables)

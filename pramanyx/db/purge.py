@@ -395,7 +395,7 @@ from pramanyx.kernel.ledger import RECEIPT_KINDS as CANVAS_KEEPS  # noqa: E402
 
 def purge_canvas_artifacts(canvas_id: str) -> dict[str, int]:
     """Delete what only a canvas could show, once the canvas is gone: its cards and saved
-    chart configs, its dashboard's versions, its saved artifacts, and its exploration (the
+    chart configs, its instructions, its dashboard's versions, its saved artifacts, and its exploration (the
     findings, the jobs and their events). Before this a deleted canvas left them all,
     unreachable (found by CT-3; measured 2026-10-04 on the live install). Best-effort per
     store, like the connection cascade; returns ``{artifact: count}``."""
@@ -411,6 +411,11 @@ def purge_canvas_artifacts(canvas_id: str) -> dict[str, int]:
         counts["saved_artifacts"] = 1
     except Exception as e:
         tolerate(e, "purge: canvas saved artifacts", counter="canvas.purge.artifacts")
+    try:
+        from pramanyx.semantic.instructions import remove_canvas_instructions
+        counts["instructions"] = 1 if remove_canvas_instructions(canvas_id) else 0
+    except Exception as e:
+        tolerate(e, "purge: canvas instructions", counter="canvas.purge.instructions")
     try:
         from pramanyx.kernel.ledger import Ledger
         for k, v in Ledger.default().purge_canvas(canvas_id, keep_kinds=CANVAS_KEEPS).items():

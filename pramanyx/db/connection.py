@@ -814,7 +814,9 @@ def _validate(sql: str, dialect: str = "duckdb", *, allow_metadata: bool = False
         # dialect sqlglot does not know is parsed as standard SQL (`known_dialect`).
         parsed = sqlglot.parse_one(sql, read=known_dialect(dialect or "duckdb"), error_level=sqlglot.ErrorLevel.RAISE)
     except Exception as e:
-        return False, f"SQL parse error: {e}"
+        # Said in the author's own statement: no terminal codes, no runner's wrapper or stamp, their line and column.
+        from pramanyx.sql.user_errors import readable_parse_error
+        return False, readable_parse_error(e, sql, known_dialect(dialect or "duckdb"))
     # A metadata read is allowed past the ROOT-TYPE check only — deliberately after
     # the forbidden-keyword scan above, which is what keeps `EXPLAIN DELETE FROM t`
     # rejected (verified: it still answers "Only SELECT statements are permitted").

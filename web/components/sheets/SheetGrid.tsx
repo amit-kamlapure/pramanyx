@@ -705,7 +705,10 @@ export function useCellWork({ sheet, editable, columns, onEdit, onEditMany, onUn
   const [editing, setEditing] = useState<{ row: number; column: string; text: string; original: string; typed: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  // The values on their way to the server, by `row:column` — shown in their cells meanwhile. A kept edit no longer holds
+  // the grid while it saves: before, the editor stayed open and disabled until the server answered, and every key typed
+  // in that time — the next cell's value, right after Tab or Enter — went nowhere (audit 2026-12-08, R7a).
+  const [pending, setPending] = useState<Record<string, unknown>>({});
 
   /** Select a cell; with `extend`, keep where the range began and move its other end here. */
   const select = (s: Selected | null, extend = false) => {
@@ -765,13 +768,18 @@ export function useCellWork({ sheet, editable, columns, onEdit, onEditMany, onUn
   };
 
   const save = async (row: number, c: SheetColumn, value: unknown, then?: string) => {
-    setSaving(true);
-    const out = await onEdit(row, c, value, versionOf(row, c.id));
-    setSaving(false);
+    const key = `${row}:${c.id}`;
+    const version = versionOf(row, c.id);
+    // Closed and moved on at once, as a spreadsheet does: the next key lands in the next cell while this one saves.
     setEditing(null);
-    setError(out.ok ? null : out.error ?? "The change was not made.");
+    setError(null);
+    setPending(p => ({ ...p, [key]: value }));
     focus();
-    if (out.ok) step(then);
+    step(then);
+    const out = await onEdit(row, c, value, version).catch((e: unknown) =>
+      ({ ok: false, error: e instanceof Error ? e.message : undefined } as EditResult));
+    setPending(p => { const next = { ...p }; delete next[key]; return next; });
+    if (!out.ok) setError(`${c.name} · row ${row}: ${out.error ?? "the change was not made"} — it holds what it held.`);
   };
 
   const startEdit = (row: number, c: SheetColumn, typed?: string) => {
@@ -813,11 +821,13 @@ export function useCellWork({ sheet, editable, columns, onEdit, onEditMany, onUn
           // the active cell is its border alone; a fill is for a range of more than one
           boxShadow: isSel ? "inset 0 0 0 2px var(--blue3)" : undefined }}>
         {isEdit ? (
-          <CellEditor column={c} text={editing.text} original={editing.original} saving={saving} typed={editing.typed}
+          <CellEditor column={c} text={editing.text} original={editing.original} saving={false} typed={editing.typed}
             onChange={text => setEditing({ ...editing, text })}
             onCancel={to => { setEditing(null); setError(null); focus(); step(to); }}
             onSave={to => void save(row, c, typedValue(editing.text, c.kind), to)} />
-        ) : <CellValue column={c} value={v} />}
+        ) : `${row}:${c.id}` in pending
+          ? <span data-pending="" title="Saving…" style={{ opacity: 0.6 }}><CellValue column={c} value={pending[`${row}:${c.id}`]} /></span>
+          : <CellValue column={c} value={v} />}
       </div>
     );
   };

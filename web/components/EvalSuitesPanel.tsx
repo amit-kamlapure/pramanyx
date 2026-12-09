@@ -41,6 +41,7 @@ import {
   bandOf, bandText, cellOf, day, floorOf, measuresConsistency, noteOf, passRate, plural, rate, runBlock, suiteState,
   targetWords, type RunState, type SuiteState,
 } from "@/lib/evalSummary";
+import { askConfirm } from "@/components/ui/confirm";
 
 type View = "list" | "detail";
 type Detail = EvalSuite & { cases: EvalCase[] };
@@ -167,7 +168,8 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
   }
 
   async function removeSuite(id: string) {
-    if (!confirm("Delete this suite and all its cases and runs?")) return;
+    if (!(await askConfirm({ title: "Delete this suite?", body: "Its cases and runs go with it. This cannot be undone.",
+      confirm: "Delete", destructive: true }))) return;
     try {
       await deleteEvalSuite(id);
       if (detail?.id === id) { setDetail(null); setView("list"); }

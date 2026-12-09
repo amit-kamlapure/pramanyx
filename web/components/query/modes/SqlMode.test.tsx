@@ -300,6 +300,19 @@ describe("with a tab open, nothing of history is under the editor", () => {
     expect(within(column()).queryByText(/recent runs|largest tables/i)).toBeNull();
   });
 
+  // Audit 2026-12-08, R7a: the result was the editor's, not the tab's — another tab showed the last tab's rows.
+  it("keeps each tab's result with the tab: another tab shows its own, or none yet", async () => {
+    storeTabs([{ id: "t1", sql: "SELECT country FROM users", name: "First" }, { id: "t2", sql: "SELECT 2", name: "Second" }]);
+    mount();
+    fireEvent.click(screen.getByTestId("sql-run"));
+    expect(await screen.findByText("Brasil")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: /Second/ }));
+    await waitFor(() => expect(screen.queryByText("Brasil")).toBeNull());
+    expect(editor().value).toBe("SELECT 2");
+    fireEvent.click(screen.getByRole("tab", { name: /First/ }));
+    expect(await screen.findByText("Brasil")).toBeVisible();          // its own, kept
+  });
+
   it("closing the last tab opens the start page, takes its result with it, and stays closed on the next visit", async () => {
     storeTabs([{ id: "t1", sql: "SELECT country FROM users" }]);
     localStorage.setItem(DRAFT_KEY, JSON.stringify({ v: 1, sql: "SELECT legacy" }));   // SE-1's key, left in place

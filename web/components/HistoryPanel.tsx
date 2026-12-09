@@ -11,6 +11,7 @@ import { subscribeKernelEvents } from "@/lib/events";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { askConfirm } from "@/components/ui/confirm";
 
 interface Props {
   selectedId: string | null;
@@ -73,7 +74,8 @@ export function HistoryPanel({ selectedId, onSelect }: Props) {
 
   async function handleClearAll() {
     if (clearing || items.length === 0) return;
-    if (!window.confirm(`Delete all ${items.length} Agent runs and chats? This also removes their evidence and search index, and can't be undone.`)) {
+    if (!(await askConfirm({ title: `Delete all ${items.length} Agent runs and chats?`,
+      body: "This also removes their evidence and search index, and cannot be undone.", confirm: "Delete all", destructive: true }))) {
       return;
     }
     setClearing(true);

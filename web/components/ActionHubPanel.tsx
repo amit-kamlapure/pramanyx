@@ -23,6 +23,7 @@ import {
   failingStreak, foldDeliveries, hostOf, latestByTrigger, OUTCOME_WORD, redactError, shortError, sourceWords,
   type DeliveryGroup, type DeliveryLog, type DeliveryStatus,
 } from "@/lib/notificationLog";
+import { askConfirm } from "@/components/ui/confirm";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -210,7 +211,7 @@ export function ActionHubPanel() {
   };
 
   const handleDelete = async (t: Trigger) => {
-    if (!window.confirm(`Delete the trigger “${t.name}”? This cannot be undone.`)) return;
+    if (!(await askConfirm({ title: `Delete the trigger “${t.name}”?`, body: "This cannot be undone.", confirm: "Delete", destructive: true }))) return;
     try {
       const resp = await fetch(`${getApiBase()}/actions/triggers/${t.id}`, { method: "DELETE" });
       if (!resp.ok) throw new Error(`delete failed (${resp.status})`);

@@ -61,6 +61,7 @@ import { dayMonth } from "@/lib/canvasList";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { richSchemaKey, useRichSchema } from "@/lib/schema-context";
 import { bare } from "@/lib/tableName";
+import { askConfirm } from "@/components/ui/confirm";
 
 /** The types a person may set a column to, in the Columns tab's editor. */
 const TYPE_OPTIONS = [
@@ -191,7 +192,7 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
     setBaseCols(refreshed);
     if (rich) setRich(rich);
     // Honest when the change is a display-only override (a connector that cannot ALTER).
-    if (res && res.applied === false && res.message) alert(res.message);
+    if (res && res.applied === false && res.message) toast.info("Shown here only", { description: res.message, duration: 0 });
   };
 
   // What the warehouse calls it, for Copy identifier and Open in SQL: the name as listed when it is qualified, else
@@ -255,9 +256,10 @@ export function CatalogTable({ connId, catalogName, schemaName, table, view, onA
       title: "Each column's empty share, distinct values and shape" },
     { label: fav.on ? "Remove from favorites" : "Add to favorites", onSelect: fav.toggle, apart: true },
     { label: "Remove table…", danger: true, apart: true, hidden: !onRemoved, testId: "tool-remove-table", onSelect: async () => {
-      if (!confirm(`Remove table "${table.name}" from the workspace? This drops the table and deletes its uploaded file.`)) return;
+      if (!(await askConfirm({ title: `Remove table “${table.name}” from the workspace?`, confirm: "Remove", destructive: true,
+        body: "This drops the table and deletes its uploaded file. It cannot be undone." }))) return;
       try { await deleteConnectionTable(connId, table.name, schemaName); onRemoved?.(); }
-      catch (e) { alert((e as Error).message); }
+      catch (e) { toast.error("The table was not removed", { description: (e as Error).message }); }
     } },
   ];
 
@@ -677,7 +679,7 @@ function ColumnsList({ cols, rows, loading, distMap, onSave, mode, use }: {
   const save = async (name: string) => {
     setBusy(true);
     try { await onSave(name, editType); }
-    catch (e) { alert((e as Error).message || "Failed to alter column"); }
+    catch (e) { toast.error("The column type was not changed", { description: (e as Error).message || undefined }); }
     finally { setBusy(false); setEditing(null); }
   };
 

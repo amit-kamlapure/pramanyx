@@ -8,6 +8,7 @@ import { getPlaybookVersions, type PlaybookVersion } from "@/lib/api";
 import { Loading } from "@/components/ui/states";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 
 interface PlaybookEntry {
   id: string;
@@ -87,7 +88,7 @@ export function PlaybookPanel() {
       setEntries(prev => prev.map(e => e.id === id ? data : e));
     } catch (e) {
       // A swallowed failure made the status chip silently snap back.
-      window.alert(e instanceof Error ? e.message : "Status change failed");
+      toast.error("The status was not changed", { description: e instanceof Error ? e.message : undefined });
     }
   };
 

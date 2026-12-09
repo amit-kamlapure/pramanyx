@@ -844,13 +844,23 @@ function MetricBreakdownSetup({ p, connectionId, schema, set }: {
         <Pick label="Grouped by" value={String(p.by ?? "")} none="Nothing — its one figure" options={keeping(options, p.by as string)}
           onPick={v => set({ by: v || null }, "a metric breakdown's grouping chosen by hand")} />
       </Row>
-      <Row label="Groups shown">
-        <Segmented label="Groups shown" value={String(p.top ?? 8)} options={BREAKDOWN_TOPS.map(n => ({ value: String(n), label: `Top ${n}` }))}
+      <Row label="By time" hint="Over the metric's own date, one figure a period — a governed monthly trend. A metric with no date says so.">
+        <Pick label="By time" value={String(p.grain ?? "")} none="No period — its groups, or its one figure" options={METRIC_GRAINS}
+          onPick={v => set({ grain: v || null }, "a metric breakdown's period chosen by hand")} />
+      </Row>
+      <Row label={p.grain ? "Periods shown" : "Groups shown"}>
+        <Segmented label={p.grain ? "Periods shown" : "Groups shown"} value={String(p.top ?? 8)}
+          options={BREAKDOWN_TOPS.map(n => ({ value: String(n), label: p.grain ? `Latest ${n}` : `Top ${n}` }))}
           onChange={v => set({ top: Number(v) === 8 ? null : Number(v) }, "a metric breakdown's groups chosen by hand")} />
       </Row>
     </>
   );
 }
+
+const METRIC_GRAINS = [
+  { value: "day", label: "By day" }, { value: "week", label: "By week" }, { value: "month", label: "By month" },
+  { value: "quarter", label: "By quarter" }, { value: "year", label: "By year" },
+];
 
 /** Arc CA, one canvas — a custom app placed as a piece: which of the person's apps it draws, and what it is called here.
  *  Its parts are changed in the app's own Edit, which keeps it as its next version — this piece always draws the newest. */

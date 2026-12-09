@@ -406,17 +406,47 @@ def get_canvas_recents(canvas_id: str, limit: int = 10):
 
 # ── Per-Canvas instructions ─────────────────────────────────────────────────
 
+def _existing_canvas(canvas_id: str):
+    from pramanyx.canvas.store import get_canvas
+    canvas = get_canvas(canvas_id)
+    if canvas is None:
+        raise HTTPException(status_code=404, detail="Canvas not found")
+    return canvas
+
+
 @router.get("/canvases/{canvas_id}/instructions")
 def get_canvas_instructions(canvas_id: str):
+    """A removed canvas has no instructions to read — they went with it (audit 2026-12-08, R7a)."""
     from pramanyx.semantic.instructions import canvas_instructions
+    _existing_canvas(canvas_id)
     return {"text": canvas_instructions(canvas_id)}
 
 
 @router.put("/canvases/{canvas_id}/instructions")
 def put_canvas_instructions(canvas_id: str, req: CanvasInstructionsRequest):
     from pramanyx.semantic.instructions import set_canvas_instructions
+    _existing_canvas(canvas_id)
     set_canvas_instructions(canvas_id, req.text)
     return {"ok": True}
+
+
+class RevertCanvasRequest(BaseModel):
+    to_version: int
+
+
+@router.post("/canvases/{canvas_id}/revert")
+def revert_canvas_endpoint(canvas_id: str, req: RevertCanvasRequest, request: Request):
+    """Make an earlier version the canvas again (Configure ▸ Versions ▸ Revert to): the live canvas changes, and the
+    change is kept as a new version. 409 with the reason when that version cannot be applied."""
+    from pramanyx.canvas.store import RevertRefused, revert_canvas
+    _existing_canvas(canvas_id)
+    try:
+        canvas = revert_canvas(canvas_id, req.to_version)
+    except RevertRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    if canvas is None:
+        raise HTTPException(status_code=404, detail="Canvas not found")
+    return seen_as(canvas, request)
 
 
 # ── LLM-suggested Canvas name + description ──────────────────────────────────

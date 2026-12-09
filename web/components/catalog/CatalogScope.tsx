@@ -45,6 +45,8 @@ import { compactNumber, countNoun, formatCount, formatTimestamp } from "@/lib/fo
 import { dayWords } from "@/lib/home";
 import { useRichSchema } from "@/lib/schema-context";
 import { bare, schemaOf } from "@/lib/tableName";
+import { askConfirm } from "@/components/ui/confirm";
+import { toast } from "@/components/ui/toast";
 
 type Tab = "overview" | "tables" | "docs" | "settings" | "diagram" | "profile" | "volumes" | "permissions";
 
@@ -71,7 +73,8 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
   onAsk?: (question: string) => void;
   onTest?: () => void;
   testing?: boolean;
-  testResult?: boolean;
+  /** What the last Test said: whether it answers, and the server's sentence — the reason, and query history's readiness. */
+  testResult?: { ok: boolean; message: string };
   onDelete?: () => void;
   onRemoved?: () => void;
   onOpenDocuments?: () => void;
@@ -123,9 +126,10 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
     { label: "Remove connection…", onSelect: () => onDelete?.(), danger: true, apart: true, hidden: !!schema || !real || !conn || !onDelete },
     { label: "Remove schema…", danger: true, apart: true, hidden: !canRemoveSchema, onSelect: async () => {
       if (!schema) return;
-      if (!confirm(`Remove the entire "${schema.name}" schema from the workspace? This drops all ${schema.tables.length} table(s), their files, and this dataset's saved intelligence (profile + exploration).`)) return;
+      if (!(await askConfirm({ title: `Remove the entire “${schema.name}” schema from the workspace?`, confirm: "Remove", destructive: true,
+        body: `This drops all ${schema.tables.length} table(s), their files, and this dataset's saved intelligence (profile and exploration). It cannot be undone.` }))) return;
       try { await deleteConnectionSchema(connId, schema.name); onRemoved?.(); }
-      catch (e) { alert((e as Error).message); }
+      catch (e) { toast.error("The schema was not removed", { description: (e as Error).message }); }
     } },
   ];
 
@@ -144,8 +148,8 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
         chips={<>
           <StateChip s={summary.state} percent={summary.explored?.percent} />
           {testing ? <Chip>testing…</Chip>
-            : testResult === true ? <Chip tone="up">✓ connection works</Chip>
-            : testResult === false ? <Chip tone="down">✗ connection failed</Chip> : null}
+            : testResult?.ok === true ? <Chip tone="up" title={testResult.message}>✓ connection works</Chip>
+            : testResult?.ok === false ? <Chip tone="down" title={testResult.message}>✗ connection failed</Chip> : null}
         </>}
         actions={<>
           {onAsk && (
@@ -234,11 +238,17 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
                       <div style={ROW}>
                         {onTest && <Button variant="secondary" size="xs" onClick={onTest} disabled={testing}>
                           {testing ? "Testing…" : "Test connection"}</Button>}
-                        {testResult === true && <Chip tone="up">✓ connection works</Chip>}
-                        {testResult === false && <Chip tone="down">✗ connection failed</Chip>}
+                        {testResult?.ok === true && <Chip tone="up">✓ connection works</Chip>}
+                        {testResult?.ok === false && <Chip tone="down">✗ connection failed</Chip>}
                         {onDelete && <Button variant="destructive" size="xs" onClick={onDelete} style={{ marginLeft: "auto" }}>
                           Remove connection…</Button>}
                       </div>
+                      {!testing && testResult?.message && (
+                        <p className="aug-fs-sm" data-testid="catalog-test-message" role="status"
+                          style={{ margin: "6px 0 0", color: testResult.ok ? "var(--t2)" : "var(--red4)", whiteSpace: "pre-wrap" }}>
+                          {testResult.message}
+                        </p>
+                      )}
                     </Card>
                   )}
                   {connId !== "samples" && (

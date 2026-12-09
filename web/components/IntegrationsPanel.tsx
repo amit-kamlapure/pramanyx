@@ -56,6 +56,7 @@ import {
 import { AgentSlackDoor } from "@/components/agentops/AgentSlackDoor";
 import { McpServersSection } from "@/components/McpServersSection";
 import { YourSlackAccount } from "@/components/YourSlackAccount";
+import { askConfirm } from "@/components/ui/confirm";
 
 const inputStyle: React.CSSProperties = {
   width: "100%", padding: "7px 10px", borderRadius: "var(--r3)",
@@ -266,10 +267,8 @@ export function IntegrationsPanel() {
   };
 
   const removeBot = async (bot: SlackBotSummary) => {
-    if (!window.confirm(
-      `Delete the Slack bot “${bot.name}”? Its tokens are removed and its socket closes. `
-      + "Automations that post as it will report \"unknown Slack bot\" until they are re-pointed.",
-    )) return;
+    if (!(await askConfirm({ title: `Delete the Slack bot “${bot.name}”?`, confirm: "Delete", destructive: true,
+      body: "Its tokens are removed and its socket closes. Automations that post as it will report “unknown Slack bot” until they are re-pointed." }))) return;
     setBusy(bot.id); setError("");
     try { await deleteSlackBot(bot.id); await load(); }
     catch (e) { setError((e as Error).message); }

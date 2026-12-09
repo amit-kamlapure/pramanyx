@@ -40,7 +40,7 @@ import "@xyflow/react/dist/style.css";
 
 import { EntityAuthoring, EntityTypePanel, type AuthoringAsk } from "@/components/ontology/EntityTypePanel";
 import { Door, Field, FormFoot, savedToDraft } from "@/components/ontology/authoring";
-import { OntologyRegister, OntologyReview, TIER_TAG, targetOf } from "@/components/ontology/OntologyRegister";
+import { OntologyRegister, OntologyReview, TIER_TAG, refusable, refuseProposal, targetOf, type DraftRead } from "@/components/ontology/OntologyRegister";
 import { useChromeBack, usePageChrome } from "@/components/shell/PageChrome";
 import { ActionDesigner } from "@/components/ontology/ActionDesigner";
 import { ProcessDesigner } from "@/components/ontology/ProcessDesigner";
@@ -188,6 +188,9 @@ export function EntityTypeMap({ connectionId, schema, onReleaseChanged, onSummar
   // Bumped by a write in the panel (a declared display property, a measurement) so the map and the panel re-read.
   const [version, setVersion] = useState(0);
   const [draft, setDraft] = useState<OntologyDraft | null>(null);
+  // Where the draft's read stands: reading and failed are not "never drafted" (audit 2026-12-08, R7a — a pending or failed
+  // read said "No explorer has drafted this business yet" and offered a paid draft over 6 proposals waiting).
+  const [draftRead, setDraftRead] = useState<DraftRead>("reading");
   // ON-9 — a declared process opened from the rail takes the panel's place; opening a type gives it back.
   const [openProcess, setOpenProcess] = useState<string | null>(null);
   // The process designer takes the whole map's place while a process is being designed (2026-10-09): a business process
@@ -241,8 +244,8 @@ export function EntityTypeMap({ connectionId, schema, onReleaseChanged, onSummar
     if (domain) return;
     let live = true;
     getOntologyDraft(connectionId, schema)
-      .then((next) => { if (live) setDraft(next); })
-      .catch(() => { if (live) setDraft(null); });
+      .then((next) => { if (live) { setDraft(next); setDraftRead("read"); } })
+      .catch(() => { if (live) setDraftRead((r) => (r === "read" ? r : "failed")); });
     return () => { live = false; };
   }, [connectionId, schema, version, domain]);
 
@@ -289,6 +292,8 @@ export function EntityTypeMap({ connectionId, schema, onReleaseChanged, onSummar
     setVersion((v) => v + 1);
     if (next.refused.length) throw new Error(next.refused.map((r) => r.why).join("; "));
   });
+  /** Refuse a proposal: its declaration is withdrawn through its own door, and the explorer does not propose it again. */
+  const refuse = (p: DraftProposal) => refuseProposal(connectionId, p, schema).then(() => setVersion((v) => v + 1));
   const openPage = (objectType: string) => {
     setOpenProcess(null);
     setSelected(objectType);
@@ -384,8 +389,8 @@ export function EntityTypeMap({ connectionId, schema, onReleaseChanged, onSummar
     return (
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, overflowY: "auto" }} data-testid="entity-type-map">
         {overlays}
-        <OntologyReview map={map} draft={domain ? null : draft} explore={domain ? undefined : explore}
-          confirm={domain ? undefined : confirm} onOpen={openPage} />
+        <OntologyReview map={map} draft={domain ? null : draft} draftRead={domain ? "read" : draftRead} explore={domain ? undefined : explore}
+          confirm={domain ? undefined : confirm} refuse={domain ? undefined : refuse} onOpen={openPage} />
       </div>
     );
   }
@@ -408,9 +413,11 @@ export function EntityTypeMap({ connectionId, schema, onReleaseChanged, onSummar
         onNewAction={domain ? undefined : () => setDesigning({ kind: "action" })}
         sources={domain ? sources : undefined}
         draft={draft}
+        draftRead={draftRead}
         reviewDraft={reviewDraft}
         explore={explore}
-        confirm={confirm} />
+        confirm={confirm}
+        refuse={refuse} />
       <MapCanvas map={drawn} selected={standing} onSelect={openType} scope={scopeOf(connectionId, schema)}
         sources={domain ? sources : undefined} />
       {openProcess ? (
@@ -441,7 +448,7 @@ function matches(t: TypeMapRow, wanted: string): boolean {
 }
 
 function TypeRail({ types, parts, selected, query, onQuery, onPick, processes, rules, openProcess, onPickProcess, declare,
-  onNewProcess, onNewAction, sources, draft, reviewDraft, explore, confirm }: {
+  onNewProcess, onNewAction, sources, draft, draftRead = "read", reviewDraft, explore, confirm, refuse }: {
   types: TypeMapRow[];
   /** ON-7 — the types folded into a parent: listed under the cards, still openable by name. */
   parts: TypeMapRow[];
@@ -461,8 +468,10 @@ function TypeRail({ types, parts, selected, query, onQuery, onPick, processes, r
   onNewAction?: () => void;
   /** ON-8 — set in an organisation's ontology: its connections by id, which each row names and a declaration picks. */
   sources?: Record<string, string>;
-  /** ON-7b — the explorer's draft, and the two doors it offers: a draft, and a confirmation. */
+  /** ON-7b — the explorer's draft, and the doors it offers: a draft, a confirmation, a refusal. */
   draft: OntologyDraft | null;
+  draftRead?: DraftRead;
+  refuse?: (p: DraftProposal) => Promise<void>;
   /** Bumped from the figures row: open the draft's proposals for review. */
   reviewDraft: number;
   explore: () => Promise<void>;
@@ -542,7 +551,8 @@ function TypeRail({ types, parts, selected, query, onQuery, onPick, processes, r
         <DeclarationRows processes={processes} rules={rules} openProcess={openProcess} onPickProcess={onPickProcess}
           onPickType={onPick} onNewProcess={onNewProcess} onNewAction={onNewAction} />
       </div>
-      {!sources && <ExplorerDraft draft={draft} explore={explore} confirm={confirm} onOpen={onPick} reviewSignal={reviewDraft} />}
+      {!sources && <ExplorerDraft draft={draft} draftRead={draftRead} explore={explore} confirm={confirm} refuse={refuse}
+        onOpen={onPick} reviewSignal={reviewDraft} />}
       <DeclareEntity declare={declare} sources={sources} />
     </nav>
   );
@@ -621,15 +631,17 @@ function DeclarationRows({ processes, rules, openProcess, onPickProcess, onPickT
 /** ON-7b — the explorer's draft, from the rail. A person asks an explorer to map the business — one model call, and the
  *  button says so — then reads what it proposed and what the data refused, and confirms. What the explorer proposed
  *  already reads on the map, marked proposed, until a person confirms it or withdraws it where it lives. */
-function ExplorerDraft({ draft, explore, confirm, onOpen, reviewSignal = 0 }: {
+function ExplorerDraft({ draft, draftRead = "read", explore, confirm, refuse, onOpen, reviewSignal = 0 }: {
   draft: OntologyDraft | null;
+  draftRead?: DraftRead;
+  refuse?: (p: DraftProposal) => Promise<void>;
   explore: () => Promise<void>;
   confirm: (request: { all?: boolean; targets?: ConfirmTarget[] }) => Promise<void>;
   onOpen: (objectType: string) => void;
   /** Bumped from the figures row's "to approve": the proposals open here, in view. */
   reviewSignal?: number;
 }) {
-  const [busy, setBusy] = useState<"" | "explore" | "confirm">("");
+  const [busy, setBusy] = useState<"" | "explore" | "confirm" | "refuse">("");
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -640,7 +652,7 @@ function ExplorerDraft({ draft, explore, confirm, onOpen, reviewSignal = 0 }: {
   }, [reviewSignal]);
   const run = draft?.runs[0];
   const counts = draft?.counts;
-  const act = async (what: "explore" | "confirm", write: () => Promise<void>) => {
+  const act = async (what: "explore" | "confirm" | "refuse", write: () => Promise<void>) => {
     setBusy(what);
     setProblem("");
     try {
@@ -658,7 +670,13 @@ function ExplorerDraft({ draft, explore, confirm, onOpen, reviewSignal = 0 }: {
       <div className="aug-label">
         Explorer draft
       </div>
-      {run && counts ? (
+      {draftRead !== "read" && !draft ? (
+        <p className="aug-fs-xs" data-testid="explorer-draft-reading" style={{ margin: 0, color: draftRead === "failed" ? "var(--amb4)" : "var(--t3)", lineHeight: 1.45 }}>
+          {draftRead === "failed"
+            ? "The draft could not be read just now — what the explorer proposed is still on the map, marked proposed."
+            : "Reading the explorer's draft…"}
+        </p>
+      ) : run && counts ? (
         <p className="aug-fs-xs" style={{ margin: 0, color: "var(--t2)", lineHeight: 1.45 }} data-testid="explorer-draft-counts"
           title={`${run.provenance}${run.fallback ? " (a fallback answered)" : ""} · ${run.at}`}>
           {counts.proposed} proposed · {counts.confirmed} confirmed · {counts.refused} refused
@@ -672,7 +690,7 @@ function ExplorerDraft({ draft, explore, confirm, onOpen, reviewSignal = 0 }: {
         </p>
       )}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        <Button variant="outline" size="xs" disabled={!!busy} onClick={() => act("explore", explore)}
+        <Button variant="outline" size="xs" disabled={!!busy || (draftRead !== "read" && !draft)} onClick={() => act("explore", explore)}
           data-testid="explorer-draft-run"
           title="One model call: an explorer proposes entities, parts, links, processes and rules, and the data measures each before it lands">
           {busy === "explore" ? "Drafting…" : run ? "Draft again" : "Draft the business"}
@@ -699,6 +717,13 @@ function ExplorerDraft({ draft, explore, confirm, onOpen, reviewSignal = 0 }: {
                   <Button variant="minimal" size="xs" disabled={!!busy}
                     onClick={() => act("confirm", () => confirm({ targets: [targetOf(p)] }))}>
                     Confirm
+                  </Button>
+                )}
+                {p.tier === "proposed" && refuse && refusable(p) && (
+                  <Button variant="minimal" size="xs" disabled={!!busy} data-testid="explorer-proposal-refuse"
+                    title="Not so: withdraw what the explorer proposed — it is not proposed again"
+                    onClick={() => act("refuse", () => refuse(p))}>
+                    Refuse
                   </Button>
                 )}
                 {p.object_type && p.tier !== "refused" && p.tier !== "withdrawn" && (

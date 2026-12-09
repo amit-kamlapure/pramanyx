@@ -584,10 +584,12 @@ export const dashboardCatalog = defineCatalog(schema, {
         label: z.string().min(1).max(MAX_LABEL),
         /** The dimension it is grouped by — its source's own, or reached through to-one links (`order.status`). */
         by: pathRef.nullable().optional(),
+        /** By time: the metric over its own date, one figure a period (audit 2026-12-08, R7a) — none, its groups alone. */
+        grain: z.enum(["day", "week", "month", "quarter", "year"]).nullable().optional(),
         top: z.union([z.literal(5), z.literal(8), z.literal(10), z.literal(12)]).nullable().optional(),
         size, w, h, x, y,
       }),
-      description: "A governed metric grouped by one dimension — its source's own or one a to-one link reaches — the largest groups first, how many more beneath, and the links it joined through. A metric written as one whole query cannot be grouped, and says so.",
+      description: "A governed metric grouped by one dimension, by a period of its own date (grain: day, week, month, quarter or year), or both — its source's own or one a to-one link reaches — the largest groups first, how many more beneath, and the links it joined through. A metric written as one whole query cannot be grouped, and says so.",
     },
     ActionButtons: {
       props: z.object({ buttons: z.array(actionButton).min(1).max(MAX_BUTTONS), size, w, h, x, y }),

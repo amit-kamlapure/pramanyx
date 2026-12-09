@@ -28,6 +28,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AskAboutPiece } from "@/components/dashboards/AskAbout";
 import { useCellBox, useMeasured, useSettled } from "@/components/dashboards/cellBox";
 import { Foot, Frame, Title } from "@/components/dashboards/DashboardTile";
+import { Sparkline } from "@/components/brief/Sparkline";
 import { NumberedPager } from "@/components/dashboards/NumberedPager";
 import { cellLook, columnRanges, looksOf } from "@/lib/dashboards/columnLook";
 import { Masked } from "@/components/objects/Masked";
@@ -1865,11 +1866,27 @@ export function ObjectChartPiece({ entity, set, label, time, days, agg, path, fo
 
 // ── the metric-views plan's M2 — a metric grouped by any dimension, in its own query ──────────────────────────────────
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** A period's start, in the words its grain is read in: "Mar 2026", "Q1 2026", "2026", "week of 2026-03-02". */
+export function periodWords(v: unknown, grain: string): string {
+  const t = String(v ?? "");
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(t);
+  if (!m) return t || "No date";
+  const [, y, mo, d] = m;
+  if (grain === "year") return y;
+  if (grain === "quarter") return `Q${Math.floor((Number(mo) - 1) / 3) + 1} ${y}`;
+  if (grain === "month") return `${MONTHS[Number(mo) - 1]} ${y}`;
+  if (grain === "week") return `week of ${y}-${mo}-${d}`;
+  return `${y}-${mo}-${d}`;
+}
+
 /** A metric grouped by one dimension its source reaches through the ontology's links (`POST /metrics/query`): the
  *  largest groups first, how many more beneath, and the links it joined through. A metric the engine cannot group —
  *  one whole query, or a source no entity stands on — says why. */
-export function MetricBreakdownPiece({ connectionId, metric, by, label, top, focus, onPick, picked }: {
+export function MetricBreakdownPiece({ connectionId, metric, by, grain, label, top, focus, onPick, picked }: {
   connectionId?: string; metric: string; by?: string | null; label: string; top?: number | null;
+  /** By time — one figure a period of the metric's own date, oldest first (audit 2026-12-08, R7a). */
+  grain?: string | null;
   /** Arc CA, CP-4 — the dashboard's filters, followed by the server from the metric's entity. */
   focus?: MetricQueryAsk["focus"];
   /** A click on a group filters the dashboard by its value — the table and column the server says it is. */
@@ -1878,17 +1895,18 @@ export function MetricBreakdownPiece({ connectionId, metric, by, label, top, foc
   picked?: (on: { table: string; column: string }) => unknown[];
 }) {
   const focusKey = JSON.stringify(focus ?? []);
-  const key = `${connectionId ?? ""}|${metric}|${by ?? ""}|${focusKey}`;
+  const key = `${connectionId ?? ""}|${metric}|${by ?? ""}|${grain ?? ""}|${focusKey}`;
   const [read, setRead] = useState<{ key: string; result: MetricQueryResult | null; failed: string }>({ key: "", result: null, failed: "" });
   useEffect(() => {
     if (!connectionId) return;
     let alive = true;
     const followed = JSON.parse(focusKey) as NonNullable<MetricQueryAsk["focus"]>;
-    queryMetric({ metric, connection_id: connectionId, by: by ? [by] : [], limit: 1000, ...(followed.length ? { focus: followed } : {}) })
+    queryMetric({ metric, connection_id: connectionId, by: by ? [by] : [], limit: 1000, ...(grain ? { grain } : {}),
+      ...(followed.length ? { focus: followed } : {}) })
       .then((result) => { if (alive) setRead({ key, result, failed: "" }); })
       .catch((e: unknown) => { if (alive) setRead({ key, result: null, failed: e instanceof Error ? e.message : String(e) }); });
     return () => { alive = false; };
-  }, [connectionId, metric, by, key, focusKey]);
+  }, [connectionId, metric, by, grain, key, focusKey]);
   if (!connectionId) return <Unread what={label}>The dashboard names no connection to read the metric on.</Unread>;
   if (read.key === key && read.failed) return <Unread what={`${label} cannot be read`}>{read.failed}</Unread>;
   if (read.key !== key || !read.result) return <Reading what={label.toLowerCase()} />;
@@ -1906,6 +1924,39 @@ export function MetricBreakdownPiece({ connectionId, metric, by, label, top, foc
       {r.unfollowed.map(u => `Not filtered by ${u.column}: ${u.why}.`).join(" ")}
     </div>
   ) : null;
+  // By time: the periods in their order, the latest `n`, each a figure and a bar — and, grouped too, each period's groups
+  const periodAt = grain ? r.columns.indexOf("period") : -1;
+  if (periodAt >= 0) {
+    const byPeriod = [...r.rows].sort((a, b) => String(a[periodAt]).localeCompare(String(b[periodAt])));
+    const periods = [...new Set(byPeriod.map(x => String(x[periodAt])))];
+    const latest = new Set(periods.slice(-n));
+    const shown = byPeriod.filter(x => latest.has(String(x[periodAt])));
+    const peak = Math.max(1e-9, ...shown.map((x) => Math.abs(Number(x[at] ?? 0))));
+    const single = r.columns.length === 2;
+    return (
+      <Frame testid="metric-breakdown">
+        <Title title={label} />
+        {notFollowed}
+        {single && shown.length > 1 && <Sparkline values={shown.map(x => Number(x[at]))} width={220} height={28} />}
+        <Body testid="metric-breakdown-rows">
+          {shown.map((x, i) => (
+            <div key={`${i}:${String(x[periodAt])}`} data-testid="metric-breakdown-row"
+              style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8 }}>
+              <span className="aug-fs-sm" style={{ color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {[periodWords(x[periodAt], grain!), ...x.slice(0, at).filter((_, j) => j !== periodAt)
+                  .map((c) => (c == null || c === "" ? "No value" : String(c)))].join(" · ")}
+              </span>
+              <span className="aug-fs-sm" style={{ fontVariantNumeric: "tabular-nums", color: "var(--t1)" }}>{show(x[at])}</span>
+              <span aria-hidden style={{ gridColumn: "1 / -1", height: 3, borderRadius: 2, background: "var(--accent-a5)",
+                width: `${Math.max(2, (Math.abs(Number(x[at] ?? 0)) / peak) * 100)}%` }} />
+            </div>
+          ))}
+        </Body>
+        <Foot icon="list">{[`${formatCount(periods.length)} ${grain}${periods.length === 1 ? "" : "s"}${periods.length > n ? `, the latest ${n} shown` : ""}`,
+          r.links.length ? `joined through ${r.links.map((l) => l.link).join(", ")}` : ""].filter(Boolean).join(" · ")}</Foot>
+      </Frame>
+    );
+  }
   // Arc CA — a governed metric with no grouping is one figure: drawn as a figure tile, never a list of one group
   if (at === 0) {
     return (

@@ -1825,7 +1825,7 @@ function DashboardObjectBreakdown({ element }: ComponentRenderProps<{
 
 /** The metric-views plan's M2 — a metric grouped by any dimension, read on the dashboard's connection. */
 function DashboardMetricBreakdown({ element }: ComponentRenderProps<{
-  metric: string; label: string; by?: string | null; top?: number | null; size?: Size | null;
+  metric: string; label: string; by?: string | null; grain?: string | null; top?: number | null; size?: Size | null;
 }>) {
   const { connectionId, focus, setFocus, clickActs } = useDashboard();
   const p = element.props;
@@ -1847,7 +1847,7 @@ function DashboardMetricBreakdown({ element }: ComponentRenderProps<{
     (focus ?? []).filter(f => f.table === on.table && f.column === on.column).flatMap(f => f.values ?? [f.value]);
   return (
     <Cell type="MetricBreakdown" props={p as Record<string, unknown>} size={p.size ?? "wide"} testid="dashboard-piece-cell">
-      {key => <MetricBreakdownPiece connectionId={connectionId} metric={p.metric} by={p.by} label={p.label} top={p.top}
+      {key => <MetricBreakdownPiece connectionId={connectionId} metric={p.metric} by={p.by} grain={p.grain} label={p.label} top={p.top}
         focus={askedBy(key)} onPick={key ? pickOn(key) : undefined} picked={picked} />}
     </Cell>
   );

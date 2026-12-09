@@ -43,6 +43,7 @@ import { Switch } from "@/components/ui/switch";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { EmptyState as SharedEmptyState } from "@/components/ui/empty-state";
 import { Textarea } from "@/components/ui/textarea";
+import { askConfirm } from "@/components/ui/confirm";
 
 // ── Vocabulary (mirrors the backend Literals) ────────────────────────────────────
 
@@ -327,7 +328,8 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
     } catch { flash("err", "Run failed"); }
   };
   const onDelete = async (a: Automation) => {
-    if (!confirm(`Delete automation "${a.name}"?`)) return;
+    if (!(await askConfirm({ title: `Delete automation “${a.name}”?`, body: "It stops running. Its run history stays in the record.",
+      confirm: "Delete", destructive: true }))) return;
     try { await deleteAutomation(a.id); await load(); }
     catch { flash("err", "Could not delete"); }
   };

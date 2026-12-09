@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { askConfirm } from "@/components/ui/confirm";
 
 /** What one mode can contribute to, and take from, the saved surface. */
 export interface SavedQueryBinding {
@@ -205,6 +206,10 @@ export function SavedQueryBar({
 
   const remove = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    // One click deleted it for good (audit 2026-12-08, R7a): asked first, naming it — the list may hold another's query.
+    const name = list.find(x => x.id === id)?.name ?? "this saved query";
+    if (!(await askConfirm({ title: `Delete “${name}”?`, confirm: "Delete", destructive: true,
+      body: "It leaves the saved queries of everyone on this connection, and cannot be undone." }))) return;
     try {
       await deleteSavedQuery(id);
       if (active?.id === id) setActive(null);
@@ -300,8 +305,8 @@ export function SavedQueryBar({
                     {isVisualQuery(q) ? "visual" : "sql"}
                   </span>
                   <Button
-                    variant="plain" size="xs" title="Delete saved query"
-                    onClick={e => void remove(q.id, e)}
+                    variant="plain" size="xs" title="Delete saved query" aria-label={`Delete saved query “${q.name}”`}
+                    data-testid="saved-query-delete" onClick={e => void remove(q.id, e)}
                     className="h-auto shrink-0 p-0 font-normal leading-none opacity-0 transition group-hover/sq:opacity-100 hover:bg-transparent dark:hover:bg-transparent"
                     style={{ color: "var(--t3)" }}
                   >

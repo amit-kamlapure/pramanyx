@@ -65,6 +65,7 @@ import {
 import {
   CARD, Chip, Columns, Dot, Empty, Figure, Figures, Label, MUTED, NeedsRow, NeedsYou, NUM, ONE_LINE, Page, ROW, RULE, type Tone,
 } from "@/components/clarity/kit";
+import { askConfirm } from "@/components/ui/confirm";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -827,8 +828,8 @@ export function MonitorProofRow({ monitorId, proof: given, onChanged }: {
   const failed = standalone ? ownFailed : given === null;
 
   async function run(kind: "backtest" | "check" | "send") {
-    if (kind === "send" && !confirm(
-      "Send a [DRILL] alert through this monitor's real channel? The people it notifies will see it.")) return;
+    if (kind === "send" && !(await askConfirm({ title: "Send a [DRILL] alert through this monitor's real channel?",
+      body: "The people it notifies will see it.", confirm: "Send the drill" }))) return;
     setBusy(kind);
     setOutcome(null);
     try {

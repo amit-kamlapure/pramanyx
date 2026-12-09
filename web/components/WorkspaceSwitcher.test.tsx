@@ -8,7 +8,8 @@
  * editor, membership saves through the PUT, and delete is reachable (and
  * confirm-gated, and absent on the default workspace).
  */
-import { render, screen } from "@testing-library/react";
+import { ConfirmHost } from "@/components/ui/confirm";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -90,17 +91,21 @@ describe("WorkspaceSwitcher membership editing", () => {
 
   it("deletes only after the user confirms", async () => {
     const onDelete = vi.fn().mockResolvedValue(undefined);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     show({ onDeleteWorkspace: onDelete });
+    render(<ConfirmHost />);
     await openDropdown();
     await userEvent.click(screen.getByRole("button", { name: /manage sales/i }));
     await userEvent.click(screen.getByRole("button", { name: /delete this workspace/i }));
+    await userEvent.click(await screen.findByTestId("confirm-no"));      // asked in the app (audit R7a)
     expect(onDelete).not.toHaveBeenCalled();
 
-    confirm.mockReturnValue(true);
+    if (!screen.queryByRole("button", { name: /delete this workspace/i })) {   // the dialog took the focus, and the menu closed
+      await openDropdown();
+      await userEvent.click(screen.getByRole("button", { name: /manage sales/i }));
+    }
     await userEvent.click(screen.getByRole("button", { name: /delete this workspace/i }));
-    expect(onDelete).toHaveBeenCalledWith("ws1");
-    confirm.mockRestore();
+    await userEvent.click(await screen.findByTestId("confirm-yes"));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith("ws1"));
   });
 
   it("offers no delete on the default workspace", async () => {

@@ -116,6 +116,32 @@ describe("the review queue", () => {
     expect(screen.getByTestId("ontology-review-twice")).toHaveTextContent("found in the joins · by a person");
   });
 
+  // Audit 2026-12-08, R7a: README promises "a Refuse beside every Confirm"; there was none.
+  it("offers a Refuse beside every Confirm, handing up the proposal to withdraw", async () => {
+    const refuse = vi.fn(async () => {});
+    render(<Theme><OntologyReview map={MAP} draft={DRAFT} confirm={vi.fn(async () => {})} refuse={refuse} onOpen={vi.fn()} /></Theme>);
+    const rows = screen.getAllByTestId("ontology-proposal");
+    for (const r of rows) expect(within(r).getByRole("button", { name: "Refuse" })).toBeInTheDocument();
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Refuse" }));
+    await waitFor(() => expect(refuse).toHaveBeenCalledWith(expect.objectContaining({ key: "part:User:events" })));
+  });
+
+  // Audit 2026-12-08, R7a: a read still in flight, or failed, said "No explorer has drafted this business yet" and offered
+  // a paid draft over six proposals waiting.
+  it("says a draft still reading, or not read, as that — never as no draft, and offers no paid draft meanwhile", () => {
+    const { rerender } = render(<Theme><OntologyReview map={MAP} draft={null} draftRead="reading" explore={vi.fn(async () => {})} onOpen={vi.fn()} /></Theme>);
+    expect(screen.getByTestId("ontology-review-counts")).toHaveTextContent("Reading the explorer's draft…");
+    expect(screen.queryByText(/No explorer has drafted/)).toBeNull();
+    expect(screen.queryByTestId("ontology-draft-again")).toBeNull();
+    rerender(<Theme><OntologyReview map={MAP} draft={null} draftRead="failed" explore={vi.fn(async () => {})} onOpen={vi.fn()} /></Theme>);
+    expect(screen.getByTestId("ontology-review-counts")).toHaveTextContent("The draft could not be read just now");
+    expect(screen.queryByText(/No explorer has drafted/)).toBeNull();
+    expect(screen.queryByTestId("ontology-draft-again")).toBeNull();
+    rerender(<Theme><OntologyReview map={MAP} draft={null} draftRead="read" explore={vi.fn(async () => {})} onOpen={vi.fn()} /></Theme>);
+    expect(screen.getByText(/No explorer has drafted this business yet/)).toBeInTheDocument();
+    expect(screen.getByTestId("ontology-draft-again")).toHaveTextContent("Draft the business · 1 model call");
+  });
+
   it("says a refused proposal with why, under Refused", () => {
     render(<Theme><OntologyReview map={MAP} draft={DRAFT} onOpen={vi.fn()} /></Theme>);
     fireEvent.click(screen.getByRole("radio", { name: /^Refused/ }));

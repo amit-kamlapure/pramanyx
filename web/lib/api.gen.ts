@@ -3652,7 +3652,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Canvas Instructions */
+        /**
+         * Get Canvas Instructions
+         * @description A removed canvas has no instructions to read — they went with it (audit 2026-12-08, R7a).
+         */
         get: operations["get_canvas_instructions_canvases__canvas_id__instructions_get"];
         /** Put Canvas Instructions */
         put: operations["put_canvas_instructions_canvases__canvas_id__instructions_put"];
@@ -3674,6 +3677,27 @@ export interface paths {
         get: operations["get_canvas_recents_canvases__canvas_id__recents_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/canvases/{canvas_id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revert Canvas Endpoint
+         * @description Make an earlier version the canvas again (Configure ▸ Versions ▸ Revert to): the live canvas changes, and the
+         *     change is kept as a new version. 409 with the reason when that version cannot be applied.
+         */
+        post: operations["revert_canvas_endpoint_canvases__canvas_id__revert_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4725,6 +4749,32 @@ export interface paths {
         get: operations["connection_declared_metadata_connections__conn_id__metadata_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{conn_id}/native-sql": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Native Sql For Connection
+         * @description ``sql``, written in DuckDB's dialect, as this connection runs it — the one translation every platform read uses
+         *     (`db.dialects.native_sql`), here for a statement a person builds by hand in the Query Builder's Visual mode. A
+         *     connection that runs SQL as written (BigQuery, Snowflake, MySQL, Exasol) is handed it translated: on BigQuery a
+         *     double-quoted table is a string literal, and Postgres's ``DATE_TRUNC('month', x)`` is not its spelling (audit
+         *     2026-12-08, R7a). One that translates from DuckDB itself is handed it as written. Nothing is run and no connection
+         *     is opened: the dialect is the connector class's own. ``translated`` says whether it changed; a statement sqlglot
+         *     cannot read comes back as written, with ``note`` saying so, and the engine's refusal names what it could not run.
+         */
+        post: operations["native_sql_for_connection_connections__conn_id__native_sql_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -25634,6 +25684,11 @@ export interface components {
             /** Canvas Id */
             canvas_id: string;
         };
+        /** NativeSqlRequest */
+        NativeSqlRequest: {
+            /** Sql */
+            sql: string;
+        };
         /** NextCheckRequest */
         NextCheckRequest: {
             /**
@@ -26904,6 +26959,11 @@ export interface components {
             hint: string;
             /** Sql */
             sql: string;
+        };
+        /** RevertCanvasRequest */
+        RevertCanvasRequest: {
+            /** To Version */
+            to_version: number;
         };
         /** RevisionOut */
         RevisionOut: {
@@ -36558,6 +36618,41 @@ export interface operations {
             };
         };
     };
+    revert_canvas_endpoint_canvases__canvas_id__revert_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                canvas_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertCanvasRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_canvas_schema_canvases__canvas_id__schema_get: {
         parameters: {
             query?: never;
@@ -38377,6 +38472,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    native_sql_for_connection_connections__conn_id__native_sql_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativeSqlRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

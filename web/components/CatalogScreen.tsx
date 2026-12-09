@@ -197,7 +197,9 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
   const [showAddData, setShowAddData] = useState(false);
   const [search, setSearch]     = useState("");
   const [testing, setTesting]   = useState<string | null>(null);
-  const [testRes, setTestRes]   = useState<Record<string, boolean>>({});
+  // What a Test said, whole: the server's sentence — why it failed, whether query history is readable — not a bare yes/no
+  // (audit 2026-12-08, R7a: theLook's "query history not readable (403)" was dropped).
+  const [testRes, setTestRes]   = useState<Record<string, { ok: boolean; message: string }>>({});
   const q = search.toLowerCase();
   const selConn = connections.find(c => c.id === selectedConn);
   // Each catalog's datasets — layer, off, maturity, budget. Read for every catalog once the tree is in (the overview
@@ -297,8 +299,10 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
 
   const handleTest = async (id: string) => {
     setTesting(id);
-    try { const r = await testConnection(id); setTestRes(p => ({ ...p, [id]: r.ok })); }
-    catch { setTestRes(p => ({ ...p, [id]: false })); }
+    try { const r = await testConnection(id); setTestRes(p => ({ ...p, [id]: { ok: r.ok, message: r.message ?? "" } })); }
+    catch (e) {
+      setTestRes(p => ({ ...p, [id]: { ok: false, message: `The test did not reach the server: ${(e as Error).message || "no answer"}.` } }));
+    }
     finally { setTesting(null); }
   };
 

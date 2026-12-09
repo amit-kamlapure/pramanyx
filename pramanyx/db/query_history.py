@@ -195,6 +195,17 @@ def _fix_from_error(engine: str, error: str) -> str:
     return PREREQUISITES.get(engine, "")
 
 
+def _first_reason(error: str, cap: int = 300) -> str:
+    """The engine's refusal, said once and whole: its first line, up to the point it starts repeating itself (BigQuery's
+    "; reason: …, message: …" says the same again), and cut at a word with an ellipsis when still long. Cut at 300
+    characters flat, it ended mid-word on theLook ("…Table region-us.I") (audit 2026-12-08, R7a)."""
+    line = (error or "").strip().splitlines()[0] if (error or "").strip() else ""
+    line = line.split("; reason:")[0].strip()
+    if len(line) <= cap:
+        return line
+    return line[:cap].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
 def check_query_history(conn: Any) -> Readiness:
     """Probe a connection's history once (one row) and say what stands between the platform and it.
 
@@ -229,7 +240,7 @@ def check_query_history(conn: Any) -> Readiness:
                 can_enable = True
         return Readiness(engine=engine, ok=False, note=note, fix=PREREQUISITES[engine], can_enable=can_enable)
     if h.error:
-        return Readiness(engine=engine, ok=False, source=h.source, note=f"the engine refused: {h.error.strip().splitlines()[0][:300]}",
+        return Readiness(engine=engine, ok=False, source=h.source, note=f"the engine refused: {_first_reason(h.error)}",
                          fix=_fix_from_error(engine, h.error))
     what = (f"{h.rows[0].calls:,}+ runs on record in {h.source}" if h.rows and h.rows[0].calls > 1
             else f"statements on record in {h.source}") if h.rows else f"readable; nothing on record yet in {h.source}"

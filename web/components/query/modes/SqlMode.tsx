@@ -358,6 +358,29 @@ export function SqlMode({
     setError("");
   }, [connId]);
 
+  // Each tab keeps its own result. The result belonged to the editor, so a new tab — or another one — showed the last
+  // tab's rows under its own SQL (audit 2026-12-08, R7a). When the open tab changes, what was shown is kept with the tab it
+  // ran in, and the tab opened shows its own, or nothing yet. A connection switch starts every tab afresh (above).
+  const keptResults = useRef<Record<string, { results: TypedQueryResult[]; resultIdx: number; error: string; failedSql: string;
+    runAllSummary: { count: number; detail: string } | null }>>({});
+  const shownFor = useRef("");
+  useEffect(() => { keptResults.current = {}; shownFor.current = ""; }, [connId]);
+  useEffect(() => {
+    const was = shownFor.current;
+    if (was === activeId) return;
+    if (was) keptResults.current[was] = { results: resultsRef.current, resultIdx, error, failedSql, runAllSummary };
+    shownFor.current = activeId;
+    if (!was && !keptResults.current[activeId]) return;        // the first tab shown keeps what is already there
+    const kept = keptResults.current[activeId];
+    resultsRef.current = kept?.results ?? [];
+    setResults(kept?.results ?? []);
+    setResultIdx(kept?.resultIdx ?? 0);
+    setError(kept?.error ?? "");
+    setFailedSql(kept?.failedSql ?? "");
+    setRunAllSummary(kept?.runAllSummary ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- what the tab shown last held is read as it stood
+  }, [activeId]);
+
   // Declared AFTER the tab restore above, deliberately: when a connection switch and an
   // insert arrive together, both updaters queue in this order and the second one is
   // handed the tabs the first restored.

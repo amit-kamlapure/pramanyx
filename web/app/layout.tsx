@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Source_Sans_3 } from "next/font/google";
 import { Toaster } from "@/components/ui/toast";
+import { ConfirmHost } from "@/components/ui/confirm";
 import { Providers } from "./providers";
 import { ThemeRoot } from "./theme-root";
 import { NAV_COLLAPSE_BOOT } from "@/lib/navCollapse";
@@ -95,6 +96,7 @@ export default function RootLayout({
                 after it and so sits above it, whatever z-index the rail or the topbar carry. */}
             <div className="aug-root">{children}</div>
             <Toaster />
+            <ConfirmHost />
           </Providers>
         </body>
       </html>

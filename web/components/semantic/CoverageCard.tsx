@@ -163,10 +163,13 @@ export function CoverageCard({ connId, schema, rows, onAdopted, onFiguresRead }:
   return (
     <Card label="Coverage" testId="metric-coverage" right={actions}>
       <div data-testid="coverage-reading" style={{ display: "flex", flexDirection: "column", gap: 8, margin: "-4px 0 14px" }}>
-        <span className="aug-fs-ui" style={{ color: "var(--t2)", ...NUM }}>
-          {`${formatCount(c.covered)} of ${formatCount(c.with_data)} areas with data covered`}
+        <span className="aug-fs-ui" style={{ color: "var(--t2)", ...NUM }} data-testid="coverage-headline">
+          {/* a figure still being read is not a zero (audit 2026-12-08, R7a: "0 of 8 areas covered" for 30–50 s) */}
+          {reading
+            ? `Checking which of the ${formatCount(c.with_data)} areas with data are covered — reading the approved metrics' figures…`
+            : `${formatCount(c.covered)} of ${formatCount(c.with_data)} areas with data covered`}
         </span>
-        <Bar value={c.covered} max={Math.max(1, c.with_data)} color="var(--grn3)" />
+        {!reading && <Bar value={c.covered} max={Math.max(1, c.with_data)} color="var(--grn3)" />}
       </div>
       <DeclareArea connId={connId} schema={schema} areas={declared} onSaved={savedAreas} open={declaring} onOpenChange={setDeclaring} />
       <p className="aug-fs-sm" style={{ ...MUTED, margin: "0 0 10px" }}>

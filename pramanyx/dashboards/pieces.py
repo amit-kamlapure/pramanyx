@@ -259,8 +259,9 @@ def _metric_breakdown_read(key: str, props: dict, graph: Any, connection_id: str
     if m is None:
         return [f'The metric breakdown "{key}" names the metric "{name}", which this connection does not define.']
     by = [str(props.get("by"))] if props.get("by") else []
+    grain = str(props.get("grain")) if props.get("grain") else None
     try:
-        E.compile_metric(m, graph, by=by)
+        E.compile_metric(m, graph, by=by, **({"grain": grain} if grain else {}))
     except E.NotCompiled as exc:
         return [f'The metric breakdown "{key}" cannot be read: {exc}.']
     return []

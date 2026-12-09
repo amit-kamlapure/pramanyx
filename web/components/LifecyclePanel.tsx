@@ -42,6 +42,8 @@ export function LifecyclePanel({
   naturalKey,
   connectionId,
   empty,
+  applyVersion,
+  appliesNote,
 }: {
   kind: string;
   /** e.g. `canvas:<id>` — the artifact's stable lifecycle key. */
@@ -51,7 +53,16 @@ export function LifecyclePanel({
   /** Said when there is no version yet — for a place that is only versions (a canvas's Configure ▸ Versions); without
    *  it, nothing is drawn. */
   empty?: string;
+  /** For an artifact whose changes take effect when they are made (a canvas): "Revert to" makes that version the
+   *  artifact again through its OWN door, and there is no draft to Publish and no pin a reader honours to Freeze —
+   *  both are left out and the reason said. Before this a canvas's Revert wrote a revision the canvas never read
+   *  (audit 2026-12-08, R7a). */
+  applyVersion?: (version: number) => Promise<void>;
+  /** The sentence that says why Publish and Freeze are not offered, with `applyVersion`. */
+  appliesNote?: string;
 }) {
+  const [loaded, setLoaded] = useState(false);
+  const applies = !!applyVersion;
   const [revisions, setRevisions] = useState<Revision[]>([]);
   const [published, setPublished] = useState<number | null>(null);
   const [freeze, setFreeze] = useState<FreezeState | null>(null);
@@ -67,12 +78,14 @@ export function LifecyclePanel({
         await fetch(`${base}/lifecycle/${kind}/history?${qk}`));
       setRevisions(h.revisions);
       setPublished(h.published_version);
-      setFreeze(await _json<FreezeState>(await fetch(`${base}/lifecycle/${kind}/freeze?${qk}`)));
+      if (!applies) setFreeze(await _json<FreezeState>(await fetch(`${base}/lifecycle/${kind}/freeze?${qk}`)));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "lifecycle unavailable");
+    } finally {
+      setLoaded(true);
     }
-  }, [base, kind, qk]);
+  }, [base, kind, qk, applies]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -92,8 +105,21 @@ export function LifecyclePanel({
   const publish = (version?: number) => act(() => fetch(
     `${base}/lifecycle/${kind}/publish?${qk}${version != null ? `&version=${version}` : ""}`,
     { method: "POST" }));
-  const revert = (toVersion: number) => act(() => fetch(
-    `${base}/lifecycle/${kind}/revert?${qk}&to_version=${toVersion}`, { method: "POST" }));
+  const revert = async (toVersion: number) => {
+    if (!applyVersion) {
+      return act(() => fetch(`${base}/lifecycle/${kind}/revert?${qk}&to_version=${toVersion}`, { method: "POST" }));
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await applyVersion(toVersion);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The revert did not reach the server.");
+    } finally {
+      setBusy(false);
+    }
+  };
   const pin = (version: number) => act(() => fetch(
     `${base}/lifecycle/${kind}/freeze?${qk}`, {
       method: "POST",
@@ -102,13 +128,20 @@ export function LifecyclePanel({
     }));
   const unpin = () => act(() => fetch(`${base}/lifecycle/${kind}/freeze?${qk}`, { method: "DELETE" }));
 
+  if (!loaded) {
+    return empty ? <p data-testid="lifecycle-loading" className="aug-fs-sm" style={{ margin: 0, color: "var(--t3)" }}>Reading the versions…</p> : null;
+  }
   if (!revisions.length && !error) {
     return empty ? <p data-testid="lifecycle-empty" className="aug-fs-sm" style={{ margin: 0, color: "var(--t3)" }}>{empty}</p> : null;
   }
+  const newest = revisions[0]?.version;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--t2)" }}>History &amp; lifecycle</div>
+      <div style={{ fontSize: 12, fontWeight: 600, color: "var(--t2)" }}>{applyVersion ? "Versions" : "History & lifecycle"}</div>
+      {applyVersion && appliesNote && (
+        <p className="aug-fs-xs" style={{ margin: 0, color: "var(--t3)" }}>{appliesNote}</p>
+      )}
 
       {freeze?.frozen && (
         <div style={{ fontSize: 11, padding: "4px 8px", borderRadius: "var(--r2)",
@@ -131,21 +164,28 @@ export function LifecyclePanel({
                         borderRadius: "var(--r1)", background: "var(--bg-1)", fontSize: 11 }}>
             <span style={{ color: "var(--t1)", minWidth: 28 }}>v{r.version}</span>
             <span style={{ color: "var(--t3)", flex: 1 }}>
-              {r.version === published ? "published" : r.state}
+              {applyVersion
+                ? (r.version === newest ? "in use" : "earlier")
+                : (r.version === published ? "published" : r.state)}
               {" · "}{formatTimestamp(r.created_at)}
             </span>
-            {r.version !== published && (
+            {!applyVersion && r.version !== published && (
               <Button variant="ghost" size="xs" disabled={busy} onClick={() => publish(r.version)}
                       className="aug-fs-xs font-normal text-zinc-500 hover:text-zinc-300 hover:bg-transparent dark:hover:bg-transparent">
                 Publish
               </Button>
             )}
-            <Button variant="ghost" size="xs" disabled={busy} onClick={() => revert(r.version)}
-                    title="Restore this version's content as a NEW version — history is never rewound"
+            {!(applyVersion && r.version === newest) && (
+            <Button variant="ghost" size="xs" disabled={busy} onClick={() => void revert(r.version)}
+                    data-testid={`lifecycle-revert-${r.version}`}
+                    title={applyVersion
+                      ? "Make this version the canvas again — kept as a NEW version; history is never rewound"
+                      : "Restore this version's content as a NEW version — history is never rewound"}
                     className="aug-fs-xs font-normal text-zinc-500 hover:text-zinc-300 hover:bg-transparent dark:hover:bg-transparent">
               Revert to
             </Button>
-            {!freeze?.frozen && (
+            )}
+            {!applyVersion && !freeze?.frozen && (
               <Button variant="ghost" size="xs" disabled={busy} onClick={() => pin(r.version)}
                       title="Pin the artifact to this version and the data behind it"
                       className="aug-fs-xs font-normal text-zinc-500 hover:text-zinc-300 hover:bg-transparent dark:hover:bg-transparent">
