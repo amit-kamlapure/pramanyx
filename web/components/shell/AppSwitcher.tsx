@@ -6,6 +6,7 @@ import { PramanyxMark } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { fetchCoworkerDoor, mintCoworkerDelegation, startMyCoworker, type CoworkerDoor } from "@/lib/api";
+import { tabHidden } from "@/lib/whenShown";
 
 /**
  * The nine dots: the way from the app to the coworker, and the place a person learns there is one.
@@ -77,7 +78,8 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
   // started after this page loaded was never offered, because the page had asked once and been told "none".
   useEffect(() => {
     look();
-    const again = window.setInterval(look, 30_000);
+    // Not from a tab in the background (R8): it looks again the moment it is shown.
+    const again = window.setInterval(() => { if (!tabHidden()) look(); }, 30_000);
     const back = () => { if (document.visibilityState === "visible") look(); };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("focus", look);

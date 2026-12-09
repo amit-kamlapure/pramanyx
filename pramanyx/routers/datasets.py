@@ -13,11 +13,15 @@ takes it out of every mode at once (§6).
 from __future__ import annotations
 
 import asyncio
+import copy
+import threading
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from pramanyx.kernel.kept_reading import KeptReading
 from pramanyx.security.authz import caller, connection_owner_guard
 
 router = APIRouter(tags=["exploration"], dependencies=[Depends(connection_owner_guard)])
@@ -55,12 +59,33 @@ def _columns_by_table(conn_id: str) -> dict[str, list[tuple[str, str]]]:
     return out
 
 
+#: The schemas and their tables as last listed, per connection (R8). Every page of the app reads this door (the shell's
+#: Catalog and the datasets strip), and each read listed the warehouse's tables afresh — 1.6 s of BigQuery's
+#: INFORMATION_SCHEMA per page. Kept as long as the list of schemas is (`_shared.SCHEMAS_KEPT_S`), under the same key,
+#: so new credentials or a new scope list afresh at once; a failed listing is never kept.
+_listed: dict[tuple, tuple[float, list[dict]]] = {}
+_listed_lock = threading.Lock()
+
+
 def _schemas_of(conn_id: str) -> list[dict]:
     from pramanyx.db.registry import get_conn_type
+    from pramanyx.routers._shared import SCHEMAS_KEPT_S, schemas_key
     from pramanyx.routers.catalog import quick_schemas
+    try:
+        key: Optional[tuple] = schemas_key(conn_id)
+    except Exception:  # noqa: BLE001 — not keyable is listed afresh, as before
+        key = None
+    if key is not None:
+        with _listed_lock:
+            kept = _listed.get(key)
+        if kept is not None and time.monotonic() - kept[0] < SCHEMAS_KEPT_S:
+            return copy.deepcopy(kept[1])
     got = quick_schemas(conn_id, get_conn_type(conn_id))
     if got is None:
         raise HTTPException(status_code=503, detail="the connection's schemas could not be read just now")
+    if key is not None and got:
+        with _listed_lock:
+            _listed[key] = (time.monotonic(), copy.deepcopy(got))
     return got
 
 
@@ -152,11 +177,19 @@ def datasets(conn_id: str) -> dict:
             "exclusion_reasons": list(EXCLUSION_REASONS)}
 
 
+#: The shell reads this on every page (R8): kept between pages for `DATASETS_KEPT_S`, never across a write this API
+#: served (setting a layer, turning a dataset off), and a kept answer says when it was read (``kept_said``).
+DATASETS_KEPT_S = 30.0
+_DATASETS_KEPT = KeptReading("datasets", DATASETS_KEPT_S)
+
+
 @router.get("/exploration/{conn_id}/datasets")
 async def get_datasets(conn_id: str):
     """Every schema and table of the connection: its layer (set, or proposed with evidence), whether it is
     off, its maturity, and the month's exploration budget."""
-    return await asyncio.get_running_loop().run_in_executor(None, datasets, conn_id)
+    out, said = await asyncio.get_running_loop().run_in_executor(
+        None, lambda: _DATASETS_KEPT.read(conn_id, lambda: datasets(conn_id)))
+    return {**out, "kept_said": said}
 
 
 def _questions_on_layer(conn_id: str, schema: str, n_schemas: int) -> Optional[str]:

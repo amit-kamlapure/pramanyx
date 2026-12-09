@@ -37,17 +37,11 @@ def dialect_for_connection(connection_id: str | None) -> Optional[str]:
     try:
         from pramanyx.db import registry
         from pramanyx.db.connection import connection_traits
-        row = None
-        for c in registry.list_connections():
-            if str(c.get("id")) == str(connection_id):
-                row = c
-                break
-        if not row:
-            return None
-        # The registry's column is `conn_type`. This read `type`, which no row carries, so every connection parsed
-        # generically: a BigQuery statement's backticks failed, and the SQL editor's recent runs got no words
-        # (2026-10-13, all seven of theLook's).
-        return connection_traits(str(row.get("conn_type") or row.get("type") or ""))["dialect"]
+        # The type alone, one row read (`registry.get_conn_type`). This listed EVERY connection to find one — the
+        # registry, the settings file and the builtins, per metric per read: Discover's metric reader spent most of
+        # its time here (R8, 2026-12-09). It once read `type`, which no row carries, so every connection parsed
+        # generically: a BigQuery statement's backticks failed (2026-10-13); the type is the registry's `conn_type`.
+        return connection_traits(registry.get_conn_type(str(connection_id)))["dialect"]
     except Exception:
         return None
 

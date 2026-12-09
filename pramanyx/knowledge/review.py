@@ -391,7 +391,9 @@ def review(connection_id: str, *, area: str = "", limit: int = 200) -> dict:
     sources: dict[str, int] = {}
     unread: list[str] = []
     from pramanyx.knowledge.learned import read_once
-    with read_once():          # three sources read the learned list: read once, for all of them
+    from pramanyx.record.claims import one_reading
+    # three sources read the learned list, and several list the claims: each read once, for all of them (R8)
+    with read_once(), one_reading():
         for name, read in SOURCES:
             try:
                 got = read(connection_id, link)

@@ -151,13 +151,14 @@ def corrections(*, conn_id: Optional[str] = None, kind: Optional[str] = None, li
         raise ValueError(f"no correction kind named {kind!r}; the kinds are {', '.join(KINDS)}")
     counts: dict[str, int] = {}
     entries: list[dict] = []
-    for k in KINDS:
-        rows = _READERS[k](conn_id=conn_id, limit=limit)
-        if visible is not None:
-            rows = [r for r in rows if visible(str(r.get("connection_id") or ""))]
-        counts[k] = len(rows)
-        if not kind or kind == k:
-            entries.extend(rows)
+    with _claims.one_reading():      # the kinds list the claims three ways: read once for all of them (R8)
+        for k in KINDS:
+            rows = _READERS[k](conn_id=conn_id, limit=limit)
+            if visible is not None:
+                rows = [r for r in rows if visible(str(r.get("connection_id") or ""))]
+            counts[k] = len(rows)
+            if not kind or kind == k:
+                entries.extend(rows)
     entries.sort(key=lambda e: str(e.get("at") or ""), reverse=True)
     return {"counts": counts, "labels": dict(LABELS), "entries": entries[:limit],
             "note": "every entry is a ledger record read back by kind; a kind with 0 has none recorded, not none that happened"}

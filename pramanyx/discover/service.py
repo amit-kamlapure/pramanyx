@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from pramanyx.discover.items import KINDS, OTHER, READERS, TITLES, Found, Item, Scope, who_of
+from pramanyx.kernel.kept_reading import KeptReading
 
 #: How many of each kind the page shows before "View all".
 SHOWN = 6
@@ -25,7 +26,39 @@ _STATE_RANK = {"approved": 0, "published": 0, "on": 0, "": 1, "draft": 2, "propo
 LAST_TOOK: dict[str, int] = {}
 
 
+#: One person's reading of every kind, kept for the next page that needs it (R8, 2026-12-09). Discover, the Atlas and
+#: search each read every kind afresh — 0.7 s, 1.4 s and 3 s warm on theLook, most of it the readers queueing on the one
+#: ledger connection — and a person moving between them read it three times in a minute. Never across a write this
+#: API served; a page served from the kept reading says when it was read (`kernel.kept_reading`).
+GATHER_KEPT_S = 30.0
+_KEPT = KeptReading("discover", GATHER_KEPT_S)
+
+
+def _gather_key(scope: Scope, kinds: tuple) -> Optional[tuple]:
+    """Everything a reading depends on of who asks and over what; None when it cannot be told (then it is not kept)."""
+    try:
+        homes = None if scope.homes is None else tuple(sorted((k, tuple(v)) for k, v in scope.homes.items()))
+        return (scope.person, tuple(sorted(scope.connections.items())), scope.workspace_id, bool(scope.curator), homes,
+                tuple(kinds))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def forget_kept() -> None:
+    """Drop every kept reading — for a test, or a change made outside a request."""
+    _KEPT.forget()
+
+
 def gather(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
+    """Each kind's reader, side by side — or the same person's reading of a moment ago, when no write has been served
+    since (`GATHER_KEPT_S`); a kept reading says when it was read. The caller gets its own copy."""
+    found, said = _KEPT.read(_gather_key(scope, kinds), lambda: _gather(scope, kinds))
+    if said and kinds:
+        found[kinds[0]].said.append(said)
+    return found
+
+
+def _gather(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
     """Each kind's reader, side by side. One that raises is said, and its kind is empty. How long each took is kept
     (`LAST_TOOK`) and a slow one logged."""
     import logging

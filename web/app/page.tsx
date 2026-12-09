@@ -1,7 +1,8 @@
 "use client";
 import { CONNECTORS } from "@/lib/connectors.gen";
 import { BrandBar, PramanyxLogo } from "@/components/ui/brand";
-import { ErrorState } from "@/components/ui/states";
+import { ErrorState, Loading, ReadFailed } from "@/components/ui/states";
+import { homeFirstRun } from "@/lib/homeFirstRun";
 import { toast } from "@/components/ui/toast";
 import type { PramanyxUIMessage } from "@/lib/chatTurn";
 import { readPastRun } from "@/lib/pastRun";
@@ -514,7 +515,11 @@ function HomeScreen({
   onTryDemo: () => void;
   demoLoading: boolean;
 }) {
-  const [recentInvs, setRecentInvs] = useState<RecentInv[]>([]);
+  // null until the list has answered: an empty list read as "never asked anything" drew the first-run welcome ("Load the
+  // demo") for seconds on every cold load of an install with fifty runs (2026-12-08 audit). Not read yet is said as that.
+  const [recentInvs, setRecentInvs] = useState<RecentInv[] | null>(null);
+  const [recentErr, setRecentErr] = useState<string | null>(null);
+  const [recentTry, setRecentTry] = useState(0);
   // WP-11 — ask-on-Home: the composer as Home's hero. Submitting routes into the chat with
   // the question pre-filled + fired (goToChat), so Home is a launchpad, not a dead dashboard.
   const [homeQ, setHomeQ] = useState("");
@@ -535,11 +540,14 @@ function HomeScreen({
     // standing questions from it (`components/home/HomeDesk.tsx`). Workspace-scoped, so it
     // runs without a connection too.
     if (!ready) return;
+    let alive = true;
+    setRecentErr(null);
     fetch(`${getApiBase()}/investigations${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`)
-      .then(r => r.json())
-      .then(d => setRecentInvs(Array.isArray(d) ? d : []))
-      .catch(() => {});
-  }, [workspaceId, ready]);
+      .then(r => { if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); })
+      .then(d => { if (alive) setRecentInvs(Array.isArray(d) ? d : []); })
+      .catch(e => { if (alive) setRecentErr(e instanceof Error ? e.message : "it could not be reached"); });
+    return () => { alive = false; };
+  }, [workspaceId, ready, recentTry]);
   const openAnswer = (id: string, kind?: string) => onOpenInvestigation(id, kind === "chat" ? "chat" : undefined, selectedConn);
 
   return (
@@ -570,8 +578,14 @@ function HomeScreen({
           </div>
         )}
 
+        {/* Recent work not read yet, or not readable: said as that — never the first-run welcome, which is for an install
+            that has asked nothing (homeFirstRun). */}
+        {recentInvs === null && (recentErr
+          ? <ReadFailed what="your recent work" error={recentErr} onRetry={() => setRecentTry(n => n + 1)} />
+          : <Loading what="your recent work" />)}
+
         {/* First-run funnel — shown until the user runs their first investigation */}
-        {recentInvs.length === 0 && (
+        {homeFirstRun(recentInvs) && (
           <div style={{ background: "var(--bg-2)", borderRadius: "var(--r3)", padding: "22px 24px" }}>
             <div style={{ fontSize: 15, fontWeight: 650, color: "var(--t1)", marginBottom: 4 }}>Welcome to Pramanyx</div>
             <div style={{ fontSize: 12, color: "var(--t3)", marginBottom: 18, lineHeight: 1.5 }}>
@@ -600,7 +614,7 @@ function HomeScreen({
         {/* Home's desk (ROADMAP §3.55): prepared before the person arrives, and traded with them.
             It replaced four blocks that each copied another page — the rail's shortcuts, the
             Catalog's and Ontology's counts, the Health page and the Agent runs table. */}
-        {recentInvs.length > 0 && (
+        {recentInvs !== null && recentInvs.length > 0 && (
           <HomeDesk connectionId={selectedConn} analyses={recentInvs}
             onOpenAnalysis={openAnswer} onDraft={q => setHomeQ(q)} />
         )}
@@ -2480,7 +2494,7 @@ export default function Home() {
         <AskPanelHost connectionId={selectedConn} hidden={tab === "chat"}
           canvas={tab === "canvas-workspace" && activeCanvas ? { id: activeCanvas.id, name: activeCanvas.name } : null} />
       </div>
-      <StatusStrip connection={statusConn} running={navCounts?.runningRuns ?? 0} />
+      <StatusStrip connection={statusConn} running={navCounts?.runningRuns ?? 0} resolving={!contextReady} />
 
       {/* ── History popup ── */}
       {showHistory && (

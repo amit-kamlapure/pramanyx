@@ -60,6 +60,17 @@ describe("Review", () => {
     vi.unstubAllGlobals();
   });
 
+  it("says when a list served from a kept reading was read, and says nothing when it was read just now (R8)", async () => {
+    readReview.mockResolvedValue({ ...REVIEW, kept_said: "Read at 10:42:11 UTC, 40 s ago — kept for up to 120 s; a change made here reads it afresh." });
+    const { unmount } = render(<ReviewQueue connId="c1" />);
+    expect(await screen.findByTestId("review-kept")).toHaveTextContent("Read at 10:42:11 UTC, 40 s ago");
+    unmount();
+    readReview.mockResolvedValue({ ...REVIEW, kept_said: null });
+    render(<ReviewQueue connId="c1" />);
+    await screen.findByTestId("review-summary");
+    expect(screen.queryByTestId("review-kept")).toBeNull();
+  });
+
   it("narrows to one area", async () => {
     render(<ReviewQueue connId="c1" />);
     const pick = await screen.findByLabelText("Area");

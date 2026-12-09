@@ -234,6 +234,12 @@ FINGERPRINTS: dict[str, FingerprintSpec] = {
             "per-entity structural hashes, so a PARTIAL verdict can name which tables moved.",
         ),
         FingerprintSpec(
+            "store_ddl_file", "pramanyx.db.store_pool", "_file_fingerprint", "staleness",
+            "R8 (2026-12-09) — whether a SQLite store's schema DDL, run once in this process, still holds for "
+            "its file: (device, inode, schema_version, user_version), all read from the file. A file made "
+            "again, a table dropped anywhere or a migration stamped elsewhere moves it, and the DDL runs again.",
+        ),
+        FingerprintSpec(
             "dataset_structure", "pramanyx.explorer.continuous", "fingerprint_of", "staleness",
             "the exploration principles' structure trigger (2026-10-08): one dataset's tables and their "
             "column counts by BARE name, through profile_cache's hash — so a run that qualifies its names "

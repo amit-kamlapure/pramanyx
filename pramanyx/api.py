@@ -521,6 +521,25 @@ class _TraceFlushMiddleware:
             telemetry.flush_traces()
 
 
+class _WriteGenerationMiddleware:
+    """Moves the write count (`kernel.write_generation`) when a request that can change something is done, so a
+    reading kept for speed (Discover's) is never served across a person's own change (R8, 2026-12-09)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        from pramanyx.kernel.write_generation import SAFE_METHODS, bump
+        if str(scope.get("method") or "GET").upper() in SAFE_METHODS:
+            return await self.app(scope, receive, send)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            bump()
+
+
 from pramanyx.rbac.agent_gate import enforce_agent_policy  # noqa: E402
 from pramanyx.rbac.deps import enforce_rbac  # noqa: E402
 
@@ -533,6 +552,7 @@ app.add_middleware(_WorkspaceContextMiddleware)
 app.add_middleware(_ClockMiddleware)
 app.add_middleware(_OntologyViewMiddleware)
 app.add_middleware(_TraceFlushMiddleware)
+app.add_middleware(_WriteGenerationMiddleware)
 
 
 class _RenamedPathMiddleware:

@@ -30,7 +30,8 @@ const alert = (over: Partial<MonitorAlert>): MonitorAlert => ({
   caveat: null, acknowledged: false, acknowledged_at: null, ...over,
 });
 
-afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
+// The counts are kept for every tab in localStorage (`lib/acrossTabs.ts`): each test starts as a browser that has read none.
+afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe("useNavCounts", () => {
   it("counts the open alerts — never a recovery, nor an alert one closed", async () => {
@@ -57,5 +58,16 @@ describe("useNavCounts", () => {
     rerender({ ws: "w1", ready: true });
     await waitFor(() => expect(api.getAllAlerts).toHaveBeenCalledTimes(1));
     expect(api.getAllAlerts).toHaveBeenCalledWith(undefined, 100, "w1");
+  });
+
+  it("a second tab opened within the minute takes the first tab's reading rather than reading the seven again (R8)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [] })));
+    api.getAllAlerts.mockResolvedValue([alert({ id: "open" })]);
+    const first = renderHook(() => useNavCounts("w1"));
+    await waitFor(() => expect(first.result.current.unackedAlerts).toBe(1));
+    expect(api.getAllAlerts).toHaveBeenCalledTimes(1);
+    const second = renderHook(() => useNavCounts("w1"));
+    await waitFor(() => expect(second.result.current.unackedAlerts).toBe(1));
+    expect(api.getAllAlerts).toHaveBeenCalledTimes(1);
   });
 });

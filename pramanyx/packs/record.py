@@ -17,16 +17,26 @@ DEMOTION_MIN_MEASURED = 10
 DEMOTION_REFUTED_SHARE = 0.5
 
 
-def claims_record(pack_id: str) -> dict[str, Any]:
-    """What the Record holds of the pack's claims across every connection: counts by state and kind,
-    the share that held of those the data could speak to, and how many connections measured it."""
+def _pack_claims() -> dict[str, list]:
+    """Every pack writer's hypothesis in the Record, by the pack it is of — read once. The listing used to read the
+    whole Record once PER PACK (37 packs, 37 reads of every claim: most of `/packs/listing`'s 12 s, R8)."""
     from pramanyx.record import claims as C
+    by_pack: dict[str, list] = {}
+    for c in C.list_claims(kind="hypothesis", limit=10000):
+        if c.extra.get("writer") != "pack":
+            continue
+        by_pack.setdefault(str(c.extra.get("pack") or ""), []).append(c)
+    return by_pack
+
+
+def claims_record(pack_id: str, *, claims: Optional[list] = None) -> dict[str, Any]:
+    """What the Record holds of the pack's claims across every connection: counts by state and kind,
+    the share that held of those the data could speak to, and how many connections measured it.
+    ``claims`` are the pack's own, when the caller has read them (`_pack_claims`)."""
     by_state: dict[str, int] = {}
     by_kind: dict[str, int] = {}
     conns: set[str] = set()
-    for c in C.list_claims(kind="hypothesis", limit=10000):
-        if c.extra.get("writer") != "pack" or c.extra.get("pack") != pack_id:
-            continue
+    for c in (claims if claims is not None else _pack_claims().get(pack_id, [])):
         state = c.state or "open"
         by_state[state] = by_state.get(state, 0) + 1
         k = str(c.extra.get("claim_kind") or "")
@@ -41,13 +51,13 @@ def claims_record(pack_id: str) -> dict[str, Any]:
                      "open: the data could not speak; supported and refuted: it did")}
 
 
-def gate_receipts(pack_id: str) -> list[dict[str, Any]]:
-    """Gate 4's receipts on the package's named public datasets."""
+def gate_receipts(pack_id: str, *, pack: Any = None) -> list[dict[str, Any]]:
+    """Gate 4's receipts on the package's named public datasets. ``pack`` when the caller has loaded it."""
     out = []
     try:
         from pramanyx.packs.gate4 import read_receipt
         from pramanyx.packs.ontology_map import load_pack_by_id
-        pack = load_pack_by_id(pack_id)
+        pack = pack if pack is not None else load_pack_by_id(pack_id)
         if pack is None:
             return out
         for ds in pack.datasets:
@@ -65,16 +75,25 @@ def gate_receipts(pack_id: str) -> list[dict[str, Any]]:
     return out
 
 
-def status_journal(pack_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
-    """Who moved the pack between draft, active and deprecated, and when."""
+def _journal_rows() -> Optional[list[dict[str, Any]]]:
+    """Every pack's status moves, read once; None when the journal could not be read."""
     try:
         from pramanyx.kernel.ledger import Ledger
         rows = Ledger.default().events(kind="pack.status_changed", limit=2000)
         rows += Ledger.default().events(kind="pack.demoted", limit=500)
         rows += Ledger.default().events(kind="pack.uploaded", limit=500)
+        return rows
     except Exception as exc:  # noqa: BLE001
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the pack's journal could not be read", counter="packs.record.journal")
+        return None
+
+
+def status_journal(pack_id: str, *, limit: int = 50, rows: Optional[list[dict[str, Any]]] = None) -> list[dict[str, Any]]:
+    """Who moved the pack between draft, active and deprecated, and when. ``rows`` when the caller has read the
+    journal (`_journal_rows`)."""
+    rows = rows if rows is not None else _journal_rows()
+    if rows is None:
         return []
     mine = [r for r in rows if str((r.get("payload") or {}).get("pack_id") or "") == pack_id]
     mine.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
@@ -93,14 +112,21 @@ def demotion_verdict(claims: dict[str, Any]) -> dict[str, Any]:
     return {"due": False, "why": f"{refuted} of {measured} measured claims were refuted ({share:.0%}); below the {DEMOTION_REFUTED_SHARE:.0%} bar"}
 
 
-def measured_record(pack_id: str) -> dict[str, Any]:
-    """The record a pack is listed with."""
+_UNREAD = object()
+
+
+def measured_record(pack_id: str, *, pack: Any = _UNREAD, claims: Optional[list] = None,
+                    journal: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
+    """The record a pack is listed with. The listing hands in what it read once for every pack — the pack itself, its
+    claims, the journal; alone, each is read here."""
     from pramanyx.packs.ontology_map import load_pack_by_id
-    pack = load_pack_by_id(pack_id)
-    claims = claims_record(pack_id)
+    if pack is _UNREAD:
+        pack = load_pack_by_id(pack_id)
+    tally = claims_record(pack_id, claims=claims)
     return {"pack": pack_id, "status": pack.manifest.status if pack else "unloadable", "layer": pack.manifest.layer if pack else "",
-            "source": pack.manifest.source if pack else "", "claims": claims, "gates": gate_receipts(pack_id),
-            "journal": status_journal(pack_id), "demotion": demotion_verdict(claims)}
+            "source": pack.manifest.source if pack else "", "claims": tally,
+            "gates": gate_receipts(pack_id, pack=pack) if pack is not None else gate_receipts(pack_id),
+            "journal": status_journal(pack_id, rows=journal), "demotion": demotion_verdict(tally)}
 
 
 def demote(pack_id: str, *, by: str, why: str = "", force: bool = False) -> dict[str, Any]:
@@ -137,9 +163,11 @@ def listing() -> list[dict[str, Any]]:
     from pramanyx.packs.ontology_map import load_pack_by_id
     from pramanyx.packs.roots import all_pack_ids
     out = []
+    claims = _pack_claims()
+    journal = _journal_rows()
     for pid in all_pack_ids():
         pack = load_pack_by_id(pid)
-        rec = measured_record(pid)
+        rec = measured_record(pid, pack=pack, claims=claims.get(pid, []), journal=journal)
         out.append({"id": pid, "name": pack.manifest.name if pack else pid, "status": rec["status"], "layer": rec["layer"],
                     "source": rec["source"], "description": pack.manifest.description if pack else "",
                     "claims": {k: rec["claims"][k] for k in ("measured", "supported", "refuted", "open", "held_share", "connections")},

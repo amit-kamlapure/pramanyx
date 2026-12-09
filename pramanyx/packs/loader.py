@@ -6,6 +6,9 @@ incrementally. The loader is pure I/O + parsing — it does NOT touch a connecti
 """
 from __future__ import annotations
 
+import copy
+import hashlib
+import threading
 from pathlib import Path
 from typing import Union
 
@@ -30,12 +33,40 @@ class PacksError(Exception):
     """A pack folder is missing its manifest or has unparseable YAML."""
 
 
-def _read_yaml(path: Path) -> dict:
+#: The C parser when this install has it — the same safe subset of YAML, several times faster than the pure-Python one.
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+#: Each pack file as last parsed, under a hash of its bytes (R8). Every read of a pack — the Areas, the metric map,
+#: Discover, the Inbox count, the packs' listing — parsed every one of its YAML files again: 148 pack loads and 644
+#: parses behind one `/packs/listing` (12 s), 41 loads behind one Discover page. Reading the bytes is cheap; parsing
+#: them was the cost. Keyed by what the file holds, so a file changed on disk is parsed afresh however quickly it was
+#: rewritten; a caller gets its own copy, so nothing it changes reaches the next.
+_PARSED: dict[str, tuple[str, object]] = {}
+_PARSED_LOCK = threading.Lock()
+
+
+def _parse(path: Path) -> object:
     try:
-        with path.open(encoding="utf-8") as f:
-            data = yaml.safe_load(f)
+        raw = path.read_bytes()
+    except OSError as e:
+        raise PacksError(f"could not read {path.name}: {e}") from e
+    content_hash = hashlib.sha256(raw).hexdigest()
+    key = str(path)
+    with _PARSED_LOCK:
+        kept = _PARSED.get(key)
+    if kept is not None and kept[0] == content_hash:
+        return copy.deepcopy(kept[1])
+    try:
+        data = yaml.load(raw.decode("utf-8"), Loader=_SAFE_LOADER)  # noqa: S506 — a SafeLoader (C or Python)
     except yaml.YAMLError as e:
         raise PacksError(f"invalid YAML in {path.name}: {e}") from e
+    with _PARSED_LOCK:
+        _PARSED[key] = (content_hash, copy.deepcopy(data))
+    return data
+
+
+def _read_yaml(path: Path) -> dict:
+    data = _parse(path)
     if data is None:
         return {}
     if not isinstance(data, dict):
@@ -44,11 +75,7 @@ def _read_yaml(path: Path) -> dict:
 
 
 def _read_yaml_list(path: Path) -> list:
-    try:
-        with path.open(encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-    except yaml.YAMLError as e:
-        raise PacksError(f"invalid YAML in {path.name}: {e}") from e
+    data = _parse(path)
     if data is None:
         return []
     return data if isinstance(data, list) else [data]

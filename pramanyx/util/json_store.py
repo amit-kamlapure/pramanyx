@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Optional, Sequence, Union
@@ -74,6 +75,19 @@ def _ledger_name(path: Path, led) -> str:
     return names[0]
 
 
+#: (ledger file, store path) → the name its rows live under; (ledger file, name) whose one-time import is done.
+_NAMED: dict[tuple[str, str], str] = {}
+_MIGRATED: set[tuple[str, str]] = set()
+_OPENED_LOCK = threading.Lock()
+
+
+def forget_opened() -> None:
+    """Forget what each store learnt on opening — for a test that rebuilds the ledger under the same path."""
+    with _OPENED_LOCK:
+        _NAMED.clear()
+        _MIGRATED.clear()
+
+
 class KeyedJsonStore:
     """K0: a FACADE over the kernel Ledger (pramanyx/kernel/ledger.py). The API and
     best-effort contract are unchanged, but storage is now a transactional SQLite
@@ -97,17 +111,34 @@ class KeyedJsonStore:
     def _ledger(self):
         from pramanyx.kernel.ledger import Ledger
         led = Ledger.default()
+        # A store is opened afresh on many reads (the business profile on each), and each opening named itself and read
+        # its import marker again: one Discover page made hundreds of those probes against the one ledger connection,
+        # most of its wait (R8, 2026-12-09). Both answers hold for the life of the ledger file — the name chosen is the
+        # one written to from then on, and an import happens once — so they are kept for the process, per ledger.
+        memo_key = (str(getattr(led, "path", id(led))), str(self.path))
         if not self._named:
-            # Named before the import marker is read: the marker is keyed by the same name.
-            self._store_id = _ledger_name(self.path, led)
+            with _OPENED_LOCK:
+                named = _NAMED.get(memo_key)
+            if named is None:
+                # Named before the import marker is read: the marker is keyed by the same name.
+                named = _ledger_name(self.path, led)
+                with _OPENED_LOCK:
+                    _NAMED[memo_key] = named
+            self._store_id = named
             self._named = True
         if not self._migrated:
-            marker = f"migrated:{self._store_id}"
-            if not led.meta_get(marker):
-                legacy = self._file_load()
-                if legacy:
-                    led.kv_replace_all(self._store_id, legacy, max_entries=self.max_entries)
-                led.meta_set(marker, "1")
+            done_key = (memo_key[0], self._store_id)
+            with _OPENED_LOCK:
+                done = done_key in _MIGRATED
+            if not done:
+                marker = f"migrated:{self._store_id}"
+                if not led.meta_get(marker):
+                    legacy = self._file_load()
+                    if legacy:
+                        led.kv_replace_all(self._store_id, legacy, max_entries=self.max_entries)
+                    led.meta_set(marker, "1")
+                with _OPENED_LOCK:
+                    _MIGRATED.add(done_key)
             self._migrated = True
         return led
 

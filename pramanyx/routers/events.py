@@ -74,6 +74,17 @@ async def stream_events(request: Request, conn_id: Optional[str] = None, since_s
     led = Ledger.default()
 
     async def _gen():
+        # How many live streams this API holds, in `/dev/stats` (`events.stream.opened` − `.closed`): a browser shares
+        # one across all its tabs (web/lib/events.ts, R8), so more than one per browser is a client that does not.
+        from pramanyx.stats import stats
+        stats.inc("events.stream.opened")
+        try:
+            async for chunk in _tail():
+                yield chunk
+        finally:
+            stats.inc("events.stream.closed")
+
+    async def _tail():
         started = time.monotonic()
         last = int(since_seq)
         # A browser reconnecting sends the id of the last event it SAW. Honour it:

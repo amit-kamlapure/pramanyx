@@ -161,3 +161,24 @@ def test_a_quiet_journal_is_not_read_once_a_second_forever(events_mod, monkeypat
     # Unbacked-off at 0.01s this would be ~40 reads in 0.4s; the back-off to 0.2s
     # caps it far below that.
     assert reads["n"] < 20, f"the poll did not back off while idle ({reads['n']} reads)"
+
+
+def test_each_live_stream_is_counted_open_and_closed(events_mod, monkeypatch):
+    """`/dev/stats` says how many streams the API holds (`events.stream.opened` − `.closed`): one per browser since the
+    tabs share one (web/lib/events.ts, R8). A stream that ends is counted closed."""
+    from pramanyx.stats import stats
+    m = events_mod(PRAMANYX_SSE_MAX_SECONDS="0.1")
+    monkeypatch.setattr(m, "_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(m, "_POLL_IDLE_MAX", 0.01)
+
+    class _Led:
+        def events(self, **kw):
+            return []
+    monkeypatch.setattr(m.Ledger, "default", staticmethod(lambda: _Led()))
+
+    def count(k: str) -> int:
+        return stats.snapshot()["counters"].get(f"events.stream.{k}", 0)
+
+    opened, closed = count("opened"), count("closed")
+    _drain(asyncio.run(m.stream_events(_Req())).body_iterator, limit=500)
+    assert count("opened") - opened == 1 and count("closed") - closed == 1

@@ -261,16 +261,19 @@ function ModelInUse() {
  * The status strip at the foot of the app: where the reader's data is (connection · engine), the agent runs in flight,
  * then whatever the page on screen adds — its run, its rows, its freshness, its save state.
  */
-export function StatusStrip({ connection, running }: {
+export function StatusStrip({ connection, running, resolving = false }: {
   connection: { name: string; engine?: string } | null;
   running: number;
+  /** The connections and the workspace have not answered yet: no connection is not KNOWN to be chosen, so it is not
+   *  said (R8 — every cold load of any page read "No connection chosen" for half a second on an install with six). */
+  resolving?: boolean;
 }) {
   return (
     <footer className="aug-status-strip" aria-label="Status">
       <span className="aug-status-item">
         {connection
           ? <><span className="aug-status-dot" aria-hidden />{connection.name}{connection.engine ? ` · ${connection.engine}` : ""}</>
-          : <span className="aug-status-quiet">No connection chosen</span>}
+          : <span className="aug-status-quiet">{resolving ? "Finding your connections…" : "No connection chosen"}</span>}
       </span>
       <span className="aug-status-item"><span className="aug-status-sep" aria-hidden>│</span>
         {/* Agent runs in flight — named as such: the LIVE strip in the top bar counts the warehouse's activity. */}

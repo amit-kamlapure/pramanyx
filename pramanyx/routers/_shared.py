@@ -5,6 +5,7 @@ all routers importing from this module share the same dict instances.
 """
 from __future__ import annotations
 
+import threading
 import time as _time
 
 # ── Schema cache ──────────────────────────────────────────────────────────────
@@ -55,6 +56,8 @@ def invalidate_schema_cache(conn_id: str) -> None:
     prefix = f"{conn_id}\x00"
     for k in [k for k in _schema_cache if k.startswith(prefix)]:
         _schema_cache.pop(k, None)
+    # …and the kept list of its schemas and of their tables (R8): a file added or a manual refresh is seen at once.
+    forget_schemas(conn_id)
     # A schema change (file add/delete, type override, manual refresh) means any
     # pooled physical connection is stale — evict so the next open re-reads.
     try:
@@ -574,7 +577,63 @@ async def spawn_birth(
     return {"ok": True, "job_id": job_id}
 
 
-def schemas_of_connection(conn_id: str) -> list[str]:
+#: How long a connection's list of schemas is kept before the warehouse is asked again (R8). The list keys every
+#: Briefing and exploration read (`canonical_schema`), and asking BigQuery for it took 1.6–1.8 s — 95% of a Briefing
+#: edition read, paid on every one. A schema added in the warehouse is seen within this; a connection whose
+#: credentials or schema change is another key (`schemas_key`), and so is read afresh at once.
+SCHEMAS_KEPT_S = 300.0
+_schemas_kept: dict[tuple, tuple[float, list[str]]] = {}
+_schemas_lock = threading.Lock()
+
+
+def schemas_key(conn_id: str) -> tuple:
+    """What the list of schemas depends on: the connection, its type, its stored scope and its credentials (hashed —
+    the key never holds a secret)."""
+    import hashlib
+    from pramanyx.db.registry import get_dsn, get_meta
+    conn_type, dsn = get_dsn(conn_id)
+    meta = get_meta(conn_id)
+    return (conn_id, conn_type, str(meta.get("schema_name") or ""), hashlib.sha256(dsn.encode()).hexdigest()[:16])
+
+
+def forget_schemas(conn_id: str | None = None) -> None:
+    """Drop the kept lists of schemas, and of their tables (`routers.datasets`) — one connection's, or every one."""
+    with _schemas_lock:
+        for k in [k for k in _schemas_kept if conn_id is None or k[0] == conn_id]:
+            _schemas_kept.pop(k, None)
+    try:
+        from pramanyx.routers import datasets as _datasets
+        with _datasets._listed_lock:
+            for k in [k for k in _datasets._listed if conn_id is None or k[0] == conn_id]:
+                _datasets._listed.pop(k, None)
+    except Exception:  # noqa: BLE001 — nothing listed yet is nothing to forget
+        pass
+
+
+def schemas_of_connection(conn_id: str, *, fresh: bool = False) -> list[str]:
+    """The non-system schemas a connection exposes — asked of the warehouse at most once in `SCHEMAS_KEPT_S` per
+    connection (``fresh`` asks now). A failed or empty answer is never kept.
+
+    The rest is the uncached read's own note:
+    """
+    try:
+        key = schemas_key(conn_id)
+    except Exception:
+        return _read_schemas_of_connection(conn_id)
+    now = _time.monotonic()
+    if not fresh:
+        with _schemas_lock:
+            kept = _schemas_kept.get(key)
+        if kept is not None and now - kept[0] < SCHEMAS_KEPT_S:
+            return list(kept[1])
+    found = _read_schemas_of_connection(conn_id)
+    if found:
+        with _schemas_lock:
+            _schemas_kept[key] = (now, list(found))
+    return found
+
+
+def _read_schemas_of_connection(conn_id: str) -> list[str]:
     """The non-system schemas a connection exposes. Used to fan exploration out per schema
     so a multi-schema connection (e.g. a workspace folding ecommerce + missimi + …) gives
     EACH schema its own intelligence instead of one run that starves the smaller schemas.
@@ -669,7 +728,8 @@ def kickoff_exploration(conn_id: str, schema_name: str | None = None, *, auto: b
     if schema_name:
         targets: list[str | None] = [schema_name]
     else:
-        _schemas = schemas_of_connection(conn_id)
+        # Asked of the warehouse now: a start fans out over every schema there is, one added a minute ago included.
+        _schemas = schemas_of_connection(conn_id, fresh=True)
         targets = list(_schemas) if len(_schemas) >= 2 else [None]
     # Exploration principles §6 — a schema a person turned off is never explored. Filtered HERE, not in
     # `schemas_of_connection`: that list also decides a connection's canonical keys, and a schema turned off must not

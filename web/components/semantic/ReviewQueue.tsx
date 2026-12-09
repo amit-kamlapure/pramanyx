@@ -99,6 +99,9 @@ export function ReviewQueue({ connId }: { connId: string }) {
           </SelectField>
         )}
       </div>
+      {review.kept_said && (
+        <div className="aug-fs-xs" data-testid="review-kept" style={{ color: "var(--t3)" }}>{review.kept_said}</div>
+      )}
       {review.unread.length > 0 && (
         <div className="aug-fs-xs" data-testid="review-unread" style={{ color: "var(--amb4)" }}>
           Not read: {review.unread.map((s) => SOURCE_WORDS[s] ?? s).join(", ")}. What they hold is not in this list.

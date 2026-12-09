@@ -50,11 +50,16 @@ def test_the_door_reads_the_connections_own_dialect_so_a_bigquery_statement_gets
     generically, BigQuery's backticks failed, and all seven of theLook's recent runs got no words (2026-10-13)."""
     from pramanyx.db import registry
     from pramanyx.trust.lineage_edges import dialect_for_connection
-    monkeypatch.setattr(registry, "list_connections", lambda *a, **k: [
-        {"id": "bq", "name": "theLook", "conn_type": "bigquery"},
-        {"id": "pg", "name": "Lux", "conn_type": "postgres"},
-        {"id": "dk", "name": "DuckDB", "conn_type": "duckdb"},
-    ])
+    # The registry's own one-row read of a connection's type (`registry.get_conn_type`, R8): a KeyError for an id it
+    # does not hold, as the registry raises.
+    types = {"bq": "bigquery", "pg": "postgres", "dk": "duckdb"}
+
+    def _type(conn_id):
+        if conn_id not in types:
+            raise KeyError(conn_id)
+        return types[conn_id]
+
+    monkeypatch.setattr(registry, "get_conn_type", _type)
     assert (dialect_for_connection("bq"), dialect_for_connection("pg"), dialect_for_connection("dk")) == ("bigquery", "postgres", "duckdb")
     assert dialect_for_connection("gone") is None
     sql, title = LIVE[0]
