@@ -4,45 +4,56 @@
 > customers' contact details — are in [`evals/redteam/`](redteam/README.md): promptfoo at the Ask door, recorded in
 > the Evals suites.
 
-Braintrust-based evaluation framework for Pramanyx investigation quality.
-Separate from `tests/` — requires a live LLM and (optionally) a Braintrust account.
+The harnesses that measure answer quality with a real model. Separate from `tests/`, which is hermetic:
+most of what is here needs a live LLM, and some of it a warehouse. Nothing here is a hosted service or needs
+an account — results are files beside the harness, the ratchet's own store, or the app's Evals suites.
 
-## What it measures
+(Until 2026-12 this file opened on a Braintrust-based runner, `evals/run.py`, with a 15-question
+`golden.jsonl` and an `evals` extra. That runner, its dataset and the extra are gone; the golden set below
+replaced them.)
 
-| Metric | Target | Description |
-|---|---|---|
-| `verdict_accuracy` | ≥ 0.80 | Agent's findings contain ≥2 expected root-cause keywords |
-| `query_efficiency` | ≥ 0.90 | Verdict reached in ≤8 queries (score 1.0) or ≤12 (0.75) |
-| `hallucination_rate` | 1.00 | All `key_findings` have a traceable `hypothesis_id` |
+## What is here
 
-## Setup
+| Harness | What it measures |
+|---|---|
+| `run_golden.py` | Execution-scored NL→SQL accuracy on the golden set |
+| `ratchet.py` | Accuracy and tokens per run against a pinned baseline |
+| `nightly.py` | Four case sets through the real `/ask` door, on a copy of the newest backup |
+| `redteam/` | Attack cases at the Ask door, recorded in the Evals suites |
+| `ablation_eval.py` | Whether each grounding layer earns its place, per connection |
+| `interactive.py`, `ambiguity_eval.py`, `its_structural.py` | The conversation's asking, follow-up and escalation behaviour |
+| `spider2.py` and its siblings | The Spider 2 benchmark harness |
+| `model_bakeoff.py` | Candidate coder models head to head |
+| `intake_validity_eval.py`, `decision_yield_eval.py`, `judgment_battery_eval.py` | Studies of the platform's own recorded choices |
 
-```bash
-# Install eval dependencies
-uv pip install -e ".[evals]"
+## The golden set (`golden_sql_expanded.jsonl`, `run_golden.py`)
 
-# Configure LLM backend (uses your existing .env)
-# PRAMANYX_BACKEND, PRAMANYX_CODER_MODEL, PRAMANYX_NARRATOR_MODEL must be set
+53 question / reference-SQL pairs on the bundled `samples` connection, each with a difficulty and a
+category. A record looks like:
 
-# (Optional) Braintrust account for result tracking
-export BRAINTRUST_API_KEY=...
+```json
+{"id": "sql001", "question": "How many orders were placed in total?",
+ "reference_sql": "SELECT COUNT(*) AS order_count FROM ecommerce.orders",
+ "expected_columns": ["order_count"], "requires_join": false,
+ "difficulty": "easy", "category": "direct_count", "notes": "Simple count all orders"}
 ```
 
-## Running evals
+To add a question, append a line in that shape; `tests/integration/test_golden_reference.py` replays
+every reference through the scorer, so a reference that does not run fails CI.
 
 ```bash
-# Smoke test — run 3 questions, print scores, no Braintrust push
-uv run python evals/run.py --dry-run --limit 3
+# replay the references — checks the scoring harness itself, no model
+uv run --all-extras python evals/run_golden.py --by-category
 
-# Full dry-run — all 15 questions, no push
-uv run python evals/run.py --dry-run
+# the model with the schema only
+uv run --all-extras python evals/run_golden.py --live
 
-# Full run — push results to Braintrust project 'pramanyx-investigations'
-uv run python evals/run.py
-
-# CI gate — fail if any metric regresses >5% vs last Braintrust experiment
-uv run python evals/run.py --fail-on-regression 0.05
+# the full pipeline: schema linking, knowledge and guards, as the app answers
+uv run --all-extras python evals/run_golden.py --full-pipeline --runs 3
 ```
+
+The runner needs no running server. `--runs 3` reports the band across runs: a temperature-0 hosted
+model is still not deterministic.
 
 ## Nightly evaluation (`nightly.py`, Track F1)
 
@@ -248,19 +259,7 @@ file store under `evals/bakeoff_out/`) with per-question traces, and each arm
 writes `evals/bakeoff_out/<model>.json` for the comparison table. Needs a
 seeded `samples` connection and live LLM credentials.
 
-## Golden dataset
-
-`evals/golden.jsonl` — 15 Q&A pairs covering:
-- **4** revenue/sales decline questions
-- **3** customer behaviour questions (churn, acquisition, LTV)
-- **3** product/category performance questions
-- **2** operational questions (delivery, refunds)
-- **2** direct lookup questions (should route to `direct` mode)
-- **1** explore-mode overview question
-
-All use `connection_id: "fixture"` (the built-in DuckDB sample warehouse).
-
-## Ablation sets (`ablation_eval.py`, ROADMAP §3.15 ON-0)
+## Ablation sets (`ablation_eval.py`)
 
 One connection per file; every reference (and `accept_sql`) is executed before any model call.
 
@@ -279,25 +278,6 @@ were measured against the data (`ablation_*_ontology_measured.json`, written by
 `--graph-json <served> --duckdb <file> --out <measured>`; ON-0a). The measured files also carry the
 core pack's claims by tier (`core_claims`), the receipt `POST /ontology/measure?pack=<id>` returns live. Run the `ontology` arm on the measured file to test a block that says true things. Run beside a serving API with every `PRAMANYX_*_DB` redirected
 (the list is `tests/conftest.py`'s) and `PRAMANYX_FALLBACK_BACKENDS=none`.
-
-## Adding questions
-
-Append a line to `golden.jsonl`:
-```json
-{
-  "id": "q016",
-  "question": "...",
-  "connection_id": "fixture",
-  "expected_root_cause": "...",
-  "expected_verdict": "confirmed",
-  "expected_top_hypothesis_keywords": ["keyword1", "keyword2"],
-  "notes": "..."
-}
-```
-
-## How the agent is invoked
-
-`run.py` calls `build_graph_generic()` directly — **no running server needed**. The LangGraph state machine streams events synchronously; the final `AnalysisReport` is extracted and scored.
 
 ## Accuracy measurement protocol (WS3, 2026-07-06)
 

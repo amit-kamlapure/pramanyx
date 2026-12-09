@@ -498,13 +498,13 @@ above, OpenUI's cards felt subtler than our conversion.
 
 ### 6.3 The board, built into the platform (2026-11-16)
 
-The user chose ours over OpenUI's own ("Ours is better.. lets go"). Two decisions came with it: **CLARITY.md's no-shadow
+The user chose ours over OpenUI's own ("Ours is better.. lets go"). Two decisions came with it: **the design guide's no-shadow
 rule stays**, and cards **move by drag-to-reorder with dense packing**, not free x/y, so the spec format is unchanged.
 Everything below is on `claude/unread-dashboard-values`, with nothing behind a flag.
 
 | Step | What is built | Where |
 |---|---|---|
-| S1 | **The card's look.** A quieter muted title (13/500, `--t2`) and 26/600 figures with tight tracking, on our hairline, with no shadow. Recorded in CLARITY.md "Surfaces on a ground". | `DashboardTile.tsx` `Frame`, `Title`, `FigureTile`, `QueryTile` |
+| S1 | **The card's look.** A quieter muted title (13/500, `--t2`) and 26/600 figures with tight tracking, on our hairline, with no shadow. Recorded in the design guide of the time, under "Surfaces on a ground" (that guide is not in this repository). | `DashboardTile.tsx` `Frame`, `Title`, `FigureTile`, `QueryTile` |
 | S2 | **Drag to reorder.** A grip on each piece in the builder only, with a marker where it lands and Escape to cancel; Alt+Shift+arrows from the keyboard. A move is one change (undo and versions as before). Sections pack densely, so holes fill. | `ComposedDashboard.tsx` `MoveGrip`; `lib/dashboards/edit.ts` `moveTo` |
 | S3 | **The click contract.** A click reports the result's own column and value on every kind. The four hand-written Vega kinds are mapped back (`pickOf`), dates come back as their ISO day, and axis, legend and title clicks pick nothing (`clickedDatum`). The chosen value lights on every kind, tier 3 included, and the rest recede. | `charts/selection.ts`, `vega/emphasis.ts`, `forms.ts`, `tier3.ts`, `resolveSpec.ts` |
 | S4 | **Every chart card can draw any kind** (narrowed). A person's own query keeps `queryChartSpec` as its default drawing, which preserves its tones, Other, shares and labels. Any other kind the investigation chart draws is chosen from the card and drawn by `ResultChartCard` from the query's points as a result grid. | `DashboardTile.tsx` `isOtherKind`, `queryGrid`; `CardInspector.tsx` `QueryKindPick` |

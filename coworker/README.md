@@ -65,11 +65,13 @@ turned back on from the interface.
   sentence saying so and where an admin opens it. The door takes the install's door key: `start.sh` asks the API on
   this machine for it once, before the shell starts (a coworker the API starts is handed it), and a call without it
   is refused in a sentence — so restart the coworker after the API's first start on this version.
-- **Two ways to answer, in the app's own words.** Above the question box: **Agent**, the default, works the
-  question through — reads the approved definitions, asks for each figure, checks what looks off, runs a deep
-  analysis for a why. **Quick** puts the question to the governed path once and says what came back. These are
-  the two the app's own chat offers ("How to answer": Quick · Agent). A new conversation starts in Agent. Quick
-  mounts none of Agent's planning, delegation, schedule or to-do tools.
+- **One way to answer, and nothing to pick.** There is no "How to answer" picker above the question box (removed
+  2026-11-23, as in the app's Ask panel and a Data Canvas: the conversation decides). The shell's seat for it is
+  off (`ui-agent-preset` in `profile.patch.yml`). Every conversation a person starts runs as the shell's
+  `standard` preset: it reads the approved definitions, asks for each figure, checks what looks off, and runs a
+  deep analysis when the question is a why. A second preset, `quick`, stays on the roster only as what a helper
+  runs one question under (below); a person never chooses it. It mounts none of the planning, delegation,
+  schedule or to-do tools.
 - **Pramanyx's MCP server** (`python -m pramanyx.mcp`), a thin client of the running API. The agent reaches
   Pramanyx through it and through nothing else.
 - **An answer is laid out to be read.** It takes over the display of the `ask` tool, and of each custom agent's
@@ -232,10 +234,10 @@ turned back on from the interface.
   that step, where it would otherwise open a run of its own. The words stay here: the system prompt, what the
   agent was given and what it said are in the shell's own log, and each event says where (`shell_session`, `seq`).
   `node --test plugins/home/test/trace.test.mjs` covers what is sent and what is not.
-- **Helpers, started by need.** In Agent mode the agent works alone unless the investigation needs more: when it
+- **Helpers, started by need.** The agent works alone unless the investigation needs more: when it
   is wide (three or more questions that do not depend on each other), long (two or more whys, each a deep
   analysis) or across sources (a database and a spreadsheet, or several systems), it starts helpers — the shell's
-  sub-agents — all at once, one question each, under Quick for a question and Agent for a why. A helper answers its
+  sub-agents — all at once, one question each, under the `quick` preset for a question and `standard` for a why. A helper answers its
   brief on one connection and starts none of its own. **Held:** a helper of a held conversation is held to the same
   connection, whatever folder it is started in, and a held conversation cannot start one in another connection's
   folder. **All sources**, a workspace beside the connections, is held to none: its instructions list each source and
@@ -327,9 +329,13 @@ admin allows "Let the coworker ask its models through Pramanyx" in Settings ▸ 
 - Not built from the target layout: sidebar entries for discovery and a person's own things; day headings in the
   conversation list (the shell's list has no place for them, and replacing its list would drop its per-row
   rename, archive and delete); pinned items.
-- Both modes ask as the narrator role. Quick does not use the fast one: a mode has no model of its own here yet.
-  Quick's voice paragraphs are a copy of Agent's in `profile.patch.yml`; a change to one is made in both.
-- Quick mounts no skills: it is the mode a helper answers one question under. Its prompt still carries its own lines on
+- Both presets ask as the narrator role. `quick` does not use the fast one: a preset has no model of its own here yet.
+  Its voice paragraphs are a copy of `standard`'s in `profile.patch.yml`; a change to one is made in both.
+- Inside a conversation the question box's placeholder is still the shell's, "@ files or sessions", though file
+  mentions are off here (above): only the first screen's placeholder is overlaid ("@ for conversations").
+- A provider that is out of its allowance is said in a sentence with "Ask again", not shown as the provider's JSON;
+  an answer's card names the model that answered and says when it was the fallback.
+- The `quick` preset mounts no skills: it is what a helper answers one question under. Its prompt still carries its own lines on
   email, files and definitions. Which skills a conversation has loaded is kept in the running process: after a
   restart, a conversation's next call to a governed tool goes back once, to load its skill again.
 - **A helpers question's one output is the agent's words, checked.** Each helper's answers are the platform's; the

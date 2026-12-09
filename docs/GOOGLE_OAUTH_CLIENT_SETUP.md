@@ -1,6 +1,6 @@
 # Setting up the Google OAuth client — for reading comments on a Sheet, a Slides deck or a Doc
 
-The user's call of 2026-10-27 (ROADMAP §6 item 54(f)): you create the client, guided. Pramanyx uses one Google app for every
+The user's call of 2026-10-27: you create the client, guided. Pramanyx uses one Google app for every
 Google card (Gmail, Sheets, Slides, Drive, Calendar, and now **Google Drive comments**). You set it up once, then connect
 each card you want. Nothing here is pasted into a chat: the id and the secret go into Pramanyx's own form.
 

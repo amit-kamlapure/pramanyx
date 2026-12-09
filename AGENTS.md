@@ -44,7 +44,7 @@ reasoning lives in the wave arc docs under `docs/`.
 
 - **Provenance is required.** No store accepts a fact without a source, and no model
   authors one. There is deliberately no `llm_inferred` provenance.
-- **No feature flags** (ROADMAP §3.65, the user, 2026-10-28). A feature merges on, as part
+- **No feature flags** (the user, 2026-10-28). A feature merges on, as part
   of the platform; work that is not ready stays on its branch, and is shown working on live
   data before its PR. The only switches are an organisation's settings
   (`pramanyx/orgsettings/allows.py`) — data leaving the install, model work nobody asked for,
@@ -87,7 +87,7 @@ reasoning lives in the wave arc docs under `docs/`.
   and the API refuses to start until it has (`db.migrate.top_up`). Nothing new is tracked in either
   (`test_seed_overlay_frozen`; the column config holds nothing tracked at all and is ignored): a
   declaration the repo ships goes in `data/shipped/ontology_overrides/` — under `key=<scope key>/`
-  when it is for a connection that has no builtin id (PENDING item 14) — and a column config in
+  when it is for a connection that has no builtin id — and a column config in
   `data/shipped/ontology_column_config/`. Snapshot before any migration and verify with
   `git ls-files data/` after.
 - **Frontend has ten gates in CI** (`.github/workflows/ci.yml`, job `frontend`): the typecheck,
@@ -101,6 +101,8 @@ reasoning lives in the wave arc docs under `docs/`.
 
 ## Where to start reading
 
-[`FEATURES.md`](FEATURES.md) for what each capability does and the files behind it,
+[`FEATURES.md`](FEATURES.md) for what each capability does and the files behind it (a test,
+`tests/unit/test_docs_name_real_things.py`, holds every path and route it names to the tree),
+[`ROADMAP.md`](ROADMAP.md) for status and the open follow-ups,
 [`docs/PLATFORM_ARCHITECTURE.md`](docs/PLATFORM_ARCHITECTURE.md) for how the governed path is built, and
 [`docs/GLOSSARY.md`](docs/GLOSSARY.md) for the names to use.

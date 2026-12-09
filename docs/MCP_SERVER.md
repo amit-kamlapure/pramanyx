@@ -95,7 +95,7 @@ stateless and light (httpx only), so it starts fast under a stdio launcher.
    PRAMANYX_MCP_TOKEN=… python -m pramanyx.mcp --http                  # streamable-HTTP on 127.0.0.1:8765
    PRAMANYX_MCP_TOKEN=… python -m pramanyx.mcp --http --host 0.0.0.0   # …served to other machines
    ```
-   `--http` needs `PRAMANYX_MCP_TOKEN` and refuses to start without it (DE-2a, ROADMAP §3.51): every HTTP
+   `--http` needs `PRAMANYX_MCP_TOKEN` and refuses to start without it (DE-2a): every HTTP
    client presents it as `Authorization: Bearer <token>`, because the tools behind it call the API with this
    process's own key and principal. Make one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
    The transport security is built for the host actually served — before DE-2a a loopback-only allowlist was
