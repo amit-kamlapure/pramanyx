@@ -240,7 +240,22 @@ def list_all(conn_id: Optional[str] = None, enabled_only: bool = False):
     # `problems`: what is wrong with a chain that its last run alone would not say — today, a Post to Slack step
     # naming a bot that does not exist. Computed on the read, never stored: re-pointing the step clears it.
     from pramanyx.automations.doors import broken_slack_steps
-    return {"automations": [{**a.model_dump(), "problems": broken_slack_steps(a)} for a in rows]}
+    from pramanyx.automations.engine import NOTHING_SENT, monitor_off_reason
+    from pramanyx.automations.store import last_checks
+    checks = last_checks([a.id for a in rows])
+
+    def last_said(a) -> str:
+        # Audit R6 — a run that fired and posted nothing says so on the card, not "● fired".
+        if a.last_status != "fired":
+            return ""
+        last = get_runs(automation_id=a.id, limit=1)
+        return NOTHING_SENT if last and (last[0].reason or "").startswith(NOTHING_SENT) else ""
+
+    # Audit R6 — `paused_by`: a monitor this chain waits on is off, so it cannot fire (said, never implied);
+    # `last_check`: when the heartbeat last asked it and what it answered — a tick that did nothing is no run.
+    return {"automations": [{**a.model_dump(), "problems": broken_slack_steps(a),
+                             "paused_by": (monitor_off_reason(a) if a.enabled else None) or "",
+                             "last_check": checks.get(a.id), "last_said": last_said(a)} for a in rows]}
 
 
 @router.get("/automations/runs")

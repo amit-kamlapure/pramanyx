@@ -46,8 +46,15 @@ const api = vi.hoisted(() => ({
   getQueryHistory: vi.fn(async () => []),
   acknowledgeAlert: vi.fn(async (id: string) => ({ id, acknowledged: true })),
   drillMonitor: vi.fn(async (id: string) => ({ monitor_id: id, at: "", fired: true, delivered: null, detail: "", channel: "in_app" })),
+  deleteMonitor: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/api", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/api")>()), ...api }));
+const actions = vi.hoisted(() => ({
+  runMonitorNow: vi.fn(),
+  unacknowledgeAlert: vi.fn(async (id: string) => ({ id, acknowledged: false })),
+}));
+vi.mock("@/lib/monitorActions", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/lib/monitorActions")>()), ...actions }));
 
 import { MonitorsPanel } from "./MonitorsPanel";
 import { InspectorHost, InspectorProvider } from "@/components/shell/Inspector";
@@ -87,8 +94,10 @@ describe("MonitorsPanel", () => {
     // one hourly (24) and one daily (1)
     expect(screen.getByTestId("fig-checks")).toHaveTextContent("25");
     expect(screen.getByTestId("fig-checks")).toHaveTextContent("1 hourly · 1 daily");
-    // the scope the shell gave is the scope read
-    expect(api.getMonitors).toHaveBeenCalledWith("c1", "w1");
+    // the workspace the shell gave is the scope read — the rail's badge reads the same (audit R6: the badge said 21
+    // while this page, read for one connection, said "0 open · Nothing needs you")
+    expect(api.getMonitors).toHaveBeenCalledWith(undefined, "w1");
+    expect(api.getAllAlerts).toHaveBeenCalledWith(undefined, 100, "w1");
   });
 
   it("puts open alerts and a monitor never proven under Needs you, with their buttons on the row", async () => {
@@ -117,8 +126,10 @@ describe("MonitorsPanel", () => {
     expect(within(aov).getByText("never proven")).toHaveAttribute("title", "never proven — no drill, no delivered alert");
     expect(within(aov).getByText("3 open")).toBeInTheDocument();
     expect(within(units).getByText("rule checked 23 Sep · not delivered")).toBeInTheDocument();
-    // Edit, Delete and the three proofs live in the inspector's Actions; the query in its Definition
-    expect(within(aov).queryByRole("button", { name: "Delete" })).toBeNull();
+    // Edit and Delete sit on the row (audit R6: a new user found neither) and in the inspector's Actions with the three
+    // proofs; the query in its Definition
+    expect(within(aov).getByRole("button", { name: "Edit Average Order Value" })).toBeInTheDocument();
+    expect(within(aov).getByRole("button", { name: "Delete Average Order Value" })).toBeInTheDocument();
     const actions = await inspect(aov, "Actions");
     for (const name of ["Backtest", "Check rule", "Send test alert", "Edit", "Delete"]) {
       expect(within(actions).getByRole("button", { name })).toBeInTheDocument();
@@ -268,6 +279,70 @@ describe("MonitorsPanel", () => {
     expect(within(dialog).getByTestId("monitor-form")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("monitors that mean it (audit R6)", () => {
+  it("deletes a monitor only after an in-app confirm — never the browser's own", async () => {
+    serve();
+    const native = vi.spyOn(window, "confirm");
+    panel();
+    const [aov] = await screen.findAllByTestId("monitor-row");
+    fireEvent.click(within(aov).getByRole("button", { name: "Delete Average Order Value" }));
+    const ask = await screen.findByTestId("monitor-delete-confirm");
+    expect(ask).toHaveTextContent("Delete “Average Order Value”?");
+    expect(api.deleteMonitor).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(api.deleteMonitor).toHaveBeenCalledWith("m1"));
+    expect(native).not.toHaveBeenCalled();
+    native.mockRestore();
+  });
+
+  it("says Run now's verdict under the row — a repeat said as one, and a paused monitor's reason", async () => {
+    api.getMonitors.mockResolvedValue([monitor({}), monitor({ id: "gmv", name: "Monthly GMV floor", enabled: false,
+      paused_reason: "its source stopped at 2018-10-17" } as Partial<MonitorDef>)]);
+    api.getAllAlerts.mockResolvedValue([]);
+    api.getMonitorProof.mockResolvedValue(PROOFS.m1);
+    actions.runMonitorNow.mockResolvedValue({ fired: false, read: "read 81.2 (warning below 86)", run_id: "r1",
+      said: "not raised again: the same warning reading (81.2) as the alert of 2026-12-08, still open" });
+    panel();
+    const [aov, gmv] = await screen.findAllByTestId("monitor-row");
+    expect(within(gmv).getByTestId("monitor-paused")).toHaveTextContent("paused — its source stopped at 2018-10-17");
+    fireEvent.click(within(aov).getByRole("button", { name: "Run Average Order Value now" }));
+    await waitFor(() => expect(within(aov).getByTestId("monitor-run-result")).toHaveTextContent(
+      "Not raised again: the same warning reading (81.2) as the alert of 2026-12-08, still open · read 81.2 (warning below 86)"));
+  });
+
+  it("acknowledges one alert of a folded group alone, and takes it back", async () => {
+    serve();
+    panel();
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /Alerts/ }));
+    const [row] = await screen.findAllByTestId("alert-row");
+    fireEvent.click(within(row).getByRole("button", { name: "×3" }));
+    const each = within(row).getAllByTestId("alert-one");
+    expect(each).toHaveLength(3);
+    fireEvent.click(within(each[0]).getByRole("button", { name: "Acknowledge" }));
+    await waitFor(() => expect(api.acknowledgeAlert).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(row).getByRole("button", { name: "Acknowledge 2" })).toBeInTheDocument());
+    const undo = await within(row).findByRole("button", { name: "Undo the acknowledgement of Average Order Value" });
+    fireEvent.click(undo);
+    await waitFor(() => expect(actions.unacknowledgeAlert).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(row).getByRole("button", { name: "Acknowledge 3" })).toBeInTheDocument());
+  });
+
+  it("says a schedule in words with its clock, never the raw cron alone", async () => {
+    serve();
+    panel();
+    await screen.findByTestId("monitors-overview");
+    fireEvent.click(screen.getByRole("button", { name: "New monitor" }));
+    const dialog = await screen.findByRole("dialog", { name: "New monitor" });
+    expect(within(dialog).getByTestId("monitor-schedule-words")).toHaveTextContent("Runs: Every hour at minute 0");
+    fireEvent.mouseDown(within(dialog).getByRole("radio", { name: "Daily" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Daily" }));
+    await waitFor(() => expect(within(dialog).getByTestId("monitor-schedule-words"))
+      .toHaveTextContent("Runs: Every day at 09:00 UTC"));
+    expect(dialog).not.toHaveTextContent("0 9 * * *");
+    expect(dialog).not.toHaveTextContent("Operations ▸ Delivery");
   });
 });
 

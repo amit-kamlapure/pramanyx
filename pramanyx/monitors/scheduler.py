@@ -138,6 +138,44 @@ def trigger_now_read(monitor_id: str) -> tuple[Optional[MonitorAlert], str]:
         return None, said
 
 
+def run_now(monitor_id: str) -> dict:
+    """Run now, as a person presses it (audit R6, 2026-12-09).
+
+    A monitor that is ON runs its scheduled check now — the same run the heartbeat makes (`engine._dispatch_monitor`
+    through the adopted automation, recorded as a run a person asked for): an alert it raises is filed and sent as the
+    scheduled one would be, a repeat is not raised again, and a source that stopped is said once and pauses it. With
+    the schedulers off (a scratch copy, a laptop) this is how a check is run at all. A monitor that is OFF has no
+    schedule to run: its check is read and SHOWN, nothing filed or sent (`trigger_now_read`), as before.
+
+    ``{"fired", "read", "said", "run_id", "outcome", "paused_reason"}`` plus the raised alert's fields when one was."""
+    from pramanyx.monitors.store import get_alert, get_monitor
+    monitor = get_monitor(monitor_id)
+    if monitor is None:
+        return {}
+    if not monitor.enabled and monitor.paused_reason:
+        # Paused by the platform (its source stopped): a reading of a period that will not change says nothing new.
+        return {"fired": False, "read": "", "shown_only": True, "run_id": "", "paused_reason": monitor.paused_reason,
+                "said": f"paused — {monitor.paused_reason}; nothing was checked. Turn it on to check it again."}
+    if not monitor.enabled:
+        alert, read = trigger_now_read(monitor_id)
+        out = {"fired": alert is not None, "read": read, "shown_only": True, "said": "", "run_id": ""}
+        return {**alert.model_dump(), **out} if alert else out
+    from pramanyx.automations.adopt import monitor_as_automation
+    from pramanyx.automations.engine import run_automation
+    from pramanyx.db.registry import get_connection_org
+    from pramanyx.org.context import using_org
+    with using_org(get_connection_org(monitor.conn_id) or ""):
+        run = run_automation(monitor_as_automation(monitor), manual=True, via="hand")
+    step = next((e for e in run.effects if e.kind == "monitor"), None)
+    data = dict(step.data or {}) if step is not None else {}
+    after = get_monitor(monitor_id)
+    out = {"fired": bool(data.get("raised")), "read": data.get("read") or "", "run_id": run.id, "outcome": run.outcome,
+           "said": data.get("said") or (step.message if step is not None else run.reason),
+           "paused_reason": (after.paused_reason if after is not None and not after.enabled else "")}
+    raised = get_alert(str(data["alert_id"])) if data.get("raised") and data.get("alert_id") else None
+    return {**raised.model_dump(), **out} if raised else out
+
+
 def start() -> None:
     """Start the housekeeping scheduler (matcache eviction; state backups)."""
     global _started

@@ -19,7 +19,6 @@ import {
   createMonitor,
   updateMonitor,
   deleteMonitor,
-  triggerMonitor,
   getAllAlerts,
   acknowledgeAlert,
   getMetrics,
@@ -47,7 +46,13 @@ import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Icon } from "@/components/ui/icon";
-import { FormDialog } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, FormDialog } from "@/components/ui/dialog";
+import { WAITING_CHANGED_EVENT } from "@/lib/record";
+import { runMonitorNow, runNowWords, unacknowledgeAlert, type AlertState, type MonitorState } from "@/lib/monitorActions";
+import { cronWords as scheduleSaid } from "@/components/automations/ScheduleEditor";
+
+/** A monitor's schedule in words with its clock — monitors run on UTC (`Monitor.check_cron`). */
+const cronWords = (cron: string) => scheduleSaid(cron, "UTC");
 import { useConnectionMetrics } from "@/components/metrics/MetricField";
 import { countNoun, formatCount, formatTimestamp, relTime } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
@@ -156,6 +161,8 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   const [proofs, setProofs]       = useState<Record<string, MonitorProof | null>>({});
   const [checking, setChecking]   = useState(false);
   const [openRows, setOpenRows]   = useState<ReadonlySet<string>>(new Set());
+  /** The monitor a Delete is asking about — an in-app confirm, never the browser's. */
+  const [deleting, setDeleting]   = useState<MonitorDef | null>(null);
 
   // SE-4 I — a statement handed over by the query workbench's "Schedule". Opens the
   // form on the custom-SQL source with the SQL already in it, and stops there: the
@@ -181,9 +188,11 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
+      // The workspace's monitors and alerts, read as the rail's badge reads them (audit R6: the badge said 21 while
+      // the page, read for one connection, said "0 open · Nothing needs you"). New monitor still starts on `connId`.
       const [ms, as, mets, trs] = await Promise.all([
-        getMonitors(connId, workspaceId),
-        getAllAlerts(connId, 100, workspaceId),
+        getMonitors(undefined, workspaceId),
+        getAllAlerts(undefined, 100, workspaceId),
         getMetrics().catch(() => []),
         getActionTriggers().catch(() => null),
       ]);
@@ -258,7 +267,7 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   }
 
   async function remove(id: string) {
-    if (!confirm("Delete this monitor?")) return;
+    setDeleting(null);
     try {
       await deleteMonitor(id);
     } catch (e) {
@@ -267,19 +276,27 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
     await load();
   }
 
+  /** Run now (audit R6): a monitor that is on runs its scheduled check — an alert it raises is filed, a repeat is not
+   *  raised again, a source that stopped pauses it — and one that is off is checked and shown only. What it read is
+   *  said with the verdict (Gap 36), under the row until the next Run now. */
   async function runNow(id: string) {
     setRunResult(r => ({ ...r, [id]: "running…" }));
     try {
-      const res = await triggerMonitor(id);
-      // What it read is said with the verdict, so "no condition met" can be checked against the line (Gap 36).
-      const read = res.read ? ` · ${res.read}` : "";
-      const msg = "fired" in res && res.fired === false
-        ? `No condition met${read}`
-        : `Would fire: ${(res as MonitorAlert).severity} — ${alertText((res as MonitorAlert).message)}${read} · shown, not sent`;
-      setRunResult(r => ({ ...r, [id]: msg }));
-      setTimeout(() => setRunResult(r => { const n = { ...r }; delete n[id]; return n; }), 6000);
-    } catch {
-      setRunResult(r => ({ ...r, [id]: "Error" }));
+      const res = await runMonitorNow(id);
+      setRunResult(r => ({ ...r, [id]: runNowWords(res, alertText) }));
+      if (!res.shown_only) { await load(); told(); }
+    } catch (e) {
+      setRunResult(r => ({ ...r, [id]: e instanceof Error ? e.message : "Run now failed" }));
+    }
+  }
+
+  async function unack(id: string) {
+    try {
+      await unacknowledgeAlert(id);
+      setAlerts(as => as.map(a => a.id === id ? { ...a, acknowledged: false, acknowledged_at: null } : a));
+      told();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not take the acknowledgement back");
     }
   }
 
@@ -300,7 +317,11 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
       e => { failed.push(e instanceof Error ? e.message : "Acknowledge failed"); },
     )));
     if (failed.length) setError(failed[0]);
+    told();
   }
+
+  /** The rail's badge reads the same alerts: told at once, not at its next minute (audit R6). */
+  const told = () => window.dispatchEvent(new Event(WAITING_CHANGED_EVENT));
 
   /** Feeds each rule a synthetic outlier — no warehouse query, nothing sent — and reads the proofs again. */
   async function checkRules(ms: MonitorDef[]) {
@@ -383,16 +404,33 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
         {error && !formOpen && <div role="alert" className="aug-fs-sm" style={{ color: "var(--red4)" }}>{error}</div>}
         {readFailed && <ReadFailed what="the monitors" error={readFailed} onRetry={load} />}
         {!loaded && loading && <Loading what="monitors" />}
-        {loaded && !readFailed && view === "alerts" && <AlertsList alerts={alerts} monitors={monitors} onAck={ack} />}
+        {loaded && !readFailed && view === "alerts" && <AlertsList alerts={alerts} monitors={monitors} onAck={ack} onUnack={unack} />}
         {loaded && !readFailed && view === "list" && (monitors.length === 0
           ? <EmptyState onAdd={openCreate} />
           : <Overview monitors={monitors} alerts={alerts} openAlerts={openAlerts} proofs={proofs} metrics={metrics} triggers={triggers}
               checking={checking} runResult={runResult} openRows={openRows}
               onToggleRow={id => setOpenRows(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; })}
               onAck={ack} onSeeAlerts={() => setView("alerts")} onCheckRules={checkRules} onEdit={openEdit}
-              onDelete={m => remove(m.id)} onRun={m => runNow(m.id)} onToggle={toggle} connId={connId}
+              onDelete={m => setDeleting(m)} onRun={m => runNow(m.id)} onToggle={toggle} connId={connId}
               onProofChanged={() => readProofs(monitors)} />)}
       </Page>
+
+      {/* Delete asks here, in the app — the browser's own confirm is one the pane cannot answer (audit R6). */}
+      <Dialog open={deleting !== null} onOpenChange={o => { if (!o) setDeleting(null); }}>
+        <DialogContent data-testid="monitor-delete-confirm">
+          <DialogHeader>
+            <DialogTitle>{`Delete “${deleting?.name ?? ""}”?`}</DialogTitle>
+            <DialogDescription>
+              It stops checking. Its alerts stay in the alert history, and its versions are kept.
+            </DialogDescription>
+          </DialogHeader>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <Button size="sm" variant="outline" onClick={() => setDeleting(null)}>Cancel</Button>
+            <Button size="sm" variant="destructive" data-testid="monitor-delete-yes"
+              onClick={() => { if (deleting) void remove(deleting.id); }}>Delete</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -550,7 +588,7 @@ function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, che
                 <MonitorRow key={m.id} monitor={m} proof={proofs[m.id]} proofRead={m.id in proofs} metricLabel={metricLabel}
                   channel={channel} alerts={alertsOf(m.id)} runResult={runResult[m.id]}
                   picked={held === `monitor:${m.id}`} onPick={pick}
-                  onRun={() => onRun(m)} onToggle={() => onToggle(m)} />
+                  onRun={() => onRun(m)} onToggle={() => onToggle(m)} onEdit={() => onEdit(m)} onDelete={() => onDelete(m)} />
               );
             })}
           </div>
@@ -566,12 +604,13 @@ function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, che
 
 const REGISTER: React.CSSProperties = {
   display: "grid", alignItems: "center", columnGap: 14,
-  gridTemplateColumns: "44px minmax(190px, 2fr) minmax(140px, 1.4fr) minmax(70px, .7fr) minmax(220px, 1.7fr) minmax(110px, 1fr) minmax(100px, .9fr) 84px",
+  gridTemplateColumns: "44px minmax(190px, 2fr) minmax(140px, 1.4fr) minmax(70px, .7fr) minmax(220px, 1.7fr) minmax(110px, 1fr) minmax(100px, .9fr) 196px",
 };
 
 /** One monitor: on or off, what it is and watches, its rule, how often it checks, whether it has been proven to fire,
  *  its last alert (and how many are open), where it sends — and Run now. A click (or Enter) opens it in the inspector. */
-function MonitorRow({ monitor, proof, proofRead, metricLabel, channel, alerts, runResult, picked, onPick, onRun, onToggle }: {
+function MonitorRow({ monitor, proof, proofRead, metricLabel, channel, alerts, runResult, picked, onPick, onRun, onToggle,
+  onEdit, onDelete }: {
   monitor: MonitorDef;
   proof: MonitorProof | null | undefined;
   proofRead: boolean;
@@ -584,8 +623,12 @@ function MonitorRow({ monitor, proof, proofRead, metricLabel, channel, alerts, r
   onPick: () => void;
   onRun: () => void;
   onToggle: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
 }) {
   const lastAlert = [...firedOnly(alerts)].sort((a, b) => b.triggered_at.localeCompare(a.triggered_at))[0];
+  // why the platform paused it, when it did (its source stopped) — said on the row, never only "off"
+  const paused = !monitor.enabled ? (monitor as MonitorState).paused_reason ?? "" : "";
   const unacked = alerts.filter(isOpen).length;
   const state = proofRead ? proofState(proof) : "unknown";
   const watches = metricLabel ? `watches ${metricLabel}` : "watches its own query";
@@ -604,11 +647,14 @@ function MonitorRow({ monitor, proof, proofRead, metricLabel, channel, alerts, r
           {monitor.name}
         </span>
         <span className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE, display: "block" }}>
-          {watches}{!monitor.enabled ? " · off" : ""}
+          {watches}{!monitor.enabled && !paused ? " · off" : ""}
+          {paused && <span data-testid="monitor-paused" style={{ color: "var(--amb4)" }}>{` · paused — ${paused}`}</span>}
         </span>
+        {runResult && <span role="status" data-testid="monitor-run-result" className="aug-fs-sm"
+          style={{ display: "block", color: "var(--t2)", whiteSpace: "normal" }}>{runResult}</span>}
       </span>
       <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }} title={ruleWords(monitor)}>{ruleWords(monitor)}</span>
-      <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }} title={monitor.check_cron}>{scheduleWords(monitor.check_cron)}</span>
+      <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }} title={cronWords(monitor.check_cron)}>{scheduleWords(monitor.check_cron)}</span>
       <span role="cell" style={{ minWidth: 0, overflow: "hidden" }}>
         {proofRead
           ? <Chip tone={PROOF_TONE[state]} title={proof ? proofSentence(proof.sentence) : "Could not read whether this alert was proven"}>
@@ -623,8 +669,10 @@ function MonitorRow({ monitor, proof, proofRead, metricLabel, channel, alerts, r
         {unacked > 0 && <Chip tone="amber">{`${unacked} open`}</Chip>}
       </span>
       <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, color: channel.startsWith("sends nowhere") ? "var(--amb4)" : "var(--t2)" }} title={channel}>{channel}</span>
-      <span role="cell" onClick={stop} onKeyDown={stop} style={{ justifySelf: "end" }}>
+      <span role="cell" onClick={stop} onKeyDown={stop} style={{ justifySelf: "end", display: "flex", gap: 4 }}>
         <Button size="xs" variant="outline" onClick={onRun} title={runResult || "Run its check now"} aria-label={`Run ${monitor.name} now`}>Run now</Button>
+        <Button size="xs" variant="outline" onClick={onEdit} aria-label={`Edit ${monitor.name}`}>Edit</Button>
+        <Button size="xs" variant="outline" onClick={onDelete} aria-label={`Delete ${monitor.name}`}>Delete</Button>
       </span>
     </div>
   );
@@ -640,13 +688,13 @@ function monitorSubject({ monitor: m, proof, proofRead, metricLabel, channel, al
   const perDay = checksPerDay(m.check_cron);
   return {
     key: `monitor:${m.id}`, kind: "Monitor", title: m.name, icon: "health" as const,
-    meta: <>{m.enabled ? "on" : "off"} · {scheduleWords(m.check_cron)}</>,
+    meta: <>{m.enabled ? "on" : (m as MonitorState).paused_reason ? `paused — ${(m as MonitorState).paused_reason}` : "off"} · {scheduleWords(m.check_cron)}</>,
     tab: "overview" as const,
     tabs: {
       overview: <InspectorFacts rows={[
         { label: "Watches", value: metricLabel ? `the metric ${metricLabel}` : "its own query" },
         { label: "Rule", value: ruleWords(m) },
-        { label: "Schedule", value: scheduleWords(m.check_cron), note: perDay != null ? `${countNoun(perDay, "check")} a day` : undefined },
+        { label: "Schedule", value: cronWords(m.check_cron), note: perDay != null ? `${countNoun(perDay, "check")} a day` : undefined },
         { label: "Sends to", value: channel },
         { label: "Quiet after an alert", value: `${m.grace_period_hours} h`,
           note: "The same or a lower severity stays quiet this long; a worse one fires at once" },
@@ -838,7 +886,9 @@ export function MonitorProofRow({ monitorId, proof: given, onChanged }: {
 
 // ── Alerts, repeats folded ────────────────────────────────────────────────────
 
-function AlertsList({ alerts, monitors, onAck }: { alerts: MonitorAlert[]; monitors: MonitorDef[]; onAck: (ids: string[]) => void }) {
+function AlertsList({ alerts, monitors, onAck, onUnack }: {
+  alerts: MonitorAlert[]; monitors: MonitorDef[]; onAck: (ids: string[]) => void; onUnack: (id: string) => void;
+}) {
   const groups = useMemo(() => foldAlerts(alerts), [alerts]);
   const open = alerts.filter(isOpen).length;
   const gone = useMemo(() => new Set(fromRemovedMonitors(alerts, monitors).map(a => a.monitor_id)), [alerts, monitors]);
@@ -849,14 +899,24 @@ function AlertsList({ alerts, monitors, onAck }: { alerts: MonitorAlert[]; monit
       </Label>
       {groups.length === 0 ? <div className="aug-fs-sm" style={MUTED}>No alerts yet.</div>
         : groups.map((g, i) => <AlertRow key={g.key} g={g} first={i === 0} removed={gone.has(g.latest.monitor_id)}
-            onAck={() => onAck(g.open)} />)}
+            each={alerts.filter(a => foldKey(a) === g.key)} onAck={onAck} onUnack={onUnack} />)}
     </section>
   );
 }
 
-function AlertRow({ g, first, removed, onAck }: { g: AlertGroup; first: boolean; removed: boolean; onAck: () => void }) {
+/** The key `foldAlerts` groups an alert under — so a group can list the alerts it holds. */
+const foldKey = (a: MonitorAlert) => `${a.monitor_id}|${a.severity}|${a.message}|${a.caveat ?? ""}`;
+
+function AlertRow({ g, first, removed, each, onAck, onUnack }: {
+  g: AlertGroup; first: boolean; removed: boolean;
+  /** The alerts this row folds, so each can be acknowledged — and taken back — alone (audit R6). */
+  each: MonitorAlert[];
+  onAck: (ids: string[]) => void; onUnack: (id: string) => void;
+}) {
   const a = g.latest;
   const settled = g.open.length === 0;
+  const [unfolded, setUnfolded] = useState(false);
+  const stopped = a.alert_on === "source_stopped";
   // TC-4 — a recovery is one row of its own, nothing to acknowledge; the alert it closed reads "closed", not "acknowledged"
   const recovery = isRecovery(a);
   const when = g.count === 1 ? `${relTime(a.triggered_at)} ago`
@@ -871,6 +931,7 @@ function AlertRow({ g, first, removed, onAck }: { g: AlertGroup; first: boolean;
             {recovery
               ? <Chip tone="up" title="Back within its limit. A recovery is recorded here and never sent.">recovered</Chip>
               : <span className="aug-fs-xs" style={MUTED}>{a.severity}</span>}
+            {stopped && <Chip tone="amber" title="Its data stopped arriving; the monitor was paused">source stopped</Chip>}
             {a.caveat && <Chip tone="amber" title={a.caveat}>value may be mis-computed</Chip>}
             {removed && <Chip title="This monitor no longer exists — these alerts are history">since removed</Chip>}
           </div>
@@ -879,15 +940,49 @@ function AlertRow({ g, first, removed, onAck }: { g: AlertGroup; first: boolean;
           </div>
         </div>
         <span className="aug-fs-chrome" style={{ color: "var(--t2)", fontVariantNumeric: "tabular-nums", minWidth: 24, textAlign: "right" }}>
-          {g.count > 1 ? `×${g.count}` : ""}
+          {g.count > 1
+            ? <Button size="xs" variant="ghost" aria-expanded={unfolded} onClick={() => setUnfolded(u => !u)}
+                title={unfolded ? "Fold them back" : "Show each one, to acknowledge it alone"}>{`×${g.count}`}</Button>
+            : ""}
         </span>
-        {recovery ? <span />
-          : settled ? (a.closed_by && !a.acknowledged
-            ? <span className="aug-fs-xs" style={MUTED} title={a.closed_at ? `Closed by a recovery ${relTime(a.closed_at)} ago` : undefined}>closed</span>
-            : <span className="aug-fs-xs" style={MUTED}>acknowledged</span>)
-          : <Button size="xs" variant="secondary" onClick={onAck}>{g.open.length > 1 ? `Acknowledge ${g.open.length}` : "Acknowledge"}</Button>}
+        <span style={{ display: "flex", gap: 6, alignItems: "center", justifyContent: "flex-end" }}>
+          {recovery ? null
+            : settled ? (a.closed_by && !a.acknowledged
+              ? <span className="aug-fs-xs" style={MUTED} title={a.closed_at ? `Closed by a recovery ${relTime(a.closed_at)} ago` : undefined}>closed</span>
+              : <AckState alert={a} single={g.count === 1} onUnack={onUnack} />)
+            : <Button size="xs" variant="outline" onClick={() => onAck(g.open)}>{g.open.length > 1 ? `Acknowledge ${g.open.length}` : "Acknowledge"}</Button>}
+        </span>
       </div>
+      {unfolded && g.count > 1 && (
+        <div data-testid="alert-each" style={{ margin: "6px 0 0 22px" }}>
+          {[...each].sort((x, y) => y.triggered_at.localeCompare(x.triggered_at)).map(x => (
+            <div key={x.id} data-testid="alert-one" className="aug-fs-sm"
+              style={{ display: "flex", alignItems: "center", gap: 10, padding: "4px 0", borderTop: "1px solid var(--b0)" }}>
+              <span style={{ color: "var(--t2)" }} title={x.triggered_at}>{formatTimestamp(x.triggered_at)}</span>
+              {(x as AlertState).period ? <span style={MUTED}>{(x as AlertState).period}</span> : null}
+              <span style={{ flex: 1 }} />
+              {isOpen(x)
+                ? <Button size="xs" variant="outline" onClick={() => onAck([x.id])}>Acknowledge</Button>
+                : x.closed_by && !x.acknowledged ? <span className="aug-fs-xs" style={MUTED}>closed</span>
+                : <AckState alert={x} single onUnack={onUnack} />}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** "acknowledged" — and, for one alert, the way to take it back (audit R6: an acknowledgement could not be undone). */
+function AckState({ alert, single, onUnack }: { alert: MonitorAlert; single: boolean; onUnack: (id: string) => void }) {
+  return (
+    <>
+      <span className="aug-fs-xs" style={MUTED} title={alert.acknowledged_at ? `Acknowledged ${formatTimestamp(alert.acknowledged_at)}` : undefined}>
+        acknowledged
+      </span>
+      {single && <Button size="xs" variant="outline" onClick={() => onUnack(alert.id)}
+        aria-label={`Undo the acknowledgement of ${alert.monitor_name}`}>Undo</Button>}
+    </>
   );
 }
 
@@ -1074,11 +1169,11 @@ function MonitorForm({
             placeholder="cron expression, e.g. 0 9 * * 1-5"
             style={{ width: "100%" }} />
         )}
-        {!isCustomCron && (
-          <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 2 }}>
-            Runs: <code style={{ fontFamily: "var(--font-code)" }}>{form.check_cron}</code>
-          </div>
-        )}
+        {/* In words with its clock, never the raw cron alone (audit R6: "Runs: 0 9 * * *"). */}
+        <div className="aug-fs-sm" data-testid="monitor-schedule-words" style={{ color: "var(--t3)", marginTop: 2 }}
+          title={form.check_cron}>
+          {`Runs: ${cronWords(form.check_cron ?? "")}`}
+        </div>
       </Field>
 
       {/* Grace period (anti-flap debounce) */}
@@ -1088,7 +1183,8 @@ function MonitorForm({
           onChange={e => setField("grace_period_hours", Number(e.target.value) as any)}
           style={{ width: 120 }} />
         <div className="aug-fs-sm" style={{ color: "var(--t3)", marginTop: 2 }}>
-          After an alert, the same or a lower severity stays quiet this long; a worse one fires at once.
+          After an alert, the same or a lower severity stays quiet this long; a worse one fires at once. The same
+          reading of the same period is never raised twice.
         </div>
       </Field>
 
@@ -1102,7 +1198,7 @@ function MonitorForm({
         </SelectField>
         {triggers !== null && triggers.length === 0 && (
           <div className="aug-fs-sm" style={{ color: "var(--t3)", marginTop: 2 }}>
-            Alerts stay in-app until a webhook or Slack trigger exists under Operations ▸ Delivery.
+            Alerts stay in-app until a webhook or Slack trigger exists under Admin ▸ Delivery.
           </div>
         )}
         {stranded && (

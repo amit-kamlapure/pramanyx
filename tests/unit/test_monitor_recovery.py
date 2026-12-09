@@ -98,10 +98,11 @@ def test_the_first_check_back_within_its_limit_closes_the_alert_once_and_a_new_a
         ("threshold_cross", "warning"), ("recovered", "info"), ("threshold_cross", "warning"), ("recovered", "info")]
     first, rec, second, rec2 = rows
 
-    # the check that fired, the one the grace period held, said apart — never "no alert" for both
+    # the check that fired, and the one that only repeated it, said apart — never "no alert" for both. The same reading
+    # is not raised again (audit R6), however long after; the grace period is what holds a CHANGED one back.
     assert fired.startswith("warning: Units watch: 5 below warning threshold 10")
-    assert held == ("suppressed by its grace period: a warning alert inside 4h of the last one, not filed"
-                    " · read 5 (warning below 10)")
+    assert held == (f"not raised again: the same warning reading (5) as the alert of {first.triggered_at[:10]}, "
+                    "still open · read 5 (warning below 10)")
     # one recovery, naming the alert it closes, when, and the value that came back
     when = first.triggered_at[:16].replace("T", " ")
     assert rec.message == (f"Units watch: back within its limit — read 15 (warning below 10). "

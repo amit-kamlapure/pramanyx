@@ -1347,8 +1347,32 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ack Alert */
+        /**
+         * Ack Alert
+         * @description Acknowledge ONE alert. Its repeats — the same monitor, period and severity or a lower one — are then not raised
+         *     again (`runner.repeat_of`); a new period, an escalation or a recovery opens a new one.
+         */
         post: operations["ack_alert_alerts__alert_id__acknowledge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alerts/{alert_id}/unacknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unack Alert
+         * @description Take an acknowledgement back (audit R6: it was irreversible). The alert is open again.
+         */
+        post: operations["unack_alert_alerts__alert_id__unacknowledge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13611,8 +13635,9 @@ export interface paths {
         put?: never;
         /**
          * Trigger Monitor
-         * @description Check a monitor now and return the alert it would raise (or null if no condition met). Shown, not filed or
-         *     sent: the scheduled check owns the record and the send.
+         * @description Run now (audit R6): a monitor that is on runs its scheduled check — an alert it raises is filed, a repeat is not
+         *     raised again, a source that stopped pauses it; one that is off is checked and SHOWN only (`scheduler.run_now`).
+         *     What the check read is said beside its verdict either way (the Olist study, Gap 36).
          */
         post: operations["trigger_monitor_monitors__monitor_id__trigger_post"];
         delete?: never;
@@ -32197,6 +32222,39 @@ export interface operations {
         };
     };
     ack_alert_alerts__alert_id__acknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unack_alert_alerts__alert_id__unacknowledge_post: {
         parameters: {
             query?: never;
             header?: never;

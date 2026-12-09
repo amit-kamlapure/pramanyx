@@ -95,7 +95,7 @@ def _validate_channel(channel: Optional[str]) -> None:
     if get_trigger(channel) is None:
         raise HTTPException(status_code=422, detail=(
             f"notification_channel: no destination has the id {channel!r}. Use in_app, or a trigger from "
-            f"Operations ▸ Delivery."))
+            f"Admin ▸ Delivery."))
 
 
 def _validate_custom_sql(conn_id: str, custom_sql: Optional[str]) -> None:
@@ -228,6 +228,8 @@ def update_monitor(monitor_id: str, req: UpdateMonitorRequest) -> dict:
         _validate_custom_sql(existing.conn_id, req.custom_sql)  # WP-1b
     # Merge non-None fields
     updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    if req.enabled is True and not existing.enabled:
+        updates["paused_reason"] = ""      # a person turned it back on: the platform's reason for the pause is spent
     updated = existing.model_copy(update=updates)
     saved = _upsert(updated)
     return saved.model_dump()
@@ -267,7 +269,7 @@ def delete_monitor_route(monitor_id: str) -> None:
 
 @router.post("/monitors/{monitor_id}/enable")
 def enable_monitor(monitor_id: str) -> dict:
-    m = set_monitor_enabled(monitor_id, True)
+    m = set_monitor_enabled(monitor_id, True)          # clears the platform's pause reason
     if not m:
         raise HTTPException(status_code=404, detail="Monitor not found")
     return m.model_dump()
@@ -285,17 +287,16 @@ def disable_monitor(monitor_id: str) -> dict:
 
 @router.post("/monitors/{monitor_id}/trigger", dependencies=[gate(Capability.MONITORS)])
 def trigger_monitor(monitor_id: str) -> dict:
-    """Check a monitor now and return the alert it would raise (or null if no condition met). Shown, not filed or
-    sent: the scheduled check owns the record and the send."""
+    """Run now (audit R6): a monitor that is on runs its scheduled check — an alert it raises is filed, a repeat is not
+    raised again, a source that stopped pauses it; one that is off is checked and SHOWN only (`scheduler.run_now`).
+    What the check read is said beside its verdict either way (the Olist study, Gap 36)."""
     if not get_monitor(monitor_id):
         raise HTTPException(status_code=404, detail="Monitor not found")
     try:
-        from pramanyx.monitors.scheduler import trigger_now_read
-        alert, read = trigger_now_read(monitor_id)
+        from pramanyx.monitors.scheduler import run_now
+        return run_now(monitor_id)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
-    # What the check read, said beside its verdict either way (the Olist study, Gap 36).
-    return {**alert.model_dump(), "read": read} if alert else {"fired": False, "read": read}
 
 
 # ── Alerts ─────────────────────────────────────────────────────────────────────
@@ -344,7 +345,18 @@ def get_all_alerts(
 
 @router.post("/alerts/{alert_id}/acknowledge")
 def ack_alert(alert_id: str) -> dict:
+    """Acknowledge ONE alert. Its repeats — the same monitor, period and severity or a lower one — are then not raised
+    again (`runner.repeat_of`); a new period, an escalation or a recovery opens a new one."""
     a = acknowledge_alert(alert_id)
+    if not a:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return a.model_dump()
+
+
+@router.post("/alerts/{alert_id}/unacknowledge")
+def unack_alert(alert_id: str) -> dict:
+    """Take an acknowledgement back (audit R6: it was irreversible). The alert is open again."""
+    a = acknowledge_alert(alert_id, acknowledged=False)
     if not a:
         raise HTTPException(status_code=404, detail="Alert not found")
     return a.model_dump()

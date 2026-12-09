@@ -56,7 +56,7 @@ from pramanyx.automations.models import (
     Effect,
     EffectOutcome,
 )
-from pramanyx.automations.store import append_run, last_run, update_run
+from pramanyx.automations.store import append_run, last_check, last_run, record_check, update_run
 from pramanyx.util.time import now_iso_z
 
 logger = logging.getLogger(__name__)
@@ -304,6 +304,12 @@ def _schedule_fired(cond: Condition, automation: Automation, now: datetime) -> t
 
     prev_run = last_run(automation.id)
     prev = _parse(prev_run.started_at) if prev_run else None
+    # A tick that did nothing writes no run (audit R6): it is the automation's last CHECK, and it counts as a previous
+    # run here exactly as its row did — so a schedule AND a metric that did not hold at 09:00 waits for tomorrow's
+    # 09:00, not for the first minute the metric holds.
+    checked = _parse((last_check(automation.id) or {}).get("checked_at") or "")
+    if checked is not None and (prev is None or checked > prev):
+        prev = checked
     # A DELIVERY CLAIM counts as a previous run for due-ness (4.1a). The run row is
     # written after the effects; the claim is written before them. Reading only the run
     # row means a process that died between the send and the write looks like it never
@@ -801,6 +807,10 @@ OPEN_LINK_KEY = "_open_link"
 
 #: The run outcomes that mean "a step that was meant to reach people did not". A run with one is ``failed``.
 DELIVERY_FAILED = frozenset({"failed", "dispatch_error"})
+
+#: What a heartbeat tick that did nothing ends as — recorded as the automation's last check, never as a run (audit R6).
+#: The same outcome from a Run now, a webhook or a parent chain is a run: somebody asked.
+QUIET_TICKS = frozenset({"not_fired", "gated"})
 
 
 def delivery_key(automation: Automation, run_id: str, label: str, *, manual: bool, now: datetime) -> str:
@@ -1718,6 +1728,18 @@ def _dispatch_monitor(effect: Effect, automation: Automation) -> EffectOutcome:
     if run.failed:
         return EffectOutcome(kind=effect.kind, target=monitor_id, status="failed",
                              message=f"the monitor's query could not run: {run.failed[:200]}")
+    if run.stopped is not None:
+        # Audit R6 — its source stopped: ONE notice, and the monitor is paused with the reason it shows. A person
+        # turning it back on resumes it (over the same edge it is not told, or paused, again).
+        from pramanyx.monitors.runner import stopped_alert
+        from pramanyx.monitors.store import set_monitor_enabled
+        notice = stopped_alert(monitor, run.stopped)
+        append_alert(notice)
+        set_monitor_enabled(monitor.id, False, reason=f"its source stopped at {run.stopped.edge}",
+                            source_stopped_at=run.stopped.edge)
+        return EffectOutcome(kind=effect.kind, target=monitor_id, status="executed",
+                             message=run.stopped.words,
+                             data={"alert_id": notice.id, "said": run.stopped.words, "paused": True})
     alert = run.alert
     from pramanyx.monitors.runner import reading_words
     read = reading_words(monitor, run)
@@ -1732,13 +1754,14 @@ def _dispatch_monitor(effect: Effect, automation: Automation) -> EffectOutcome:
             said += f" · recovered: {recovery.closes_words(closing[1])} (recorded here; a recovery is not sent)"
         if said:
             return EffectOutcome(kind=effect.kind, target=monitor_id, status="executed",
-                                 message=said + (f" · {read}" if read else ""))
+                                 message=said + (f" · {read}" if read else ""), data={"said": said, "read": read})
         # What it read, said with the verdict (the Olist study, Gap 36): "no alert · read 848,860.1 (warning below 900,000)".
         return EffectOutcome(kind=effect.kind, target=monitor_id, status="executed",
-                             message="no alert" + (f" · {read}" if read else ""))
+                             message="no alert" + (f" · {read}" if read else ""), data={"said": "no alert", "read": read})
     append_alert(alert)
     return EffectOutcome(kind=effect.kind, target=monitor_id, status="executed",
-                         message=f"{alert.severity}: {alert.message[:120]}")
+                         message=f"{alert.severity}: {alert.message[:120]}",
+                         data={"alert_id": alert.id, "read": read, "raised": True})
 
 
 def _dispatch_agent_alert(effect: Effect, automation: Automation) -> EffectOutcome:
@@ -2339,7 +2362,35 @@ def _gated(automation: Automation, now: datetime) -> Optional[str]:
     paused = _parse(automation.paused_until)
     if paused is not None and paused > now:
         return f"muted until {automation.paused_until}"
-    return None
+    return monitor_off_reason(automation)
+
+
+def monitor_off_reason(automation: Automation) -> Optional[str]:
+    """Why this chain is paused by a monitor it waits on, or None (audit R6, 2026-12-09).
+
+    A ``metric`` condition asks a monitor whether it would alert. A monitor a person turned off — or one paused because
+    its source stopped — answers nothing a person meant to be asked, yet the chain read "enabled" and "not fired" for
+    a week ("Units Sold anomaly watch": its monitor off, 0 runs in 7 days). With every condition required (``all``) one
+    monitor off pauses the chain; with ``any``, only every condition being such a monitor does. Said, never implied:
+    the reason names the monitor and why it is off. Turning the monitor back on resumes the chain."""
+    conds = [c for c in (automation.conditions or []) if c.kind == "metric"]
+    if not conds:
+        return None
+    from pramanyx.monitors.store import get_monitor
+    off: list[str] = []
+    for c in conds:
+        try:
+            m = get_monitor(c.monitor_id)
+        except Exception:  # noqa: BLE001 — unreadable is the probe's to say, not a pause
+            continue
+        if m is not None and not m.enabled:
+            why = getattr(m, "paused_reason", "") or "turned off"
+            off.append(f"its monitor “{m.name}” is off ({why})")
+    if not off:
+        return None
+    if automation.condition_logic == "any" and len(off) < len(automation.conditions or []):
+        return None
+    return "paused: " + "; ".join(off) + " — turn the monitor on to resume"
 
 
 def _run_effect(effect: Effect, automation: Automation, dispatch: Dispatch, *,
@@ -2484,6 +2535,11 @@ def _walk_automation(
             "duration_ms": elapsed_ms,
         })
         if not persist:
+            return run
+        if not manual and not resume and run.outcome in QUIET_TICKS:
+            # Audit R6 (2026-12-09): a heartbeat tick that did nothing is no run. It was a row every minute — 4,995 of
+            # the newest 5,000 — and buried every real run; it is now the automation's last check, overwritten.
+            record_check(automation.id, run.started_at, run.outcome, run.reason)
             return run
         # A resumed run UPDATES the row it parked in — one run, one trace id, a human in
         # its middle. `append_run` is INSERT OR IGNORE, so it would silently do nothing.
@@ -3170,9 +3226,37 @@ def _walk_automation(
             **base, outcome="failed",
             reason=f"{reason} — {why}: {first.kind} · {(first.message or first.status)[:300]}",
             conditions_fired=details, effects=outcomes, fallback_used=fallback_used))
-    return _finish(AutomationRun(**base, outcome="fired", reason=reason,
+    # Audit R6 (2026-12-09) — a chain it ran that failed is this run failing: the child's run says `failed`, and its
+    # parent read `fired`. The child's own reason travels with it.
+    broken = [o for o in outcomes if o.kind == "subchain" and o.status in DELIVERY_FAILED]
+    if broken and not partial and not dry_run:
+        return _finish(AutomationRun(
+            **base, outcome="failed",
+            reason=f"{reason} — a chain it ran failed: {(broken[0].message or broken[0].status)[:300]}",
+            conditions_fired=details, effects=outcomes, fallback_used=fallback_used))
+    quiet = nothing_sent(outcomes) if not partial and not dry_run else ""
+    return _finish(AutomationRun(**base, outcome="fired", reason=f"{quiet} · {reason}" if quiet else reason,
                                  conditions_fired=details, effects=outcomes,
                                  fallback_used=fallback_used))
+
+
+#: How a run that fired but sent nothing begins its reason (audit R6) — the run list reads it as its outcome.
+NOTHING_SENT = "nothing to post"
+
+
+def nothing_sent(outcomes: list) -> str:
+    """"nothing to post: the query returned no rows" — when a chain's every outward step was skipped and none failed
+    (audit R6, 2026-12-09: the top-sellers report read `fired` on a morning its query returned 0 rows and nothing was
+    posted); "" when something was sent, something failed, or the chain sends nothing. Why it was skipped is said: an
+    upstream step that returned no rows, else the first skipped step's own reason."""
+    outward = [o for o in outcomes if o.kind in OUTWARD_EFFECT_KINDS]
+    if not outward or any(o.status != "skipped" for o in outward):
+        return ""
+    empty = any(o.status == "executed" and isinstance(o.data, dict)
+                and (o.data.get("count") == 0 or o.data.get("rows") == []) for o in outcomes)
+    if empty:
+        return f"{NOTHING_SENT}: the query returned no rows"
+    return f"{NOTHING_SENT}: {(outward[0].message or 'its step was skipped')[:200]}"
 
 
 def run_automation(

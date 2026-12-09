@@ -101,7 +101,7 @@ export function BriefSchedule({ connId }: { connId: string }) {
       {loaded && subs.length === 0 && triggers.length === 0 && (
         <EmptyState variant="inline"
           title="No delivery triggers exist yet — a schedule needs somewhere to send.">
-          Create a webhook or Slack trigger under Operations ▸ Delivery first;
+          Create a webhook or Slack trigger under Admin ▸ Delivery first;
           this form will then offer it.
         </EmptyState>
       )}

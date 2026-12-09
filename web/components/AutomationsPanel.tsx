@@ -34,6 +34,7 @@ import { ghostBtn, useIntegrationGrants } from "@/components/automations/Automat
 import { ProposalCard } from "@/components/ProposalCard";
 import { bindingRefs } from "@/lib/automationFlow";
 import { sentenceCase } from "@/lib/format";
+import { NOTHING_SENT, type AutomationState } from "@/lib/monitorActions";
 import { approverName } from "@/lib/auth";
 import { MiniStat, MiniStatRow } from "@/components/ui/MiniStat";
 import { Badge } from "@/components/ui/badge";
@@ -598,6 +599,9 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
   const muted = isFuture(a.paused_until);
   // 2026-12-08 — a Post to Slack step naming a bot that does not exist: the chain looks live and its post fails.
   const broken = (a.problems ?? []).length > 0;
+  // Audit R6 — a monitor it waits on is off, so it cannot fire: paused, and the card says which monitor.
+  const st = a as AutomationState;
+  const pausedBy = a.enabled ? st.paused_by ?? "" : "";
   // VA-4b — collapsed by default. The one-line summary is the right density for a list;
   // the graph is what you open when you want to see what feeds what. Mounted only when
   // open, so a page of automations does not fetch a graph per row.
@@ -613,13 +617,23 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
             <span className="aug-fs-chrome" style={{ fontWeight: 600 }}>{a.name}</span>
             {muted && <Badge variant="amber">muted</Badge>}
             {broken && <Badge variant="destructive">broken</Badge>}
-            {a.last_status && <span className="aug-fs-xs" style={{ color: OUTCOME_COLOR[a.last_status] || "var(--t3)" }}>● {a.last_status}</span>}
+            {pausedBy && <Badge variant="amber">paused</Badge>}
+            {a.last_status && <span className="aug-fs-xs" title="How its last run ended"
+              style={{ color: st.last_said ? "var(--t3)" : OUTCOME_COLOR[a.last_status] || "var(--t3)" }}>
+              ● {st.last_said || a.last_status.replace("_", " ")}</span>}
+            {st.last_check && <span className="aug-fs-xs" style={{ color: "var(--t3)" }} title={st.last_check.reason}>
+              {`checked ${relTime(st.last_check.checked_at)}`}</span>}
           </div>
           <div className="aug-fs-sm" style={{ color: "var(--t3)", marginTop: 2 }}>
             {a.conditions.map(c => describeCondition(c, a.timezone)).join(a.condition_logic === "all" ? " AND " : " OR ")}
             {" → "}
             {a.effects.map(describeEffect).join(", ")}
           </div>
+          {pausedBy && (
+            <div data-testid="automation-paused-by" className="aug-fs-sm" style={{ marginTop: 4, color: "var(--amb4)" }}>
+              {sentenceCase(pausedBy)}
+            </div>
+          )}
           {(a.problems ?? []).map(p => (
             <div key={`${p.step}:${p.bot_id}`} data-testid="automation-problem" className="aug-fs-sm"
               style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, color: "var(--red3)" }}>
@@ -749,7 +763,7 @@ function RunsView({ automations, runsFor, runs, versions, onPick }: {
       </div>
       {!runsFor && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>Pick an automation to see its tick history.</div>}
       {runsFor && <VersionsList versions={versions} />}
-      {runsFor && runs.length === 0 && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>No ticks yet — hit “Run now”.</div>}
+      {runsFor && runs.length === 0 && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>No runs yet — hit “Run now”. A check that found nothing to do is not a run.</div>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {collapseQuietTicks(runs).map(row => row.kind === "quiet" ? (
           // A run of ticks that did nothing, as ONE row. The count and the span are exact:
@@ -774,7 +788,10 @@ function RunsView({ automations, runsFor, runs, versions, onPick }: {
         ) : (() => { const r = row.run; return (
           <div key={r.id} style={{ background: "var(--bg-2)", borderRadius: 6, padding: "10px 14px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Badge variant={OUTCOME_BADGE[r.outcome] ?? "secondary"}>{sentenceCase(r.outcome.replace("_", " "))}</Badge>
+              {/* Audit R6 — a run that fired and sent nothing says so as its outcome */}
+              {r.outcome === "fired" && (r.reason ?? "").startsWith(NOTHING_SENT)
+                ? <Badge variant="secondary">Nothing to post</Badge>
+                : <Badge variant={OUTCOME_BADGE[r.outcome] ?? "secondary"}>{sentenceCase(r.outcome.replace("_", " "))}</Badge>}
               <span className="aug-fs-chrome" style={{ color: "var(--t2)" }}>{r.reason}</span>
               <div style={{ flex: 1 }} />
               <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
