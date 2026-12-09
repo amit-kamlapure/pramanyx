@@ -12,6 +12,11 @@
  * side panel with what settles it there — Accept, Edit and accept, Reject, Not now for a review row; the approval card
  * for a staged change; Acknowledge for an alert. Opening a row marks it read for this person; a lane can be marked read
  * at once. The deep analyses' recommendations keep their own page in the Recommendations lane, whole.
+ *
+ * Since the audit's R9 (2026-12-09) this is the ONE "Needs you" list: Home and Now show its first rows (`NeedsYouList`),
+ * the rail's badge is its count, and no page keeps a box of its own — what those boxes held is the "To look after" lane,
+ * each row opening the page that settles it. The queues Now listed (decisions and inquiries due, sends owed) are in "To
+ * decide", and a row of them can be set aside until a day ("Not now"), as on Now.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -35,15 +40,18 @@ import { approverName } from "@/lib/auth";
 import { readAtlasReview } from "@/lib/discover";
 import { formatCount, relTime } from "@/lib/format";
 import {
-  answerAccess, markRead, readNeedsYou, reviewKey, settle, SOURCE_WORDS, STAGED_CHANGE, waitedWords,
+  answerAccess, countWords, markRead, readNeedsYou, reviewKey, rowKind, settle, SOURCE_WORDS, STAGED_CHANGE, waitedWords,
   type ForYouRow, type NeedsYou, type ReviewAction, type ReviewArea, type ReviewRowWithDoors, type WaitingRow,
 } from "@/lib/needsYou";
 import { Input } from "@/components/ui/input";
 import { WAITING_CHANGED_EVENT, setItemAside } from "@/lib/record";
 
-type LaneId = "for_you" | "decide" | "alerts" | "recommendations" | "review";
-const LANE_ICON: Record<LaneId, IconName> = { for_you: "user", decide: "check", alerts: "bell", recommendations: "idea", review: "words" };
+type LaneId = "for_you" | "decide" | "alerts" | "look_after" | "recommendations" | "review";
+const LANE_ICON: Record<LaneId, IconName> = {
+  for_you: "user", decide: "check", alerts: "bell", look_after: "compass", recommendations: "idea", review: "words",
+};
 const SOURCE_ICON: Record<string, IconName> = {
+  decision_due: "bookmark", inquiry_due: "search", departure_owed: "send",
   access_request: "key", access_answer: "lock", mention: "message",
   [STAGED_CHANGE]: "bolt", automation_approval: "recurring", paused_run: "run", automation_broken: "warning",
   agent_alert: "agents", monitor_alert: "monitor", figure_moved: "scales",
@@ -55,7 +63,9 @@ const NOT_NOW_DAYS = 30;
 const told = () => window.dispatchEvent(new Event(WAITING_CHANGED_EVENT));
 const errorWords = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function NeedsYouPage({ workspaceId, onOpenRun }: {
+export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
+  /** The lane to open on (`?lane=` — Home's and Now's "Open the Inbox" may name one). */
+  initialLane?: string;
   workspaceId?: string;
   onOpenRun?: (runId: string) => void;
 }) {
@@ -63,7 +73,8 @@ export function NeedsYouPage({ workspaceId, onOpenRun }: {
   const [failed, setFailed] = useState("");
   const [tick, setTick] = useState(0);
   // null: the first lane with something in it — what is addressed to you alone, else what waits to be decided
-  const [chosenLane, setLane] = useState<LaneId | null>(null);
+  const [chosenLane, setLane] = useState<LaneId | null>(
+    initialLane && (Object.keys(LANE_ICON) as string[]).includes(initialLane) ? initialLane as LaneId : null);
   const [area, setArea] = useState<string | null>(null);
   const [railWidth, keepRailWidth] = useKeptWidth("pramanyx_inbox_rail_width", RAIL_DEFAULT, RAIL_MIN, RAIL_MAX);
   const inspector = useInspector();
@@ -96,12 +107,13 @@ export function NeedsYouPage({ workspaceId, onOpenRun }: {
 
   if (failed && !view) return <Page testId="needs-you"><ReadFailed what="what waits on you" error={failed} onRetry={reload} /></Page>;
   if (!view) return <Page testId="needs-you"><Loading what="what waits on you" /></Page>;
-  const [forYou, decide, alerts, review] = view.lanes;
+  const [forYou, decide, alerts, lookAfter, review] = view.lanes;
   const lane: LaneId = chosenLane ?? (forYou.count ? "for_you" : "decide");
   const lanes: { id: LaneId; title: string; unread: number | null; count: number | null }[] = [
     { id: "for_you", title: forYou.title, unread: forYou.unread, count: forYou.count },
     { id: "decide", title: decide.title, unread: decide.unread, count: decide.count },
     { id: "alerts", title: alerts.title, unread: alerts.unread, count: alerts.count },
+    { id: "look_after", title: lookAfter.title, unread: lookAfter.unread, count: lookAfter.count },
     { id: "recommendations", title: "Recommendations", unread: null, count: null },
     { id: "review", title: review.title, unread: review.mine_unread, count: review.count },
   ];
@@ -124,7 +136,10 @@ export function NeedsYouPage({ workspaceId, onOpenRun }: {
       <div style={{ position: "relative", flex: "0 0 auto", width: railWidth, maxHeight: "100%", display: "flex" }}>
         <aside aria-label="What waits on you, by lane" style={{ flex: 1, minWidth: 0, background: "var(--bg-2)", padding: "14px 12px 20px",
           display: "flex", flexDirection: "column", gap: 14, overflowY: "auto", boxSizing: "border-box" }}>
-          <span className="aug-fs-xs" style={MUTED}>Needs you</span>
+          {/* The one count, in the words Home and Now say it; the rail's badge is its first number. */}
+          <span className="aug-fs-xs" style={MUTED} data-testid="needs-count" title="Not opened: what the rail's badge counts. Waiting: everything in these lanes that waits on you.">
+            {`Needs you · ${countWords(view)}`}
+          </span>
           <div role="tablist" aria-label="Lanes" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {lanes.map((l) => (
               <Button key={l.id} role="tab" aria-selected={lane === l.id} variant="ghost" size="sm" data-testid={`needs-lane-${l.id}`}
@@ -154,6 +169,10 @@ export function NeedsYouPage({ workspaceId, onOpenRun }: {
           {lane === "decide" && (
             <WaitingCard lane={decide} empty="Nothing waits for your decision: no staged change, no paused analysis, no automation stuck."
               onOpen={openWaiting} onAllRead={() => read(decide.rows.filter((r) => !r.read).map((r) => r.key))} />
+          )}
+          {lane === "look_after" && (
+            <WaitingCard lane={lookAfter} empty="Nothing on the platform's pages waits on you: no claim unreviewed, no suite failing, no setting left wrong."
+              onOpen={openWaiting} onAllRead={() => read(lookAfter.rows.filter((r) => !r.read).map((r) => r.key))} />
           )}
           {lane === "alerts" && (
             <WaitingCard lane={alerts} empty="No alert waits on you: every monitor's is acknowledged or closed by its recovery."
@@ -202,14 +221,14 @@ function WaitingCard({ lane, empty, onOpen, onAllRead }: {
 
 /** A waiting thing as Discover draws a row: its glyph, what it is on one line, its kind, connection and how long it has
  *  waited on the next; unread in bold with a dot. */
-function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: WaitingRow) => void }) {
-  const line = [r.line, SOURCE_WORDS[r.source] ?? r.source, r.connection_name,
+export function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: WaitingRow) => void }) {
+  const line = [r.line, rowKind(r), r.connection_name,
     r.waiting_ms != null ? `waiting ${waitedWords(r.waiting_ms)}` : r.since && r.lane === "for_you" ? relTime(r.since) : ""]
     .filter(Boolean).join(" · ");
   return (
     <div className="aug-discover-row" data-testid="needs-row" data-read={r.read || undefined}>
       <a href="#" title={r.title} onClick={(e) => inPlace(e, () => onOpen(r))}>
-        <span className="k"><Icon name={SOURCE_ICON[r.source] ?? "dot"} size={15} /></span>
+        <span className="k"><Icon name={SOURCE_ICON[r.source] ?? (r.lane === "look_after" ? "compass" : "dot")} size={15} /></span>
         <span className="main">
           <span className="n aug-fs-chrome" style={r.read ? undefined : { fontWeight: 650 }}>{r.title}</span>
           <span className="d aug-fs-sm">{line}</span>
@@ -311,9 +330,11 @@ function WaitingPage({ r, onOpenRun, done }: {
   const proposal = r.source === STAGED_CHANGE ? r.id : r.source === "automation_approval" ? r.resolve.proposal_id : "";
   return (
     <div data-testid="needs-open" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <span className="aug-fs-sm" style={MUTED}>{[SOURCE_WORDS[r.source] ?? r.source, r.connection_name].filter(Boolean).join(" · ")}</span>
+      <span className="aug-fs-sm" style={MUTED}>{[rowKind(r), r.connection_name].filter(Boolean).join(" · ")}</span>
       <span className="aug-fs-h1" style={{ color: "var(--t1)", fontWeight: 600, lineHeight: 1.3, wordBreak: "break-word" }}>{r.title}</span>
+      {r.line && <span className="aug-fs-ui" style={{ color: "var(--t2)", lineHeight: 1.55 }}>{r.line}</span>}
       <Facts rows={[
+        ["How many", r.count != null ? formatCount(r.count) : ""],
         ["Waiting", waitedWords(r.waiting_ms)],
         ["Since", r.since ? relTime(r.since) : ""],
         ["Severity", r.severity ?? ""],
@@ -333,6 +354,13 @@ function WaitingPage({ r, onOpenRun, done }: {
         {r.source === "figure_moved" && (
           <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=evals&layer=pairs")}>Open the answer pairs <Icon name="external" size={12} /></Button>
         )}
+        {r.resolve.surface === "page" && r.resolve.href && (
+          <Button size="xs" variant="outline" data-testid="needs-open-page" onClick={() => openInApp(`/${r.resolve.href}`)}>
+            {r.source === "departure_owed" ? "Mark it or answer it" : r.source === "decision_due" ? "Open the decision"
+              : r.source === "inquiry_due" ? "Open the inquiry" : "Open where it is settled"} <Icon name="external" size={12} />
+          </Button>
+        )}
+        {r.set_aside && <SetAsideForm r={r} done={done} />}
         {r.source === "paused_run" && onOpenRun && (
           <Button size="xs" variant="outline" onClick={() => onOpenRun(r.id)}>Open the analysis <Icon name="external" size={12} /></Button>
         )}
@@ -396,13 +424,46 @@ function ForYouPage({ r, done }: { r: ForYouRow; done: (key: string, words: stri
   );
 }
 
-function forYouSubject(r: ForYouRow, ctx: { done: (key: string, words: string) => void }): InspectorSubject {
+/** Tomorrow, as "YYYY-MM-DD" — module scope, because reading the clock inside a component is impure. */
+const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+
+/** Now's "Not now", in the one list (R9): the row leaves the list until a day the person picks, with why — nothing about
+ *  the thing itself is written, and it comes back on that day or sooner if the record behind it changes
+ *  (`record/set_aside.py`). Restore is on Now, under "Set aside". */
+function SetAsideForm({ r, done }: { r: WaitingRow; done: (key: string, words: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [until, setUntil] = useState("");
+  const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!r.set_aside) return null;
+  const { kind, ref } = r.set_aside;
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await setItemAside({ kind, ref, until, why: why.trim(), title: r.title });
+      done(`${r.source}:${r.id}`, `Set aside until ${until}`);
+    } catch (e) { toast.error("Not set aside", { description: errorWords(e) }); setBusy(false); }
+  };
+  if (!open) return <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>Not now</Button>;
+  return (
+    <span style={{ ...ROW, gap: 8, flexBasis: "100%" }}>
+      <span className="aug-fs-sm" style={MUTED}>Not until</span>
+      <Input type="date" aria-label="Set aside until" min={tomorrow()} value={until} onChange={(e) => setUntil(e.target.value)} style={{ width: 160 }} />
+      <Input aria-label="Why it is set aside" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Why — what it waits for" style={{ flex: "1 1 200px" }} />
+      <Button size="xs" variant="outline" disabled={busy || !until || !why.trim()} onClick={() => void submit()}
+        title="It comes back on that day, or sooner if what it rests on changes. Nothing is recorded on the item itself.">Set aside</Button>
+      <Button size="xs" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+    </span>
+  );
+}
+
+export function forYouSubject(r: ForYouRow, ctx: { done: (key: string, words: string) => void }): InspectorSubject {
   return { key: r.key, kind: SOURCE_WORDS[r.source] ?? r.source, title: r.title, icon: SOURCE_ICON[r.source] ?? "dot",
     bare: true, tabs: { overview: <ForYouPage r={r} done={ctx.done} /> } };
 }
 
-function waitingSubject(r: WaitingRow, ctx: { onOpenRun?: (runId: string) => void; done: (key: string, words: string) => void }): InspectorSubject {
-  return { key: `${r.source}:${r.id}`, kind: SOURCE_WORDS[r.source] ?? r.source, title: r.title, icon: SOURCE_ICON[r.source] ?? "dot",
+export function waitingSubject(r: WaitingRow, ctx: { onOpenRun?: (runId: string) => void; done: (key: string, words: string) => void }): InspectorSubject {
+  return { key: `${r.source}:${r.id}`, kind: rowKind(r), title: r.title, icon: SOURCE_ICON[r.source] ?? "dot",
     bare: true, tabs: { overview: <WaitingPage r={r} onOpenRun={ctx.onOpenRun} done={ctx.done} /> } };
 }
 

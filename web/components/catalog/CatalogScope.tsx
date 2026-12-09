@@ -16,7 +16,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 
-import { Card, Chip, Empty, Figure, Figures, HBars, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page, ROW } from "@/components/clarity/kit";
+import { Card, Chip, Empty, Figure, Figures, HBars, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, ToActOn } from "@/components/clarity/kit";
 import {
   BriefingsToggle, ConnectorActions, FilterBox, PAIR, PanelHead, SchemaDocs, ShareBars, StateChip, TablesList, ToolsMenu, readsKey,
   hasConnectorActions, useFavorite, type ToolItem,
@@ -311,7 +311,9 @@ function Overview({ summary: s, metricsRead, multi, needs, onOpen, onAll }: {
             : s.state.word === "reading…" ? "reading…" : "not explored yet"} />
       </Figures>
 
-      {needs.length > 0 && <NeedsYou testId="catalog-scope-needs" right={countNoun(needs.length, "item")}>{needs}</NeedsYou>}
+      {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens the Catalog;
+          here they are with the buttons that settle them (audit R9). */}
+      <ToActOn testId="catalog-scope-to-look-at" title="To look at" right={countNoun(needs.length, "item")}>{needs}</ToActOn>
 
       <div style={PAIR}>
         <Card label="Rows by table" testId="catalog-scope-rows" style={{ flex: "1 1 340px" }}

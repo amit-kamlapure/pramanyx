@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from "@/lib/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SubscribeDashboard } from "@/components/dashboards/SubscribeDashboard";
+import { myClock } from "@/lib/schedules";
 
 const api = vi.hoisted(() => ({
   createBriefSubscription: vi.fn(), deleteBriefSubscription: vi.fn(), getActionTriggers: vi.fn(), getBriefSubscriptions: vi.fn(), getSlackBots: vi.fn(),
@@ -33,6 +34,23 @@ describe("subscribing to a dashboard", () => {
     await waitFor(() => expect(api.createBriefSubscription).toHaveBeenCalledWith(expect.objectContaining({
       conn_id: "c", content: "dashboard", dashboard: "sales", period: "week", email_to: "a@example.com", file_format: "pdf",
     })));
+  });
+
+  it("says 'every Monday at 09:00' in the person's clock, sends nothing now unless asked, and says when the first copy goes (R9)", async () => {
+    draw();
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "a@example.com" } });
+    fireEvent.change(screen.getByTestId("dashboard-subscribe-weekday"), { target: { value: "1" } });
+    fireEvent.change(screen.getByTestId("dashboard-subscribe-time"), { target: { value: "09:00" } });
+    const clock = myClock();
+    expect(screen.getByTestId("dashboard-subscribe-when")).toHaveTextContent(`Every Monday at 09:00 ${clock}. Nothing is sent now — the first copy goes Mon`);
+    fireEvent.click(screen.getByTestId("dashboard-subscribe-save"));
+    await waitFor(() => expect(api.createBriefSubscription).toHaveBeenCalled());
+    const body = api.createBriefSubscription.mock.calls[0][0];
+    expect(body.first_copy_now).toBe(false);
+    expect(body.send_cron).toMatch(/^\d+ \d+ \* \* [0-6]$/);
+    // ticked: a first copy goes now as well, and it says so before the click
+    fireEvent.click(screen.getByLabelText("Also send a first copy now"));
+    expect(screen.getByTestId("dashboard-subscribe-when")).toHaveTextContent("A first copy goes within a minute; then Every Monday at 09:00");
   });
 
   it("lists only this dashboard's, and a preview says what would go without sending it", async () => {

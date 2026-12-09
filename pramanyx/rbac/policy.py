@@ -35,6 +35,12 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     ("GET", "/rbac/assignments"): P.ADMIN_MANAGE_ROLES,
     ("POST", "/rbac/assignments"): P.ADMIN_MANAGE_ROLES,
     ("DELETE", "/rbac/assignments"): P.ADMIN_MANAGE_ROLES,
+    # Audit R9 (2026-12-09) — invites give roles: making, listing and withdrawing one is role administration. Accepting
+    # one is open to any signed-in person (a newcomer holds no role yet); the route takes the person from sign-in alone.
+    ("GET", "/access/invites"): P.ADMIN_MANAGE_ROLES,
+    ("POST", "/access/invites"): P.ADMIN_MANAGE_ROLES,
+    ("POST", "/access/invites/{invite_id}/withdraw"): P.ADMIN_MANAGE_ROLES,
+    ("POST", "/access/invites/accept"): None,
     # People (2026-11-15) — the directory names people, their managers and teams, and an import moves group
     # memberships: role administration.
     ("GET", "/rbac/directory"): P.ADMIN_MANAGE_ROLES,

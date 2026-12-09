@@ -28,6 +28,18 @@ const departure = (over: Record<string, unknown>) => ({
 
 let routes: Record<string, unknown>;
 
+/** The one list as `GET /needs-you` serves it, its "To decide" lane holding ``decide``. */
+const oneList = (decide: unknown[]) => ({
+  person: "user:amit", said: [], badge: decide.length, waiting: decide.length,
+  lanes: [
+    { id: "for_you", title: "For you", count: 0, unread: 0, not_read: [], rows: [] },
+    { id: "decide", title: "To decide", count: decide.length, unread: decide.length, not_read: [], rows: decide },
+    { id: "alerts", title: "Alerts", count: 0, unread: 0, not_read: [], rows: [] },
+    { id: "look_after", title: "To look after", count: 0, unread: 0, not_read: [], rows: [] },
+    { id: "review", title: "Knowledge review", count: 0, unread: 0, mine: 0, mine_unread: 0, unplaced: 0, read_at: null, not_read: [], areas: [] },
+  ],
+});
+
 function answer(url: string): unknown {
   const u = new URL(url, "http://x");
   const p = u.pathname;
@@ -42,6 +54,7 @@ function answer(url: string): unknown {
   if (p === "/briefing/organisation") return routes.briefing;
   if (p === "/jobs") return routes.jobs ?? [];
   if (p === "/knowledge/c1/review") return routes.review ?? { total: 0, by_kind: { gap: 0, candidate: 0, conflict: 0 } };
+  if (p === "/needs-you") return routes.needsYou;
   if (p === "/rbac/me") return { user_id: null, actor: "amit", signed_in: false, org_id: "default", roles: [], permissions: [] };
   return {};
 }
@@ -69,6 +82,11 @@ beforeEach(() => {
       departure({ id: "old", ts: "2026-09-30T09:00:00Z" }),
     ] },
     decisions: [{ id: "dec1", key: "k1", chosen: "Pause the promotion feed", review_on: "2026-10-12", decided_by: "user:amit" }],
+    // The one "Needs you" list (R9): Now shows it as Home and the Inbox do — a decision due is one of its "To decide" rows.
+    needsYou: oneList([{ source: "decision_due", id: "k1", title: "Pause the promotion feed?", connection_id: "c1",
+      connection_name: "theLook", since: "2026-10-12", waiting_ms: 86_400_000, line: "Its review date, 2026-10-12, has come",
+      resolve: { surface: "page", tab: "record", href: "?tab=record&layer=decisions&id=dec1" }, lane: "decide",
+      key: "decision_due:k1", read: false, set_aside: { kind: "decision", ref: "k1" } }]),
     corrections: {
       counts: {}, note: "",
       labels: { prediction_outside_interval: "a prediction whose actual fell outside its band", restatement: "a number we gave later changed" },
@@ -96,28 +114,28 @@ describe("Now", () => {
     const figures = await screen.findByTestId("now-figures");
     await within(figures).findByText("2 of 10 slots used");
     expect(within(figures).getByTestId("now-fig-sent-value")).toHaveTextContent("3");
-    expect(within(figures).getByTestId("now-fig-waiting-value")).toHaveTextContent("1");
-    expect(within(figures).getByTestId("now-fig-waiting")).toHaveTextContent("1 review");
+    // the one list's count (R9): the rail's badge, said the same way on Home and in the Inbox
+    await waitFor(() => expect(within(figures).getByTestId("now-fig-waiting-value")).toHaveTextContent("1"));
+    expect(within(figures).getByTestId("now-fig-waiting")).toHaveTextContent("Needs younot opened · 1 waiting");
     expect(within(figures).getByTestId("now-fig-held-value")).toHaveTextContent("0");
     // two changed what you were told; the one re-issued with the same words is not counted as a correction
     expect(within(figures).getByTestId("now-fig-corrected-value")).toHaveTextContent("2");
   });
 
-  it("puts what waits on a person in amber, with its buttons on its row", async () => {
+  it("shows the one Needs you list — its rows and count, the same as Home's and the Inbox's (R9)", async () => {
     mount();
     const needs = await screen.findByTestId("now-needs");
-    await within(needs).findByText(/What became of “Pause the promotion feed”\?/);
-    expect(needs).toHaveAttribute("data-waiting", "true");
-    expect(within(needs).getByRole("button", { name: "Open the decision" })).toBeInTheDocument();
-    expect(within(needs).getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    await within(needs).findByText("Pause the promotion feed?");
+    expect(within(needs).getByTestId("now-needs-count")).toHaveTextContent("1 not opened · 1 waiting");
+    expect(within(needs).getByText(/Decision due for review · theLook · waiting 24 h/)).toBeInTheDocument();
+    expect(within(needs).getByRole("button", { name: "Open the Inbox" })).toBeInTheDocument();
   });
 
-  it("is one muted line on a plain card when nothing waits", async () => {
-    routes.decisions = [];
+  it("is one muted line when nothing waits", async () => {
+    routes.needsYou = oneList([]);
     mount();
     const needs = await screen.findByTestId("now-needs");
-    await within(needs).findByText("Nothing waits on you.");
-    expect(needs).toHaveAttribute("data-waiting", "false");
+    await within(needs).findByText(/Nothing waits on you/);
   });
 
   it("folds the same send to the same place into one row with its count, and says a send that used no slot", async () => {
@@ -208,18 +226,6 @@ describe("keptBriefing", () => {
       .toEqual({ as_of: "2026-10-01", headline: "Old", lede: "y" });
     expect(keptBriefing({ connection_id: "a", connection_name: "A", briefing: null })).toBeNull();
     expect(keptBriefing({ connection_id: "a", connection_name: "A" })).toBeNull();
-  });
-});
-
-
-// 2026-11-17 — a connection's knowledge with something to review waits on a person too, and opens its Review tab.
-describe("knowledge to review", () => {
-  it("is one row per connection, with what kinds wait, and counts in Waiting on you", async () => {
-    routes.review = { total: 3, by_kind: { gap: 1, candidate: 2, conflict: 0 } };
-    mount();
-    const row = await screen.findByText("3 things to review in what the platform knows");
-    expect(row.closest("[data-testid]")?.textContent ?? document.body.textContent).toContain("knowledge · theLook · 1 gap, 2 to decide");
-    await waitFor(() => expect(screen.getByTestId("now-fig-waiting")).toHaveTextContent("1 knowledge review"));
   });
 });
 

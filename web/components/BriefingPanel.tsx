@@ -110,6 +110,7 @@ import { ChooseFigures, EveryFigure, FrontFooter } from "@/components/brief/Brie
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Icon } from "@/components/ui/icon";
+import { onBriefScheduleAsked, wantsBriefSchedule } from "@/lib/schedules";
 import { askText } from "@/components/ui/confirm";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -3188,7 +3189,9 @@ export function BriefingPanel({
   const { configFor: vizConfigFor, save: saveVizConfigFor } = useVizConfigs(narrativeScope);
 
   // PX-6 — the scheduled-delivery card, toggled from the control bar.
-  const [showSchedule, setShowSchedule] = useState(false);
+  // Opened on it when a link names it — Schedules & alerts' Edit on a Briefing schedule (`?schedule=1`, audit R9).
+  const [showSchedule, setShowSchedule] = useState(wantsBriefSchedule);
+  useEffect(() => onBriefScheduleAsked(setShowSchedule), []);
 
   // The first open of a session enters verdict → numbers → cards (.aug-brief-entering in globals.css,
   // components/brief/firstOpen.ts). Claimed before paint, the moment there is a brief to show, and

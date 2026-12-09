@@ -50,7 +50,7 @@ import { bindingProblem, patchBodyFor, type SlackBotChanges } from "@/lib/slackB
 import { SlackKnowledgeRow } from "./SlackKnowledgeRow";
 import { SlackPermissionsRow } from "./SlackPermissionsRow";
 import {
-  Card, Chip, Dot, Empty, Figure, Figures, MUTED, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE, type Tone,
+  Card, Chip, Dot, Empty, Figure, Figures, MUTED, NeedsRow, ONE_LINE, Page, ROW, RULE, ToActOn, type Tone,
 } from "@/components/clarity/kit";
 
 import { AgentSlackDoor } from "@/components/agentops/AgentSlackDoor";
@@ -1010,7 +1010,9 @@ export function IntegrationsPanel() {
         )}
       </Figures>
 
-      <NeedsYou testId="integration-needs" empty="Nothing needs you">{needs}</NeedsYou>
+      {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule — all but the revoke
+          note, which only this tab knows) and opens this page; here they are with their buttons (audit R9). */}
+      <ToActOn testId="integrations-to-set-right" title="To set right">{needs}</ToActOn>
 
       <TabStrip label="Integrations" value={tab} onChange={setTab} tabs={[
         { id: "providers", label: "Providers" },

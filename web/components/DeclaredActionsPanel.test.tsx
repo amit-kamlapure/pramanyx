@@ -105,7 +105,9 @@ describe("DeclaredActionsPanel — the calls that wait for a person (Arc OC-6)",
     const user = userEvent.setup();
     render(<DeclaredActionsPanel connectionId="c1" />);
     const rows = await screen.findAllByTestId("send-row");
-    // it waits under Needs you, first, with how often it was tried and why it failed
+    // it waits first, in the page's words (no "Needs you" box, audit R9), with how often it was tried and why it failed
+    expect(screen.getByTestId("actions-needs")).toHaveAccessibleName("Approvals, and calls no retry will deliver");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     expect(within(screen.getByTestId("actions-needs")).getAllByTestId("send-row")).toHaveLength(1);
     expect(rows[0].textContent).toContain("5 attempts");
     expect(rows[0].textContent).toContain("not delivered after 5 attempts");

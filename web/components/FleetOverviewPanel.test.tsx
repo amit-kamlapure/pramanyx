@@ -14,7 +14,7 @@ import { Theme } from "@radix-ui/themes";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TraceFocus } from "@/components/FleetOverviewPanel";
-import type { FleetJob, FleetOverview, NeedsHumanRow } from "@/lib/api";
+import type { FleetJob, FleetOverview } from "@/lib/api";
 import { isBudgetStop, saidState } from "@/lib/runState";
 
 /** The trace index's filter to one deep run — the wire's own name for it. */
@@ -85,12 +85,6 @@ function overview(over: Partial<FleetOverview["tiles"]> = {}): FleetOverview {
   };
 }
 
-const needs = (n: number): NeedsHumanRow[] => Array.from({ length: n }, (_, i) => ({
-  // An automation's approval carries its proposal, so it is decided on the row; a paused run opens its run.
-  source: i === 0 ? "automation_approval" : "paused_run", id: `r${i}`, title: `monitor:Units Sold watch: pause the feed ${i}?`,
-  connection_id: "c1", since: "2026-10-11T20:00:00Z", waiting_ms: 3_900_000, resolve: (i === 0 ? { proposal_id: "p1" } : {}) as Record<string, string>,
-}));
-
 const job = (over: Partial<FleetJob>): FleetJob => ({
   id: "j", kind: "exploration", state: "SUCCEEDED", conn_id: "c1", canvas_id: null, created_at: "2026-10-11T22:00:00Z",
   started_at: null, finished_at: null, error: null, agent: { agent: "Explorer", blurb: "", icon: "" }, title: "Exploring theLook",
@@ -132,7 +126,7 @@ const range = { key: "24h" as const, since: null, until: null };
 type Focus = TraceFocus | null;
 const mount = (connections: { id: string; name: string }[] = [], traceFocus: Focus = null) =>
   render(<Theme><FleetOverviewPanel range={range}
-    onBrush={() => {}} onClearBrush={() => {}} onOpenAttention={() => {}} connections={connections}
+    onBrush={() => {}} onClearBrush={() => {}} connections={connections}
     traceFocus={traceFocus} /></Theme>);
 
 beforeEach(() => {
@@ -185,59 +179,15 @@ describe("the figures row", () => {
   });
 });
 
-describe("needs you", () => {
-  it("is one muted line on a plain card when nothing waits", async () => {
+describe("what needs a person", () => {
+  it("has no box of its own on the Overview: the one list and the Attention layer hold it (audit R9)", async () => {
+    let read = 0;
+    stubs.getNeedsHuman = () => { read += 1; return Promise.resolve({ count: 0, sources: {}, rows: [] }); };
     mount();
-    expect(await screen.findByText("Nothing waits on a person.")).toBeInTheDocument();
-    expect(screen.getByTestId("ao-needs")).toHaveAttribute("data-waiting", "false");
-  });
-
-  it("puts each row's buttons on the row, shows three and folds the rest into a count", async () => {
-    stubs.getNeedsHuman = () => Promise.resolve({ count: 5, sources: {}, rows: needs(5) });
-    mount();
-    const card = await screen.findByTestId("ao-needs");
-    await within(card).findByText("+2 more in Attention");
-    expect(card).toHaveAttribute("data-waiting", "true");
-    expect(card).toHaveTextContent("5 items waiting");
-    expect(within(card).getAllByRole("button", { name: "Accept" })).toHaveLength(1);
-    expect(within(card).getAllByRole("button", { name: "Open & resume" })).toHaveLength(2);
-    // the action key's name leads; its sentence is the muted line under it
-    expect(within(card).getAllByText("Units Sold watch")).toHaveLength(3);
-  });
-
-  it("accepts and rejects an automation's approval by its proposal id, never the row's own id", async () => {
-    stubs.getNeedsHuman = () => Promise.resolve({ count: 1, sources: {}, rows: needs(1) });
-    stubs.acceptProposal = () => Promise.resolve({});
-    stubs.rejectProposal = () => Promise.resolve(true);
-    mount();
-    const card = await screen.findByTestId("ao-needs");
-    fireEvent.click(await within(card).findByRole("button", { name: "Accept" }));
-    await vi.waitFor(() => expect(calls.acceptProposal).toHaveLength(1));
-    fireEvent.click(await within(card).findByRole("button", { name: "Reject" }));
-    await vi.waitFor(() => expect(calls.rejectProposal).toHaveLength(1));
-    // the row is "r0"; the inbox resolves the proposal it carries, "p1"
-    expect(calls.acceptProposal[0][0]).toBe("p1");
-    expect(calls.rejectProposal[0][0]).toBe("p1");
-  });
-
-  it("opens what each waiting row is about: a paused run itself, a broken automation, an alert in Attention", async () => {
-    const at = { since: "2026-10-11T20:00:00Z", waiting_ms: 60_000, connection_id: "c1" };
-    stubs.getNeedsHuman = () => Promise.resolve({ count: 3, sources: {}, rows: [
-      { ...at, source: "paused_run", id: "inv-7", title: "Why did revenue fall?", resolve: { feedback: "/investigations/inv-7/feedback" } },
-      { ...at, source: "automation_broken", id: "a9:broken", title: "Hourly pulse — cannot dispatch: unknown trigger",
-        resolve: { surface: "automation", automation_id: "a9", run_id: "r1" } },
-      { ...at, source: "agent_alert", id: "e1", title: "Error rate: crossed 40%", resolve: { ack: "/obs/agent-alerts/events/e1/ack" } },
-    ] as NeedsHumanRow[] });
-    const opened: string[] = [];
-    render(<Theme><FleetOverviewPanel range={range} onBrush={() => {}} onClearBrush={() => {}} connections={[]}
-      traceFocus={null} onOpenInvestigation={id => opened.push(`run ${id}`)}
-      onOpenAutomation={id => opened.push(`automation ${id}`)} onOpenAttention={() => opened.push("attention")} /></Theme>);
-    const card = await screen.findByTestId("ao-needs");
-    fireEvent.click(await within(card).findByRole("button", { name: "Open & resume" }));
-    fireEvent.click(within(card).getByRole("button", { name: "Open automation" }));
-    fireEvent.click(within(card).getByRole("button", { name: "Open in Attention" }));
-    // the paused run's own id — "Open & resume" read an id the API never sends and only ever opened Attention
-    expect(opened).toEqual(["run inv-7", "automation a9", "attention"]);
+    await screen.findByTestId("ao-fig-runs");
+    expect(screen.queryByTestId("ao-needs")).toBeNull();
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
+    expect(read).toBe(0);
   });
 });
 

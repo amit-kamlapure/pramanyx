@@ -1,0 +1,235 @@
+"""Schedules & alerts — everything that runs by itself, in one list (audit R9, 2026-12-09; the owner: "one Schedules &
+alerts page — yes").
+
+The audit's new user found six places for what runs on its own: Monitors, Admin ▸ Delivery (not in the rail), Agent Ops
+▸ Automations, the Briefing's Schedule, an app's Subscribe, and the coworker's schedules — and a contradiction between
+two of them: the Briefing said it was "pushed to a Delivery trigger" while Delivery showed "0 Triggers" (that schedule
+posts through a Slack bot; it never used a trigger). This module reads each of those stores, as it stands, into one
+list. It owns nothing and changes nothing: every row says where it is edited, and that page stays where it was (a
+feature moves, never vanishes).
+
+Each row says what it is, its state in words — on, paused (and why), off, failed at its last run, ended — when it runs
+in words with its clock named (`recurrence.said_when`, the one reading of a schedule), and its next run as an instant
+(UTC, read by the scheduler's own trigger, `engine.next_fire_utc`), which the page says in the person's own clock. What
+does not run on a clock says what it runs on. A store that could not be read is named in ``not_read`` — withheld is
+said, never implied.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any, Optional
+from urllib.parse import urlencode
+
+logger = logging.getLogger(__name__)
+
+#: The kinds, in the order the page lists them.
+KINDS = ("monitor", "automation", "briefing", "app_subscription", "delivery_trigger")
+KIND_WORDS = {"monitor": "Monitor", "automation": "Automation", "briefing": "Briefing schedule",
+              "app_subscription": "App subscription", "delivery_trigger": "Delivery trigger"}
+
+#: How the coworker marks a schedule it set up from a conversation (`mcp/client.py`'s `schedule`): the sentence it adds to
+#: the automation's description. Read, never written, here.
+FROM_A_CONVERSATION = "Set up from a conversation"
+
+#: An automation's run that went wrong, in the store's words.
+_FAILED = {"failed", "error", "dispatch_error"}
+
+
+def _href(**params: str) -> str:
+    return "?" + urlencode({k: v for k, v in params.items() if v})
+
+
+def _iso(t: Optional[datetime]) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ") if t else ""
+
+
+def _moment(stamp: Any) -> Optional[datetime]:
+    try:
+        read = datetime.fromisoformat(str(stamp or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return read if read.tzinfo else read.replace(tzinfo=timezone.utc)
+
+
+def _when(cron: str, tz: str = "") -> tuple[str, str]:
+    """``(said, next_run)`` for a schedule expression — in words, its clock named, and its next run in UTC."""
+    from pramanyx.automations.engine import next_fire_utc
+    from pramanyx.automations.recurrence import said_when
+    if not cron:
+        return "", ""
+    return said_when(cron, tz), _iso(next_fire_utc(cron, datetime.now(timezone.utc), tz))
+
+
+def _row(kind: str, id: str, name: str, *, state: str, state_words: str, connection_id: str = "", said: str = "",
+         timezone_: str = "UTC", next_run: str = "", last_run_at: str = "", last_status: str = "", last_error: str = "",
+         goes_to: str = "", origin: str = "", edit: str = "", edit_words: str = "") -> dict:
+    return {"kind": kind, "kind_words": KIND_WORDS[kind], "id": id, "name": name, "connection_id": connection_id,
+            "state": state, "state_words": state_words, "said": said, "timezone": timezone_,
+            "next_run": next_run if state in ("on", "muted") else "", "last_run_at": last_run_at,
+            "last_status": last_status, "last_error": last_error[:200], "goes_to": goes_to, "origin": origin,
+            "edit": edit, "edit_words": edit_words}
+
+
+# ── each store ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _monitors(allowed: set, triggers: dict) -> list[dict]:
+    from pramanyx.monitors.store import list_monitors
+    out = []
+    for m in list_monitors():
+        if m.conn_id not in allowed:
+            continue
+        said, nxt = _when(m.check_cron, "UTC")
+        if m.enabled:
+            state, words = "on", "On"
+        elif m.paused_reason:
+            state, words = "paused", f"Paused by the platform: {m.paused_reason}"
+        else:
+            state, words = "off", "Off"
+        channel = m.notification_channel or "in_app"
+        goes = "In the app (the Inbox's Alerts)" if channel == "in_app" else (
+            f"Delivery trigger “{triggers[channel]}”" if channel in triggers else f"Delivery trigger {channel} — not found")
+        out.append(_row("monitor", m.id, m.name, state=state, state_words=words, connection_id=m.conn_id, said=said,
+                        next_run=nxt, goes_to=goes, edit=_href(tab="monitors", conn=m.conn_id, monitor=m.id),
+                        edit_words="Edit in Monitors"))
+    return out
+
+
+def _automations(allowed: set, workspace_id: Optional[str]) -> list[dict]:
+    from pramanyx.automations.engine import ended_reason, next_fire_utc
+    from pramanyx.automations.recurrence import said_when
+    from pramanyx.automations.store import list_automations
+    from pramanyx.metastore import scoped_to_workspace
+    now = datetime.now(timezone.utc)
+    out = []
+    for a in scoped_to_workspace(list_automations(None, False), key="conn_id", workspace_id=workspace_id):
+        if a.conn_id not in allowed:
+            continue
+        tz = a.timezone or "UTC"
+        ticked = _moment(a.last_run_at) or _moment(a.created_at) or now
+        ended = ended_reason(a, now, since=ticked)
+        until = _moment(a.paused_until)
+        muted = until is not None and until > now
+        whens = [c for c in a.conditions if c.kind == "schedule"]
+        base = until if muted else min(ticked, now)
+        times = [t for c in whens if (t := next_fire_utc(c.cron, base, a.timezone)) is not None]
+        said = "; ".join(said_when(c.cron, a.timezone) for c in whens) or (
+            "When " + ", ".join(sorted({c.kind.replace("_", " ") for c in a.conditions})) + " — not on a clock")
+        status = str(a.last_status or "")
+        if ended:
+            state, words = "ended", f"Ended: {ended}"
+        elif not a.enabled:
+            state, words = "off", "Off"
+        elif muted:
+            state, words = "muted", f"Paused until {a.paused_until}"
+        elif status in _FAILED:
+            state, words = "failed", "On — its last run failed"
+        else:
+            state, words = "on", "On"
+        steps = [e.kind for e in a.effects]
+        goes = ", ".join(dict.fromkeys(s.replace("_", " ") for s in steps))
+        origin = ("Made in a conversation with the coworker" if FROM_A_CONVERSATION in (a.description or "")
+                  else "An app's question" if a.name.startswith("Dashboard question") else "")
+        out.append(_row("automation", a.id, a.name, state=state, state_words=words, connection_id=a.conn_id, said=said,
+                        timezone_=tz, next_run=_iso(min(times)) if times else "", last_run_at=str(a.last_run_at or ""),
+                        last_status=status, goes_to=goes, origin=origin,
+                        edit=_href(tab="agentic-ops", layer="automations", conn=a.conn_id, automation=a.id),
+                        edit_words="Edit in Agent Ops ▸ Automations"))
+    return out
+
+
+def _subscriptions(allowed: set, triggers: dict) -> list[dict]:
+    from pramanyx.briefing.store import list_subscriptions
+    out = []
+    for s in list_subscriptions():
+        if s.conn_id not in allowed:
+            continue
+        cron = s.resolved_cron()
+        said, nxt = _when(cron, "UTC")
+        status = str(s.last_status or "")
+        if not s.enabled:
+            state, words = "paused", "Paused"
+        elif status and status != "ok":
+            state, words = "failed", "On — its last send failed"
+        else:
+            state, words = "on", "On"
+        if s.bot_id:
+            goes = f"Slack bot to {s.channel or 'its channel'} — not a Delivery trigger"
+        elif s.trigger_id:
+            goes = (f"Delivery trigger “{triggers[s.trigger_id]}”" if s.trigger_id in triggers
+                    else f"Delivery trigger {s.trigger_id} — not found")
+        elif s.email_to:
+            goes = f"Email to {s.email_to}"
+        else:
+            goes = "Nowhere set"
+        if s.content == "dashboard":
+            kind, edit = "app_subscription", _href(tab="intelligence", layer="dashboards", conn=s.conn_id,
+                                                  dashboard=str(s.dashboard or ""))
+            edit_words = "Edit on its app (⋮ ▸ Subscribe…)"
+        else:
+            kind, edit = "briefing", _href(tab="intelligence", conn=s.conn_id, schedule="1")
+            edit_words = "Edit in the Briefing ▸ Schedule"
+        out.append(_row(kind, s.id, s.name, state=state, state_words=words, connection_id=s.conn_id, said=said,
+                        next_run=nxt, last_run_at=str(s.last_sent_at or ""), last_status=status,
+                        last_error=str(s.last_error or ""), goes_to=goes, edit=edit, edit_words=edit_words))
+    return out
+
+
+def _triggers() -> tuple[list[dict], dict]:
+    """Every Delivery trigger with what uses it and its last send; and their names by id."""
+    from pramanyx.notifications.store import list_logs, list_triggers
+    rows = list_triggers()
+    names = {t.id: t.name for t in rows}
+    logs = list_logs(limit=500)
+    out = []
+    for t in rows:
+        mine = [entry for entry in logs if entry.get("trigger_id") == t.id]
+        last = mine[-1] if mine else {}
+        status = str(last.get("status") or "")
+        failed = status in ("failed", "timeout", "error")
+        state, words = (("off", "Off") if not t.enabled else ("failed", "On — its last send failed") if failed
+                        else ("on", "On"))
+        out.append(_row("delivery_trigger", t.id, t.name, state=state, state_words=words,
+                        said="Not on a clock — it sends when a monitor, a schedule or an action that names it fires",
+                        last_run_at=str(last.get("fired_at") or ""), last_status=status, last_error=str(last.get("error") or ""),
+                        goes_to=f"{t.type}{f' to {t.channel}' if t.channel else ''}", edit=_href(tab="actions"),
+                        edit_words="Edit in Admin ▸ Delivery"))
+    return out, names
+
+
+# ── the view ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def everything_scheduled(scope) -> dict:
+    """Every monitor, automation (the coworker's among them), Briefing schedule, app subscription and Delivery trigger
+    in view, each with its state, when it runs and where it is edited; with how many of each, and what was not read."""
+    allowed = set(scope.connections)
+    rows: list[dict] = []
+    not_read: list[str] = []
+    try:
+        triggers, names = _triggers()
+    except Exception:
+        logger.warning("schedules: the Delivery triggers could not be read", exc_info=True)
+        triggers, names = [], {}
+        not_read.append("delivery_trigger")
+    for kind, read in (("monitor", lambda: _monitors(allowed, names)),
+                       ("automation", lambda: _automations(allowed, getattr(scope, "workspace_id", None))),
+                       ("briefing", lambda: _subscriptions(allowed, names))):
+        try:
+            rows += read()
+        except Exception:
+            logger.warning("schedules: %s could not be read", kind, exc_info=True)
+            not_read.append(kind)
+    rows += triggers
+    for r in rows:
+        r["connection_name"] = scope.connections.get(r["connection_id"], "") if r["connection_id"] else ""
+    order = {k: i for i, k in enumerate(KINDS)}
+    rows.sort(key=lambda r: (order[r["kind"]], r["state"] not in ("failed",), r["state"] != "on", r["name"].lower()))
+    counts = {k: sum(1 for r in rows if r["kind"] == k) for k in KINDS}
+    return {"items": rows, "counts": counts, "kind_words": KIND_WORDS,
+            "on": sum(1 for r in rows if r["state"] in ("on", "failed")),
+            "failed": sum(1 for r in rows if r["state"] == "failed"), "not_read": not_read}
+
+
+__all__ = ["FROM_A_CONVERSATION", "KINDS", "KIND_WORDS", "everything_scheduled"]

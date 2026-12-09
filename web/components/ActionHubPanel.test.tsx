@@ -49,9 +49,9 @@ describe("Notifications", () => {
     expect(screen.getByTestId("fig-failed-value").textContent).toBe("50");
     expect(figures.textContent).toContain("all from 2 triggers since removed");
 
-    const needs = screen.getByTestId("notification-needs");
-    expect(needs.getAttribute("data-waiting")).toBe("false");
-    expect(needs.textContent).toBe("Nothing needs you");
+    // no box of its own: the one "Needs you" list says what waits (audit R9)
+    expect(screen.queryByTestId("notification-needs")).toBeNull();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
 
     // Fifty rows became two, each with its count; the removed trigger says so.
     const rows = screen.getAllByTestId("delivery-row");
@@ -68,22 +68,22 @@ describe("Notifications", () => {
     expect(screen.getByTestId("trigger-form")).toBeTruthy();
   });
 
-  it("puts a live trigger whose last send failed under Needs you, with its Test", async () => {
+  it("says on a live trigger's row that its last sends failed, beside its Test and Edit", async () => {
     serve(
       [{ id: "t1", name: "slack-ops", type: "slack", url: "https://hooks.slack.com/••••••", headers: {}, enabled: true, channel: "#ops" }],
       [send(1, { status: "ok", error: null, http_status: 200 }), send(2, { error: REFUSED }), send(3, { error: REFUSED })],
     );
     mount();
 
-    const needs = await screen.findByTestId("notification-needs");
-    await waitFor(() => expect(needs.getAttribute("data-waiting")).toBe("true"));
-    const row = within(needs).getByTestId("needs-failing");
-    expect(row.textContent).toContain("slack-ops · its last 2 sends failed");
-    expect(within(row).getByRole("button", { name: "Test" })).toBeTruthy();
+    const trigger = await screen.findByTestId("trigger-row");
+    await waitFor(() => expect(trigger.textContent).toContain("2 in a row"));
+    expect(trigger.textContent).toMatch(/failed .* · 2 in a row/);
+    expect(within(trigger).getByRole("button", { name: "Test" })).toBeTruthy();
+    expect(within(trigger).getByRole("button", { name: /Edit/ })).toBeTruthy();
     expect(screen.getByTestId("fig-failed-value").textContent).toBe("2");
+    expect(screen.queryByTestId("notification-needs")).toBeNull();
 
     // The trigger's row says where it sends — the channel and the host, never the hook's path.
-    const trigger = screen.getByTestId("trigger-row");
     expect(trigger.textContent).toContain("#ops on hooks.slack.com");
     expect(trigger.textContent).not.toContain("••••••");
   });

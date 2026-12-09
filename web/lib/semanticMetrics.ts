@@ -1,6 +1,7 @@
 /**
  * Where each metric of a connection stands, for the Semantic Layer's Metrics tab (`pramanyx-v2/CLARITY.md`): the figures
- * it opens on, what goes under "Needs you", and the group each row of the list sits in.
+ * it opens on, what it lists to review, fix or bind (the one list reads it by the same rule,
+ * `waiting_pages/work.py`), and the group each row of the list sits in.
  *
  * Read from what the tab already holds — the connection's catalogue (`GET /metrics/catalogue/{id}`) and its stored
  * definitions (`GET /metrics?connection_id=`); nothing here fetches or decides a write. The screen only lays it out.
@@ -163,7 +164,7 @@ export function figures(placed: Placed[]): StandingFigures {
   };
 }
 
-// ── Needs you ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── To review, fix or bind ──────────────────────────────────────────────────────────────────────────────────────────
 
 /** One kind of thing that needs a person, with every row of that kind — said once, its rows its buttons. */
 export interface Need {

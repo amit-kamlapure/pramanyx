@@ -14,29 +14,26 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { getDepartures, getJobs, getNeedsHuman, type Connection, type Departure, type JobRow, type NeedsHuman } from "@/lib/api";
-import { readReview } from "@/lib/review";
+import { getDepartures, getJobs, type Connection, type Departure, type JobRow } from "@/lib/api";
 import { subscribeKernelEvents } from "@/lib/events";
-import { approverName } from "@/lib/auth";
 import { getApiBase } from "@/lib/config";
-import { owes, sourceName, summaryLine, whenText } from "@/lib/departures";
+import { sourceName, summaryLine, whenText } from "@/lib/departures";
 import { countNoun, endedDay, formatCount, normalizeNumberPrecision, relTime } from "@/lib/format";
 import { dayWords } from "@/lib/home";
-import { connectionLabel, destinationLabel, needsYouTitle } from "@/lib/names";
+import { connectionLabel, destinationLabel } from "@/lib/names";
 import { runDisplayTitle } from "@/lib/runTitle";
 import {
-  WAITING_CHANGED_EVENT, getAttentionBudget, getAttentionHeld, getCorrections, getSetAside, listDecisions,
-  listInquiries, listMissions, restoreItem, setAttentionSlots, setItemAside, whoLabel,
-  type AttentionBudget, type CorrectionEntry, type Corrections, type Decision, type HeldItem, type Inquiry,
-  type Mission, type SetAside, type SetAsideKind,
+  WAITING_CHANGED_EVENT, getAttentionBudget, getAttentionHeld, getCorrections, getSetAside,
+  listMissions, restoreItem, setAttentionSlots, whoLabel,
+  type AttentionBudget, type CorrectionEntry, type Corrections, type HeldItem,
+  type Mission, type SetAside,
 } from "@/lib/record";
-import { inquiryLabel } from "@/components/record/words";
-import { ActorField, Gate, day, dayDistance, useActor, useLoad, type Actor, type Load } from "@/components/record/kit";
-import { ProposalCardById } from "@/components/ProposalCard";
+import { Gate, dayDistance, useLoad, type Load } from "@/components/record/kit";
 import { InspectorHost, type Inspect, type InspectLayer } from "@/components/record/Inspector";
 import {
-  Bar, CARD, Card, Chip, Page, Empty, Figure, Figures, MUTED, NUM, NeedsYou, ONE_LINE, ROW, RULE,
+  Bar, CARD, Card, Chip, Page, Empty, Figure, Figures, MUTED, NUM, ONE_LINE, ROW, RULE,
 } from "@/components/clarity/kit";
+import { NeedsYouList } from "@/components/inbox/NeedsYouList";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
@@ -92,30 +89,6 @@ async function readWeek(): Promise<Week> {
   return { weekStart, sent, budgets, held: heldView.held, capped, noLedger: rows === null };
 }
 
-/** A connection's knowledge with something to review (Semantic Layer ▸ Review, 2026-11-17). */
-interface KnowledgeWaiting { connectionId: string; total: number; gaps: number; candidates: number; conflicts: number }
-
-interface Waiting {
-  decisions: Decision[];
-  inquiries: Inquiry[];
-  departures: Departure[];
-  needs: NeedsHuman;
-  knowledge: KnowledgeWaiting[];
-}
-
-async function readWaiting(connectionIds: string[] = []): Promise<Waiting> {
-  const [decisions, inquiries, owed, needs, knowledge] = await Promise.all([
-    listDecisions({ due: true }), listInquiries({ due: true }), getDepartures({ awaiting: true, limit: 50 }), getNeedsHuman(50),
-    // Each connection's review list, read for its count; one that cannot be read is left out of this list, not
-    // counted as nothing (its own tab says why).
-    Promise.all(connectionIds.map(id => readReview(id).then(r => ({
-      connectionId: id, total: r.total, gaps: r.by_kind.gap, candidates: r.by_kind.candidate, conflicts: r.by_kind.conflict,
-    })).catch(() => null))),
-  ]);
-  return { decisions, inquiries, departures: (owed ?? []).filter(d => owes(d) !== null), needs,
-           knowledge: knowledge.filter((k): k is KnowledgeWaiting => !!k && k.total > 0) };
-}
-
 async function readOrgBriefing(): Promise<OrgBriefing> {
   const res = await fetch(`${getApiBase()}/briefing/organisation`);
   if (!res.ok) throw new Error(`The Briefing could not be read (${res.status})`);
@@ -145,15 +118,18 @@ function readState<T>(load: Load<T>, what: string): ReactNode | null {
   return null;
 }
 
-export function NowPanel({ connections, contextReady, doors }: {
+export function NowPanel({ connections, contextReady, doors, workspaceId }: {
   connections: Connection[];
+  /** The workspace the one "Needs you" list is read for — the rail's badge reads the same. */
+  workspaceId?: string;
   /** False while the shell is still finding the workspace and its connections. */
   contextReady: boolean;
   doors: NowDoors;
 }) {
   const week = useLoad(readWeek, []);
-  const connectionIds = useMemo(() => connections.map(c => c.id).sort().join(","), [connections]);
-  const waiting = useLoad(() => readWaiting(connectionIds ? connectionIds.split(",") : []), [connectionIds]);
+  // The one "Needs you" list's count (audit R9): Now shows the list and its count as Home and the Inbox do — the rail's
+  // badge is the same number. Read by the list itself, handed up for the figure.
+  const [one, setOne] = useState<{ badge: number; waiting: number } | null>(null);
   const aside = useLoad(getSetAside, []);
   const corrections = useLoad(() => getCorrections({ limit: 60 }), []);
   const briefing = useLoad(readOrgBriefing, []);
@@ -183,7 +159,7 @@ export function NowPanel({ connections, contextReady, doors }: {
 
   const firstRun = contextReady && connections.filter(c => !c.builtin).length === 0
     && week.data !== null && week.data.sent.length === 0 && week.data.held.length === 0
-    && waiting.data !== null && waiting.data.decisions.length + waiting.data.inquiries.length === 0;
+    && one !== null && one.waiting === 0;
 
   const restated = useMemo(() => (corrections.data ? splitCorrections(corrections.data, floor) : null),
     [corrections.data, floor]);
@@ -192,7 +168,6 @@ export function NowPanel({ connections, contextReady, doors }: {
 
   const used = week.data?.budgets.reduce((n, b) => n + b.used, 0) ?? 0;
   const slots = week.data?.budgets.reduce((n, b) => n + b.slots, 0) ?? 0;
-  const waitingCount = waiting.data ? waitingTotals(waiting.data, aside.data?.active ?? []) : null;
   const sinceWords = since ? `since your last visit, ${dayWords(since)}` : "in the last seven days";
 
   return (
@@ -208,11 +183,12 @@ export function NowPanel({ connections, contextReady, doors }: {
                     <span style={NUM}>{slots ? `${used} of ${slots} slots used` : "no place has slots yet"}</span>
                     {week.data!.capped && <Chip tone="amber" title={`The newest ${DEPARTURES_READ} departures are all this week's — more may have left`}>a floor</Chip>}
                   </>)} />
-            <Figure testId="now-fig-waiting" label="Waiting on you"
-              value={waitingCount ? formatCount(waitingCount.shown) : "—"}
-              tone={waitingCount && waitingCount.shown > 0 ? "amber" : undefined}
-              sub={readState(waiting, "what waits") ?? ([waitingCount!.shown ? waitingCount!.kinds : "nothing is due",
-                waitingCount!.aside ? `${waitingCount!.aside} set aside` : ""].filter(Boolean).join(" · "))} />
+            <Figure testId="now-fig-waiting" label="Needs you"
+              title="The one Needs you list's count — the rail's badge: what waits on you that you have not opened"
+              value={one ? formatCount(one.badge) : "—"}
+              tone={one && one.badge > 0 ? "amber" : undefined}
+              sub={one ? [`not opened · ${formatCount(one.waiting)} waiting`,
+                aside.data?.active.length ? `${aside.data.active.length} set aside` : ""].filter(Boolean).join(" · ") : "reading…"} />
             <Figure testId="now-fig-held" label="Held this week"
               title="What competed for a place's slot and lost — listed below with its score when there is any, never dropped silently"
               value={week.data ? formatCount(week.data.held.length) : "—"}
@@ -222,13 +198,12 @@ export function NowPanel({ connections, contextReady, doors }: {
               sub={readState(corrections, "the corrections") ?? sinceWords} />
           </Figures>
 
-          <NeedsYou testId="now-needs" waiting={(waitingCount?.shown ?? 0) > 0 || !!waiting.error} right={waitingCount && waitingCount.shown > 0 ? `${countNoun(waitingCount.shown, "item")} · oldest first` : undefined}>
-            <Gate load={waiting} what="what waits on a person">
-              {w => <WaitingList waiting={w} aside={aside.data?.active ?? []} returned={aside.data?.returned ?? []}
-                connections={connections} doors={doors} inspect={inspect} onResolved={waiting.reload}
-                onAsideChanged={() => { aside.reload(); window.dispatchEvent(new Event(WAITING_CHANGED_EVENT)); }} />}
-            </Gate>
-          </NeedsYou>
+          {/* The one "Needs you" list (audit R9): the same rows, count and doors as Home and the Inbox. What Now listed
+              under "Waiting on you" — decisions and inquiries due, sends owed, approvals — are its "To decide" rows; "Not
+              now" sets one aside on its row; what was set aside, and what came back, is said under it. */}
+          <NeedsYouList testId="now-needs" limit={10} onCount={setOne} workspaceId={workspaceId} />
+          <SetAsideList aside={aside.data?.active ?? []} returned={aside.data?.returned ?? []}
+            onChanged={() => { aside.reload(); window.dispatchEvent(new Event(WAITING_CHANGED_EVENT)); }} />
 
           {runningHere.length > 0 && (
             <Card label="Running now" testId="now-running" right={countNoun(runningHere.length, "run")}>
@@ -307,276 +282,52 @@ export function NowPanel({ connections, contextReady, doors }: {
 
 // ── what waits on a person ───────────────────────────────────────────────────────────────
 
-/** One row of "Waiting on you", whatever it is about, with the name a set-aside knows it by. */
-interface WaitingRow {
-  kind: SetAsideKind;
-  /** The stable name: a decision's or an inquiry's key outlives its versions. */
-  ref: string;
-  /** What the set-aside door is given: the id the page holds today. */
-  id: string;
-  title: string;
-}
-
-function rowsOf(w: Waiting): WaitingRow[] {
-  return [
-    ...w.decisions.map(d => ({ kind: "decision" as const, ref: d.key, id: d.id, title: `What became of “${d.chosen}”?` })),
-    ...w.inquiries.map(q => ({ kind: "inquiry" as const, ref: q.key, id: q.id, title: inquiryLabel(q.question, q.extra?.scheduled === true).text })),
-    ...w.departures.map(d => ({ kind: "departure" as const, ref: d.id, id: d.id, title: summaryLine(d) })),
-    ...w.needs.rows.map(r => ({ kind: "approval" as const, ref: `${r.source}:${r.id}`, id: `${r.source}:${r.id}`, title: needsYouTitle(r.title).display })),
-    ...(w.knowledge ?? []).map(k => ({ kind: "knowledge" as const, ref: k.connectionId, id: k.connectionId,
-                                       title: `${countNoun(k.total, "thing", "things")} to review in what the platform knows` })),
-  ];
-}
-
-const asideKey = (kind: string, ref: string) => `${kind}:${ref}`;
-
-const KIND_NOUN: Record<SetAsideKind, [string, string]> = {
-  decision: ["review", "reviews"], inquiry: ["inquiry", "inquiries"], departure: ["send", "sends"],
-  approval: ["approval", "approvals"],
-  knowledge: ["knowledge review", "knowledge reviews"],
-  // one row of a review, set aside in the Inbox (2026-11-26)
-  review: ["review row", "review rows"],
-};
-
-/** How many wait, how many were set aside, and what the waiting ones are: "1 review · 2 approvals". */
-export function waitingTotals(w: Waiting, active: SetAside[]): { shown: number; aside: number; kinds: string } {
-  const hidden = new Set(active.map(a => asideKey(a.item_kind, a.ref)));
-  const rows = rowsOf(w);
-  const waitingRows = rows.filter(r => !hidden.has(asideKey(r.kind, r.ref)));
-  const counts = new Map<SetAsideKind, number>();
-  for (const r of waitingRows) counts.set(r.kind, (counts.get(r.kind) ?? 0) + 1);
-  const kinds = [...counts.entries()].map(([k, n]) => countNoun(n, KIND_NOUN[k][0], KIND_NOUN[k][1])).join(" · ");
-  return { shown: waitingRows.length, aside: rows.length - waitingRows.length, kinds };
-}
-
-const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-
 /**
- * "Not now": the row leaves this list until a day the person picks, with why. Nothing about the
- * thing itself is written — a review set aside is still due on its own page — and it comes back
- * on that day, or sooner if the record behind it changes.
+ * What a person set aside from the one list ("Not now", until a day, with why) and what came back — Now's own, kept from
+ * its "Waiting on you" (R9): the rows themselves are the one list's; here is what is off it until its day, with Restore,
+ * and what returned and why. Nothing about the thing itself was written.
  */
-function NotNow({ row, actor, onDone, onCancel }: {
-  row: WaitingRow; actor: Actor; onDone: () => void; onCancel: () => void;
-}) {
-  const [until, setUntil] = useState("");
-  const [why, setWhy] = useState("");
-  const [busy, setBusy] = useState(false);
+function SetAsideList({ aside, returned, onChanged }: { aside: SetAside[]; returned: SetAside[]; onChanged: () => void }) {
+  const [show, setShow] = useState(false);
   const [error, setError] = useState("");
-  const submit = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      await setItemAside({ kind: row.kind, ref: row.id, until, why: why.trim(), title: row.title });
-      onDone();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 }}>
-      <span className="aug-fs-sm" style={MUTED}>Not until</span>
-      <Input type="date" aria-label="Set aside until" min={tomorrow()} value={until} onChange={e => setUntil(e.target.value)} style={{ width: 160 }} />
-      <Input aria-label="Why it is set aside" value={why} onChange={e => setWhy(e.target.value)} placeholder="Why — what it waits for" style={{ flex: "1 1 240px" }} />
-      <ActorField actor={actor} id={`aside-by-${row.kind}-${row.id}`} />
-      <Button size="xs" disabled={busy || !until || !why.trim()} onClick={() => void submit()}
-        title="It comes back on that day, or sooner if what it rests on changes. Nothing is recorded on the item itself.">
-        Set aside
-      </Button>
-      <Button size="xs" variant="ghost" onClick={onCancel}>Cancel</Button>
-      {error && <span className="aug-fs-sm" role="alert" style={{ color: "var(--red4)", flexBasis: "100%" }}>{error}</span>}
-    </div>
-  );
-}
-
-/** Why a row waits, by its source. The one source not named here is the inbox of proposed actions. */
-const NEEDS_WORDS: Record<string, string> = {
-  paused_run: "a run is paused for a person",
-  automation_approval: "an automation waits for approval",
-  agent_alert: "an agent raised an alert",
-  automation_broken: "an automation is failing",
-};
-
-/** One waiting row: what it is (the full text on hover), one muted line, and its buttons on the row. */
-function WaitRow({ testId, title, onTitle, meta, buttons, below, first }: {
-  testId?: string; title: string; onTitle?: () => void; meta: ReactNode; buttons: ReactNode; below?: ReactNode; first: boolean;
-}) {
-  return (
-    <div data-testid={testId} style={{ padding: "8px 0", ...(first ? {} : RULE) }}>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12, alignItems: "center" }}>
-        <div style={{ minWidth: 0 }} title={title}>
-          {onTitle ? (
-            <Button variant="link" size="xs" className="aug-ledger-open" onClick={onTitle}
-              style={{ ...ONE_LINE, display: "block", maxWidth: "100%", color: "var(--t1)" }}>{title}</Button>
-          ) : (
-            <div className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t1)", fontWeight: 500 }}>{title}</div>
-          )}
-          <div className="aug-fs-sm" style={{ ...ROW, gap: 6, color: "var(--t2)" }}>{meta}</div>
-        </div>
-        <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>{buttons}</span>
-      </div>
-      {below}
-    </div>
-  );
-}
-
-function WaitingList({ waiting, aside, returned, connections, doors, inspect, onResolved, onAsideChanged }: {
-  waiting: Waiting; connections: Connection[]; doors: NowDoors;
-  /** Read a row's record beside this page; its own button is what leaves for the page it is dealt with on. */
-  inspect: Inspect;
-  /** What a person set aside and is still off the list; what was set aside and is back. */
-  aside: SetAside[]; returned: SetAside[];
-  /** An approval was decided here; the list re-reads. */
-  onResolved: () => void;
-  onAsideChanged: () => void;
-}) {
-  const actor = useActor();
-  // The proposed action a person is deciding in place — the same card Attention shows, so what
-  // either click does is read before it is clicked.
-  const [deciding, setDeciding] = useState("");
-  const [decided, setDecided] = useState("");
-  const [deferring, setDeferring] = useState("");
-  const [showAside, setShowAside] = useState(false);
-  const [error, setError] = useState("");
-
-  const hidden = new Map(aside.map(a => [asideKey(a.item_kind, a.ref), a]));
-  const back = new Map(returned.map(a => [asideKey(a.item_kind, a.ref), a]));
-  const rows = rowsOf(waiting);
-  const rowFor = (kind: SetAsideKind, ref: string) => rows.find(r => r.kind === kind && r.ref === ref)!;
-  const isHidden = (kind: SetAsideKind, ref: string) => hidden.has(asideKey(kind, ref));
-  // Only what still waits can be set aside: one dealt with on its own page has left both lists.
-  const asideRows = rows.filter(r => isHidden(r.kind, r.ref)).map(r => ({ row: r, a: hidden.get(asideKey(r.kind, r.ref))! }));
-  const shown = rows.length - asideRows.length;
-  let n = 0;
-  const first = () => n++ === 0;
-
-  /** The "Not now" button every row carries, the form it opens, and — for a row that came back — why. */
-  const notNow = (kind: SetAsideKind, ref: string) => {
-    const row = rowFor(kind, ref);
-    const key = asideKey(kind, ref);
-    const b = back.get(key);
-    return {
-      button: <Button size="xs" variant="ghost" aria-expanded={deferring === key} onClick={() => setDeferring(x => (x === key ? "" : key))}>Not now</Button>,
-      form: deferring === key && (
-        <NotNow row={row} actor={actor} onCancel={() => setDeferring("")}
-          onDone={() => { setDeferring(""); setDecided("Set aside. It is listed below until its day."); onAsideChanged(); }} />
-      ),
-      // It was set aside and is here again: say so, and why.
-      note: b && (
-        <Chip tone="amber" title={`Set aside by ${whoLabel(b.by)}: ${b.why}`}>
-          back {b.back_because.startsWith("its day came") ? "on its day" : `early: ${b.back_because}`}
-        </Chip>
-      ),
-    };
-  };
+  const back = returned.filter(a => a.back_because);
+  if (!aside.length && !back.length) return null;
   const restore = async (a: SetAside) => {
     setError("");
-    try { await restoreItem(a.item_kind, a.ref); onAsideChanged(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    try { await restoreItem(a.item_kind, a.ref); onChanged(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-
   return (
-    <div>
-      {decided && <p className="aug-fs-sm" role="status" style={{ color: "var(--t2)", margin: "0 0 8px" }}>{decided}</p>}
+    <div data-testid="now-set-aside" className="aug-section">
       {error && <p className="aug-fs-sm" role="alert" style={{ color: "var(--red4)", margin: "0 0 8px" }}>{error}</p>}
-      {shown === 0 && (
-        <Empty title="Checked: review dates that have come, inquiries due, sends waiting on an answer, open approvals, and each connection's knowledge to review">
-          {asideRows.length ? "Nothing else waits on you." : "Nothing waits on you."}
-        </Empty>
-      )}
-      {waiting.decisions.filter(d => !isHidden("decision", d.key)).map(d => {
-        const x = notNow("decision", d.key);
-        return (
-          <WaitRow key={`decision:${d.id}`} first={first()} title={`What became of “${d.chosen}”?`}
-            onTitle={() => inspect("decisions", d.id)}
-            meta={<><span>decision · review {dayWords(d.review_on)}{dayDistance(d.review_on) ? ` · ${dayDistance(d.review_on)}` : ""} · by {whoLabel(d.decided_by)}</span>{x.note}</>}
-            buttons={<>{x.button}<Button size="xs" variant="secondary" onClick={() => doors.onOpenDecision(d.id)}>Open the decision</Button></>}
-            below={x.form} />
-        );
-      })}
-      {waiting.inquiries.filter(q => !isHidden("inquiry", q.key)).map(q => {
-        const x = notNow("inquiry", q.key);
-        return (
-          <WaitRow key={`inquiry:${q.id}`} first={first()} title={inquiryLabel(q.question, q.extra?.scheduled === true).text} onTitle={() => inspect("inquiries", q.id)}
-            meta={<><span>inquiry · check date {day(q.next_check)}{q.waiting_for ? ` · was waiting for ${q.waiting_for}` : ""}</span>{x.note}</>}
-            buttons={<>{x.button}<Button size="xs" variant="secondary" onClick={() => doors.onOpenInquiry(q.id)}>Open the inquiry</Button></>}
-            below={x.form} />
-        );
-      })}
-      {waiting.departures.filter(d => !isHidden("departure", d.id)).map(d => {
-        const x = notNow("departure", d.id);
-        const answer = owes(d) === "answer";
-        return (
-          <WaitRow key={`departure:${d.id}`} first={first()} title={summaryLine(d)}
-            meta={<><span>{answer ? "an owner's answer is needed" : "its declarer marks it right or wrong"}{d.target ? ` · ${destinationLabel(d.target).label}` : ""}</span>{x.note}</>}
-            buttons={<>{x.button}<Button size="xs" variant="secondary" onClick={() => doors.onOpenDepartures(d.id)}>{answer ? "Answer" : "Mark it"}</Button></>}
-            below={x.form} />
-        );
-      })}
-      {waiting.needs.rows.filter(r => !isHidden("approval", `${r.source}:${r.id}`)).map(r => {
-        const t = needsYouTitle(r.title);
-        const x = notNow("approval", `${r.source}:${r.id}`);
-        const proposal = r.source === "kinetic_inbox";
-        return (
-          <WaitRow key={`needs:${r.source}:${r.id}`} first={first()} title={t.display}
-            meta={<>
-              <span>{NEEDS_WORDS[r.source] ?? "an action waits for approval"}
-                {r.connection_id ? ` · ${connectionLabel(r.connection_id, connections)}` : ""}
-                {r.since ? ` · since ${whenText(r.since)}` : ""}</span>
-              {x.note}
-            </>}
-            buttons={<>
-              {x.button}
-              {proposal
-                ? <Button size="xs" variant="secondary" aria-expanded={deciding === r.id}
-                    onClick={() => setDeciding(v => (v === r.id ? "" : r.id))}>{deciding === r.id ? "Close" : "Review and decide"}</Button>
-                : <Button size="xs" variant="secondary" onClick={doors.onOpenAttention}>Resolve</Button>}
-            </>}
-            below={<>
-              {x.form}
-              {deciding === r.id && (
-                <div style={{ marginTop: 8 }}>
-                  <ProposalCardById proposalId={r.id} actor={approverName("now")}
-                    onResolved={(status, message) => { setDecided(message); if (status === "ok") { setDeciding(""); onResolved(); } }} />
-                </div>
-              )}
-            </>} />
-        );
-      })}
-      {(waiting.knowledge ?? []).filter(k => !isHidden("knowledge", k.connectionId)).map(k => {
-        const x = notNow("knowledge", k.connectionId);
-        return (
-          <WaitRow key={`knowledge:${k.connectionId}`} first={first()}
-            title={`${countNoun(k.total, "thing", "things")} to review in what the platform knows`}
-            meta={<>
-              <span>knowledge · {connectionLabel(k.connectionId, connections)} · {[
-                k.gaps ? countNoun(k.gaps, "gap", "gaps") : "", k.candidates ? `${formatCount(k.candidates)} to decide` : "",
-                k.conflicts ? countNoun(k.conflicts, "conflict", "conflicts") : ""].filter(Boolean).join(", ")}</span>
-              {x.note}
-            </>}
-            buttons={<>{x.button}<Button size="xs" variant="secondary"
-              onClick={() => window.location.assign(`/?tab=semantic&semtab=review&conn=${encodeURIComponent(k.connectionId)}`)}>
-              Review</Button></>}
-            below={x.form} />
-        );
-      })}
-      {asideRows.length > 0 && (
-        <div data-testid="now-set-aside" style={{ paddingTop: 8, ...RULE }}>
-          <div style={{ ...ROW, gap: 10 }}>
-            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>
-              {countNoun(asideRows.length, "item")} set aside · the next back {dayWords(asideRows.map(x => x.a.until).sort()[0])}
-            </span>
-            <span style={{ flex: 1 }} />
-            <Button size="xs" variant="ghost" aria-expanded={showAside} onClick={() => setShowAside(v => !v)}>{showAside ? "Hide" : "Show"}</Button>
-          </div>
-          {showAside && asideRows.map(({ row, a }) => (
-            <WaitRow key={asideKey(row.kind, row.ref)} first={false} title={row.title}
-              meta={<span title={a.why}>{`by ${whoLabel(a.by)} until ${dayWords(a.until)} · ${dayDistance(a.until)} · ${a.why}`}</span>}
-              buttons={<Button size="xs" variant="outline" onClick={() => void restore(a)}>Restore</Button>} />
-          ))}
+      {aside.length > 0 && (
+        <div style={{ ...ROW, gap: 10 }}>
+          <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+            {countNoun(aside.length, "item")} set aside · the next back {dayWords(aside.map(a => a.until).sort()[0])}
+          </span>
+          <span style={{ flex: 1 }} />
+          <Button size="xs" variant="ghost" aria-expanded={show} onClick={() => setShow(v => !v)}>{show ? "Hide" : "Show"}</Button>
         </div>
       )}
+      {show && aside.map(a => (
+        <div key={`${a.item_kind}:${a.ref}`} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 12,
+          alignItems: "center", padding: "6px 0", ...RULE }}>
+          <div style={{ minWidth: 0 }}>
+            <div className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t1)" }} title={a.title}>{a.title || a.ref}</div>
+            <div className="aug-fs-sm" style={{ ...ONE_LINE, color: "var(--t2)" }} title={a.why}>
+              {`${a.item_kind} · by ${whoLabel(a.by)} until ${dayWords(a.until)} · ${dayDistance(a.until)} · ${a.why}`}
+            </div>
+          </div>
+          <Button size="xs" variant="outline" onClick={() => void restore(a)}>Restore</Button>
+        </div>
+      ))}
+      {back.map(a => (
+        <div key={`back:${a.item_kind}:${a.ref}`} className="aug-fs-sm" style={{ ...ROW, gap: 6, padding: "4px 0", color: "var(--t2)" }}>
+          <Chip tone="amber" title={`Set aside by ${whoLabel(a.by)}: ${a.why}`}>
+            back {a.back_because.startsWith("its day came") ? "on its day" : `early: ${a.back_because}`}
+          </Chip>
+          <span style={ONE_LINE}>{a.title || a.ref}</span>
+        </div>
+      ))}
     </div>
   );
 }

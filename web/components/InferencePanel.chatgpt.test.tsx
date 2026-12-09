@@ -3,7 +3,7 @@
  * Settings ▸ Models: the ChatGPT plan (2026-11-23). Its credential is a person's sign-in, so the Provider card offers
  * "Continue with ChatGPT" where a keyed provider offers a key field; signed in, it names the account, links the plan's
  * usage page (OpenAI asks every app to) and offers Sign out. A live binding on the plan with nobody signed in is said
- * under "Needs you". The model chips say "your plan", never "$/token", for a model on it.
+ * under "To set right". The model chips say "your plan", never "$/token", for a model on it.
  */
 import { fireEvent, render, screen, waitFor } from "@/lib/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";

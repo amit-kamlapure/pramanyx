@@ -19,7 +19,6 @@ import { ActorField, useActor } from "@/components/record/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
-import { NEEDS_EDGE } from "@/components/clarity/kit";
 import { LeadChart } from "@/components/home/LeadChart";
 import { getMetrics, readMetricTrend, type Metric } from "@/lib/api";
 import { readableFigures } from "@/lib/format";
@@ -305,8 +304,8 @@ function QuestionCard({ question, connectionId, actor, onBooked }: {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   return (
-    <section aria-label="A question for you" data-testid="home-question" style={{ ...card, boxShadow: NEEDS_EDGE }}>
-      <Label amber>Needs you · a question</Label>
+    <section aria-label="A question for you" data-testid="home-question" style={card}>
+      <Label>A question for you</Label>
       <div className="aug-fs-chrome" style={{ color: "var(--t1)", fontWeight: 500 }}>{ASKED}</div>
       <div className="aug-fs-sm" title={question.subject}
         style={{ ...muted, margin: "2px 0 10px", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
@@ -349,11 +348,11 @@ function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
     return () => { alive = false; };
   }, [mode, connectionId]);
   const finding = findings ? pickWorthALook(findings, acted, skip) : null;
-  if (findings === null) return <section aria-label="Worth another look" style={card}><Label>Needs you · a finding to act on</Label></section>;
+  if (findings === null) return <section aria-label="Worth another look" style={card}><Label>A finding to act on</Label></section>;
   if (!finding) {
     return (
       <section aria-label="Worth another look" style={card}>
-        <Label>Needs you · a finding to act on</Label>
+        <Label>A finding to act on</Label>
         <div className="aug-fs-sm" style={muted}>{said || "Every finding here has been acted on."}</div>
         {noQuestion && <div className="aug-fs-sm" style={{ ...muted, marginTop: 8 }}>Nothing to ask you today.</div>}
       </section>
@@ -394,8 +393,8 @@ function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
     } catch (e) { setSaidLine(e instanceof Error ? e.message : String(e)); }
   };
   return (
-    <section aria-label="Worth another look" data-testid="home-look" style={{ ...card, flex: 1, display: "flex", flexDirection: "column", boxShadow: NEEDS_EDGE }}>
-      <Label amber right={<span className="aug-fs-xs" style={muted}>{dayWords(finding.generated_at)}</span>}>Needs you · a finding to act on</Label>
+    <section aria-label="Worth another look" data-testid="home-look" style={{ ...card, flex: 1, display: "flex", flexDirection: "column" }}>
+      <Label right={<span className="aug-fs-xs" style={muted}>{dayWords(finding.generated_at)}</span>}>A finding to act on</Label>
       <div className="aug-fs-chrome" title={finding.text} style={{ color: "var(--t1)", fontWeight: 500, marginBottom: 10,
         display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{readableFigures(finding.text)}</div>
       {mode === "" ? (

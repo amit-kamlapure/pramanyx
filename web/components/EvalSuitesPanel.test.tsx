@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Suites — read first: four figures, then what needs a person (a suite whose last run fell, one never run) with Run
- * on the row, then each suite as one line naming what it runs as and where — a connection by its name, never an id.
+ * Suites — read first: four figures, then each suite as one line (what needs a person — a suite whose last run fell,
+ * one never run — is said on its row, with Run there; the one list carries it since audit R9), each naming what it runs as and where — a connection by its name, never an id.
  * Authoring stays behind New suite / Add case: no form is open in the reading view.
  */
 import { Theme } from "@radix-ui/themes";
@@ -74,15 +74,15 @@ it("opens on four figures: suites, cases, passed in full at the last run, never 
   expect(screen.getByTestId("fig-never-value")).toHaveTextContent("1");
 });
 
-it("puts a suite that fell and a suite never run under Needs you, each with Run on its row", async () => {
+it("says a suite that fell and a suite never run on its own row, with Run there — no Needs you box (audit R9)", async () => {
   panel();
-  const needs = await screen.findByLabelText("Needs you");
-  await waitFor(() => expect(needs).toHaveAttribute("data-waiting", "true"));
-  const fell = within(needs).getByTestId("needs-fell");
-  expect(fell).toHaveTextContent("Returns regression fell to 87.5%");
-  expect(fell).toHaveTextContent("from 100.0%");
-  const never = within(needs).getByTestId("needs-never");
-  expect(never).toHaveTextContent("Golden revenue has never run");
+  const rows = await screen.findAllByTestId("suite-row");
+  expect(screen.queryByLabelText("Needs you")).not.toBeInTheDocument();
+  const fell = rows.find(r => r.textContent?.includes("Returns regression"))!;
+  await waitFor(() => expect(within(fell).getByTestId("suite-result")).toHaveTextContent("87.5%"));
+  expect(within(fell).getByTestId("suite-result")).toHaveAttribute("title", "Fell from 100.0%");
+  const never = rows.find(r => r.textContent?.includes("Golden revenue"))!;
+  expect(within(never).getByTestId("suite-result")).toHaveTextContent("never run");
 
   fireEvent.click(within(never).getByText("Run"));
   await waitFor(() => expect(api.runEvalSuite).toHaveBeenCalledWith("sb", { iterations: 1 }));

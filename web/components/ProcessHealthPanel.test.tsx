@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Health, laid out to CLARITY: four figures (on target · warning · off target · not computed), the metrics off target
- * or at a warning under Needs you with a way to ask why on the row, then the rest — each metric said once, its value
+ * or at a warning, under their own head, with a way to ask why on the row, then the rest — each metric said once, its value
  * against its target with the variance as a chip. With no metric targeted, one line and the way to set a target. The
  * scorecard runs each targeted metric's query on the warehouse, so it is read once — never polled.
  *
@@ -55,9 +55,12 @@ describe("Health", () => {
     expect(within(figures).getByTestId("health-fig-unknown-value")).toHaveTextContent("1");
   });
 
-  it("puts what is off target or at a warning under Needs you, worst first, with Ask why on the row", async () => {
+  it("puts what is off target or at a warning under its own head, worst first, with Ask why on the row", async () => {
     mount();
-    const needs = await screen.findByTestId("health-needs");
+    const needs = await screen.findByTestId("health-attention");
+    // the page's own words — the one "Needs you" list is the only place that says a person is needed (audit R9)
+    expect(within(needs).getByText("Off target or at a warning")).toBeInTheDocument();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
     const rows = within(needs).getAllByTestId("health-row");
     expect(rows.map(r => r.textContent)).toEqual([
       expect.stringContaining("Return rate"),

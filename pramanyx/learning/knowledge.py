@@ -516,3 +516,7 @@ def export_knowledge(name: str = NAME) -> dict:
         by_source[kind] = by_source.get(kind, 0) + 1
     return {"train": train_node, "held_out": held_node, "sources": by_source,
             "connections": sorted({it.connection_id for it in items}), "withheld": withheld.as_list()}
+
+# Promoted for the one "Needs you" list's page readers (`pramanyx/waiting_pages/`, audit R9): the same rule the page uses, read
+# by its public name rather than reached into.
+finding_items = _finding_items

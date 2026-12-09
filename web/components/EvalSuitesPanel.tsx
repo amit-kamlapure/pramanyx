@@ -1,9 +1,9 @@
 "use client";
 /**
  * Evals ▸ Suites — redone to `pramanyx-v2/CLARITY.md` (2026-10-13): four figures (suites, cases, how many passed in full
- * at their last run, how many never ran), then what needs a person — a suite whose last run fell or failed, a suite
- * never run — with Run on the row, then the suites as one line each (name · cases · what it runs as and where · its
- * last result). Authoring sits behind *New suite*, and a suite's cases, its run settings and Delete behind *Open*.
+ * at their last run, how many never ran), then the suites as one line each (name · cases · what it runs as and where ·
+ * its last result, with Run on the row). What waits on a person — a suite whose last run fell or failed, a suite never
+ * run — is in the one list since audit R9 (2026-12-09), each suite's own row says it here. Authoring sits behind *New suite*, and a suite's cases, its run settings and Delete behind *Open*.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -34,7 +34,7 @@ import { SelectField } from "@/components/ui/select";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  CARD, Chip, Empty, Figure, Figures, Tally, Label, MUTED, NeedsRow, NeedsYou, NUM, ONE_LINE, Page, ROW, RULE, type Tone,
+  CARD, Chip, Empty, Figure, Figures, Tally, Label, MUTED, NUM, ONE_LINE, Page, ROW, RULE, type Tone,
 } from "@/components/clarity/kit";
 import { formatCount } from "@/lib/format";
 import {
@@ -232,7 +232,7 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
   );
 }
 
-// ── The overview: figures, Needs you, the list ───────────────────────────────────
+// ── The overview: figures, the list ───────────────────────────────────
 
 function Overview({ suites, runs, cases, connName, running, ran, onNew, onOpen, onRun }: {
   suites: EvalSuite[];
@@ -272,34 +272,6 @@ function Overview({ suites, runs, cases, connName, running, ran, onNew, onOpen, 
       </Button>
     );
   };
-  const openButton = (s: EvalSuite) => <Button size="xs" variant="ghost" onClick={() => onOpen(s.id)}>Open</Button>;
-
-  const needs = runsRead ? suites.flatMap(s => {
-    const st = state[s.id];
-    const block = runBlock(s);
-    const where = [count(s), targetWords(s.target), s.connection_id ? connName(s.connection_id) : ""].filter(Boolean).join(" · ");
-    const actions = <>{block && <Chip title={block.why}>{block.chip}</Chip>}{runButton(s, "secondary")}{openButton(s)}</>;
-    if (!st.last) {
-      return [<NeedsRow key={`never-${s.id}`} testId="needs-never" title={`${s.name} has never run`}
-        detail={cut ? `${where} · no run among the latest ${formatCount(RUN_LIMIT)}` : where} actions={actions} />];
-    }
-    if (st.regressed) {
-      return [<NeedsRow key={`fell-${s.id}`} testId="needs-fell"
-        title={`${s.name} fell to ${rate(st.regressed.to)}`}
-        detail={`from ${rate(st.regressed.from)} the run before, same set-up · ${day(st.last.started_at)}`} actions={actions} />];
-    }
-    if (st.lastState === "failed") {
-      return [<NeedsRow key={`failed-${s.id}`} testId="needs-failed" title={`${s.name}: its last run failed`}
-        detail={`${day(st.last.started_at)}${noteOf(st.last) ? ` · ${noteOf(st.last)}` : " · no result came back"}`}
-        actions={actions} />];
-    }
-    if (st.lastState === "unfinished") {
-      return [<NeedsRow key={`stuck-${s.id}`} testId="needs-unfinished" title={`${s.name}: its last run never finished`}
-        detail={`marked running since ${day(st.last.started_at)}`} actions={actions} />];
-    }
-    return [];
-  }) : [];
-
   return (
     <>
       <Tally testId="suite-figures">
@@ -314,14 +286,13 @@ function Overview({ suites, runs, cases, connName, running, ran, onNew, onOpen, 
             ? "every last run passed every case" : `${measured.length - full.length} below 100% at their last run`} />
         <Figure label="Never run" testId="fig-never" value={runsRead ? formatCount(never.length) : "—"}
           tone={runsRead && never.length ? "amber" : undefined}
-          sub={!runsRead ? "runs could not be read" : never.length ? "no measurement yet" : "every suite has a result"} />
+          sub={!runsRead ? "runs could not be read" : never.length
+            ? (cut ? `no run among the latest ${formatCount(RUN_LIMIT)}` : "no measurement yet") : "every suite has a result"} />
       </Tally>
 
-      {runsRead ? (
-        <NeedsYou testId="suite-needs" empty="Nothing needs you · every suite has run, and none fell or failed at its last run">
-          {needs}
-        </NeedsYou>
-      ) : <Empty>{"Could not read the runs, so no suite's last result is known."}</Empty>}
+      {/* What waits on a person here — a suite never run, one whose last run fell, failed or never finished — is in the
+          one list (`waiting_pages/work.py`, audit R9); each suite's row below says it, with Run and Open. */}
+      {!runsRead && <Empty>{"Could not read the runs, so no suite's last result is known."}</Empty>}
 
       <section aria-label="Suites" data-testid="suite-list" style={CARD}>
         <Label right={<>

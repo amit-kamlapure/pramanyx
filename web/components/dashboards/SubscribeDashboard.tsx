@@ -4,11 +4,17 @@
  * A published dashboard on a rhythm (the study's R21): by email or to a Slack channel as a PDF or a PNG, or as its words through an
  * Action Hub trigger. It is a Briefing subscription, so the one scheduler sends it and every send passes the departure gate. Nothing
  * is sent from here: Preview builds what a send would say and sends nothing.
+ *
+ * Audit R9 (2026-12-09): "send me this every Monday" could not be said — the rhythm had no weekday and no time, and the
+ * dialog did not say whether a first copy went at once. A week takes its weekday and a month its day, each with a time
+ * in the person's own clock (turned into the scheduler's UTC cron, `lib/schedules.ts`), and the dialog says when the
+ * first copy goes: at its first time, or now as well if the person ticks it.
  */
 import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { SelectField } from "@/components/ui/select";
@@ -17,6 +23,7 @@ import {
   createBriefSubscription, deleteBriefSubscription, getActionTriggers, getBriefSubscriptions, getSlackBots, previewBriefSubscription,
   type ActionTrigger, type BriefSubscription, type SlackBotSummary,
 } from "@/lib/api";
+import { WEEKDAYS, myClock, nextRunWords, rhythmCron } from "@/lib/schedules";
 
 const RHYTHMS = [{ value: "day", label: "Every day" }, { value: "week", label: "Every week" }, { value: "month", label: "Every month" }];
 const RHYTHM_WORDS: Record<string, string> = { day: "Every day", week: "Every week", month: "Every month", year: "Every year" };
@@ -36,6 +43,10 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
   const [bots, setBots] = useState<SlackBotSummary[]>([]);
   const [triggers, setTriggers] = useState<ActionTrigger[]>([]);
   const [period, setPeriod] = useState<BriefSubscription["period"]>("week");
+  const [weekday, setWeekday] = useState(1);
+  const [day, setDay] = useState(1);
+  const [time, setTime] = useState("09:00");
+  const [nowToo, setNowToo] = useState(false);
   const [way, setWay] = useState<Way>("email");
   const [format, setFormat] = useState<"pdf" | "png">("pdf");
   const [email, setEmail] = useState("");
@@ -56,17 +67,25 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
     getActionTriggers().then(t => { const on = t.filter(x => x.enabled); setTriggers(on); setTrigger(v => v || on[0]?.id || ""); }).catch(() => setTriggers([]));
   }, [open, read]);
 
-  const ready = way === "email" ? !!email.trim() : way === "slack" ? !!bot && !!channel.trim() : !!trigger;
+  const clock = myClock();
+  const rhythm = rhythmCron({ period: period === "year" ? "month" : period as "day" | "week" | "month", weekday, day, time }, clock);
+  const firstWords = "cron" in rhythm ? nextRunWords(rhythm.first.toISOString(), new Date(), clock).replace(/^next /, "") : "";
+  const ready = "cron" in rhythm && (way === "email" ? !!email.trim() : way === "slack" ? !!bot && !!channel.trim() : !!trigger);
   const subscribe = async () => {
     setBusy(true); setProblem("");
     try {
-      await createBriefSubscription({
-        conn_id: connectionId, name: `${title} · ${RHYTHM_WORDS[period].toLowerCase()}`, period, content: "dashboard", dashboard: dashboardId,
-        ...(owner ? { dashboard_owner: owner } : {}), file_format: format, trigger_id: way === "trigger" ? trigger : "",
+      if (!("cron" in rhythm)) return;
+      // `first_copy_now` is read by the route on create (`routers/briefs.py`); the typed client predates it.
+      const body = {
+        conn_id: connectionId, name: `${title} · ${rhythm.words}`, period, send_cron: rhythm.cron, content: "dashboard" as const,
+        dashboard: dashboardId, ...(owner ? { dashboard_owner: owner } : {}), file_format: format, trigger_id: way === "trigger" ? trigger : "",
         ...(way === "email" ? { email_to: email.trim() } : {}), ...(way === "slack" ? { bot_id: bot, channel: channel.trim() } : {}),
-      });
+        first_copy_now: nowToo,
+      };
+      await createBriefSubscription(body);
       setEmail(""); setChannel("");
-      toast.success("Subscribed. The first send goes at its next time.");
+      toast.success(nowToo ? `Subscribed. A first copy goes within a minute; then ${rhythm.words}.`
+        : `Subscribed. Nothing is sent now — the first copy goes ${firstWords}.`);
       await read();
     } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
   };
@@ -89,6 +108,29 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
       description="Sends the version its readers read, for the period just ended. Each figure is said with its period, and a send the departure gate holds does not leave.">
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <Segmented label="How often" value={period} options={RHYTHMS} onChange={v => setPeriod(v as BriefSubscription["period"])} />
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          {period === "week" && (
+            <SelectField aria-label="On" data-testid="dashboard-subscribe-weekday" value={String(weekday)} onChange={e => setWeekday(Number(e.target.value))} style={{ width: 160 }}>
+              {[1, 2, 3, 4, 5, 6, 0].map(d => <option key={d} value={d}>{`Every ${WEEKDAYS[d]}`}</option>)}
+            </SelectField>
+          )}
+          {period === "month" && (
+            <SelectField aria-label="On day" data-testid="dashboard-subscribe-day" value={String(day)} onChange={e => setDay(Number(e.target.value))} style={{ width: 160 }}>
+              {Array.from({ length: 28 }, (_, i) => i + 1).map(d => <option key={d} value={d}>{`On day ${d}`}</option>)}
+            </SelectField>
+          )}
+          <Input aria-label="At" data-testid="dashboard-subscribe-time" type="time" value={time} onChange={e => setTime(e.target.value)} style={{ width: 120 }} />
+          <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`your time (${clock})`}</span>
+        </div>
+        <span className="aug-fs-sm" data-testid="dashboard-subscribe-when" style={{ color: "var(--t2)" }}>
+          {"cron" in rhythm
+            ? (nowToo ? `A first copy goes within a minute; then ${rhythm.words}.` : `${rhythm.words}. Nothing is sent now — the first copy goes ${firstWords}.`)
+            : rhythm.refused}
+        </span>
+        <label className="aug-fs-sm" style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "var(--t1)" }}>
+          <Checkbox aria-label="Also send a first copy now" checked={nowToo} onChange={e => setNowToo(e.target.checked)} />
+          Also send a first copy now
+        </label>
         <Segmented label="Send by" value={way} options={ways} onChange={v => setWay(v as Way)} />
         {way === "email" && <Input aria-label="Email address" type="email" placeholder="name@company.com" value={email} onChange={e => setEmail(e.target.value)} />}
         {way === "slack" && (bots.length ? (
@@ -114,7 +156,8 @@ export function SubscribeDashboard({ open, onClose, connectionId, dashboardId, t
           <div data-testid="dashboard-subscriptions" style={{ display: "flex", flexDirection: "column", gap: 6, paddingTop: 14 }}>
             {held.map(s => (
               <div key={s.id} data-testid="dashboard-subscription" className="aug-fs-sm" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span style={{ flex: 1, minWidth: 0, color: "var(--t1)" }}>{RHYTHM_WORDS[s.period]} · {destinationWords(s, bots, triggers)}</span>
+                {/* its rhythm as it was said ("Every Monday at 09:00 Asia/Kolkata", kept in its name), else its period's */}
+                <span style={{ flex: 1, minWidth: 0, color: "var(--t1)" }}>{s.name.split(" · ").slice(1).join(" · ") || RHYTHM_WORDS[s.period]} · {destinationWords(s, bots, triggers)}</span>
                 {s.last_status && <span style={{ color: "var(--t3)" }}>Last send: {s.last_status}</span>}
                 <Button size="xs" variant="ghost" disabled={busy} onClick={() => void look(s.id)}>Preview</Button>
                 <Button size="xs" variant="ghost" disabled={busy} onClick={() => void remove(s.id)}>Remove</Button>

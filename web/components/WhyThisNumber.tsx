@@ -41,7 +41,7 @@ function guardVerdict(action: string): { verdict: GuardVerdict; verb: string } {
 }
 
 const MODE_LABEL: Record<string, string> = {
-  quick: "Quick answer", deep: "Agent", builder: "Query Builder",
+  quick: "Quick answer", deep: "Agent", builder: "SQL Editor",
   explore: "Exploration", monitor: "Monitor", brief: "Briefing",
 };
 

@@ -7,7 +7,7 @@
  *
  * Every read goes through `fetch`, answered here — nothing reaches the live API from jsdom.
  */
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -157,13 +157,15 @@ describe("the Inbox", () => {
     expect(screen.queryByText(/No deep analysis has recommended/)).toBeNull();
   });
 
-  it("puts a review that came due under Needs you, answered on its row", async () => {
+  it("puts a review that came due under \"Reviews that came due\", answered on its row", async () => {
     mount();
     const needs = await screen.findByTestId("inbox-needs");
     await within(needs).findByText(/Did the late deliveries fall below 8%\?/);
-    expect(needs).toHaveAttribute("data-waiting", "true");
+    expect(needs).toHaveAccessibleName("Reviews that came due");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     fireEvent.click(within(needs).getByRole("button", { name: "Verified" }));
-    await within(needs).findByText("No review has come due.");
+    // answered, the section has nothing left and draws nothing
+    await waitFor(() => expect(screen.queryByTestId("inbox-needs")).toBeNull());
     expect(posted).toEqual([{ url: `${RUNS}/b/recommendations/0/outcome`,
       body: { rec_text: "Re-check the delivery promise.", status: "verified" } }]);
     expect(screen.getByTestId("inbox-fig-verified-value")).toHaveTextContent("1");

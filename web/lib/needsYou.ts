@@ -12,9 +12,11 @@ import type { ReviewRow } from "@/lib/discover";
  *  switches on). Spelled here once; a reader is shown "Staged change". */
 export const STAGED_CHANGE = "kinetic_inbox";
 
-/** One thing waiting to be decided or acknowledged. */
+/** One thing waiting to be decided, acknowledged or looked after. */
 export interface WaitingRow {
-  /** STAGED_CHANGE · automation_approval · paused_run · automation_broken · agent_alert · monitor_alert · figure_moved */
+  /** STAGED_CHANGE · automation_approval · paused_run · automation_broken · decision_due · inquiry_due · departure_owed
+   *  (to decide) · agent_alert · monitor_alert · figure_moved (alerts) · a page's own source (to look after:
+   *  `pramanyx/record/needs_you_pages*.py`, e.g. evidence_claims, eval_suite, models) */
   source: string;
   id: string;
   title: string;
@@ -25,15 +27,25 @@ export interface WaitingRow {
   severity?: string;
   metric?: string;
   resolve: Record<string, string>;
-  lane: "for_you" | "decide" | "alerts";
-  /** A second line of its own — a mention's words. */
+  lane: "for_you" | "decide" | "alerts" | "look_after";
+  /** A second line of its own — a mention's words, or what a page's row is about. */
   line?: string;
+  /** How many things a row stands for, when it stands for many ("80 claims no one has reviewed"). */
+  count?: number | null;
+  /** A page's row: the rail section that settles it, and what kind of thing it is in a reader's words. */
+  page?: string;
+  kind_words?: string;
+  /** A row Now could set aside until a later day: its kind and stable name (`record/set_aside.py`). */
+  set_aside?: { kind: SetAsideKindWire; ref: string };
   /** Its name in the person's read marks. */
   key: string;
   read: boolean;
 }
 
-export interface WaitingLane { id: "for_you" | "decide" | "alerts"; title: string; rows: WaitingRow[]; count: number; unread: number; not_read: string[] }
+/** The kinds a set-aside names (`record/set_aside.ITEM_KINDS`). */
+export type SetAsideKindWire = "decision" | "inquiry" | "departure" | "approval" | "knowledge" | "review";
+
+export interface WaitingLane { id: "for_you" | "decide" | "alerts" | "look_after"; title: string; rows: WaitingRow[]; count: number; unread: number; not_read: string[] }
 
 export interface ReviewArea { id: string; name: string; icon: string; count: number; unread: number; mine: boolean }
 
@@ -61,7 +73,13 @@ export interface ForYouRow extends WaitingRow {
 
 export interface ForYouLane { id: "for_you"; title: string; rows: ForYouRow[]; count: number; unread: number; not_read: string[] }
 
-export interface NeedsYou { person: string; lanes: [ForYouLane, WaitingLane, WaitingLane, ReviewLane]; badge: number; said: string[] }
+/** The one "Needs you" list (audit R9): ``badge`` is the one count — every row of the first four lanes this person has
+ *  not opened, and the review rows of the Areas they answer for; the rail's badge, Home's, Now's and the Inbox's head all
+ *  say it. ``waiting`` is how many wait in all. */
+export interface NeedsYou {
+  person: string; lanes: [ForYouLane, WaitingLane, WaitingLane, WaitingLane, ReviewLane]; badge: number; waiting: number;
+  said: string[];
+}
 
 /** A door that settles a review row: a request made as the person, or a page to open. */
 export interface ReviewAction {
@@ -85,11 +103,20 @@ async function answer<T>(res: Response, what: string): Promise<T> {
   return res.json();
 }
 
+/** Said in this tab whenever the one list is read whole: the rail's badge takes the count from it at once, so the list
+ *  and the badge never show two readings of the one count (R9 — seen live: the list said 39 while the badge, read a
+ *  minute before, said 37). */
+export const NEEDS_COUNT_EVENT = "pramanyx:needs-you-count";
+
 export async function readNeedsYou(workspaceId?: string): Promise<NeedsYou> {
-  return answer(await fetch(`${getApiBase()}/needs-you${ws(workspaceId)}`), "Reading what waits on you");
+  const v = await answer<NeedsYou>(await fetch(`${getApiBase()}/needs-you${ws(workspaceId)}`), "Reading what waits on you");
+  if (typeof window !== "undefined" && typeof v.badge === "number") {
+    window.dispatchEvent(new CustomEvent(NEEDS_COUNT_EVENT, { detail: { badge: v.badge, workspaceId: workspaceId ?? "" } }));
+  }
+  return v;
 }
 
-export async function readNeedsYouCount(workspaceId?: string): Promise<{ badge: number; lanes: Record<string, number> }> {
+export async function readNeedsYouCount(workspaceId?: string): Promise<{ badge: number; waiting: number; lanes: Record<string, number> }> {
   return answer(await fetch(`${getApiBase()}/needs-you/count${ws(workspaceId)}`), "Reading the count");
 }
 
@@ -146,5 +173,25 @@ export const SOURCE_WORDS: Record<string, string> = {
   [STAGED_CHANGE]: "Staged change", automation_approval: "Automation approval", paused_run: "Paused deep analysis",
   automation_broken: "Automation that cannot send", agent_alert: "Agent alert", monitor_alert: "Monitor alert",
   figure_moved: "A figure that moved",
+  decision_due: "Decision due for review", inquiry_due: "Inquiry due for a check", departure_owed: "A send that waits on you",
   access_request: "Ask for access", access_answer: "Your ask for access", mention: "Mention",
 };
+
+/** What a row is, in a reader's words: its source's, or — a page's row — the words its page gave it. */
+export function rowKind(r: Pick<WaitingRow, "source" | "kind_words">): string {
+  return SOURCE_WORDS[r.source] ?? r.kind_words ?? r.source.replace(/_/g, " ");
+}
+
+/** The one count said the same way everywhere it is shown — Home, Now, the Inbox's head; the rail's badge is `badge`. */
+export function countWords(v: Pick<NeedsYou, "badge" | "waiting">): string {
+  return `${v.badge.toLocaleString()} not opened · ${v.waiting.toLocaleString()} waiting`;
+}
+
+/** The rows a short list shows first: not opened before opened, then the longest waiting — over every lane a person acts
+ *  on (the knowledge review keeps its own lane in the Inbox, by Area). */
+export function firstRows(v: NeedsYou, n: number): WaitingRow[] {
+  const [forYou, decide, alerts, lookAfter] = v.lanes;
+  return [...forYou.rows, ...decide.rows, ...alerts.rows, ...lookAfter.rows]
+    .sort((a, b) => Number(a.read) - Number(b.read) || (b.waiting_ms ?? 0) - (a.waiting_ms ?? 0))
+    .slice(0, n);
+}

@@ -1,0 +1,54 @@
+// @vitest-environment jsdom
+/**
+ * Schedules & alerts (audit R9): every kind that runs by itself in one list, each with its state in words, when it runs,
+ * its next run in the person's own clock, where it goes and an Edit that opens the page it is changed on.
+ */
+import { describe, expect, it, vi } from "vitest";
+
+const opened = vi.hoisted(() => ({ openInApp: vi.fn() }));
+vi.mock("@/lib/addressOnce", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/addressOnce")>()), ...opened }));
+
+import { SchedulesPage } from "@/components/schedules/SchedulesPage";
+import { fireEvent, render, screen, within } from "@/lib/testing";
+
+const row = (over: Record<string, unknown>) => ({
+  kind: "monitor", kind_words: "Monitor", id: "m1", name: "Daily orders floor", connection_id: "c1", connection_name: "theLook",
+  state: "on", state_words: "On", said: "Every day at 09:00 UTC", timezone: "UTC", next_run: "2099-01-05T09:00:00Z",
+  last_run_at: "", last_status: "", last_error: "", goes_to: "In the app (the Inbox's Alerts)", origin: "",
+  edit: "?tab=monitors&conn=c1&monitor=m1", edit_words: "Edit in Monitors", ...over,
+});
+const VIEW = {
+  items: [
+    row({}),
+    row({ kind: "automation", kind_words: "Automation", id: "a1", name: "Revenue every Monday", state: "failed",
+      state_words: "On — its last run failed", origin: "Made in a conversation with the coworker",
+      edit: "?tab=agentic-ops&layer=automations&conn=c1&automation=a1", edit_words: "Edit in Agent Ops ▸ Automations" }),
+    row({ kind: "briefing", kind_words: "Briefing schedule", id: "s1", name: "Day Briefing", state: "paused", state_words: "Paused",
+      next_run: "", goes_to: "Slack bot to #ask — not a Delivery trigger", edit: "?tab=intelligence&conn=c1&schedule=1",
+      edit_words: "Edit in the Briefing ▸ Schedule" }),
+    row({ kind: "app_subscription", kind_words: "App subscription", id: "s2", name: "Sales · every monday" }),
+  ],
+  counts: { monitor: 1, automation: 1, briefing: 1, app_subscription: 1, delivery_trigger: 0 },
+  kind_words: { monitor: "Monitor", automation: "Automation", briefing: "Briefing schedule", app_subscription: "App subscription",
+    delivery_trigger: "Delivery trigger" },
+  on: 3, failed: 1, not_read: [],
+};
+
+describe("Schedules & alerts", () => {
+  it("lists every kind, says each one's state and where it goes, and opens the page it is edited on", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(VIEW))));
+    render(<SchedulesPage workspaceId="w1" />);
+    expect(await screen.findByTestId("schedules-head")).toHaveTextContent("4 things run by themselves · 3 on · 1 failed at their last run");
+    const rows = screen.getAllByTestId("schedule-row");
+    expect(rows.map(r => r.getAttribute("data-kind"))).toEqual(["monitor", "automation", "briefing", "app_subscription"]);
+    expect(rows[0]).toHaveTextContent(/Every day at 09:00 UTC · next .* \(/);
+    expect(rows[1]).toHaveTextContent("On — its last run failed");
+    expect(rows[1]).toHaveTextContent("Made in a conversation with the coworker");
+    expect(rows[2]).toHaveTextContent("Goes to: Slack bot to #ask — not a Delivery trigger");
+    fireEvent.click(within(rows[2]).getByRole("button", { name: "Edit in the Briefing ▸ Schedule" }));
+    expect(opened.openInApp).toHaveBeenCalledWith("/?tab=intelligence&conn=c1&schedule=1");
+    // the kinds filter, and a kind with nothing says why, in plain words
+    fireEvent.click(screen.getByTestId("schedules-kind-delivery_trigger"));
+    expect(screen.getByText(/No Delivery trigger exists/)).toBeInTheDocument();
+  });
+});

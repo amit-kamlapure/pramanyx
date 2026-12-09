@@ -196,9 +196,11 @@ describe("Agent runs", () => {
     expect(within(screen.getByTestId("runs-needs")).queryByText(/What drove the revenue change/)).toBeNull();
   });
 
-  it("puts a run that ended without an answer under Needs you, with Open and Ask again on its row", async () => {
+  it("puts a run that ended without an answer under \"Didn't finish\", with Open and Ask again on its row", async () => {
     mount();
     const needs = await screen.findByTestId("runs-needs");
+    expect(needs).toHaveAccessibleName("Didn't finish, or waiting at a step");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     const rows = within(needs).getAllByTestId("runs-needs-row");
     expect(rows).toHaveLength(1);   // the revenue question's failure was answered by a later run
     expect(rows[0]).toHaveTextContent("What is causing delivery delays?");

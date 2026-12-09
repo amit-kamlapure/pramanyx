@@ -1,8 +1,8 @@
 "use client";
 
-/** AI Factory ▸ Overview — figures, what needs a person, the line from settled sources to a model in service, and the
+/** AI Factory ▸ Overview — figures, what waits before the next training set, the line from settled sources to a model in service, and the
  *  models and the latest run. Every number is read; one not read says "—". */
-import { Card, Chip, Empty, Figure, Figures, MUTED, NUM, NeedsRow, NeedsYou, ROW, RULE } from "@/components/clarity/kit";
+import { Card, Chip, Empty, Figure, Figures, MUTED, NUM, NeedsRow, ROW, RULE, ToActOn } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { formatCount, relTime } from "@/lib/format";
 
@@ -48,7 +48,8 @@ export function OverviewTab({ data, go }: { data: FactoryData; go: (t: FactoryTa
           sub={view.base ? `${mb(view.base.bytes)} · fetched ${relTime(view.base.fetched_at)}` : "fetch one on a new run"} />
       </Figures>
 
-      <NeedsYou testId="ai-factory-needs" empty={<span>Nothing waits on a person.</span>}>
+      {/* In the one list too (audit R9); here in the page's words, each with the door to where it is settled. */}
+      <ToActOn title="Before the next training set" testId="ai-factory-needs">
         {unconfirmed > 0 && (
           <NeedsRow testId="needs-findings" title={`${formatCount(unconfirmed)} findings wait for a person`}
             detail="A confirmed finding joins the next training set; an unconfirmed one never does."
@@ -59,7 +60,7 @@ export function OverviewTab({ data, go }: { data: FactoryData; go: (t: FactoryTa
             detail={`${formatCount(sql.tasks ?? 0)} of ${formatCount(sql.need ?? 1000)} checked question → SQL pairs. A 👍 on an answer whose query ran adds its pair as it is given — or holds it out for the test set (Corpus shows both).`}
             actions={<Button size="xs" variant="secondary" onClick={() => go("environments")}>How pairs are made</Button>} />
         )}
-      </NeedsYou>
+      </ToActOn>
 
       <Card label="The line" right="from what the organisation settled to a model in service" testId="ai-factory-line">
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>

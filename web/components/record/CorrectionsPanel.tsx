@@ -18,7 +18,7 @@ import { dayMonth, dayWords } from "@/lib/home";
 import { connectionLabel } from "@/lib/names";
 import { getCorrections, type Corrections, type CorrectionEntry, type CorrectionKind } from "@/lib/record";
 import { Gate, ListCard, ListRow, day, useLoad, type ListColumn } from "@/components/record/kit";
-import { Chip, Columns, Card, Dot, Figure, Tally, NUM, NeedsYou, Page } from "@/components/clarity/kit";
+import { Chip, Columns, Card, Dot, Figure, Tally, NUM, Page } from "@/components/clarity/kit";
 import { dateWords, firstSentence, predictionView, VERDICT_SHORT } from "@/components/record/words";
 
 const ORDER: CorrectionKind[] = [
@@ -118,8 +118,6 @@ function CorrectionsOverview({ c, connections, open }: {
             <Chip title={c.note} testId="corrections-note">none recorded is not none happened</Chip>
           </>} />
       </Tally>
-
-      <NeedsYou testId="correction-needs" empty="Nothing needs you · each correction is booked as it happens">{[]}</NeedsYou>
 
       {inDays.length > 0 && (
         <Card label="When" right={`${countNoun(inDays.length, "correction")} · last ${DAYS} days`} testId="correction-days">

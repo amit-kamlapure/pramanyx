@@ -31,6 +31,10 @@ export interface NavSection {
   icon: string;
   /** What its tab said on hover, when it was a tab of the Briefing. */
   blurb?: string;
+  /** What the page is, in one plain line — the rail's "?" says it (audit R9, 2026-12-09: a newcomer could not tell
+   *  Profile, Health or Record from their names). Word for word from `docs/GLOSSARY.md`'s "What each rail row is";
+   *  `navDestinations.test.ts` holds the two together. */
+  help: string;
 }
 
 export interface NavDestination {
@@ -46,57 +50,92 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
   // are created in DBX and then re-arrange ours"). The Inbox joined the head from Decide: what waits on a person is not
   // one kind of work. Discover is everything a person may open, by Area; Profile and Documents sit beside the Catalog.
   { id: "home", icon: "home", label: "Home", sections: [
-    { id: "home",         label: "Home",      icon: "home" },
-    { id: "intelligence", label: "Briefing",  icon: "brief", blurb: "Cross-domain synthesis" },
-    { id: "now",          label: "Now",       icon: "bell" },
-    { id: "inbox",        label: "Inbox",     icon: "inbox" },
-    { id: "discover",     label: "Discover",  icon: "compass" },
-    { id: "catalog",      label: "Catalog",   icon: "catalog" },
-    { id: "intel-hub",    label: "Profile",   icon: "eye" },
+    { id: "home",         label: "Home",      icon: "home",
+      help: "Where you start: ask a question, see what needs you, and get back to your recent work." },
+    { id: "intelligence", label: "Briefing",  icon: "brief", blurb: "Cross-domain synthesis",
+      help: "The periodic narrative of what changed in your data, every number citing its source." },
+    { id: "now",          label: "Now",       icon: "bell",
+      help: "Your week: what was sent, what was held back, what was corrected, and what needs you." },
+    { id: "inbox",        label: "Inbox",     icon: "inbox",
+      help: "The one list of what waits on you — to decide, alerts, and things to look after." },
+    { id: "discover",     label: "Discover",  icon: "compass",
+      help: "Everything you may open — metrics, tables, apps, saved queries — by area of the business." },
+    { id: "catalog",      label: "Catalog",   icon: "catalog",
+      help: "Your connected data — catalogs, schemas, tables and their columns; add a connection here." },
+    { id: "intel-hub",    label: "Business profile",   icon: "eye",
+      help: "What the platform has learned about the business behind a connection: its industry, currency and areas." },
     // The corpus is global — `index_file` takes no connection — so Documents claims no connection scope of its own.
-    { id: "documents",    label: "Documents", icon: "folder" },
+    { id: "documents",    label: "Documents", icon: "folder",
+      help: "The files the platform reads to answer questions; upload and search them here." },
   ] },
   // Then a labelled group per kind of work, as the peer's Analytics, Lakehouse, Data Engineering and AI/ML.
   // Analytics: asking, reading and watching the numbers — the Data Canvas, Apps, the SQL Editor, Spreadsheets and the
   // Monitors that watch a metric for a person (the peer keeps its Alerts beside its Dashboards).
   { id: "analytics", icon: "chart", label: "Analytics", sections: [
-    { id: "canvases",     label: "Data Canvas",  icon: "canvas" },
-    { id: "dashboards",   label: "Apps",         icon: "apps", blurb: "Your apps — the dashboards you keep watching, and custom apps written for you" },
-    { id: "builder",      label: "SQL Editor",   icon: "sql" },
-    { id: "spreadsheets", label: "Spreadsheets", icon: "table" },
-    { id: "monitors",     label: "Monitors",     icon: "monitor" },
+    // Audit R9 (2026-12-09): the conversations a person had, with the ones answering now — they were reachable only from a
+    // toggle inside the chat.
+    { id: "conversations", label: "Conversations", icon: "chat",
+      help: "Your conversations on this connection, the ones answering now first." },
+    { id: "canvases",     label: "Data Canvas",  icon: "canvas",
+      help: "A named working space over chosen tables, where questions are asked within that scope." },
+    { id: "dashboards",   label: "Apps",         icon: "apps", blurb: "Your apps — the dashboards you keep watching, and custom apps written for you",
+      help: "The dashboards and custom apps you keep watching, each built from pieces on one canvas." },
+    { id: "builder",      label: "SQL Editor",   icon: "sql",
+      help: "Write and run SQL, or build a query visually, and save it to find again." },
+    { id: "spreadsheets", label: "Spreadsheets", icon: "table",
+      help: "Tables you make and edit: from a file, a query, or by hand." },
+    { id: "monitors",     label: "Monitors",     icon: "monitor",
+      help: "Rules that watch a metric and raise an alert when it crosses a line." },
+    // Audit R9 (2026-12-09; the owner: "one Schedules & alerts page — yes"): what runs by itself, in one list — each row
+    // edited where it lives (Monitors, Agent Ops ▸ Automations, the Briefing, an app, Delivery).
+    { id: "schedules",    label: "Schedules & alerts", icon: "clock",
+      help: "Everything that runs by itself: monitors, automations, Briefing schedules, app subscriptions and Delivery triggers." },
   ] },
   // Semantics: what the organisation means by its data.
   { id: "semantics", icon: "node", label: "Semantics", sections: [
-    { id: "semantic",         label: "Semantic Layer", icon: "layers" },
-    { id: "ontology",         label: "Ontology",       icon: "node", blurb: "Object model & relationships" },
-    { id: "declared-actions", label: "Actions",        icon: "bolt" },
-    { id: "memory",           label: "Memory",         icon: "memory" },
+    { id: "semantic",         label: "Semantic Layer", icon: "layers",
+      help: "How the organisation defines its metrics and words, and the review of what was proposed." },
+    { id: "ontology",         label: "Ontology",       icon: "node", blurb: "Object model & relationships",
+      help: "The business's objects and how they relate, by area of the business." },
+    { id: "declared-actions", label: "Actions",        icon: "bolt",
+      help: "What Pramanyx may do on a connection, and which runs a person approves first." },
+    { id: "memory",           label: "Memory",         icon: "memory",
+      help: "What Pramanyx has learned from you and from its answers, and what it may use again." },
     // Org (the findings promoted to the organisation) and the Brain map are parts of the Atlas's Overview since
     // 2026-11-25; `?tab=org-intel` and `?tab=brain` open the Atlas. The Graph is a connection's Relationships on the
     // Ontology since 2026-11-26; `?tab=graph`, with or without `&table=`, opens it there.
   ] },
   // Decisions: the Record and its claims, one story (the 2027 study §V: a decision's claims and its inquiry read together).
   { id: "decisions", icon: "check", label: "Decisions", sections: [
-    { id: "record",   label: "Record",   icon: "bookmark" },
-    { id: "evidence", label: "Evidence", icon: "check", blurb: "Claim ledger & feedback" },
+    { id: "record",   label: "Decision log",   icon: "bookmark",
+      help: "The log of questions asked, decisions taken, missions, claims and corrections." },
+    { id: "evidence", label: "Evidence", icon: "check", blurb: "Claim ledger & feedback",
+      help: "What the deep analyses claimed, with the query behind each claim and its review." },
   ] },
   // AI: the platform's models and agents at work — their runs, their operations, the models the organisation trains
   // (`pramanyx/training/`, the AI Factory, named by the user 2026-11-24) and the evals that hold them to account.
   { id: "ai", icon: "model", label: "AI", sections: [
-    { id: "recents",     label: "Agent runs", icon: "run" },
-    { id: "agentic-ops", label: "Agent Ops",  icon: "agents" },
-    { id: "ai-factory",  label: "AI Factory", icon: "model" },
-    { id: "evals",       label: "Evals",      icon: "flask" },
+    { id: "recents",     label: "Agent runs", icon: "run",
+      help: "Every question asked and deep analysis run, with its answer and how it was reached." },
+    { id: "agentic-ops", label: "Agent Ops",  icon: "agents",
+      help: "Running the agents: their roster, automations, what waits on them and what they send." },
+    { id: "ai-factory",  label: "AI Factory", icon: "model",
+      help: "Where the organisation's own models are trained, measured and put in service." },
+    { id: "evals",       label: "Evals",      icon: "flask",
+      help: "Tests that check the answers, and the context they draw on." },
   ] },
   // Admin: running the install — its health, where its messages go, what it spends, who may do what.
   { id: "admin", icon: "activity", label: "Admin", sections: [
-    { id: "health",   label: "Health",           icon: "health" },
+    { id: "health",   label: "Scorecard",           icon: "health",
+      help: "Each metric scored against the target set for it." },
     // "Notifications" was where messages GO — Slack, webhooks, Jira (the user, 2026-11-25: renamed Delivery; the Inbox is
     // what waits on a person). The id stays: every link to it still opens it.
-    { id: "actions",  label: "Delivery",         icon: "send" },
-    { id: "spend",    label: "Spend",            icon: "spend" },
-    { id: "security", label: "Security & Audit", icon: "shield" },
+    { id: "actions",  label: "Delivery",         icon: "send",
+      help: "Where messages go — Slack, webhook and Jira triggers — and what each one sent." },
+    { id: "spend",    label: "Spend",            icon: "spend",
+      help: "What the models cost, by model and by person, and the caps on it." },
+    { id: "security", label: "Security & Audit", icon: "shield",
+      help: "Every query checked, flagged or blocked, and the policies that decide." },
   ] },
 ];
 
@@ -112,3 +151,6 @@ export function destinationOf(sectionId: string): NavDestination | null {
 export function entryFor(destination: NavDestination, lastSection: string | undefined): string {
   return lastSection && destination.sections.some(s => s.id === lastSection) ? lastSection : destination.sections[0].id;
 }
+
+/** Settings, pinned at the rail's foot — its "?" line, from the same GLOSSARY table. */
+export const SETTINGS_HELP = "The organisation, people and access, appearance, models, system and integrations.";

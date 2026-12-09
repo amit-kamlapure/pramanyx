@@ -2,7 +2,7 @@
 /**
  * Integrations, redone to CLARITY (2026-10-13), on the live install's shape: Google's app set up with none of its five
  * products connected, Slack reached through its app with one bot listening, Microsoft not set up. The screen opens on
- * the figures, puts the half-set-up provider under Needs you with a Connect on the row, and keeps the technical facts —
+ * the figures, puts the half-set-up provider under To set right with a Connect on the row, and keeps the technical facts —
  * the client id among them — behind Details.
  */
 import { Theme } from "@radix-ui/themes";
@@ -74,8 +74,10 @@ it("opens on the figures, asks about the half-set-up provider, and keeps the cli
   expect(await screen.findByTestId("fig-supervisor-value")).toHaveTextContent("Running");
 
   // Google's app is set up and nothing of it is connected: that needs a person, with the way to act on the row.
-  const needs = screen.getByTestId("integration-needs");
-  expect(needs.getAttribute("data-waiting")).toBe("true");
+  const needs = screen.getByTestId("integrations-to-set-right");
+  // in the page's own words — the one "Needs you" list is the only place that says a person is needed (audit R9)
+  expect(within(needs).getByText("To set right")).toBeTruthy();
+  expect(screen.queryByText(/Needs you/)).toBeNull();
   const half = within(needs).getByTestId("needs-half-set-up");
   expect(half.textContent).toContain("Google is set up, but nothing is connected");
   expect(within(half).getByRole("button", { name: /connect/i })).toBeTruthy();
@@ -155,10 +157,10 @@ it("a supervisor waiting on its setup says what is missing, and is no outage whi
   expect(await screen.findByTestId("fig-supervisor-value")).toHaveTextContent("Waiting on setup");
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Slack bots" }));
   expect(screen.getByTestId("slack-supervisor").textContent).toContain(WAITING);
-  expect(within(screen.getByTestId("integration-needs")).queryByTestId("needs-supervisor")).toBeNull();
+  expect(screen.queryByTestId("needs-supervisor")).toBeNull();
 });
 
-it("with a bot to answer, a supervisor waiting on its setup is said once under Needs you, with Restart", async () => {
+it("with a bot to answer, a supervisor waiting on its setup is said once under To set right, with Restart", async () => {
   api.getIntegrationsCatalog.mockResolvedValue({ providers: [SLACK], redirect_uri: "" });
   api.getSlackBotList.mockResolvedValue({ bots: [{ ...BOT, listening: null }], elsewhere: { bots: 0, listening: 0 } });
   api.listUserAgents.mockResolvedValue([{ id: "ua_1", name: "The Look Analyst", connection_id: "c1" }]);
@@ -172,7 +174,7 @@ it("with a bot to answer, a supervisor waiting on its setup is said once under N
   expect(row.textContent).toContain(WAITING);
   expect(within(row).getByRole("button", { name: "Restart" })).toBeTruthy();
   // said once: the bot it leaves unanswered does not say it again
-  expect(within(screen.getByTestId("integration-needs")).queryByTestId("needs-bot")).toBeNull();
+  expect(within(screen.getByTestId("integrations-to-set-right")).queryByTestId("needs-bot")).toBeNull();
 });
 
 

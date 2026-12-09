@@ -100,10 +100,12 @@ describe("MonitorsPanel", () => {
     expect(api.getAllAlerts).toHaveBeenCalledWith(undefined, 100, "w1");
   });
 
-  it("puts open alerts and a monitor never proven under Needs you, with their buttons on the row", async () => {
+  it("puts open alerts and a monitor never proven in the page's words, with their buttons on the row", async () => {
     serve();
     panel();
     const open = await screen.findByTestId("needs-open");
+    expect(screen.getByTestId("monitor-needs")).toHaveAccessibleName("Open alerts, and rules not proven to fire");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     expect(open).toHaveTextContent("Average Order Value · 3 open alerts");
     fireEvent.click(within(open).getByRole("button", { name: "Acknowledge all" }));
     await waitFor(() => expect(api.acknowledgeAlert).toHaveBeenCalledTimes(3));
@@ -208,12 +210,12 @@ describe("MonitorsPanel", () => {
     expect(api.getQueryHistory).toHaveBeenCalledWith("c1", 40, "__monitor__");
   });
 
-  it("says nothing needs the reader, in one line, when nothing does", async () => {
+  it("draws no section when nothing waits — the figures say every monitor fired and no alert is open", async () => {
     serve([]);
     api.getMonitorProof.mockImplementation(async (id: string) => PROOFS.m2 && { ...PROOFS.m2, monitor_id: id });
     panel();
-    await waitFor(() => expect(screen.getByTestId("monitor-needs"))
-      .toHaveTextContent("Nothing needs you · no open alert, and every monitor has been seen to fire"));
+    await waitFor(() => expect(screen.getByTestId("fig-proven")).toHaveTextContent("2 of 2"));
+    expect(screen.queryByTestId("monitor-needs")).toBeNull();
     expect(screen.getByTestId("fig-open")).toHaveTextContent("none has fired here yet");
     // nothing to picture: the figure already says it
     expect(screen.queryByTestId("monitor-alert-weeks")).toBeNull();

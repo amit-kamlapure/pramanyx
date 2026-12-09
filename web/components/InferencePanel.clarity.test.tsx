@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
  * Settings ▸ Models, redone to CLARITY (2026-10-12). Pinned: the figures read the SAVED binding (provider, roles
- * bound, fallback, keys); "Needs you" holds a provider with no key, a role with no model, a fallback that would be
- * skipped, and a bound model the ledger saw with no price — each with what resolves it — and says so when the
- * prices could not be checked. Three roles describing the same model say it once.
+ * bound, fallback, keys); "To set right" holds a provider with no key, a role with no model, a fallback that would be
+ * skipped, and a bound model the ledger saw with no price — each with what resolves it — and the page says so when the
+ * prices could not be checked. The one "Needs you" list says what waits; the page never says it again (audit R9). Three roles describing the same model say it once.
  */
 import { render, screen, waitFor, within } from "@/lib/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,14 +59,15 @@ describe("Settings ▸ Models", () => {
     expect(value("fig-keys")).toHaveTextContent("2 of 2");
   });
 
-  it("says nothing needs you when every role has a model and the provider a key", async () => {
+  it("draws nothing to set right when every role has a model and the provider a key", async () => {
     render(<InferencePanel />);
-    await waitFor(() => expect(screen.getByTestId("models-needs")).toHaveTextContent(
-      "Nothing needs you · every role has a model and the provider a key"));
-    expect(screen.getByTestId("models-needs")).toHaveAttribute("data-waiting", "false");
+    await waitFor(() => expect(value("fig-roles")).toHaveTextContent("3 of 3"));
+    await waitFor(() => expect(api.getUsageReport).toHaveBeenCalled());
+    expect(screen.queryByTestId("models-to-set-right")).toBeNull();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
   });
 
-  it("needs you for a provider with no key, a role with no model and a fallback with none", async () => {
+  it("lists a provider with no key, a role with no model and a fallback with none", async () => {
     api.getLlmConfig.mockResolvedValue(config({
       keys_set: { anthropic: false, openrouter: true }, keys_state: { anthropic: "unset", openrouter: "set" },
       models: { ...BOUND, narrator: "" }, models_set: { ...BOUND, narrator: "" },
@@ -74,6 +75,7 @@ describe("Settings ▸ Models", () => {
     }));
     render(<InferencePanel />);
     const key = await screen.findByTestId("needs-key");
+    expect(within(screen.getByTestId("models-to-set-right")).getByText("To set right")).toBeInTheDocument();
     expect(key).toHaveTextContent("Anthropic has no API key");
     expect(within(key).getByRole("button", { name: "Paste a key" })).toBeInTheDocument();
     expect(screen.getByTestId("needs-roles")).toHaveTextContent("1 role has no model · Narrator");
@@ -82,7 +84,7 @@ describe("Settings ▸ Models", () => {
     expect(value("fig-roles")).toHaveTextContent("2 of 3");
   });
 
-  it("needs you for a bound model the ledger saw with no price — its spend is unknown, not zero", async () => {
+  it("lists a bound model the ledger saw with no price — its spend is unknown, not zero", async () => {
     api.getUsageReport.mockResolvedValue(usage([
       { provider: "anthropic", model: "claude-haiku-5-5", calls: 40, unpriced_calls: 12 },
       { provider: "openrouter", model: "someone/else", calls: 9, unpriced_calls: 9 },   // not bound: Spend's business
@@ -98,7 +100,8 @@ describe("Settings ▸ Models", () => {
   it("says the prices were not checked when the ledger cannot be read", async () => {
     api.getUsageReport.mockRejectedValue(new Error("Failed to fetch usage report"));
     render(<InferencePanel />);
-    await waitFor(() => expect(screen.getByTestId("models-needs")).toHaveTextContent("prices not checked"));
+    await waitFor(() => expect(screen.getByTestId("models-prices-unchecked")).toHaveTextContent(
+      "Prices not checked · the usage ledger could not be read"));
   });
 
   it("says once what three roles bound to the same kind of model share", async () => {

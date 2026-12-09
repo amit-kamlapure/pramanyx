@@ -33,6 +33,10 @@ def quiet_sources(monkeypatch):
     monkeypatch.setattr(autos, "get_runs", lambda limit=500: [])
     monkeypatch.setattr(history, "list_investigations", lambda limit=200: [])
     monkeypatch.setattr(alerts, "list_events", lambda unacknowledged_only=True, limit=500: [])
+    # R9: the queues Now listed and the pages' own boxes are read into the one list too — empty here unless a test fills them
+    import pramanyx.record.needs_you_pages as pages
+    monkeypatch.setattr(pages, "decide_queues", lambda allowed: ([], []))
+    monkeypatch.setattr(pages, "page_rows", lambda scope: ([], []))
     return monkeypatch
 
 
@@ -93,7 +97,8 @@ def test_the_view_has_its_lanes_each_row_read_or_not_and_the_badge_counts_only_w
     quiet_sources.setattr(AT, "slow_parts", lambda scope, wait=False: ({"review_items": rows, "at": "2026-11-26T10:00"}, []))
     N.mark(ana, [f"{N.INBOX}:p1", "review:c1:framing_miss:b"])
     out = N.needs_you(NS(person=ana, connections={"c1": "theLook"}, workspace_id=None))
-    for_you, decide, alerts, review = out["lanes"]
+    for_you, decide, alerts, look_after, review = out["lanes"]
+    assert look_after["id"] == "look_after" and look_after["rows"] == []
     assert for_you["id"] == "for_you" and for_you["rows"] == []
     assert [r["id"] for r in decide["rows"]] == ["p1", "p2"], "a connection out of view is not listed"
     assert [r["read"] for r in decide["rows"]] == [True, False] and decide["unread"] == 1
@@ -150,7 +155,37 @@ def test_the_doors_answer_for_the_person_signed_in(quiet_sources):
     app.include_router(R.router)
     client = TestClient(app)
     view = client.get("/needs-you").json()
-    assert [lane["id"] for lane in view["lanes"]] == ["for_you", "decide", "alerts", "review"] and view["said"] == ["It is being read."]
-    assert client.get("/needs-you/count").json() == {"badge": 0, "lanes": {"for_you": 0, "decide": 0, "alerts": 0, "review": 0}}
+    assert [lane["id"] for lane in view["lanes"]] == ["for_you", "decide", "alerts", "look_after", "review"]
+    assert view["said"] == ["It is being read."]
+    assert client.get("/needs-you/count").json() == {
+        "badge": 0, "waiting": 0, "lanes": {"for_you": 0, "decide": 0, "alerts": 0, "look_after": 0, "review": 0}}
     assert client.post("/needs-you/read", json={"keys": ["monitor_alert:a1"]}).json() == {"marked": 1, "read": 1}
     assert set(N.read_marks(ana)) == {"monitor_alert:a1"}
+
+
+def test_one_count_the_queues_now_listed_and_the_pages_boxes_are_in_the_list_and_its_badge(quiet_sources):
+    """R9: one list, one count. A decision due (what Now listed) lands in To decide; a page's box (Evidence's unreviewed
+    claims) in To look after; the badge is every unopened row of the four lanes, and ``waiting`` all of them — the
+    number the list's head says. A row of a connection out of view is left out; a reader that failed is named."""
+    import pramanyx.record.needs_you_pages as pages
+    from pramanyx.discover import service as S
+    ana = _person()
+    due = pages.row("decision_due", "d1", "Raise prices?", tab="record", connection_id="c1", since="2026-12-01",
+                    layer="decisions", id="d1")
+    claims = {**pages.row("evidence_claims", "c1:abc", "80 claims no one has reviewed", tab="evidence",
+                          connection_id="c1", count=80, conn="c1"), "page": "evidence", "kind_words": "Claims"}
+    hidden = {**claims, "id": "c9:x", "connection_id": "c9"}
+    suite = {**claims, "source": "eval_suite", "id": "s1", "title": "Returns suite failed at its last run"}
+    quiet_sources.setattr(pages, "decide_queues", lambda allowed: ([due], ["departures_owed"]))
+    quiet_sources.setattr(pages, "page_rows", lambda scope: ([claims, hidden, suite], ["health"]))
+    quiet_sources.setattr(N, "monitor_alerts", lambda allowed, org_conns, scan: ([], True))
+    quiet_sources.setattr(S, "areas_in_view", lambda scope: {})
+    quiet_sources.setattr(AT, "slow_parts", lambda scope, wait=False: ({"review_items": [], "at": ""}, []))
+    N.mark(ana, ["evidence_claims:c1:abc"])
+    out = N.needs_you(NS(person=ana, connections={"c1": "theLook"}, workspace_id=None))
+    _, decide, _, look_after, _ = out["lanes"]
+    assert [r["source"] for r in decide["rows"]] == ["decision_due"] and decide["not_read"] == ["departures_owed"]
+    assert decide["rows"][0]["resolve"]["href"] == "?tab=record&layer=decisions&id=d1"
+    assert [r["id"] for r in look_after["rows"]] == ["c1:abc", "s1"], "a connection out of view is not listed"
+    assert [r["read"] for r in look_after["rows"]] == [True, False] and look_after["not_read"] == ["health"]
+    assert (out["badge"], out["waiting"]) == (2, 3)

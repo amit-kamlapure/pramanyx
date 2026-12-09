@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
  * Settings ▸ Access, redone to CLARITY (2026-10-12). Pinned: the figures row (who you are, the assignments, the
- * function groups, how much of the ledger carries a person), the two rules "Needs you" holds — no recorded call
- * carries a user; a function group has no members, with the button that opens it — and the one muted line when
- * neither holds. A role's permissions are behind its Details, not printed for every role.
+ * function groups, how much of the ledger carries a person), the two rules "Access to set up" holds — no recorded call
+ * carries a user; a function group has no members, with the button that opens it — and nothing drawn when neither
+ * holds (the one "Needs you" list says what waits; audit R9). A role's permissions are behind its Details, not printed for every role.
  */
 import { change, fireEvent, render, screen, waitFor, within } from "@/lib/testing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,9 +67,11 @@ describe("Settings ▸ Access", () => {
     expect(screen.getByTestId("fig-attributed")).toHaveTextContent("of 2,223 recorded calls");
   });
 
-  it("needs you for calls that carry no user, and for a group with no members — whose button opens it", async () => {
+  it("lists calls that carry no user, and a group with no members — whose button opens it", async () => {
     render(<RolesPanel />);
     const attribution = await screen.findByTestId("needs-attribution");
+    expect(within(screen.getByTestId("access-to-set-up")).getByText("Access to set up")).toBeInTheDocument();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
     expect(attribution).toHaveTextContent("No recorded call carries a user");
     expect(attribution).toHaveTextContent("Attribution starts once OIDC is configured");
     const empty = await screen.findByTestId("needs-empty-group");
@@ -81,12 +83,13 @@ describe("Settings ▸ Access", () => {
     expect(within(dialog).getByLabelText("Add a member to Supply chain")).toBeInTheDocument();
   });
 
-  it("says nothing needs you when calls carry people and every group has members", async () => {
+  it("draws nothing to set up when calls carry people and every group has members", async () => {
     api.getAdminUsers.mockResolvedValue(users({ coverage: 0.5, unattributed_calls: 1000 }));
     api.getGroupMembers.mockResolvedValue(["user:ana@corp"]);
     render(<RolesPanel />);
-    await waitFor(() => expect(screen.getByTestId("access-needs")).toHaveAttribute("data-waiting", "false"));
-    expect(screen.getByTestId("access-needs")).toHaveTextContent("Nothing needs you");
+    await waitFor(() => expect(screen.getByTestId("fig-attributed")).toHaveTextContent("50%"));
+    await waitFor(() => expect(api.getGroupMembers).toHaveBeenCalled());
+    expect(screen.queryByTestId("access-to-set-up")).toBeNull();
     expect(screen.queryByTestId("needs-attribution")).toBeNull();
     expect(screen.queryByTestId("needs-empty-group")).toBeNull();
   });

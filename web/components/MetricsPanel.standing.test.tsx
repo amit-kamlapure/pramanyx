@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The Metrics tab opens on where its metrics stand (CLARITY, 2026-10-12): four figures, then "Needs you" with a button
- * for each metric it is about, each button opening that metric's row on the view that fixes it.
+ * The Metrics tab opens on where its metrics stand (CLARITY, 2026-10-12): four figures, then what to review, fix or
+ * bind (a "Needs you" box until audit R9; the one list says they wait) with a button for each metric it is about, each button opening that metric's row on the view that fixes it.
  *
  * The user asked why LuxExperience's metrics "had not popped up": four of its eight approved metrics had no date
  * column, so none of them could be measured for a period, and nothing on the screen said so. These pin that it is said,
@@ -171,10 +171,12 @@ describe("the register (the Evidence → Action study's metric register, 2026-11
   });
 });
 
-describe("Needs you", () => {
+describe("To review, fix or bind", () => {
   it("lists a proposal first, then the approved metrics with no date, then the unbound industry metric", async () => {
     view(<MetricsPanel connId="c1" />);
     const needs = await screen.findByTestId("metrics-needs");
+    expect(needs).toHaveAccessibleName("To review, fix or bind");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     const kinds = within(needs).getAllByTestId(/^needs-/).map(el => el.getAttribute("data-testid"));
     expect(kinds).toEqual(["needs-review", "needs-no_date", "needs-not_bound"]);
     expect(within(needs).getByText("2 approved metrics can't be measured for a period")).toBeInTheDocument();
@@ -234,13 +236,12 @@ describe("Needs you", () => {
     expect(await within(dialog).findByTestId("bind-result")).toHaveTextContent("Bound and checked");
   });
 
-  it("is one muted line when nothing needs a person", async () => {
+  it("draws nothing when nothing needs a person", async () => {
     getMetrics.mockResolvedValue([metric({ name: "aov", label: "Average Order Value", ...dated })]);
     getMetricCatalogue.mockResolvedValue({ connection_id: "c1", metrics: [row({ name: "aov", label: "Average Order Value" })], counts: { total: 1 } });
     view(<MetricsPanel connId="c1" />);
-    const needs = await screen.findByTestId("metrics-needs");
-    expect(needs).toHaveAttribute("data-waiting", "false");
-    expect(needs).toHaveTextContent("Nothing needs you");
+    await screen.findByTestId("metrics-figures");
+    expect(screen.queryByTestId("metrics-needs")).toBeNull();
   });
 });
 
@@ -279,11 +280,12 @@ describe("a read that failed says so", () => {
     expect(screen.queryByTestId("needs-no_date")).not.toBeInTheDocument();
   });
 
-  it("the definitions, with nothing else waiting: Needs you says why it is quiet", async () => {
+  it("the definitions, with nothing else waiting: the figure says why nothing is listed", async () => {
     getMetrics.mockRejectedValue(new Error("down"));
     getMetricCatalogue.mockResolvedValue({ connection_id: "c1", metrics: [row({ name: "aov", label: "Average Order Value" })], counts: { total: 1 } });
     view(<MetricsPanel connId="c1" />);
-    expect(await screen.findByTestId("metrics-needs")).toHaveTextContent("the definitions could not be read");
+    expect(await screen.findByTestId("fig-unmeasured")).toHaveTextContent("the definitions could not be read");
+    expect(screen.queryByTestId("metrics-needs")).toBeNull();
   });
 });
 

@@ -2082,9 +2082,19 @@ async def get_health_scorecard(conn_id: str):
 
     loop = asyncio.get_running_loop()
     try:
-        return await loop.run_in_executor(None, _work)
+        results = await loop.run_in_executor(None, _work)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    # The one "Needs you" list reads the scorecard a person last asked for here — it never runs the warehouse on its own
+    # (audit R9: a read never builds, and nobody asked for those queries).
+    from pramanyx.org.context import current_org_id
+    from pramanyx.util.time import now_iso_z
+    SCORED[(current_org_id() or "", conn_id)] = (now_iso_z(), results)
+    return results
+
+
+#: The newest scorecard this API made per (organisation, connection), and when — what the "Needs you" list reads.
+SCORED: dict[tuple[str, str], tuple[str, list[dict]]] = {}
 
 
 # ── Playbook ──────────────────────────────────────────────────────────────────
@@ -2201,3 +2211,8 @@ def metric_enforcement_rate(connection_id: str = "", limit: int = 500):
         "enforcement_rate": round(enforced / total, 3) if total else None,
         "drift_by_metric": drift_metrics,
     }
+
+# Promoted for the one "Needs you" list's page readers (`pramanyx/waiting_pages/`, audit R9): the same rule the page uses, read
+# by its public name rather than reached into.
+declared_schema = _declared_schema
+figure_check = _figure_check

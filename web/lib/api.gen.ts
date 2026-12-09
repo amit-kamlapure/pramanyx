@@ -151,6 +151,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/access/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invites
+         * @description Every invite with its state (open · used · withdrawn · expired), and whether sign-in is on — with no identity
+         *     provider an invite cannot be made, and ``said`` says why.
+         */
+        get: operations["list_invites_access_invites_get"];
+        put?: never;
+        /**
+         * Make Invite
+         * @description A one-time invite for a role. Its ``code`` is returned this once — the maker hands the link on; the platform
+         *     sends nothing. Refused (409) while sign-in is off.
+         */
+        post: operations["make_invite_access_invites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/invites/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Invite
+         * @description Redeem an invite for the person signed in: the role is theirs. Never for anyone else — the person comes from
+         *     sign-in, never from the body.
+         */
+        post: operations["accept_invite_access_invites_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/invites/{invite_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw Invite */
+        post: operations["withdraw_invite_access_invites__invite_id__withdraw_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/access/route": {
         parameters: {
             query?: never;
@@ -13906,8 +13970,10 @@ export interface paths {
         /**
          * Get Needs You
          * @description What waits on this person across the connections in view: ``lanes`` — to decide (staged proposals, automation
-         *     approvals, paused deep runs, automations that cannot dispatch), alerts (monitor and agent), the knowledge review by
-         *     Area — each row with ``key`` and ``read``; ``badge``, what this person has not opened that is theirs to act on.
+         *     approvals, paused deep runs, automations that cannot dispatch, decisions and inquiries due, sends owed), alerts
+         *     (monitor and agent), what the platform's pages hold to look after, the knowledge review by Area — each row with
+         *     ``key`` and ``read``; ``badge``, what this person has not opened that is theirs to act on (the one count); ``waiting``,
+         *     how many wait in all.
          */
         get: operations["get_needs_you_needs_you_get"];
         put?: never;
@@ -19665,6 +19731,29 @@ export interface paths {
          *     path (`spec.filters[0].op`), not as a re-indented JSON blob.
          */
         get: operations["saved_query_version_diff_saved_queries__query_id__versions__version__diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Schedules
+         * @description Everything that runs by itself on the connections in view: ``items`` — each with ``kind``, ``state`` and
+         *     ``state_words`` (on · paused · off · failed · muted · ended), ``said`` (when, in words, its clock named),
+         *     ``next_run`` (UTC), its last run and where it goes, and ``edit`` — the page it is changed on; ``counts`` by kind;
+         *     ``not_read``, what could not be read.
+         */
+        get: operations["get_schedules_schedules_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28468,6 +28557,11 @@ export interface components {
              */
             why: string;
         };
+        /** _Accept */
+        _Accept: {
+            /** Code */
+            code: string;
+        };
         /** _ActionOverride */
         _ActionOverride: {
             /** Business Rules Enforced */
@@ -29211,6 +29305,20 @@ export interface components {
         _LinkName: {
             /** Name */
             name: string;
+        };
+        /** _Make */
+        _Make: {
+            /**
+             * Note
+             * @description Who it is for, in the maker's words — kept with it.
+             * @default
+             */
+            note: string;
+            /**
+             * Role
+             * @description viewer · analyst (shown as Editor) · owner
+             */
+            role: string;
         };
         /** _MeasureDef */
         _MeasureDef: {
@@ -29956,6 +30064,11 @@ export interface components {
              * @default
              */
             file_format: string;
+            /**
+             * First Copy Now
+             * @default false
+             */
+            first_copy_now: boolean;
             /** Name */
             name: string;
             /**
@@ -30685,6 +30798,131 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_invites_access_invites_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    make_invite_access_invites_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_Make"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_invite_access_invites_accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_Accept"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_invite_access_invites__invite_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -63487,6 +63725,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_schedules_schedules_get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

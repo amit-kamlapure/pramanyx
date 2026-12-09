@@ -14,7 +14,7 @@
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { Card, Chip, Empty, Facts, Figure, Figures, Label, MUTED, NUM, NeedsYou, NotSet, ONE_LINE, Page, ROW, RULE } from "@/components/clarity/kit";
+import { Card, Chip, Empty, Facts, Figure, Figures, Label, MUTED, NUM, NotSet, ONE_LINE, Page, ROW, RULE, ToActOn } from "@/components/clarity/kit";
 import { FoldLine, GroupHead, Sql, ToolsMenu, rowButtonStyle } from "@/components/semantic/parts";
 import { AdoptProposals } from "@/components/semantic/AdoptProposals";
 import { CoverageCard } from "@/components/semantic/CoverageCard";
@@ -307,7 +307,7 @@ function DateColumnPicker({ value, onChange, candidates, label, placeholder }: {
 
 function DatesSection({ metric, proposals, onChanged, startEditing = false, onEditSql, draftSql }: {
   metric: Metric; proposals: MetricProposals | null; onChanged: () => void;
-  /** Open straight on the form — the door from "Needs you" for a metric with no date column. */
+  /** Open straight on the form — the door from "To review, fix or bind" for a metric with no date column. */
   startEditing?: boolean;
   /** Open the definition's SQL — where a date one join away is made usable, by reading its table. */
   onEditSql?: () => void;
@@ -737,7 +737,7 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
   }, [wantsSource, connId]);
   // Binding a package's roles, here rather than in Settings (2026-10-13): the package and the metrics that read it.
   const [binding, setBinding] = useState<{ packId: string; rows: Placed[] } | null>(null);
-  /** Opened from "Needs you" to set a date: the Dates view opens on its form. */
+  /** Opened from "To review, fix or bind" to set a date: the Dates view opens on its form. */
   const [datesEditing, setDatesEditing] = useState(false);
 
   // validation / freshness state
@@ -823,7 +823,7 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
   const [materialising, setMaterialising] = useState<string | null>(null);
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [unfolded, setUnfolded] = useState<Record<string, boolean>>({});
-  /** A row opened from "Needs you" is scrolled to once it is open. */
+  /** A row opened from "To review, fix or bind" is scrolled to once it is open. */
   const [scrollTo, setScrollTo] = useState<string | null>(null);
   useEffect(() => {
     if (!scrollTo) return;
@@ -1479,14 +1479,15 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
                 : "none recorded"} />
           </Figures>
 
-          <NeedsYou testId="metrics-needs"
-            empty={`Nothing needs you${registryError ? " · the definitions could not be read, so their dates are not checked" : ""}`}>
+          {/* In the one list too (audit R9); here in the page's words, each kind with the buttons that settle it. A registry
+              that could not be read is said on the "Can't be measured" figure. */}
+          <ToActOn title="To review, fix or bind" testId="metrics-needs">
             {withUniqueKeys(waiting, n => n.kind).map(([key, n]) => (
               <NeedsGroup key={key} need={n}
                 onOpen={(p, tab, editDates) => open(p, tab, { editDates, scroll: true })}
                 onBind={(packId, rows) => setBinding({ packId, rows })} />
             ))}
-          </NeedsYou>
+          </ToActOn>
         </>
       )}
 

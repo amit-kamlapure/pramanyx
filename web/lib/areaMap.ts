@@ -132,7 +132,7 @@ export const KIND_TONE: Record<FanKind, string> = {
   metric: "var(--blue4)", definition: "var(--vio4)", certified: "var(--grn4)", trusted_query: "var(--cyn4)",
   learned: "var(--amb4)",
   dashboard: "var(--red4)", canvas: "var(--vio3)", agent: "var(--cyn3)", schedule: "var(--blue3)", document: "var(--amb3)",
-  sheet: "var(--grn3)", table: "var(--t2)",
+  sheet: "var(--grn3)", table: "var(--t2)", saved_query: "var(--cyn3)",
 };
 
 /** The Areas' colours, one each, the same every time; what sits in no Area stays neutral. */
@@ -152,7 +152,7 @@ export function tint(tone: string, pct = 14, over = "var(--bg-2)"): string {
 
 /** The order an Area fans out in — the plan's: what people defined and certified first, then the rest. */
 const FAN_ORDER: FanKind[] = ["metric", "definition", "certified", "learned", "trusted_query", "dashboard", "canvas",
-  "agent", "document", "sheet", "schedule", "table"];
+  "agent", "document", "sheet", "saved_query", "schedule", "table"];
 
 /** What a review row is, in the plan's words (§3.4) — by where it came from; the order the filters are offered in. */
 export const REVIEW_WORDS: [string, string[]][] = [

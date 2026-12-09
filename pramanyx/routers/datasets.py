@@ -298,3 +298,8 @@ def put_off(conn_id: str, req: OffRequest):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     return {"ok": True, "off": e.to_dict()}
+
+# Promoted for the one "Needs you" list's page readers (`pramanyx/waiting_pages/`, audit R9): the same rule the page uses, read
+# by its public name rather than reached into.
+DATASETS_KEPT = _DATASETS_KEPT
+schemas_of = _schemas_of

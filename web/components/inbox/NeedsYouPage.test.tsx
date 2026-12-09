@@ -19,7 +19,7 @@ import { STAGED_CHANGE, type NeedsYou } from "@/lib/needsYou";
 import { fireEvent, render, screen, waitFor, within } from "@/lib/testing";
 
 const VIEW: NeedsYou = {
-  person: "user:ana", badge: 3, said: [],
+  person: "user:ana", badge: 4, waiting: 6, said: [],
   lanes: [
     { id: "for_you", title: "For you", count: 0, unread: 0, not_read: [], rows: [] },
     { id: "decide", title: "To decide", count: 2, unread: 1, not_read: [], rows: [
@@ -31,6 +31,12 @@ const VIEW: NeedsYou = {
     { id: "alerts", title: "Alerts", count: 1, unread: 1, not_read: [], rows: [
       { source: "monitor_alert", id: "a1", title: "Revenue watch: dropped 12%", connection_id: "c1", connection_name: "theLook",
         since: null, waiting_ms: 60_000, severity: "critical", resolve: { monitor_id: "m1" }, lane: "alerts", key: "monitor_alert:a1", read: false },
+    ] },
+    { id: "look_after", title: "To look after", count: 1, unread: 1, not_read: ["health"], rows: [
+      { source: "evidence_claims", id: "c1:abc", title: "80 claims no one has reviewed", connection_id: "c1", connection_name: "theLook",
+        since: null, waiting_ms: null, count: 80, page: "evidence", kind_words: "Claims to review", line: "Evidence keeps them",
+        resolve: { surface: "page", tab: "evidence", href: "?tab=evidence&conn=c1" }, lane: "look_after",
+        key: "evidence_claims:c1:abc", read: false },
     ] },
     { id: "review", title: "Knowledge review", count: 3, unread: 3, mine: 2, mine_unread: 1, unplaced: 1, read_at: null, not_read: [],
       areas: [
@@ -127,13 +133,32 @@ describe("the answer to your own ask", () => {
   });
 });
 
+describe("the Inbox: what the platform's pages hold (R9 — the boxes moved here)", () => {
+  it("lists a page's row with its kind and count, says a source not read, and opens the page that settles it", async () => {
+    serve();
+    shell();
+    fireEvent.click(await screen.findByTestId("needs-lane-look_after"));
+    const card = screen.getByTestId("needs-card-look_after");
+    expect(card).toHaveTextContent("Not read: health.");
+    const row = within(card).getByTestId("needs-row");
+    expect(row).toHaveTextContent("80 claims no one has reviewed");
+    expect(row).toHaveTextContent("Evidence keeps them · Claims to review · theLook");
+    fireEvent.click(within(row).getByRole("link"));
+    const opened = await screen.findByTestId("needs-open");
+    expect(opened).toHaveTextContent("How many80");
+    expect(within(opened).getByTestId("needs-open-page")).toHaveTextContent("Open where it is settled");
+  });
+});
+
 describe("the Inbox: what waits on you", () => {
   it("lists its lanes with what you have not opened, and a lane's rows as Discover's rows, unread in bold", async () => {
     serve();
     shell();
     const lanes = await screen.findByRole("tablist", { name: "Lanes" });
-    expect(within(lanes).getAllByRole("tab").map((t) => t.textContent)).toEqual(["For you0", "To decide1", "Alerts1", "Recommendations",
-      "Knowledge review1"]);
+    expect(within(lanes).getAllByRole("tab").map((t) => t.textContent)).toEqual(["For you0", "To decide1", "Alerts1", "To look after1",
+      "Recommendations", "Knowledge review1"]);
+    // the one count, in the words Home and Now say it — its first number is the rail's badge (R9)
+    expect(screen.getByTestId("needs-count")).toHaveTextContent("Needs you · 4 not opened · 6 waiting");
     expect(screen.getAllByTestId("needs-row").map((r) => r.textContent)).toEqual([
       "send_report: the weekly reportStaged change · theLook · waiting 5 h",
       "Why did revenue fall?Paused deep analysis · theLook",

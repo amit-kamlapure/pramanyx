@@ -31,7 +31,7 @@ import { openInApp } from "@/lib/addressOnce";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type ItemType = "command" | "action" | "investigation" | "table" | "canvas" | "object" | "spotlight";
+type ItemType = "command" | "action" | "investigation" | "saved" | "table" | "canvas" | "object" | "spotlight";
 
 interface PaletteItem {
   id: string;
@@ -51,11 +51,12 @@ interface PaletteItem {
 }
 
 // Section header order and display names
-const SECTION_ORDER: ItemType[] = ["command", "action", "investigation", "table", "canvas", "object", "spotlight"];
+const SECTION_ORDER: ItemType[] = ["command", "action", "investigation", "saved", "table", "canvas", "object", "spotlight"];
 const SECTION_LABELS: Record<ItemType, string> = {
   command:       "Commands",
   action:        "Navigation",
   investigation: "Recent Agent runs",
+  saved:         "Saved queries",
   table:         "Tables",
   canvas:        "Canvases",
   object:        "Objects",
@@ -185,7 +186,7 @@ export function GlobalCommands({ onNavigate, onGoToChat, onAddSource }: {
     { id: "cmd-ask",         label: "Ask a question",     sublabel: "Start a new Agent run",       icon: "spark",    accent: "var(--blue3)", keywords: "new chat investigate ask question analyze", run: () => chatRef.current() },
     { id: "cmd-new-canvas",  label: "New Data Canvas",    sublabel: "Create or browse Data Canvases",  icon: "canvas",   accent: "var(--blue3)", keywords: "create canvas new workspace",             run: () => navRef.current("canvases") },
     { id: "cmd-new-monitor", label: "New monitor",        sublabel: "Watch a metric for threshold, drift or staleness", icon: "activity", accent: "var(--grn3)", keywords: "create alert watch threshold notify", run: () => navRef.current("monitors") },
-    { id: "cmd-new-query",   label: "Build a query",      sublabel: "Open the visual Query Builder",   icon: "builder",  accent: "var(--t2)",    keywords: "sql query builder new compose",           run: () => navRef.current("builder") },
+    { id: "cmd-new-query",   label: "Build a query",      sublabel: "Open the SQL Editor to build a query visually",   icon: "builder",  accent: "var(--t2)",    keywords: "sql query builder new compose",           run: () => navRef.current("builder") },
     { id: "cmd-add-source",  label: "Add a data source",  sublabel: "Connect or upload data",          icon: "plug",     accent: "var(--grn3)", keywords: "connect connection upload csv source database", run: () => { (addRef.current ?? (() => navRef.current("catalog")))(); } },
   ], []);
 
@@ -246,6 +247,8 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
   const [investigations, setInvestigations] = useState<Array<{ id: string; question: string; started_at: string; status: string;
     kind?: string; connection_id?: string; canvas_id?: string | null; handed_to?: string }>>([]);
   const [tables, setTables] = useState<Array<{ name: string; row_count: string }>>([]);
+  // Audit R9: a query saved in the SQL Editor is found here by its name — it was not, even by its exact name.
+  const [saved, setSaved] = useState<Array<{ id: string; name: string; connection_id: string; updated_at: string }>>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef  = useRef<HTMLDivElement>(null);
   const commands = useCommands();   // contextual + global action verbs (registry)
@@ -263,6 +266,12 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     // default on every plain open.
     const seeded = consumePendingAsk();
     if (seeded.question) setTimeout(() => askRef.current(seeded.question, seeded.focus), 0);
+
+    // The saved queries on this connection, by name (the SQL Editor's own list, `GET /saved-queries`)
+    fetch(`${getApiBase()}/saved-queries${selectedConn ? `?connection_id=${encodeURIComponent(selectedConn)}` : ""}`)
+      .then(r => (r.ok ? r.json() : []))
+      .then(d => setSaved(Array.isArray(d) ? d : []))
+      .catch(() => setSaved([]));
 
     // Fetch recent investigations
     fetch(`${getApiBase()}/investigations`)
@@ -469,9 +478,19 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
       onSelect: () => onGoToChat(`Tell me about the ${t.name} table`),
     }));
 
-    return [...cmdItems, ...navItems, ...invItems, ...tableItems];
+    const savedItems: PaletteItem[] = saved.map(q => ({
+      id: `saved-${q.id}`,
+      label: q.name,
+      sublabel: `Saved query${q.updated_at ? ` · ${timeAgo(q.updated_at).replace(/^(\d+[mhd])$/, "$1 ago")}` : ""}`,
+      type: "saved" as ItemType,
+      icon: "builder",
+      accent: "var(--cyn3)",
+      onSelect: () => openInApp(`/?${new URLSearchParams({ tab: "builder", conn: q.connection_id, query: q.id })}`),
+    }));
+
+    return [...cmdItems, ...navItems, ...invItems, ...savedItems, ...tableItems];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commands, investigations, tables]);
+  }, [commands, investigations, tables, saved]);
 
   // ── Fuse fuzzy search ─────────────────────────────────────────────────────
 

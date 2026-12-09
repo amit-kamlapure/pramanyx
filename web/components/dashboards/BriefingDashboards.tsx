@@ -1825,7 +1825,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           {certMark && <DropdownMenu.Item data-testid="dashboard-certify" onSelect={() => setCertifying(n => n + 1)}>Certify or deprecate…</DropdownMenu.Item>}
           <DropdownMenu.Item data-testid="dashboard-read-again" disabled={busy || reading} onSelect={reload}>Read again</DropdownMenu.Item>
           <DropdownMenu.Item data-testid="dashboard-subscribe-open" disabled={!(kept?.published_to?.length)} onSelect={() => setSubscribing(true)}>
-            {(kept?.published_to?.length ?? 0) > 0 ? "Subscribe…" : "Subscribe… (publish it first)"}
+            {/* Said plainly (audit R9): a subscription sends what its readers read — the published version. */}
+            {(kept?.published_to?.length ?? 0) > 0 ? "Subscribe…" : "Subscribe… — publish it first: a subscription sends the published version"}
           </DropdownMenu.Item>
           <DropdownMenu.Item data-testid="dashboard-export" onSelect={() => { if (data) void exportToFile(connectionId, openId); }}>Export as JSON</DropdownMenu.Item>
           <DropdownMenu.Separator />

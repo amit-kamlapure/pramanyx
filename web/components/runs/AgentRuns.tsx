@@ -17,7 +17,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { CARD, Chip, Dot, Empty, Figure, Label, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE, Tally }
+import { CARD, Chip, Dot, Empty, Figure, Label, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, Tally, ToActOn }
   from "@/components/clarity/kit";
 import { ChromeToolbar, useInShell } from "@/components/shell/PageChrome";
 import { InspectorFacts, useInspector } from "@/components/shell/Inspector";
@@ -351,8 +351,9 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
         </div>
       )}
 
+      {/* In the one list too (audit R9): an unfinished question under "To look after", a paused run under "To decide". */}
       {waiting.length > 0 && (
-        <NeedsYou testId="runs-needs" right={more
+        <ToActOn title="Didn't finish, or waiting at a step" testId="runs-needs" right={more
           ? `${countNoun(waiting.length, "question")} in the newest ${formatCount(all.length)} read`
           : countNoun(waiting.length, "question")}>
           {waiting.map(g => {
@@ -375,7 +376,7 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
                 </>} />
             );
           })}
-        </NeedsYou>
+        </ToActOn>
       )}
 
       {/* the register's search and filters: inside the app, the page's toolbar row; on its own, the card's head */}

@@ -439,10 +439,10 @@ export function SourcePanel({
                 variant="link"
                 size="xs"
                 onClick={() => openInQuery?.({ sql, mode: "sql" })}
-                title="Open this query in the Query Builder"
+                title="Open this query in the SQL Editor"
                 className="h-auto gap-1 px-0 aug-fs-xs text-blue-400 hover:text-blue-300"
               >
-                Explore with Query Builder
+                Open in the SQL Editor
                 <Icon name="next" size={16} />
               </Button>
             )}

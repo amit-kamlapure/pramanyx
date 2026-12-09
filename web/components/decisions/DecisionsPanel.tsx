@@ -35,7 +35,7 @@ import {
   type Actor, type ListColumn,
 } from "@/components/record/kit";
 import {
-  Chip, Dot, Figure, Tally, NUM, NeedsRow, NeedsYou, Page as ClarityPage,
+  Chip, Dot, Figure, Tally, NUM, Page as ClarityPage,
 } from "@/components/clarity/kit";
 import { chosenWords, countBy, dateWords, distanceWords, shortLabel, whenWords } from "@/components/record/words";
 import { StatusChip, type ChipHue } from "@/components/brief/StatusChip";
@@ -318,8 +318,8 @@ const SOURCE_SHORT: Record<string, string> = {
 };
 const REVIEW_DOT: Record<string, "amber" | "grey" | "green"> = { due: "amber", waiting: "grey", reviewed: "green" };
 
-/** Figures → Needs you → the list: how many, which are due for a review or reopened (with the button that answers
- *  them), whether they can be scored at all, and every decision as one row. */
+/** Figures → the list: how many, whether they can be scored at all, and every decision as one row — a review due or a
+ *  decision reopened marked on its own row (the one list says they wait, audit R9). */
 function DecisionOverview({ all, connections, onOpen, onDeclare }: {
   all: Decision[]; connections: Connection[]; onOpen: (id: string) => void; onDeclare: () => void;
 }) {
@@ -328,7 +328,6 @@ function DecisionOverview({ all, connections, onOpen, onDeclare }: {
   const rows = useMemo(() => all.filter(d => filter === "all" || reviewState(d) === filter), [all, filter]);
   const due = all.filter(d => reviewState(d) === "due");
   const reviewed = all.filter(d => reviewState(d) === "reviewed");
-  const reopened = all.filter(d => d.reopened_by && reviewState(d) !== "due");
   const next = all.filter(d => reviewState(d) === "waiting" && d.review_on).map(d => d.review_on).sort()[0] ?? "";
   const oldestDue = due.map(d => d.review_on).sort()[0] ?? "";
   const withExpectation = all.filter(d => d.expectation_claim).length;
@@ -379,23 +378,8 @@ function DecisionOverview({ all, connections, onOpen, onDeclare }: {
             : <Chip title={notes.join(" · ") || undefined}>{`${formatCount(all.length - withExpectation)} cannot be scored`}</Chip>} />
       </Tally>
 
-      <NeedsYou testId="decision-needs" empty="Nothing needs you">
-        {[
-          ...due.map(d => (
-            <NeedsRow key={`due-${d.id}`} testId="needs-dec-due"
-              title={`${label(d)} · review due since ${dateWords(d.review_on)}`}
-              detail={`${chosenWords(d)} by ${whoLabel(d.decided_by, me)} on ${dateWords(d.decided_at)}`}
-              actions={<Button size="xs" variant="secondary" onClick={() => onOpen(d.id)}>Review</Button>} />
-          )),
-          ...reopened.map(d => (
-            <NeedsRow key={`reopened-${d.id}`} testId="needs-dec-reopened"
-              title={`${label(d)} · reopened`}
-              detail="A claim it relied on was restated; a person has not answered yet"
-              actions={<Button size="xs" variant="secondary" onClick={() => onOpen(d.id)}>Open</Button>} />
-          )),
-        ]}
-      </NeedsYou>
-
+      {/* What waits here — a review that came due, a decision reopened — is in the one list (audit R9); each is a row
+          below, marked, and opens on its row. */}
       <ListCard<Decision> label="Decisions" name="decisions" testId="decision-list" rows={rows} rowKey={d => d.id}
         columns={columns}
         tools={<>

@@ -1,7 +1,7 @@
 "use client";
 /**
  * Monitors — redone to `pramanyx-v2/CLARITY.md` (2026-10-12): four figures (how many, open alerts, proven to fire,
- * checks a day), then what needs a person — open alerts, monitors never proven to fire — then the alerts over twelve
+ * checks a day), then what waits on a person — open alerts, monitors never proven to fire — then the alerts over twelve
  * weeks, then the monitors; identical alerts fold into one row with a count.
  *
  * Redone again to the Evidence → Action study's observability (§14.3, 2026-11-10): the monitors are a register — On ·
@@ -63,7 +63,7 @@ import {
   scheduleMix, scheduleWords, short, type AlertGroup, type ProofState,
 } from "@/lib/monitorSummary";
 import {
-  CARD, Chip, Columns, Dot, Empty, Figure, Figures, Label, MUTED, NeedsRow, NeedsYou, NUM, ONE_LINE, Page, ROW, RULE, type Tone,
+  CARD, Chip, Columns, Dot, Empty, Figure, Figures, Label, MUTED, NeedsRow, NUM, ONE_LINE, Page, ROW, RULE, ToActOn, type Tone,
 } from "@/components/clarity/kit";
 import { askConfirm } from "@/components/ui/confirm";
 
@@ -436,7 +436,7 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
   );
 }
 
-// ── The overview: figures, Needs you, the picture, the list ───────────────────
+// ── The overview: figures, what to act on, the picture, the list ───────────────────
 
 function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, checking, runResult, openRows, onToggleRow, onAck,
   onSeeAlerts, onCheckRules, onEdit, onDelete, onRun, onToggle, onProofChanged, connId }: {
@@ -521,9 +521,8 @@ function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, che
           sub={on.length ? `${scheduleMix(on)}${known.length < on.length ? " · not all counted" : ""}` : "every monitor is off"} />
       </Figures>
 
-      <NeedsYou testId="monitor-needs" empty={read.length < monitors.length || unread.length
-        ? "Nothing needs you · no open alert"
-        : "Nothing needs you · no open alert, and every monitor has been seen to fire"}>
+      {/* In the one list too (audit R9): an open alert under "Alerts", an unproven rule under "To look after". */}
+      <ToActOn title="Open alerts, and rules not proven to fire" testId="monitor-needs">
         {[
           ...[...openByMonitor.entries()].map(([id, open]) => (
             <NeedsRow key={`open-${id}`} testId="needs-open"
@@ -551,7 +550,7 @@ function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, che
               actions={<Button size="xs" variant="secondary" onClick={() => onEdit(m)}>Edit</Button>} />
           )),
         ]}
-      </NeedsYou>
+      </ToActOn>
 
       {/* The picture appears when there is something to picture: with no alert in the twelve weeks, the figure above
           already says when the last one fired, or that none has. */}

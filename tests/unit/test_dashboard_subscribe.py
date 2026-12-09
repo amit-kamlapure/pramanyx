@@ -153,3 +153,24 @@ def test_an_address_is_held_to_its_shape(kw, says):
     with pytest.raises(HTTPException) as got:
         briefs._validate_destination(_body(**kw))
     assert says in got.value.detail
+
+
+def test_a_new_subscription_waits_for_its_first_time_unless_a_first_copy_is_asked_now():
+    """Audit R9: a new subscription had no previous run, so the heartbeat sent it on its next tick — while the app's
+    dialog said "the first send goes at its next time". Made, it now waits for its first scheduled time (the heartbeat's
+    own check mark, written as it is made); asked to, it sends a first copy at the next tick."""
+    import uuid
+    from datetime import datetime, timezone
+
+    from pramanyx.automations.adopt import subscription_as_automation
+    from pramanyx.automations.engine import _schedule_fired
+    now = datetime.now(timezone.utc)
+    waits = _sub(id=f"r9w{uuid.uuid4().hex[:6]}", send_cron="0 9 * * 1")
+    sends = _sub(id=f"r9n{uuid.uuid4().hex[:6]}", send_cron="0 9 * * 1")
+    said = briefs._first_send(waits, False)
+    assert said["first_copy_now"] is False and said["first_send_at"].endswith("T09:00:00Z")
+    assert datetime.strptime(said["first_send_at"], "%Y-%m-%dT%H:%M:%SZ").weekday() == 0      # a Monday
+    assert briefs._first_send(sends, True) == {"first_copy_now": True, "first_send_at": ""}
+    wait_auto, send_auto = subscription_as_automation(waits), subscription_as_automation(sends)
+    assert _schedule_fired(wait_auto.conditions[0], wait_auto, now)[0] is False, "made, it waits for Monday 09:00"
+    assert _schedule_fired(send_auto.conditions[0], send_auto, now)[0] is True, "asked now, the next tick sends it"

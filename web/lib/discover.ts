@@ -14,7 +14,7 @@ import { formatCount, relTime } from "@/lib/format";
 import { getActiveWorkspace } from "@/lib/workspace";
 
 export const KINDS = ["metric", "table", "definition", "dashboard", "canvas", "agent", "schedule", "document", "sheet",
-  "trusted_query"] as const;
+  "trusted_query", "saved_query"] as const;
 export type DiscoverKind = (typeof KINDS)[number];
 
 /** Each kind's name, one and many, as a row and a count say it. */
@@ -22,19 +22,20 @@ export const KIND_WORDS: Record<DiscoverKind, [string, string]> = {
   metric: ["metric", "metrics"], table: ["table", "tables"], definition: ["Definition", "Definitions"],
   dashboard: ["dashboard", "dashboards"], canvas: ["Data Canvas", "Data Canvases"], agent: ["agent", "agents"],
   schedule: ["schedule", "schedules"], document: ["document", "documents"], sheet: ["spreadsheet", "spreadsheets"],
-  trusted_query: ["trusted query", "trusted queries"],
+  trusted_query: ["trusted query", "trusted queries"], saved_query: ["saved query", "saved queries"],
 };
 
 /** Each kind's section title, as the server names it (`discover/items.TITLES`). */
 export const KIND_TITLES: Record<DiscoverKind, string> = {
   metric: "Metrics", table: "Tables", definition: "Definitions", dashboard: "Dashboards", canvas: "Data Canvases",
   agent: "Agents", schedule: "Schedules", document: "Documents", sheet: "Spreadsheets", trusted_query: "Trusted queries",
+  saved_query: "Saved queries",
 };
 
 /** Each kind's glyph — the one its page has in the rail where it has one. */
 export const KIND_ICON: Record<DiscoverKind, IconName> = {
   metric: "metric", table: "table", definition: "words", dashboard: "gauge", canvas: "canvas", agent: "agents",
-  schedule: "clock", document: "folder", sheet: "viewgrid", trusted_query: "sql",
+  schedule: "clock", document: "folder", sheet: "viewgrid", trusted_query: "sql", saved_query: "builder",
 };
 
 export interface Certification { status: string; why?: string; by?: string; at?: string }

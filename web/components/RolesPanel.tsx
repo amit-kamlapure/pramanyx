@@ -14,7 +14,7 @@ import {
   type AdminUsers, type MyAccess, type RoleInfo, type RoleAssignment,
   type GroupsCatalogue, type LevelGrant, type ActionTrigger,
 } from "@/lib/api";
-import { Card, Chip, Empty, Figure, Figures, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, ROW, RULE } from "@/components/clarity/kit";
+import { Card, Chip, Empty, Figure, Figures, MUTED, NUM, NeedsRow, ONE_LINE, ROW, RULE, ToActOn } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icon";
@@ -62,7 +62,7 @@ export function RolesPanel() {
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [members, setMembers] = useState<string[] | null>(null);
   const [grants, setGrants] = useState<LevelGrant[] | null>(null);
-  // How many members each function group has — read for the figures and "Needs you"; null where the reader may not
+  // How many members each function group has — read for the figures and what to set up; null where the reader may not
   // see them (members are visible to role administrators only).
   const [memberCounts, setMemberCounts] = useState<Record<string, number | null>>({});
   const [newGroupId, setNewGroupId] = useState("");
@@ -286,7 +286,9 @@ export function RolesPanel() {
           sub={!au ? "not measured" : au.total_calls > 0 ? `of ${formatCount(au.total_calls)} recorded calls` : "no calls recorded yet"} />
       </Figures>
 
-      <NeedsYou testId="access-needs" empty="Nothing needs you · every call carries a person and every group has members">
+      {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
+          here they are with Add members (audit R9). */}
+      <ToActOn testId="access-to-set-up" title="Access to set up">
         {[
           noOneAttributed && (
             <NeedsRow key="attribution" testId="needs-attribution"
@@ -301,7 +303,7 @@ export function RolesPanel() {
               actions={<Button size="xs" variant="secondary" onClick={() => openFromNeeds(g.id)}>Add members</Button>} />
           )),
         ]}
-      </NeedsYou>
+      </ToActOn>
 
       <Pair>
         <Card label="Roles" testId="access-roles">

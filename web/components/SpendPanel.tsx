@@ -4,7 +4,7 @@
  * Spend — what model calls cost, what is unknown, and what to fix.
  *
  * Laid out as the approved mockup lays it out (`design-mockups/spend.html`, 2026-10-10; the law is
- * `pramanyx-v2/CLARITY.md`): four figures, then what needs a person in amber, then two pictures side
+ * `pramanyx-v2/CLARITY.md`): four figures, then the prices and caps to set right, then two pictures side
  * by side (tokens by model · where tokens go), then the governance window said once per kind of
  * thing that happened. 5,257 words a reader faced became about two hundred; nothing left the screen
  * that a person could act on — the caps editor opens from "Set a cap" or "Edit", the full feed with
@@ -44,7 +44,7 @@ import { SelectField } from "@/components/ui/select";
 import { Table, TableHeader, TableBody, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { csvFilename, downloadCsv, toCsv } from "@/lib/query/csv";
-import { CARD, NEEDS_EDGE } from "@/components/clarity/kit";
+import { CARD, NeedsRow, ToActOn } from "@/components/clarity/kit";
 
 /** No edge: the card is its surface on the ground (2026-11-20, borders are the exception). */
 const card: CSSProperties = {
@@ -199,31 +199,26 @@ export function SpendPanel() {
 
         {capsErr && <ReadFailed what="the spend caps" error={capsErr} onRetry={readCaps} />}
 
-        {(unpriced.length > 0 || noCap) && (
-          <section aria-label="Needs you" data-testid="spend-needs"
-            style={{ ...CARD, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "10px 14px",
-              boxShadow: NEEDS_EDGE }}>
-            <span style={{ flex: "1 1 320px", minWidth: 0 }}>
-              {totals && unpriced.length > 0 ? (
-                <>
-                  <span className="aug-fs-chrome" style={{ fontWeight: 500, color: "var(--t1)", display: "block" }}
-                    title="A price is declared by the operator (PRAMANYX_MODEL_PRICES) or published in the provider's catalogue; a model with neither stays unpriced.">
-                    {totals.unpriced === 1 ? "1 call has no price" : `${formatCount(totals.unpriced)} calls have no price`}, so the real spend is unknown
-                  </span>
-                  <span className="aug-fs-sm" style={{ color: "var(--t2)", display: "block", ...oneLine }}>
-                    {unpriced.slice(0, 3).map(m => `${m.name} · ${countNoun(m.calls, "call")}`).join("  ·  ")}
-                    {unpriced.length > 3 ? `  ·  +${unpriced.length - 3} more` : ""}
-                  </span>
-                </>
-              ) : (
-                <span className="aug-fs-chrome" style={{ fontWeight: 500, color: "var(--t1)" }}>
-                  No spend cap is set — nothing stops a runaway run
-                </span>
-              )}
-            </span>
-            {noCap && !capsOpen && <Button size="sm" variant="secondary" onClick={() => setCapsOpen(true)}>Set a cap</Button>}
-          </section>
-        )}
+        {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
+            here they are with the button that settles one (audit R9). */}
+        <ToActOn testId="spend-to-set" title="Prices and caps">
+          {[
+            totals && unpriced.length > 0 && (
+              <NeedsRow key="unpriced" testId="spend-unpriced"
+                title={<span title="A price is declared by the operator (PRAMANYX_MODEL_PRICES) or published in the provider's catalogue; a model with neither stays unpriced.">
+                  {totals.unpriced === 1 ? "1 call has no price" : `${formatCount(totals.unpriced)} calls have no price`}, so the real spend is unknown
+                </span>}
+                detail={<>
+                  {unpriced.slice(0, 3).map(m => `${m.name} · ${countNoun(m.calls, "call")}`).join("  ·  ")}
+                  {unpriced.length > 3 ? `  ·  +${unpriced.length - 3} more` : ""}
+                </>} />
+            ),
+            noCap && (
+              <NeedsRow key="no-cap" testId="spend-no-cap" title="No spend cap is set — nothing stops a runaway run"
+                actions={!capsOpen ? <Button size="sm" variant="secondary" onClick={() => setCapsOpen(true)}>Set a cap</Button> : undefined} />
+            ),
+          ]}
+        </ToActOn>
 
         {capsOpen && caps && <CapsEditor data={caps} onChanged={readCaps} onClose={() => setCapsOpen(false)} />}
 

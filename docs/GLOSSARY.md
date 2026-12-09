@@ -300,6 +300,45 @@ Only the first keeps the word in prose: say **validate** for SQL, **feedback** f
 | **Destination** | One of the rail's seven top rows — **Home · Ask · Data · Analyze · Define · Decide · Operations** (`web/lib/navDestinations.ts`, 2026-11-10) — each a small label in the rail with the sections a person opens from it listed under it, all open (2026-11-10) | "Model" for Define (a model is the AI model everywhere else in the product), "Monitor" for Operations (a Monitor is one watch-a-metric rule), "group", "module" |
 | **Section** | One row under a destination: a page, named by the word its page, ⌘K and links share | "tab" (a tab is inside a page), "layer" in anything a reader sees |
 
+### What each rail row is
+
+Each row's "?" says its line, word for word (`web/lib/navDestinations.ts` `help`; `navDestinations.test.ts` holds the
+two together). Plain words, one line — what the page is, not how it works (audit R9, 2026-12-09: a newcomer could not
+tell Profile, Health or Record from their names).
+
+| Row | What it is | Don't use |
+|---|---|---|
+| **Home** | Where you start: ask a question, see what needs you, and get back to your recent work. | — |
+| **Briefing** | The periodic narrative of what changed in your data, every number citing its source. | — |
+| **Now** | Your week: what was sent, what was held back, what was corrected, and what needs you. | — |
+| **Inbox** | The one list of what waits on you — to decide, alerts, and things to look after. | a "Needs you" box of a page's own (one list, one count — audit R9) |
+| **Discover** | Everything you may open — metrics, tables, apps, saved queries — by area of the business. | — |
+| **Catalog** | Your connected data — catalogs, schemas, tables and their columns; add a connection here. | — |
+| **Business profile** | What the platform has learned about the business behind a connection: its industry, currency and areas. | "Profile" (it is the business's, not the person's) |
+| **Documents** | The files the platform reads to answer questions; upload and search them here. | — |
+| **Conversations** | Your conversations on this connection, the ones answering now first. | — |
+| **Data Canvas** | A named working space over chosen tables, where questions are asked within that scope. | — |
+| **Apps** | The dashboards and custom apps you keep watching, each built from pieces on one canvas. | — |
+| **SQL Editor** | Write and run SQL, or build a query visually, and save it to find again. | "Query Builder" (the same page, by an older name) |
+| **Spreadsheets** | Tables you make and edit: from a file, a query, or by hand. | — |
+| **Monitors** | Rules that watch a metric and raise an alert when it crosses a line. | — |
+| **Schedules & alerts** | Everything that runs by itself: monitors, automations, Briefing schedules, app subscriptions and Delivery triggers. | "Operations ▸ Delivery" for where a schedule lives |
+| **Semantic Layer** | How the organisation defines its metrics and words, and the review of what was proposed. | — |
+| **Ontology** | The business's objects and how they relate, by area of the business. | — |
+| **Actions** | What Pramanyx may do on a connection, and which runs a person approves first. | — |
+| **Memory** | What Pramanyx has learned from you and from its answers, and what it may use again. | — |
+| **Decision log** | The log of questions asked, decisions taken, missions, claims and corrections. | "Record" as the page's name (the Record stays the store's) |
+| **Evidence** | What the deep analyses claimed, with the query behind each claim and its review. | — |
+| **Agent runs** | Every question asked and deep analysis run, with its answer and how it was reached. | — |
+| **Agent Ops** | Running the agents: their roster, automations, what waits on them and what they send. | — |
+| **AI Factory** | Where the organisation's own models are trained, measured and put in service. | — |
+| **Evals** | Tests that check the answers, and the context they draw on. | — |
+| **Scorecard** | Each metric scored against the target set for it. | "Health" (it scores metrics against targets; it is not the system's health) |
+| **Delivery** | Where messages go — Slack, webhook and Jira triggers — and what each one sent. | — |
+| **Spend** | What the models cost, by model and by person, and the caps on it. | — |
+| **Security & Audit** | Every query checked, flagged or blocked, and the policies that decide. | — |
+| **Settings** | The organisation, people and access, appearance, models, system and integrations. | — |
+
 ## The look (Settings ▸ Appearance)
 
 | Use this | For | Don't use |

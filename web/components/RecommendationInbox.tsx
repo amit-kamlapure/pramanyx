@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ExecuteRecommendation as ExecuteButton } from "@/components/actions/ExecuteRecommendation";
 import {
-  Bar, CARD, Card, Chip, Dot, Empty, Figure, Tally, MUTED, NUM, NeedsYou, ONE_LINE, ROW, RULE, type Tone,
+  Bar, CARD, Card, Chip, Dot, Empty, Figure, Tally, MUTED, NUM, ONE_LINE, ROW, RULE, ToActOn, type Tone,
 } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -224,12 +224,12 @@ export function RecommendationInbox({ onOpenInvestigation: openRun, workspaceId 
       </Tally>
 
 
-      <NeedsYou testId="inbox-needs" right={due.length ? `${countNoun(due.length, "review")} due` : undefined} empty={<span title="When a recommendation is accepted, a review date is set; on that day its question is asked here">No review has come due.</span>}>
+      <ToActOn title="Reviews that came due" testId="inbox-needs" right={due.length ? `${countNoun(due.length, "review")} due` : undefined}>
         {due.map((r, i) => (
           <DueRow key={keyOf(r.run.id, r.index)} first={i === 0} runId={r.run.id} index={r.index} rec={r.rec}
             outcome={r.outcome!} onOutcome={onOutcome} />
         ))}
-      </NeedsYou>
+      </ToActOn>
 
       {/* the queue's search and filters: inside the app, the page's toolbar row; on its own, the card's head */}
       {inShell && <ChromeToolbar>{tools}</ChromeToolbar>}

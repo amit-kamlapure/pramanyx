@@ -292,8 +292,9 @@ function TypeDetail({ detail, uses, connectionId, schema, types, onOpen, onOpenP
     body = (
       <div className="aug-stack-rules" style={{ padding: "14px 16px", display: "flex", flexDirection: "column" }} data-testid="entity-overview">
         {needs.length > 0 && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <Label>Needs you</Label>
+          // in the one list too (audit R9: `waiting_pages/work.py::entity_needs` reads the same rule)
+          <div data-testid="entity-needs" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <Label>To confirm or check</Label>
             {needs}
           </div>
         )}

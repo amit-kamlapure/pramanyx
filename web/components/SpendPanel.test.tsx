@@ -91,7 +91,11 @@ describe("SpendPanel", () => {
     render(<SpendPanel />);
     await waitFor(() => expect(screen.getByTestId("spend-cap").textContent).toMatch(/None/));
     expect(screen.getByTestId("spend-cap").textContent).toMatch(/nothing stops a runaway run/);
-    expect(within(screen.getByTestId("spend-needs")).getByRole("button", { name: "Set a cap" })).toBeTruthy();
+    // under the page's own head, never a second "Needs you" (the one list says what waits; audit R9)
+    const toSet = screen.getByTestId("spend-to-set");
+    expect(within(toSet).getByText("Prices and caps")).toBeTruthy();
+    expect(within(screen.getByTestId("spend-no-cap")).getByRole("button", { name: "Set a cap" })).toBeTruthy();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
   });
 
   it("declaring a cap hands the endpoint a typed body", async () => {
@@ -113,7 +117,7 @@ describe("SpendPanel", () => {
     // Both halves matter: "at least" on the figure, and the share priced beside it.
     expect(spent.textContent).toMatch(/at least/);
     expect(spent.textContent).toMatch(/60% of calls priced/);
-    expect(screen.getByTestId("spend-needs").textContent).toMatch(/4 calls have no price, so the real spend is unknown/);
+    expect(screen.getByTestId("spend-unpriced").textContent).toMatch(/4 calls have no price, so the real spend is unknown/);
   });
 
   it("an unpriced model is drawn unknown — hatched, and the legend says 'no price'", async () => {
