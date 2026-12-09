@@ -25,9 +25,9 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
 from mcp.server.lowlevel.server import NotificationOptions
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from pramanyx.mcp.client import PramanyxClient
+from pramanyx.mcp.client import PramanyxClient, PramanyxError
 
 _INSTRUCTIONS = """\
 Pramanyx is an autonomous, governed data-intelligence platform over a connected warehouse.
@@ -659,6 +659,48 @@ async def app_build(
     every figure from the platform, tested in a browser before it is kept. Takes minutes. Returns its id, name and test;
     say what it shows and that it is in Apps under its name, where they can inspect it and ask for changes."""
     return await _client.app_build(connection, request, app_id, block)
+
+
+class WhatIfFigure(BaseModel):
+    name: str = Field(description="The name the formula uses for it: letters, digits and _.")
+    label: str = Field(default="", description="What it is, in the person's words: 'Jeans net revenue, Q3'.")
+    value: float = Field(description="The figure exactly as the answer gave it.")
+    answer_id: str = Field(description="The investigation_id of the answer that gave it.")
+
+
+class WhatIfControl(BaseModel):
+    name: str = Field(description="The name the formula uses for the value the person moves.")
+    label: str = Field(default="", description="What it is, in the person's words: 'Fall in the return rate'.")
+    value: float = Field(description="Their what-if: where the control starts (a fall of 20% is 0.2 with unit percent).")
+    as_is: float = Field(description="Where the scenario equals what happened (0 for 'no change').")
+    min: float = Field(description="The control's smallest value.")
+    max: float = Field(description="The control's largest value.")
+    step: float = Field(default=0.0, description="How far one notch moves it; 0 for a hundredth of the range.")
+    unit: str = Field(default="number", description="percent (a fraction: 0.2 is 20%) or number.")
+
+
+@mcp.tool()
+async def what_if(
+    connection: Annotated[str, Field(description="A connection id from list_connections.")],
+    question: Annotated[str, Field(description="The person's what-if, in their words.")],
+    label: Annotated[str, Field(description="What the formula gives, in words: 'Net revenue, Jeans, Q3 2026'.")],
+    formula: Annotated[str, Field(description="Arithmetic over the names below: names, numbers, + - * / and brackets only.")],
+    inputs: Annotated[list[WhatIfFigure], Field(description="Every base figure the formula reads, each from an answer.")],
+    assumption: Annotated[WhatIfControl, Field(description="The one value the person moves.")],
+    unit: Annotated[str, Field(description="The result's unit: USD, %, items.")] = "",
+) -> dict:
+    """When the person asks WHAT IF ("if the return rate fell by 20%, what would net revenue have been?") or for a
+    control, slider or knob to adjust: the conversation draws a control they move, and the figure recomputes from your
+    formula as they move it — no further call. First get every base figure with `ask` (each answer's investigation_id
+    is its source; a figure must be one an answer's rows hold — a rate you worked out is not one: pass its parts and
+    divide in the formula). Then call this once. Never work the scenario out in your reply; say in a sentence what the
+    control moves and what it holds fixed. A refusal names the figure or the part of the formula to fix."""
+    body = {"connection_id": connection, "question": question, "label": label, "formula": formula, "unit": unit,
+            "inputs": [i.model_dump() for i in inputs], "assumption": assumption.model_dump()}
+    try:
+        return {"drawn": True, **(await _client.what_if(body))}
+    except PramanyxError as exc:
+        return {"drawn": False, "refused": str(exc)}
 
 
 @mcp.tool()

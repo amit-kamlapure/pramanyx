@@ -904,6 +904,10 @@ class PramanyxClient:
         ask = await self._post("/me/memories/forget-everything/confirm", json_body={})
         return await self._delete(f"/me/memories?confirm={quote(str(ask.get('confirm') or ''), safe='')}")
 
+    async def what_if(self, body: dict) -> dict:
+        """A what-if a person moves (`POST /record/what-if`): checked against the answers its figures came from."""
+        return await self._post("/record/what-if", json_body=body)
+
     async def search_my_drive(self, words: str, *, limit: int = 10) -> dict:
         """Files in the person's own Google Drive whose names hold the words (punch list 91): names and links only."""
         return await self._get("/integrations/drive/files", params={"words": words, "limit": limit})

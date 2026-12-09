@@ -22,7 +22,9 @@ import { tabHidden } from "@/lib/whenShown";
  * the person: a short-lived delegation the API mints for whoever is signed in here (`security/delegation.py`), so
  * what the coworker does for them is recorded under them, and reads only what they may read.
  */
-export type Carried = { connectionId?: string; theme?: string; back?: string; delegation?: string };
+export type Carried = { connectionId?: string; theme?: string; back?: string; delegation?: string;
+  /** A conversation of the app's to carry on there (audit R10, "Continue in coworker"): its id. */
+  chat?: string };
 
 /**
  * The address the dots open: the coworker's own entry page, with the coworker's access and what is carried in the
@@ -42,6 +44,7 @@ export function coworkerHref(url: string, carried: Carried): string {
     if (carried.connectionId) said.set("conn", carried.connectionId);
     if (carried.theme) said.set("theme", carried.theme);
     if (carried.back) said.set("back", carried.back);
+    if (carried.chat) said.set("chat", carried.chat);
     to.hash = said.toString();
     return to.toString();
   } catch {

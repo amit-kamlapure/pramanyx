@@ -989,6 +989,22 @@
    "same_as": ""
   },
   {
+   "name": "what_if",
+   "words": "Drew a what-if you can adjust",
+   "about_to": "Drew a what-if you can adjust",
+   "which": [
+    "label"
+   ],
+   "needs": "read",
+   "allowed": "goes_ahead",
+   "why": "",
+   "places": [
+    "coworker"
+   ],
+   "only_when": "",
+   "same_as": ""
+  },
+  {
    "name": "draft_email",
    "words": "Drafted an email",
    "about_to": "Drafted an email",

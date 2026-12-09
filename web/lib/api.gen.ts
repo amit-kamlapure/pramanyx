@@ -19468,6 +19468,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/record/what-if": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read What If
+         * @description A what-if a person can move (`record/what_if.py`): a formula over figures answers gave, and one assumption with
+         *     its range, checked before it is drawn — every base figure found in the rows of the answer it cites, the formula
+         *     worked along the whole range. Stores nothing; the page recomputes it as the control moves, without a model call.
+         *     A figure no answer gave is refused by name.
+         */
+        post: operations["read_what_if_record_what_if_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/record/you": {
         parameters: {
             query?: never;
@@ -28234,6 +28257,99 @@ export interface components {
              * @default
              */
             session_id: string;
+        };
+        /** WhatIf */
+        WhatIf: {
+            assumption: components["schemas"]["WhatIfAssumption"];
+            /**
+             * Connection Id
+             * @default
+             */
+            connection_id: string;
+            /** Formula */
+            formula: string;
+            /** Inputs */
+            inputs?: components["schemas"]["WhatIfInput"][];
+            /**
+             * Label
+             * @description What the formula gives, in words.
+             * @default
+             */
+            label: string;
+            /**
+             * Question
+             * @default
+             */
+            question: string;
+            /**
+             * Unit
+             * @description The result's unit: USD, %, items…
+             * @default
+             */
+            unit: string;
+        };
+        /** WhatIfAssumption */
+        WhatIfAssumption: {
+            /**
+             * As Is
+             * @description The value at which the scenario equals what happened.
+             */
+            as_is: number;
+            /**
+             * Label
+             * @description What it is, in the person's words.
+             * @default
+             */
+            label: string;
+            /** Max */
+            max: number;
+            /** Min */
+            min: number;
+            /**
+             * Name
+             * @description The name the formula uses for it.
+             */
+            name: string;
+            /**
+             * Step
+             * @default 0
+             */
+            step: number;
+            /**
+             * Unit
+             * @description percent (a fraction, 0.2 is 20%) or number.
+             * @default number
+             */
+            unit: string;
+            /**
+             * Value
+             * @description Where the control starts: the person's own what-if.
+             */
+            value: number;
+        };
+        /** WhatIfInput */
+        WhatIfInput: {
+            /**
+             * Answer Id
+             * @description The answer it was read from: its investigation_id.
+             */
+            answer_id: string;
+            /**
+             * Label
+             * @description What it is, in the person's words.
+             * @default
+             */
+            label: string;
+            /**
+             * Name
+             * @description The name the formula uses for it.
+             */
+            name: string;
+            /**
+             * Value
+             * @description The figure, as the answer it came from gave it.
+             */
+            value: number;
         };
         /** WidenBody */
         WidenBody: {
@@ -62883,6 +62999,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["pramanyx__routers__record__RestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_what_if_record_what_if_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatIf"];
             };
         };
         responses: {

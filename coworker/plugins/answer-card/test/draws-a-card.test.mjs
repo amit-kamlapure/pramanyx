@@ -19,6 +19,10 @@ const plugin = join(here, "..");
 const bundle = join(plugin, "lib", "client.js");
 const web = join(plugin, "..", "..", "..", "web");
 
+/** CI builds the bundle first and says so (`.github/workflows/ci.yml`, the coworker job): there, a card that cannot be
+ *  drawn is a failure, never a skip — a skip is how five failing tests went unseen on main (audit R10, 2026-12-09). */
+const MUST_DRAW = process.env.PRAMANYX_COWORKER_BUNDLE_BUILT === "1";
+
 function whyNot() {
   if (!existsSync(bundle)) return "the bundle is not built (sh coworker/build.sh)";
   const built = statSync(bundle).mtimeMs;
@@ -28,8 +32,10 @@ function whyNot() {
   return "";
 }
 
+if (MUST_DRAW && whyNot()) throw new Error(`the card must be drawn here, and cannot be: ${whyNot()}`);
+
 /** Draw one tool result as the shell would, and return the card's sections' text, top to bottom. */
-async function draw(tool, result, click = []) {
+async function draw(tool, result, click = [], then = null) {
   const need = createRequire(join(web, "package.json"));
   const { JSDOM } = need("jsdom");
   const dom = new JSDOM('<!doctype html><body><div id="row"></div><div data-chat-flow-kind="turn-tail"><div data-pramanyx-answers></div></div></body>',
@@ -38,6 +44,10 @@ async function draw(tool, result, click = []) {
   // jsdom has no layout, so none of the observers layout feeds, and no media queries: the page's are stood in for, as
   // the web app's own component tests stand them in (`web/vitest.setup.ts`)
   w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  // jsdom computes no style for a pseudo-element and says so, loudly, on every chart's tooltip and scrollbar read; the
+  // element's own style is what those reads fall back to in a browser that has none either (audit R10, 2026-12-09)
+  const computed = w.getComputedStyle.bind(w);
+  w.getComputedStyle = (el, pseudo) => computed(el, pseudo ? undefined : pseudo);
   w.matchMedia = (query) => ({ matches: false, media: query, onchange: null, addListener() {}, removeListener() {},
                                addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false });
   for (const k of ["window", "document", "navigator", "Node", "MutationObserver", "HTMLElement", "HTMLTextAreaElement", "Event",
@@ -75,8 +85,9 @@ async function draw(tool, result, click = []) {
   const view = card?.querySelector('[data-testid="answer-view"]');
   const sections = card ? [...(view ?? card).children].map((el) => (el.textContent || "").replace(/\s+/g, " ").trim()) : [];
   const html = card ? card.outerHTML : "";
+  const after = then ? await then({ card, w, act: React.act }) : undefined;
   await React.act(async () => root.unmount());
-  return { sections, card, view, html };
+  return { sections, card, view, html, after };
 }
 
 const ENVELOPE = {
@@ -104,10 +115,13 @@ test("a deep answer is drawn from its envelope, in the card's order", { skip: wh
   // analysis adds — its bottom line and actions — in the place the app gives a report's evidence
   const order = ["Returns rose to 9.2% in October", "Mostly in footwear", "9.2%Return rateOctober", "Exhibits",
                  "Bottom lineFix the supplier.", "Recommended actions", "⚠ October is partial.⚠ Bags is a new line.", "What it couldn't seeWhether exchanges count.",
-                 "How it was answeredA why · answered by the analyst · deep", "Follow-ups · 1"];
+                 "Follow-ups · 1"];
   const found = order.map((s) => at(sections, s));
   assert.ok(found.every((i) => i >= 0), `every section is drawn: ${JSON.stringify(sections)}`);
   assert.deepEqual(found, [...found].sort((a, b) => a - b), "in the order the envelope is read");
+  // the path ("A why · answered by the analyst · deep") is the receipt's, never a line on the answer (the user,
+  // 2026-12-01: "unnecessary"; `web/components/answer/AnswerView`)
+  assert.ok(!sections.some((x) => x.includes("answered by the analyst")), `no path line: ${JSON.stringify(sections)}`);
 });
 
 test("a quick answer keeps what its result says beside the envelope, and its source opens to its rows and SQL",
@@ -124,12 +138,15 @@ test("a quick answer keeps what its result says beside the envelope, and its sou
   const { sections, view, html } = await draw("mcp__pramanyx__ask", result, ["1 source"]);
   assert.ok(view, "drawn by the app's answer view");
   for (const s of ["Most orders are shipped", "Counts items, not orders.", "Shipped leads with 40.", "2 rows",
-                   "What stands out•Returns are low.", "⚠ October is partial.", "How it was answeredA figure · answered by the quick answer · quick"]) {
+                   "What stands out•Returns are low.", "⚠ October is partial."]) {
     assert.ok(sections.some((x) => x.includes(s)), `${s} is drawn: ${JSON.stringify(sections)}`);
   }
   // what the platform found wrong is the app's amber line under the headline
   assert.ok(sections[1].startsWith("Counts items, not orders."), `under the headline: ${JSON.stringify(sections)}`);
   assert.ok(sections.at(-1).includes("SELECT status, COUNT(*) FROM orders GROUP BY 1"), "its source shows the SQL");
+  // how it was answered is under the source, a door of its own — never a path line on the answer (2026-12-01)
+  assert.ok(sections.at(-1).endsWith("How it was answered"), `under its source: ${JSON.stringify(sections.at(-1))}`);
+  assert.ok(!sections.some((x) => x.includes("answered by the quick answer")), "no path line on the answer");
   // no "Narrative" label over the answer, as the platform's has none (the user, 2026-11-30); the figures the query
   // computed are said under the result
   assert.equal(sections.filter((x) => x.startsWith("Narrative")).length, 0, "no Narrative label");
@@ -169,4 +186,49 @@ test("an answer whose only structure is the parts it composed is still a card", 
                      provenance: { connection_id: "c1", sql: [], path: { kind: "describe", depth: "quick", engine: "converse" } } };
   const { sections } = await draw("mcp__pramanyx__ask", { question: "What runs each morning?", connection: "c1", envelope, answer: envelope.headline });
   assert.ok(sections.some((x) => x.includes("Morning anomaliesdaily at 09:00 UTC")), JSON.stringify(sections));
+});
+
+
+// ── audit R10 (2026-12-09): an app built here is shown here, and a what-if is a control that works its figure ─────────
+
+test("an app the coworker built is a card in the conversation, with the way to open it in the app", { skip: whyNot() || false }, async () => {
+  const { card, html } = await draw("mcp__pramanyx__app_build", {
+    built: true, app_id: "audit-12-08-november-returns-what-if-50b4d0", title: "November returns what-if", test: "passed",
+    answer: "Move the return rate and see what net revenue would have been. It is in Apps under its name.", findings: [] });
+  assert.ok(card?.hasAttribute("data-pramanyx-app-built"), `drawn as the app's card: ${html.slice(0, 300)}`);
+  const text = card.textContent.replace(/\s+/g, " ");
+  assert.match(text, /November returns what-if/);
+  assert.match(text, /Move the return rate and see what net revenue would have been\./);
+  assert.match(text, /it passed/);
+  const open = card.querySelector("a[data-pramanyx-open-app]");
+  assert.equal(open?.textContent, "Open in Pramanyx");
+  assert.match(open.getAttribute("href"), /\/\?tab=dashboards&dashboard=audit-12-08-november-returns-what-if-50b4d0$/);
+});
+
+test("a what-if is a control: moving it works the figure again from its own formula", { skip: whyNot() || false }, async () => {
+  const result = {
+    drawn: true, connection_id: "c1", question: "If returns fell by 20%?", label: "Net revenue, Jeans, Q3 2026",
+    formula: "net + returned_value * fall", unit: "USD",
+    inputs: [{ name: "net", label: "Net revenue", value: 94890.57, answer_id: "jeans" },
+             { name: "returned_value", label: "Value of returned items", value: 11011.95, answer_id: "jeans" }],
+    assumption: { name: "fall", label: "Fall in the return rate", value: 0.2, as_is: 0, min: 0, max: 1, step: 0.05, unit: "percent" },
+    value: 97092.96, as_is_value: 94890.57, method: "identity",
+    must_say: ["Fall in the return rate is an assumption, not data", "held fixed: net, returned_value"] };
+  const { card, after } = await draw("mcp__pramanyx__what_if", result, [], async ({ card, w, act }) => {
+    const shown = () => card.querySelector("[data-pramanyx-what-if-value]").textContent;
+    const first = shown();
+    const slider = card.querySelector('input[type="range"]');
+    const set = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set;
+    await act(async () => { set.call(slider, "0.5"); slider.dispatchEvent(new w.Event("input", { bubbles: true })); });
+    const moved = shown();
+    await act(async () => { [...card.querySelectorAll("button")].find((b) => b.textContent.startsWith("As it was"))
+      .dispatchEvent(new w.MouseEvent("click", { bubbles: true })); });
+    return { first, moved, back: shown(), said: card.textContent.replace(/\s+/g, " ") };
+  });
+  assert.ok(card?.hasAttribute("data-pramanyx-what-if"), "drawn as a what-if");
+  assert.equal(after.first, "$97,092.96", "at the person's own what-if: the platform's figure");
+  assert.equal(after.moved, "$100,396.55", "moved to 50%: worked again here, from its formula");
+  assert.equal(after.back, "$94,890.57", "as it was");
+  assert.match(after.said, /an assumption, not data/);
+  assert.match(after.said, /net \+ returned_value \* fall/);
 });

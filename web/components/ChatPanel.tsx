@@ -34,6 +34,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { AnswerNow } from "@/components/chat/AnswerNow";
 import { SourceBeside } from "@/components/chat/AnswerSources";
 import { HarnessContext, type HarnessLook } from "@/components/chat/harnessLook";
+import { ConversationOf } from "@/components/chat/ContinueInCoworker";
 import type { AnswerSource } from "@/lib/answerSources";
 
 import { getApiBase } from "@/lib/config";
@@ -1419,8 +1420,11 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
     </p>
   );
 
+  const conversationOf = { sessionId: messages.length ? sessionId : undefined, connectionId: connectionId || undefined };
   return (
     <HarnessContext.Provider value={harnessLook}>
+    {/* which conversation an answer is in, for "Continue in coworker" under each one (audit R10) */}
+    <ConversationOf.Provider value={conversationOf}>
     {harness && wantsObjects && <MentionObjects connectionId={connectionId} onObjects={setObjects} />}
     <div
       data-testid="chat-drop"
@@ -1773,6 +1777,7 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
         <DebugLogDrawer eventLogRef={eventLogRef} onClose={() => setShowDebug(false)} />
       )}
     </div>
+    </ConversationOf.Provider>
     </HarnessContext.Provider>
   );
 }

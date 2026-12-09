@@ -186,6 +186,31 @@ jobs:
         # command after `npm install` is often `npm run build` — it must work.
         run: npm run build
 
+  coworker:
+    name: Coworker · bundle + tests
+    # The coworker's plugins draw the web app's own components (coworker/build.sh bundles them from web/). Their card
+    # tests draw the BUILT bundle, and skipped when it was not built — and nothing built it here, so five card tests
+    # failed on main unseen (audit R10, 2026-12-09). The bundle is built first, and the card test is told it must draw:
+    # a bundle it cannot draw fails the job rather than skipping. Node 24, as the shell needs (coworker/README.md).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install the web app's modules
+        # the card bundles web/'s components, its chart resolver and vega; its tests draw it in web/'s jsdom
+        working-directory: web
+        run: npm ci
+      - name: Build the coworker's plugins
+        run: sh coworker/build.sh
+      - name: Tests
+        env:
+          PRAMANYX_COWORKER_BUNDLE_BUILT: "1"
+        run: node --test coworker/plugins/*/test/*.test.mjs
+
   slack-bot:
     name: Slack bot · typecheck + tests
     # RC-1 shipped bots/slack with a hermetic suite and nothing ran it: a guard

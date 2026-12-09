@@ -111,6 +111,10 @@
       "description": "Several answers as one PowerPoint deck, built from their stored reports."
     },
     {
+      "name": "what_if",
+      "description": "A what-if drawn as a control: a formula over figures answers gave, checked, and one assumption to move."
+    },
+    {
       "name": "search_my_drive",
       "description": "Find files in this person's own Google Drive by name: names and links, never contents."
     },

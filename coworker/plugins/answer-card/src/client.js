@@ -25,10 +25,13 @@ import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebButt
 import { follow, isDeepRecord, reportFacts, reportOf } from "./report.js";
 import { envelopeOf, partsOf, sectionsOf } from "./envelope.js";
 import { connectionOf } from "./connection.js";
+import { assumptionWords, figureWords, resultWords, whatIfOf, workedAt } from "./whatif.js";
+import { builtOf, testWords } from "./built.js";
+import { appConversation, sessionOf } from "./handoff.js";
 import { unstatedFigures } from "../../../../web/lib/statedFigures";
 import { boldable, titleOf as answerTitleOf } from "../../../../web/lib/answerTitle";
 import {
-  PANE, PANE_PATTERN, PaneBody, groundingOf, pageFor, PaneTitle, ResultGrid, button, code, faint, hasPane, idOf, line,
+  PANE, PANE_PATTERN, PaneBody, appOrigin, groundingOf, pageFor, PaneTitle, ResultGrid, button, code, faint, hasPane, idOf, line,
   primary, soft, surface, edge, inlineCode,
   openBeside, quiet, remember, rememberThing, setOpener, shown, unitsOf, sheetsByTable, thingId, useChosen,
 } from "./exhibit";
@@ -456,6 +459,7 @@ function DeepReport({ text, asked }) {
       full ? h("button", { key: "source", type: "button", className: "pramanyx-source",
                            title: running ? "Its report, beside the conversation, once it lands" : "The whole report, each source with its rows and SQL",
                            onClick: full }, running ? "Open the report" : sources ? `${sources} ${sources === 1 ? "source" : "sources"}` : "Report") : null,
+      h(OpenInApp, { key: "app", connection }),
     ] }));
 }
 
@@ -1157,8 +1161,8 @@ const STEPS_LOOK = `
 }
 .pramanyx-live-work {
   position: absolute; right: 0; top: 2px; font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 4px;
-  cursor: pointer; color: inherit; border: 0;
-  background: color-mix(in srgb, currentColor 9%, transparent);
+  cursor: pointer; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: transparent;
 }
 /*
  * When a turn has an answer to show, the answer is the output: the headline and the words are the platform's, and
@@ -1243,8 +1247,8 @@ a.pramanyx-icon { color: inherit; }
 }
 .pramanyx-live-work {
   position: absolute; right: 0; top: 2px; font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 4px;
-  cursor: pointer; color: inherit; border: 0;
-  background: color-mix(in srgb, currentColor 9%, transparent);
+  cursor: pointer; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: transparent;
 }
 .pramanyx-step-busy { animation: none; } }
 `;
@@ -1287,6 +1291,38 @@ function foldRunningWork() {
   new MutationObserver(tend).observe(document.body, { childList: true, subtree: true });
   tend();
 }
+
+/**
+ * THE SHELL'S BOOKKEEPING IS NOT A STEP (audit R10, 2026-12-09: "Tools updated · 9 added" and "Reached for more tools" read
+ * as work). The shell writes a row each time the list of tools it holds changes — a group the platform lists once a
+ * conversation needs it (`pramanyx/mcp/server.py`, `more_tools`). It is the shell's record of its own list, and stays in
+ * the conversation's Trajectory; in the conversation it is not drawn. Found by the shell's own words for it, in the
+ * English it is drawn in; a row whose words change is drawn as before.
+ */
+export const TOOL_LIST_ROW = /^(Tools updated|Tool added: |Tool removed: )/;
+
+function hideToolListRows() {
+  const MARK = "data-pramanyx-tool-list";
+  const tend = () => {
+    // the row is the innermost element of the shell's row class whose words begin with the shell's words for it
+    const rows = [...document.querySelectorAll('[class*="_root"]:not([' + MARK + '])')]
+      .filter((el) => TOOL_LIST_ROW.test((el.textContent || "").trim()));
+    for (const row of rows) if (!rows.some((other) => other !== row && row.contains(other))) row.setAttribute(MARK, "");
+  };
+  let timer = null;
+  new MutationObserver(() => { if (timer === null) timer = setTimeout(() => { timer = null; tend(); }, 150); })
+    .observe(document.body, { childList: true, subtree: true, characterData: true });
+  if (!document.getElementById("pramanyx-tool-list-rows")) {
+    const style = document.createElement("style");
+    style.id = "pramanyx-tool-list-rows";
+    style.textContent = `[${MARK}] { display: none !important; }`;
+    document.head.appendChild(style);
+  }
+  tend();
+}
+
+/** A step that is bookkeeping, not work: drawn as nothing (`hideToolListRows`). */
+const NoStep = () => null;
 
 const SAID = "pramanyx.coworker.said.";
 
@@ -1371,9 +1407,24 @@ const GLYPH = {
   copy: ["M5.5 5.5h8v8h-8z", "M10.5 5.5V3a.5.5 0 00-.5-.5H3a.5.5 0 00-.5.5v7a.5.5 0 00.5.5h2.5"],
   right: ["M5 7.2v6.3H2.8V7.2z", "M5 7.2l2.6-4.7c1 0 1.7.7 1.7 1.7v2.2h3a1 1 0 011 1.2l-.9 4.4a1.3 1.3 0 01-1.3 1.1H5"],
   wrong: ["M11 8.8V2.5h2.2v6.3z", "M11 8.8l-2.6 4.7c-1 0-1.7-.7-1.7-1.7V9.6h-3a1 1 0 01-1-1.2l.9-4.4A1.3 1.3 0 014.9 2.9H11"],
+  // a box with an arrow leaving it: open this in the app
+  open: ["M9.5 2.5h4v4", "M13.5 2.5L7.5 8.5", "M12 9.5v3.5a.5.5 0 01-.5.5h-8a.5.5 0 01-.5-.5v-8a.5.5 0 01.5-.5H7"],
 };
 const Glyph = ({ d }) => h("svg", { width: 15, height: 15, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
   d.map((path, i) => h("path", { key: i, d: path })));
+
+/**
+ * "Open in Pramanyx" (audit R10, 2026-12-09): the same conversation in the app, from the foot of every answer here
+ * (`./handoff.js`). It opens where the nine dots open the app, in this tab, and the app's nine dots lead back.
+ */
+function OpenInApp({ connection }) {
+  const here = useRef(null);
+  const [href, setHref] = useState("");
+  useEffect(() => { setHref(appConversation(appOrigin(), sessionOf(here.current), connection)); }, [connection]);
+  return h("a", { ref: here, className: "pramanyx-icon", href: href || undefined, target: "_top", rel: "noopener noreferrer",
+                  "data-pramanyx-open-in-app": "", "aria-label": "Open in Pramanyx", title: "Open this conversation in Pramanyx",
+                  style: href ? undefined : { visibility: "hidden" } }, h(Glyph, { d: GLYPH.open }));
+}
 
 /**
  * Write a question into the question box, for the person to send or change. The shell hands the box's own setter
@@ -1646,6 +1697,7 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
                                      onClick: report }, sources ? `${sources} ${sources === 1 ? "source" : "sources"}` : "Report") : null)
         : sources ? h("button", { key: "source", type: "button", className: "pramanyx-source", "aria-expanded": open === "source",
                                   onClick: () => toggle("source") }, `${sources} ${sources === 1 ? "source" : "sources"}`) : null,
+      h(OpenInApp, { key: "app", connection: onConnection }),
     ] }),
     S && (S.period || S.answeredBy) ? h("div", { key: "said", "data-pramanyx-said": "", style: { ...quiet, fontSize: 11 } },
       S.period ? h("span", { key: "period" }, S.period, S.answeredBy ? " " : "") : null,
@@ -1944,6 +1996,97 @@ function StagedCard(props) {
   return h(StagedDecision, { id: got.id, title });
 }
 
+/**
+ * AN APP BUILT HERE, SHOWN HERE (audit R10, 2026-12-09; `./built.js`). The step says what was built; at the end of the turn,
+ * a card with its name, what it does, how its test went and the app's own page to open it, where the nine dots open the app.
+ */
+function AppBuiltStep(props) {
+  const args = argsOf(props.block);
+  if (props.phase !== "result") return h(Step, { kind: "read", busy: true, title: saidOf(props.toolName || "", args, false) });
+  const refused = props.block?.isError ? turnedDown(resultText(props.block)) : null;
+  if (refused) return h(Step, { kind: "read", title: saidOf(props.toolName || "", args, false), note: refused });
+  const got = builtOf(resultText(props.block), appOrigin(), String(argsOf(props.block).connection || ""));
+  if (got.failed || props.block?.isError) {
+    return h(Step, { kind: "read", failed: true, title: "The app was not built" }, h("div", { style: quiet }, got.failed || resultText(props.block).slice(0, 600)));
+  }
+  return h(Step, { kind: "read", title: `Built the app: ${got.name}`, note: got.test === "passed" ? "tested" : got.test || "draft" });
+}
+
+function AppBuiltWhole(props) {
+  if (props.phase !== "result" || props.block?.isError) return null;
+  const got = builtOf(resultText(props.block), appOrigin(), String(argsOf(props.block).connection || ""));
+  if (got.failed) return null;
+  return h("section", { "data-pramanyx-app-built": got.id, style: { margin: "10px 0", padding: "12px 14px", border: edge, borderRadius: 8, fontSize: 13,
+                                                                     display: "flex", flexDirection: "column", gap: 6 } },
+    h("div", { style: { ...quiet, fontSize: 11 } }, "App · your draft until you publish it"),
+    h("div", { style: { fontSize: 15, fontWeight: 600 } }, got.name),
+    got.said ? h("div", { style: { lineHeight: 1.5 } }, got.said) : null,
+    h("div", { style: { ...quiet, fontSize: 12 } }, testWords(got.test)),
+    got.findings.length ? h("ul", { style: { ...quiet, margin: 0, paddingLeft: 18, fontSize: 12 } }, got.findings.map((f, i) => h("li", { key: i }, f))) : null,
+    h("div", { style: { paddingTop: 4 } },
+      h("a", { href: got.href, target: "_top", rel: "noopener noreferrer", "data-pramanyx-open-app": "", style: { ...button(false), textDecoration: "none", display: "inline-block" } },
+        "Open in Pramanyx")));
+}
+
+const AppBuiltCard = inTail(AppBuiltStep, AppBuiltWhole);
+
+/**
+ * A WHAT-IF THE PERSON MOVES (audit R10, 2026-12-09; `./whatif.js`). The control is the assumption; the figure is worked
+ * from the what-if's own formula and figures as it moves, here, with no model call. What it holds fixed, where each
+ * figure came from, and that the assumption is not data are said under it.
+ */
+function WhatIfStep(props) {
+  const args = argsOf(props.block);
+  if (props.phase !== "result") return h(Step, { kind: "read", busy: true, title: "Drawing a what-if you can adjust" });
+  const refused = props.block?.isError ? turnedDown(resultText(props.block)) : null;
+  if (refused) return h(Step, { kind: "read", title: "Draw a what-if", note: refused });
+  const w = whatIfOf(resultText(props.block));
+  if (w.failed || props.block?.isError) {
+    return h(Step, { kind: "read", failed: true, title: `A what-if was not drawn${args.label ? `: ${args.label}` : ""}` },
+      h("div", { style: quiet }, w.failed || resultText(props.block).slice(0, 600)));
+  }
+  return h(Step, { kind: "read", title: `Drew a what-if you can adjust: ${w.label || w.assumption.label}` });
+}
+
+function WhatIfWhole(props) {
+  const w = props.phase === "result" && !props.block?.isError ? whatIfOf(resultText(props.block)) : { failed: "not yet" };
+  const [at, setAt] = useState(w.failed ? 0 : w.assumption.value);
+  if (w.failed) return null;
+  const a = w.assumption;
+  const now = workedAt(w, at);
+  const asIs = workedAt(w, a.asIs);
+  const change = now !== null && asIs !== null ? now - asIs : null;
+  const span = a.max - a.min;
+  return h("section", { "data-pramanyx-what-if": "", style: { margin: "10px 0", padding: "12px 14px", border: edge, borderRadius: 8, fontSize: 13,
+                                                                display: "flex", flexDirection: "column", gap: 10 } },
+    h("div", { style: { ...quiet, fontSize: 11 } }, "What-if · an assumption, not data"),
+    h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "4px 14px" } },
+      h("span", { "data-pramanyx-what-if-value": "", style: { fontSize: 22, fontWeight: 600, fontVariantNumeric: "tabular-nums" } }, resultWords(now, w.unit)),
+      h("span", { style: quiet }, w.label),
+      change !== null ? h("span", { style: { ...quiet, fontSize: 12, fontVariantNumeric: "tabular-nums" } },
+        change === 0 ? "as it was" : `${change > 0 ? "+" : "−"}${resultWords(Math.abs(change), w.unit)} against ${resultWords(asIs, w.unit)} as it was`) : null),
+    h("label", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+      h("span", { style: { display: "flex", justifyContent: "space-between", gap: 10 } },
+        h("span", null, a.label),
+        h("span", { "data-pramanyx-what-if-assumption": "", style: { fontWeight: 600, fontVariantNumeric: "tabular-nums" } }, assumptionWords(at, a.unit))),
+      h("input", { type: "range", "aria-label": a.label, min: a.min, max: a.max, step: a.step, value: at,
+                   onChange: (e) => setAt(Number(e.target.value)),
+                   style: { width: "100%", accentColor: "var(--dsw-alias-state-business-primary, #46a0c4)",
+                            background: `linear-gradient(to right, var(--dsw-alias-state-business-primary, #46a0c4) ${((at - a.min) / span) * 100}%, transparent 0)` } }),
+      h("span", { style: { ...quiet, display: "flex", justifyContent: "space-between", fontSize: 11 } },
+        h("span", null, assumptionWords(a.min, a.unit)), h("span", null, assumptionWords(a.max, a.unit)))),
+    h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+      h("button", { type: "button", style: button(at === a.value), onClick: () => setAt(a.value) }, `Your what-if: ${assumptionWords(a.value, a.unit)}`),
+      h("button", { type: "button", style: button(at === a.asIs), onClick: () => setAt(a.asIs) }, `As it was: ${assumptionWords(a.asIs, a.unit)}`)),
+    h("div", { style: { ...quiet, fontSize: 12, display: "flex", flexDirection: "column", gap: 3 } },
+      h("div", null, "Worked as ", h("code", { style: { fontSize: 12 } }, w.formula), ", from:"),
+      w.inputs.map((i) => h("div", { key: i.name }, `${i.label} — ${figureWords(i.value)}`,
+        i.answer ? h("span", null, " · from answer ", h("code", { style: { fontSize: 11 } }, i.answer.slice(0, 8))) : null)),
+      w.mustSay.slice(1).map((m) => h("div", { key: m }, m))));
+}
+
+const WhatIfCard = inTail(WhatIfStep, WhatIfWhole);
+
 function Card(props) {
   const frame = { margin: "8px 0", fontSize: 13 };
   const asked = String(argsOf(props.block).question || "");
@@ -2064,6 +2207,9 @@ export function apply(ctx) {
           : name === PREFIX + "get_investigation" ? EarlierAnalysisCard
           : name === PREFIX + "deck_of_answers" ? DeckCard
           : name === PREFIX + "search_my_drive" ? DriveCard
+          : name === PREFIX + "app_build" ? AppBuiltCard
+          : name === PREFIX + "what_if" ? WhatIfCard
+          : name === PREFIX + "more_tools" ? NoStep
           : SCHEDULES.test(name) ? ScheduleCard
           : STAGED.has(name.slice(PREFIX.length)) ? StagedCard : ToolStep)));
   };
@@ -2082,6 +2228,7 @@ export function apply(ctx) {
   for (const short of Object.keys(DOES)) nameStepsOf(PREFIX + short);
   wearStepsLook();
   foldRunningWork();
+  hideToolListRows();
   foldHelperReports();
   // The shell's right-hand pane, when it has one: one kind of tab, for an answer's SQL and rows and for its chart's
   // editor. Without it the SQL opens in the card and there is no editor.

@@ -20,6 +20,9 @@ export const READS = [
   // relayed until 2026-11-25, the card read a 404, took the run for gone and said "still running" for good.
   /^\/investigations\/[A-Za-z0-9_-]{1,64}$/,
   /^\/chat-sessions$/,        // the group conversations a person is in (2026-11-17), opened as the app's own thread
+  // One of the person's conversations in the app, its questions and answers (audit R10, 2026-12-09): "Continue here" and
+  // "Continue in coworker" begin a conversation here that carries it on. Checked as the person's own by the platform.
+  /^\/chat-sessions\/[A-Za-z0-9:_-]{1,90}\/turns$/,
   /^\/sheets$/,               // the sheets by name, so an answer that read one can open it
   // An answer as a file — Excel, PowerPoint, Word or PDF — built by Pramanyx from the answer's stored rows, never by
   // code the model wrote (`pramanyx/export`). A GET like the rest; the bytes are passed through as they come.
@@ -706,6 +709,45 @@ export function skillGatesOf(dir = skillsDir()) {
   return gates;
 }
 
+/**
+ * THE SKILLS, AS A PERSON READS THEM (audit R10, 2026-12-09: "no list of skills anywhere a person can reach", and asked to
+ * "list the skills you have" the coworker ignored it). Each skill's name and what it does, from its own frontmatter, for
+ * Settings ▸ Skills (`/pramanyx-skills`); the "/" menu lists the same skills through the shell's own catalog.
+ */
+export function skillOf(text) {
+  const raw = String(text ?? "").replace(/\r\n/g, "\n");
+  if (!raw.startsWith("---\n")) return null;
+  const end = raw.indexOf("\n---", 3);
+  if (end < 0) return null;
+  const head = {};
+  for (const line of raw.slice(4, end).split("\n")) {
+    const kv = /^([a-z-]+):\s*(.*)$/.exec(line);
+    if (kv) head[kv[1]] = kv[2].replace(/^["']|["']$/g, "").trim();
+  }
+  if (!head.name || !head.description) return null;
+  return { name: head.name, description: head.description, invocable: head["user-invocable"] !== "false" };
+}
+
+export function skillsListed(dir = skillsDir()) {
+  let names = [];
+  try { names = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { return []; }
+  const out = [];
+  for (const name of names.sort()) {
+    let text = "";
+    try { text = readFileSync(join(dir, name, "SKILL.md"), "utf8"); } catch { continue; }
+    const skill = skillOf(text);
+    if (skill && skill.name === name) out.push(skill);
+  }
+  return out;
+}
+
+/** A skill named at the start of the person's own message (`/scheduling …`, picked from the "/" menu or typed): the shell
+ *  loads it into that turn itself, so it counts as read — the agent is not sent back to read it again. */
+export function skillsNamedIn(said, known) {
+  const named = /^\s*\/([a-z0-9]+(?:-[a-z0-9]+)*)(?=\s|$)/.exec(String(said ?? ""));
+  return named && known.has(named[1]) ? [named[1]] : [];
+}
+
 /** Why a call goes back to the agent unread, or undefined when its skill (if it has one) was loaded. */
 export function skillFirstRefusal(name, read, gates) {
   const skill = gates.get(String(name));
@@ -735,6 +777,8 @@ export function askBeforeActing(ctx, readAutomations = automationsReader((proces
       if (event?.type === "user/message" && data.source?.kind === "user") {
         declined.delete(id);
         lastSaid.set(id, textOf(data.content));
+        const named = skillsNamedIn(textOf(data.content), new Set(gates.values()));
+        if (id && named.length) skillsRead.set(id, new Set([...(skillsRead.get(id) ?? []), ...named]));
         return;
       }
       if (event?.type === "tool/call" && data.callId) {
@@ -1545,6 +1589,15 @@ export function apply(ctx) {
     path: "/pramanyx-person",
     handler: (req, res) => keepThePerson(req, res, api),
   }), "pramanyx-home: the person the coworker acts for");
+  ctx.effect(() => ctx.webServer.register({
+    kind: "exact",
+    path: "/pramanyx-skills",
+    handler: (req, res) => {
+      if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      return res.end(req.method === "HEAD" ? undefined : JSON.stringify({ skills: skillsListed() }));
+    },
+  }), "pramanyx-home: the skills, as a person reads them");
   ctx.effect(() => ctx.webServer.register({
     kind: "exact",
     path: "/pramanyx-clock",

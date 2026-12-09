@@ -1,7 +1,7 @@
 ---
 name: building-apps
-description: Building an app on the person's data — a dashboard, an explorer, a planner, an interactive view — or changing one they have. Use when they ask you to build, make, create or change an app, a dashboard or an interactive view (not a one-off answer, not a scheduled brief). Read before app_build.
-user-invocable: false
+description: Build an app on your data, or change one you have — a dashboard, an explorer, a planner, an interactive view. Used when someone asks to build, make, create or change an app, a dashboard or an interactive view (not a one-off answer, not a scheduled brief).
+user-invocable: true
 metadata:
   reads-first: mcp__pramanyx__app_build
 ---

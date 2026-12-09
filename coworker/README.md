@@ -56,7 +56,21 @@ turned back on from the interface.
   `~/.agents/skills`, shared by every agent tool on the computer. A skill names the tools it governs
   (`metadata.reads-first`), and `plugins/home` sends a call to one of them back to the agent, naming the skill, until
   that skill has been loaded in the conversation (or the one that started it) — so a how-to moved out of the prompt
-  cannot quietly be skipped. A new skill is a folder here, reviewed like any other change.
+  cannot quietly be skipped. A new skill is a folder here, reviewed like any other change. A person finds them
+  (audit R10, 2026-12-09): each is offered under "/" in the question box, where picking one loads it into that turn
+  (and counts as read), and Settings ▸ Skills lists every one with what it does (`/pramanyx-skills`). So a
+  description is written for a person as well as the model, and names no tool.
+- **A what-if is a control** (audit R10, 2026-12-09). Asked what would happen if something changed, or for a control
+  to adjust, the agent gets each base figure with `ask` and calls `what_if` once: a formula over those figures and
+  the one assumption a person moves. The platform checks each figure against the answer it cites and works the
+  formula along the whole range (`pramanyx/record/what_if.py`); the card draws a slider and works the figure again as
+  it moves, from the same formula and figures, with no model call. It says the assumption is not data.
+- **An app built here is shown here** (audit R10): `app_build`'s result is a card at the end of the turn — its name,
+  what it does, how its test went — with "Open in Pramanyx" to the app's own page.
+- **One record, both ways** (audit R10): every answer's foot has "Open in Pramanyx", the same conversation in the app
+  (`coworker:<session>`, `src/handoff.js`); every answer in the app has "Continue in coworker", which begins a new
+  conversation here on that connection with what was asked and answered there in the box (`#…chat=`, `continueHere`);
+  and "In the app" lists the app's conversations with Open and Continue here.
 - **Pramanyx's model door** (`pramanyx/routers/model_door.py`). The coworker has no model key of its own: it asks
   Pramanyx, which asks the organisation's provider, checks the usage caps first and records the call. It asks
   as the narrator role; which model that is, is chosen in Pramanyx. The roles — narrator, coder, fast — are how
@@ -324,15 +338,16 @@ admin allows "Let the coworker ask its models through Pramanyx" in Settings ▸ 
 - Reading the suggested questions is a cached read in Pramanyx; the first read for a connection costs a model call.
 - The light theme takes only the accent, the corners and the type. The app's light palette was not measured.
 - Source Sans 3 is used when it is installed; it is not bundled.
-- Still the shell's wording: "Workspace Write", "Deep diving", "New Session" on an untitled
-  conversation, and its preview notice on first open.
+- Still the shell's wording: "Workspace Write", "New Session" on an untitled conversation, and its preview notice on
+  first open. A running turn says "Working for …" (it said "Deep diving" over a memory written in a second), and the
+  shell's own "Tools updated · 9 added" rows are not drawn in the conversation (they stay in its Trajectory).
 - Not built from the target layout: sidebar entries for discovery and a person's own things; day headings in the
   conversation list (the shell's list has no place for them, and replacing its list would drop its per-row
   rename, archive and delete); pinned items.
 - Both presets ask as the narrator role. `quick` does not use the fast one: a preset has no model of its own here yet.
   Its voice paragraphs are a copy of `standard`'s in `profile.patch.yml`; a change to one is made in both.
-- Inside a conversation the question box's placeholder is still the shell's, "@ files or sessions", though file
-  mentions are off here (above): only the first screen's placeholder is overlaid ("@ for conversations").
+- Inside a conversation the question box says only what works: "/ for commands and skills, @ for conversations" (the
+  shell's said "@ files", which are off here).
 - A provider that is out of its allowance is said in a sentence with "Ask again", not shown as the provider's JSON;
   an answer's card names the model that answered and says when it was the fallback.
 - The `quick` preset mounts no skills: it is what a helper answers one question under. Its prompt still carries its own lines on
@@ -352,7 +367,8 @@ admin allows "Let the coworker ask its models through Pramanyx" in Settings ▸ 
   leaves the page; a schedule made before 2026-11-18 is not watched. Only the last three runs are shown. A request needing a step the platform has none of — the news from the web — is refused with the reason.
 - **A schedule made here spends model calls unattended.** It is a person's own request, so the organisation's
   setting for model work nobody asked for does not apply to it; nothing else caps it but the usage limits.
-- The Schedules page opens on the connection last chosen on the first screen, and the frame takes the app's own
+- The Schedules page opens on the connection last chosen on the first screen — else the one last asked about, never the
+  workspace's own folder — and the frame takes the app's own
   light or dark, not the coworker's.
 - The door relays to a provider on the chat-completions wire. An organisation whose roles are bound to one that
   is not (Anthropic's own API today) is told so by name, and the coworker cannot answer until a role is bound to
@@ -371,6 +387,7 @@ admin allows "Let the coworker ask its models through Pramanyx" in Settings ▸ 
 - A custom agent's answer has a card, seen live once. It has no Right and Wrong: the agent's answer does not say
   which connection it was for. An agent's turn may run several queries; the card shows the last one's grid and
   SQL, which is what the platform's fold keeps, and that is not always the one the answer is about.
-- No test covers the card's drawing or the tool removal. `node --test plugins/answer-card/test/feedback-route.test.mjs`
-  covers the feedback routes. The card was checked by eye on three real answers, one of them
-  live; the tool removal by asking a fresh session to list its tools.
+- The card's drawing is covered by `plugins/answer-card/test/draws-a-card.test.mjs`, which draws the BUILT bundle; CI
+  builds it first and the test fails, never skips, when it cannot draw (`.github/workflows/ci.yml`, the coworker job).
+  The tool removal is not covered by a test: it was checked by asking a fresh session to list its tools.
+  `node --test plugins/answer-card/test/feedback-route.test.mjs` covers the feedback routes.

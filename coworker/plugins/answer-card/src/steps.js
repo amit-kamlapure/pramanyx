@@ -65,6 +65,7 @@ export const DOES = {
   forget_everything_about_me: ["Forgot everything I held about you", []],
   deck_of_answers: ["Made a deck of answers", ["title"]],
   search_my_drive: ["Searched your Drive", ["words"]],
+  what_if: ["Drew a what-if you can adjust", ["label"]],
   cancel_job: ["Stopped the work in progress", ["job_id", "id"]],
   set_preference: ["Changed a preference", ["key", "name"]],
   draft_agent: ["Drafted a new agent", ["name"]],

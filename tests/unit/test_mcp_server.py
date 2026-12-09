@@ -56,6 +56,8 @@ def test_server_registers_the_governed_tools():
         "deck_of_answers",
         # punch list 91 (2026-11-18) — the person's own Drive, by file names, through their own grant (a read).
         "search_my_drive",
+        # audit R10 (2026-12-09) — a what-if drawn as a control, over figures answers gave (a read; stores nothing).
+        "what_if",
         "list_findings", "get_briefing", "explore", "list_jobs", "get_job", "cancel_job",
         # 2026-12-02 — the tools held back until a conversation needs them, added by group (a read).
         "more_tools",

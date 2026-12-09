@@ -136,6 +136,8 @@ _ROWS: tuple[Ability, ...] = (
     Ability("search_the_web", "Searched the web", "read", COWORKER_ONLY, which=("query",)),
     Ability("search_my_drive", "Searched your Drive", "read", COWORKER_ONLY, which=("words",)),
     Ability("deck_of_answers", "Made a deck of answers", "read", COWORKER_ONLY, which=("title",)),
+    # 2026-12-09 (audit R10): a what-if drawn as a control the person moves, over figures answers gave
+    Ability("what_if", "Drew a what-if you can adjust", "read", COWORKER_ONLY, which=("label",)),
     Ability("draft_email", "Drafted an email", "read", COWORKER_ONLY, which=("subject", "to")),
     Ability("bring_in_file", "Brought in a file", "act", COWORKER_ONLY, which=("name",)),
     Ability("my_memories", "Read what you asked me to remember", "read", COWORKER_ONLY),

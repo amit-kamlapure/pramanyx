@@ -12,6 +12,7 @@
 import { useState } from "react";
 
 import { AnswerEvidence } from "@/components/ChatMessage";
+import { ContinueInCoworker } from "@/components/chat/ContinueInCoworker";
 import { WhyThisNumber } from "@/components/WhyThisNumber";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -56,6 +57,8 @@ export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () =
             {sources} {sources === 1 ? "source" : "sources"}
           </Button>
         )}
+        {/* the same conversation carried on in the coworker (audit R10, 2026-12-09); drawn only while one is running */}
+        <ContinueInCoworker />
       </div>
       {said && (
         <p data-testid="answer-said" className="aug-fs-xs" style={{ margin: 0, color: "var(--t3)" }}>

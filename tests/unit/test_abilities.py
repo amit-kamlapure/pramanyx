@@ -103,6 +103,8 @@ def test_the_coworker_goes_ahead_with_what_it_did_and_now_also_to_a_staged_card(
                          "list_areas", "describe_area",
                          # the tools held back until a conversation needs them (2026-12-02): a read
                          "more_tools",
+                         # a what-if drawn as a control (audit R10, 2026-12-09): a read of the person's own answers
+                         "what_if",
                          # Arc CA — a custom app: two reads, and the person's own draft kept, tested first
                          "app_build"}
     assert was - now == set()
