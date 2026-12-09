@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({ downloadAnswerPdf: vi.fn(), getPublicReceipt: vi
 vi.mock("@/lib/api", async (real) => ({ ...(await real<typeof import("@/lib/api")>()), ...api }));
 
 import { AnswerFoot, SourceFoot } from "@/components/chat/AnswerFoot";
+import { readEnvelope } from "@/lib/answerEnvelope";
 import { EMPTY_TURN, type ChatTurn } from "@/lib/chatTurn";
 
 beforeAll(() => {
@@ -52,6 +53,33 @@ describe("an answer's foot", () => {
   it("offers no source for an answer that read no rows", () => {
     render(<AnswerFoot turn={{ ...TURN, columns: [], rows: [] } as unknown as ChatTurn} onSource={vi.fn()} />);
     expect(screen.queryByTestId("answer-foot-source")).not.toBeInTheDocument();
+  });
+});
+
+describe("which model answered, and which dates it read (2026-12-08 audit: no answer named its model)", () => {
+  const envelope = (provenance: Record<string, unknown>) => readEnvelope({ headline: "Shipped led.", provenance });
+  const PERIOD = { said: "Dates used: 1 November 2026 to 30 November 2026 — counted from today, 9 December 2026, on the Asia/Calcutta clock." };
+
+  it("names the model under the answer, and the dates its period was read as", () => {
+    const turn = { ...TURN, envelope: envelope({ answered_by: { id: "main-model", said: "Answered by main-model." }, period: PERIOD }) } as unknown as ChatTurn;
+    render(<AnswerFoot turn={turn} onSource={vi.fn()} />);
+    expect(screen.getByTestId("answer-model")).toHaveTextContent("Answered by main-model.");
+    expect(screen.getByTestId("answer-model").className).not.toContain("amber");
+    expect(screen.getByTestId("answer-period")).toHaveTextContent("Dates used: 1 November 2026 to 30 November 2026");
+  });
+
+  it("names a fallback as the fallback, with the model that did not respond, marked", () => {
+    const said = "Answered by nemotron — the fallback; gpt-main did not respond.";
+    const turn = { ...TURN, envelope: envelope({ answered_by: { id: "nemotron", fallback: true, said } }) } as unknown as ChatTurn;
+    render(<AnswerFoot turn={turn} onSource={vi.fn()} />);
+    expect(screen.getByTestId("answer-model")).toHaveTextContent(said);
+    expect(screen.getByTestId("answer-model").className).toContain("amber");
+    expect(screen.queryByTestId("answer-period")).not.toBeInTheDocument();
+  });
+
+  it("says nothing it was not told: an answer from before models were recorded has no such line", () => {
+    render(<AnswerFoot turn={TURN} onSource={vi.fn()} />);
+    expect(screen.queryByTestId("answer-said")).not.toBeInTheDocument();
   });
 });
 

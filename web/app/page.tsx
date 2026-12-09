@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 
 // Always-eager: on the critical path at first render
-import { ChatPanel } from "@/components/ChatPanel";
+import { ChatPanel, dropChatFromAddress } from "@/components/ChatPanel";
 import { ThreadsRail } from "@/components/ThreadsRail";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 import { AuthControl } from "@/components/AuthControl";
@@ -22,6 +22,7 @@ import { useNavCollapsed, useNavCollapsedState } from "@/components/shell/useNav
 import { Tooltip } from "@/components/ui/tooltip";
 import { installAuthFetch } from "@/lib/auth";
 import { getActiveWorkspace, installWorkspaceHeader, setActiveWorkspace, workspaceHolding } from "@/lib/workspace";
+import { runCanvas } from "@/lib/runCanvas";
 import { installSharedReads } from "@/lib/sharedReads";
 import { InferencePanel } from "@/components/InferencePanel";
 import { OrgSettingsPanel } from "@/components/OrgSettingsPanel";
@@ -1688,9 +1689,18 @@ export default function Home() {
   };
 
   const goToChat = (q?: string, mode?: "ask" | "investigate", insightId?: string,
-                    agentId?: string) => {
+                    agentId?: string, connectionId?: string) => {
     setSelectedChatSessionId(null);
     setSelectedHistoryInvId(null);
+    // A question asked from Home, ⌘K, a run's "Ask again" or a table is asked of the CONNECTION, in a conversation of
+    // its own (the 2026-12-08 audit). `activeCanvas` outlives the canvas's page, so the conversation was filed under
+    // — and scoped to — whichever Data Canvas was opened last; and the address kept the last conversation's `?chat=`,
+    // which a conversation mounting for the first time adopts. Neither was chosen by the person asking.
+    setActiveCanvas(null);
+    dropChatFromAddress();
+    // "Ask again" on a run asks the connection that run read, when this workspace holds it — never whichever
+    // connection the page happens to have open (a re-run answered from another dataset).
+    if (connectionId && wsConnections.some(c => c.id === connectionId)) setSelectedConn(connectionId);
     setChatInitialQuestion(q);
     setChatInitialInsightId(insightId);
     // PX-5 — the agent surface's Chat door arrives already talking to that agent.
@@ -1733,12 +1743,10 @@ export default function Home() {
       // Only this workspace's canvases: the run opens in one of them, or in the chat below — never in another
       // workspace's canvas because an unscoped roster happened to hold it.
       const allCanvases = selectedWorkspace ? await getCanvases(selectedWorkspace) : [];
-      if (canvasId) {
-        targetCanvas = allCanvases.find(c => c.id === canvasId) ?? null;
-      }
-      if (!targetCanvas && connectionId) {
-        targetCanvas = allCanvases.find(c => c.scopes[0]?.connection_id === connectionId) ?? null;
-      }
+      // A run opens in the canvas it was ASKED in, and in no other. Until 2026-12-09 a run asked outside any canvas
+      // opened inside the first canvas that shared its connection — an unrelated canvas, with that canvas's scope
+      // and name over an answer it never produced (the 2026-12-08 audit).
+      targetCanvas = runCanvas(allCanvases, canvasId);
     } catch {
       // ignore canvas fetch errors
     }
@@ -1751,7 +1759,10 @@ export default function Home() {
       return;
     }
 
-    // Fallback: open the old chat module
+    // Asked outside a canvas: it opens as a conversation of its own, on the connection it read — not under the
+    // canvas this page last had open, nor on whichever connection is selected now.
+    setActiveCanvas(null);
+    if (connectionId && wsConnections.some(c => c.id === connectionId)) setSelectedConn(connectionId);
     if (kind === "chat") {
       setSelectedHistoryInvId(null);
       setSelectedChatSessionId(id);
@@ -1762,6 +1773,9 @@ export default function Home() {
     }
     setTab("chat");
   };
+
+  /** A past run, opened from Agent runs or ⌘K: the same door under the name both places use. */
+  const openPastRun = openInvestigation;
 
   // The four former Intelligence tabs are now layers of one unified workspace.
   // Translate any legacy navigation (StatCards, command palette, search) into
@@ -2246,7 +2260,7 @@ export default function Home() {
             {/* ── RECENTS ── */}
             {tab === "recents" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
-                <RecentsScreen onGoToChat={goToChat} onOpenRun={openInvestigation}
+                <RecentsScreen onGoToChat={(q, conn) => goToChat(q, undefined, undefined, undefined, conn)} onOpenRun={openPastRun}
                   onOpenMachineView={() => { setAgentsLayer(OVERVIEW_LAYER); setTab("agentic-ops"); }}
                   workspaceId={selectedWorkspace} />
               </div>
@@ -2510,6 +2524,7 @@ export default function Home() {
         selectedConn={selectedConn}
         onNavigate={t => { handleNavigate(t as NavTab); setShowSearch(false); }}
         onGoToChat={q => { goToChat(q); setShowSearch(false); }}
+        onOpenRun={(id, conversation, conn, canvas) => { void openPastRun(id, conversation ? "chat" : undefined, conn, canvas); setShowSearch(false); }}
       />
 
       {/* ── Upgrade / upsell modal — fired by any HTTP-402 capability_locked response ── */}

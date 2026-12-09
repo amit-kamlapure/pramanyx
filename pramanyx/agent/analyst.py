@@ -2703,7 +2703,8 @@ def _write_report_receipt(report: dict, *, inv_id: str, connection_id: str, ques
         return None
     rid = (written or {}).get("receipt_id")
     if rid and emit is not None:
-        emit("receipt_id", {"receipt_id": rid})
+        from pramanyx.routers.investigations import receipt_frame
+        emit("receipt_id", receipt_frame(written))
     return rid
 
 

@@ -61,6 +61,31 @@ test("the rows are read from the platform at most every half minute, and an unre
   assert.equal(await down(1_000), null);
 });
 
+test("a reading that fails keeps the rows last read, and is tried again soon (2026-12-08 audit)", async () => {
+  // `GET /abilities` took 12 s under load; the coworker allowed it 3 s, held "not known" for 30 s, and asked
+  // "Allow this: list connections?" about a read the platform had said goes ahead.
+  let calls = 0, up = true, waited = 0;
+  const read = abilitiesReader("http://api", async (_url, init) => {
+    calls += 1;
+    waited = init?.signal ? 1 : 0;
+    if (!up) throw new Error("timed out");
+    return { ok: true, json: async () => ({ abilities: [{ name: "list_connections", allowed: "goes_ahead" }, { name: "schedule", allowed: "asks_once" }] }) };
+  });
+  const first = await read(1_000);
+  assert.equal(mayGoAhead("mcp__pramanyx__list_connections", new Set(), first), true);
+  assert.equal(waited, 1, "the reading has a time limit");
+  up = false;
+  const during = await read(40_000);                                   // the half minute is over: read again, and it fails
+  assert.equal(calls, 2);
+  assert.equal(mayGoAhead("mcp__pramanyx__list_connections", new Set(), during), true, "a known read is not asked about");
+  assert.equal(mayGoAhead("mcp__pramanyx__schedule", new Set(), during), false, "what asked once still asks");
+  await read(42_000);
+  assert.equal(calls, 2, "not hammered while it is down");
+  await read(46_000);
+  assert.equal(calls, 3, "tried again after five seconds, not held as unknown for thirty");
+  assert.equal(await read(40_000 + 61 * 60_000), null, "rows an hour old are not trusted: nothing is known");
+});
+
 test("a tool nobody has classified is asked about, never let through", () => {
   const asked = askFor("mcp__pramanyx__wipe_the_ledger", { table: "claims" }, new Set());
   assert.equal(asked.displayReason.en, "Allow this: wipe the ledger (table: claims)?");

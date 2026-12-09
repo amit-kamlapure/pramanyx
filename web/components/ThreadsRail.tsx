@@ -37,6 +37,8 @@ export interface ChatSessionSummary {
   owner?: string;
   members?: string[];
   shared?: boolean;
+  /** A turn of it is under way right now — one whose first turn is not filed yet is listed by this alone. */
+  running?: boolean;
 }
 
 /** Threads past this count get a filter box — below it, the eye is faster. */
@@ -200,7 +202,9 @@ export function ThreadsRail({
                   {t.title}
                 </span>
                 <span className="aug-fs-xs block" style={{ color: "var(--t3)", marginTop: 2 }}>
-                  {t.turns} {t.turns === 1 ? "turn" : "turns"} · {relTime(t.last_at)} ago
+                  {t.running
+                    ? <span data-testid="thread-running" style={{ color: "var(--blue4)" }}>Answering now</span>
+                    : <>{t.turns} {t.turns === 1 ? "turn" : "turns"} · {relTime(t.last_at)} ago</>}
                   {t.shared && (
                     <span data-testid="thread-shared" title={[t.owner, ...(t.members ?? [])].filter(Boolean).join(", ")}>
                       {" · "}with {(t.members ?? []).length + 1} people

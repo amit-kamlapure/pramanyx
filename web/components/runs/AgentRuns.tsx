@@ -136,8 +136,9 @@ export function matchesSearch(g: RunGroup, q: string): boolean {
 type Filter = "all" | "deep" | "chat";
 
 export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceId }: {
-  /** Opens a chat — with a question it asks it straight away. */
-  onGoToChat: (q?: string) => void;
+  /** Opens a chat — with a question it asks it straight away, of ``connectionId`` when one is named (a run asked
+   *  again is asked of the connection it read, not of whichever one the page has open). */
+  onGoToChat: (q?: string, connectionId?: string) => void;
   onOpenRun: (id: string, kind: RunKind, connectionId?: string, canvasId?: string | null) => void;
   onOpenMachineView?: () => void;
   workspaceId?: string;
@@ -213,7 +214,7 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
     [onOpenRun]);
   const subjectOf = useCallback((r: Run, g: RunGroup) => runSubject({
     run: r, group: g, detail: details[r.id], detailRead: r.id in details, conns,
-    onOpen: () => open(r), onAskAgain: () => onGoToChat(runDisplayTitle(r.question).title), onOpenMachineView,
+    onOpen: () => open(r), onAskAgain: () => onGoToChat(runDisplayTitle(r.question).title, r.connection_id || undefined), onOpenMachineView,
     onReadAgain: () => readDetail(r),
   }), [details, conns, open, onGoToChat, onOpenMachineView, readDetail]);
   const pick = (r: Run, g: RunGroup) => { inspector.inspect(subjectOf(r, g)); readDetail(r); };
@@ -336,7 +337,7 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
                   <Button size="xs" variant="secondary" onClick={() => open(latest)}>Open</Button>
                   {!g.scheduled && latest.status !== "paused" && (
                     <Button size="xs" variant="ghost" title="Asks it again in a chat"
-                      onClick={() => onGoToChat(runDisplayTitle(latest.question).title)}>
+                      onClick={() => onGoToChat(runDisplayTitle(latest.question).title, latest.connection_id || undefined)}>
                       Ask again
                     </Button>
                   )}

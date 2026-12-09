@@ -16,6 +16,7 @@ import { NAME_BAR_STOPS } from "../../../../web/components/ui/brandArt";
 import { Logo } from "../../brand/src/logo.js";
 import { watchTheme } from "../../../../web/components/charts/vega/themeWatch";
 import { askedAbout, discoverAddress } from "./discover.js";
+import { watchFailedTurns } from "./failed.js";
 import { nextOpen } from "./opens.js";
 import { unstick, workspaceOf } from "./stuck.js";
 import { inTheApp, withOthers } from "./threads.js";
@@ -86,6 +87,8 @@ const HOME_LOOK = `
 .pramanyx-home-row:hover, .pramanyx-home-row:focus-visible { background: color-mix(in srgb, currentColor 7%, transparent); }
 .pramanyx-home-row:focus-visible { outline: 1px solid color-mix(in srgb, currentColor 40%, transparent); }
 .pramanyx-home-row svg { flex: none; opacity: 0.62; }
+.pramanyx-ask-again { display: inline-flex; align-items: center; height: 24px; margin-top: 6px; padding: 0 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; align-self: flex-start; }
+.pramanyx-ask-again:hover, .pramanyx-ask-again:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
 .pramanyx-home-soft:hover, .pramanyx-home-soft:focus-visible { background: color-mix(in srgb, currentColor 15%, transparent) !important; }
 /*
  * The bar across the top (\`TopBar\`), at the platform's measures. While it is drawn, the shell's frame starts 48 lower
@@ -799,6 +802,8 @@ export function apply(ctx) {
   wearHomeLook();
   arrive(ctx);
   tellTheClock();
+  // A turn that failed is said in a sentence, with "Ask again" (2026-12-09, `./failed.js`): never the provider's JSON.
+  watchFailedTurns();
   ctx.slots.inject("shell.overlay", () =>
     ctx.slots.register({ name: "shell.overlay", id: "pramanyx-bar" }, TopBar));
   ctx.slots.inject("conversation.hero.options", () =>

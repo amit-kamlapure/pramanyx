@@ -125,3 +125,17 @@ test("the parts the conversation composed are read for the card, and an action's
     { kind: "status", label: "muted until first run", tone: "warn" }]);
   assert.deepEqual(s.followUps, ["By region?", "Why did Jeans grow?"]);
 });
+
+
+test("an answer names the model that answered it — a fallback as one — and the dates it read (2026-12-08 audit)", () => {
+  const said = "Answered by nemotron — the fallback; gpt-main did not respond.";
+  const period = "Dates used: 1 November 2026 to 30 November 2026 — counted from today, 9 December 2026, on the Asia/Calcutta clock.";
+  const s = sectionsOf({ headline: "Shipped led.", provenance: { answered_by: { id: "nemotron", fallback: true, said }, period: { said: period } } });
+  assert.equal(s.answeredBy, said);
+  assert.equal(s.fallback, true);
+  assert.equal(s.period, period);
+  const before = sectionsOf({ headline: "An answer from before models were recorded.", provenance: {} });
+  assert.equal(before.answeredBy, "");
+  assert.equal(before.fallback, false);
+  assert.equal(before.period, "");
+});

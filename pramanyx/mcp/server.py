@@ -48,7 +48,12 @@ How to use this server:
    went, what it cost, what failed) → `read_run_span` for the one span that matters. Do not
    ask for a whole trace; the summary plus one span is the surface, by design.
 7. Tools for other work — the platform itself (including the three above), agents, automations, the
-   Record — are listed when you ask for their group with `more_tools`.
+   Record — are listed when you ask for their group with `more_tools`. `ask` and the other tools in 1–5 stay
+   listed whatever you add. Your list is read again after `more_tools`; if a tool of this server reads as
+   unknown in that moment, call the SAME tool again.
+8. A custom agent's tool (`ask_<agent>`) is for a question meant for that agent — one the person addressed
+   to it, or one its stated purpose covers. It is not a second way to ask: when `ask` fails, say so or try
+   `ask` again, and never answer a general question through an agent whose purpose is something else.
 
 Every answer is auditable: `ask` and `deep_analysis` results carry a `receipt` with the
 executed SQL, the input tables, and the trust guards that fired.
@@ -341,7 +346,9 @@ async def more_tools(group: Annotated[str, Field(description="A group this tool'
     names = sorted(n for n in getattr(mcp._tool_manager, "_tools", {}) if group_of(n) == group)
     return {"added": [] if already else names,
             "summary": (f"The {group} tools are already listed." if already
-                        else f"Added the {group} tools; use them from your next step.")}
+                        else f"Added the {group} tools; use them from your next step. `ask` and the tools you "
+                             "already had are still listed — if one reads as unknown while your list is read "
+                             "again, call the same tool once more.")}
 
 
 @mcp.tool()
@@ -1368,7 +1375,8 @@ def _agent_description(row: dict) -> str:
     desc += f". Answers on connection {conn}" if conn else ". Answers on the connection you name"
     desc += f", schema {scope}" if scope else ""
     desc += (". Returns the agent's own answer: headline, the SQL that ran, rows and a receipt; "
-             "the agent's grants only ever PROPOSE, never execute.")
+             "the agent's grants only ever PROPOSE, never execute. Use it for a question meant for this agent, "
+             "never as a stand-in for `ask`.")
     return desc
 
 

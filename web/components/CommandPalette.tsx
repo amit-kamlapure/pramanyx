@@ -136,6 +136,10 @@ interface CommandPaletteProps {
   selectedConn: string;
   onNavigate: (tab: string) => void;
   onGoToChat: (q?: string) => void;
+  /** Where a recent run opens: the run itself — the conversation it was asked in, a deep analysis as it is, a run
+   *  still under way as the conversation that is answering it. Choosing a run never asks its question again.
+   *  ``conversation`` says the run is a conversation's turn rather than a deep analysis. */
+  onOpenRun: (id: string, conversation: boolean, connectionId?: string, canvasId?: string | null) => void;
   /** FA-1 — where an object found by name opens: its page. */
   onOpenObject?: (href: string) => void;
 }
@@ -191,7 +195,7 @@ export function GlobalCommands({ onNavigate, onGoToChat, onAddSource }: {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoToChat,
+export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoToChat, onOpenRun,
                                 onOpenObject = (href) => window.location.assign(href) }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -239,7 +243,8 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
       onClose();
     }
   }, [busyId, onClose]);
-  const [investigations, setInvestigations] = useState<Array<{ id: string; question: string; started_at: string; status: string }>>([]);
+  const [investigations, setInvestigations] = useState<Array<{ id: string; question: string; started_at: string; status: string;
+    kind?: string; connection_id?: string; canvas_id?: string | null; handed_to?: string }>>([]);
   const [tables, setTables] = useState<Array<{ name: string; row_count: string }>>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef  = useRef<HTMLDivElement>(null);
@@ -449,7 +454,9 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
       type: "investigation" as ItemType,
       icon: "spark",
       accent: inv.status === "complete" ? "var(--grn3)" : inv.status === "failed" ? "var(--red3)" : "var(--t3)",
-      onSelect: () => onGoToChat(inv.question),
+      // OPENS the run. Until 2026-12-09 this asked its question again — choosing a run that was still running
+      // started a second deep run nobody asked for (the 2026-12-08 audit).
+      onSelect: () => onOpenRun(inv.handed_to || inv.id, inv.kind === "chat", inv.connection_id || undefined, inv.canvas_id ?? null),
     }));
 
     const tableItems: PaletteItem[] = tables.map(t => ({

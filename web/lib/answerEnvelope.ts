@@ -55,6 +55,13 @@ export interface EnvelopeProvenance {
   tables_used: string[];
   handed_to: string;
   path: AnswerPath;
+  /** The model that actually answered, in the platform's one sentence ("Answered by … — the fallback; … did not
+   *  respond."), and whether it stood in for the configured one. "" when the turn recorded none. */
+  answered_by: string;
+  fallback: boolean;
+  /** The dates the question's relative period was read as, on the person's clock ("Dates used: …"). "" when the
+   *  question named no relative period. */
+  period: string;
 }
 
 export interface AnswerEnvelope {
@@ -104,7 +111,8 @@ function readPath(v: unknown): AnswerPath {
 export const EMPTY_ENVELOPE: AnswerEnvelope = {
   question: "", headline: "", body: "", grid: null, chart: null, caveats: [], follow_ups: [], figures: [], exhibits: [],
   gaps: "", error: "",
-  provenance: { receipt_id: "", mode: "", confidence: "", sql: [], tables_used: [], handed_to: "", path: {} },
+  provenance: { receipt_id: "", mode: "", confidence: "", sql: [], tables_used: [], handed_to: "", path: {},
+    answered_by: "", fallback: false, period: "" },
 };
 
 /** The envelope a frame carried, read defensively — it crosses the wire. Null when it carries no answer. */
@@ -137,6 +145,8 @@ export function readEnvelope(raw: unknown): AnswerEnvelope | null {
       receipt_id: str(prov.receipt_id), mode: str(prov.mode),
       confidence: str(prov.confidence), sql: strs(prov.sql), tables_used: strs(prov.tables_used),
       handed_to: str(prov.handed_to), path: readPath(prov.path),
+      answered_by: str(obj(prov.answered_by).said).trim(), fallback: obj(prov.answered_by).fallback === true,
+      period: str(obj(prov.period).said).trim(),
     },
   };
   return env.headline || env.body || env.error ? env : null;

@@ -241,6 +241,7 @@ async function recoverAfterDrop(
   adapter: PramanyxToUIMessage,
   write: (c: PramanyxChunk) => void,
   signal: AbortSignal,
+  headers: Record<string, string>,
 ): Promise<void> {
   const deadline = Date.now() + 4 * 60 * 1000; // bounded well inside maxDuration
   let invId = firstId;                            // the run read on: a hand-back's names the one that answers it
@@ -250,7 +251,7 @@ async function recoverAfterDrop(
     let d: { status?: string; report?: unknown; error?: string; handed_to?: string } | null = null;
     try {
       const r = await fetch(`${backendBase()}/investigations/${encodeURIComponent(invId)}`, {
-        headers: backendHeaders(),
+        headers,
         signal,
       });
       if (!r.ok) continue;
@@ -308,7 +309,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const upstream = await fetch(url, {
     method: "POST",
-    headers: backendHeaders(),
+    headers: backendHeaders(req),
     body: JSON.stringify(payload),
     signal: req.signal,
   }).catch((e: unknown) => e as Error);
@@ -390,7 +391,7 @@ export async function POST(req: Request): Promise<Response> {
       if (req.signal.aborted) {
         for (const c of adapter.abort("client disconnected")) writer.write(c);
       } else if (invId) {
-        await recoverAfterDrop(invId, adapter, (c) => writer.write(c), req.signal);
+        await recoverAfterDrop(invId, adapter, (c) => writer.write(c), req.signal, backendHeaders(req));
       } else {
         for (const c of adapter.abort("upstream ended without a terminal frame")) {
           writer.write(c);

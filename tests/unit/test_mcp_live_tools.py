@@ -157,3 +157,40 @@ def test_the_coworker_is_sent_lean_and_a_group_is_listed_when_a_conversation_ask
             assert "set_preference" not in names and "ask_ops" in names and "more_tools" in names
 
     asyncio.run(run())
+
+
+def test_the_governed_ask_stays_listed_through_more_tools_and_agents_are_no_stand_in_for_it(monkeypatch):
+    """The 2026-12-08 audit: after `more_tools{"group": "agents"}` the coworker's next call read
+    `Error: unknown tool "mcp__pramanyx__ask"`, and it answered through a custom agent whose purpose was something else.
+    This server never unlists `ask`: it is in no group, before and after a group is added — and what it tells the
+    model says to call the same tool again, and that an agent's tool is not a second way to ask."""
+    api = _Api()
+    monkeypatch.setattr(srv, "mcp", srv.PolicedFastMCP("t"))
+    srv.mcp.add_tool(srv.more_tools, name=srv.MORE_TOOLS)
+    srv.mcp.add_tool(srv.ask, name="ask")
+    monkeypatch.setattr(srv, "_client", api)
+    monkeypatch.setattr(srv, "_DYNAMIC", {})
+    monkeypatch.setattr(srv, "_LIVE_SOURCES", set())
+    monkeypatch.setattr(srv, "_live_checked", [])
+    monkeypatch.setattr(srv, "_opened", {})
+    srv.forget_policy()
+    for core in ("ask", "list_connections", "get_metric", "deep_analysis", srv.MORE_TOOLS):
+        assert srv.group_of(core) == "", f"{core} is held in a group: a conversation could lose it"
+
+    async def run():
+        await srv.register_agent_tools(api)
+        async with create_connected_server_and_client_session(srv.mcp) as client:
+            assert "ask" in {t.name for t in (await client.list_tools()).tools}
+            got = await client.call_tool("more_tools", {"group": "agents"})
+            assert "call the same tool once more" in got.content[0].text
+            after = {t.name: t for t in (await client.list_tools()).tools}
+            assert "ask" in after and "ask_ops" in after
+            assert "never as a stand-in for `ask`" in after["ask_ops"].description
+            # half an hour idle closes the group again; `ask` is still there
+            srv._opened["agents"] = time.monotonic() - srv._OPEN_FOR - 1
+            names = {t.name for t in (await client.list_tools()).tools}
+            assert "ask" in names and "ask_ops" not in names
+
+    asyncio.run(run())
+    assert "never answer a general question through an agent whose purpose is something else" in srv._INSTRUCTIONS
+    assert "call the SAME tool again" in srv._INSTRUCTIONS

@@ -444,6 +444,14 @@ def _given_summary(given: dict) -> dict:
     return summary(given)
 
 
+def receipt_frame(written: dict) -> dict:
+    """The ``receipt_id`` frame an answer's stream carries: the receipt's id, the model that answered and the dates
+    the question's period was read as — one shape from every engine, folded onto the envelope for every door."""
+    return {"receipt_id": written.get("receipt_id"),
+            **({"answered_by": written["answered_by"]} if written.get("answered_by") else {}),
+            **({"period": written["period"]} if written.get("period") else {})}
+
+
 def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                           sqls: list[str], headline: str, schema: str,
                           connection_id: str, canvas_id: str = "",
@@ -600,14 +608,29 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
         # too; for the synchronous quick-answer path this is the only sink.
         from pramanyx.kernel import metering
         _cost = metering.snapshot()
-        # WP-10: stamp the coder model used, so the public receipt's model{role,id} is honest
-        # (the model at answer time, not the config at read time). Best-effort.
+        # The model that ANSWERED this run's calls (`metering.answered_by`) — a fallback named as one, with the model it
+        # stood in for. Until 2026-12-09 this stamped the CONFIGURED coder, so an answer the fallback wrote carried a
+        # receipt naming the model that had not responded (the 2026-12-08 audit). The configured coder is said only
+        # when no call was answered in this run (a cached or model-free answer), and marked so.
         _model = None
         try:
-            from pramanyx.llm.provider import get_provider
-            _model = {"role": "coder", "id": getattr(get_provider("coder"), "model", None)}
+            _model = metering.answered_by()
+            if not _model:
+                from pramanyx.llm.provider import get_provider
+                _mid = getattr(get_provider("coder"), "model", None)
+                _model = {"role": "coder", "id": _mid, "configured": True} if _mid else None
         except Exception:
             _model = None
+        # The dates the question's relative period was read as, on the person's clock — the one reading every door's
+        # prompt was given (`kernel/clock.period_read`), stated with the answer.
+        _period: dict = {}
+        try:
+            from pramanyx.kernel.clock import period_read
+            _period = period_read(question)
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "the dates an answer used could not be stated; the receipt stands without them",
+                     counter="chat.receipt_period")
         # Wave H2: the persona this answer was produced AS, read from the ambient contextvar
         # rather than threaded through — so a scheduled agent run (H1) and an interactive one
         # stamp identically. This function is the ONE place every user-facing answer is
@@ -629,6 +652,7 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
              **({"columns": _columns} if _columns else {}),
              **({"cost": _cost} if _cost is not None else {}),
              **({"model": _model} if _model else {}),
+             **({"period": _period} if _period else {}),
              **({"agent": _agent} if _agent else {}),
              **({"resolved_ambiguities": _resolved_ambig} if _resolved_ambig else {}),
              **({"learning": _learning} if _learning else {}),
@@ -689,6 +713,7 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
         # `receipt_id` is the stable artifact id → the unified GET /receipt/{id} (WP-10); a
         # streaming caller emits it so the UI's "Why this number" opens the public receipt.
         return {"learning": _learning, "activations": _activations, "receipt_id": _receipt_id,
+                "answered_by": _model, "period": _period or None,
                 "claim_id": _claims.get("observation"), "finding_claims": _claims.get("findings") or []}
     except Exception:
         logger.debug("%s receipt write failed", kind, exc_info=True)
@@ -4025,7 +4050,7 @@ def _answer_core(
             # public receipt (GET /receipt/{id}) — one contract across every answer mode.
             if _receipts.get("receipt_id"):
                 _receipt_id = _receipts["receipt_id"]
-                emit("receipt_id", {"receipt_id": _receipt_id})
+                emit("receipt_id", receipt_frame(_receipts))
 
             # Self-improving loop: notice ontology gaps from this real query (e.g. a
             # currency measure aggregated with no canonical metric covering it) and
@@ -5532,10 +5557,14 @@ async def _job_streamed_body(
     drove: list = []                       # `_drive` ran: the run ends its own row, stream and claim
     if session_id and isinstance(payload, dict) and payload.get("question"):
         try:
+            import datetime as _dt
+
             from pramanyx.db.history import person_now
             from pramanyx.org.context import current_org_id
             _RUNNING_TURNS[session_id] = {"question": str(payload.get("question") or ""), "kind": kind,
-                                          "person": person_now(), "org": current_org_id() or ""}
+                                          "person": person_now(), "org": current_org_id() or "",
+                                          "conn": str(conn_id or ""),
+                                          "began": _dt.datetime.now(_dt.timezone.utc).isoformat()}
         except Exception:  # noqa: BLE001 — a convenience for a page that comes back; the run does not need it
             logger.debug("could not note the running turn for %s", session_id, exc_info=True)
 
@@ -5652,6 +5681,7 @@ async def _job_streamed_body(
                 # Filed here, at the run's end, before the drainer is released: a reader still on the stream is handed
                 # the same envelope by the door, and one that left finds it on the run's row.
                 try:
+                    _name_the_model(envelope.folder)
                     env = envelope.folder.finish()
                     if env.has_answer:
                         envelope.filed = env.model_dump()
@@ -6667,6 +6697,7 @@ async def stream_with_envelope(
     if turn.carried and turn.filed is not None:
         yield _sse("envelope", {"envelope": turn.filed})      # what its job filed on the row, as filed
         return
+    _name_the_model(folder)
     env = folder.finish()
     if not env.has_answer:
         return
@@ -6674,6 +6705,21 @@ async def stream_with_envelope(
     yield _sse("envelope", {"envelope": payload})
     if not turn.carried:                  # a carried run's envelope is filed by its job, when the run ends
         await _file_envelope(turn, payload, env.provenance.investigation_id)
+
+
+def _name_the_model(folder: Any) -> None:
+    """Give the turn's envelope the model that answered, read at the turn's END. The receipt names it too, but a
+    receipt is written when the statement has run — before the words under it are written — so an answer whose
+    statement no model wrote (a governed reading) carried no model though one had written its sentence. No-op outside
+    a metered run, or when no call was answered."""
+    try:
+        from pramanyx.kernel import metering
+        who = metering.answered_by()
+        if who:
+            folder.feed("receipt_id", {"answered_by": who})
+    except Exception as exc:  # noqa: BLE001 — the envelope stands without it
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the model that answered could not be read for the envelope", counter="ask.envelope_model")
 
 
 @dataclass
@@ -7636,7 +7682,32 @@ def list_chat_sessions_route(conn_id: Optional[str] = None, limit: int = 30):
     """The caller's threads for the threads rail (CI-6a): the ones they began and the ones they were added to — id,
     title, turns, last activity, and who is in it. Org-scoped in the store, like the turns read."""
     from pramanyx.db.history import list_chat_sessions, person_now
-    return list_chat_sessions(conn_id, limit=limit, person=person_now(), single_person=_single_person())
+    listed = list_chat_sessions(conn_id, limit=limit, person=person_now(), single_person=_single_person())
+    return _with_running(listed, conn_id=conn_id or "", person=person_now(), single_person=_single_person())
+
+
+def _with_running(listed: list[dict], *, conn_id: str, person: str, single_person: bool) -> list[dict]:
+    """The list of conversations with the ones that have a turn UNDER WAY: marked ``running`` where listed, and added
+    at the top where not — a conversation whose first turn has not been filed yet has no row to list, so the one a
+    person most wants to get back to was the one missing (the 2026-12-08 audit). Read from the turns the door is
+    carrying (`_RUNNING_TURNS`): the caller's own, in this organisation, on this connection."""
+    from pramanyx.org.context import current_org_id
+    org = current_org_id() or ""
+    at = {str(t.get("session_id")): t for t in listed}
+    first: list[dict] = []
+    for session_id, turn in list(_RUNNING_TURNS.items()):
+        if (turn.get("org") or "") != org or (conn_id and (turn.get("conn") or "") != conn_id):
+            continue
+        if not single_person and (turn.get("person") or "") != person:
+            continue
+        if session_id in at:
+            at[session_id]["running"] = True
+            continue
+        first.append({"session_id": session_id, "title": str(turn.get("question") or "")[:200] or "(untitled)",
+                      "renamed": False, "turns": 0, "last_at": turn.get("began") or "", "running": True,
+                      "owner": turn.get("person") or "", "members": [], "shared": False})
+    first.sort(key=lambda t: str(t["last_at"]), reverse=True)
+    return first + listed
 
 
 class ThreadMembersRequest(BaseModel):
@@ -7959,6 +8030,16 @@ def get_chat_session_running(session_id: str):
     return {"question": running["question"], "kind": running.get("kind", "")}
 
 
+def _running_session_of(inv_id: str) -> str:
+    """The conversation a run that is still under way belongs to, or "" — for a run that is not running, has no
+    conversation, or does not exist."""
+    from pramanyx.db.history import get_investigation
+    row = get_investigation(inv_id) or {}
+    if str(row.get("status") or "") not in ("running", "paused"):
+        return ""
+    return str(row.get("session_id") or "")
+
+
 @router.get("/investigations/{inv_id}/messages")
 def get_run_messages(inv_id: str):
     """One run as the conversation draws it, ``{session_id, messages}`` — the conversation it was part of, or the run
@@ -7966,6 +8047,13 @@ def get_run_messages(inv_id: str):
     from pramanyx.db.history import get_run_turns
     session, turns = get_run_turns(inv_id)
     if not turns:
+        # A run still under way has no turn to draw yet — but the conversation it is in can be opened, and the page
+        # reattaches to its stream there (`GET /ask/stream/{session}`). Until 2026-12-09 this said "No finished run by
+        # that id", so a running run could be reached from nowhere (the 2026-12-08 audit) and ⌘K re-asked it instead.
+        under_way = _running_session_of(inv_id)
+        if under_way:
+            _seen_or_404(under_way)
+            return {"session_id": under_way, "messages": [], "running": True}
         raise HTTPException(status_code=404, detail="No finished run by that id")
     if session:
         _seen_or_404(session)

@@ -16,6 +16,7 @@ import { WhyThisNumber } from "@/components/WhyThisNumber";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { downloadAnswerPdf, storedReportOf } from "@/lib/api";
+import { answerOfTurn } from "@/lib/answerEnvelope";
 import type { ChatTurn } from "@/lib/chatTurn";
 
 /** An answer's sources: the query it ran, when it read rows. */
@@ -29,6 +30,10 @@ export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () =
   const text = [turn.headline, turn.narrative?.narrative?.trim()].filter(Boolean).join("\n\n");
   const stored = storedReportOf(turn);
   const sources = sourcesOf(turn);
+  // which dates the question's period was read as, and which model answered — a fallback named as one — said under
+  // every answer, the same sentence at every door (the envelope's, so a reopened conversation says it again)
+  const prov = answerOfTurn(turn).provenance;
+  const said = Boolean(prov.period || prov.answered_by);
   const copy = () => {
     void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
   };
@@ -52,6 +57,14 @@ export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () =
           </Button>
         )}
       </div>
+      {said && (
+        <p data-testid="answer-said" className="aug-fs-xs" style={{ margin: 0, color: "var(--t3)" }}>
+          {prov.period && <span data-testid="answer-period">{prov.period}{prov.answered_by ? " " : ""}</span>}
+          {prov.answered_by && (
+            <span data-testid="answer-model" className={prov.fallback ? "text-amber-400/90" : undefined}>{prov.answered_by}</span>
+          )}
+        </p>
+      )}
       {noPdf && (
         <p className="aug-fs-sm" style={{ margin: 0, color: "var(--t3)" }}>
           This answer was not stored, so there is no PDF of it. Its rows download as CSV from its source.

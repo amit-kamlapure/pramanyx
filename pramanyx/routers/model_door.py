@@ -71,6 +71,17 @@ def _said(status: int, message: str, kind: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {"message": message, "type": kind, "code": kind}})
 
 
+def _spent_said(primary: str, fallback: str = "", why: str = "") -> str:
+    """What the caller is told when the organisation's model is out of allowance and nothing answered instead — a
+    sentence a person can read, with what to do next, in the wire's error shape."""
+    if not fallback:
+        return (f"The organisation's model ({primary}) is out of its allowance, and no fallback model can answer "
+                "right now. Nothing was answered. Ask again once the allowance resets, or an admin can set a "
+                "fallback model in Settings ▸ Models.")
+    return (f"The organisation's model ({primary}) is out of its allowance, and the fallback ({fallback}) did not "
+            f"answer either ({why}). Nothing was answered. Ask again in a few minutes.")
+
+
 def _off() -> Optional[JSONResponse]:
     """The refusal when the organisation has not allowed the door, or None when it has."""
     from pramanyx.orgsettings.allows import WHERE, allows
@@ -308,18 +319,24 @@ async def door_chat(request: Request):
         return _said(502, f"The organisation's model provider ({backend}) did not answer: {type(exc).__name__}.",
                      "provider_unreachable")
 
-    # Refused for a spent allowance, before a byte was relayed: the next link of the chain answers instead.
-    if answer.status_code in (402, 429) and fallbacks:
+    # Refused for a spent allowance, before a byte was relayed: the next link of the chain answers instead — and when
+    # none can, the caller is told so in a sentence. Until 2026-12-09 a spent primary with no usable fallback (none
+    # set, or the fallback cooling down too) handed the coworker the provider's raw 429 — JSON on the person's screen,
+    # saying "calls go to the fallback" over a turn no fallback had answered (the 2026-12-08 audit).
+    if answer.status_code in (402, 429):
+        first_status = answer.status_code
+        first_type = answer.headers.get("content-type", "application/json")
         try:
             refused = await answer.aread()
         finally:
             await answer.aclose()
             await client.aclose()
-        if not door_quota_spent(backend, refused, model):
-            settle(ok=False, usage=None)
-            return StreamingResponse(iter([refused]), status_code=answer.status_code,
-                                     media_type=answer.headers.get("content-type", "application/json"))
         settle(ok=False, usage=None)
+        if not door_quota_spent(backend, refused, model):          # a throttle, not a spent allowance: the caller's to retry
+            return StreamingResponse(iter([refused]), status_code=first_status, media_type=first_type)
+        spent_model = model
+        if not fallbacks:
+            return _said(429, _spent_said(spent_model), "allowance_spent")
         backend, model, url, key = fallbacks.pop(0)
         logger.info("model door: %s is out of allowance; the fallback %s answers", role, backend)
         gate = external_call("model_door", "chat.completions",
@@ -334,8 +351,17 @@ async def door_chat(request: Request):
             client, answer = await send((backend, model, url, key))
         except Exception as exc:
             settle(ok=False, usage=None, error=exc)
-            return _said(502, f"The fallback model provider ({backend}) did not answer: {type(exc).__name__}.",
-                         "provider_unreachable")
+            return _said(502, _spent_said(spent_model, model, f"{type(exc).__name__}"), "fallback_unreachable")
+        if answer.status_code >= 400:
+            status = answer.status_code
+            try:
+                await answer.aread()
+            finally:
+                await answer.aclose()
+                await client.aclose()
+            settle(ok=False, usage=None)
+            return _said(429 if status in (402, 429) else 502, _spent_said(spent_model, model, f"HTTP {status}"),
+                         "fallback_refused")
 
     if answer.status_code >= 400 or not streamed:
         try:

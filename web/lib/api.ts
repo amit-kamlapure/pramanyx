@@ -10332,7 +10332,10 @@ export interface PublicReceipt {
   };
   confidence: { level: string | null; capped_by: string | null };
   data_trust: { window: string | null; coverage_notes: string | null };
-  model: { role: string; id: string | null };
+  /** The model that actually answered — a fallback named as one (`said` is the platform's one sentence). */
+  model: { role: string; id: string | null; backend?: string; fallback?: boolean; said?: string };
+  /** The dates the question's relative period was read as, on the person's clock; null when it named none. */
+  period?: { start: string; end: string; clock: string; said: string } | null;
   /** Wave H2 — the user-defined persona this answer ran as, or null when unbound. */
   agent: { id: string; name: string } | null;
   /** Ambiguities this connection settled earlier that this answer applied (I6). */

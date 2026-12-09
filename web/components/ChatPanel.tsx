@@ -706,6 +706,21 @@ export function claimChatAddress(params: URLSearchParams, address?: string): str
   return null;
 }
 
+/** A question asked from OUTSIDE a conversation — Home's box, ⌘K, a run's "Ask again" — starts a conversation of its
+ *  own. The address may still name the last one (`?chat=` stays while the person is on another page), and a
+ *  conversation mounting for the first time since the page loaded adopts what the address names — so the new question
+ *  was appended to a conversation nobody had open (the 2026-12-08 audit). The asker forgets it first. */
+export function dropChatFromAddress(): void {
+  if (typeof window === "undefined") return;
+  _urlSessionUnclaimed = false;
+  _claimed = null;
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has("chat")) return;
+  params.delete("chat");
+  const qs = params.toString();
+  window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+}
+
 
 // ── Agent landing block ───────────────────────────────────────────────────────
 

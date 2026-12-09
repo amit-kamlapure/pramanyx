@@ -436,7 +436,8 @@ def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: A
             payload_extra=extra,
         )
         if written.get("receipt_id"):
-            emit("receipt_id", {"receipt_id": written["receipt_id"]})
+            from pramanyx.routers.investigations import receipt_frame
+            emit("receipt_id", receipt_frame(written))
         # The wrapper harvests inv_id/has_receipt from an inner `done` (see
         # `_stream_converse._forward`) — the same pair the answer_question route
         # yields, so "Why this number" hangs off a real row either way.

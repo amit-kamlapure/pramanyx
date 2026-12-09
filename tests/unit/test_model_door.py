@@ -390,3 +390,43 @@ def test_a_coworker_the_api_starts_is_handed_the_key(door, monkeypatch, tmp_path
     monkeypatch.delenv("PRAMANYX_DOOR_KEY", raising=False)      # nobody set one: the install's own is what is handed
     assert coworkers.ensure("ana@example.com")["state"] == "starting"
     assert started["env"]["PRAMANYX_DOOR_KEY"] == install_keys.get("door") != DOOR_KEY
+
+
+# ── a spent allowance nothing else answers is said in a sentence (audit 2026-12-08, R4) ──────────────────────────
+
+_PLAN_429 = {"error": {"code": "subscription_sharing_usage_limit_exceeded", "type": "chatgpt_plan",
+                       "message": "Your ChatGPT plan's usage limit is reached (subscription_sharing_usage_limit_"
+                                  "exceeded). See https://chatgpt.com/settings/usage; calls go to the fallback until "
+                                  "it resets."}}
+
+
+def test_a_spent_allowance_with_no_fallback_is_said_in_a_sentence_not_the_providers_json(door, monkeypatch):
+    """The coworker showed `429: {"message":"…calls go to the fallback until it resets"…}` over a turn no fallback
+    had answered (the 2026-12-08 audit): the provider's refusal was relayed as it came whenever no fallback was usable."""
+    monkeypatch.setattr(provider, "door_fallback_bindings", lambda role: [])
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b, m="": False)
+    monkeypatch.setattr(provider, "_mark_quota_exhausted", lambda b, m="", s="": None)
+    door["reply"] = lambda request: httpx.Response(429, json=_PLAN_429)
+    r = _ask(door)
+    said = r.json()["error"]
+    assert r.status_code == 429 and said["type"] == "allowance_spent"
+    assert "is out of its allowance, and no fallback model can answer right now" in said["message"]
+    assert "Ask again once the allowance resets" in said["message"]
+    assert "calls go to the fallback" not in r.text and "subscription_sharing" not in r.text
+    assert [rec["ok"] for rec in door["records"]] == [False]
+
+
+def test_a_fallback_that_refuses_too_is_said_in_a_sentence_naming_both(door, monkeypatch):
+    monkeypatch.setattr(provider, "door_fallback_bindings",
+                        lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b, m="": False)
+    monkeypatch.setattr(provider, "_mark_quota_exhausted", lambda b, m="", s="": None)
+    door["reply"] = lambda request: (httpx.Response(429, json=_PLAN_429) if str(request.url) == URL
+                                     else httpx.Response(429, json={"status": 429, "title": "Too Many Requests"}))
+    r = _ask(door)
+    said = r.json()["error"]
+    assert r.status_code == 429 and said["type"] == "fallback_refused"
+    assert "vendor/narrator-model" in said["message"] and "fb/narrator-model" in said["message"]
+    assert "did not answer either (HTTP 429)" in said["message"] and "Too Many Requests" not in r.text
+    assert [str(q.url) for q in door["requests"]] == [URL, FALLBACK_URL]
+    assert [rec["ok"] for rec in door["records"]] == [False, False]

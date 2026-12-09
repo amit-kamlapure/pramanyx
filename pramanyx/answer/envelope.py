@@ -79,6 +79,13 @@ class Provenance(BaseModel):
     #: The path the answer took (the plan of record, 2026-11-27): the question's kind, the depth, the engine that answered and
     #: why — from the turn's ``route`` frame. Every door can say how an answer was reached; {} when no route was streamed.
     path: dict[str, Any] = Field(default_factory=dict)
+    #: The model that actually answered (`kernel/metering.answered_by`): ``{"id", "backend", "role", "fallback",
+    #: "primary"?, "said"}`` — a fallback named as one, with the model that did not respond. From the turn's
+    #: ``receipt_id`` frame, so every door names the same model the receipt does; {} when none was recorded.
+    answered_by: dict[str, Any] = Field(default_factory=dict)
+    #: The dates the question's relative period was read as, on the person's clock (`kernel/clock.period_read`):
+    #: ``{"start", "end", "clock", "said"}``; {} when the question names no relative period.
+    period: dict[str, Any] = Field(default_factory=dict)
     folded_at: str = ""
 
 
@@ -275,6 +282,8 @@ class EnvelopeFolder:
         self._handed_said = ""
         self._steps: list[dict[str, Any]] = []
         self._path: dict[str, Any] = {}
+        self._answered_by: dict[str, Any] = {}
+        self._period: dict[str, Any] = {}
 
     #: The most steps a turn keeps for a reload; a deep loop can run fifty.
     MOST_STEPS = 60
@@ -309,6 +318,10 @@ class EnvelopeFolder:
             self._mode = self._mode or str(p.get("body") or "")
         elif kind == "receipt_id":
             self._receipt_id = str(p.get("receipt_id") or self._receipt_id)
+            if isinstance(p.get("answered_by"), dict):
+                self._answered_by = dict(p["answered_by"])
+            if isinstance(p.get("period"), dict):
+                self._period = dict(p["period"])
         elif kind == "converse_step":
             if len(self._steps) < self.MOST_STEPS:
                 self._steps.append({"index": int(p.get("index") or len(self._steps) + 1), "tool": str(p.get("tool") or ""),
@@ -495,6 +508,7 @@ class EnvelopeFolder:
                 doors=list(self._doors),
                 handed_to=self._handed_to if self._handed_said and self._headline == self._handed_said else "",
                 path=dict(self._path),
+                answered_by=dict(self._answered_by), period=dict(self._period),
                 folded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             ),
             error=self._error,

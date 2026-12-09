@@ -487,18 +487,36 @@ export function refusalFor(name, args, held, also = [], homes = new Map()) {
  * of the platform's while its rows cannot be read. What is asked is written here from the call, in the platform's words.
  */
 const ABILITIES_FOR = 30_000;
-/** The platform's rows, as name → how it is allowed, read at most every half minute; null when they cannot be read. */
+/** How long the platform is given to answer. It answers in milliseconds when idle and has taken twelve seconds under
+ *  load (the 2026-12-08 audit); three seconds read that as "not known" and asked about every read. */
+const ABILITIES_WAIT = 10_000;
+/** After a reading that failed, the next one is tried this soon — not held as "not known" for the half minute. */
+const ABILITIES_RETRY = 5_000;
+/** Rows read this long ago are still used while the platform cannot be read: how an ability is allowed is the
+ *  platform's code, which changes with a release and not from minute to minute. Older than this, nothing is known. */
+const ABILITIES_KEPT = 60 * 60_000;
+/**
+ * The platform's rows, as name → how it is allowed, read at most every half minute; null when they cannot be read
+ * and never were (or were too long ago to trust).
+ *
+ * A reading that FAILS keeps the last rows that were read. Until 2026-12-09 one slow answer (over three seconds)
+ * made every platform tool "ask first" for the next half minute: the coworker asked "Allow this: list connections?"
+ * about a read the platform had already said goes ahead (the 2026-12-08 audit).
+ */
 export function abilitiesReader(api, send = fetch) {
-  let known = { at: -ABILITIES_FOR, how: null };
+  let known = { at: -ABILITIES_FOR, how: null, read: false };
+  let good = { at: 0, how: null };
   return async (now = Date.now()) => {
-    if (now - known.at < ABILITIES_FOR) return known.how;
+    if (now - known.at < (known.read ? ABILITIES_FOR : ABILITIES_RETRY)) return known.how;
     let how = null;
     try {
-      const answer = await send(`${api}/abilities`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(3000) });
+      const answer = await send(`${api}/abilities`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(ABILITIES_WAIT) });
       if (answer.ok) how = abilitiesOf(await answer.json());
-    } catch { /* not known: everything of the platform's is asked about until it is */ }
-    known = { at: now, how };
-    return how;
+    } catch { /* not read this time: the last rows read stand in, below */ }
+    if (how) good = { at: now, how };
+    const kept = good.how && now - good.at < ABILITIES_KEPT ? good.how : null;
+    known = { at: now, how: how ?? kept, read: how !== null };
+    return known.how;
   };
 }
 /** The rows of `GET /abilities` as name → how each is allowed ("goes_ahead", "staged" or "asks_once"). */

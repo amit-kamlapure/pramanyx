@@ -40,7 +40,7 @@ it("Enter activates the highlighted row, not Fuse's top hit", async () => {
     <>
       <GlobalCommands onNavigate={onNavigate} onGoToChat={vi.fn()} onAddSource={onAddSource} />
       <CommandPalette open onClose={vi.fn()} selectedConn="c1"
-        onNavigate={onNavigate} onGoToChat={vi.fn()} />
+        onNavigate={onNavigate} onGoToChat={vi.fn()} onOpenRun={vi.fn()} />
     </>,
   );
 

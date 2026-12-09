@@ -9,10 +9,11 @@ source's learned settling lag), the SQL prompt's "newest day to read" (counted b
 model's own reading. Now:
 
 - **The person's clock** is one order (`person_clock`): a zone the person named, else the one they set for themselves,
-  else the one they are in (the browser's, sent on every request as ``X-Pramanyx-Clock``), else the organisation's,
-  else UTC.
+  else the one they are in (the browser's, sent on every request as ``X-Pramanyx-Clock``), else the one the workspace
+  they are in set, else the organisation's, else UTC (`resolve_clock` — the one resolver, `GET /me/clock` included).
 - **A period is counted from today in that clock** (`periods`): yesterday is the day before today; last week the
-  Monday–Sunday week before this one; last month the calendar month before this one; the last N days the N whole days
+  Monday–Sunday week before this one; last month the calendar month before this one; last quarter the whole quarter
+  before this one (2026-12-08 audit: a deep run read it as the trailing three months); the last N days the N whole days
   ending yesterday, today being unfinished (`period_named`, 2026-11-26: two answers to one eval read "the last 30
   days" as 27 Oct–25 Nov and 28 Oct–26 Nov).
 - **A period is never moved.** A source that keeps revising its recent days makes their figures provisional — said in
@@ -59,20 +60,34 @@ def clock_here() -> str:
     return _here.get()
 
 
-def person_clock(named: str = "", here: str = "") -> str:
-    """The person's clock: a zone they named; else the one they set; else the one they are in (``here``, else this
-    request's browser zone); else the organisation's; else "" — UTC."""
-    if (zone := readable_zone(named)):
-        return zone
+def _own_clock() -> str:
     try:
         from pramanyx.db.user_prefs import preferred_timezone
-        if (zone := readable_zone(preferred_timezone())):
-            return zone
+        return readable_zone(preferred_timezone())
     except Exception as exc:  # noqa: BLE001 — a preference that cannot be read leaves the next clock in the order
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the person's own clock could not be read", counter="kernel.clock.preference")
-    if (zone := readable_zone(here) or clock_here()):
-        return zone
+        return ""
+
+
+def _workspace_clock() -> str:
+    """The zone the workspace this request is in set for itself (its own override, never the organisation's value
+    read through it) — "" when the request names no workspace or the workspace set none."""
+    try:
+        from pramanyx.workspace.context import current_workspace_id
+        ws_id = current_workspace_id()
+        if not ws_id:
+            return ""
+        from pramanyx.workspace.store import get_workspace
+        ws = get_workspace(ws_id)
+        return readable_zone(str(((ws.settings_override if ws else {}) or {}).get("timezone") or ""))
+    except Exception as exc:  # noqa: BLE001 — a workspace that cannot be read leaves the organisation's clock
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the workspace's clock could not be read", counter="kernel.clock.workspace")
+        return ""
+
+
+def _org_clock() -> str:
     try:
         from pramanyx.orgsettings.store import load_org_settings
         return readable_zone(str(load_org_settings().timezone or ""))
@@ -80,6 +95,35 @@ def person_clock(named: str = "", here: str = "") -> str:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the organisation's clock could not be read; UTC", counter="kernel.clock.org")
         return ""
+
+
+#: Where a clock came from, in the words a person is shown (`GET /me/clock`, an answer's "dates used" line).
+CLOCK_SOURCES = {"named": "the zone you named", "own": "your setting", "browser": "your browser",
+                 "workspace": "the workspace", "organisation": "the organisation", "utc": "UTC, nothing else being set"}
+
+
+def resolve_clock(named: str = "", here: str = "") -> tuple[str, str]:
+    """THE clock resolver — ``(zone, source)``, one order for every door and for `GET /me/clock`: a zone the person
+    named; else the one they set for themselves; else the one they are in (``here``, else this request's browser zone);
+    else the one the workspace they are in set; else the organisation's; else ``("", "utc")``. ``source`` is a key of
+    `CLOCK_SOURCES`. (The 2026-12-08 audit: the workspace's own zone was read by nothing, and `/me/clock` worked its
+    source out a second time, by comparing values.)"""
+    if (zone := readable_zone(named)):
+        return zone, "named"
+    if (zone := _own_clock()):
+        return zone, "own"
+    if (zone := readable_zone(here) or clock_here()):
+        return zone, "browser"
+    if (zone := _workspace_clock()):
+        return zone, "workspace"
+    if (zone := _org_clock()):
+        return zone, "organisation"
+    return "", "utc"
+
+
+def person_clock(named: str = "", here: str = "") -> str:
+    """The person's clock — `resolve_clock`'s zone ("" is UTC)."""
+    return resolve_clock(named, here)[0]
 
 
 def _zone(clock: str):
@@ -141,6 +185,24 @@ class Periods:
     last_month: tuple[date, date]
     this_year_start: date
     last_year: tuple[date, date]
+    this_quarter_start: date = date.min
+    last_quarter: tuple[date, date] = (date.min, date.min)
+    quarter_before_last: tuple[date, date] = (date.min, date.min)
+
+
+def _months_back(first: date, n: int) -> date:
+    """The first of the month ``n`` months before the month ``first`` is in."""
+    y, mo = first.year, first.month - n
+    while mo <= 0:
+        mo += 12
+        y -= 1
+    return date(y, mo, 1)
+
+
+def quarter_start(day: date, fiscal_start_month: int = 1) -> date:
+    """The first day of the quarter ``day`` is in — three whole months counted from the month the organisation's year
+    starts (January unless it set another), so a quarter is a calendar period and never "the last three months"."""
+    return _months_back(day.replace(day=1), (day.month - fiscal_start_month) % 3)
 
 
 def periods(clock: str = "", now: Optional[datetime] = None) -> Periods:
@@ -149,7 +211,11 @@ def periods(clock: str = "", now: Optional[datetime] = None) -> Periods:
     month = t.replace(day=1)
     last_month_end = month - timedelta(days=1)
     year = date(t.year, 1, 1)
-    return Periods(clock=readable_zone(clock), today=t, yesterday=t - timedelta(days=1), this_week_start=week,
+    quarter = quarter_start(t, fiscal_start())
+    last_q, before_q = _months_back(quarter, 3), _months_back(quarter, 6)
+    return Periods(this_quarter_start=quarter, last_quarter=(last_q, quarter - timedelta(days=1)),
+                   quarter_before_last=(before_q, last_q - timedelta(days=1)),
+                   clock=readable_zone(clock), today=t, yesterday=t - timedelta(days=1), this_week_start=week,
                    last_week=(week - timedelta(days=7), week - timedelta(days=1)), this_month_start=month,
                    last_month=(last_month_end.replace(day=1), last_month_end), this_year_start=year,
                    last_year=(date(t.year - 1, 1, 1), date(t.year - 1, 12, 31)))
@@ -168,7 +234,11 @@ def clock_line(clock: str = "", now: Optional[datetime] = None) -> str:
     return (f"TODAY: {p.today:%A %Y-%m-%d} in {zone}. Every relative period in the question is counted from today on "
             f"this clock: yesterday is {p.yesterday.isoformat()}{utc_note}; last week is "
             f"{p.last_week[0].isoformat()} to {p.last_week[1].isoformat()}; last month is "
-            f"{p.last_month[0]:%B %Y}; this month runs from {p.this_month_start.isoformat()} to today; the last N days "
+            f"{p.last_month[0]:%B %Y}; this month runs from {p.this_month_start.isoformat()} to today; last quarter "
+            f"is the whole quarter {p.last_quarter[0].isoformat()} to {p.last_quarter[1].isoformat()} — never the "
+            f"trailing three months — the quarter before it {p.quarter_before_last[0].isoformat()} to "
+            f"{p.quarter_before_last[1].isoformat()}, and this quarter runs from {p.this_quarter_start.isoformat()} to "
+            "today; the last N days "
             f"are the N whole days ending yesterday (the last 30 days: {(p.yesterday - timedelta(days=29)).isoformat()} "
             f"to {p.yesterday.isoformat()}); over the last or past year is the 365 days ending yesterday "
             f"({(p.yesterday - timedelta(days=364)).isoformat()} to {p.yesterday.isoformat()}), and last year alone "
@@ -254,7 +324,32 @@ def period_named(question: str, clock: str = "", now: Optional[datetime] = None)
                         ("last week", (p.last_week[0], p.last_week[1] + day)), ("this week", (p.this_week_start, p.today + day)),
                         ("last month", (p.last_month[0], p.last_month[1] + day)),
                         ("this month", (p.this_month_start, p.today + day)),
+                        ("last quarter", (p.last_quarter[0], p.last_quarter[1] + day)),
+                        ("previous quarter", (p.last_quarter[0], p.last_quarter[1] + day)),
+                        ("this quarter", (p.this_quarter_start, p.today + day)),
                         ("last year", (p.last_year[0], p.last_year[1] + day)), ("this year", (p.this_year_start, p.today + day))):
         if re.search(rf"\b{words}\b", q):
             return span
     return None
+
+
+def _day_words(day: date) -> str:
+    return f"{day.day} {day:%B %Y}"
+
+
+def period_read(question: str, clock: Optional[str] = None, now: Optional[datetime] = None) -> dict:
+    """The dates a question's relative period was read as, for the answer to state — ``{"start", "end", "clock",
+    "said"}``, both days inclusive — or {} when the question names no period `period_named` reads. The same reading the
+    prompt was given, on the same clock (``clock`` None: the person's), so what an answer says it used is what every
+    door was told to use."""
+    zone = person_clock() if clock is None else readable_zone(clock)
+    span = period_named(question, zone, now)
+    if not span:
+        return {}
+    start, last = span[0], span[1] - timedelta(days=1)
+    days = _day_words(start) if start == last else f"{_day_words(start)} to {_day_words(last)}"
+    today = today_for(zone, now)
+    # which DATES the period is — the clock decides that, by deciding what today is. It does not say where a day
+    # starts inside a source that stores instants: the statement under the answer shows the bounds it compared.
+    return {"start": start.isoformat(), "end": last.isoformat(), "clock": zone or "UTC", "today": today.isoformat(),
+            "said": f"Dates used: {days} — counted from today, {_day_words(today)}, on the {zone or 'UTC'} clock."}

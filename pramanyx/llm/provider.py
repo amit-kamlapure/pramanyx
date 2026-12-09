@@ -2146,6 +2146,11 @@ def _record_llm_call(*, backend: str, model: str, role: str,
         extra = {**(extra or {}), "refused": bool(failure.get("refused")),
                  **{k: failure[k] for k in ("exception", "provider_said") if failure.get(k)}}
     hop = _hop.get() if fallback else None
+    if ok:
+        # the model that ANSWERED, for the answer's receipt (`metering.answered_by`): this is the one place every
+        # binding's reply passes, a stand-in's included
+        from pramanyx.kernel import metering as _metering
+        _metering.record_model(backend, model, role, (hop or {}).get("fallback_of"))
     # Captured ONCE and reused below. `capture_prompt` spends the operator's
     # window budget when it stores content, so calling it again for the export
     # path would charge two captures for one model call — and the number the

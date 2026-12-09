@@ -517,7 +517,13 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
                     Connection: {rec.connection.name}{rec.connection.dialect ? ` · ${rec.connection.dialect}` : ""}
                   </div>
                 )}
-                {rec.model.id && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Model: {rec.model.id} ({rec.model.role})</div>}
+                {rec.period?.said && <div data-testid="receipt-period" className="aug-fs-xs" style={{ color: "var(--t3)" }}>{rec.period.said}</div>}
+                {rec.model.id && (
+                  <div data-testid="receipt-model" className={rec.model.fallback ? "aug-fs-xs text-amber-400/90" : "aug-fs-xs"}
+                    style={rec.model.fallback ? undefined : { color: "var(--t3)" }}>
+                    {rec.model.said || `Model: ${rec.model.id} (${rec.model.role})`}
+                  </div>
+                )}
                 {costSummary(rec.cost) && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Cost: {costSummary(rec.cost)}</div>}
                 {rec.created_at && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Recorded {formatTimestamp(rec.created_at)}</div>}
                 <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Receipt {rec.id} · server-signed (HMAC)</div>

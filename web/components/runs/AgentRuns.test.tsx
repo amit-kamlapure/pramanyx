@@ -59,7 +59,9 @@ const run = (id: string, over: Partial<Run> = {}): Run => ({
 
 const opened: unknown[][] = [];
 const asked: (string | undefined)[] = [];
-const mount = () => render(<Theme><InspectorProvider pageKey="runs"><AgentRuns onGoToChat={q => asked.push(q)} onOpenRun={(...a) => opened.push(a)}
+/** The connection each "Ask again" named — the run's own, so the question is not re-asked of another dataset. */
+const askedOf: (string | undefined)[] = [];
+const mount = () => render(<Theme><InspectorProvider pageKey="runs"><AgentRuns onGoToChat={(q, conn) => { asked.push(q); askedOf.push(conn); }} onOpenRun={(...a) => opened.push(a)}
   onOpenMachineView={() => {}} workspaceId="default" /><InspectorHost /></InspectorProvider></Theme>);
 
 
@@ -74,7 +76,7 @@ function confirmUsd(): void {
 beforeEach(confirmUsd);
 
 beforeEach(() => {
-  urls.length = 0; opened.length = 0; asked.length = 0; record.next = null; record.read.length = 0;
+  urls.length = 0; opened.length = 0; asked.length = 0; askedOf.length = 0; record.next = null; record.read.length = 0;
   list = [
     run("rev3", { started_at: "2026-10-12T10:00:00Z", headline: "July revenue was $231.5K" }),
     run("rev2", { started_at: "2026-10-11T10:00:00Z", headline: null }),
@@ -171,6 +173,8 @@ describe("Agent runs", () => {
     expect(rows[0]).toHaveTextContent("timed out");
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Ask again" }));
     expect(asked).toEqual(["What is causing delivery delays?"]);
+    // of the connection the run read (2026-12-08 audit: a re-run answered from whichever connection was open)
+    expect(askedOf).toEqual(["8233e4fd"]);
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Open" }));
     expect(opened.at(-1)).toEqual(["late", "investigation", "8233e4fd", null]);
   });
@@ -345,6 +349,7 @@ describe("a run in the inspector", () => {
     expect(opened.at(-1)).toEqual(["chat1", "chat", "8233e4fd", null]);
     fireEvent.click(within(panel).getByRole("button", { name: "Ask again" }));
     expect(asked).toEqual(["How many orders yesterday?"]);
+    expect(askedOf).toEqual(["8233e4fd"]);
   });
 
   it("searches the questions and their answers", async () => {
