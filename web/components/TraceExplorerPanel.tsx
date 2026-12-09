@@ -697,7 +697,11 @@ export function TraceView({ traceId, answer = "" }: {
                     below judges a FINDING and needs a deep-analysis id, which 256 of 263
                     runs on this store do not have; it used to be the only control here,
                     so on a quick turn the buttons did nothing at all. */}
-                <div className="aug-fs-sm" style={{ marginBottom: 8 }}>Was this run helpful?</div>
+                <div className="aug-fs-sm" style={{ marginBottom: 2 }}>Was this run helpful?</div>
+                <div className="aug-fs-xs" style={{ color: "var(--t3)", marginBottom: 8 }}>
+                  A note for people reviewing runs: it is kept with this run and changes no later answer. To correct
+                  an answer, use 👎 on the answer itself.
+                </div>
                 <Textarea aria-label="Note on this run (optional)" value={note} rows={2}
                   placeholder="Optional note (what was right or wrong)"
                   onChange={e => setNote(e.target.value)}

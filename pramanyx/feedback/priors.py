@@ -72,6 +72,62 @@ def _match_corrections(question: str, connection_id: str, limit: int,
     return [r for _s, r in out[:limit]]
 
 
+#: How much of a question a correction must be about before it CHANGES a statement the platform compiled (an approved
+#: metric, an object query) — well above the bar for being shown to a model that is writing from scratch
+#: (`_MIN_CORRECTION_SCORE`): rewriting the organisation's own statement on a loose resemblance would be the
+#: correction of one question leaking into another.
+MIN_APPLY_SCORE = 0.5
+
+
+def matched_corrections(question: str, connection_id: str, *, limit: int = 2,
+                        min_score: float = MIN_APPLY_SCORE, agent_id: str = "") -> list[dict]:
+    """The standing corrections (never a withdrawn one) that are about ``question``, strongest first, each with its
+    ``score``. Scored on the answer that was judged — its headline and, when the history still has it, the question it
+    answered — and not on the note: the note says what to change, and its words ("denominator", "exclude") name no
+    question. What the quick answer applies to a compiled statement (`routers/investigations`, 2026-12-09)."""
+    qtok = _tokens(question)
+    if not qtok:
+        return []
+    out: list[tuple[float, dict]] = []
+    for row in list_corrections(connection_id, limit=50, agent_id=agent_id or None):
+        if not ((row.get("note") or "").strip() or (row.get("corrected_sql") or "").strip()):
+            continue                      # a bare 👎 says nothing to apply
+        asked = ""
+        try:
+            from pramanyx.feedback.verdicts import judged_turn
+            asked = str(judged_turn(row.get("investigation_id") or "").get("question") or "")
+        except Exception:  # noqa: BLE001 — the headline alone still scores
+            asked = ""
+        ctok = _tokens(row.get("headline", "")) | _tokens(asked)
+        if not ctok:
+            continue
+        score = len(qtok & ctok) / len(qtok)
+        if score >= min_score:
+            out.append((round(score, 3), {**row, "score": round(score, 3), "question": asked}))
+    out.sort(key=lambda x: (x[0], x[1].get("id") or 0), reverse=True)
+    return [r for _s, r in out[:limit]]
+
+
+def correction_request(corrections: list[dict]) -> str:
+    """What a model that is handed the platform's statement is told about the corrections that match: each one's
+    words, who gave it and when, the query that was judged wrong, and the fix when the person wrote one."""
+    lines = ["A PERSON CORRECTED AN EARLIER ANSWER TO THIS QUESTION ON THIS DATA. Their word outranks the statement "
+             "where the two differ — apply each correction to the statement:"]
+    for i, row in enumerate(corrections, 1):
+        who = str(row.get("judged_by") or "").removeprefix("user:") or "a person"
+        lines.append(f"\n-- Correction {i} (by {who}, {str(row.get('created_at') or '')[:10]}): "
+                     f"{(row.get('note') or '').strip() or 'see the corrected query'}")
+        if (row.get("headline") or "").strip():
+            lines.append(f'   The answer they judged: "{row["headline"].strip()[:200]}"')
+        fix = (row.get("corrected_sql") or "").strip()
+        if fix:
+            lines.append(f"   THEIR CORRECTED QUERY (follow its structure):\n{fix[:800]}")
+    lines.append("\nChange the statement ONLY as the corrections say — a filter, what a rate is divided by, a unit — "
+                 "and keep the rest exactly: its tables, its period, its grouping, its column names. A correction that "
+                 "is about something this question does not ask is left out, and the statement returned unchanged.")
+    return "\n".join(lines)
+
+
 def _build_corrections_block(corrections: list[dict]) -> str:
     if not corrections:
         return ""

@@ -1511,11 +1511,19 @@ def find_prior_answers(question: str, connection_id: str, *,
             (connection_id, *_op),
         ).fetchall()
         c.close()
+        # An answer a person said was wrong is not an "earlier answer" to compare against (2026-12-09, the audit: a
+        # rejected 0.1285 was handed back as the baseline beside its own correction). The verdict store is the
+        # authority — an answer whose latest standing verdict is reject or correct — and when it cannot be read no
+        # earlier answer is recalled at all: an unchecked recall may be the rejected one.
+        from pramanyx.feedback.verdicts import overruled
+        overruled_answers, _queries = overruled(connection_id)
         out: list[dict] = []
         seen_sessions: set[str] = set()
         for r in rows:
             d = dict(r)
             if _normalize_question(d.get("question", "")) != target:
+                continue
+            if d.get("id") in overruled_answers:
                 continue
             sid = d.get("session_id") or ""
             if exclude_session and sid == exclude_session:

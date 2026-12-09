@@ -59,9 +59,9 @@ export function AnswerFeedback({ turn, connectionId }: { turn: ChatTurn; connect
   };
 
   const said = fixItDone
-    ? "Correction recorded — future answers cite it"
+    ? "Correction recorded — applied to later answers to this question; yours to withdraw under Memory"
     : verdict === "helpful"
-      ? (accepted ? "Thanks — recorded as accepted" : "Thanks — noted")
+      ? (accepted ? "Thanks — recorded as accepted; its query is now an example for similar questions" : "Thanks — noted")
       : "Noted";
 
   return (

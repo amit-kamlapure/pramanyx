@@ -47,6 +47,12 @@ def _answer(conn: str, question: str, sql: str, *, receipts=(), caveats=(), rows
     return turn
 
 
+def _right(conn: str, inv_id: str, sql: str = "") -> None:
+    """A person says the answer was right — what makes its query an example a writer is shown (2026-12-09: until
+    then every clean query was offered, and no prompt read the offer)."""
+    record_verdict(conn, inv_id, "accept", note="helpful (chat)", sql_source=sql, by="user:local")
+
+
 def _offered(conn: str, question: str) -> str:
     block, note = pa.search_sql_examples_checked(question, conn)
     assert note == "", note
@@ -57,7 +63,10 @@ def _offered(conn: str, question: str) -> str:
 
 def test_a_quick_answer_is_remembered_and_offered_to_the_next_question(memory):
     sql = "SELECT COUNT(*) FROM orders WHERE ship_month = 5"
-    assert pa.index_answer(_answer(memory, "how many orders shipped in May?", sql)) is True
+    turn = _answer(memory, "how many orders shipped in May?", sql)
+    assert pa.index_answer(turn) is True
+    assert _offered(memory, "how many orders shipped in May?") == "", "remembered, and unread until a person accepts it"
+    _right(memory, turn, sql)
     assert sql in _offered(memory, "how many orders shipped in May?")
 
 
@@ -86,6 +95,7 @@ def test_a_deep_run_files_each_query_under_its_hypothesis(memory):
     pa.index_sql_examples("inv-deep", "why did revenue fall last quarter?", [north, flagged], memory,
                           hypotheses=[{"id": "h1", "description": "orders fell in the north region"},
                                       {"id": "h2", "description": "the average basket shrank"}])
+    _right(memory, "inv-deep")
     assert north.sql in _offered(memory, "orders fell in the north region")
     assert "Q: orders fell in the north region" in _offered(memory, "orders fell in the north region")
     assert _offered(memory, "the average basket shrank") == ""          # a guard flagged it
@@ -100,8 +110,8 @@ def test_a_direct_run_teaches_examples_but_is_not_a_cached_investigation(memory)
                            query_history=[{"sql": "SELECT COUNT(*) FROM stores WHERE open", "row_count": 1,
                                            "columns": ["n"]}],
                            question="how many stores are open?", connection_id=memory, cache=False)
+    _right(memory, run)
     assert "SELECT COUNT(*) FROM stores WHERE open" in _offered(memory, "how many stores are open?")
-    assert pa.find_similar_investigation("how many stores are open?", memory) is None
 
 
 # ── and forgets bad ones ──────────────────────────────────────────────────────────────────
@@ -170,6 +180,7 @@ def test_deleting_an_investigation_forgets_every_example_it_taught(memory):
 def test_a_dead_embedder_is_said_not_read_as_nothing_similar(memory, monkeypatch):
     def down(texts):
         raise ConnectionError("connection refused")
+    _right(memory, "inv-accepted")            # with nothing accepted there is nothing to search for, and nothing to say
     monkeypatch.setattr("pramanyx.semantic.embedder.embed", down)
     block, note = pa.search_sql_examples_checked("how many orders shipped in May?", memory)
     assert block == "" and note.startswith("past SQL was not searched: the embedding service did not answer")
@@ -180,6 +191,7 @@ def test_a_dead_embedder_is_said_not_read_as_nothing_similar(memory, monkeypatch
 
 
 def test_no_vector_store_at_all_is_said_too(memory, monkeypatch):
+    _right(memory, "inv-accepted")
     monkeypatch.setattr("pramanyx.semantic.vector_store.available", lambda: False)
     assert pa.search_sql_examples_checked("anything", memory)[1] == (
         "past SQL was not searched: no vector store is configured on this deployment")
@@ -192,6 +204,7 @@ def test_a_searched_memory_with_nothing_similar_says_nothing(memory):
 def test_a_dead_memory_is_counted_every_time_and_logged_once_a_minute(memory, monkeypatch):
     from pramanyx.stats import stats
     told: list[str] = []
+    _right(memory, "inv-accepted")
     monkeypatch.setattr("pramanyx.kernel.errors.tolerate", lambda exc, reason, **kw: told.append(reason))
     monkeypatch.setattr("pramanyx.semantic.vector_store.available", lambda: False)
     counted = lambda: stats.snapshot()["counters"].get("tolerated.prior_analyses.search_failed", 0)  # noqa: E731

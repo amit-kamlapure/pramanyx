@@ -315,6 +315,26 @@ def completing_sql_system() -> str:
         + "intent — one sentence starting 'You want to see'; approach — 3 to 5 plain steps, at most 15 words each."
     )
 
+def correcting_sql_system() -> str:
+    """The system prompt when the platform compiled the statement AND a person's recorded correction is about this
+    question (`feedback.priors.matched_corrections`, 2026-12-09): the model applies the correction to the statement and
+    nothing else. The one case in which a model may change the measure or a filter of a compiled statement — because a
+    person said to, and the answer says so beside its figure."""
+    return (
+        "You are a concise data analyst. The platform compiled a SQL statement from this organisation's own "
+        "definitions, and a person recorded a correction to an earlier answer to this question. Return the statement "
+        "with the correction applied — and with any words of the question it does not cover yet — and otherwise "
+        "exactly as it is: same tables, same period, same grouping, same column names. Apply the correction even "
+        "where it changes the statement's measure or filters: the person's word outranks it. If a correction is about "
+        "something this question does not ask, leave it out and return the statement unchanged. Use only the tables "
+        "and columns shown. Write for the dialect named. "
+        "Return: sql; headline — one sentence, at most 14 words, naming the subject and the measure, no figures; "
+        + _chart_vocab_grammar()
+        + "intent — one sentence starting 'You want to see'; approach — 3 to 5 plain steps, at most 15 words each, "
+        "one of them saying what the correction changed."
+    )
+
+
 #: The quick path's SQL request: the context, the question, and only what its system prompt (`chat_sql_system`) does not
 #: already say. Until 2026-11-30 it repeated that prompt's chart guide, its period rules and its number formatting — ~6,000
 #: characters on every quick answer (the user: "the prompt must be lean — just enough to give a direction"); the rules for

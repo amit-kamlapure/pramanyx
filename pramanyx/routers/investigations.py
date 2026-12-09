@@ -452,6 +452,16 @@ def receipt_frame(written: dict) -> dict:
             **({"period": written["period"]} if written.get("period") else {})}
 
 
+#: What became of a correction in one answer, as its receipt says it. ``applied`` is said only when the statement the
+#: platform compiled was CHANGED by it — never because a correction merely matched the question.
+CORRECTION_STATE_SAID = {
+    "applied": "a correction — APPLIED: it changed the statement this answer ran",
+    "not_applied": "a correction that matches — NOT applied: the statement is unchanged",
+    "given": "a correction — given to the writer of this statement, which differs from the one judged wrong",
+    "shown": "a correction — shown to this answer; whether it changed a statement was not checked",
+}
+
+
 def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                           sqls: list[str], headline: str, schema: str,
                           connection_id: str, canvas_id: str = "",
@@ -573,11 +583,24 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
         _resolved_ambig: list = []
         try:
             from pramanyx.semantic.ambiguity_ledger import retrieve_resolutions
+            # A reading a CORRECTION left says what became of it in this answer (2026-12-09, the audit: the receipt
+            # read "Applied… resolved by verdict" over a statement the correction had not changed). The quick answer
+            # states each matching correction's state (`payload_extra["corrections"]`); an engine that does not
+            # compare statements says only that the correction was given to it.
+            _corr_states = {(c.get("note") or "").strip(): c.get("state") or ""
+                            for c in (payload_extra or {}).get("corrections") or []}
             for _r, _sc in retrieve_resolutions(question, connection_id, top_k=3):
+                _state = ""
+                if _r.resolution_source == "verdict":
+                    _state = _corr_states.get((_r.resolved_reading or "").strip()) or "shown"
                 _resolved_ambig.append({"subject": _r.subject, "reading": _r.resolved_reading,
-                                        "source": _r.resolution_source})
+                                        "source": _r.resolution_source, **({"state": _state} if _state else {})})
                 lineage.append(("resolved_ambiguity", f"reading:{_r.subject[:60]}",
-                                f"{_r.resolved_reading} (resolved by {_r.resolution_source})"))
+                                f"{_r.resolved_reading} (" + (CORRECTION_STATE_SAID.get(_state, CORRECTION_STATE_SAID["shown"])
+                                                               if _state else f"resolved by {_r.resolution_source}") + ")"))
+            for _c in (payload_extra or {}).get("corrections") or []:
+                lineage.append(("corrected_by", f"verdict:{_c.get('id')}",
+                                f"{_c.get('note') or ''} — {CORRECTION_STATE_SAID.get(_c.get('state') or '', '')}"))
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "ambiguity-ledger lineage on the Trust Receipt is best-effort; the receipt still writes without it",
@@ -588,7 +611,8 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
         _learning = None
         try:
             from pramanyx.agent.learning_receipt import build_learning_receipt
-            _learning = build_learning_receipt(_resolved_ambig)
+            _learning = build_learning_receipt(_resolved_ambig,
+                                               corrections=(payload_extra or {}).get("corrections"))
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "learning receipt is best-effort; the Trust Receipt still writes without it",
@@ -1902,7 +1926,10 @@ def _reads_everything(connection_id: str) -> bool:
 #: the declared ontology, the conversation notes, the Briefing beside the question), the verified queries and
 #: corrections that match, the earlier answers to the same question and the playbook items surfaced beside it.
 _ANSWER_CONTEXT = ("agent_brief", "pack", "instructions", "person_memory", "synonyms", "glossary", "question_frame",
-                   "hub_notes", "briefing", "trusted", "corrections", "prior_answers", "playbook")
+                   "hub_notes", "briefing", "trusted", "corrections", "prior_answers", "playbook",
+                   # the queries of answers a person said were right — read when a model writes the statement, and
+                   # cited on the receipt (2026-12-09; the memory was written by every answer and read by none)
+                   "sql_examples")
 
 
 class _SqlOnly:
@@ -2699,6 +2726,32 @@ def _answer_core(
         if _tblk:
             _trusted_used = list(_qctx.extras.get("trusted_used") or [])
         _cblk = _qctx.text("corrections")
+        # The accepted examples (`tools/prior_analyses.accepted_examples`): shown to a model that writes or completes
+        # the statement, and cited on the receipt only then — a statement the platform compiled followed no example.
+        _xblk = _qctx.text("sql_examples")
+        _examples_used: list = list(_qctx.extras.get("examples_used") or []) if _xblk else []
+        # ── A person's correction is APPLIED, on every path (2026-12-09) ─────────────────────────────────────────
+        # The audit: 👎 "exclude Cancelled items from the denominator", the same question again — and the same SQL and
+        # figure, under a receipt that read "Applied… resolved by verdict". A correction reached a model only on the
+        # last-resort branch; a statement the platform compiled (an approved metric, an object query, a typed query)
+        # never saw it. Now the standing corrections that are ABOUT this question (`feedback.priors`) are applied to
+        # whatever statement answers it: a compiled statement is handed to the writer with the correction, and the
+        # answer says — beside its figure and on its receipt — that it follows a person's correction and not the
+        # approved definition as it stands. "Applied" is said only when the statement changed.
+        _corr: list[dict] = []
+        try:
+            from pramanyx.custom_agents.context import current_agent as _corr_agent
+            from pramanyx.feedback.priors import matched_corrections as _matched_corrections
+            _ca = _corr_agent()
+            for _cq in dict.fromkeys([_persist_q, question]):
+                _corr = _matched_corrections(_cq, connection_id, agent_id=_ca.id if _ca is not None else "")
+                if _corr:
+                    break
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "the corrections about this question could not be read; the answer is written without them",
+                     counter="chat.corrections_matched", conn_id=connection_id)
+            _corr = []
 
         # ── Ground-first resolution (flag `ask.resolve_first`) ────────────────
         # Decide ONCE, deterministically, whether this is answerable as asked —
@@ -2881,7 +2934,7 @@ def _answer_core(
                 _steering,
                 (_resolution.prompt_constraints if _resolution is not None else "") or "",
                 _approved_named(question, connection_id, canvas_scope_eff_schema),
-                (_tblk or "").strip(), (_cblk or "").strip(),
+                (_tblk or "").strip(), (_cblk or "").strip(), (_xblk or "").strip(),
                 ("TABLES (the ones the question is about — nothing else may be read):\n" + _lr_schema) if _lr_schema else "",
                 history_section.strip(),
                 (f"WHY NOT ONE OBJECT QUERY: {_typed.unanswerable or _typed.refused}" if _typed is not None and
@@ -2898,7 +2951,30 @@ def _answer_core(
                 _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
                 _reading.request(question, schema_tables=_tables_schema(_full_schema, _read_tables)
                                  if _read_tables else ""),
+                (_xblk or "").strip(),
                 history_section.strip()) if x)
+        # A correction about this question and a statement the platform compiled: the writer is handed both, and
+        # applies the one to the other (`prompts.correcting_sql_system`). `_statement` is what "applied" is judged
+        # against afterwards — the statement as it stood before the correction.
+        _statement = (_reading.sql if _reading is not None
+                      else _typed.sql if (_typed is not None and _typed.compiled) else "")
+        _correcting = bool(_corr and (_statement or "").strip())
+        if _correcting:
+            from pramanyx.agent.prompts import correcting_sql_system as _correcting_system
+            from pramanyx.feedback.priors import correction_request as _correction_request
+            from pramanyx.tools.schema import table_blocks as _tables_schema_c
+            _c_tables = _reading_tables(_reading if _reading is not None else _SqlOnly(_statement), _full_schema)
+            _c_caption = (_reading.caption if _reading is not None else _typed.caption) or "the question"
+            _c_left = list(getattr(_reading, "leftover", None) or []) if _reading is not None else []
+            _sql_system = _correcting_system()
+            _sql_request = "\n\n".join(x for x in (
+                _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
+                ("THE PLATFORM'S STATEMENT — compiled from this organisation's own definitions. It answers: "
+                 + _c_caption + ".\n" + _statement.strip()),
+                ("THE QUESTION ALSO ASKS (words the statement does not cover yet): " + ", ".join(_c_left)) if _c_left else "",
+                _correction_request(_corr),
+                ("TABLES (the ones the statement reads):\n" + _tables_schema_c(_full_schema, _c_tables)) if _c_tables else "",
+                f"QUESTION: {question}") if x)
         import queue as _hq_mod
         import threading as _hthreading
         import time as _htime
@@ -2909,7 +2985,21 @@ def _answer_core(
             # complete_streaming falls back to blocking complete() on any streaming failure,
             # so "exc" only means BOTH paths failed — re-raised below, exactly as today.
             try:
-                if _reading is not None and _reading.complete:
+                if _correcting and _deadline.skip("a recorded correction was not applied: the platform's statement "
+                                                  "was given as it stands"):
+                    _cr, _ct = _reading, _typed
+                    _hl_result["ans"] = _ChatAnswer(
+                        sql=_statement, headline=(_cr.caption if _cr is not None else _ct.caption),
+                        chart_type=(_cr.chart_type if _cr is not None else _ct.chart_type),
+                        intent=f"You want to see {(_cr.caption if _cr is not None else _ct.caption)}.",
+                        approach=list((_cr.steps if _cr is not None else _ct.steps)))
+                    _hl_result["as_is"] = True
+                elif _correcting:
+                    _hl_result["ans"] = get_provider("coder").complete_streaming(
+                        system=_sql_system, user=_sql_request, response_model=_ChatAnswer,
+                        text_field="headline", on_text=_hl_q.put,
+                    )
+                elif _reading is not None and _reading.complete:
                     # complete: the platform's statement IS the query; no SQL is written. The narrator writes the
                     # sentence once the rows are in.
                     _hl_result["ans"] = _ChatAnswer(sql=_reading.sql, headline=_reading.caption,
@@ -3018,10 +3108,32 @@ def _answer_core(
         # whatever the model wrote; the model only says what it found (2026-11-26, the user: a governed definition was
         # "only a hint" — "the basis of grounding that we claim"). A question that cuts or conditions it stays the model's,
         # started from the definition, and the receipt says whether it kept it.
-        _platform_ran = bool(_reading is not None and (_reading.complete or _hl_result.get("as_is")))
+        _platform_ran = bool(_reading is not None and ((_reading.complete and not _correcting)
+                                                       or _hl_result.get("as_is")))
+        # What became of the corrections about this question — judged on the statement, never on the match:
+        #   applied      the platform's statement was CHANGED by the writer that was handed the correction;
+        #   not_applied  it came back unchanged (or there was no time to hand it over);
+        #   given        no platform statement existed — the writer wrote from scratch with the correction in view,
+        #                and what it wrote is not the statement that was judged wrong.
+        # Read again just before the receipt is written, on the statement that finally ran (`_correction_state`).
+        from pramanyx.tools.prior_analyses import same_query as _same_q
+
+        def _correction_state(statement: str) -> str:
+            if not _corr:
+                return ""
+            if _correcting:
+                return ("applied" if not _hl_result.get("as_is") and _same_q(statement) != _same_q(_statement)
+                        else "not_applied")
+            _judged = {_same_q(c.get("sql_source") or "") for c in _corr if (c.get("sql_source") or "").strip()}
+            return "not_applied" if _same_q(statement) in _judged else "given"
+        _corrected = _correction_state(final_sql) == "applied"
+        if _corrected:
+            emit("sql", {"sql": final_sql})
         if _reading is not None:
             _receipt({"guard": "structured_reading",
-                      "action": "compiled" if _reading.complete else "as_it_stands" if _hl_result.get("as_is")
+                      "action": "corrected_by_a_person" if _corrected
+                      else "compiled" if (_reading.complete and not _correcting) or (_correcting and not _hl_result.get("as_is"))
+                      else "as_it_stands" if _hl_result.get("as_is")
                       else "completed_by_model",
                       "detail": (f"{_reading.caption}: compiled by the platform from its "
                                  f"{'metric engine' if _reading.source == 'metric' else 'objects'}"
@@ -3050,7 +3162,9 @@ def _answer_core(
             tolerate(exc, "the unit-premise guard is fail-open; the statement runs as written",
                      counter="chat.unit_premise", conn_id=connection_id)
         if _governed is not None:
-            if _governed.plain and not _governed.adopted_by(final_sql):
+            # …unless a person's correction changed it: that is the reading this answer states, and the metric's own
+            # statement put back over it would be the correction cited and not obeyed (2026-12-09)
+            if _governed.plain and not _governed.adopted_by(final_sql) and not _corrected:
                 final_sql, _platform_ran = _governed.sql, True
                 emit("sql", {"sql": final_sql})
             _governed_frame = {**_governed.frame(final_sql), "ran_by": "platform" if _platform_ran else "model"}
@@ -3477,7 +3591,9 @@ def _answer_core(
                             or _ratio_fix_hint or _chasm_fix_hint)
         # Not on a statement the platform compiled for every word of the question: it is the organisation's own
         # definitions, and a model second-guessing them is the doubt the user refused ("This may not be right").
-        if final_sql and not _other_fired and (result.rows or []) and not _platform_ran \
+        # …nor on one a person's correction changed: the check reads the approved definition, would find the
+        # correction's change "wrong", and its repair would undo what the person asked for.
+        if final_sql and not _other_fired and (result.rows or []) and not _platform_ran and not _corrected \
                 and not _deadline.skip("the semantic check of the statement against the question"):
             try:
                 from pramanyx.sql.inspect import inspect as _inspect_sql
@@ -3510,7 +3626,7 @@ def _answer_core(
         # on a heuristic's word: the word checks are for statements a model wrote. LuxExperience, 2026-11-30: the
         # column check fired on the approved "Gross Profit per Order" statement, and its repair returned one row per order
         # in its place. An execution error still repairs.
-        if (_platform_ran or (_typed is not None and _typed.compiled)) and not result.error:
+        if (_platform_ran or (_typed is not None and _typed.compiled) or _corrected) and not result.error:
             _held = [n for n, h in (("columns", _semantic_fix_hint), ("fan-out", _fanout_fix_hint), ("scope", _scope_fix_hint),
                                     ("filters", _filter_fix_hint), ("grain", _grain_fix_hint), ("id arithmetic", _idmath_fix_hint),
                                     ("ratio", _ratio_fix_hint), ("chasm", _chasm_fix_hint), ("result shape", _shape_fix_hint),
@@ -3756,6 +3872,36 @@ def _answer_core(
             _receipt({"guard": "answer_caveats", "action": "caveated",
                       "detail": "; ".join(dict.fromkeys(_unchecked_caveats))[:1500],
                       "caveats": list(dict.fromkeys(_unchecked_caveats))})
+        # The correction, said beside the figure — on the statement that finally ran (a repair may have rewritten it).
+        _corr_out: list[dict] = []
+        _corr_said: list[str] = []
+        if _corr:
+            _cstate = _correction_state(final_sql)
+            _clabel = _governed.label if _governed is not None else ""
+            for _c in _corr:
+                _cwho = str(_c.get("judged_by") or "").removeprefix("user:") or "a person"
+                _cwhen = str(_c.get("created_at") or "")[:10]
+                _cnote = " ".join(str(_c.get("note") or "").split())[:300] or "a corrected query"
+                _corr_out.append({"id": _c.get("id"), "note": (_c.get("note") or "").strip(), "by": _cwho,
+                                  "at": _cwhen, "state": _cstate})
+                _csaid = (
+                    (f"A correction was applied: “{_cnote}” (recorded by {_cwho} on {_cwhen}). This figure follows it"
+                     + (f", so it is not {_clabel}'s approved definition as it stands — to make it the definition, "
+                        f"change the metric" if _clabel else "")
+                     + ". Whoever recorded it can withdraw it under Memory › Yours.")
+                    if _cstate == "applied" else
+                    (f"A correction matches this question — “{_cnote}” (recorded by {_cwho} on {_cwhen}) — and was "
+                     "NOT applied: the statement is unchanged.")
+                    if _cstate == "not_applied" else
+                    (f"Written with a correction in view: “{_cnote}” (recorded by {_cwho} on {_cwhen}); withdraw it "
+                     "under Memory › Yours."))
+                result.caveats = list(dict.fromkeys([*(getattr(result, "caveats", None) or []), _csaid]))
+                _corr_said.append(_csaid)
+            # the reader sees it with the answer (the envelope's caveats are the receipts' own), not only the receipt
+            _receipt({"guard": "correction", "action": _cstate, "caveats": list(_corr_said),
+                      "detail": "; ".join(f"verdict {c['id']}: {c['note'][:200]}" for c in _corr_out)[:600],
+                      **({"before": _statement[:2000], "after": final_sql[:2000]} if _cstate == "applied" else {})})
+            _rcpt["correction"] = _cstate
         # A filter finding still on the statement that answers — one no repair cleared, or a novel literal, which
         # is never repaired — is said beside the number, as the shared executor says it.
         if _frun is not None and _frun.findings:
@@ -4027,6 +4173,16 @@ def _answer_core(
                                 "the question was under-specified (no explicit metric/time window); answered with a default reading — refine for a different cut"))
             for _tq in (_trusted_used or []):
                 _guards.append(("trusted", f"query:{(_tq.get('question') or '')[:60]}", _tq.get('note')))
+            # the accepted examples the writer was shown — only when a model wrote or completed the statement
+            _model_wrote = not _platform_ran and not (_typed is not None and _typed.compiled and not _correcting)
+            for _ex in (_examples_used if _model_wrote and not _correcting else []):
+                _exq = " ".join(str(_ex.get("question") or "").split())
+                _guards.append(("example", "answer:" + (_exq if len(_exq) <= 160 else _exq[:157].rsplit(" ", 1)[0] + "…"),
+                                f"{_ex.get('why') or ''} (answer {_ex.get('inv_id')}, verdict {_ex.get('verdict_id')})"))
+            if _rcpt.get("correction"):
+                _guards.append(("validated_by" if _rcpt["correction"] == "applied" else "flagged", "guard:correction",
+                                CORRECTION_STATE_SAID.get(_rcpt["correction"], "")
+                                + ": " + "; ".join(c["note"][:200] for c in _corr_out)[:500]))
             # A1b — what the answer tried: each statement it replaced (or would not), kept on its receipt
             from pramanyx.trust.answer_tried import tried as _tried_of
             _tried = _tried_of(receipts)
@@ -4038,6 +4194,7 @@ def _answer_core(
                 payload_extra={**answer_chart_payload(
                     answer.chart_type, answer.chart_config, len(result.rows), _cx.tier),
                     **({"tried": _tried} if _tried else {}),
+                    **({"corrections": _corr_out} if _corr_out else {}),
                     # what the result says about itself (a guard that could not check, provisional days, a warned form)
                     # — on the receipt, not only on the screen (the audit, 2026-11-27: caveats empty on 230 of 230)
                     **({"caveats": list(result.caveats)} if getattr(result, "caveats", None) else {})},

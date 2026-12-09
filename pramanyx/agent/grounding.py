@@ -218,17 +218,19 @@ def kb_patterns(question: str, connection_id: str = "") -> str:
                  "grounding: KB planning patterns")
 
 
-def sql_examples(question: str, connection_id: str) -> tuple[str, str]:
-    """``(block, note)`` — the few-shot block, and why it could not be searched when it could not (PENDING item 24): a
-    vector store or embedder that is down used to read here exactly like "nothing similar was ever asked"."""
-    from pramanyx.tools.prior_analyses import search_sql_examples_checked
+def sql_examples(question: str, connection_id: str) -> tuple[str, str, list]:
+    """``(block, note, used)`` — the few-shot block, why it could not be searched when it could not (PENDING item 24: a
+    vector store or embedder that is down used to read here exactly like "nothing similar was ever asked"), and each
+    example's provenance for the answer's receipt. Only the queries of answers a person said were right
+    (`prior_analyses.accepted_examples`)."""
+    from pramanyx.tools.prior_analyses import accepted_examples
     try:
         # two: the nearest queries are the ones worth following; a third was another question's, joined another way
-        return search_sql_examples_checked(question, connection_id, top_k=2)
+        return accepted_examples(question, connection_id, top_k=2)
     except Exception as exc:  # noqa: BLE001 — a receipt block never breaks the receipt
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "grounding: prior-analysis SQL examples", counter="grounding.block")
-        return "", f"past SQL was not searched ({type(exc).__name__})"
+        return "", f"past SQL was not searched ({type(exc).__name__})", []
 
 
 def exploration_annotations(question: str, connection_id: str) -> str:
@@ -449,7 +451,7 @@ _BLOCKS: list[tuple[str, str, Callable[..., str], bool]] = [
     ("synonyms", "Business synonyms (human-curated)",
      lambda q, c, **k: vocabulary_synonyms(c), False),
     ("kb_patterns", "Knowledge-base planning patterns", lambda q, c, **k: kb_patterns(q, c), False),
-    ("sql_examples", "Prior-analysis SQL examples", lambda q, c, **k: sql_examples(q, c), False),
+    ("sql_examples", "SQL examples (answers a person said were right)", lambda q, c, **k: sql_examples(q, c), False),
     ("exploration", "Exploration annotations", lambda q, c, **k: exploration_annotations(q, c), False),
     ("docs", "Connection documents",
      lambda q, c, **k: external_docs(q, c, k.get("canvas_id") or ""), False),
@@ -469,8 +471,10 @@ _BLOCKS: list[tuple[str, str, Callable[..., str], bool]] = [
 ]
 
 #: What every engine's prompt is handed from the builder (`GroundingContext.prompt`), in the order the quick core
-#: prepends them — the SQL-writer-only blocks (dialect rules, KB planning patterns, past SQL, exploration annotations,
-#: the schema slice) are the quick core's own and stay out of the conversation's and the analyst's prompts.
+#: prepends them. The SQL-writer-only blocks stay out of the conversation's and the analyst's prompts; of those the
+#: quick core reads the accepted SQL examples (`sql_examples`, in its `_ANSWER_CONTEXT`) when a model writes the
+#: statement. The KB planning patterns and the exploration annotations are read by NO prompt — they are shown on the
+#: grounding receipt (`GET /ask/context`) only (2026-12-09; this comment used to say the quick core used them).
 KNOWLEDGE_KEYS: tuple[str, ...] = ("instructions", "person_memory", "question_frame", "hub_notes", "synonyms",
                                    "briefing", "known", "refuted", "calendar", "playbook", "trusted", "corrections",
                                    "glossary", "docs", "prior_answers")
@@ -604,6 +608,11 @@ def build_grounding_context(
             text, entries = out
             extras["playbook_entries"] = entries
             return text, ""
+        if key == "sql_examples" and isinstance(out, tuple) and len(out) == 3:
+            text, note, used = out
+            if (text or "").strip():
+                extras["examples_used"] = used
+            return text, note
         return out if isinstance(out, tuple) else (out, "")
 
     if watched is None:

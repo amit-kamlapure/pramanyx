@@ -1531,11 +1531,43 @@ def _accept_chat_answer(conn_id: str, turn_id: str, by: str = "") -> bool:
             return True
         record_verdict(connection_id=conn_id, investigation_id=turn_id, verdict="accept", note="helpful (chat)",
                        headline=str(report.get("headline") or "")[:200], sql_source=sql, by=by)
+        after_accept(turn_id)
         return True
     except Exception as exc:  # noqa: BLE001 — the thumbs signal is journaled either way
         tolerate(exc, "the chat's accept could not be recorded; the feedback event stands",
                  counter="chat.feedback_accept")
         return False
+
+
+def after_accept(turn_id: str) -> None:
+    """What a 👍 feeds, done as it is given and off the request (2026-12-09). Until then both waited on something
+    nobody was told to do: the AI Factory said "each 👍 adds one" question → SQL pair while pairs appeared only after
+    a manual export (10 accepts, 0 pairs on the live install), and the answer's query was an example no prompt read.
+
+    * the query is remembered as an example later similar questions are shown (`prior_analyses.remember_accepted`);
+    * the question → SQL corpus and its held-out test set are exported again (`learning.exporters`) — idempotent, no
+      warehouse call: the pair is added, or held out for the test set, by the question's own hash.
+
+    Best-effort: the verdict is the durable thing, and the next 👍 or a manual export picks up what a failure left."""
+    import contextvars
+    import threading
+
+    def _go() -> None:
+        from pramanyx.kernel.errors import tolerate
+        try:
+            from pramanyx.tools.prior_analyses import remember_accepted
+            remember_accepted(turn_id)
+        except Exception as exc:  # noqa: BLE001
+            tolerate(exc, "an accepted answer's query was not remembered as an example", counter="chat.accept_example")
+        try:
+            from pramanyx.learning import exporters
+            exporters.export_sft()
+            exporters.export_golden()
+        except Exception as exc:  # noqa: BLE001
+            tolerate(exc, "the question → SQL pairs were not exported after a 👍; a later one exports them",
+                     counter="chat.accept_export")
+
+    threading.Thread(target=contextvars.copy_context().run, args=(_go,), daemon=True, name="after-accept").start()
 
 
 # ── Saved queries ─────────────────────────────────────────────────────────────

@@ -577,6 +577,97 @@ export async function revokeRememberedReading(resId: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to revoke reading");
 }
 
+/** The API's own sentence for a refusal (`detail`), else what the caller would say. */
+async function errorDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = await res.json();
+    if (typeof body?.detail === "string" && body.detail) return body.detail;
+  } catch { /* not JSON: the fallback says it */ }
+  return `${fallback} (${res.status})`;
+}
+
+/** One verdict the person gave on an answer — a correction, or a 👍 — as Memory ▸ Yours lists it. */
+export interface MyVerdict {
+  id: number;
+  verdict: "accept" | "correct" | "reject";
+  note: string;
+  headline: string;
+  connection_id: string;
+  investigation_id: string;
+  corrected_sql: string;
+  at: string;
+  /** "" while it stands; when it was withdrawn otherwise — kept, and read by nothing. */
+  withdrawn_at: string;
+  withdrawn_why: string;
+}
+
+/** One row of the person's own in the ledger: what they asked to be remembered, or a meaning they picked. */
+export interface MyReading {
+  id: string;
+  kind: string;
+  subject: string;
+  text: string;
+  connection_id: string;
+  at: string;
+  use_count: number;
+  withdrawn_at: string;
+  withdrawn_why: string;
+  read_in?: boolean;
+}
+
+export interface MyFeedback {
+  person: string;
+  corrections: MyVerdict[];
+  accepted: MyVerdict[];
+  memories: MyReading[];
+  readings: MyReading[];
+  read_into_each_question: number;
+}
+
+/** Everything the person asking has told the platform that changes later answers (`GET /me/feedback`). */
+export async function getMyFeedback(): Promise<MyFeedback> {
+  const res = await fetch(`${getApiBase()}/me/feedback`);
+  if (!res.ok) throw new Error(await errorDetail(res, "What you told Pramanyx could not be read"));
+  return res.json();
+}
+
+/** Take back a verdict the person gave: superseded — kept with when and why — and given to no later answer. */
+export async function withdrawMyVerdict(id: number, why = ""): Promise<void> {
+  const res = await fetch(`${getApiBase()}/me/verdicts/${id}/withdraw`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ why }),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Not withdrawn"));
+}
+
+/** Withdraw one row of the person's own (a memory, a meaning they picked): superseded, kept as their history. */
+export async function withdrawMyMemory(id: string, why = ""): Promise<void> {
+  const res = await fetch(`${getApiBase()}/me/memories/${encodeURIComponent(id)}/withdraw`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ why }),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Not withdrawn"));
+}
+
+export interface ForgetEverythingAsk {
+  confirm: string;
+  expires_in_s: number;
+  will_forget: { memories: number; meanings: number; other: number };
+  not_touched: string;
+}
+
+/** Step one of "forget everything about me": what would be erased, and the confirmation the erase takes back. */
+export async function askForgetEverything(): Promise<ForgetEverythingAsk> {
+  const res = await fetch(`${getApiBase()}/me/memories/forget-everything/confirm`, { method: "POST" });
+  if (!res.ok) throw new Error(await errorDetail(res, "Could not read what would be forgotten"));
+  return res.json();
+}
+
+/** Step two: erase everything remembered about the person, with the confirmation step one gave them. */
+export async function forgetEverything(confirm: string): Promise<{ forgot: Record<string, number>; left: number }> {
+  const res = await fetch(`${getApiBase()}/me/memories?confirm=${encodeURIComponent(confirm)}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await errorDetail(res, "Nothing was forgotten"));
+  return res.json();
+}
+
 /** K5 — write a human overlay annotation on a table (merged onto reads by K3;
  *  never mutates source). Column/row targeting optional. */
 export async function annotateTable(connectionId: string, input: {
@@ -10086,7 +10177,10 @@ export interface RunCost {
 // Per-run receipts stamped on the answer's Trust Receipt (Wave 1 · E4 learning, E3 activations).
 export interface LearningReceiptPayload {
   readings_reused: number;
+  /** Corrections that CHANGED the statement this answer ran — never ones that merely matched its question. */
   corrections_applied: number;
+  /** Corrections that matched the question and changed nothing (absent on a receipt written before 2026-12-09). */
+  corrections_matched?: number;
   by_source: Record<string, number>;
   resolutions_crystallized: number;
 }
@@ -11952,6 +12046,18 @@ export async function runEvalSuite(
     try { detail = fastApiError(await res.json(), detail); } catch { /* keep default */ }
     throw new Error(detail);
   }
+  return res.json();
+}
+
+/** Propose the suite's cases that passed every run (at least two) as trusted queries — or, with `dryRun`, count them.
+ *  Each lands PROPOSED: a person approves it under Memory before it reaches a prompt. */
+export async function promoteEvalSuiteToTrusted(suiteId: string, dryRun = false): Promise<{
+  promoted: number; skipped_existing: number; candidates: number; connection_id: string; dry_run: boolean; lands_as: string;
+}> {
+  const res = await fetch(`${getApiBase()}/evals/suites/${encodeURIComponent(suiteId)}/promote-trusted`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dry_run: dryRun }),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Could not propose trusted queries"));
   return res.json();
 }
 

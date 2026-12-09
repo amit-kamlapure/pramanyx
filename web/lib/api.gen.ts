@@ -7626,6 +7626,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/evals/suites/{suite_id}/promote-trusted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote Suite To Trusted
+         * @description What an eval result FEEDS (2026-12-09): the cases of this suite that passed in every one of at least two
+         *     finished runs are PROPOSED as trusted queries on the suite's connection. Proposed, not approved — each waits
+         *     under Memory ▸ Needs you, and reaches a prompt only when a person approves it there. With ``dry_run``, the count
+         *     alone. Idempotent by question: a case already in the trusted store, in any status, is skipped.
+         */
+        post: operations["promote_suite_to_trusted_evals_suites__suite_id__promote_trusted_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/evals/suites/{suite_id}/run": {
         parameters: {
             query?: never;
@@ -11147,7 +11170,8 @@ export interface paths {
          * Get Resolutions
          * @description S5 cited memory — the remembered readings, listed with their citations:
          *     who settled each (probe/user/reviewer), when, and how many times it has been
-         *     served as a prior. The revoke route below is what makes showing them honest.
+         *     served as a prior. The revoke route below is what makes showing them honest. With ``history``, the revoked and
+         *     replaced ones follow — each kept with when and why, and served to nothing.
          */
         get: operations["get_resolutions_learning_resolutions_get"];
         put?: never;
@@ -11171,8 +11195,9 @@ export interface paths {
         /**
          * Delete Resolution
          * @description S5 cited memory — revoke one remembered reading. The next matching question
-         *     re-ambiguates instead of inheriting a reading the user no longer stands behind. A person's own row is revoked
-         *     by its person alone; to anyone else it does not exist.
+         *     re-ambiguates instead of inheriting a reading the user no longer stands behind. A reading the connection shares is
+         *     SUPERSEDED — kept with when and why, never served again (until 2026-12-09 it was deleted at one click). A
+         *     person's own row is erased by its person alone (their right to be forgotten); to anyone else it does not exist.
          */
         delete: operations["delete_resolution_learning_resolutions__res_id__delete"];
         options?: never;
@@ -12424,6 +12449,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Feedback
+         * @description Everything the person asking has told the platform that changes later answers, newest first:
+         *
+         *     * ``corrections`` — answers they said were wrong or partly wrong (each is given to later matching questions);
+         *     * ``accepted`` — answers they said were right (each one's query is an example later similar questions are shown);
+         *     * ``memories`` — what they asked to be remembered about how they ask;
+         *     * ``readings`` — the meanings they picked for a word that has more than one here.
+         *
+         *     Each row says ``withdrawn_at`` when it was taken back; a withdrawn row is read by nothing.
+         */
+        get: operations["my_feedback_me_feedback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/memories": {
         parameters: {
             query?: never;
@@ -12451,8 +12503,33 @@ export interface paths {
          * @description Forget everything held about the person asking: every memory (and the ones they replaced) and every meaning
          *     they picked for a word — theirs alone, deleted, and read again to be sure none is left. Through the coworker it is
          *     asked first. What the connection shares, their conversations and their schedules are not touched.
+         *
+         *     It takes the confirmation ``POST /me/memories/forget-everything/confirm`` gave this person within the last few
+         *     minutes (2026-12-09): a bare DELETE — a stray call, a replayed link — erases nothing and says why.
          */
         delete: operations["forget_everything_me_memories_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/memories/forget-everything/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forget Everything Confirm
+         * @description The first of two steps: what "forget everything" would erase for the person asking, and a confirmation that
+         *     names them and lapses in a few minutes. Nothing is erased here. The dialog (or the coworker's Allow) shows the
+         *     counts, and ``DELETE /me/memories`` takes the confirmation back.
+         */
+        post: operations["forget_everything_confirm_me_memories_forget_everything_confirm_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12473,6 +12550,27 @@ export interface paths {
          * @description Forget one of the person's own memories; anyone else's does not exist to them.
          */
         delete: operations["forget_me_memories__res_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/memories/{res_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw My Memory
+         * @description Withdraw one row of the person's own — a memory, or a meaning they picked: superseded, kept as their history,
+         *     and read into no question again. (``DELETE /me/memories/{id}`` erases it instead.)
+         */
+        post: operations["withdraw_my_memory_me_memories__res_id__withdraw_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12551,6 +12649,27 @@ export interface paths {
          * @description Unlink one of the person's own Slack accounts; anyone else's does not exist to them.
          */
         delete: operations["unlink_my_slack_me_slack__external_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/verdicts/{verdict_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw My Verdict
+         * @description Take back a verdict the person asking gave — a correction, or a 👍. Superseded: kept with when and why, and
+         *     from here on given to no answer. Someone else's verdict does not exist to them.
+         */
+        post: operations["withdraw_my_verdict_me_verdicts__verdict_id__withdraw_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -26319,6 +26438,14 @@ export interface components {
              */
             target: string;
         };
+        /** PromoteIn */
+        PromoteIn: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+        };
         /** ProposalBody */
         ProposalBody: {
             /** Params */
@@ -28081,6 +28208,14 @@ export interface components {
         };
         /** WithdrawBody */
         WithdrawBody: {
+            /**
+             * Why
+             * @default
+             */
+            why: string;
+        };
+        /** WithdrawIn */
+        WithdrawIn: {
             /**
              * Why
              * @default
@@ -42698,6 +42833,43 @@ export interface operations {
             };
         };
     };
+    promote_suite_to_trusted_evals_suites__suite_id__promote_trusted_post: {
+        parameters: {
+            query?: {
+                connection_id?: string | null;
+            };
+            header?: never;
+            path: {
+                suite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PromoteIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_suite_route_evals_suites__suite_id__run_post: {
         parameters: {
             query?: {
@@ -48349,6 +48521,7 @@ export interface operations {
         parameters: {
             query?: {
                 connection_id?: string;
+                history?: boolean;
             };
             header?: never;
             path?: never;
@@ -50634,6 +50807,26 @@ export interface operations {
             };
         };
     };
+    my_feedback_me_feedback_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     my_memories_me_memories_get: {
         parameters: {
             query?: {
@@ -50700,6 +50893,37 @@ export interface operations {
     };
     forget_everything_me_memories_delete: {
         parameters: {
+            query?: {
+                confirm?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_everything_confirm_me_memories_forget_everything_confirm_post: {
+        parameters: {
             query?: never;
             header?: never;
             path?: never;
@@ -50735,6 +50959,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_my_memory_me_memories__res_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                res_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
@@ -50872,6 +51131,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_my_verdict_me_verdicts__verdict_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                verdict_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation Error */
             422: {

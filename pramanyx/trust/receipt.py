@@ -90,6 +90,12 @@ def _canonical(receipt: dict) -> bytes:
     return json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
 
 
+def sign_text(text: str) -> str:
+    """HMAC-SHA256 (hex) over a short text, under this install's own secret — for a confirmation a door hands out and
+    takes back (`routers/learning`: forget-everything), where the receipt's canonical body is not the thing signed."""
+    return hmac.new(_server_secret(), text.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def sign(receipt: dict) -> str:
     """HMAC-SHA256 (hex) over the canonical receipt body."""
     return hmac.new(_server_secret(), _canonical(receipt), hashlib.sha256).hexdigest()
@@ -106,7 +112,8 @@ def verify(receipt: dict) -> bool:
 #: Lineage relations that belong on the receipt even though their ref is not a `guard:`.
 #: `trusted` names the QUERY it reused, so it is written as `query:<question>` — matching on
 #: the ref prefix alone silently dropped every one of them (see below).
-_NON_GUARD_RELATIONS = ("trusted",)
+#: `example` names the ANSWER whose query the writer was shown — one a person said was right — as `answer:<id>`.
+_NON_GUARD_RELATIONS = ("trusted", "example")
 
 
 def _guards_from_lineage(lineage: list) -> list[dict]:

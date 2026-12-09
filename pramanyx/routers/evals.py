@@ -120,6 +120,28 @@ def delete_case(case_id: str):
     return {"deleted": case_id}
 
 
+class PromoteIn(BaseModel):
+    #: Count what would be proposed, and propose nothing.
+    dry_run: bool = False
+
+
+@router.post("/evals/suites/{suite_id}/promote-trusted", dependencies=[gate(Capability.EVAL_SUITE)])
+def promote_suite_to_trusted(suite_id: str, body: PromoteIn | None = None):
+    """What an eval result FEEDS (2026-12-09): the cases of this suite that passed in every one of at least two
+    finished runs are PROPOSED as trusted queries on the suite's connection. Proposed, not approved — each waits
+    under Memory ▸ Needs you, and reaches a prompt only when a person approves it there. With ``dry_run``, the count
+    alone. Idempotent by question: a case already in the trusted store, in any status, is skipped."""
+    suite = _suite_or_404(suite_id)
+    conn = str(suite.get("connection_id") or "")
+    if not conn:
+        raise HTTPException(status_code=422, detail="This suite names no connection, so its cases have nowhere to "
+                                                    "be trusted.")
+    from pramanyx.evals.promote_trusted import promote
+    out = promote(suite_id, conn, dry_run=bool(body and body.dry_run), status="proposed")
+    return {**out, "connection_id": conn, "dry_run": bool(body and body.dry_run),
+            "lands_as": "proposed — a person approves each under Memory before it reaches a prompt"}
+
+
 # ── runs ──────────────────────────────────────────────────────────────────────
 
 @router.post("/evals/suites/{suite_id}/run", dependencies=[gate(Capability.EVAL_SUITE)])

@@ -388,7 +388,7 @@ class PramanyxClient:
         # The server's own fold, frame by frame — not a copy of it. This had a copy, and the copy kept the
         # first query's columns over every query's rows under the last query's SQL (receipt 2026-11-13).
         from pramanyx.custom_agents.reach import finish_fold, fold_frame, start_fold
-        acc = start_fold(agent_id, question)
+        acc = start_fold(agent_id, question, connection_id=body["connection_id"])
         async for ev in self._stream_sse("POST", "/ask", body, timeout=self.deep_timeout):
             fold_frame(acc, ev)
         acc = finish_fold(acc)
@@ -897,8 +897,12 @@ class PramanyxClient:
         return {"forgotten": memory_id}
 
     async def forget_everything_about_me(self) -> dict:
-        """Every memory and meaning of the person's own, deleted and read again to be sure none is left."""
-        return await self._delete("/me/memories")
+        """Every memory and meaning of the person's own, deleted and read again to be sure none is left. Two steps,
+        as the door asks: the confirmation it gives this person, then the erase that takes it back — the person's
+        Allow in the conversation is what stands between this tool being called and either step."""
+        from urllib.parse import quote
+        ask = await self._post("/me/memories/forget-everything/confirm", json_body={})
+        return await self._delete(f"/me/memories?confirm={quote(str(ask.get('confirm') or ''), safe='')}")
 
     async def search_my_drive(self, words: str, *, limit: int = 10) -> dict:
         """Files in the person's own Google Drive whose names hold the words (punch list 91): names and links only."""

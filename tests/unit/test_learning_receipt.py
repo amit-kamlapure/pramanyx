@@ -62,7 +62,11 @@ def test_receipt_is_none_when_nothing_happened(monkeypatch, run):
 def test_receipt_counts_readings_and_corrections(monkeypatch, run):
     r = build_learning_receipt(_ra("probe", "user", "verdict"))
     assert r["readings_reused"] == 3
-    assert r["corrections_applied"] == 2                     # user + verdict count as corrections, probe doesn't
+    # a correction is APPLIED only when the answer says it changed the statement (2026-12-09); a verdict's reading
+    # that merely matched the question is counted as matched
+    assert (r["corrections_applied"], r["corrections_matched"]) == (0, 1)
+    applied = build_learning_receipt(_ra("verdict"), corrections=[{"id": 7, "note": "n", "state": "applied"}])
+    assert (applied["corrections_applied"], applied["corrections_matched"]) == (1, 0)
     assert r["by_source"] == {"probe": 1, "user": 1, "verdict": 1}
     assert r["resolutions_crystallized"] == 0
 

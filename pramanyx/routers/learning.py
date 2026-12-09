@@ -116,33 +116,126 @@ def learning_trusted(connection_id: Optional[str] = None):
 
 
 @router.get("/learning/resolutions")
-def get_resolutions(connection_id: str = ""):
+def get_resolutions(connection_id: str = "", history: bool = False):
     """S5 cited memory — the remembered readings, listed with their citations:
     who settled each (probe/user/reviewer), when, and how many times it has been
-    served as a prior. The revoke route below is what makes showing them honest."""
+    served as a prior. The revoke route below is what makes showing them honest. With ``history``, the revoked and
+    replaced ones follow — each kept with when and why, and served to nothing."""
     from pramanyx.db.history import person_now
     from pramanyx.org.context import current_org_id
     from pramanyx.semantic.ambiguity_ledger import list_resolutions
     me = person_now()
     # A person's own rows — their pick of a meaning, what they asked to be remembered — are theirs to see alone.
-    return [r.model_dump() for r in list_resolutions(connection_id, org_id=current_org_id() or "")
+    return [r.model_dump() for r in list_resolutions(connection_id, org_id=current_org_id() or "",
+                                                     include_superseded=history)
             if not r.person or r.person == me]
 
 
 @router.delete("/learning/resolutions/{res_id}", status_code=204)
 def delete_resolution(res_id: str):
     """S5 cited memory — revoke one remembered reading. The next matching question
-    re-ambiguates instead of inheriting a reading the user no longer stands behind. A person's own row is revoked
-    by its person alone; to anyone else it does not exist."""
+    re-ambiguates instead of inheriting a reading the user no longer stands behind. A reading the connection shares is
+    SUPERSEDED — kept with when and why, never served again (until 2026-12-09 it was deleted at one click). A
+    person's own row is erased by its person alone (their right to be forgotten); to anyone else it does not exist."""
     from fastapi import HTTPException
 
     from pramanyx.db.history import person_now
-    from pramanyx.semantic.ambiguity_ledger import owner_of, revoke_resolution
+    from pramanyx.semantic.ambiguity_ledger import forget_own, owner_of, revoke_resolution
     owner = owner_of(res_id)
-    if owner and owner != person_now():
+    if owner is None or (owner and owner != person_now()):
         raise HTTPException(status_code=404, detail="No such resolution")
-    if not revoke_resolution(res_id):
+    if not (forget_own(res_id, owner) if owner else revoke_resolution(res_id)):
         raise HTTPException(status_code=404, detail="No such resolution")
+
+
+# ── what a person told the platform, and taking it back (2026-12-09) ──────────────────────────────────────────────
+#
+# The audit, 2026-12-08: a person could record a correction and never see it again — not under Memory, not under the
+# Semantic Layer — so they could not withdraw one that was wrong. These doors list what the person asking has told the
+# platform (the answers they judged, what they asked to be remembered, the meanings they picked) and let them
+# withdraw each. A withdrawal supersedes: the row is kept with when and why, and is read by nothing.
+
+
+def _me_user() -> str:
+    """The person this request acts for, as a verdict names its person."""
+    from pramanyx.security.authz import acting_person
+    return acting_person(None)
+
+
+@router.get("/me/feedback")
+def my_feedback():
+    """Everything the person asking has told the platform that changes later answers, newest first:
+
+    * ``corrections`` — answers they said were wrong or partly wrong (each is given to later matching questions);
+    * ``accepted`` — answers they said were right (each one's query is an example later similar questions are shown);
+    * ``memories`` — what they asked to be remembered about how they ask;
+    * ``readings`` — the meanings they picked for a word that has more than one here.
+
+    Each row says ``withdrawn_at`` when it was taken back; a withdrawn row is read by nothing."""
+    from pramanyx.db.history import person_now
+    from pramanyx.feedback.verdicts import verdicts_of
+    from pramanyx.semantic.ambiguity_ledger import MEMORY, READ_INTO_EACH_QUESTION, list_resolutions
+    who, org = person_now(), current_org_id() or ""
+    mine = verdicts_of(_me_user())
+
+    def _v(r: dict) -> dict:
+        return {"id": r["id"], "verdict": r["verdict"], "note": r.get("note") or "", "headline": r.get("headline") or "",
+                "connection_id": r.get("connection_id") or "", "investigation_id": r.get("investigation_id") or "",
+                "corrected_sql": r.get("corrected_sql") or "", "at": r.get("created_at") or "",
+                "withdrawn_at": r.get("withdrawn_at") or "", "withdrawn_why": r.get("withdrawn_why") or ""}
+
+    own = [r for r in list_resolutions("", org_id=org, include_superseded=True) if who and r.person == who]
+    live_memories = [r for r in own if r.dim_facet == MEMORY and not r.superseded_at]
+
+    def _r(r, read_in=None) -> dict:
+        return {"id": r.id, "kind": r.dim_facet, "subject": r.subject, "text": r.resolved_reading,
+                "connection_id": r.connection_id, "at": r.created_at, "use_count": r.use_count,
+                "withdrawn_at": r.superseded_at or "", "withdrawn_why": r.superseded_why or "",
+                **({"read_in": read_in} if read_in is not None else {})}
+
+    return {
+        "person": who,
+        "corrections": [_v(r) for r in mine if r["verdict"] in ("reject", "correct")],
+        "accepted": [_v(r) for r in mine if r["verdict"] == "accept"],
+        "memories": [_r(r, (live_memories.index(r) < READ_INTO_EACH_QUESTION) if not r.superseded_at else False)
+                     for r in own if r.dim_facet == MEMORY],
+        "readings": [_r(r) for r in own if r.dim_facet != MEMORY],
+        "read_into_each_question": READ_INTO_EACH_QUESTION,
+    }
+
+
+class WithdrawIn(BaseModel):
+    #: Why it is taken back, in the person's words; kept with the row.
+    why: str = ""
+
+
+@router.post("/me/verdicts/{verdict_id}/withdraw")
+def withdraw_my_verdict(verdict_id: int, body: WithdrawIn | None = None):
+    """Take back a verdict the person asking gave — a correction, or a 👍. Superseded: kept with when and why, and
+    from here on given to no answer. Someone else's verdict does not exist to them."""
+    from pramanyx.feedback.verdicts import VerdictNotTheirs, withdraw_verdict
+    try:
+        out = withdraw_verdict(verdict_id, by=_me_user(), why=(body.why if body else "") or "withdrawn by its person")
+    except VerdictNotTheirs:
+        raise HTTPException(status_code=404, detail="No such verdict of yours (someone else's, or already "
+                                                    "withdrawn). Read them again.") from None
+    return {"id": out["id"], "verdict": out["verdict"], "withdrawn_at": out["withdrawn_at"],
+            "reading_superseded": bool(out.get("reading_superseded")),
+            "not_undone": "what the verdict did to the Record's claims stays as it is"}
+
+
+@router.post("/me/memories/{res_id}/withdraw")
+def withdraw_my_memory(res_id: str, body: WithdrawIn | None = None):
+    """Withdraw one row of the person's own — a memory, or a meaning they picked: superseded, kept as their history,
+    and read into no question again. (``DELETE /me/memories/{id}`` erases it instead.)"""
+    from pramanyx.db.history import person_now
+    from pramanyx.semantic.ambiguity_ledger import owner_of, supersede_resolution
+    owner = owner_of(res_id)
+    if not owner or owner != person_now():
+        raise HTTPException(status_code=404, detail="No such memory of yours")
+    if not supersede_resolution(res_id, (body.why if body else "") or "withdrawn by its person"):
+        raise HTTPException(status_code=404, detail="No such memory of yours (already withdrawn)")
+    return {"id": res_id, "withdrawn": True}
 
 
 # ── a person's own memory (punch list 90) ─────────────────────────────────────────────────────────────────────────
@@ -199,11 +292,47 @@ def remember(body: RememberIn):
     return out
 
 
+#: How long a forget-everything confirmation stands, in seconds: long enough to read the dialog, not to be replayed.
+_FORGET_CONFIRM_S = 300
+
+
+def _forget_token(who: str, org: str, expires: int) -> str:
+    from pramanyx.trust.receipt import sign_text
+    return f"{expires}.{sign_text(f'forget-everything|{org}|{who}|{expires}')[:32]}"
+
+
+@router.post("/me/memories/forget-everything/confirm")
+def forget_everything_confirm():
+    """The first of two steps: what "forget everything" would erase for the person asking, and a confirmation that
+    names them and lapses in a few minutes. Nothing is erased here. The dialog (or the coworker's Allow) shows the
+    counts, and ``DELETE /me/memories`` takes the confirmation back."""
+    import time
+
+    from pramanyx.db.history import person_now
+    from pramanyx.semantic.ambiguity_ledger import MEANING, MEMORY, list_resolutions
+    who, org = person_now(), current_org_id() or ""
+    if not who:
+        raise HTTPException(status_code=422, detail="Nothing to forget: no person is asking.")
+    own = [r for r in list_resolutions("", org_id=org, include_superseded=True) if r.person == who]
+    expires = int(time.time()) + _FORGET_CONFIRM_S
+    return {"confirm": _forget_token(who, org, expires), "expires_in_s": _FORGET_CONFIRM_S,
+            "will_forget": {"memories": sum(1 for r in own if r.dim_facet == MEMORY),
+                            "meanings": sum(1 for r in own if r.dim_facet == MEANING),
+                            "other": sum(1 for r in own if r.dim_facet not in (MEMORY, MEANING))},
+            "not_touched": "what the connection shares, your corrections, your conversations and your schedules"}
+
+
 @router.delete("/me/memories")
-def forget_everything():
+def forget_everything(confirm: str = ""):
     """Forget everything held about the person asking: every memory (and the ones they replaced) and every meaning
     they picked for a word — theirs alone, deleted, and read again to be sure none is left. Through the coworker it is
-    asked first. What the connection shares, their conversations and their schedules are not touched."""
+    asked first. What the connection shares, their conversations and their schedules are not touched.
+
+    It takes the confirmation ``POST /me/memories/forget-everything/confirm`` gave this person within the last few
+    minutes (2026-12-09): a bare DELETE — a stray call, a replayed link — erases nothing and says why."""
+    import hmac
+    import time
+
     from fastapi import HTTPException
 
     from pramanyx.db.history import person_now
@@ -212,7 +341,15 @@ def forget_everything():
     who = person_now()
     if not who:
         raise HTTPException(status_code=422, detail="Nothing was forgotten: no person is asking.")
-    gone = forget_everything_of(who, org_id=current_org_id() or "")
+    org = current_org_id() or ""
+    expires_s, _, _mac = (confirm or "").partition(".")
+    if not (expires_s.isdigit() and hmac.compare_digest(confirm, _forget_token(who, org, int(expires_s)))):
+        raise HTTPException(status_code=428, detail="Nothing was forgotten: this erases everything remembered about "
+                                                    "you and cannot be undone, so it needs your confirmation first "
+                                                    "(POST /me/memories/forget-everything/confirm).")
+    if int(expires_s) < time.time():
+        raise HTTPException(status_code=428, detail="Nothing was forgotten: the confirmation lapsed. Confirm again.")
+    gone = forget_everything_of(who, org_id=org)
     if gone["left"]:
         raise HTTPException(status_code=500, detail=f"Not everything was forgotten: {gone['left']} of yours remain. "
                                                     "Nothing else was done; try again.")

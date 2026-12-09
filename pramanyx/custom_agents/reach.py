@@ -33,12 +33,15 @@ def mcp_tool_name(agent) -> str:
     return f"ask_{slug(getattr(agent, 'name', '') or getattr(agent, 'id', ''))}"
 
 
-def start_fold(agent_id: str, question: str) -> dict[str, Any]:
-    """An answer before its first frame — the shape every headless door hands back."""
+def start_fold(agent_id: str, question: str, connection_id: str = "") -> dict[str, Any]:
+    """An answer before its first frame — the shape every headless door hands back.
+
+    ``connection`` is the connection it was asked on, as `ask` names it (2026-12-09): a verdict on the answer is
+    given on a connection, and the coworker's card drew no 👍 👎 for an agent's answer because it named none."""
     from pramanyx.answer.envelope import EnvelopeFolder
     # `_folder` folds every frame into the answer envelope as it lands, for a stream that ends without the `envelope`
     # frame the ask door sends last (a platform from before it, a stream cut short); `finish_fold` takes it off.
-    return {"agent_id": agent_id, "question": question, "headline": "",
+    return {"agent_id": agent_id, "question": question, "connection": connection_id or "", "headline": "",
             "sql": "", "columns": [], "rows": [], "row_count": None,
             "receipt_id": "", "investigation_id": "", "error": "",
             "truncated": False, "frames": 0, "envelope": None, "_deltas": [],
@@ -135,7 +138,7 @@ async def fold_ask(*, agent_id: str, question: str, connection_id: str = "",
     req = AskRequest(question=question, connection_id=connection_id or "workspace",
                      agent_id=agent_id, principal_ref=principal_ref or None,
                      session_id=session_id or "", depth=depth, allow_clarify=False)
-    out = start_fold(agent_id, question)
+    out = start_fold(agent_id, question, connection_id=req.connection_id)
     async for sse in build_ask_stream(req, None):
         for line in str(sse).splitlines():
             if not line.startswith("data:"):

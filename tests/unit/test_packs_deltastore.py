@@ -6,7 +6,7 @@ Org-scoped, dedup'd. See pramanyx/packs/deltastore.py.
 import pytest
 
 import pramanyx.packs.deltastore as ds
-from pramanyx.packs.flywheel import PackDelta
+from pramanyx.packs.deltastore import PackDelta
 from pramanyx.org.context import using_org
 
 

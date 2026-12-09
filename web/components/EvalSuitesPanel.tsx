@@ -22,6 +22,7 @@ import {
   getEvalSuite,
   getEvalSuites,
   getEvaluators,
+  promoteEvalSuiteToTrusted,
   runEvalSuite,
 } from "@/lib/api";
 import type { EvalsLayer } from "@/components/EvalsWorkspace";
@@ -483,6 +484,25 @@ function SuiteDetail({ suite, runs, connName, evaluators, onBack, onChanged, onR
     }
   }
 
+  const [proposing, setProposing] = useState(false);
+  const [proposed, setProposed] = useState<string | null>(null);
+  async function propose() {
+    setProposing(true);
+    setError(null);
+    try {
+      const out = await promoteEvalSuiteToTrusted(suite.id);
+      setProposed(out.candidates === 0
+        ? "No case has passed every run at least twice yet — nothing was proposed."
+        : `Proposed ${formatCount(out.promoted)} of ${formatCount(out.candidates)} passing cases`
+          + (out.skipped_existing ? ` (${formatCount(out.skipped_existing)} already in the trusted queries)` : "")
+          + ". Each waits under Memory › Needs you for approval.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not propose trusted queries");
+    } finally {
+      setProposing(false);
+    }
+  }
+
   const s = st.last?.summary;
   return (
     <>
@@ -538,6 +558,19 @@ function SuiteDetail({ suite, runs, connName, evaluators, onBack, onChanged, onR
               </span>}
             </div>
             {summary && <RunSummaryView summary={summary} onViewRuns={onViewRuns} />}
+            {/* What a result feeds (2026-12-09): a case that passed every run, at least twice, can be proposed as a
+                trusted query — a person approves it under Memory before it reaches a prompt. */}
+            {suite.connection_id && (
+              <div style={{ ...ROW, marginTop: 10 }}>
+                <Button size="xs" variant="outline" disabled={proposing} data-testid="suite-propose-trusted" onClick={propose}
+                  title="Cases that passed in every run (at least two runs) are proposed as trusted queries — each waits under Memory for a person to approve">
+                  {proposing ? "Proposing…" : "Propose passing cases as trusted queries"}
+                </Button>
+                <span className="aug-fs-sm" role="status" data-testid="suite-propose-said" style={MUTED}>
+                  {proposed ?? "A case that passed every run, at least twice. Proposed, not approved: Memory › Needs you decides."}
+                </span>
+              </div>
+            )}
           </>
         )}
       </section>

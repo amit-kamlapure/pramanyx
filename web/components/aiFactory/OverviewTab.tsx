@@ -56,7 +56,7 @@ export function OverviewTab({ data, go }: { data: FactoryData; go: (t: FactoryTa
         )}
         {sql && (sql.tasks ?? 0) < (sql.need ?? 1000) && (
           <NeedsRow testId="needs-sql" title="The SQL writer has nothing to learn from yet"
-            detail={`${formatCount(sql.tasks ?? 0)} of ${formatCount(sql.need ?? 1000)} checked question → SQL pairs. Each 👍 on an answer whose query ran adds one.`}
+            detail={`${formatCount(sql.tasks ?? 0)} of ${formatCount(sql.need ?? 1000)} checked question → SQL pairs. A 👍 on an answer whose query ran adds its pair as it is given — or holds it out for the test set (Corpus shows both).`}
             actions={<Button size="xs" variant="secondary" onClick={() => go("environments")}>How pairs are made</Button>} />
         )}
       </NeedsYou>

@@ -42,7 +42,7 @@ def post_verdict(v: VerdictIn, request: Request):
     refuse_an_agents_verdict(request)
     from pramanyx.security.authz import acting_person, get_principal
     try:
-        return record_verdict(
+        out = record_verdict(
             connection_id=v.connection_id, investigation_id=v.investigation_id,
             verdict=v.verdict, note=v.note, headline=v.headline,
             sql_source=v.sql_source, corrected_sql=v.corrected_sql, agent_id=v.agent_id,
@@ -50,6 +50,11 @@ def post_verdict(v: VerdictIn, request: Request):
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    if out.get("verdict") == "accept" and out.get("investigation_id"):
+        # the same two things the chat's 👍 feeds: the example memory and the question → SQL pairs
+        from pramanyx.routers.query import after_accept
+        after_accept(out["investigation_id"])
+    return out
 
 
 @router.get("/verify/verdicts/stats")

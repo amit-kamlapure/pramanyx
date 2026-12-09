@@ -24,6 +24,7 @@ import { labelOf, numericColumns } from "./chart";
 import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebButton, WebFigure, readEnvelope } from "./web.js";
 import { follow, isDeepRecord, reportFacts, reportOf } from "./report.js";
 import { envelopeOf, partsOf, sectionsOf } from "./envelope.js";
+import { connectionOf } from "./connection.js";
 import { unstatedFigures } from "../../../../web/lib/statedFigures";
 import { boldable, titleOf as answerTitleOf } from "../../../../web/lib/answerTitle";
 import {
@@ -76,6 +77,11 @@ function inOneShape(answer) {
   const out = { ...answer };
   if (out.answer == null && typeof out.headline === "string" && out.headline) out.answer = out.headline;
   if (out.has_receipt == null && out.receipt_id) out.has_receipt = true;
+  // …and it names no `connection` at all, as an answer kept before the field existed does not. The foot's 👍 👎 and
+  // "Schedule it / Keep on a dashboard / Make an agent from it" are drawn for an answer on a connection, so every
+  // coworker answer from an agent went without them (the audit, 2026-12-08). The connection is read from wherever the
+  // answer does say it.
+  if (!out.connection) out.connection = connectionOf(out);
   return out;
 }
 
