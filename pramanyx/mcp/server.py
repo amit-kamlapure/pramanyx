@@ -610,10 +610,11 @@ async def remember_for_me(
 @mcp.tool()
 async def my_memories(
     history: Annotated[bool, Field(description="Also list the memories they replaced, each with when and why.")] = False,
+    about: Annotated[str, Field(description="Only the ones about this, best first (e.g. \"currency\").")] = "",
 ) -> dict:
     """What this person asked you to remember about how they ask, newest first, each with its id. `read_in` says
     whether it is read into their questions — only the newest `read_into_each_question` are."""
-    return await _client.my_memories(history=history)
+    return await _client.my_memories(history=history, about=about)
 
 
 @mcp.tool()

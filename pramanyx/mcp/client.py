@@ -888,8 +888,9 @@ class PramanyxClient:
         of one of their memories, which is kept as history."""
         return await self._post("/me/memories", json_body={"text": text, **({"replaces": replaces} if replaces else {})})
 
-    async def my_memories(self, *, history: bool = False) -> dict:
-        return await self._get("/me/memories", params={"history": "true"} if history else None)
+    async def my_memories(self, *, history: bool = False, about: str = "") -> dict:
+        params = {**({"history": "true"} if history else {}), **({"about": about} if about.strip() else {})}
+        return await self._get("/me/memories", params=params or None)
 
     async def forget_for_me(self, memory_id: str) -> dict:
         from urllib.parse import quote

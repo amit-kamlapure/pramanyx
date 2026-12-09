@@ -229,6 +229,9 @@ export interface OrgSettings {
   web_search?: boolean | null;
   /** 2026-11-23 — train the organisation's own model on what it settled, on this install; nothing leaves it. */
   train_own_model?: boolean | null;
+  /** Audit R10b (a trial) — what each person asks the coworker to remember is kept in Hindsight, one bank each. */
+  coworker_memory_hindsight?: boolean | null;
+  hindsight_url?: string;
   /** 2026-11-17 — the map under a map answer: "" none (shapes on a blank ground), OpenFreeMap's public tiles, or the
    *  organisation's own tile server at `base_map_url`. Which map squares are viewed leave for that server. */
   base_map?: "" | "openfreemap" | "own";
@@ -266,7 +269,8 @@ export async function mintCoworkerDelegation(): Promise<string | null> {
 
 /** The choices an organisation makes about what Pramanyx may do (ROADMAP §3.65; §3.68 added `read_query_history`). */
 export type OrgAllowSetting = "share_aggregates" | "outside_row_model" | "reason_to_read_runs" | "scheduled_model_work"
-  | "read_query_history" | "copy_rows_across_sources" | "coworker_models" | "web_search" | "train_own_model";
+  | "read_query_history" | "copy_rows_across_sources" | "coworker_models" | "web_search" | "train_own_model"
+  | "coworker_memory_hindsight";
 
 /** Each choice's answer, and whether an admin set it — one never set answers from the server's environment. */
 export type OrgAllows = Record<OrgAllowSetting, { allowed: boolean; set: boolean }>;
@@ -622,6 +626,8 @@ export interface MyFeedback {
   memories: MyReading[];
   readings: MyReading[];
   read_into_each_question: number;
+  /** Audit R10b — which keeps the memories: "platform" (its own store) or "hindsight" (an organisation's choice). */
+  memories_kept_by?: string;
 }
 
 /** Everything the person asking has told the platform that changes later answers (`GET /me/feedback`). */

@@ -12593,7 +12593,9 @@ export interface paths {
          * My Memories
          * @description What the person asking asked to be remembered about how they ask — theirs alone, newest first. ``read_in`` says
          *     whether a memory is read into their questions: only the newest ``read_into_each_question`` are. With ``history``,
-         *     the memories they replaced follow, each with when and why.
+         *     the memories they replaced follow, each with when and why. With ``about``, the ones about that, best first — the
+         *     memory service's own recall when it keeps them, every memory when the platform does (it has no ranked recall).
+         *     ``kept_by`` says which keeps them (audit R10b: an organisation's choice).
          */
         get: operations["my_memories_me_memories_get"];
         put?: never;
@@ -12601,7 +12603,7 @@ export interface paths {
          * Remember
          * @description Remember something about how the person asking asks, for them alone. Through the coworker it is asked first: the
          *     person allows it in the conversation. With ``replaces``, the memory it changes is kept as history and no longer
-         *     read into their questions; ``replaced`` says which one it was.
+         *     read into their questions; ``replaced`` says which one it was. Kept where the organisation chose (``kept_by``).
          */
         post: operations["remember_me_memories_post"];
         /**
@@ -12653,7 +12655,8 @@ export interface paths {
         post?: never;
         /**
          * Forget
-         * @description Forget one of the person's own memories; anyone else's does not exist to them.
+         * @description Forget one of the person's own memories; anyone else's does not exist to them. One the memory service keeps
+         *     (audit R10b) is erased there.
          */
         delete: operations["forget_me_memories__res_id__delete"];
         options?: never;
@@ -26010,6 +26013,11 @@ export interface components {
              */
             copy_rows_across_sources?: boolean | null;
             /**
+             * Coworker Memory Hindsight
+             * @description Keep what each person asks the coworker to remember in Hindsight, one bank per person, instead of the platform's own store. The remembered words are sent to the Hindsight service at hindsight_url and to the model it extracts facts with. Metrics, corrections, meanings and the ontology never go there. Off by default.
+             */
+            coworker_memory_hindsight?: boolean | null;
+            /**
              * Coworker Models
              * @description Let the coworker make its model calls through Pramanyx, with the organisation's models and keys. A conversation there, and the answers in it, go to that provider. Each call is recorded and counts against the usage caps. Off by default.
              */
@@ -26038,6 +26046,12 @@ export interface components {
              * @default 1
              */
             fiscal_year_start_month: number;
+            /**
+             * Hindsight Url
+             * @description Where the Hindsight service answers, read when coworker_memory_hindsight is on.
+             * @default http://127.0.0.1:8888
+             */
+            hindsight_url: string;
             /**
              * Hq Location
              * @description HQ location, e.g. 'London, UK' or 'United States'
@@ -51202,6 +51216,7 @@ export interface operations {
         parameters: {
             query?: {
                 history?: boolean;
+                about?: string;
             };
             header?: never;
             path?: never;

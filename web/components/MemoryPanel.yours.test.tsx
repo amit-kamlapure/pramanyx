@@ -119,4 +119,25 @@ describe("Memory ▸ Yours", () => {
     fireEvent.click(within(dialog).getByTestId("memory-confirm-go"));
     await waitFor(() => expect(forgetEverything).toHaveBeenCalledWith("123.abc"));
   });
+
+  it("while Hindsight keeps memories (audit R10b) it says so, and a withdraw says it erases", async () => {
+    getMyFeedback.mockResolvedValue(mine({ memories_kept_by: "hindsight",
+      memories: [{ ...mine().memories[0], id: "mem-0123456789abcdef" }] }));
+    render(<MemoryPanel />);
+    expect((await screen.findByTestId("yours-memories-kept-by")).textContent).toMatch(/Kept by Hindsight/);
+    expect(screen.getByText(/kept by Hindsight$/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("yours-withdraw-rmem-0123456789abcdef"));
+    const dialog = await screen.findByTestId("memory-confirm");
+    expect(within(dialog).getByText(/will be erased from Hindsight/)).toBeTruthy();
+    expect(within(dialog).queryByText(/kept in your history/)).toBeNull();
+    fireEvent.click(within(dialog).getByTestId("memory-confirm-go"));
+    await waitFor(() => expect(withdrawMyMemory).toHaveBeenCalledWith("mem-0123456789abcdef"));
+  });
+
+  it("with the platform keeping memories nothing names Hindsight", async () => {
+    render(<MemoryPanel />);
+    await screen.findByText("I prefer figures in EUR");
+    expect(screen.queryByTestId("yours-memories-kept-by")).toBeNull();
+    expect(screen.queryByText(/Hindsight/)).toBeNull();
+  });
 });

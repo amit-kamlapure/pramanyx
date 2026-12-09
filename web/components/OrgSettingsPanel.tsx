@@ -231,6 +231,8 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
       hint: "Holidays, news, an announcement: cited, and never used as a figure about your business. The words searched go to the search provider." },
     { k: "train_own_model", label: "Let the AI Factory train the organisation's own models",
       hint: "Approved metrics, the glossary, published Definitions and confirmed findings become a model of your own, trained on this install's hardware. Nothing leaves the install; the model answers only people who may see every connection it learned from." },
+    { k: "coworker_memory_hindsight", label: "Keep what each person asks the coworker to remember in Hindsight (a trial)",
+      hint: `What a person asks to be remembered is sent to the Hindsight service at ${s.hindsight_url || "http://127.0.0.1:8888"} and to the model it extracts facts with, and is kept there instead of in Pramanyx — one bank per person. Metrics, corrections, meanings and the ontology never go there. Memories kept before stay in Pramanyx, unread while this is on.` },
   ];
   const allowField = ({ k, label, hint }: { k: OrgAllowSetting; label: string; hint: string }) => {
     const chosen = s[k];

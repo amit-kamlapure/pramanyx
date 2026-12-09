@@ -172,11 +172,18 @@ function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: ()
     action: "Withdraw",
     run: async () => { await withdrawMyVerdict(id); after("Withdrawn — kept in your history, and given to no later answer."); },
   });
-  const withdrawMemory = (id: string, text: string) => setAsk({
+  // Audit R10b — while the organisation keeps memories in Hindsight, a withdrawn one is erased there: it keeps no history.
+  const inService = mine?.memories_kept_by === "hindsight";
+  const withdrawMemory = (id: string, text: string, ofService = false) => setAsk({
     title: "Withdraw this?",
-    body: <>“{text}” will no longer be read into your questions. It is kept in your history with today’s date.</>,
+    body: ofService
+      ? <>“{text}” will be erased from Hindsight, which keeps your memory for your organisation. It keeps no withdrawn memory as history.</>
+      : <>“{text}” will no longer be read into your questions. It is kept in your history with today’s date.</>,
     action: "Withdraw",
-    run: async () => { await withdrawMyMemory(id); after("Withdrawn — kept in your history, and read into no question."); },
+    run: async () => {
+      await withdrawMyMemory(id);
+      after(ofService ? "Erased from Hindsight, and read into no question." : "Withdrawn — kept in your history, and read into no question.");
+    },
   });
   const forgetAll = async () => {
     setErr("");
@@ -243,12 +250,17 @@ function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: ()
                 </Line>
               ))}
               {memories.length > 0 && <h3 className="aug-fs-sm" style={SUBHEAD}>What you asked to be remembered</h3>}
+              {memories.length > 0 && inService && (
+                <div className="aug-fs-sm" data-testid="yours-memories-kept-by" style={MUTED}>
+                  Kept by Hindsight, your organisation&apos;s choice — read into your questions as the preferences it keeps for you.
+                </div>
+              )}
               {memories.map((m, i) => (
                 <Line key={m.id} first={i === 0}
-                  actions={withdrawBtn(`yours-withdraw-r${m.id}`, () => withdrawMemory(m.id, m.text))}>
+                  actions={withdrawBtn(`yours-withdraw-r${m.id}`, () => withdrawMemory(m.id, m.text, inService))}>
                   <div className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t1)" }} title={m.text}>{m.text}</div>
                   <div className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE }} title={formatTimestamp(m.at)}>
-                    {dayWords(m.at)} · {m.read_in ? "read into each of your questions"
+                    {dayWords(m.at)} · {inService ? "kept by Hindsight" : m.read_in ? "read into each of your questions"
                       : `kept, not read — only your newest ${formatCount(mine?.read_into_each_question ?? 0)} are`}
                   </div>
                 </Line>

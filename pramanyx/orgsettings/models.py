@@ -199,6 +199,20 @@ class OrgSettings(BaseModel):
                     "default.",
     )
 
+    # Audit R10b (2026-12-09), a trial — `pramanyx/memory/person.py`. On, Hindsight REPLACES the platform's own store
+    # for what a person asks the coworker to remember (one store per concept); governed stores never go there.
+    coworker_memory_hindsight: Optional[bool] = Field(
+        default=None,
+        description="Keep what each person asks the coworker to remember in Hindsight, one bank per person, instead "
+                    "of the platform's own store. The remembered words are sent to the Hindsight service at "
+                    "hindsight_url and to the model it extracts facts with. Metrics, corrections, meanings and the "
+                    "ontology never go there. Off by default.",
+    )
+    hindsight_url: str = Field(
+        default="http://127.0.0.1:8888",
+        description="Where the Hindsight service answers, read when coworker_memory_hindsight is on.",
+    )
+
     # 2026-11-17 (the coworker as a two-way door, maps) — `pramanyx/orgsettings/base_map.py`. The answer's points and
     # shapes are drawn in the browser from its own rows; a base map under them is fetched square by square from a
     # tile server, so which squares a person views leave for that server. None by default: shapes on a blank ground.

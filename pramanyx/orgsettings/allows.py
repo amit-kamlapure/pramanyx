@@ -30,6 +30,9 @@ FORMER_ENV: dict[str, tuple[str, ...]] = {
     # own, trained on this install's hardware; nothing leaves the install. Weights anyone in the organisation may ask
     # are a governance posture, and the admin's to take.
     "train_own_model": (),
+    # Audit R10b (2026-12-09), a trial — the coworker's memory of each person kept by Hindsight (`memory/person.py`):
+    # what a person asks to be remembered is sent to that service and to the model it extracts facts with.
+    "coworker_memory_hindsight": (),
 }
 
 #: Where a person changes them, for the sentences that say a thing is off.

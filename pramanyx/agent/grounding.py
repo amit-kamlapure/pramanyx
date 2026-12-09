@@ -141,18 +141,27 @@ def person_memory() -> str:
     byte-identical."""
     def build() -> str:
         from pramanyx.db.history import person_now
-        from pramanyx.semantic.ambiguity_ledger import READ_INTO_EACH_QUESTION, memories_of
-        mine = memories_of(person_now())
-        if not mine:
+        from pramanyx.memory.person import LedgerMemory, MemoryUnavailable, backend
+        from pramanyx.org.context import current_org_id
+        kept_by = backend()
+        try:
+            # The organisation's choice (audit R10b): the platform's own memory, or the person's preferences as the
+            # memory service keeps them — a read there, never a model call.
+            prefs = kept_by.preferences(person_now(), current_org_id() or "")
+        except MemoryUnavailable as exc:
+            # Withheld is said: an empty block would read as "they asked for nothing".
+            return (f"WHAT THE PERSON ASKING ASKED YOU TO REMEMBER could not be read ({exc}). If their preferences "
+                    "would shape this answer, say that they were not read.\n\n")
+        if not prefs.lines:
             return ""
         lines = ["WHAT THE PERSON ASKING ASKED YOU TO REMEMBER — theirs alone. Follow it, and where it shapes the answer "
                  "say so in a few words (\"as you asked me to remember\"):"]
-        lines += [f"- {m.resolved_reading}" for m in mine[:READ_INTO_EACH_QUESTION]]
-        left = len(mine) - READ_INTO_EACH_QUESTION
-        if left > 0:
+        if not isinstance(kept_by, LedgerMemory):
+            lines[0] += f" (from {prefs.source})"
+        lines += [f"- {line}" for line in prefs.lines]
+        if prefs.left_out:
             # Withheld is said: the oldest were dropped here without a word before (2026-11-26).
-            lines.append(f"- ({left} older memor{'y' if left == 1 else 'ies'} of theirs not read into this question: "
-                         "only the newest are.)")
+            lines.append(f"- ({prefs.left_out})")
         return "\n".join(lines) + "\n\n"
     return _safe(build, "grounding: the person's memory")
 
