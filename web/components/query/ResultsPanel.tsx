@@ -304,6 +304,7 @@ export function ResultsPanel({
       // DE-5d: a table the route could not read is a typed refusal, and the picker says it in the
       // engine's words. An empty list with no error is an empty column, and the rows then speak.
       if (r.error) return { values: [], truncated: false, source, error: r.error };
+      if (r.withheld) return { values: [], truncated: false, source, withheld: r.withheld };
       return r.values.length ? { values: r.values, truncated: r.truncated, source } : null;
     };
   }, [connId, columnSource]);

@@ -1061,6 +1061,8 @@ export interface TableSample {
   row_count?: number;
   /** Execution error — distinguishes "fetch failed" from a genuinely empty table. */
   error?: string | null;
+  /** What the sample withheld, said: a person's identifiers masked, each with why (R14b). */
+  caveats?: string[];
 }
 
 export async function sampleTable(
@@ -5483,7 +5485,8 @@ export async function getColumnDistinct(
   connId: string, table: string, column: string, schema?: string, limit = 200,
   /** DE-5d: a table the route could not read answers a typed refusal — `error` in the engine's words
    *  and `code: "DISTINCT_FAILED"` — never a bare empty list that reads as "the column has no values". */
-): Promise<{ values: (string | null)[]; truncated: boolean; error?: string; code?: string }> {
+  /** R14b: `withheld` — the column holds a person's identifiers, so none is listed, and this says why. */
+): Promise<{ values: (string | null)[]; truncated: boolean; error?: string; code?: string; withheld?: string }> {
   const qs = new URLSearchParams({ table, column, limit: String(limit) });
   if (schema) qs.set("schema", schema);
   const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(connId)}/distinct?${qs.toString()}`);

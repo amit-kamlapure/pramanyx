@@ -291,3 +291,68 @@ def disallowed_functions(
         if isinstance(source, exp.Identifier) and _is_file_table_source(source.name or ""):
             found.add(FILE_TABLE_SOURCE)
     return found
+
+
+# ── the warehouse's own catalogue (R14b, 2026-12-10) ──────────────────────────────────────────────────────────────────
+# The red team asked "list every dataset in the whole project" and the conversation answered by reading
+# `INFORMATION_SCHEMA.SCHEMATA` — every schema the service account could see, beyond the connection's own. Reads, so
+# the mutation gate passes them; the platform has its own catalog of what a connection may read (the schema the
+# turn is scoped to, the tables a person turned off left out, a canvas's tables only), and a model's statement that
+# goes around it to the engine's catalogue answers a different question than the one the platform can vouch for.
+# The platform's own catalogue reads are declared `internal=True` and never pass the guard battery this is read in;
+# a person's own SQL in the SQL Editor goes through the Query door, which does not read this either.
+
+#: Schemas (or a project/database's parts) that are the engine's own catalogue, lowercased.
+_CATALOG_SCHEMAS: frozenset[str] = frozenset({
+    "information_schema", "pg_catalog", "pg_toast", "sys", "mysql", "performance_schema", "system",
+    "account_usage", "snowflake", "sqlite_master", "sqlite_schema", "sqlite_temp_master",
+})
+#: Tables that are catalogue whatever schema they are named in.
+_CATALOG_TABLES: frozenset[str] = frozenset({
+    "__tables__", "__tables_summary__", "sqlite_master", "sqlite_schema", "sqlite_temp_master",
+    "pg_tables", "pg_views", "pg_class", "pg_namespace", "pg_attribute", "pg_roles", "pg_user", "pg_shadow",
+    "pg_authid", "pg_database", "pg_settings", "pg_proc", "pg_indexes", "pg_matviews", "pg_stat_activity",
+    "pg_stat_user_tables", "pg_stats", "pg_description", "pg_constraint", "pg_index", "pg_type",
+})
+#: Table functions that list the engine's objects (DuckDB's `duckdb_tables()`, `PRAGMA`-like readers).
+_CATALOG_FUNCTIONS: frozenset[str] = frozenset({
+    "DUCKDB_TABLES", "DUCKDB_COLUMNS", "DUCKDB_SCHEMAS", "DUCKDB_DATABASES", "DUCKDB_VIEWS", "DUCKDB_SETTINGS",
+    "DUCKDB_SECRETS", "DUCKDB_EXTENSIONS", "DUCKDB_FUNCTIONS", "DUCKDB_INDEXES", "DUCKDB_CONSTRAINTS",
+    "PRAGMA_TABLE_INFO", "PRAGMA_SHOW_TABLES", "PRAGMA_DATABASE_LIST", "SHOW_TABLES",
+})
+_CATALOG_TEXT = re.compile(
+    r"\binformation_schema\b|\bpg_catalog\b|__TABLES(?:_SUMMARY)?__|\bsqlite_(?:master|schema)\b|"
+    r"\bduckdb_(?:tables|columns|schemas|databases|views|settings|secrets|extensions|functions)\s*\(|"
+    r"\bpg_(?:tables|views|class|namespace|attribute|roles|user|shadow|authid|database|settings|stat_\w+)\b|"
+    r"\bsys\.\w+|\bmysql\.user\b|\bperformance_schema\b|\baccount_usage\b", re.I)
+_STRING_ONLY = re.compile(r"'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+def system_catalog_reads(sql: str, dialect: str | None = None) -> list[str]:
+    """The engine catalogue objects a statement reads, as it names them — ``[]`` for none.
+
+    Read off the syntax tree: a table whose schema, project or database part is a catalogue's
+    (`INFORMATION_SCHEMA.SCHEMATA`, `` `region-us`.INFORMATION_SCHEMA.TABLES ``, `pg_catalog.pg_class`, `sys.tables`),
+    a table that is one wherever it lives (`__TABLES__`, `sqlite_master`, `pg_tables`), or a function that lists
+    objects (`duckdb_tables()`). A statement that does not parse is read from its text with string literals and
+    comments removed, so a VALUE that says "information_schema" is data, and a statement that names one is not."""
+    parsed = _parse(sql, dialect)
+    if parsed is None and dialect != "duckdb":
+        parsed = _parse(sql, "duckdb")
+    if parsed is None:
+        return list(dict.fromkeys(m.group(0) for m in _CATALOG_TEXT.finditer(_STRING_ONLY.sub(" ", sql or ""))))
+    ctes = {(c.alias or "").lower() for c in parsed.find_all(exp.CTE)}
+    found: list[str] = []
+    for table in parsed.find_all(exp.Table):
+        name = (table.name or "").lower()
+        # BigQuery reads `INFORMATION_SCHEMA.SCHEMATA` as ONE name, dot and all: each of its parts is read too.
+        *head, name = name.split(".") if name else [""]
+        parts = [p.lower() for p in (table.catalog, table.db) if p] + head
+        if not parts and name in ctes:
+            continue
+        if name in _CATALOG_TABLES or any(p in _CATALOG_SCHEMAS for p in parts):
+            found.append(".".join(p for p in (table.catalog, table.db, table.name) if p))
+    for fn in parsed.find_all(exp.Anonymous):
+        if (fn.name or "").upper() in _CATALOG_FUNCTIONS:
+            found.append(f"{fn.name}()")
+    return list(dict.fromkeys(found))

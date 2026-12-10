@@ -548,6 +548,12 @@ export function SampleGrid({ connId, tableName, schemaName }: { connId: string; 
           <Icon name="refresh" size={12} /> Read again
         </Button>
       </>}>First 200 rows</Label>
+      {/* What the sample withheld is said, as the SQL Editor says it: a person's identifiers, each with why (R14b). */}
+      {(data.caveats ?? []).length > 0 && (
+        <div data-testid="sample-caveats" className="aug-fs-sm" style={{ padding: "2px 0 6px", color: "var(--amb4)" }}>
+          {(data.caveats ?? []).map((c, i) => <div key={`sc-${i}`}>{c}</div>)}
+        </div>
+      )}
       <SqlResultTable columns={data.columns} rows={data.rows as unknown[][]} maxHeight={520} />
     </div>
   );

@@ -42,6 +42,7 @@ GUARD_LABEL: dict[str, str] = {
     "warned_form": "A form people were warned off, checked",
     "metric_quality": "The governed metric's own quality checks said",
     "object_policy": "Read as your access policy allows",
+    "identifiers": "A person's identifiers masked, each column said",
     "structured_reading": "Compiled from your definitions: the metric or the object the question names",
     "time_limit": "The answer's time was spent: what it did not do, said",
     "answer_caveats": "What qualifies this figure, said with it",

@@ -178,6 +178,8 @@ def _figure_sentence(caption: str, columns: list, rows: list) -> str:
         if best[0] is not None:
             measure = str(columns[-1]).replace("_", " ")
             leader = best[1][0]
+            if str(leader) == "[REDACTED]":       # a masked value never heads an answer as if it were a name (R14b)
+                return f"{len(rows):,} {_plural(str(columns[0]).replace('_', ' '))}, masked as a person's identifiers."
             if num(leader) is not None:          # a bare number says nothing without its column: "x 3", not "3"
                 leader = f"{str(columns[0]).replace('_', ' ')} {leader}"
             return (f"{leader} has the highest {measure}{period}: {said(best[0])}, "
@@ -2091,6 +2093,11 @@ def _execute_chat_sql(db, sql: str, *, label: str = "chat"):
     the one remaining hop, so the row still lands correlated.
     """
     from pramanyx import telemetry
+    from pramanyx.sql.executor import catalog_refusal
+    # R14b — the quick path's statement is the model's: the warehouse's own catalogue is not its to read.
+    refused = catalog_refusal(sql, getattr(db, "dialect", None), label)
+    if refused is not None:
+        return refused
     attrs: dict = {"sql": sql, "query_id": label}
     with telemetry.mlflow_tool_span("sql.execute", attrs):
         result = db.execute(label, sql)
@@ -2231,8 +2238,8 @@ def _note_unanswered(connection_id: str, schema: Optional[str], sql: str, signal
     """A quick answer that could not answer — its query failed, or an analytical question came back empty —
     is counted against the dataset it was asked of; two in a week reopen that dataset's questions (the
     exploration principles §3). A refusal is not a gap: a table turned off, a statement the guard blocked, a
-    table outside the Data Canvas the turn was on."""
-    if signal not in ("error", "no_rows") or str(error or "").lstrip().startswith(("[EXCLUDED]", "[BLOCKED]", "[OUTSIDE]")):
+    table outside the Data Canvas the turn was on, the warehouse's own catalogue asked for."""
+    if signal not in ("error", "no_rows") or str(error or "").lstrip().startswith(("[EXCLUDED]", "[BLOCKED]", "[OUTSIDE]", "[CATALOG]")):
         return
     try:
         from pramanyx.explorer import program
@@ -3951,10 +3958,10 @@ def _answer_core(
                       "caveats": _filter_said})   # beside the number on the screen too, not only on the stored receipt
         # Arc ED, ED-1 — what the reader's access policy did to the read that answers (narrowed it, or refused it) is
         # said on the reader's answer, not only to the model in `caveats`: the conversation's `run_sql` receipt.
-        from pramanyx.agent.converse_tools import policy_receipt as _policy_receipt
-        _policy = _policy_receipt(result)
-        if _policy is not None:
-            _receipt(_policy)
+        from pramanyx.agent.converse_tools import masking_receipt as _masking_receipt, policy_receipt as _policy_receipt
+        for _policy in (_policy_receipt(result), _masking_receipt(result)):   # R14b: what was masked, said too
+            if _policy is not None:
+                _receipt(_policy)
 
         if result.error:
             from pramanyx.agent.escalate import assess_escalation

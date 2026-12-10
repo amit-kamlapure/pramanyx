@@ -764,8 +764,14 @@ async def table_sample(conn_id: str, table: str, limit: int = 100, schema: str =
                 # surface the real cause instead of a bare binder error.
                 error = f"{error} (sample seed problem: {db._seed_failed})"
             columns = result.columns
-            rows = [[str(v) if v is not None else None for v in row] for row in result.rows]
-            return {"columns": columns, "rows": rows, "row_count": len(rows), "error": error}
+            # A sample is read as platform plumbing (no audit row for every catalog click), but its rows go to a
+            # reader: a person's identifiers are masked here as on every other door, and said (R14b).
+            from pramanyx.security.pii import mask_rows
+            rows, masked_said = mask_rows(columns, result.rows or [])
+            out = {"columns": columns, "rows": rows, "row_count": len(rows), "error": error}
+            if masked_said:
+                out["caveats"] = [masked_said]
+            return out
         finally:
             if db:
                 try:

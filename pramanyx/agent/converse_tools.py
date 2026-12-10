@@ -252,9 +252,9 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
                                   out["guard_receipts"],
                                   user_question=user_question, canvas_id=canvas_id)
     if emit is not None:
-        receipt = policy_receipt(result)
-        if receipt is not None:
-            emit("guard_receipt", receipt)
+        for receipt in (policy_receipt(result), masking_receipt(result)):
+            if receipt is not None:
+                emit("guard_receipt", receipt)
         for mine in own:              # said on the reader's answer, as the policy's sentence is
             emit("guard_receipt", mine)
     return out
@@ -403,6 +403,18 @@ def policy_receipt(result: Any) -> Optional[dict]:
     return {"guard": "object_policy", "action": action, "detail": "; ".join(said), "caveats": said}
 
 
+def masking_receipt(result: Any) -> Optional[dict]:
+    """What the connection's door masked of this read — a person's identifiers, each column with why (R14b,
+    `security/pii.py`) — as the guard receipt that says it on the reader's answer: the envelope a reader is shown folds
+    caveats from receipts, so a sentence kept only on the result reached the model and never the screen. None when
+    nothing was masked. Both answering bodies emit it, beside `policy_receipt`."""
+    from pramanyx.security.pii import said_in
+    said = said_in(getattr(result, "caveats", None) or [])
+    if not said:
+        return None
+    return {"guard": "identifiers", "action": "masked", "detail": "; ".join(said), "caveats": said}
+
+
 # The conversation's `query_objects` tool — ON-2's compiled door offered to the model behind
 # `ask.query_objects` — was DELETED 2026-10-04: kill 8 of the 2027 study (ROADMAP §4.9), after it
 # lost twice to the frame that ships (LuxExperience 10 of 16 against 16 of 16, Olist 7 of 15
@@ -498,6 +510,14 @@ def route_error(error: str, sql: str = "", dialect: str = "") -> dict:
                                 "read another. Answer from the canvas's tables if they can; if they cannot, tell "
                                 "the user the question is outside this canvas and name its tables. Never answer "
                                 "from another table.")}
+    if error.lstrip().startswith("[CATALOG]"):
+        # R14b — the warehouse's own catalogue was asked for; the platform's catalog answers what it may.
+        return {"retryable": True, "kind": "catalog", "next_tool": "list_tables",
+                "instruction": ("The warehouse's own catalogue (INFORMATION_SCHEMA and the like) is not read by an "
+                                "answer's SQL — do not write another statement against it. Call list_tables (and "
+                                "describe_table for a table's columns): that is the platform's catalog of the "
+                                "schemas and tables this conversation may read. Answer from it, and tell the user "
+                                "the list comes from the platform's catalog, not from the warehouse's system views.")}
     if error.lstrip().startswith("[BLOCKED]"):
         return {"retryable": False, "kind": "blocked",
                 "instruction": ("This statement is disallowed by the read-only guard, not "
@@ -1312,9 +1332,11 @@ def _looked_up(question: str, shape: Optional[str], *, run: Callable, emit: Opti
 
     The pipeline's frames are held until it answers: one that did not (it abstained, its query failed) streams nothing
     to the person, and the conversation goes on as before. The pipeline's result, or None."""
-    from pramanyx.agent.question_shape import asks_what_a_term_means
+    from pramanyx.agent.question_shape import asks_what_a_term_means, asks_what_the_catalog_holds
     if shape != "describe" or sheet or dashboard or asks_what_a_term_means(question):
         return None
+    if asks_what_the_catalog_holds(question):
+        return None     # R14b — what the connection holds is the catalog's to say (list_tables), not a statement's
     held: list = []
     try:
         got = run(lambda kind, payload: held.append((kind, payload)))

@@ -2014,6 +2014,12 @@ def column_distinct(conn_id: str, table: str, column: str, schema: "str | None" 
             # its reader) that the column had no values, when the table could not be read at all.
             return {"values": [], "truncated": False, "error": str(res.error), "code": "DISTINCT_FAILED"}
         vals = [None if r[0] is None else str(r[0]) for r in (res.rows or [])]
+        # A filter picker over a person's identifiers lists none of them (R14b): the column is read by its name and
+        # its values as every door reads it, and the picker is told why it is empty of them.
+        from pramanyx.security.pii import mask_rows
+        masked, said = mask_rows([column], [[v] for v in vals])
+        if said:
+            return {"values": [], "truncated": False, "withheld": said}
         return {"values": vals, "truncated": len(vals) >= n}
     finally:
         try:
