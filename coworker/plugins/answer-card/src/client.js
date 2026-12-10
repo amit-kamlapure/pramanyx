@@ -490,7 +490,7 @@ const DeepAnalysisCard = inTail(
       : stillGoing(props.block) ? h(LiveDeep, { question: argsOf(props.block).question, investigation: stillGoing(props.block) })
       : null),
   (props) => (props.phase === "result" && !props.block?.isError
-    ? h(DeepReport, { text: resultText(props.block), asked: argsOf(props.block).question })
+    ? h(DeepReport, { text: resultText(props.block), asked: argsOf(props.block).question, place: props.place })
     : null));
 
 /** An earlier analysis read back (`get_investigation`) — the run a deep analysis handed over while it went on — drawn
@@ -500,9 +500,48 @@ const EarlierAnalysisCard = inTail(
   (props) => h("div", null, h(ToolStep, props),
     props.phase !== "result" && argsOf(props.block).investigation_id
       ? h(LiveDeep, { question: "", investigation: argsOf(props.block).investigation_id }) : null),
-  (props) => (props.phase === "result" && !props.block?.isError && isDeepRecord(reportOf(resultText(props.block)))
-    ? h(DeepReport, { text: resultText(props.block), asked: "" })
+  // …and a finished run read back whole but cut short on its way to the page is read again here, and drawn when it is a
+  // deep analysis's (2026-12-10: a027165c read back complete, its record too long for the page, drew nothing)
+  (props) => (props.phase === "result" && !props.block?.isError && readBackDeep(reportOf(resultText(props.block)))
+    ? h(DeepReport, { text: resultText(props.block), asked: "", place: props.place, readBack: true })
     : null));
+
+/** A run read back that its card may draw: a deep analysis's record, or one cut short that names its run. */
+function readBackDeep(got) {
+  return isDeepRecord(got) || Boolean(got?.cut && got.investigation_id);
+}
+
+/**
+ * EVERY DEEP RUN IN A TURN ENDS DRAWN, ONCE (2026-12-10). A run is read by more than one card in a turn — the call that
+ * started it, and each read that waited on it — and the turn ends with its report from whichever is the first to draw
+ * it; if that card goes, the next one that reads the run draws it. Kept per end-of-turn place, so a run read again in a
+ * later turn is drawn there too.
+ */
+const runDrawers = new WeakMap();                    // end-of-turn place → (run id → the card that draws it)
+const drawerWaiters = new Set();
+function useDrawsRun(place, id) {
+  const me = useRef({});
+  const [draws, setDraws] = useState(!id || !place);
+  useEffect(() => {
+    if (!id || !place) { setDraws(true); return undefined; }
+    if (!runDrawers.has(place)) runDrawers.set(place, new Map());
+    const drawers = runDrawers.get(place);
+    const claim = () => {
+      if (!drawers.has(id)) drawers.set(id, me.current);
+      setDraws(drawers.get(id) === me.current);
+    };
+    drawerWaiters.add(claim);
+    claim();
+    return () => {
+      drawerWaiters.delete(claim);
+      if (drawers.get(id) === me.current) {
+        drawers.delete(id);
+        for (const wake of [...drawerWaiters]) wake();
+      }
+    };
+  }, [place, id]);
+  return draws;
+}
 
 /**
  * A deep analysis's result as its report reads (the user, 2026-11-23: one output format in the coworker, a Data Canvas
@@ -512,25 +551,30 @@ const EarlierAnalysisCard = inTail(
  * sources open the whole report beside the conversation (`/report/<id>`, the platform's own report view, as
  * `/chart/<id>` is its chart editor). A result cut short on its way to the page still names its analysis, and opens it.
  */
-function DeepReport({ text, asked }) {
+function DeepReport({ text, asked, place = null, readBack = false }) {
   const [onward, setOnward] = useState(false);
   const [copied, setCopied] = useState(false);
   const [later, setLater] = useState(null);            // the run read again, once it has landed
   const first = reportOf(text);
   const following = first ? reportFacts(first) : null;
-  // A run still going when its card was drawn is read again until it lands; the card then says what it found, or why it
-  // stopped — the turn that drew it may have ended a minute before the run did.
+  const draws = useDrawsRun(place, following?.id || "");
+  // A run still going when its card was drawn is read again until it lands — and read at once, so a run that landed
+  // before its turn ended is drawn as the turn ends; the card then says what it found, or why it stopped — the turn
+  // that drew it may have ended a minute before the run did. A result cut short on its way is read whole the same way.
   useEffect(() => {
     setLater(null);                                    // another run, or the same one drawn afresh: nothing landed yet
-    if (!following?.running || !following.id) return undefined;
+    if (!(following?.running || following?.cut) || !following.id) return undefined;
     return follow(following.id, {
       read: (id, signal) => fetch(`/pramanyx/investigations/${encodeURIComponent(id)}`,
                                   { headers: { accept: "application/json" }, signal }),
       onLanded: (record) => setLater({ ...record, question: record.question || first?.question }),
+      firstIn: 0,
     });
-  }, [following?.id, following?.running]);
+  }, [following?.id, following?.running, following?.cut]);
   const got = later || first;
-  if (!got) return null;
+  if (!got || !draws) return null;
+  // a record read back cut short is drawn once it has been read whole, and only when it is a deep analysis's
+  if (readBack && first?.cut && (!later || !isDeepRecord(later))) return null;
   const { id, connection, running, stopped, handed, why, cut, head, summary, period, closing, recs, sources, message } = reportFacts(got);
   const ended = stopped || handed;                     // no answer of its own: nothing to save, export or copy but why
   const question = String(got.question || asked || "").trim();
@@ -712,7 +756,7 @@ function inTail(Step, Whole) {
   // that place exists: the whole card.
   return h("div", { ref: here },
     h(Step, props),
-    tail ? createPortal(h(Whole, props), tail) : null);
+    tail ? createPortal(h(Whole, { ...props, place: tail }), tail) : null);
   };
 }
 
