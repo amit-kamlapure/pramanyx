@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from pramanyx.slackbots import store
 from pramanyx.slackbots.manifest import render_manifest
-from pramanyx.slackbots.models import SlackBot, merge_secrets
+from pramanyx.slackbots.models import SECRET_FIELDS, SlackBot, merge_secrets
 from pramanyx.security.authz import connection_owner_guard
 
 logger = logging.getLogger(__name__)
@@ -603,7 +603,14 @@ def update_slack_bot(bot_id: str, body: SlackBotBody):
     stored = store.get_bot(bot_id)
     if stored is None:
         raise HTTPException(status_code=404, detail="no such slack bot")
-    incoming = SlackBot(**{**body.model_dump(), "id": bot_id,
+    # A PATCH changes what it names and keeps the rest (audit 2026-12-08: a body of only
+    # {"enabled": false} blanked the bot's name, agent and connection, because every field
+    # the body left out took its default). The record starts from what is stored; a secret
+    # not sent stays "" so merge_secrets keeps the stored one, as the web's full body does.
+    given = body.model_dump(exclude_unset=True)
+    kept = {k: v for k, v in stored.model_dump().items() if k not in SECRET_FIELDS}
+    body = body.model_copy(update={"enabled": given.get("enabled", stored.enabled)})
+    incoming = SlackBot(**{**kept, **{s: "" for s in SECRET_FIELDS}, **given, "id": bot_id,
                            "created_at": stored.created_at,
                            "team_id": stored.team_id, "slack_app_id": stored.slack_app_id,
                            "bot_user_id": stored.bot_user_id,
