@@ -436,7 +436,9 @@ async def ask(
 
     Prefer this over writing SQL yourself: the answer is verified, not plausible. It goes through the
     same door as the app's Ask panel: a direct question is answered directly, and an open one ("what is
-    interesting", "what stands out") or a why is taken to the deep analysis by the platform itself.
+    interesting", "what stands out") or a why is taken to the deep analysis by the platform itself — except while a
+    deep analysis you started on this connection is running: then it is answered directly, never as a second deep run
+    (the result says so in `message`), and the running one's report comes from `get_investigation`.
 
     Returns: {envelope (the answer as the platform folded it: headline, body, figures, exhibits, grid, caveats,
     follow_ups, provenance), answer, sql, columns, rows (sample), row_count, trusted_metrics, receipt, …}.

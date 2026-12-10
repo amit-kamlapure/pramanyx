@@ -417,13 +417,18 @@ class PramanyxClient:
         """Drive ``/ask`` — the one door, where the router reads the question — to completion and fold the stream into
         one governed answer + its Trust Receipt. Until 2026-11-27 this drove ``/chat``: the bare question-to-SQL core,
         with no router, no tools and no subject, so the coworker's answer to a question was not the Ask panel's."""
+        # A question asked while the asker's own deep analysis runs is answered directly, never as a second deep run
+        # (2026-12-10: the coworker's "while the deep analysis runs, give a verified baseline" was taken deep by the
+        # router, 62bacf26 beside a027165c — two runs, and two reports, for one question the person asked). A person who
+        # wants another deep run asks for one (`deep_analysis`); the running one's report comes from `get_investigation`.
+        in_flight = await self._own_deep_run_in_flight(connection)
         body = {
             "question": question,
             "connection_id": connection,
             "canvas_id": canvas,
             "history": history or [],
             "session_id": "",
-            "depth": "auto",
+            "depth": "quick" if in_flight else "auto",
             "allow_clarify": False,
         }
         acc: dict[str, Any] = {
@@ -488,12 +493,29 @@ class PramanyxClient:
         if acc["error"] and acc["answer"] is None:
             raise PramanyxError(f"ask failed: {acc['error']}")
         acc["envelope"] = _envelope_of(acc, folder)
+        if in_flight:
+            acc["answered_directly_beside"] = in_flight
+            acc["message"] = (f"Answered directly: your deep analysis {in_flight} is still running, so this question was "
+                              f"not started as a second one. get_investigation('{in_flight}') returns its report.")
         if with_receipt and acc["investigation_id"] and acc["has_receipt"]:
             try:
                 acc["receipt"] = await self._get(f"/chat/{connection}/{acc['investigation_id']}/receipt")
             except PramanyxError:
                 acc["receipt"] = None
         return acc
+
+    async def _own_deep_run_in_flight(self, connection: str) -> str:
+        """The id of a deep analysis the asker started on this connection that is still running, or "". Read from the
+        asker's own newest runs (`GET /investigations?mine=1&kind=investigation`), as the coworker's card finds its running
+        run; a list that cannot be read is no run, and the question is routed as it always was."""
+        try:
+            rows = await self._get("/investigations", params={"mine": "true", "kind": "investigation", "limit": 20})
+        except PramanyxError:
+            return ""
+        for r in rows if isinstance(rows, list) else []:
+            if _running(r) and str(r.get("connection_id") or "") in ("", connection) and r.get("id"):
+                return str(r["id"])
+        return ""
 
     async def _drive_deep(self, body: dict, acc: dict, folder: Any) -> None:
         """Read a deep ``/ask`` stream, folding each frame into ``acc`` as it lands — so a caller that stops waiting
