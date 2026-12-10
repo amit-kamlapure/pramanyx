@@ -495,7 +495,12 @@ def test_the_door_relays_a_tool_call_and_a_plain_answer_from_the_plan(plan_door)
 def test_a_spent_plan_is_said_through_the_door_before_anything_streams(plan_door):
     ask, records = plan_door
     r = ask(_Plan(_limit_reached()), stream=True)
-    assert r.status_code == 429 and "subscription_sharing_usage_limit_exceeded" in r.text
+    # Said in a sentence with the platform's own machine-readable code (R4, 75a7fb71): the coworker showed the
+    # provider's raw 429 JSON on the person's screen. No client reads the provider's code, and
+    # test_model_door holds it out of the body — the status (429) and `allowance_spent` are what a client branches on.
+    said = r.json()["error"]
+    assert r.status_code == 429 and said["code"] == said["type"] == "allowance_spent"
+    assert "is out of its allowance" in said["message"] and "subscription_sharing" not in r.text
     assert records[-1]["ok"] is False
 
 

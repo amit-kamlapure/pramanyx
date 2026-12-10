@@ -50,6 +50,7 @@ GUARD_LABEL: dict[str, str] = {
     "authored_text": "Text the statement wrote itself kept out of the data",
     "empty_result": "An empty result said in words: why there is no figure",
     "source_scope": "A source the question names that cannot be read from here, said",
+    "currency": "A figure in a currency other than the one asked for, said: nothing converts without a rate",
 }
 
 #: The action as a verb phrase — the sub-line under the label.
@@ -77,6 +78,7 @@ ACTION_VERB: dict[str, str] = {
     "removed_column": "left the column out of the result",
     "not_answered": "did not answer it, and said why",
     "said_empty": "said so in place of an empty figure",
+    "said_not_converted": "said which currency the figure is in, and that it was not converted",
 }
 
 #: How much of a receipt's detail a page line carries.

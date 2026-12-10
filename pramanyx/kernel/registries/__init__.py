@@ -27,6 +27,7 @@ def manifest() -> dict[str, list[str]]:
             [n for n, _ in _ph._CONN]
             + [f"schema:{n}" for n, _ in _ph._SCHEMA]
             + [f"inv:{n}" for n, _ in _ph._INV]
+            + [f"canvas:{n}" for n, _ in _ph._CANVAS]
         ),
         "ingest_sinks": list(_ing._SINKS),
         "post_execute_hooks": [n for n, _ in _eh._POST_EXECUTE],

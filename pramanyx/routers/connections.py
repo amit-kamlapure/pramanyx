@@ -258,17 +258,19 @@ def native_sql_for_connection(conn_id: str, body: NativeSqlRequest):
     is opened: the dialect is the connector class's own. ``translated`` says whether it changed; a statement sqlglot
     cannot read comes back as written, with ``note`` saying so, and the engine's refusal names what it could not run."""
     from pramanyx.db.connection import connection_traits
-    from pramanyx.db.dialects import native_sql
+    from pramanyx.db.dialects import PLATFORM_DIALECT, sql_for_engine
     row = next((c for c in list_connections() if str(c.get("id")) == conn_id), None)
     if row is None:
         raise HTTPException(status_code=404, detail="Connection not found")
     traits = connection_traits(str(row.get("conn_type") or row.get("type") or ""))
 
-    class _Traits:                       # native_sql reads these two from a connection; no connection is opened here
+    class _Traits:                       # the dialect step reads these two from a connection; none is opened here
         dialect = traits.get("dialect") or ""
         writes_native_sql = bool(traits.get("writes_native_sql"))
 
-    out = native_sql(_Traits(), body.sql)
+    # The door's own dialect step (GM-1), declared as the platform's dialect — the same translation `execute` applies,
+    # never a second one of the route's own.
+    out = sql_for_engine(_Traits(), body.sql, PLATFORM_DIALECT)
     if out != body.sql:
         try:                             # laid out as the builder lays it out, one clause a line, for the person reading it
             import sqlglot

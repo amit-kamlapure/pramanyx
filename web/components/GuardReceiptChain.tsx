@@ -65,6 +65,7 @@ const GUARD_LABEL: Record<string, string> = {
   authored_text: "Text the statement wrote itself kept out of the data",
   empty_result: "An empty result said in words: why there is no figure",
   source_scope: "A source the question names that cannot be read from here, said",
+  currency: "A figure in a currency other than the one asked for, said: nothing converts without a rate",
 };
 
 /** The mechanism's short name, for its chip. */
@@ -104,6 +105,7 @@ const GUARD_SHORT: Record<string, string> = {
   authored_text: "authored text",
   empty_result: "empty result",
   source_scope: "source scope",
+  currency: "currency",
 };
 
 /** A repair means the check ran and the figure survived it; a flag or a caveat means the check
@@ -111,7 +113,7 @@ const GUARD_SHORT: Record<string, string> = {
  *  or refused, whose receipt says the policy's own words. */
 function verdictFor(action: string): GuardVerdict {
   return action === "flagged" || action === "caveated" || action === "caveated_headline" || action === "not_applied"
-    || action === "narrowed" || action === "refused" ? "warned" : "passed";
+    || action === "narrowed" || action === "refused" || action === "said_not_converted" ? "warned" : "passed";
 }
 
 /** Compact verb for the action — reads as the step's sub-line with the detail. */
@@ -139,6 +141,7 @@ const ACTION_VERB: Record<string, string> = {
   removed_column: "left the column out of the result",
   not_answered: "did not answer it, and said why",
   said_empty: "said so in place of an empty figure",
+  said_not_converted: "said which currency the figure is in, and that it was not converted",
 };
 
 function truncate(s: string, n = 90): string {

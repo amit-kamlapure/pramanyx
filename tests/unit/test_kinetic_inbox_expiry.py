@@ -202,7 +202,7 @@ def test_sweeper_is_idempotent():
 
 # ── the seam: the queue must not advertise work that cannot be done ──────────────
 
-def test_needs_human_hides_a_lapsed_proposal(client):
+def test_needs_human_hides_a_lapsed_proposal(client, tmp_path, monkeypatch):
     """Drives the REAL /control-room/needs-human route, so it fails if the sweep is
     unwired — not merely if the expiry predicate is wrong.
 
@@ -210,10 +210,14 @@ def test_needs_human_hides_a_lapsed_proposal(client):
     A lapsed proposal is one the accept path now refuses with 410, so listing it would ask
     a human to do something the platform has already decided against.
     """
+    # This test's own inbox, and every row asked for: the route returns the `limit` LONGEST-waiting rows (100 by
+    # default), so once the suite's shared inbox held more than a hundred pending proposals the fresh one — waiting
+    # 0 ms — was trimmed off the end and the test failed by its place in the run, not by the sweep (2026-12-10).
+    monkeypatch.setattr(inbox, "_DB_PATH", tmp_path / "kinetic_inbox.db")
     fresh = inbox.stage_proposal(_proposal(run_id="cr1", call_id="cr1"))
     lapsed = inbox.stage_proposal(_proposal(run_id="cr2", call_id="cr2", expires_at=_ago(hours=1)))
 
-    body = client.get("/control-room/needs-human").json()
+    body = client.get("/control-room/needs-human", params={"limit": 1000}).json()
     ids = {r["id"] for r in body.get("rows", []) if r.get("source") == "kinetic_inbox"}
 
     assert fresh.id in ids, "a live proposal must still reach the queue"

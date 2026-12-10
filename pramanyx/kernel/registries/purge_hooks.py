@@ -24,10 +24,12 @@ from pramanyx.kernel.errors import tolerate
 ConnHook = Callable[[str, Optional[str]], dict]
 SchemaHook = Callable[[str, str], dict]
 InvHook = Callable[[list], dict]
+CanvasHook = Callable[[str], dict]
 
 _CONN: list[tuple[str, ConnHook]] = []
 _SCHEMA: list[tuple[str, SchemaHook]] = []
 _INV: list[tuple[str, InvHook]] = []
+_CANVAS: list[tuple[str, CanvasHook]] = []
 
 
 def register_purge_hook(name: str, fn: ConnHook) -> None:
@@ -45,11 +47,17 @@ def register_investigations_purge_hook(name: str, fn: InvHook) -> None:
     _INV.append((name, fn))
 
 
+def register_canvas_purge_hook(name: str, fn: CanvasHook) -> None:
+    """Register a canvas-keyed purge hook: ``fn(canvas_id) -> counts`` — what only a deleted canvas could show."""
+    _CANVAS.append((name, fn))
+
+
 def clear() -> None:
     """Drop every registered hook (idempotent re-registration / test isolation)."""
     _CONN.clear()
     _SCHEMA.clear()
     _INV.clear()
+    _CANVAS.clear()
 
 
 def registered_hook_names() -> dict[str, list[str]]:
@@ -66,6 +74,7 @@ def registered_hook_names() -> dict[str, list[str]]:
         "conn": [n for n, _ in _CONN],
         "schema": [n for n, _ in _SCHEMA],
         "inv": [n for n, _ in _INV],
+        "canvas": [n for n, _ in _CANVAS],
     }
 
 
@@ -96,4 +105,11 @@ def run_investigations_purge_hooks(inv_ids: list) -> dict:
     counts: dict[str, int] = {}
     for name, fn in list(_INV):
         _merge(counts, name, fn, inv_ids)
+    return counts
+
+
+def run_canvas_purge_hooks(canvas_id: str) -> dict:
+    counts: dict[str, int] = {}
+    for name, fn in list(_CANVAS):
+        _merge(counts, name, fn, canvas_id)
     return counts

@@ -97,6 +97,23 @@ def test_a_rejected_answer_is_not_recalled_as_an_earlier_answer_until_its_verdic
     assert len(find_prior_answers("What is our item return rate?", conn)) == 1
 
 
+def test_verdicts_that_cannot_be_read_recall_no_earlier_answer(monkeypatch):
+    """The recall reads the verdicts through the platform's seam (`kernel.registries.verdicts`, registered by the
+    agent's bootstrap — the platform does not import `feedback`). A reader that fails recalls nothing: an unchecked
+    recall may be the rejected one."""
+    from pramanyx.db.history import find_prior_answers, save_chat_turn
+    from pramanyx.kernel.registries import verdicts as seam
+    conn = _conn()
+    save_chat_turn(question="What is our refund rate?", connection_id=conn, headline="It was 0.02.",
+                   sql="SELECT 0.02", columns=["r"], rows=[[0.02]], session_id="s-old")
+    assert seam.registered() and len(find_prior_answers("What is our refund rate?", conn)) == 1
+
+    def unreadable(connection_id):
+        raise OSError("verdicts.db is locked")
+    monkeypatch.setattr(seam, "_reader", unreadable)
+    assert find_prior_answers("What is our refund rate?", conn) == []
+
+
 # ── which corrections are about a question ────────────────────────────────────────────────────────────────────────
 
 def test_a_correction_is_matched_on_the_answer_it_judged_not_on_its_note():

@@ -25,7 +25,7 @@ Design:
 
 Adding a new connection-keyed store: register a hook in
 ``pramanyx.agent.bootstrap`` (``register_purge_hook`` / ``register_schema_purge_hook``
-/ ``register_investigations_purge_hook``) returning ``{label: count}`` — and add a
+/ ``register_investigations_purge_hook`` / ``register_canvas_purge_hook``) returning ``{label: count}`` — and add a
 case to ``tests/unit/test_connection_purge.py`` — otherwise a deleted catalog
 orphans it. A store that is missed is no longer silent: the cascade ends with
 ``residue_of``, which reads the DISK (every table with a connection column, every path,
@@ -411,11 +411,10 @@ def purge_canvas_artifacts(canvas_id: str) -> dict[str, int]:
         counts["saved_artifacts"] = 1
     except Exception as e:
         tolerate(e, "purge: canvas saved artifacts", counter="canvas.purge.artifacts")
-    try:
-        from pramanyx.semantic.instructions import remove_canvas_instructions
-        counts["instructions"] = 1 if remove_canvas_instructions(canvas_id) else 0
-    except Exception as e:
-        tolerate(e, "purge: canvas instructions", counter="canvas.purge.instructions")
+    # AGENT-owned canvas stores (its instructions, R7a) via registered hooks — the platform does not import them.
+    from pramanyx.kernel.registries.purge_hooks import run_canvas_purge_hooks
+    for k, v in run_canvas_purge_hooks(canvas_id).items():
+        counts[k] = counts.get(k, 0) + v
     try:
         from pramanyx.kernel.ledger import Ledger
         for k, v in Ledger.default().purge_canvas(canvas_id, keep_kinds=CANVAS_KEEPS).items():

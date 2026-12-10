@@ -309,9 +309,11 @@ class BigQueryConnection(Connector):
             )
         except Exception as e:
             from pramanyx.sql.user_errors import without_project
+            # The handler must not raise itself: an error is a value here, and a connection that never finished
+            # opening (no project read yet) still returns its refusal, unredacted.
             return QueryResult(
                 hypothesis_id=hypothesis_id, sql=sql,
-                columns=[], rows=[], row_count=0, error=without_project(str(e), self._project),
+                columns=[], rows=[], row_count=0, error=without_project(str(e), getattr(self, "_project", "")),
                 error_kind=classify_error(e),
             )
 

@@ -1515,8 +1515,10 @@ def find_prior_answers(question: str, connection_id: str, *,
         # rejected 0.1285 was handed back as the baseline beside its own correction). The verdict store is the
         # authority — an answer whose latest standing verdict is reject or correct — and when it cannot be read no
         # earlier answer is recalled at all: an unchecked recall may be the rejected one.
-        from pramanyx.feedback.verdicts import overruled
-        overruled_answers, _queries = overruled(connection_id)
+        # Read through the platform's seam (`kernel.registries.verdicts`): the verdict store is the agent's. A reader
+        # that fails raises, and the `except` below recalls nothing.
+        from pramanyx.kernel.registries.verdicts import overruled_answers as _overruled_answers
+        overruled_answers = _overruled_answers(connection_id)
         out: list[dict] = []
         seen_sessions: set[str] = set()
         for r in rows:

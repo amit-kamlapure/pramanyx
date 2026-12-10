@@ -517,7 +517,11 @@ def test_the_conversation_reads_what_the_person_asked_to_be_remembered(monkeypat
     import pramanyx.semantic.ambiguity_ledger as ledger
     from pramanyx.agent.converse_tools import converse_system_prompt
 
-    monkeypatch.setattr(ledger, "memories_of", lambda person, **k: [SimpleNamespace(resolved_reading="Figures in EUR, please")])
+    # The full row the ledger returns: since R10b (7ce89a44) the memory is read through `memory.person`'s backend,
+    # which keeps the row's id and dates — a stub carrying only the reading failed there and dropped the block.
+    kept = SimpleNamespace(id="m1", resolved_reading="Figures in EUR, please", created_at="2026-11-20T00:00:00Z",
+                           superseded_at=None, superseded_why=None)
+    monkeypatch.setattr(ledger, "memories_of", lambda person, **k: [kept])
     prompt = converse_system_prompt("c1")
     assert "WHAT THE PERSON ASKING ASKED YOU TO REMEMBER" in prompt and "- Figures in EUR, please" in prompt
     monkeypatch.setattr(ledger, "memories_of", lambda person, **k: [])
