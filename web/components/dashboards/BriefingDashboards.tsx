@@ -37,7 +37,7 @@ import type { CardState } from "@/components/brief/PinnedCardBody";
 import { DashboardArrange, type CardLine } from "@/components/dashboards/DashboardArrange";
 import { DashboardBuilder, EditBar, type CanvasTools } from "@/components/dashboards/DashboardBuilder";
 import { cardHolds as holdsOf } from "@/lib/dashboards/cardHolds";
-import { updateCard, type QueryShown, type StoredCard } from "@/lib/api";
+import { updateCard, type QueryShown, type QueryShownAs, type StoredCard } from "@/lib/api";
 import { copyStoredCard } from "@/lib/dashboards/copyCard";
 import { ComposedDashboard, type DashboardDoors, type PeriodDoor, type ReadState } from "@/components/dashboards/ComposedDashboard";
 import { CustomAppView } from "@/components/apps/CustomAppView";
@@ -53,7 +53,7 @@ import { QuerySetup } from "@/components/dashboards/QuerySetup";
 import { PinStrip, numberOf } from "@/components/dashboards/PinStrip";
 import { DashboardHome, useAppStars } from "@/components/dashboards/DashboardHome";
 import { homeItems, modifiedWords } from "@/lib/dashboards/homeList";
-import { askToOpenDashboard, dashboardToOpenKey } from "@/lib/dashboards/start";
+import { APPS_LIST_EVENT, appOpenInThisTab, askToOpenDashboard, dashboardToOpenKey, keepAppOpenInThisTab } from "@/lib/dashboards/start";
 import { METRICS_DASHBOARD, MetricsDashboard } from "@/components/dashboards/MetricsDashboard";
 import { QuestionComposer } from "@/components/dashboards/QuestionComposer";
 import { FromFile } from "@/components/dashboards/FromFile";
@@ -73,7 +73,7 @@ import { finishedWatch, heardFrame, startWatch, type DraftWatch } from "@/lib/da
 import { askAbout, dashboardSubject, useOnPage } from "@/lib/askSubject";
 import { ImportDashboard } from "@/components/dashboards/ImportDashboard";
 import { SubscribeDashboard } from "@/components/dashboards/SubscribeDashboard";
-import { BuiltOnDataset, ChartFromData, DatasetLine, followDataset, moveToDataset, withFollowed } from "@/components/dashboards/Datasets";
+import { BuiltOnDataset, ChartFromData, DatasetLine, SET_IN_PANEL, followDataset, moveToDataset, withFollowed } from "@/components/dashboards/Datasets";
 import { FromSql, FromTables } from "@/components/dashboards/StartFromData";
 import { downloadText } from "@/lib/query/csv";
 import { Chip } from "@/components/clarity/kit";
@@ -173,18 +173,6 @@ function askedToOpen(connectionId: string): string {
   } catch { return ""; }
 }
 
-/** The dashboard open in this browser tab, so a reload stays on it. Dashboards otherwise opens on its home. */
-function openInThisTab(connectionId: string): string {
-  try { return sessionStorage.getItem(`pramanyx:dashboard-open:${connectionId}`) ?? ""; } catch { return ""; }
-}
-
-function keepOpenInThisTab(connectionId: string, dashboardId: string) {
-  try {
-    if (dashboardId) sessionStorage.setItem(`pramanyx:dashboard-open:${connectionId}`, dashboardId);
-    else sessionStorage.removeItem(`pramanyx:dashboard-open:${connectionId}`);
-  } catch { /* private mode: a reload opens the home */ }
-}
-
 function Refused({ outcome }: { outcome: DashboardKept }) {
   return (
     <div style={{ marginBottom: 12 }}>
@@ -208,7 +196,7 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
   onPlace: (next: DashboardSpec, note: string) => void; onNote: (text: string) => void; onImage: (objectId: string, caption: string) => void;
   onHandOff: (kind: HandOff, section: string | null) => void;
   /** A chart built on one of the dashboard's datasets, its card kept: placed in the box, built on that dataset. */
-  onChart: (cardId: string, title: string, dataset: string) => void;
+  onChart: (cardId: string, title: string, dataset: string, as: QueryShownAs) => void;
 }) {
   // a chart is built on the dashboard's data (the user, 2026-11-19); every other piece a chart box may be is one click away
   // a piece dragged in from the palette opens on that piece; only a chart of the dashboard's data opens on its data
@@ -393,7 +381,7 @@ function DraftReview({ connectionId, dashboardId, result, proposal, held, onKept
       )}
       {publish ? (
         <div className="aug-fs-sm" data-testid="dashboard-publish-proposal" style={{ color: "var(--t1)" }}>
-          Publish this dashboard as an App, as it stands, to {(detail.to ?? []).join(", ")} — read-only for its readers, under your name.
+          Publish this app, as it stands, to {(detail.to ?? []).join(", ")} — read-only for its readers, under your name.
           Your notes and images travel marked as yours.
         </div>
       ) : spec ? (
@@ -911,7 +899,7 @@ function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, 
         <CertificationMark compact target={{ kind: "dashboard", ref: dashboardRef(connectionId, owner, dashboardId), connectionId }} />
         <Button size="xs" variant="ghost" data-testid="ask-about-dashboard" style={{ marginLeft: "auto" }} onClick={() => {
           if (subject) askAbout(subject);
-        }}>Ask about this dashboard</Button>
+        }}>Ask about this app</Button>
         {onDraft ? (
           <Button size="xs" variant="secondary" data-testid="dashboard-back-to-draft" onClick={onDraft}>Back to your draft</Button>
         ) : (
@@ -1101,7 +1089,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
       // Dashboards opens on its home (the user, 2026-11-18), unless another page asked for one or this tab has one open.
       const asked = askedToOpen(connectionId) || dashboardInAddress();
       setChosen(prev => {
-        const want = asked || prev || openInThisTab(connectionId);
+        const want = asked || prev || appOpenInThisTab(connectionId);
         return want === METRICS_DASHBOARD || live.some(c => c.cockpit_id === want) || want.startsWith("shared:") ? want : "";
       });
     }).catch(e => { if (!cancelled) setProblem((e as Error).message); });
@@ -1186,10 +1174,19 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const choose = (id: string, keepEditing = false) => {
     if (burst.current.timer) sendBurst();
     setDraft(null);
-    setChosen(id); if (connectionId) keepOpenInThisTab(connectionId, id); setShowHistory(false); setRefusal(null); setProblem("");
+    setChosen(id); if (connectionId) keepAppOpenInThisTab(connectionId, id); setShowHistory(false); setRefusal(null); setProblem("");
     setPicking(false); setPublishing(false); setNoting(false); setImaging(false); setComposing(false); setQuestioning(false);
     setEditing(keepEditing); setStacks(NO_STEPS); previewAsGroup("");
   };
+
+  // The rail's Apps chosen from another page opens the list (audit 2026-12-08, A15) — an app being built stays in its builder
+  const toList = useRef(() => {});
+  useEffect(() => { toList.current = () => { if (!editing) choose(""); }; });
+  useEffect(() => {
+    const go = () => toList.current();
+    window.addEventListener(APPS_LIST_EVENT, go);
+    return () => window.removeEventListener(APPS_LIST_EVENT, go);
+  }, []);
 
   // A link that names a dashboard while this page is open (Discover's, `lib/addressOnce.ts`) opens it here; on arrival the
   // list's own read takes the word (`dashboardInAddress`), so a cold load opens it exactly as before.
@@ -1377,10 +1374,10 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     title: newOpen || newAppOpen ? "New app" : chosen ? openTitle : "Apps",
     // an open dashboard takes the row under its title; the Metrics page keeps its period there
     ...(chosen && chosen !== METRICS_DASHBOARD ? { noScope: true } : {}),
+    // an open app's title row is "‹ Apps", its name, when it was kept, Edit, Publish and ⋯ (the user, 2026-11-19, with the
+    // way back added by the 2026-12-08 audit, A15: a person can always get back — the rail's row alone was not seen as one);
+    // its draft or published state said by Publish and the status strip
     ...(chosen ? { trail: [openTitle ?? chosen] } : {}),
-    // an open dashboard's title row is its name, when it was kept, Edit, Publish and ⋯ (the user, 2026-11-19): no way back
-    // drawn (the rail's Dashboards row goes back), and its draft or published state said by Publish and the status strip
-    ...(chosen && chosen !== METRICS_DASHBOARD ? { noBack: true } : {}),
     status: editing ? { label: "Editing", tone: "info" }
       : sharedNow ? { label: `Shared by ${person(sharedNow.published_by || sharedNow.owner)}` }
       : ownOpen && keptNow?.published_to?.length && appNow.draft
@@ -1520,10 +1517,10 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const retireConfirm = retiring && data && (
     <Callout tone="amber" style={{ margin: "0 0 10px" }} data-testid="dashboard-retire-confirm">
     <span className="aug-fs-sm" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-      Retire this dashboard? It leaves your dashboards for good and cannot be brought back; its history stays in the record.
+      Retire this app? It leaves your apps for good and cannot be brought back; its history stays in the record.
       <Button size="xs" disabled={busy} onClick={() => {
         setRetiring(false); setEditing(false); previewAsGroup("");
-        void write(() => retireDashboard(connectionId, data.cockpit_id), () => "Dashboard retired. Its history stays.");
+        void write(() => retireDashboard(connectionId, data.cockpit_id), () => "App retired. Its history stays.");
       }}>Retire it</Button>
       <Button size="xs" variant="ghost" onClick={() => setRetiring(false)}>Keep it</Button>
     </span>
@@ -1627,12 +1624,12 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
                     setShowHistory(h => !h);
                   }}><Icon name="history" /> History</Button>
                   <Button size="xs" variant={kept.published_to?.length ? "secondary" : "ghost"} disabled={busy} data-testid="dashboard-publish-open"
-                    aria-expanded={publishing} title={app.title || "Share this dashboard, as it stands, with a group you belong to or a role you hold."}
+                    aria-expanded={publishing} title={app.title || "Share this app, as it stands, with a group you belong to or a role you hold."}
                     onClick={() => setPublishing(p => !p)}>
                     <Icon name="send" /> {app.label}
                   </Button>
                   <Button size="xs" variant="ghost" disabled={busy} data-testid="dashboard-retire-open" aria-expanded={retiring}
-                    title="Take this dashboard off your dashboards for good. Its history stays in the record."
+                    title="Take this app off your apps for good. Its history stays in the record."
                     onClick={() => setRetiring(r => !r)}><Icon name="close" /> Retire</Button>
                 </>
               )} />
@@ -1711,8 +1708,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
             <BoxSetup box={box} spec={current} connectionId={connectionId} schema={schema} busy={busy}
               onCancel={() => setBox(null)}
               onPlace={change}
-              onChart={(cardId, title, dataset) => edit(s => builtOn(placeCard(s, cardId, box.section), cardId, dataset), "a chart built on a dataset by hand",
-                `Placed “${title}”. Set its X axis, Y axis and colour in the panel.`)}
+              onChart={(cardId, title, dataset, as) => edit(s => builtOn(placeCard(s, cardId, box.section), cardId, dataset), "a chart built on a dataset by hand",
+                `Placed “${title}”. ${SET_IN_PANEL[as === "figure" || as === "table" ? as : "chart"]}`)}
               onNote={text => edit(s => placeNote(s, text, box.section), "a note written by hand", "Placed. Its author and date are stamped as it is kept.")}
               onImage={(objectId, caption) => edit(s => placeImage(s, objectId, caption, box.section), "an image uploaded by hand",
                 "Placed. The upload is stamped with your name and the date.")}
@@ -1806,18 +1803,18 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const viewDoors = (
     <>
       <Button size="xs" variant="ghost" data-testid="dashboard-edit" disabled={busy || reading}
-        title="Build this dashboard in place: its layout, each module's setup, and sizes one grade at a time."
+        title="Build this app in place: its layout, each module's setup, and sizes one grade at a time."
         onClick={() => { setShowHistory(false); setRefusal(null); setEditing(true); }}>
         <Icon name="edit" /> Edit
       </Button>
       <Button size="xs" variant="default" disabled={busy} data-testid="dashboard-publish-view" aria-expanded={publishing}
-        title={app.title || "Share this dashboard, as it stands, with a group you belong to or a role you hold."}
+        title={app.title || "Share this app, as it stands, with a group you belong to or a role you hold."}
         onClick={() => setPublishing(p => !p)}>
         <Icon name="send" /> {(kept?.published_to?.length ?? 0) > 0 ? "Published…" : "Publish…"}
       </Button>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
-          <Button size="icon-xs" variant="ghost" aria-label="More for this dashboard" data-testid="dashboard-more">
+          <Button size="icon-xs" variant="ghost" aria-label="More for this app" data-testid="dashboard-more">
             <Icon name="morev" size={14} />
           </Button>
         </DropdownMenu.Trigger>
@@ -1835,7 +1832,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           </DropdownMenu.Item>
           <DropdownMenu.Item data-testid="dashboard-export" onSelect={() => { if (data) void exportToFile(connectionId, openId); }}>Export as JSON</DropdownMenu.Item>
           <DropdownMenu.Separator />
-          <DropdownMenu.Item onSelect={() => setRetiring(true)} data-testid="dashboard-retire-open-view">Retire this dashboard…</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => setRetiring(true)} data-testid="dashboard-retire-open-view">Retire this app…</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Root>
     </>
@@ -2012,7 +2009,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
               </ChromeFacts>
               <ChromeActions>{viewDoors}</ChromeActions>
               <ChromeStatus>
-                <span>Dashboard {(kept.published_to?.length ?? 0) > 0 ? (app.draft ? "draft" : "published") : "draft"} · version {kept.version} · saved</span>
+                <span>App {(kept.published_to?.length ?? 0) > 0 ? (app.draft ? "draft" : "published") : "draft"} · version {kept.version} · saved</span>
                 {data.ontology?.current && (
                   <span>Ontology release {numberOf(data.ontology.current)}{data.ontology.pinned ? ` (pinned ${numberOf(data.ontology.pinned)})` : ""}</span>
                 )}
@@ -2071,7 +2068,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           </div>
         </>
       ) : !problem ? (
-        <div className="aug-fs-sm" data-testid="dashboard-loading" style={{ color: "var(--t3)" }}>Reading the dashboard…</div>
+        <div className="aug-fs-sm" data-testid="dashboard-loading" style={{ color: "var(--t3)" }}>Reading the app…</div>
       ) : null}
     </div>
   );

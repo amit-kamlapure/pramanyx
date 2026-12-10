@@ -13,7 +13,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposedDashboard, type PageDoors, type PeriodDoor } from "@/components/dashboards/ComposedDashboard";
 import type { CardState } from "@/components/brief/PinnedCardBody";
 import type { StoredCard } from "@/lib/api";
-import { addPage, duplicatePage, removePage, setProps, tabsOf, type DashboardSpec } from "@/lib/dashboards/edit";
+import { addGlobalFilter, addPage, duplicatePage, removePage, setProps, tabsOf, type DashboardSpec } from "@/lib/dashboards/edit";
 import { notFiltered, type DashboardFocus } from "@/lib/dashboards/focus";
 import type { DashboardHostState } from "@/lib/dashboards/hostState";
 import { checkDashboardSpec, openingTab } from "@/lib/dashboards/rules";
@@ -103,6 +103,25 @@ describe("a card set apart from the filters", () => {
     expect(said[0]).toHaveAttribute("title", "Its author set this card not to be cut by the dashboard's filters.");
     rerender(<ComposedDashboard spec={apart()} cards={CARDS} host={HOST} doors={{ onRefresh: vi.fn() }} focus={[]} onFocus={vi.fn()} />);
     expect(screen.queryByTestId("not-filtered")).toBeNull();
+  });
+});
+
+describe("a card set not to follow some of the filters (audit 2026-12-08, A5)", () => {
+  const made = addGlobalFilter(premise());
+  const COUNTRY: DashboardFocus = { table: "users", column: "country", value: "China", label: "Country",
+    source: { card: `filter:${made.key}`, field: "country" } };
+  const ignoring = (): DashboardSpec => {
+    const s = setProps(made.spec, made.key!, { title: "Country", table: "users", column: "country" });
+    s.elements["card-rate"].props.ignores_filters = [made.key!];
+    return s;
+  };
+
+  it("names the filter it does not follow, and why, where \"Not filtered\" said neither", () => {
+    render(<ComposedDashboard spec={ignoring()} cards={CARDS} host={HOST} doors={{ onRefresh: vi.fn() }} focus={[COUNTRY]} onFocus={vi.fn()} />);
+    const said = screen.getAllByTestId("not-filtered").find(el => el.textContent?.includes("by"))!;
+    expect(said).toHaveTextContent("Not filtered by Country");
+    expect(said).toHaveAttribute("title",
+      "Its author set this card not to follow Country, so its figure is not narrowed by that filter. Edit ▸ the card ▸ Follows changes it.");
   });
 });
 

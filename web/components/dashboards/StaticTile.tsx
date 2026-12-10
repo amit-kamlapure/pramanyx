@@ -92,7 +92,7 @@ export function NoteTile({ elementKey, text, author, writtenAt, size, doors }: {
         )}
         {doors.onResize && <SizePick value={size} label="Size of the note" onPick={s => doors.onResize?.(elementKey, s)} />}
         {doors.onTakeOff && (
-          <Button variant="ghost" size="icon-xs" aria-label="Take off this dashboard" title="Take the note off. The version before keeps it."
+          <Button variant="ghost" size="icon-xs" aria-label="Take it off this app" title="Take the note off. The version before keeps it."
             onClick={() => doors.onTakeOff?.(elementKey)}><Icon name="close" /></Button>
         )}
       </DoorsBar>
@@ -145,7 +145,7 @@ export function ImageTile({ elementKey, caption, stamp, size, doors }: {
         )}
         {doors.onResize && <SizePick value={size} label="Size of the image" onPick={s => doors.onResize?.(elementKey, s)} />}
         {doors.onTakeOff && (
-          <Button variant="ghost" size="icon-xs" aria-label="Take off this dashboard" title="Take the image off. The version before keeps it."
+          <Button variant="ghost" size="icon-xs" aria-label="Take it off this app" title="Take the image off. The version before keeps it."
             onClick={() => doors.onTakeOff?.(elementKey)}><Icon name="close" /></Button>
         )}
       </DoorsBar>

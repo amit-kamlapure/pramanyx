@@ -174,14 +174,24 @@ export function formatMetricValue(n: number | null | undefined): string {
  *  `FormatSpec`) and read here in place of guessing from its unit's words. */
 export interface FigureFormat { format: string; decimals?: number | null; currency?: string; compact?: boolean }
 
+/** A unit that is a currency's symbol — "$", "€", "₹", "R$" — written before the figure, as money is everywhere else. */
+const CURRENCY_SYMBOL = /^[A-Z]{0,2}\p{Sc}$/u;
+
+/** A figure and its unit: a currency's symbol before it, its sign before that ("-$1.20M"); any other unit after it. */
+function inUnit(n: number, written: (abs: number) => string, unit?: string | null): string {
+  if (unit && CURRENCY_SYMBOL.test(unit)) return `${n < 0 ? "-" : ""}${unit}${written(Math.abs(n))}`;
+  return `${written(n)}${unit ? ` ${unit}` : ""}`;
+}
+
 /** A metric's figure as its declared format says — a currency by its code, a percent of a fraction, compact or plain
- *  to its decimals — else as a metric's figure always read, with its unit after it. */
+ *  to its decimals — else as a metric's figure always read: its unit after it, or a currency's symbol before it
+ *  ("$9.14M", never "9.14M $" — audit 2026-12-08, A9). */
 export function formatFigure(n: number | null | undefined, fmt?: FigureFormat | null, unit?: string | null): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   if (!fmt || !fmt.format) {
     // a ratio is written as a share ("10.0%", never "0.1004 ratio"); a count needs no word after it (2026-12-02)
     if (unit === "ratio") return n.toLocaleString("en-US", { style: "percent", maximumFractionDigits: 1, minimumFractionDigits: 1 });
-    return `${formatMetricValue(n)}${unit && unit !== "count" ? ` ${unit}` : ""}`;
+    return inUnit(n, formatMetricValue, unit && unit !== "count" ? unit : null);
   }
   const digits = fmt.decimals ?? undefined;
   const fixed = digits !== undefined ? { minimumFractionDigits: digits, maximumFractionDigits: digits } : {};
@@ -190,7 +200,7 @@ export function formatFigure(n: number | null | undefined, fmt?: FigureFormat | 
   }
   if (fmt.format === "percent") return n.toLocaleString("en-US", { style: "percent", ...(digits !== undefined ? fixed : { maximumFractionDigits: 1 }) });
   if (fmt.format === "compact" || fmt.compact) return n.toLocaleString("en-US", { notation: "compact", ...(digits !== undefined ? fixed : { maximumFractionDigits: 1 }) });
-  return `${n.toLocaleString("en-US", digits !== undefined ? fixed : { maximumFractionDigits: 2 })}${unit ? ` ${unit}` : ""}`;
+  return inUnit(n, x => x.toLocaleString("en-US", digits !== undefined ? fixed : { maximumFractionDigits: 2 }), unit);
 }
 
 /**

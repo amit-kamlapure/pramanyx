@@ -544,13 +544,26 @@ export function usePieceFiltering(props: Record<string, unknown>): { on: boolean
   return { on: anyFilter(ctx.filters), narrows: !!entity && conditionsFor(ctx.filters, entity).length > 0 };
 }
 
-/** The chip a piece the filters cannot narrow wears while one is on. */
-export function NotFiltered({ why }: { why?: string } = {}) {
+/** "Order date", "Order date and Country", "Order date, Country and City". */
+function namesInWords(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** The chip a piece the filters cannot narrow wears while one is on. A card its author set not to follow some of the
+ *  filters names them (`by`), on the chip and in its reason — "Not filtered" alone left a reader guessing which and why
+ *  (audit 2026-12-08, A5). */
+export function NotFiltered({ why, by }: { why?: string; by?: readonly string[] } = {}) {
+  const named = by?.length ? namesInWords(by) : "";
+  const reason = named
+    ? `Its author set this card not to follow ${named}, so its figure is not narrowed by ${by!.length === 1 ? "that filter" : "those filters"}. Edit ▸ the card ▸ Follows changes it.`
+    : why ?? "The filters narrow the objects' own pieces; this one reads everything";
   return (
-    <span className="aug-fs-xs" data-testid="not-filtered" title={why ?? "The filters narrow the objects' own pieces; this one reads everything"}
+    <span className="aug-fs-xs" data-testid="not-filtered" title={reason}
       style={{ position: "absolute", top: 10, right: 12, zIndex: 1, color: "var(--t3)", background: "var(--bg-3)",
-        borderRadius: "var(--r-chip)", padding: "1px 7px", pointerEvents: "auto" }}>
-      Not filtered
+        borderRadius: "var(--r-chip)", padding: "1px 7px", pointerEvents: "auto",
+        // the names may run to two lines in the card's right half, never over its title (1100 px: they did, on one line)
+        maxWidth: "50%", textAlign: "right", overflowWrap: "anywhere" }}>
+      {named ? `Not filtered by ${named}` : "Not filtered"}
     </span>
   );
 }
@@ -1885,7 +1898,7 @@ export function periodWords(v: unknown, grain: string): string {
  *  one whole query, or a source no entity stands on — says why. */
 export function MetricBreakdownPiece({ connectionId, metric, by, grain, label, top, focus, onPick, picked }: {
   connectionId?: string; metric: string; by?: string | null; label: string; top?: number | null;
-  /** By time — one figure a period of the metric's own date, oldest first (audit 2026-12-08, R7a). */
+  /** By time — one figure a period of the metric's own date (audit 2026-12-08, R7a), listed newest first (A9). */
   grain?: string | null;
   /** Arc CA, CP-4 — the dashboard's filters, followed by the server from the metric's entity. */
   focus?: MetricQueryAsk["focus"];
@@ -1931,6 +1944,9 @@ export function MetricBreakdownPiece({ connectionId, metric, by, grain, label, t
     const periods = [...new Set(byPeriod.map(x => String(x[periodAt])))];
     const latest = new Set(periods.slice(-n));
     const shown = byPeriod.filter(x => latest.has(String(x[periodAt])));
+    // the list reads newest first, as "Latest 8" promises (audit 2026-12-08, A9); the spark still runs left to right in time
+    const listed = [...shown].sort((a, b) => String(b[periodAt]).localeCompare(String(a[periodAt]))
+      || Number(b[at] ?? 0) - Number(a[at] ?? 0));                            // within a period, its largest group first
     const peak = Math.max(1e-9, ...shown.map((x) => Math.abs(Number(x[at] ?? 0))));
     const single = r.columns.length === 2;
     return (
@@ -1939,7 +1955,7 @@ export function MetricBreakdownPiece({ connectionId, metric, by, grain, label, t
         {notFollowed}
         {single && shown.length > 1 && <Sparkline values={shown.map(x => Number(x[at]))} width={220} height={28} />}
         <Body testid="metric-breakdown-rows">
-          {shown.map((x, i) => (
+          {listed.map((x, i) => (
             <div key={`${i}:${String(x[periodAt])}`} data-testid="metric-breakdown-row"
               style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 8 }}>
               <span className="aug-fs-sm" style={{ color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

@@ -236,14 +236,71 @@ function inLayout(s: DashboardSpec, key: string): boolean {
   return s.elements[key]?.type === "Section" && !!parent && s.elements[parent]?.type === "Section" && !!s.elements[parent].props.layout;
 }
 
-/** Take an element — a card, a section — off the dashboard. A table goes with every detail that follows it. */
+/** The places of a section's pieces when every one of them is placed freely on its grid (v14), by key; null when any
+ *  piece flows instead, or the section is not on the grid. */
+function placedOn(s: DashboardSpec, section: string): Map<string, Placed> | null {
+  const sec = s.elements[section];
+  if (!sec || !onGrid(s, section)) return null;
+  const boxes = new Map<string, Placed>();
+  for (const k of sec.children) {
+    const el = s.elements[k];
+    if (!el || !(el.type in LIMITS)) continue;
+    const { x, y, w, h } = el.props;
+    if (typeof x !== "number" || typeof y !== "number" || typeof w !== "number" || typeof h !== "number") return null;
+    boxes.set(k, { x, y, w, h });
+  }
+  return boxes;
+}
+
+/** The placed pieces in the order a person reads them: by row, then column. */
+const readingOrder = (boxes: Map<string, Placed>) =>
+  [...boxes.keys()].sort((a, b) => boxes.get(a)!.y - boxes.get(b)!.y || boxes.get(a)!.x - boxes.get(b)!.x);
+
+/** Write the places worked out back on the pieces, and keep the section's children in reading order. */
+function writePlaces(s: DashboardSpec, section: string, boxes: Map<string, Placed>): void {
+  for (const [k, b] of boxes) {
+    const p = s.elements[k].props;
+    if (p.x !== b.x || p.y !== b.y) s.elements[k].props = { ...p, x: b.x, y: Math.min(b.y, MAX_GRID_ROW) };
+  }
+  const sec = s.elements[section];
+  sec.children = [...sec.children].sort((a, b) => {
+    const pa = boxes.get(a), pb = boxes.get(b);
+    return pa && pb ? pa.y - pb.y || pa.x - pb.x : 0;
+  });
+}
+
+const sideBySide = (a: Placed, b: Placed) => a.x < b.x + b.w && b.x < a.x + a.w;
+const overlaps = (a: Placed, b: Placed) => sideBySide(a, b) && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** The room a piece taken off left closes up (audit 2026-12-08, A10: Take off left a hole on the canvas). What stood
+ *  beneath it in its columns — and what stood beneath what rose — rises into that room, at most as far as the piece
+ *  was tall, and never into another piece. A gap a person left anywhere else stays where it is. */
+function closeUp(boxes: Map<string, Placed>, gone: Placed): void {
+  const rose: Placed[] = [gone];
+  const below = [...boxes.entries()].filter(([, b]) => b.y >= gone.y + gone.h).sort(([, a], [, b]) => a.y - b.y);
+  for (const [k, b] of below) {
+    if (!rose.some(r => b.y >= r.y + r.h && sideBySide(r, b))) continue;
+    const was = { ...b };
+    let lift = 0;
+    while (lift < gone.h && b.y - lift - 1 >= 1
+      && ![...boxes.entries()].some(([o, ob]) => o !== k && overlaps({ ...b, y: b.y - lift - 1 }, ob))) lift++;
+    if (lift) { b.y -= lift; rose.push(was); }
+  }
+}
+
+/** Take an element — a card, a section — off the dashboard. A table goes with every detail that follows it. On a
+ *  section whose pieces are placed freely, the room it leaves closes up (`closeUp`). */
 export function takeOff(spec: unknown, key: string): DashboardSpec {
   const s = copy(spec);
   if (!(key in s.elements) || key === s.root) return settle(s);
+  const section = parentOf(s, key);
+  const gone = section ? placedOn(s, section)?.get(key) : undefined;
   const followers = s.elements[key].type === "ObjectTable"
     ? Object.keys(s.elements).filter(k => s.elements[k].type === "ObjectDetail" && s.elements[k].props.follows === key) : [];
   for (const k of followers) if (k in s.elements) detach(s, k, true);
   if (key in s.elements) detach(s, key, true);
+  const left = gone && section && section in s.elements ? placedOn(s, section) : null;
+  if (gone && section && left) { closeUp(left, gone); writePlaces(s, section, left); }
   return settle(s);
 }
 
@@ -256,11 +313,31 @@ export function takeOffCard(spec: unknown, cardId: string): DashboardSpec {
   return s;
 }
 
-/** Move an element one place earlier (-1) or later (+1) among its siblings. */
+/** Move an element one place earlier (-1) or later (+1) among its siblings. On a section whose pieces are placed freely
+ *  it changes places with the piece before or after it as a person reads them — by row, then column — and whatever its
+ *  new place covers is pushed down (audit 2026-12-08, A10: "Move earlier" reordered a list nothing draws by, and moved
+ *  nothing on screen). */
 export function moveWithin(spec: unknown, key: string, delta: -1 | 1): DashboardSpec {
   const s = copy(spec);
   const parent = parentOf(s, key);
   if (!parent) return s;
+  const boxes = placedOn(s, parent);
+  if (boxes?.has(key)) {
+    const order = readingOrder(boxes);
+    const other = order[order.indexOf(key) + delta];
+    if (!other) return s;
+    const a = boxes.get(key)!, b = boxes.get(other)!;
+    const was = { x: a.x, y: a.y };
+    a.x = clamp(1, GRID.columns - a.w + 1, b.x); a.y = b.y;
+    b.x = clamp(1, GRID.columns - b.w + 1, was.x); b.y = was.y;
+    // the one that now comes first holds its place; the other goes below it where they would share a cell
+    const first = delta < 0 ? key : other, second = delta < 0 ? other : key;
+    pushDown(boxes, first);
+    pushDown(boxes, second);
+    pushDown(boxes, first);
+    writePlaces(s, parent, boxes);
+    return s;
+  }
   const kids = s.elements[parent].children;
   const i = kids.indexOf(key);
   const j = i + delta;
@@ -713,6 +790,12 @@ export function canMove(spec: unknown, key: string, delta: -1 | 1): boolean {
   const s = spec as DashboardSpec;
   const parent = parentOf(s, key);
   if (!parent || s.elements[key]?.type === "ObjectFilters") return false;
+  const boxes = placedOn(s, parent);
+  if (boxes?.has(key)) {
+    const order = readingOrder(boxes);
+    const j = order.indexOf(key) + delta;
+    return j >= 0 && j < order.length;
+  }
   const kids = s.elements[parent].children;
   const j = kids.indexOf(key) + delta;
   return j >= 0 && j < kids.length && s.elements[kids[j]]?.type !== "ObjectFilters";

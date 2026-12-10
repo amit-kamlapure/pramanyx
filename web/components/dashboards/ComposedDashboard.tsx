@@ -1515,8 +1515,11 @@ function DashboardCard({ element }: ComponentRenderProps<{ card: string; tone?: 
   // v18 — placed so the dashboard's filters do not cut it, and it says so while one is on
   const optedOut = (element.props as { not_filtered?: boolean | null }).not_filtered === true;
   // v20 — a filter this card is set not to follow, while a reader is using it; a card reading the value it feeds does follow it
-  const ignoring = ((element.props as { ignores_filters?: string[] | null }).ignores_filters ?? [])
-    .some(k => focus.some(f => f.source.card === filterSource(k)) && !followsByValue(placedOn, k, valuesRead(cs?.card.sql)));
+  // each by the name its filter wears, so the chip says which (audit 2026-12-08 A5: "Not filtered" said no reason)
+  const ignored = ((element.props as { ignores_filters?: string[] | null }).ignores_filters ?? [])
+    .filter(k => focus.some(f => f.source.card === filterSource(k)) && !followsByValue(placedOn, k, valuesRead(cs?.card.sql)))
+    .map(k => String(placedOn[k]?.props.title || focus.find(f => f.source.card === filterSource(k))?.label || "a filter"));
+  const ignoring = ignored.length > 0;
   const cutBySomething = focus.length > 0 || narrowing.length > 0 || filtering.on;
   const tileFocus = useMemo<TileFocus | undefined>(() => (pick
     ? { chosen: (field: string) => chosenOn(focus, id, field), onPick: (p: ChartPick) => pick(id, p),
@@ -1534,7 +1537,7 @@ function DashboardCard({ element }: ComponentRenderProps<{ card: string; tone?: 
     <Cell type="Card" props={element.props as Record<string, unknown>} size={size} testid="dashboard-card"
       extra={{ attrs: { "data-card": id, "data-tone": tone ?? undefined },
         style: { boxShadow: tone ? `inset 3px 0 0 ${TONE_RULE[tone]}` : undefined, paddingLeft: tone ? 3 : 0 } }}>
-      {key => <>{ignoring && !optedOut && <NotFiltered why="Its author set this card not to follow one of the filters in use." />}{optedOut ? cutBySomething && <NotFiltered why="Its author set this card not to be cut by the dashboard's filters." />
+      {key => <>{ignoring && !optedOut && <NotFiltered by={ignored} />}{optedOut ? cutBySomething && <NotFiltered why="Its author set this card not to be cut by the dashboard's filters." />
         : notCut ? <NotFiltered why={cut?.why || undefined} />
         : cut?.through?.length || ownWindow ? <CutThrough ways={cut?.through ?? []} ownWindow={ownWindow} /> : filtering.on && <NotFiltered />}{status === "withheld"
         ? <WithheldTile />

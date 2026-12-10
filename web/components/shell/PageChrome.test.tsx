@@ -86,6 +86,25 @@ describe("the page's chrome", () => {
     expect(document.querySelector(".aug-titlebar")?.getAttribute("data-plain")).toBeNull();
   });
 
+  it("names the way back by the section it goes to when the page names no trail (audit 2026-12-08, A14)", () => {
+    const back = vi.fn();
+    function NewApp() {
+      usePageChrome({ title: "New app" });
+      useChromeBack(back);
+      return null;
+    }
+    render(
+      <PageChromeProvider pageKey="dashboards">
+        <PageHeader place={[{ label: "Analytics" }, { label: "Apps", id: "dashboards" }]} fallbackTitle="Apps" />
+        <NewApp />
+      </PageChromeProvider>,
+    );
+    // "‹ Apps", where it goes — never "‹ Analytics", the destination above it
+    expect(screen.getByTestId("page-back")).toHaveTextContent("Apps");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Apps" }));
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
   it("takes a reader opened from a list back to the list from the crumb before its title", async () => {
     const { BackHeader } = await import("@/components/record/kit");
     const back = vi.fn();

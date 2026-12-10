@@ -41,9 +41,23 @@ describe("a metric breakdown", () => {
     draw();
     await waitFor(() => expect(screen.getAllByTestId("metric-breakdown-row")).toHaveLength(5));
     expect(screen.getAllByTestId("metric-breakdown-row").map(r => r.textContent)).toEqual([
-      "app4,800.5 $", "web1,200 $", "store900 $", "mail10 $", "No value3 $"]);
+      "app$4,800.5", "web$1,200", "store$900", "mail$10", "No value$3"]);   // the symbol before the figure (audit 2026-12-08, A9)
     expect(screen.getByTestId("metric-breakdown")).toHaveTextContent("7 groups, the largest 5 shown · joined through order");
     expect(asked).toEqual([{ metric: "revenue", connection_id: "thelook", by: ["order.channel"], limit: 1000 }]);
+  });
+
+  it("lists its periods newest first, each period's largest group first (audit 2026-12-08, A9)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (String(url).endsWith("/metrics/query")
+      ? new Response(JSON.stringify({ metric: "revenue", label: "Revenue", unit: "$", by: ["order.status"], grain: "month",
+          columns: ["period", "order.status", "revenue"], links: [], caveats: [], sql: "SELECT …",
+          rows: [["2026-05-01", "Shipped", 91656.06], ["2026-05-01", "Returned", 28384.21], ["2026-11-01", "Returned", 56997.07],
+            ["2026-11-01", "Shipped", 156194.57], ["2026-12-01", "Shipped", 9140000]] }))
+      : new Response(JSON.stringify({})))));
+    draw({ by: "order.status", grain: "month", top: 8 });
+    await waitFor(() => expect(screen.getAllByTestId("metric-breakdown-row")).toHaveLength(5));
+    expect(screen.getAllByTestId("metric-breakdown-row").map(r => r.textContent)).toEqual([
+      "Dec 2026 · Shipped$9.14M", "Nov 2026 · Shipped$156,194.57", "Nov 2026 · Returned$56,997.07",
+      "May 2026 · Shipped$91,656.06", "May 2026 · Returned$28,384.21"]);
   });
 
   it("says why a metric cannot be grouped", async () => {

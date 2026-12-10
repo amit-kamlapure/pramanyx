@@ -53,6 +53,7 @@ import { keepTabTitle, pageName, tabTitle } from "@/lib/tabTitle";
 import { usePageSubject } from "@/lib/askSubject";
 import { engineName } from "@/lib/engineName";
 import { ChromeActions, ChromeFacts, ChromeToolbar, PageChromeProvider, PageHeader, StatusStrip, useChromeBackTo } from "@/components/shell/PageChrome";
+import { openAppsList } from "@/lib/dashboards/start";
 import { InspectorHost, InspectorProvider } from "@/components/shell/Inspector";
 import { AskPanelHost, AskPanelToggle, AskPushedPage } from "@/components/ask/AskPanel";
 import { OVERVIEW_LAYER, agentOpsLayerOf, type AgentOpsLayer as AgentsLayer } from "@/lib/agentOpsLayers";
@@ -443,8 +444,13 @@ function Sidebar({
       tip: [said, item.blurb, item.help].filter(Boolean).join(" — "),
       alwaysTip: true,
       active: tab === item.id,
-      // the row of the section a reader is inside takes them to its start: an open dashboard back to the dashboards home
-      onClick: () => { if (tab === item.id && backToStart) backToStart(); else onNavigate(item.id as NavTab); },
+      // the row of the section a reader is inside takes them to its start: an open dashboard back to the dashboards home;
+      // Apps chosen from another page opens its list, never the app open last (audit 2026-12-08, A15)
+      onClick: () => {
+        if (tab === item.id && backToStart) { backToStart(); return; }
+        if (item.id === "dashboards" && tab !== item.id && selectedConn) openAppsList(selectedConn);
+        onNavigate(item.id as NavTab);
+      },
       trailing: <>{badgeTrail(badge)}<span className="aug-nav-help" role="img" aria-label={`What is ${item.label}? ${item.help}`}
         data-testid={`nav-help-${item.id}`}><Icon name="help" size={12} /></span></>,
       className,

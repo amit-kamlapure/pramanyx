@@ -72,6 +72,30 @@ export function askToOpenDashboard(connectionId: string, dashboardId: string) {
   try { localStorage.setItem(dashboardToOpenKey(connectionId), dashboardId); } catch { /* Dashboards opens on its home */ }
 }
 
+/** The app open in this browser tab, so a reload stays on it. Apps otherwise opens on its list. */
+const openHereKey = (connectionId: string) => `pramanyx:dashboard-open:${connectionId}`;
+
+export function appOpenInThisTab(connectionId: string): string {
+  try { return sessionStorage.getItem(openHereKey(connectionId)) ?? ""; } catch { return ""; }
+}
+
+export function keepAppOpenInThisTab(connectionId: string, dashboardId: string) {
+  try {
+    if (dashboardId) sessionStorage.setItem(openHereKey(connectionId), dashboardId);
+    else sessionStorage.removeItem(openHereKey(connectionId));
+  } catch { /* private mode: a reload opens the list */ }
+}
+
+/** Said when the rail's Apps is chosen from another page: an Apps page still mounted goes to its list. */
+export const APPS_LIST_EVENT = "pramanyx:apps-list";
+
+/** The rail's Apps, chosen from another page, opens the list of apps — never the app that was open last (audit
+ *  2026-12-08, A15: a person had to click Apps twice to reach the list). A reload still stays on the open app. */
+export function openAppsList(connectionId: string) {
+  keepAppOpenInThisTab(connectionId, "");
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(APPS_LIST_EVENT));
+}
+
 /** Keep a new dashboard under an id of its own (the server's shape, a random suffix — never another dashboard's), and
  *  remember it as the one to open. Returns its id. */
 export async function startDashboard(connectionId: string, title: string, spec: unknown, note: string): Promise<string> {

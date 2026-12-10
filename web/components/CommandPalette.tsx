@@ -28,10 +28,11 @@ import { Input } from "@/components/ui/input";
 import { findObjects, type ObjectFindAnswer } from "@/lib/objects";
 import { objectHref } from "@/lib/objectLinks";
 import { openInApp } from "@/lib/addressOnce";
+import { getMetrics, type Metric } from "@/lib/api";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type ItemType = "command" | "action" | "investigation" | "saved" | "table" | "canvas" | "object" | "spotlight";
+type ItemType = "command" | "action" | "investigation" | "metric" | "saved" | "table" | "canvas" | "object" | "spotlight";
 
 interface PaletteItem {
   id: string;
@@ -51,11 +52,12 @@ interface PaletteItem {
 }
 
 // Section header order and display names
-const SECTION_ORDER: ItemType[] = ["command", "action", "investigation", "saved", "table", "canvas", "object", "spotlight"];
+const SECTION_ORDER: ItemType[] = ["command", "action", "investigation", "metric", "saved", "table", "canvas", "object", "spotlight"];
 const SECTION_LABELS: Record<ItemType, string> = {
   command:       "Commands",
   action:        "Navigation",
   investigation: "Recent Agent runs",
+  metric:        "Metrics",
   saved:         "Saved queries",
   table:         "Tables",
   canvas:        "Canvases",
@@ -249,6 +251,8 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
   const [tables, setTables] = useState<Array<{ name: string; row_count: string }>>([]);
   // Audit R9: a query saved in the SQL Editor is found here by its name — it was not, even by its exact name.
   const [saved, setSaved] = useState<Array<{ id: string; name: string; connection_id: string; updated_at: string }>>([]);
+  // Audit 2026-12-08, B11: a metric is found here by its name and the words people call it — "Revenue" found none.
+  const [metrics, setMetrics] = useState<Pick<Metric, "name" | "label" | "synonyms">[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef  = useRef<HTMLDivElement>(null);
   const commands = useCommands();   // contextual + global action verbs (registry)
@@ -272,6 +276,10 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
       .then(r => (r.ok ? r.json() : []))
       .then(d => setSaved(Array.isArray(d) ? d : []))
       .catch(() => setSaved([]));
+
+    // The connection's metrics, as the Semantic Layer keeps them (`GET /metrics`)
+    if (selectedConn) getMetrics(selectedConn).then(m => setMetrics(Array.isArray(m) ? m : [])).catch(() => setMetrics([]));
+    else setMetrics([]);
 
     // Fetch recent investigations
     fetch(`${getApiBase()}/investigations`)
@@ -488,9 +496,22 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
       onSelect: () => openInApp(`/?${new URLSearchParams({ tab: "builder", conn: q.connection_id, query: q.id })}`),
     }));
 
-    return [...cmdItems, ...navItems, ...invItems, ...savedItems, ...tableItems];
+    // each opens its own page, as Discover opens it (`/metrics/<name>`)
+    const metricItems: PaletteItem[] = metrics.map(m => ({
+      id: `metric-${m.name}`,
+      label: m.label || m.name,
+      // its name only when it says more than its label does ("Revenue" is `revenue`; "AUDIT R3 net revenue" is not)
+      sublabel: m.label && m.label.toLowerCase().replace(/[^a-z0-9]+/g, "_") !== m.name ? `Metric · ${m.name}` : "Metric",
+      keywords: [m.name.replace(/_/g, " "), ...(m.synonyms ?? [])].join(" "),
+      type: "metric" as ItemType,
+      icon: "metric",
+      accent: "var(--amb3)",
+      onSelect: () => openInApp(`/metrics/${encodeURIComponent(m.name)}?${new URLSearchParams({ conn: selectedConn })}`),
+    }));
+
+    return [...cmdItems, ...navItems, ...invItems, ...metricItems, ...savedItems, ...tableItems];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commands, investigations, tables, saved]);
+  }, [commands, investigations, tables, saved, metrics]);
 
   // ── Fuse fuzzy search ─────────────────────────────────────────────────────
 

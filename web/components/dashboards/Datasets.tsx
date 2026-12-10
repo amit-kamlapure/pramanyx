@@ -560,11 +560,18 @@ export const CHART_KINDS: { value: QueryShownAs; label: string }[] = [
 /** A chart box set up on a dataset (the user, 2026-11-19): which data it is built on and how it is first drawn. "Place
  *  it here" keeps the chart, drawn from the data's own columns, and the page puts it in the box and opens its editor:
  *  the X axis, the Y axis, the colour and the rest, each a field of the data. */
+/** What is set in the panel once a piece is placed, by what it is drawn as — a figure has no axes (audit 2026-12-08, A7). */
+export const SET_IN_PANEL: Record<"figure" | "table" | "chart", string> = {
+  figure: "What it measures is set in the panel: a field of the data, or a count of its rows.",
+  table: "Its columns and their order are set in the panel.",
+  chart: "Its X axis, Y axis and colour are set in the panel, each a field of the data.",
+};
+
 export function ChartFromData({ spec, connectionId, busy = false, onChange, onMade, onCancel }: {
   spec: DashboardSpec; connectionId: string; busy?: boolean;
   onChange: (next: DashboardSpec, note: string) => void;
-  /** The chart's card, kept: the page places it in the box, built on the dataset `dataset`. */
-  onMade: (cardId: string, title: string, dataset: string) => void;
+  /** The chart's card, kept: the page places it in the box, built on the dataset `dataset`, drawn `as`. */
+  onMade: (cardId: string, title: string, dataset: string, as: QueryShownAs) => void;
   onCancel: () => void;
 }) {
   const held = Object.entries(spec.datasets ?? {});
@@ -584,10 +591,11 @@ export function ChartFromData({ spec, connectionId, busy = false, onChange, onMa
       const first = await previewDashboardQuery(connectionId, { sql: chosen.sql, shown: { ...QUERY_DEFAULT, as: "table" }, title: chosen.label, ...sent });
       if (first.refused.length) { setProblem(first.refused); return; }
       // what runs along the bottom and what is measured are read from the columns; the colour is the person's to add, never
-      // a guess (on a table of rows the first words are often an id: a colour per order)
-      const shown = { ...setupAs({ ...QUERY_DEFAULT, as: "table" }, as, first.columns ?? []), split: "" };
+      // a guess (on a table of rows the first words are often an id: a colour per order). On a table's rows it measures
+      // what its name names, else it counts them: "Orders" is the count of orders (audit 2026-12-08, A7)
+      const shown = { ...setupAs({ ...QUERY_DEFAULT, as: "table" }, as, first.columns ?? [], chosen.table ? chosen.label : undefined), split: "" };
       const { card } = await keepDashboardQuery(connectionId, { sql: chosen.sql, shown, title: chosen.label, ...sent });
-      onMade(card.id, chosen.label, chosenName);
+      onMade(card.id, chosen.label, chosenName, as);
     } catch (e) {
       setProblem(e instanceof QueryRefused ? e.reasons : [(e as Error).message]);
     } finally { setMaking(false); }
@@ -634,7 +642,7 @@ export function ChartFromData({ spec, connectionId, busy = false, onChange, onMa
             </SelectField>
           </div>
           <span className="aug-fs-sm" style={{ color: "var(--t2)", lineHeight: 1.45 }}>
-            Drawn first from the columns of {chosen?.label ?? "the data"}. Its X axis, Y axis and colour are then set in the panel, each a field of the data.
+            Drawn first from the columns of {chosen?.label ?? "the data"}. {SET_IN_PANEL[as === "figure" || as === "table" ? as : "chart"]}
           </span>
           {problem.length > 0 && (
             <ul className="aug-fs-sm" role="alert" data-testid="chart-from-data-refused" style={{ margin: 0, paddingLeft: 18, color: "var(--t1)" }}>

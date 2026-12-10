@@ -39,6 +39,7 @@ import { chartOptionsOf, type VizConfig } from "@/components/charts/vizConfig";
 import type { Pick as ChartPick } from "@/components/charts/selection";
 import { VegaChart } from "@/components/charts/vega/VegaChart";
 import { useCellBox, useMeasured } from "@/components/dashboards/cellBox";
+import { ASK_ABOUT_CHART } from "@/components/dashboards/CardPrompt";
 import { SizePick } from "@/components/dashboards/SizePick";
 import { BrandSpark } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
@@ -258,7 +259,7 @@ function Doors({ card, doors, onAlert, place, files }: { card: DashboardCard; do
         <SizePick value={place.size} label={`Size of ${card.title}`} onPick={s => doors.onResize?.(place.elementKey as string, s)} />
       )}
       {doors.onAskChange ? (
-        <Button variant="ghost" size="icon-xs" aria-label="Ask about this chart" title="Ask about this chart or how it is drawn" data-testid="card-ask"
+        <Button variant="ghost" size="icon-xs" aria-label={ASK_ABOUT_CHART} title={`${ASK_ABOUT_CHART} or how it is drawn`} data-testid="card-ask"
           onClick={doors.onAskChange}><BrandSpark size={14} /></Button>
       ) : doors.onAskAbout && (
         <Button variant="ghost" size="icon-xs" aria-label="Ask about this card" title="Ask about this card, for the period on screen" data-testid="card-ask-about"
@@ -280,7 +281,7 @@ function Doors({ card, doors, onAlert, place, files }: { card: DashboardCard; do
       <Button variant="ghost" size="icon-xs" aria-label="Refresh" title="Run this card again"
         onClick={() => doors.onRefresh(card.id)}><Icon name="refresh" /></Button>
       {doors.onRemove && (
-        <Button variant="ghost" size="icon-xs" aria-label="Take off this dashboard" title="Take it off this dashboard. The card is kept."
+        <Button variant="ghost" size="icon-xs" aria-label="Take it off this app" title="Take it off this app. The card is kept."
           onClick={() => doors.onRemove?.(card.id)}><Icon name="close" /></Button>
       )}
     </div>
