@@ -89,6 +89,7 @@ import { DefinitionBody, PROSE_TEXT } from "@/components/definitions/DefinitionB
 import { RichText } from "@/components/ui/rich-text";
 import { plainWords } from "@/lib/definitionBody";
 import { noteOpened } from "@/lib/discover";
+import { useOnPage } from "@/lib/askSubject";
 
 const GRAINS = ["day", "week", "month", "quarter", "year"] as const;
 
@@ -761,6 +762,11 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
   const [registryError, setRegistryError] = useState(false);
   /** The stored definition behind a row: same name AND dataset. */
   const storedOf = (name: string | null, ds: string) => (name === null ? undefined : storedFor(metrics, name, ds));
+  // The Ask panel asks about the metric open here (2026-12-10: on a metric's page the panel said nothing of it, and "what
+  // drives this metric?" was answered about nothing in particular). The ask door explains a metric focus from its store.
+  const openMetric = !adding && selected ? storedOf(selected, selectedSchema) : undefined;
+  useOnPage(openMetric && connId ? { kind: "focus", connectionId: connId, noun: ["metric", "metrics"],
+    focus: { kind: "metric", id: openMetric.name }, label: `the metric ${openMetric.label || openMetric.name}` } : null);
 
   // The model writes the statement from the fields in the editor, on a click (the user, 2026-09-26): one model call,
   // the result filled into the field and said to be the model's until saved. Kept apart from the platform's proposals

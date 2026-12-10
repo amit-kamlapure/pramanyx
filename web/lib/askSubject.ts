@@ -51,6 +51,8 @@ export type AskSubject =
   | Common & { kind: "editionPart"; period: string; id: string; source?: string; words: string; schema?: string | null };
 
 let current: AskSubject | null = null;
+/** The page on screen when the subject was handed over — null when it was handed where no page says what it shows. */
+let handedOn: AskSubject | null = null;
 const listeners = new Set<() => void>();
 
 export function askSubject(): AskSubject | null {
@@ -59,6 +61,7 @@ export function askSubject(): AskSubject | null {
 
 export function setAskSubject(next: AskSubject | null): void {
   current = next;
+  handedOn = null;                  // `askAbout` says which page it was handed on
   for (const l of listeners) l();
 }
 
@@ -83,7 +86,26 @@ const pageListeners = new Set<() => void>();
 export function setPageSubject(next: AskSubject | null, taking?: AskSubject | null): void {
   if (next === null && taking !== undefined && onPage !== taking) return;
   onPage = next;
+  // A subject handed over on a page belongs to that page: once the page is left, it is let go (2026-12-10: a chart asked
+  // about on an app stayed the subject on Ontology, Monitors, Business profile and Evidence — "Asking about “Orders (copy)”
+  // on …" — so a question typed there was asked about the chart).
+  // Decided a beat later: a page read again for another period takes its subject back and says it again in one commit.
+  if (current && handedOn) queueMicrotask(letGoIfLeft);
   for (const l of pageListeners) l();
+}
+
+function letGoIfLeft(): void {
+  if (current && handedOn && !(onPage && samePlace(onPage, handedOn))) setAskSubject(null);
+}
+
+/** Whether two page subjects are the same page — the same dashboard, table, sheet or editor — whatever its period or view. */
+function samePlace(a: AskSubject, b: AskSubject): boolean {
+  if (a.kind !== b.kind || a.connectionId !== b.connectionId) return false;
+  if (a.kind === "dashboard" && b.kind === "dashboard") return a.dashboard === b.dashboard && (a.owner ?? "") === (b.owner ?? "");
+  if (a.kind === "table" && b.kind === "table") return a.table === b.table;
+  if (a.kind === "sheet" && b.kind === "sheet") return a.id === b.id;
+  if (a.kind === "query") return true;
+  return subjectKey(a) === subjectKey(b);
 }
 
 export function usePageSubject(): AskSubject | null {
@@ -115,6 +137,7 @@ export function useOnPage(subject: AskSubject | null): void {
 /** Keep the subject and open where it can be asked: beside the page that holds a panel, or the Data Canvas on its connection. */
 export function askAbout(subject: AskSubject): void {
   setAskSubject(subject);
+  handedOn = onPage;
   openAskPanelOn(subject.connectionId);
 }
 

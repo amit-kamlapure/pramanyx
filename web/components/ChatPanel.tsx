@@ -812,6 +812,10 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   // session back and continuing it are the same act); "Clear" mints a fresh one,
   // which rebuilds the Chat instance and with it an empty message list.
   const [sessionId, setSessionId] = useState<string>(() => resumeId || newSessionId());
+  // Whether the conversation's earlier turns are on screen yet: a thread read back from the server replaces what the panel
+  // holds, so a question queued from outside waits for it (2026-12-10: a chart's question, sent the moment the panel
+  // mounted on an earlier conversation, was wiped from the screen by that conversation's turns landing a beat later).
+  const [threadRead, setThreadRead] = useState(() => !resumeId);
 
   // Debug event log — ring buffer, never triggers re-render; read on demand.
   const eventLogRef = useRef<DebugEvent[]>([]);
@@ -1087,11 +1091,13 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
           if (!Array.isArray(msgs) || !msgs.length) {
             if (waited === 0) await showRunning();
             if (cancelled) return;
+            // nothing to show and nothing running: an empty thread is read, and a queued question may go now
+            if (waited === 0 && !running) setThreadRead(true);
             if (tries > 0) setTimeout(() => { if (!cancelled) attempt(tries - 1, waited + 1500); }, 1500);
             else if ((running || afterEnd-- > 0) && waited < 15 * 60_000) {
               // a few more reads once it ends: the thread is filed a beat after the server stops calling it running
               setTimeout(() => { if (!cancelled) { void showRunning(); attempt(0, waited + 3000); } }, 3000);
-            }
+            } else setThreadRead(true);
             return;
           }
           // The thread is filed while a reattached stream may still be delivering its last frames: shown now, the stream's
@@ -1101,8 +1107,9 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
             return;
           }
           setMessages(msgs);
+          setThreadRead(true);
         })
-        .catch(() => {});
+        .catch(() => { if (!cancelled) setThreadRead(true); });
     };
     attempt(8);
     return () => { cancelled = true; };
@@ -1289,11 +1296,17 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   useEffect(() => {
     // a question queued with a subject is sent only with that subject; one queued with none (the command palette's) is sent
     // as typed, with whatever the page on screen is
-    if (!takesQueued || !queued || queued.connectionId !== connectionId
+    if (!takesQueued || !queued || !threadRead || queued.connectionId !== connectionId
         || (queued.subject && (!subject || subjectKey(subject) !== queued.subject))) return;
-    takeQueuedAsk(queued.n);
-    sendQuestionRef.current(queued.text, "ask");
-  }, [takesQueued, queued, connectionId, subject]);
+    // Sent from a timer the effect's cleanup clears, and only by the run that takes it — as the injected question above is.
+    // 2026-12-10: a chart's question opened the hidden panel, and the conversation it mounted asked it TWICE — React's dev
+    // double-run mounts, unmounts and mounts again, and each mount sent it from its own copy: two runs, two turns kept. Sent
+    // before the conversation's earlier turns were read back (`threadRead`), it was then wiped from the screen by them, and
+    // its answer drawn under "(resumed conversation)".
+    const { n, text } = queued;
+    const t = setTimeout(() => { if (takeQueuedAsk(n)) sendQuestionRef.current(text, "ask"); }, 0);
+    return () => clearTimeout(t);
+  }, [takesQueued, queued, threadRead, connectionId, subject]);
 
   /** Upload one attachment through the door its kind names, and SHOW the outcome. */
   const takeFile = useCallback(async (file: File) => {

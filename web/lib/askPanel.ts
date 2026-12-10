@@ -220,11 +220,14 @@ export function queueAsk(connectionId: string, text: string, subject: string): v
   queueListeners.forEach(l => l());
 }
 
-/** Take the queued question `n`: sent once, by one conversation. */
-export function takeQueuedAsk(n: number): void {
-  if (queued?.n !== n) return;
+/** Take the queued question `n`: sent once, by one conversation. True only for the call that took it — the caller sends
+ *  on true alone, so an effect run twice (React's dev double-run on mount, a re-render racing the clear) sends it once.
+ *  Sending on a stale copy asked one chart question twice: two runs, two turns, and a second pending change (2026-12-10). */
+export function takeQueuedAsk(n: number): boolean {
+  if (queued?.n !== n) return false;
   queued = null;
   queueListeners.forEach(l => l());
+  return true;
 }
 
 export function useQueuedAsk(): QueuedAsk | null {

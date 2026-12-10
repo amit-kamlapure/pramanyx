@@ -69,6 +69,7 @@ import { MetricsPanel } from "@/components/MetricsPanel";
 import * as api from "@/lib/api";
 import { choose, optionsOf } from "@/lib/testing";
 import { forgetMe } from "@/lib/useMe";
+import { setPageSubject, usePageSubject } from "@/lib/askSubject";
 
 /** The app draws every screen inside a Radix Theme; the detail's tabs and Tools menu need one. */
 const view = (ui: ReactElement) => render(<Theme>{ui}</Theme>);
@@ -392,3 +393,26 @@ describe("a new metric", () => {
     expect(screen.getByRole("button", { name: "Add metric" })).toBeEnabled();
   });
 });
+
+// 2026-12-10, through the UI: with a metric open, the Ask panel said nothing of it, and "what drives this metric?" was asked of
+// nothing in particular. The metric open here is the panel's subject, as a table open in the Catalog is.
+describe("the Ask panel beside an open metric", () => {
+  function OnPage() {
+    const s = usePageSubject();
+    return <span data-testid="on-page">{s && s.kind === "focus" ? `${s.label}|${s.focus.kind}:${s.focus.id}|${s.connectionId}` : ""}</span>;
+  }
+
+  it("asks about that metric, and about none once it is closed", async () => {
+    setPageSubject(null);
+    const user = userEvent.setup();
+    view(<><MetricsPanel connId="c1" /><OnPage /></>);
+    const roas = (await screen.findAllByTestId("metric-row")).find(r => r.textContent?.includes("Marketing ROAS"))!;
+    expect(screen.getByTestId("on-page")).toBeEmptyDOMElement();
+    await user.click(within(roas).getAllByRole("button")[0]);
+    await screen.findByTestId("metric-facts");
+    expect(screen.getByTestId("on-page")).toHaveTextContent("the metric Marketing ROAS|metric:roas|c1");
+    await user.click(within(roas).getAllByRole("button")[0]);
+    await waitFor(() => expect(screen.getByTestId("on-page")).toBeEmptyDOMElement());
+  });
+});
+
