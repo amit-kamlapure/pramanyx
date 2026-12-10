@@ -148,7 +148,11 @@ def test_a_pack_file_is_parsed_once_per_content(tmp_path, monkeypatch):
     from pramanyx.packs import loader
     parsed: list[str] = []
     real = loader.yaml.load
-    monkeypatch.setattr(loader.yaml, "load", lambda text, Loader: parsed.append(text) or real(text, Loader=Loader))
+    # `yaml.load` is the process's own: count only THIS file's parses. A thread another test left running parsed a
+    # column config while this one ran, and the bare count read 4 (the full suite, 2026-12-10).
+    mine = {"name: one\nn: 1\n", "name: two\nn: 1\n"}
+    monkeypatch.setattr(loader.yaml, "load",
+                        lambda text, Loader: (text in mine and parsed.append(text)) or real(text, Loader=Loader))
     f = tmp_path / "m.yaml"
     f.write_text("name: one\nn: 1\n")
     a = loader._read_yaml(f)
