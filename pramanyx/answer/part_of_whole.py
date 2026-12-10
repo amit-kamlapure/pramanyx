@@ -116,9 +116,11 @@ def _number(v) -> Optional[float]:
 
 def share_said(part, whole_value, whole: Whole) -> str:
     """The sentence under the figure: "That is 4.0% of all 19,901 orders, every status included." — '' when the two
-    figures cannot make a share (no whole, a whole of zero, a part larger than its whole)."""
+    figures cannot make a share (no whole, a whole of zero, a part larger than its whole), and when the whole is no
+    larger than its part: another kept condition still picked the same rows (a period bound on `returned_at` for
+    "returned"), so the whole did not widen, and "100.0% of all 916" would say something false (audit 2026-12-10)."""
     p, w = _number(part), _number(whole_value)
-    if p is None or w is None or w <= 0 or p < 0 or p > w:
+    if p is None or w is None or w <= 0 or p < 0 or p >= w:
         return ""
     share = 100.0 * p / w
     pct = f"{share:.1f}%" if share >= 0.1 else "under 0.1%"
