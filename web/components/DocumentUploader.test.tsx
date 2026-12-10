@@ -14,7 +14,8 @@
  * The status call is allowed to fail — the API serving this UI may predate the endpoint —
  * so the third property held here is that an absent status changes nothing.
  *
- * Since the screen was redone to CLARITY (2026-10-13) the plane's state is a row under "Needs you", and the add-a-
+ * Since the screen was redone to CLARITY (2026-10-13) the plane's state is a row under the page's own section
+ * ("Search and the index" since audit R9: the one "Needs you" list counts these rows and opens this page), and the add-a-
  * document wizard opens from its button instead of standing open; the curation tests open it first. What they hold is
  * unchanged: nothing is read until step 3, nothing is stored until step 5, and moving the settings stales a review.
  */
@@ -110,12 +111,14 @@ beforeEach(() => {
 });
 
 describe("what the screen says about the plane", () => {
-  it("says nothing needs you when everything is healthy", async () => {
+  it("draws nothing to set right when everything is healthy", async () => {
     page();
     await listed("Handbook");
 
-    const needs = await screen.findByRole("region", { name: "Needs you" });
-    await waitFor(() => expect(needs).toHaveAttribute("data-waiting", "false"));
+    // healthy: no section to act on, and no page-level "Needs you" (the one list is the only place that says it)
+    await waitFor(() => expect(screen.queryByText("Reading the search status…")).toBeNull());
+    expect(screen.queryByRole("region", { name: "Search and the index" })).toBeNull();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
     expect(screen.queryByText(/Search is unavailable/)).toBeNull();
     expect(screen.queryByText(/disagree/)).toBeNull();
   });
@@ -132,7 +135,7 @@ describe("what the screen says about the plane", () => {
     expect(await screen.findByText(/Search is unavailable/)).toBeTruthy();
     expect(screen.getByText(/A local model/)).toBeTruthy();
     expect(screen.getByText(/localhost:11434/)).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Needs you" })).toHaveAttribute("data-waiting", "true");
+    expect(screen.getByRole("region", { name: "Search and the index" })).toBeTruthy();
   });
 
   it("reassures that uploaded documents survive an outage", async () => {
@@ -155,7 +158,7 @@ describe("what the screen says about the numbers", () => {
 
   it("puts the INDEXED count in front when the two disagree", async () => {
     /** The defect this exists for: 59 rendered as fact while 54 of those passages are not
-     *  searchable. Both numbers, the index's first — on the row and under "Needs you". */
+     *  searchable. Both numbers, the index's first — on the row and under "Search and the index". */
     getKnowledgeStatus.mockResolvedValue(status({
       consistency: { ok: false, orphan_documents: 0, orphan_chunks: 0, orphans: [],
                      mismatched_documents: { d1: { registry: 59, store: 5 } },
@@ -165,7 +168,7 @@ describe("what the screen says about the numbers", () => {
     page();
 
     expect(await screen.findByText("5 of 59 indexed")).toBeTruthy();
-    const needs = screen.getByRole("region", { name: "Needs you" });
+    const needs = screen.getByRole("region", { name: "Search and the index" });
     expect(within(needs).getByText(/index and this list disagree on 1 document/)).toBeTruthy();
     expect(within(needs).getByText(/the index holds 5 of their 59 listed chunks/)).toBeTruthy();
   });
