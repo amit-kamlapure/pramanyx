@@ -13,7 +13,7 @@
  * priorities, the owners the platform can reach, the Explorer's monthly budget — then what needs a person (an owner
  * nobody can reach), then the form as cards: what the one Save below them writes, then the sections that save
  * themselves (industries, the playbook, the agent policy, the organisation's own keys). The owners' list is its own
- * panel under this one (`OwnersPanel`); a link there is announced, and the figure and "Needs you" follow it.
+ * panel under this one (`OwnersPanel`); a link there is announced, and the figure and "Owners to link" follow it.
  */
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -35,7 +35,7 @@ import {
 import { setOrgSettingsCache } from "@/lib/orgSettings";
 import { CHART_PALETTE_NAMES, chartPaletteLabel } from "@/lib/chartPalettes";
 import { compactNumber, formatCount, utcDayWords } from "@/lib/format";
-import { Card, Chip, Figure, Figures, NeedsRow, NeedsYou, ONE_LINE, ROW } from "@/components/clarity/kit";
+import { Card, Chip, Figure, Figures, NeedsRow, ONE_LINE, ROW, ToActOn } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { OrgByokSection } from "@/components/OrgByokSection";
 import { AgentPolicySection } from "@/components/AgentPolicySection";
@@ -365,9 +365,9 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
           sub={savedBudget > 0 ? "model tokens a month, every connection" : "the Explorer's own runs have no monthly cap"} />
       </Figures>
 
-      <NeedsYou testId="org-needs"
-        empty={ownersFailed && owners === null ? "Nothing needs you that could be read · the owners could not be read"
-          : "Nothing needs you · every owner the declarations name is reachable"}>
+      {/* An unresolved owner is in the one Needs you list too (audit R9): a section in the page's words, drawn only when
+          one is — every owner reachable, or the owners unread, is said on the Owners reachable figure above */}
+      <ToActOn title="Owners to link" testId="org-needs">
         {unresolved.length > 0 && (
           <NeedsRow key="owners" testId="needs-owners"
             title={`${plural(unresolved.length, "owner")} ${unresolved.length === 1 ? "is" : "are"} unresolved`}
@@ -375,7 +375,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
             actions={<Button size="xs" variant="secondary"
               onClick={() => goTo("settings-owners", "[data-owner-unlinked] input")}>Link</Button>} />
         )}
-      </NeedsYou>
+      </ToActOn>
 
       {workspaceId && (
         <div style={{ ...ROW, gap: 6 }}>

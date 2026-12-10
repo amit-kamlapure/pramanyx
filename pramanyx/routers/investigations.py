@@ -3568,34 +3568,43 @@ def _answer_core(
         # A metric's "never this" examples (`wrong_usage_examples`) are a check, not only prompt text: a statement that
         # computes a named metric through a form its owners warned against is repaired once, and said when it still
         # does (the grounding audit, 2026-11-26: it was labelled "drift" on the receipt and published).
+        # Said as WHICH warning, in the owners' own words — never "a form its owners warned against" alone (audit
+        # 2026-12-08: that sentence stood on the approved form itself). Judged among every metric the question names,
+        # so the one its words name most specifically is the one judged (`enforcement.targeted_names`), and a statement
+        # a person's correction rewrote is never repaired away from that correction: it is the reading they asked for,
+        # said by its own chip, and only a warning it really reads is said beside it.
         if not _platform_ran:
             try:
-                from pramanyx.semantic.enforcement import check_metric_enforcement
+                from pramanyx.semantic.enforcement import warned_form_said, warned_forms
                 from pramanyx.semantic.metrics import metrics_named_in
-                _warned = [m for m in metrics_named_in(_persist_q or question, connection_id)
-                           if getattr(m, "wrong_usage_examples", None)]
+                _named_m = metrics_named_in(_persist_q or question, connection_id)
+                _warned = [m for m in _named_m if getattr(m, "wrong_usage_examples", None)]
 
                 def _warned_forms(statement: str) -> list:
-                    return [v for v in check_metric_enforcement(_persist_q or question, statement, _warned)
-                            if v["status"] == "drift" and "non-governed form" in str(v.get("detail") or "")]
+                    return warned_forms(_persist_q or question, statement, _named_m)
+
+                def _form_said(verdicts: list) -> str:
+                    return warned_form_said(verdicts, _named_m)
                 _bad = _warned_forms(final_sql) if _warned else []
-                if _bad and _deadline.skip("a repair of a metric written in a form its owners warned against"):
-                    _unchecked_caveats.append("a metric is computed in a form its owners warned against")
+                if _bad and (_corrected or _deadline.skip("a repair of a metric written in a form its owners warned against")):
+                    _receipt({"guard": "warned_form", "action": "flagged", "before": final_sql,
+                              "detail": (_form_said(_bad) + (" (the statement follows a person's correction, so it is "
+                                                             "not repaired away from it)" if _corrected else ""))[:1200]})
+                    _unchecked_caveats.append(_form_said(_bad))
                 elif _bad:
                     _checked.append("warned-form")
                     _why_form = "; ".join(
-                        f"{v['metric']} {v['detail']} — its owners wrote never: "
-                        + " / ".join(next((m.wrong_usage_examples for m in _warned if m.name == v["metric"]), []))[:300]
-                        + f". Its formula: {v['formula'][:300]}" for v in _bad)
+                        f"{v['metric']} {v['detail']} — its owners wrote never: {v['warning']}"
+                        f". Its formula: {v['formula'][:300]}" for v in _bad)
                     _form_fix = SqlWriter(db, schema_str=_repair_schema).fix(final_sql, _why_form, hint=_why_form, max_retries=1)
                     if _form_fix.ok and not _warned_forms(_form_fix.sql):
                         _receipt({"guard": "warned_form", "action": "rewrote_sql", "before": final_sql,
-                                  "after": _form_fix.sql, "detail": _why_form[:400]})
+                                  "after": _form_fix.sql, "detail": _why_form[:1200]})
                         final_sql = _form_fix.sql
                         _checked.append("repaired:warned-form")
                     else:
-                        _receipt({"guard": "warned_form", "action": "flagged", "before": final_sql, "detail": _why_form[:400]})
-                        _unchecked_caveats.append(f"a metric is computed in a form its owners warned against: {_why_form[:300]}")
+                        _receipt({"guard": "warned_form", "action": "flagged", "before": final_sql, "detail": _why_form[:1200]})
+                        _unchecked_caveats.append(_form_said(_warned_forms(final_sql) or _bad))
             except Exception as exc:
                 from pramanyx.kernel.errors import tolerate
                 tolerate(exc, "the warned-form check is fail-open; the statement executes as written",

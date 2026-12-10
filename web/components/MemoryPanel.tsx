@@ -1,7 +1,7 @@
 "use client";
 /* ── Memory — what the closed loop has learned ─────────────────────────────────────────────────────────────────────
    Laid out to CLARITY (`pramanyx-v2/CLARITY.md`) as a page that reads like a document, not a board: one line of what it
-   holds, the trusted queries waiting on a person under "Needs you", then one sheet of headed sections in short lines —
+   holds, the trusted queries waiting on a person (in the one Needs you list too), then one sheet of headed sections in short lines —
    the readings it remembers, the queries it trusts, and side by side what reviewers said and the training corpus their
    verdicts become.
 
@@ -28,7 +28,7 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { signedInEmail } from "@/lib/auth";
 import {
-  CARD, Chip, Columns, Dot, Empty, HBars, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE,
+  CARD, Chip, Columns, Dot, Empty, HBars, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, ToActOn,
 } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Loading, ReadFailed } from "@/components/ui/states";
@@ -386,10 +386,19 @@ export function MemoryPanel({ connId }: {
     catch (e) { setActErr({ id, text: errText(e) }); }
     finally { setBusy(null); }
   };
-  const remove = (q: TrustedQueryRow) => {
-    if (confirm("Remove this trusted query? The removal is audited."))
-      void act(q.id, () => deleteTrustedQuery(q.id, actorName()), "Removed — the removal is on the ledger.");
-  };
+  // the page's one confirm, in the app (the browser's own `confirm()` was answered Cancel by a pane that draws no
+  // dialogs, and is never the platform's look)
+  const remove = (q: TrustedQueryRow) => setAsk({
+    title: "Remove this trusted query?",
+    body: <>“{q.question}” stops being a trusted query on {connectionLabel(q.connection_id, conns) || "its connection"}. The
+      removal is audited.</>,
+    action: "Remove",
+    run: async () => {
+      await deleteTrustedQuery(q.id, actorName());
+      setActNote("Removed — the removal is on the ledger.");
+      afterTrustedWrite();
+    },
+  });
 
   const rows = trusted ?? [];
   // What needs a person: a proposal to approve, a draft to fix — proposals first.
@@ -447,12 +456,10 @@ export function MemoryPanel({ connId }: {
         </section>
       ) : <Empty>Choose a connection in the bar above: its learned list leads this page.</Empty>}
 
-      <NeedsYou testId="memory-needs" waiting={waiting.length > 0}
-        right={waiting.length > 0 ? countNoun(waiting.length, "trusted query", "trusted queries") : undefined}>
-        {trusted === null && !trustedErr ? <Loading what="the trusted queries" />
-          : trustedErr ? <ReadFailed what="the trusted queries" error={trustedErr} onRetry={loadTrusted} />
-          : waiting.length === 0 ? <Empty>No trusted query waits for approval.</Empty>
-          : waiting.map(q => {
+      {/* What waits here is in the one Needs you list too (audit R9): a section in the page's words, drawn only when a
+          trusted query waits — loading and a failed read are said under "Queries it trusts", which reads the same rows */}
+      <ToActOn title="Trusted queries to approve" testId="memory-needs">
+        {waiting.map(q => {
             const failed = q.status === "draft" && (q.verification as { passed?: boolean } | null)?.passed === false;
             return (
               <div key={q.id} data-testid={`tq-${q.id}`}>
@@ -494,7 +501,7 @@ export function MemoryPanel({ connId }: {
               </div>
             );
           })}
-      </NeedsYou>
+      </ToActOn>
 
       <YoursSection conns={conns} onChanged={() => { void fetchReadings(); void fetchSummary(); }} />
       <ConfirmAsk ask={ask} onClose={() => setAsk(null)} />

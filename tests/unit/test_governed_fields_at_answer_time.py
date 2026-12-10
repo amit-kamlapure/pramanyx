@@ -35,6 +35,12 @@ def test_the_quick_path_checks_warned_forms_and_formats_the_governed_column():
     src = inspect.getsource(inv._answer_core)
     run = src.index("result = _execute_chat_sql(db, final_sql)")
     assert src.index("_warned_forms(final_sql)") < run, "a warned-against form is checked before the statement runs"
+    # said as WHICH warning, in the owners' words, on every branch — the time limit's too (audit 2026-12-08: the bare
+    # sentence stood on the approved form and on a person's own correction)
+    assert "a metric is computed in a form its owners warned against" not in src
+    assert src.count("_unchecked_caveats.append(_form_said(") == 2
+    assert "_corrected or _deadline.skip(\"a repair of a metric written in a form its owners warned against\")" in src, \
+        "a statement a person's correction rewrote is never repaired away from it"
     assert "format_for(connection_id, f\"metric:{_governed.metric}\")" in src
     assert "_governed.quality" in src
 

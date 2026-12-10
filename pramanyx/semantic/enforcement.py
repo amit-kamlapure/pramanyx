@@ -153,14 +153,42 @@ def targeted_names(question: str, metrics: list) -> set[str]:
     return {getattr(m, "name", "") for m in aimed}
 
 
-def _wrong_columns(metric) -> list[str]:
-    """Column names the metric's wrong_usage_examples warn against (e.g.
-    line_total for order-grain revenue) — a positive drift signal."""
-    cols: list[str] = []
+#: An identifier a warning names — a column or a table, which in a warning's prose is the word that has an underscore
+#: (`line_total`, `order_items`). A plain English word is never one: "cancelled", "rate" or "lines" in a sentence the
+#: owners wrote is advice, not a column, and matched as one it made every statement a "form its owners warned against"
+#: (theLook, audit 2026-12-08: the warning "filter cancellations out … cancelled lines" was matched by the `'Cancelled'`
+#: of the very filter it asks for, and "rate" by the column's own alias).
+_WARNED_IDENT = re.compile(r"[a-z][a-z0-9]*_[a-z0-9_]+")
+_SQL_IDENT = re.compile(r"[a-z_][a-z0-9_]*")
+
+
+def warned_identifiers(metric) -> list[tuple[str, str]]:
+    """``(identifier, the warning that names it)`` for each column or table a metric's ``wrong_usage_examples`` warn
+    against, in order and once each — the positive drift signal (``line_total`` for order-grain revenue). The one
+    reading of a warning's identifiers: the explorer's drift check reads it too (`explorer.metric_coherence`)."""
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
     for ex in (getattr(metric, "wrong_usage_examples", []) or []):
-        cols.extend(c.lower() for c in re.findall(r"\b([a-z_][a-z0-9_]{2,})\b", ex)
-                    if c.lower() not in ("the", "and", "use", "for", "not", "sum", "avg"))
-    return cols
+        for ident in _WARNED_IDENT.findall(str(ex or "").lower()):
+            if ident not in seen:
+                seen.add(ident)
+                out.append((ident, str(ex)))
+    return out
+
+
+def _identifiers(sql: str) -> set[str]:
+    """Every identifier a statement holds, whole — ``oi.line_total`` holds ``oi`` and ``line_total`` — with its string
+    literals left out (a value is not a column)."""
+    text = re.sub(r"'(?:[^']|'')*'", " ", (sql or "").lower())
+    return set(_SQL_IDENT.findall(text.replace("`", " ").replace('"', " ")))
+
+
+def _warned_form(metric, sql: str) -> Optional[tuple[str, str]]:
+    """The first identifier the metric's owners warned against that the statement reads as an identifier, and not one
+    the governed formula itself reads; with the warning that names it."""
+    held = _identifiers(sql)
+    own = _identifiers(getattr(metric, "measure", "") or getattr(metric, "sql", "") or "")
+    return next(((c, w) for c, w in warned_identifiers(metric) if c in held and c not in own), None)
 
 
 def _collapse_by_metric(verdicts: list[dict]) -> list[dict]:
@@ -225,12 +253,37 @@ def check_metric_enforcement(question: str, sql: str, metrics: list) -> list[dic
                             "formula": m.sql, "detail": "answer used the governed formula"})
             continue
         # Targeted but the governed formula isn't present → drift. Enrich with a
-        # named wrong-form if one is visible in the SQL (e.g. line_total grain).
-        wrong = next((c for c in _wrong_columns(m) if c and c in s and c not in formula), None)
-        detail = (f"used a non-governed form (references {wrong})" if wrong
-                  else "did not use the governed formula")
-        out.append({"metric": m.name, "status": "drift", "formula": m.sql, "detail": detail})
+        # named wrong-form if one is visible in the SQL (e.g. line_total grain), and the warning that names it.
+        wrong = _warned_form(m, sql)
+        if wrong:
+            out.append({"metric": m.name, "status": "drift", "formula": m.sql,
+                        "detail": f"used a non-governed form (references {wrong[0]})", "warning": wrong[1]})
+        else:
+            out.append({"metric": m.name, "status": "drift", "formula": m.sql,
+                        "detail": "did not use the governed formula"})
     return _collapse_by_metric(out)
+
+
+def warned_forms(question: str, sql: str, metrics: list) -> list[dict]:
+    """The drift verdicts of ``sql`` that are a form a metric's owners WARNED against — each naming the identifier and
+    carrying the warning (``warning``) that names it. ``metrics`` are every metric the question names, warned or not,
+    so the one its words name most specifically is the one judged (theLook/Lux, audit 2026-12-08: "item return rate"
+    judged against the warnings of `return_rate`, whose label lies inside those words). A statement that merely is not
+    the governed formula is not a warned form: that is the receipt's "not used as approved", not this sentence."""
+    warned = {getattr(m, "name", "") for m in metrics or [] if getattr(m, "wrong_usage_examples", None)}
+    if not warned:
+        return []
+    return [v for v in check_metric_enforcement(question, sql, metrics)
+            if v["metric"] in warned and v["status"] == "drift" and v.get("warning")]
+
+
+def warned_form_said(verdicts: list[dict], metrics: list) -> str:
+    """What the reader is told of a warned form: which metric, and the owners' warning in their own words, whole — never
+    "a form its owners warned against" alone, which names nothing a reader can check (and was cut mid-sentence)."""
+    label = {getattr(m, "name", ""): (getattr(m, "label", "") or getattr(m, "name", "")) for m in metrics or []}
+    return "; ".join(
+        f"{label.get(v['metric']) or v['metric']} is computed in a form its owners warned against — they wrote: "
+        f"\u201c{' '.join(str(v.get('warning') or '').split())}\u201d" for v in verdicts if v.get("warning"))
 
 
 # Well-known KPI concepts → a canonical metric slug. High-precision (only

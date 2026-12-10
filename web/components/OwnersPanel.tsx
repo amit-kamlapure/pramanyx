@@ -10,8 +10,8 @@
  * matching a name: the principal is what you type.
  *
  * A card (CLARITY, 2026-10-12): the counts at the label's right end, the owners not linked yet first, each with the
- * one control that resolves it. The Organization section's "Needs you" counts the same owners and brings a person
- * here (`settings-owners`); a link or an unlink here is announced, so that count follows.
+ * one control that resolves it. The Organization section's "Owners to link" (and the one Needs you list) holds the
+ * same owners and brings a person here (`settings-owners`); a link or an unlink here is announced, so it follows.
  */
 import { useCallback, useEffect, useState } from "react";
 import { linkOwner, listOwners, unlinkOwner, type OwnerEntry } from "@/lib/api";

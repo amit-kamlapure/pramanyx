@@ -189,3 +189,85 @@ def test_a_formula_in_brackets_and_a_metric_written_as_parts_are_found_in_an_ans
     ratio = NS(name="r", label="Ratio", sql="SELECT (SUM(a)) / (SUM(b)) FROM t", wrong_usage_examples=[])
     assert check_metric_enforcement("Ratio?", "SELECT SUM(a) / SUM(b) FROM t", [ratio])[0]["status"] == "drift", \
         "brackets that are not around the whole stay"
+
+
+# ── a form its owners warned against: an identifier their warning names, said in their words ──────────────────────
+# Audit 2026-12-08 (theLook Q7, LuxExperience Q4; the owner's screenshot of conversation j5cb63gblf9l0er036ev6l): the
+# answer said "a metric is computed in a form its owners warned against" on SQL that was the approved form, and on a
+# person's own correction. Every ≥3-letter word of the owners' prose was read as a "column" and matched as a substring of
+# the statement — "cancelled" in the warning matched the `'Cancelled'` of the very filter the warning asks for, and
+# "rate" matched the statement's own alias.
+
+_THELOOK_RETURN_WARNINGS = [
+    "Reading it over a population that still contains cancelled lines: a cancelled line never shipped, so it was never "
+    "eligible to be returned, and leaving it in the denominator understates the rate. Filter cancellations out of the "
+    "population first — the formula cannot, because not every warehouse marks them the same way.",
+    "Counting return ROWS rather than returned lines: one returned line can carry several rows in a returns table, "
+    "which inflates the numerator.",
+    "Reading a period's rate without its lag: a line sold on the last day of the period has not had time to be "
+    "returned, so a recent window always reads low until the return window closes.",
+]
+
+
+def _thelook_return_rate():
+    return SimpleNamespace(
+        name="return_rate", label="Return rate", status="approved",
+        sql="SELECT SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0) AS return_rate "
+            "FROM order_items",
+        wrong_usage_examples=list(_THELOOK_RETURN_WARNINGS))
+
+
+def test_the_owners_prose_is_not_a_column_and_the_correction_it_asks_for_is_no_warned_form():
+    from pramanyx.semantic.enforcement import warned_forms
+    corrected = ("SELECT __metric__return_rate AS return_rate FROM (SELECT SUM(CASE WHEN (NOT t0.returned_at IS NULL AND "
+                 "CAST(t0.returned_at AS DATE) < CAST('2026-12-09' AS DATE)) THEN 1.0 ELSE 0.0 END) / NULLIF(SUM(CASE "
+                 "WHEN t0.status <> 'Cancelled' THEN 1 ELSE 0 END), 0) AS __metric__return_rate FROM order_items AS t0 "
+                 "LIMIT 1000) AS governed")
+    m = _thelook_return_rate()
+    [v] = check_metric_enforcement("What is our item return rate? — Order Line", corrected, [m])
+    assert v["status"] == "drift" and v["detail"] == "did not use the governed formula" and "warning" not in v
+    assert warned_forms("What is our item return rate? — Order Line", corrected, [m]) == []
+    # a model's own spelling of the rate, aliased `item_return_rate`, is not a warned form either
+    model = ("SELECT SUM(CASE WHEN returned_at IS NOT NULL THEN 1 ELSE 0 END) / COUNT(*) AS item_return_rate "
+             "FROM order_items")
+    assert warned_forms("What is our item return rate?", model, [m]) == []
+
+
+def test_the_metric_the_question_names_most_specifically_is_the_one_judged():
+    """LuxExperience Q4: "Item return rate by platform" ran the approved `item_return_rate` verbatim and was told it read
+    `return_rate`'s warnings — the check was handed the warned metrics alone, so it never saw the one asked for."""
+    from pramanyx.semantic.enforcement import warned_forms
+    item = SimpleNamespace(
+        name="item_return_rate", label="Item Return Rate", status="approved",
+        sql="SELECT SUM(CASE WHEN r.return_date IS NOT NULL THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(*), 0) AS "
+            "item_return_rate FROM order_items oi LEFT JOIN returns r ON r.order_item_id = oi.order_item_id",
+        wrong_usage_examples=[])   # theLook's shape: the metric asked for carries no warnings of its own
+    ret = SimpleNamespace(
+        name="return_rate", label="Return rate", status="approved",
+        sql="SELECT SUM(CASE WHEN NOT return_date IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0) FROM returns",
+        wrong_usage_examples=["Reading refunds as returns: refund_amount is money, a return is goods."])
+    answer = ("SELECT o.platform, SUM(CASE WHEN r.return_date IS NOT NULL THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(*), 0) "
+              "AS item_return_rate, SUM(r.refund_amount) AS refunded FROM order_items oi JOIN orders o "
+              "ON o.order_id = oi.order_id LEFT JOIN returns r ON r.order_item_id = oi.order_item_id GROUP BY o.platform")
+    q = "Item return rate by platform this year"
+    assert {v["metric"] for v in check_metric_enforcement(q, answer, [item, ret])} == {"item_return_rate"}
+    assert warned_forms(q, answer, [item, ret]) == []
+    # handed `return_rate` alone (the old call), its warning WOULD be read into an answer it was never asked for
+    assert [v["metric"] for v in warned_forms(q, answer, [ret])] == ["return_rate"]
+
+
+def test_a_real_warned_form_is_said_with_the_warning_whole():
+    from pramanyx.semantic.enforcement import warned_form_said, warned_forms
+    long_tail = " ".join(["the line grain diverges from order totals"] * 12)
+    rev = SimpleNamespace(name="revenue", label="Revenue", status="approved", sql="SUM(total_amount)",
+                          wrong_usage_examples=[f"SUM(order_items.line_total) — {long_tail}."])
+    sql = "SELECT SUM(oi.line_total) AS revenue FROM order_items oi"
+    [v] = warned_forms("total revenue", sql, [rev])
+    assert v["detail"] == "used a non-governed form (references order_items)" or "line_total" in v["detail"]
+    said = warned_form_said([v], [rev])
+    assert said.startswith("Revenue is computed in a form its owners warned against — they wrote: “SUM(order_items.")
+    assert said.endswith("order totals.”"), "quoted whole, never cut mid-sentence"
+    # a string literal is a value, never the column a warning names
+    off_formula = "SELECT SUM(amount) FROM orders WHERE note <> 'line_total'"
+    assert check_metric_enforcement("total revenue", off_formula, [rev])[0]["status"] == "drift"
+    assert warned_forms("total revenue", off_formula, [rev]) == []

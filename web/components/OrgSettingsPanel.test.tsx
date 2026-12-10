@@ -85,31 +85,35 @@ describe("Settings ▸ Organization", () => {
     expect(screen.getByTestId("fig-budget")).toHaveTextContent("no monthly cap");
   });
 
-  it("puts an owner nobody can reach under Needs you, with the button that goes to its Link box", async () => {
+  // Audit R9: the one Needs you list carries an unresolved owner; this page keeps no "Needs you" box of its own — the
+  // owner is under a plain heading in the page's words, drawn only when one is unresolved.
+  it("puts an owner nobody can reach under Owners to link, with the button that goes to its Link box", async () => {
     render(<OrgSettingsPanel />);
     const row = await screen.findByTestId("needs-owners");
-    expect(screen.getByTestId("org-needs")).toHaveAttribute("data-waiting", "true");
+    expect(screen.getByTestId("org-needs")).toHaveAccessibleName("Owners to link");
+    expect(screen.getByTestId("org-needs")).toHaveTextContent("Owners to link");
+    expect(document.querySelector('section[aria-label="Needs you"]')).toBeNull();
     expect(row).toHaveTextContent("1 owner is unresolved");
     expect(row).toHaveTextContent("Revenue team · 2 metrics");
     expect(within(row).getByRole("button", { name: "Link" })).toBeInTheDocument();
   });
 
-  it("says nothing needs you when every owner is reachable, and follows a link made in the owners' panel", async () => {
+  it("draws no section when every owner is reachable, and follows a link made in the owners' panel", async () => {
     render(<OrgSettingsPanel />);
     await screen.findByTestId("needs-owners");
     api.listOwners.mockResolvedValue({ owners: [{ ...unresolved, resolved: true, how: "linked", principal: "user:ana@corp" }, reachable], links: [] });
     await act(async () => { window.dispatchEvent(new Event(OWNERS_CHANGED)); });
     await waitFor(() => expect(screen.queryByTestId("needs-owners")).toBeNull());
-    expect(screen.getByTestId("org-needs")).toHaveAttribute("data-waiting", "false");
-    expect(screen.getByTestId("org-needs")).toHaveTextContent("Nothing needs you · every owner the declarations name is reachable");
+    expect(screen.queryByTestId("org-needs")).toBeNull();
     expect(value("fig-owners")).toHaveTextContent("2 of 2");
+    expect(screen.getByTestId("fig-owners")).toHaveTextContent("every owner reachable");
   });
 
   it("says the owners could not be read, rather than that nobody is unresolved", async () => {
     api.listOwners.mockRejectedValue(new Error("listOwners failed: 500"));
     render(<OrgSettingsPanel />);
     await waitFor(() => expect(screen.getByTestId("fig-owners")).toHaveTextContent("could not be read"));
-    expect(screen.getByTestId("org-needs")).toHaveTextContent("the owners could not be read");
+    expect(screen.queryByTestId("org-needs")).toBeNull();   // said on the figure, never as "nothing is unresolved"
   });
 
   // Audit R11 — Save sends only what the person changed, with what the page showed for it, so a field another admin
