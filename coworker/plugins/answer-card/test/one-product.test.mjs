@@ -70,5 +70,9 @@ test("a deep run shows its stages and its wrap-up in the conversation while it r
   assert.doesNotMatch(client, /props\.phase !== "result" \? h\(AnswerNow/, "the wrap-up is never a row of the work");
   assert.match(client, /h\(AnswerNow, \{ question, investigation: run\.id \}\)\);\n[^]*?createPortal\(panel, place\) : null/,
     "the live panel holds the wrap-up, drawn under the running line and nowhere else");
-  assert.match(client, /running\.insertAdjacentElement\("afterend", host\)/, "its place is after the shell's running line");
+  assert.match(client, /running\.insertAdjacentElement\("afterend", livePlace\)/, "its place is after the shell's running line");
+  // two cards each putting their own place straight after the line moved each other for ever: the page hung (2026-12-10)
+  assert.match(client, /^let livePlace = null;$/m, "one place, shared by every card");
+  assert.match(client, /DOCUMENT_POSITION_FOLLOWING\);\n\s+if \(!placed\)/, "a place already after the line is left there");
+  assert.match(client, /if \(!run \|\| !owns\) return null;/, "a run read by two cards is drawn once");
 });

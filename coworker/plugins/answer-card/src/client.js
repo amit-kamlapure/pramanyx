@@ -395,7 +395,8 @@ export function LiveDeep({ question, investigation = "" }) {
     return () => { live = false; if (timer !== null) clearTimeout(timer); };
   }, [question, investigation]);
   const place = useRunningPlace();
-  if (!run) return null;
+  const owns = useOwnsRun(run?.id || "");
+  if (!run || !owns) return null;
   const panel = h("div", { "data-pramanyx-live-deep": "", style: { display: "flex", flexDirection: "column", gap: 6, padding: "8px 0 10px", fontSize: 13 } },
     h("div", { style: { fontWeight: 600 } }, run.queued ? "A deep analysis, waiting for a free slot" : "Running a deep analysis",
       run.ran ? h("span", { style: { ...quiet, fontWeight: 400 } }, ` · ${run.ran}`) : null),
@@ -410,29 +411,58 @@ export function LiveDeep({ question, investigation = "" }) {
 }
 
 /** The place in the conversation under the shell's running line — outside the turn's work, which stays folded — kept
- *  for as long as the run is: put back if the shell draws the line again, taken away when it goes. */
+ *  for as long as the run is: put back if the shell draws the line again, taken away when it goes. ONE place, shared by
+ *  every card that asks for it: a run's call and the reads that wait on it each draw a card, and two places each
+ *  putting itself straight after the line moved each other for ever (2026-12-10, the coworker's page hung). */
+let livePlace = null;
+let livePlaceUsers = 0;
 function useRunningPlace() {
   const [place, setPlace] = useState(null);
   useEffect(() => {
-    let host = null;
+    livePlaceUsers += 1;
     const tend = () => {
       const running = document.querySelector("[data-chat-running]:not([data-holding])");
       if (!running) {
-        if (host) { host.remove(); host = null; setPlace(null); }
+        if (livePlace) { livePlace.remove(); livePlace = null; }
+        setPlace(null);
         return;
       }
-      if (host && host.isConnected && host.previousElementSibling === running) return;
-      host = host || document.createElement("div");
-      host.setAttribute("data-pramanyx-live-place", "");
-      running.insertAdjacentElement("afterend", host);
-      setPlace(host);
+      // already after the line, in its parent: left where it is, whatever the shell draws between
+      const placed = livePlace && livePlace.isConnected && livePlace.parentElement === running.parentElement
+        && (running.compareDocumentPosition(livePlace) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (!placed) {
+        livePlace = livePlace || document.createElement("div");
+        livePlace.setAttribute("data-pramanyx-live-place", "");
+        running.insertAdjacentElement("afterend", livePlace);
+      }
+      setPlace((was) => (was === livePlace ? was : livePlace));
     };
-    const watch = new MutationObserver(tend);
+    let timer = null;
+    const watch = new MutationObserver(() => { if (timer === null) timer = setTimeout(() => { timer = null; tend(); }, 150); });
     watch.observe(document.body, { childList: true, subtree: true });
     tend();
-    return () => { watch.disconnect(); host?.remove(); };
+    return () => {
+      watch.disconnect();
+      if (timer !== null) clearTimeout(timer);
+      livePlaceUsers -= 1;
+      if (!livePlaceUsers && livePlace) { livePlace.remove(); livePlace = null; }
+    };
   }, []);
   return place;
+}
+
+/** The one card that draws a run while it runs: the first to show it, so a run read by two cards is drawn once. */
+const liveOwners = new Map();
+function useOwnsRun(id) {
+  const me = useRef({});
+  const [owns, setOwns] = useState(false);
+  useEffect(() => {
+    if (!id) { setOwns(false); return undefined; }
+    if (!liveOwners.has(id)) liveOwners.set(id, me.current);
+    setOwns(liveOwners.get(id) === me.current);
+    return () => { if (liveOwners.get(id) === me.current) liveOwners.delete(id); };
+  }, [id]);
+  return owns;
 }
 
 /** What an analysis answered early says, under it. */
