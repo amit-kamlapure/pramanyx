@@ -14,7 +14,7 @@
  * which is precisely why a resolved chart cannot be persisted.
  */
 
-import { cleanLabel, detectGranularity, fmtDate, type DateFormat } from "@/lib/format";
+import { cleanLabel, detectGranularity, fmtDate, monthsAsDates, type DateFormat } from "@/lib/format";
 import { currencySymbol, effectiveCurrencySymbol, isMoneyColumn } from "@/lib/orgSettings";
 import { classifyColumns, isIdLike, isNumberPeriod, isNumeric, isPriorPeriodCol, isUngraphableGrid, percentRates, plottedMeasures,
          tooFewToCompare, uniqueLabelBand, CHANGE_METRIC_COL, HORIZONTAL_MAX_CATS, PERCENT_CHANGE_COL,
@@ -271,14 +271,16 @@ export function resolveVegaSpec(args: ResolveSpecArgs): ResolvedSpec | null {
 }
 
 function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
-  const { columns, rows, chartType, format, xTitle, yTitle, showLabels = false, title, orient,
+  const { columns, rows: given, chartType, format, xTitle, yTitle, showLabels = false, title, orient,
           transform, exhibit: exhibitRaw, columnUnits, measure: chosenMeasure, dateFormat = null } = args;
   const opts: ChartOptions = args.options ?? {};
   const topN = typeof opts.top === "number" && opts.top > 0 ? Math.floor(opts.top) : 0;
   // Fail-open on a malformed spec: a bad exhibit costs its semantics, never the chart —
   // the same contract the ECharts resolver held.
   const exhibit = sanitizeExhibit(exhibitRaw as Parameters<typeof sanitizeExhibit>[0]);
-  if (!rows?.length || !columns?.length) return null;
+  if (!given?.length || !columns?.length) return null;
+  // a period written as a month ("November 2026") is that month's first day, so it is drawn at the month's grain
+  const rows = monthsAsDates(given);
 
   const hint = String(chartType ?? "auto").toLowerCase();
   if (hint === "none") return null;

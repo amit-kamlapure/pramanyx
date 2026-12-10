@@ -600,6 +600,31 @@ const monthNo = (m: string) => ["jan", "feb", "mar", "apr", "may", "jun", "jul",
   .indexOf(m.slice(0, 3).toLowerCase()) + 1;
 const two = (n: number | string) => String(n).padStart(2, "0");
 
+/** A month written in words with its year: "November 2026", "Nov 2026", "Sept. 2025". */
+const MONTH_YEAR = new RegExp(`^${MONTH_WORD}\\s+(\\d{4})$`, "i");
+
+/**
+ * Each column whose every value is a month written in words ("November 2026") as that month's first day ("2026-11-01"),
+ * so a chart reads it as a date at the month's grain. A deep run's `period` column held "October 2026" and "November
+ * 2026": nothing read a grain from those words, so the axis took a day's ticks with a month's labels and said "Oct 2026"
+ * seventeen times, and the browser read each as local midnight — November's point landed on 31 October (run 66d1a99a,
+ * 2026-12-10). Rows are returned as given when no column is one.
+ */
+export function monthsAsDates(rows: unknown[][]): unknown[][] {
+  const width = Math.max(0, ...rows.map((r) => r.length));
+  const months: number[] = [];
+  for (let c = 0; c < width; c++) {
+    const vals = rows.map((r) => r[c]).filter((v) => v !== null && v !== undefined && String(v).trim() !== "");
+    if (vals.length && vals.every((v) => typeof v === "string" && MONTH_YEAR.test(v.trim()))) months.push(c);
+  }
+  if (!months.length) return rows;
+  return rows.map((r) => r.map((v, c) => {
+    if (!months.includes(c) || typeof v !== "string") return v;
+    const m = v.trim().match(MONTH_YEAR);
+    return m ? `${m[2]}-${two(monthNo(m[1]))}-01` : v;
+  }));
+}
+
 /** The days and months a text names in full: "March 5, 2026", "5 March 2026" and "2026-03-05" as "2026-03-05";
  *  "September 2025" as "2025-09". */
 function datesNamed(text: string): Set<string> {

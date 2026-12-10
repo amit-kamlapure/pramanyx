@@ -267,6 +267,27 @@ def test_a_stored_version_one_envelope_is_brought_up_to_its_concluded_report_on_
     assert envelope_of_report(dict(CONCLUDED), question="why?")["exhibits"][0]["claim"].startswith("Mytheresa")
 
 
+def test_an_exhibit_says_what_its_columns_are_on_every_door():
+    """A finding's `column_units` ride its exhibit's chart config, as a quick answer's do, so a door that
+    draws the envelope (the coworker) writes the run's dollars with their sign — folded now, and added on
+    read to an envelope stored before (run 66d1a99a, 2026-12-10: "Value Effect 2,444.81")."""
+    from pramanyx.answer.envelope import envelope_of_report
+    units = {"delta": "currency:EUR"}
+    phases = [dict(p) for p in CONCLUDED["phases"]]
+    phases[2] = {**phases[2], "findings": [
+        {**f, "column_units": units} if f["finding_id"] == "decomp_1" else f for f in phases[2]["findings"]]}
+    rep = {**CONCLUDED, "phases": phases}
+    env = fold_frames([{"type": "answer_report", "answer_report": rep}]).model_dump()
+    assert env["exhibits"][0]["chart"]["chart_config"]["column_units"] == units
+    assert "column_units" not in env["exhibits"][1]["chart"]["chart_config"]          # a finding that says nothing
+    # stored before the units rode it: added on read, from the finding of the same columns; nothing written
+    old = fold_frames([{"type": "answer_report", "answer_report": CONCLUDED}]).model_dump()
+    stored = {**rep, "envelope": old}
+    read = envelope_of_report(stored)
+    assert read["exhibits"][0]["chart"]["chart_config"]["column_units"] == units
+    assert "column_units" not in stored["envelope"]["exhibits"][0]["chart"]["chart_config"]
+
+
 def test_the_export_of_a_run_stored_before_p6_reads_in_the_canvas_order():
     from pramanyx.export.document import build_export_doc
     v1 = fold_frames([{"type": "answer_report", "answer_report": {k: v for k, v in CONCLUDED.items() if k not in ("figures", "exhibits", "gaps")}}]).model_dump()

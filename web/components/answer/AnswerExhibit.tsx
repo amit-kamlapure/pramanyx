@@ -13,6 +13,7 @@ import { Chip, ROW, RULE } from "@/components/clarity/kit";
 import { FindingFigures, isOneRecord } from "@/components/FindingFigures";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { measureUnits } from "@/lib/columnUnits";
 import { deriveFigureSource } from "@/lib/figureSource";
 
 /** Open the right-side Source-data drawer (data + SQL + Query Builder) for a result. */
@@ -92,7 +93,8 @@ export function caveatChip(text: string) {
 
 /** The one grid slot of an exhibit — today the result table; the one line the grid consolidation changes. */
 function ExhibitGrid({ finding }: { finding: ExhibitFinding }) {
-  return <SqlResultTable columns={finding.columns} rows={finding.rows as unknown[][]} maxHeight={280} columnUnits={finding.column_units} />;
+  return <SqlResultTable columns={finding.columns} rows={finding.rows as unknown[][]} maxHeight={280}
+                         columnUnits={measureUnits(finding.columns, finding.column_units)} />;
 }
 
 export function Exhibit({ n, finding, claim, answer, onShowSource }: {
@@ -108,6 +110,8 @@ export function Exhibit({ n, finding, claim, answer, onShowSource }: {
   const oneRecord = hasData && !hasChart && isOneRecord(finding.columns, finding.rows as unknown[][]);
   const source = deriveFigureSource(finding.sql, finding.columns, finding.rows as unknown[][], finding.row_count);
   const caption = claim.trim() || finding.title;
+  // each change of the measure in the measure's unit — the chart, the figures and the table read the same map
+  const units = measureUnits(finding.columns, finding.column_units);
   return (
     <div className="aug-hover-frame flex flex-col gap-2 pt-3" style={RULE} data-testid={`exhibit-${finding.finding_id}`}>
       <div style={{ ...ROW, alignItems: "baseline" }}>
@@ -121,10 +125,10 @@ export function Exhibit({ n, finding, claim, answer, onShowSource }: {
       </div>
       {hasChart && (
         <ResultChartCard columns={finding.columns} rows={finding.rows as unknown[][]} title={caption}
-                         chartType={finding.chart_type} chartConfig={finding.chart_config} columnUnits={finding.column_units}
+                         chartType={finding.chart_type} chartConfig={finding.chart_config} columnUnits={units}
                          exhibit={finding.exhibit} defaultShowLabels onViewChange={setCardView} />
       )}
-      {oneRecord && <FindingFigures columns={finding.columns} row={finding.rows[0] as unknown[]} answer={answer} />}
+      {oneRecord && <FindingFigures columns={finding.columns} row={finding.rows[0] as unknown[]} answer={answer} units={units} />}
       {warning && <div className="aug-fs-xs text-zinc-400 leading-relaxed">⚠ {warning}</div>}
       {finding.error && <p className="aug-text-xs text-red-400 font-mono">{finding.error}</p>}
       {hasData && (
