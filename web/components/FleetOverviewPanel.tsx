@@ -426,7 +426,11 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
                     {pct(pricedShare)} of calls priced
                   </Chip>
                 )}
-                <span>{compactNumber(tiles.tokens.total)} tokens</span>
+                {/* One number per word (audit R11): the calls' own tokens beside the calls — the reading the lists below
+                    are drawn from. Run-reported tokens (a different total) sat here beside the call count. */}
+                {usage
+                  ? <span data-testid="ao-spend-tokens">{compactNumber(usage.tokens)} tokens</span>
+                  : <span data-testid="ao-spend-tokens">{compactNumber(tiles.tokens.total)} tokens reported by runs</span>}
                 {usage && <span data-testid="ao-spend-calls" style={NUM}>· {countNoun(usage.calls, "call")}</span>}
                 {usage && usage.fallback.rate != null && (
                   <span data-testid="ao-fallback" style={{ ...NUM, color: usage.fallback.fell_back > 0 ? "var(--amb4)" : undefined }}
@@ -452,7 +456,8 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
                 denominator: `${formatCount(calls)} model calls`,
                 coverage: calls ? `${pct(pricedShare)} priced` : "no calls in this range",
                 facts: [
-                  ["Tokens", `${compactNumber(tiles.tokens.total)} from ${countNoun(tiles.tokens.metered_runs, "run")} that reported usage`],
+                  ...(usage ? [["Tokens", `${compactNumber(usage.tokens)} across ${countNoun(usage.calls, "model call")} — the figure above`]] as Array<[string, string]> : []),
+                  ["Tokens reported by runs", `${compactNumber(tiles.tokens.total)} from ${countNoun(tiles.tokens.metered_runs, "run")} that reported usage — a run's own count, so it differs from the calls'`],
                   ["Runs that reported no usage", `${formatCount(unmetered)} — unknown, not zero`],
                   ...(usage ? [
                     ["Calls that reported no usage", `${formatCount(usage.calls_without_usage)} of ${formatCount(usage.calls)}`

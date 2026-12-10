@@ -307,3 +307,17 @@ def test_a_withheld_card_is_said_on_the_return_page_and_on_the_catalog(client, m
     save_connection(conn)
     google = next(p for p in client.get("/integrations/catalog").json()["providers"] if p["id"] == "google")
     assert google["withheld_products"] == ["Google Drive comments"]
+
+
+def test_the_whole_roster_says_a_grant_google_refused_to_renew(client):
+    """Audit R11 (2026-12-10): with no grant named the roster said Gmail was "ready" while the person's only Google
+    grant had expired and needed reconnecting. A person with no grant still reads the catalog."""
+    rows = client.get("/integrations/operations").json()["operations"]
+    assert next(r for r in rows if r["id"] == "gmail.messages.list")["availability"] == "ready"
+    store.save_connection(Connection(id="ic_expired", provider="google", user_id="", account="ops@example.com",
+                                     scopes="https://www.googleapis.com/auth/gmail.readonly", status="needs_reconnect"))
+    rows = client.get("/integrations/operations").json()["operations"]
+    gmail = next(r for r in rows if r["id"] == "gmail.messages.list")
+    assert gmail["availability"] == "needs_setup"
+    assert "ops@example.com" in gmail["reason"] and "reconnect it under Integrations" in gmail["reason"]
+    assert next(r for r in rows if r["provider"] == "slack")["availability"] == "ready", "another provider's stands"

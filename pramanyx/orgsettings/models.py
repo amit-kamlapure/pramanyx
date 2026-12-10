@@ -134,10 +134,13 @@ class OrgSettings(BaseModel):
     # governance posture. They were flags; an admin sets them here. Unset (None) reads the environment variable of the
     # flag each replaced (`pramanyx.orgsettings.allows`), so an install that ran one that way keeps it until an admin
     # decides; set, the setting is the answer.
+    # Audit R11 (2026-12-10): named for what it does. Nothing sends the document to another install — there is no
+    # transport; the setting lets this install's summary statistics be exported (`POST /ledger/v1/aggregates/export`),
+    # for a person to pass on. It was labelled "Share … with other installs", which shared with nobody.
     share_aggregates: Optional[bool] = Field(
         default=None,
-        description="Share summary statistics with other installs — how often packs' claims held, never names, ids "
-                    "or values. Off by default.",
+        description="Allow exporting this install's summary statistics — how often packs' claims held, never names, "
+                    "ids or values. Nothing sends them anywhere: the export is read here, by a person. Off by default.",
     )
     outside_row_model: Optional[bool] = Field(
         default=None,
@@ -211,6 +214,15 @@ class OrgSettings(BaseModel):
     hindsight_url: str = Field(
         default="http://127.0.0.1:8888",
         description="Where the Hindsight service answers, read when coworker_memory_hindsight is on.",
+    )
+
+    #: Who answered each of the choices above, and when (audit R11, 2026-12-10) — Settings says "On — chosen by … on …".
+    #: Written by the server when a choice is saved, never by a client: a body that carries it is ignored. A choice
+    #: returned to the install's default (``None``) drops its entry.
+    allows_chosen: dict[str, dict[str, str]] = Field(
+        default_factory=dict,
+        description="Server-kept: for each of what the organisation allows that an admin answered, who answered it "
+                    "and when ({by, at}). Ignored on a write.",
     )
 
     # 2026-11-17 (the coworker as a two-way door, maps) — `pramanyx/orgsettings/base_map.py`. The answer's points and

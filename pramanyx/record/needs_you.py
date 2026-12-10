@@ -144,7 +144,9 @@ def waiting(*, sweep: bool, scan: int) -> dict:
             inv = (ev.get("payload") or {}).get("investigation_id")
             if inv and inv not in paused_at:
                 paused_at[inv] = ev["at"]
-        for inv in list_investigations(limit=200):
+        # Every paused deep run, read by its status in the query — not the newest 200 runs filtered here, which left
+        # one paused since July off the list and the tile at 0 (audit R11, 2026-12-10).
+        for inv in list_investigations(limit=scan, kind="investigation", status="paused"):
             if inv.get("status") != "paused":
                 continue
             paused_count += 1

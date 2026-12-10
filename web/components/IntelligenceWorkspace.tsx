@@ -62,7 +62,7 @@ function Icon({ name, size = 14, color = "currentColor" }: { name: string; size?
   );
 }
 
-export type IntelLayer = "briefing" | "dashboards" | "hub" | "ontology" | "graph" | "evidence" | "memory" | "kinetic";
+export type IntelLayer = "briefing" | "dashboards" | "hub" | "ontology" | "graph" | "evidence" | "memory" | "actions";
 
 const LAYERS: WorkspaceLayer<IntelLayer>[] = [
   { id: "briefing", icon: "brief",   label: "Briefing", blurb: "Cross-domain synthesis" },
@@ -70,7 +70,7 @@ const LAYERS: WorkspaceLayer<IntelLayer>[] = [
   { id: "ontology", icon: "node",    label: "Ontology", blurb: "Object model & relationships" },
   { id: "evidence", icon: "check",   label: "Evidence", blurb: "Claim ledger & feedback" },
   { id: "memory",   icon: "memory",  label: "Memory",   blurb: "What the closed loop has learned" },
-  { id: "kinetic",  icon: "spark",   label: "Actions",  blurb: "Declared actions & overlay edits" },
+  { id: "actions",  icon: "spark",   label: "Actions",  blurb: "Declared actions & overlay edits" },
 ];
 
 // The connection knowledge graph was a layer of its own (Wave C4) until 2026-11-26: it is the Ontology's Relationships now
@@ -299,7 +299,7 @@ export function IntelligenceWorkspace({ connectionId, onInvestigate, layer, onLa
         if (id === "hub")      return <ProfileLayer connectionId={connectionId} canvasId={canvasId} schema={schema} workspaceId={workspaceId} />;
         if (id === "evidence") return <EvidencePanel connectionId={connectionId} canvasId={canvasId} onInvestigate={askAgent} />;
         if (id === "memory")   return <MemoryPanel connId={connectionId} />;
-        return <DeclaredActionsPanel connectionId={connectionId} />; // "kinetic"
+        return <DeclaredActionsPanel connectionId={connectionId} />; // "actions"
       }}
     />
   );

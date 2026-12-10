@@ -115,10 +115,62 @@ def data_currency(conn_id: str, schema: Optional[str] = None, *, inferred: str =
     held = dict(((get_connection_settings(conn_id) or {}).get(CURRENCIES_KEY) or {}).get(key) or {})
     inferred = (inferred or "").strip().upper()
     code = str(held.get("code") or "").strip().upper()
+    try:
+        from pramanyx.workspace.context import current_workspace_id
+        reporting = effective_settings(current_workspace_id()).currency_code
+    except Exception as exc:  # noqa: BLE001 — the organisation's currency unread is said as unset, never guessed
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the reporting currency could not be read", counter="orgsettings.currency.reporting")
+        reporting = ""
     return {"connection_id": conn_id, "schema_name": schema, "code": code,
             "status": "confirmed" if code else ("inferred" if inferred else "unknown"),
             "inferred": inferred, "profile_confidence": profile_confidence,
-            "confirmed_by": str(held.get("by") or ""), "confirmed_at": str(held.get("at") or "")}
+            "confirmed_by": str(held.get("by") or ""), "confirmed_at": str(held.get("at") or ""),
+            # One currency, said the same everywhere (audit R11, 2026-12-10): the organisation's reporting currency
+            # beside the data's, and the sentence Settings, the Business profile and an answer all say.
+            "reporting": reporting, "said": not_converted(code, reporting, why="the organisation reports in")}
+
+
+#: Nothing in this tree converts currency (see ``OrgSettings.currency_code``); a rate a person could set would be read
+#: here. Until one exists every currency other than the data's is one there is no rate for.
+def exchange_rate(from_code: str, to_code: str) -> Optional[float]:
+    """The rate from one currency to another a person set, or None — today always None: no rate store exists."""
+    return None
+
+
+def not_converted(data_code: str, wanted: str, *, why: str) -> str:
+    """The one sentence for a figure shown in its data's currency when another was wanted (audit R11, 2026-12-10):
+    "Shown in USD, the data's currency, not EUR: no EUR rate is set, so nothing was converted (the organisation reports
+    in EUR)." ``why`` names who wanted it — "the organisation reports in", "you asked for". '' when there is nothing
+    to say: no data currency confirmed, none wanted, the same one, or a rate exists."""
+    data_code, wanted = (data_code or "").strip().upper(), (wanted or "").strip().upper()
+    if not data_code or not wanted or data_code == wanted or exchange_rate(data_code, wanted) is not None:
+        return ""
+    # The chip on an answer shows the clause before the colon (`caveatChip`), so the fact leads it.
+    return (f"Shown in {data_code}, the data's currency, not {wanted}: no {wanted} rate is set, so nothing was "
+            f"converted ({why} {wanted}).")
+
+
+#: A currency a person names in words — "show revenue in euros", "in EUR", "€" — read as its code. Only a code or
+#: a word for a currency: an amount ("€12") is a figure, not a request.
+_CURRENCY_WORDS: dict[str, str] = {
+    "euro": "EUR", "euros": "EUR", "eur": "EUR", "€": "EUR",
+    "dollar": "USD", "dollars": "USD", "usd": "USD", "us dollars": "USD",
+    "sterling": "GBP", "gbp": "GBP", "£": "GBP",
+    "yen": "JPY", "jpy": "JPY", "rupee": "INR", "rupees": "INR", "inr": "INR", "₹": "INR",
+    "franc": "CHF", "francs": "CHF", "chf": "CHF", "reais": "BRL", "brl": "BRL",
+    "aud": "AUD", "cad": "CAD", "sgd": "SGD", "cny": "CNY", "yuan": "CNY", "zar": "ZAR", "rand": "ZAR",
+}
+_ASKED_IN = re.compile(r"(?i)\b(?:in|into|as|to)\s+(us dollars|[a-z]{3,9}|[€£₹])(?=[\s.,;:!?)]|$)")
+
+
+def currency_asked(text: str) -> str:
+    """The currency a person's words ask figures to be shown in — "show revenue in EUR", "in euros" — as a code, or ""."""
+    for m in _ASKED_IN.finditer(text or ""):
+        code = _CURRENCY_WORDS.get(m.group(1).lower())
+        if code:
+            return code
+    return ""
 
 
 def figure_currency(conn_id: str, schema: Optional[str] = None) -> str:

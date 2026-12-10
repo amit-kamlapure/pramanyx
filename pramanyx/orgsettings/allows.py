@@ -5,6 +5,12 @@ Each is an admin's setting in the organisation settings, off by default. While a
 environment variable of the flag it replaced still answers, so an install that ran one through its env keeps it until
 an admin decides; once set, the setting is the answer and the variable is not read. A setting that replaced no flag
 lists no variable: unset reads as off.
+
+Unset is a choice a person can return to (audit R11, 2026-12-10): "Use the install's default" stores ``None``, never
+the default's value — so the variable answers again, exactly as before anyone chose. Saving an explicit ``False``
+because it looked like the default would silence a variable the install was started with, without anyone saying so.
+What is in force, and why, is :func:`allow_state` — what Settings shows for each: on or off, and whether an admin
+chose it (who, when — kept in ``OrgSettings.allows_chosen``), the former variable decides, or nobody chose.
 """
 from __future__ import annotations
 
@@ -39,6 +45,30 @@ FORMER_ENV: dict[str, tuple[str, ...]] = {
 WHERE = "Settings ▸ Organization ▸ What Pramanyx may do"
 
 
+def _env_on(setting: str) -> str:
+    """The former flag's variable that turns ``setting`` on in this process's environment, or ""."""
+    return next((var for var in FORMER_ENV[setting]
+                 if os.getenv(var, "").strip().lower() in ("1", "true", "yes", "on")), "")
+
+
+def allow_state(setting: str, stored=None) -> dict:
+    """What is in force for ``setting`` and why — ``{allowed, set, source, variable, chosen_by, chosen_at}``. ``source``
+    is ``chosen`` (an admin's answer; who and when, when it was kept), ``environment`` (unset, and the former flag's
+    ``variable`` is on in this install's environment) or ``default`` (unset, nobody chose: off)."""
+    from pramanyx.orgsettings.store import load_org_settings
+    if setting not in FORMER_ENV:
+        raise KeyError(f"unknown organisation setting {setting!r}")
+    stored = stored if stored is not None else load_org_settings()
+    value = getattr(stored, setting)
+    who = dict((getattr(stored, "allows_chosen", None) or {}).get(setting) or {})
+    if value is not None:
+        return {"allowed": bool(value), "set": True, "source": "chosen", "variable": "",
+                "chosen_by": str(who.get("by") or ""), "chosen_at": str(who.get("at") or "")}
+    var = _env_on(setting)
+    return {"allowed": bool(var), "set": False, "source": "environment" if var else "default", "variable": var,
+            "chosen_by": "", "chosen_at": ""}
+
+
 def allows(setting: str) -> bool:
     """Whether the organisation allows ``setting`` — its admin's answer, or while unset the former flag's variable."""
     from pramanyx.orgsettings.store import load_org_settings
@@ -47,4 +77,4 @@ def allows(setting: str) -> bool:
     value = getattr(load_org_settings(), setting)
     if value is not None:
         return bool(value)
-    return any(os.getenv(var, "").strip().lower() in ("1", "true", "yes", "on") for var in FORMER_ENV[setting])
+    return bool(_env_on(setting))

@@ -613,7 +613,7 @@ BASELINE: dict[str, int] = {
     # nine comments that still said cockpit for a dashboard.
     # 966 → 927 (2026-10-28, ROADMAP §3.65): the dashboard flags were made unconditional — their nine `cockpit.*` aliases,
     # their nine `PRAMANYX_COCKPIT_*` variables and the off paths that said the word went with them.
-    "cockpit": 890,
+    "cockpit": 889,  # 890 → 889 on 2026-12-10 (R11): a decision filed under the old name reads "Dashboard:".
     "control_room": 25,
     # 2026-11-11: 4 → 0, by the same cleanup.
     "copilotkit": 0,
@@ -686,7 +686,7 @@ BASELINE: dict[str, int] = {
     # 2026-09-06: 348 → 347. SP-1/SP-3 leftovers: the inbox's four accept bodies now
     # share ONE lazy import of the executor's result type (`_executor_result`), so
     # two new accept kinds arrived while the count still fell by one.
-    "kinetic": 315,   # 316 → 315 on 2026-12-09 (R9): Agent Ops Overview's own Needs-you box went. Lowered 2026-09-15: SP-9 hoisted the route prefix onto the router; 319 → 316 on 2026-10-13:
+    "kinetic": 312,   # 315 → 312 on 2026-12-10 (R11): the Actions layer's address is `?layer=actions`. 316 → 315 on 2026-12-09 (R9): Agent Ops Overview's own Needs-you box went. Lowered 2026-09-15: SP-9 hoisted the route prefix onto the router; 319 → 316 on 2026-10-13:
     #                   Actions, redone to CLARITY, spells the edit layer's frozen route once
                       # (spelled once, wire identical) — the ratchet's own law, applied.
                       # previously 328, lowered 2026-09-12 with ON-4's withdrawal door: its HTTP suite, the panel's

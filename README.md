@@ -23,7 +23,7 @@
     <a href="FEATURES.md"><strong>Features</strong></a>
   </p>
 
-  <a href="#the-98-second-tour"><img src="docs/readme/hero.png" width="900" alt="Pramanyx — Connect to your data. Let insights find you. The Briefing, the Business Atlas and the Semantic Layer on LuxExperience, a synthetic dataset" /></a>
+  <a href="#the-98-second-tour"><img src="docs/readme/hero.png" width="900" alt="Pramanyx — Connect to your data. Let insights find you. The Briefing, the Ontology and the Semantic Layer on LuxExperience, a synthetic dataset" /></a>
   <p><a href="#the-98-second-tour"><strong>▶ Watch the 98-second tour</strong></a> — every screen live, on synthetic data</p>
 </div>
 
@@ -60,7 +60,7 @@ Pramanyx connects to your warehouse and **keeps learning from it**. It explores 
 <sub>From a connected source to a decision whose loop closes · <a href="https://amit-kamlapure.github.io/pramanyx/how-it-works.html"><strong>▶ see how it works</strong></a>, then look under the hood, step by step</sub>
 
 <p align="center">
-  <a href="https://amit-kamlapure.github.io/pramanyx/how-it-works.html"><img src="docs/readme/how-it-works.png" width="900" alt="The Business Atlas on LuxExperience (synthetic data): zones for operations, customers, catalog, marketing, finance and commerce, with the order-to-shipment and return-to-refund journeys and each stage counted" /></a>
+  <a href="https://amit-kamlapure.github.io/pramanyx/how-it-works.html"><img src="docs/readme/how-it-works.png" width="900" alt="The Ontology on LuxExperience (synthetic data): areas for operations, customers, catalog, marketing, finance and commerce, with the order-to-shipment and return-to-refund journeys and each stage counted" /></a>
 </p>
 
 ## Quick start

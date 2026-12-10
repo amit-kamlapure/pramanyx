@@ -71,12 +71,16 @@ def _view(job: dict) -> dict:
 @router.get("/jobs")
 def list_jobs(state: Optional[str] = None, conn_id: Optional[str] = None,
               kind: Optional[str] = None, limit: int = 100,
-              range: str = "", since: str = "", until: str = ""):
+              range: str = "", since: str = "", until: str = "", workspace_id: Optional[str] = None):
     """The fleet: recent jobs (newest first), each tagged with its agent + the
     compute it spent. ``state=active`` returns only in-flight jobs. ``range`` (a named
     Agent Ops window) or ``since`` / ``until`` (ISO-8601 UTC, half-open) bound
     ``created_at`` — AO-3: a page that captions a window can ask for exactly that window
-    instead of the newest N of any age. No window named means no bound, as before."""
+    instead of the newest N of any age. No window named means no bound, as before.
+
+    ``workspace_id`` keeps the jobs on that workspace's connections — what "running" means wherever a person reads it
+    (audit R11, 2026-12-10): Now's "Running now" and the status strip read this one rule, where the strip once counted
+    running deep runs and said "No agent runs in flight" beside five running jobs."""
     if range or since or until:
         from pramanyx.obs.timeseries import resolve_window
         win = resolve_window(range, since=since, until=until)
@@ -97,6 +101,11 @@ def list_jobs(state: Optional[str] = None, conn_id: Optional[str] = None,
                                        kinds=[kind] if kind else None,
                                        since=since or None, until=until or None,
                                        limit=min(int(limit), 500))
+    if workspace_id:
+        from pramanyx.metastore import accessible_catalog_ids
+        here = accessible_catalog_ids(workspace_id)
+        if here is not None:
+            jobs = [j for j in jobs if j.get("conn_id") and j.get("conn_id") in here]
     return [_view(j) for j in jobs]
 
 

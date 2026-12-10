@@ -6,7 +6,7 @@ resolves the two for a workspace (workspace override > app default > model defau
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -32,9 +32,11 @@ def get_org_settings():
 def get_org_allows():
     """What the organisation allows Pramanyx to do (ROADMAP §3.65): each of the four settings' answer, and whether an
     admin set it — one never set answers from the variable of the flag it replaced, and the screen says so."""
-    from pramanyx.orgsettings.allows import FORMER_ENV, allows
+    from pramanyx.orgsettings.allows import FORMER_ENV, allow_state
     stored = load_org_settings()
-    return {k: {"allowed": allows(k), "set": getattr(stored, k) is not None} for k in FORMER_ENV}
+    # Audit R11 — each says what is in force and WHY: an admin's choice (who, when), the former flag's variable in this
+    # install's environment, or nobody's choice. "Off unless chosen here" was said over a choice the variable had on.
+    return {k: allow_state(k, stored) for k in FORMER_ENV}
 
 
 @router.get("/org-settings/base-map")
@@ -47,7 +49,25 @@ def get_base_map():
 
 
 class AllowChoice(BaseModel):
-    allowed: bool
+    #: ``None`` returns the choice to the install's default: unset, so the former flag's variable answers again.
+    allowed: Optional[bool]
+
+
+def _chosen_after(prev: OrgSettings, after: OrgSettings) -> dict:
+    """``allows_chosen`` for ``after``: the stored record, with who and when for each choice whose value changed, and
+    no entry for a choice returned to the install's default. A client never writes it (audit R11)."""
+    from pramanyx.orgsettings.allows import FORMER_ENV
+    from pramanyx.security.authz import caller
+    import datetime as _dt
+    kept = dict(prev.allows_chosen or {})
+    now = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+    for k in FORMER_ENV:
+        before, value = getattr(prev, k), getattr(after, k)
+        if value is None:
+            kept.pop(k, None)
+        elif value != before:
+            kept[k] = {"by": caller(), "at": now}
+    return kept
 
 
 @router.put("/org-settings/allows/{key}",
@@ -56,11 +76,14 @@ def put_org_allow(key: str, body: AllowChoice):
     """One of what the organisation allows Pramanyx to do, answered by an admin — on its own, so a question asked where
     the choice arises (the offer to read a warehouse's query history when a connection is added) does not rewrite
     every other setting. Journaled where every organisation setting is. A key that is not one of the choices is 404."""
-    from pramanyx.orgsettings.allows import FORMER_ENV, allows
+    from pramanyx.orgsettings.allows import FORMER_ENV, allow_state
     if key not in FORMER_ENV:
         raise HTTPException(status_code=404, detail=f"{key!r} is not one of what the organisation allows")
-    save_org_settings(load_org_settings().model_copy(update={key: bool(body.allowed)}))
-    return {"key": key, "allowed": allows(key), "set": True}
+    prev = load_org_settings()
+    after = prev.model_copy(update={key: None if body.allowed is None else bool(body.allowed)})
+    saved = save_org_settings(after.model_copy(update={"allows_chosen": _chosen_after(prev, after)}))
+    st = allow_state(key, saved)
+    return {"key": key, "allowed": st["allowed"], "set": st["set"]}
 
 
 @router.put("/org-settings")
@@ -73,7 +96,13 @@ def put_org_settings(settings: OrgSettings):
     curated KB on next access — "pick an industry → its intelligence is captured" without
     a manual rebuild. (Clearing the industry back to "" keeps the inferred profiles.)"""
     prev = load_org_settings()
-    saved = save_org_settings(settings)
+    saved = save_org_settings(settings.model_copy(update={"allows_chosen": _chosen_after(prev, settings)}))
+    _after_industry(prev, saved)
+    return saved.model_dump()
+
+
+def _after_industry(prev: OrgSettings, saved: OrgSettings) -> None:
+    """A newly declared industry invalidates every stored business profile, so each re-infers against it."""
     new_ind = (saved.industry or "").strip().lower()
     if new_ind and new_ind != (prev.industry or "").strip().lower():
         from pramanyx.business_profile import store as _pstore
@@ -87,7 +116,62 @@ def put_org_settings(settings: OrgSettings):
         except Exception as e:
             tolerate(e, "industry-change profile invalidation is best-effort",
                      counter="orgsettings.industry_invalidate")
-    return saved.model_dump()
+
+
+#: Kept by the server, never patched by a client.
+_SERVER_KEPT = frozenset({"allows_chosen"})
+
+
+class OrgSettingsPatch(BaseModel):
+    """What a person changed on the Settings page: each changed field's new value, and the value the page showed when
+    it was loaded (audit R11). A field whose stored value is no longer what the page showed was changed by someone else
+    meanwhile — it is refused, never overwritten."""
+    changes: dict[str, Any]
+    loaded: dict[str, Any] = {}
+
+
+class RefusedField(BaseModel):
+    key: str
+    #: What is stored now — what someone else saved since the page was loaded.
+    now: Any = None
+    #: What this page would have written.
+    yours: Any = None
+
+
+class OrgSettingsPatchOut(BaseModel):
+    settings: dict[str, Any]
+    saved: list[str]
+    refused: list[RefusedField]
+
+
+@router.patch("/org-settings", response_model=OrgSettingsPatchOut,
+              dependencies=[Depends(require_permission(Permission.ADMIN_MANAGE_ORG))])
+def patch_org_settings(body: OrgSettingsPatch):
+    """Save only what the person changed (audit R11, 2026-12-10). The Settings page used to PUT the whole document it
+    loaded, from a page that never refreshes, so a page left open quietly reverted whatever another admin (or another
+    page — the Areas, a choice made where a connection is added) saved meanwhile. Now each changed field is written
+    only if what is stored is still what the page showed (``loaded``); otherwise it is refused and said, with what is
+    stored now. The rest are saved. A field the model does not have is 422."""
+    prev = load_org_settings()
+    stored = prev.model_dump()
+    unknown = sorted(k for k in body.changes if k not in OrgSettings.model_fields or k in _SERVER_KEPT)
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"not a setting this page saves: {', '.join(unknown)}")
+    refused: list[RefusedField] = []
+    apply: dict[str, Any] = {}
+    for k, v in body.changes.items():
+        if k in body.loaded and body.loaded[k] != stored.get(k):
+            refused.append(RefusedField(key=k, now=stored.get(k), yours=v))
+        else:
+            apply[k] = v
+    try:
+        after = OrgSettings(**{**stored, **apply})
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    saved = save_org_settings(after.model_copy(update={"allows_chosen": _chosen_after(prev, after)})) if apply else prev
+    if apply:
+        _after_industry(prev, saved)
+    return OrgSettingsPatchOut(settings=saved.model_dump(), saved=sorted(apply), refused=refused)
 
 
 # ── IP-2 — the industries chosen at install ─────────────────────────────────────────

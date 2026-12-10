@@ -72,8 +72,8 @@ describe("Settings ▸ Access", () => {
     const attribution = await screen.findByTestId("needs-attribution");
     expect(within(screen.getByTestId("access-to-set-up")).getByText("Access to set up")).toBeInTheDocument();
     expect(screen.queryByText(/Needs you/)).toBeNull();
-    expect(attribution).toHaveTextContent("No recorded call carries a user");
-    expect(attribution).toHaveTextContent("Attribution starts once OIDC is configured");
+    expect(attribution).toHaveTextContent("No recorded call carries a person (2,223 recorded)");
+    expect(attribution).toHaveTextContent("0 carry one. Attribution starts once sign-in (OIDC) is configured");
     const empty = await screen.findByTestId("needs-empty-group");
     expect(empty).toHaveTextContent("Supply chain has no members");
     fireEvent.click(within(empty).getByRole("button", { name: "Add members" }));
@@ -81,6 +81,15 @@ describe("Settings ▸ Access", () => {
     // A manager lands in the Add member dialog, the group open behind it.
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("Add a member to Supply chain")).toBeInTheDocument();
+  });
+
+  // Audit R11 — 0.2% attributed read as "every call carries a person": most calls carrying none is said, with the counts.
+  it("says the real counts when most calls carry no person, though a few do", async () => {
+    api.getAdminUsers.mockResolvedValue(users({ total_calls: 4408, unattributed_calls: 4349, coverage: 0.013 }));
+    render(<RolesPanel />);
+    const attribution = await screen.findByTestId("needs-attribution");
+    expect(attribution).toHaveTextContent("4,349 of 4,408 recorded calls carry no person");
+    expect(attribution).toHaveTextContent("59 carry one.");
   });
 
   it("draws nothing to set up when calls carry people and every group has members", async () => {

@@ -258,7 +258,7 @@ function ModelInUse() {
 }
 
 /**
- * The status strip at the foot of the app: where the reader's data is (connection · engine), the agent runs in flight,
+ * The status strip at the foot of the app: where the reader's data is (connection · engine), what is running now,
  * then whatever the page on screen adds — its run, its rows, its freshness, its save state.
  */
 export function StatusStrip({ connection, running, resolving = false }: {
@@ -276,8 +276,9 @@ export function StatusStrip({ connection, running, resolving = false }: {
           : <span className="aug-status-quiet">{resolving ? "Finding your connections…" : "No connection chosen"}</span>}
       </span>
       <span className="aug-status-item"><span className="aug-status-sep" aria-hidden>│</span>
-        {/* Agent runs in flight — named as such: the LIVE strip in the top bar counts the warehouse's activity. */}
-        {running > 0 ? `${running} agent ${running === 1 ? "run" : "runs"} in flight` : "No agent runs in flight"}
+        {/* Running — the one meaning (GLOSSARY "Running", audit R11): the kernel's jobs on this workspace's connections,
+            what Now's "Running now" lists. It counted running deep runs, and said "No agent runs in flight" beside five. */}
+        {running > 0 ? `${running} running now` : "Nothing running now"}
       </span>
       <ModelInUse />
       <span className="aug-status-page" ref={useSlotRef("status")} />

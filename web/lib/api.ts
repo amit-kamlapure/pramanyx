@@ -29,6 +29,8 @@ export interface Connection {
   builtin: boolean;
   /** Whether this connection is opted into Briefings (opt-out: true unless disabled). */
   briefings_enabled?: boolean;
+  /** SE-0 — the SQL dialect its statements run in (`connection_traits`), e.g. "duckdb", "bigquery". */
+  dialect?: string | null;
 }
 
 export interface TestResult {
@@ -236,6 +238,8 @@ export interface OrgSettings {
    *  organisation's own tile server at `base_map_url`. Which map squares are viewed leave for that server. */
   base_map?: "" | "openfreemap" | "own";
   base_map_url?: string;
+  /** Server-kept (audit R11): who answered each of what the organisation allows, and when. Never sent back. */
+  allows_chosen?: Record<string, { by?: string; at?: string }>;
 }
 
 /** Whether a coworker is running beside the app, and the address to open (`routers/coworker.py`). */
@@ -272,11 +276,24 @@ export type OrgAllowSetting = "share_aggregates" | "outside_row_model" | "reason
   | "read_query_history" | "copy_rows_across_sources" | "coworker_models" | "web_search" | "train_own_model"
   | "coworker_memory_hindsight";
 
-/** Each choice's answer, and whether an admin set it — one never set answers from the server's environment. */
-export type OrgAllows = Record<OrgAllowSetting, { allowed: boolean; set: boolean }>;
+/** What is in force for one choice and why (audit R11, `orgsettings/allows.allow_state`): an admin's choice (who, when),
+ *  the former flag's variable in this install's environment, or nobody's choice — off. */
+export interface OrgAllowState {
+  allowed: boolean;
+  set: boolean;
+  source?: "chosen" | "environment" | "default";
+  /** The former flag's variable that has it on, when `source` is "environment". */
+  variable?: string;
+  chosen_by?: string;
+  chosen_at?: string;
+}
 
-/** An admin answers one of the choices, on its own (`PUT /org-settings/allows/{key}`). */
-export async function setOrgAllow(key: OrgAllowSetting, allowed: boolean): Promise<{ key: string; allowed: boolean; set: boolean }> {
+/** Each choice's answer, and why. */
+export type OrgAllows = Record<OrgAllowSetting, OrgAllowState>;
+
+/** An admin answers one of the choices, on its own (`PUT /org-settings/allows/{key}`); null returns it to the
+ *  install's default (unset: the former variable answers again). */
+export async function setOrgAllow(key: OrgAllowSetting, allowed: boolean | null): Promise<{ key: string; allowed: boolean; set: boolean }> {
   const res = await fetch(`${getApiBase()}/org-settings/allows/${encodeURIComponent(key)}`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allowed }),
   });
@@ -316,6 +333,28 @@ export interface Priority { metric: string; target: string; direction: "" | "up"
 export async function getOrgSettings(): Promise<OrgSettings> {
   const res = await fetch(`${getApiBase()}/org-settings`);
   if (!res.ok) throw new Error("Failed to fetch org settings");
+  return res.json();
+}
+
+/** What a patch saved and what it refused: a field someone else changed since the page was loaded is never overwritten. */
+export interface OrgSettingsPatchResult {
+  settings: OrgSettings;
+  saved: string[];
+  refused: Array<{ key: string; now: unknown; yours: unknown }>;
+}
+
+/** Save only what the person changed (audit R11, `PATCH /org-settings`): each changed field with the value the page
+ *  showed when it was loaded, so a field changed elsewhere meanwhile is refused and said, not reverted. */
+export async function patchOrgSettings(changes: Partial<OrgSettings>, loaded: Partial<OrgSettings>): Promise<OrgSettingsPatchResult> {
+  const res = await fetch(`${getApiBase()}/org-settings`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ changes, loaded }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(fastApiError(err, "Failed to save the organisation settings"));
+  }
   return res.json();
 }
 
@@ -7863,11 +7902,18 @@ export async function answerDeparture(
 /** List automations. Returns [] when the plane is off (404) so a caller can render the
  *  "not enabled" empty state instead of throwing. */
 export async function getAutomations(connId?: string): Promise<Automation[]> {
+  return (await getAutomationList(connId)).automations;
+}
+
+/** The automations this workspace lists, and how many it leaves out — on connections of other workspaces (audit R11:
+ *  withheld is said). */
+export async function getAutomationList(connId?: string): Promise<{ automations: Automation[]; elsewhere: number }> {
   const qs = connId ? `?conn_id=${encodeURIComponent(connId)}` : "";
   const res = await fetch(`${getApiBase()}/automations${qs}`);
-  if (res.status === 404) return [];
+  if (res.status === 404) return { automations: [], elsewhere: 0 };
   if (!res.ok) throw new Error("Failed to fetch automations");
-  return (await res.json()).automations;
+  const body = await res.json();
+  return { automations: body.automations, elsewhere: Number(body.elsewhere ?? 0) };
 }
 
 /** DS-15 — describe an outcome, get a chain the canvas can render.
@@ -10231,9 +10277,12 @@ export async function getJobs(params?: {
   /** AO-3 — the shared window (`rangeParams`): a named range, or ISO-8601 UTC bounds on
    *  `created_at`, half-open. Omit all three for no bound. */
   range?: string; since?: string; until?: string;
+  /** Only the jobs on this workspace's connections — what "running" means wherever a person reads it (audit R11). */
+  workspace_id?: string;
 }): Promise<FleetJob[]> {
   const q = new URLSearchParams();
   if (params?.state) q.set("state", params.state);
+  if (params?.workspace_id) q.set("workspace_id", params.workspace_id);
   if (params?.conn_id) q.set("conn_id", params.conn_id);
   if (params?.kind) q.set("kind", params.kind);
   if (params?.limit) q.set("limit", String(params.limit));
@@ -13384,6 +13433,10 @@ export interface UsageReport {
   refused_calls?: number;
   rows: UsageRow[];
   unattributed: Record<string, number>;
+  /** The window the read covered (audit R11): the log events read, whether that was every one kept, and the oldest. */
+  scanned?: number;
+  complete?: boolean;
+  since?: string;
   [k: string]: unknown;
 }
 

@@ -51,6 +51,7 @@ import { NAVIGATE_EVENT, type NavigateRequest } from "@/lib/navigate";
 import { NAV_DESTINATIONS, NAV_SECTION_IDS, SETTINGS_HELP, destinationOf } from "@/lib/navDestinations";
 import { keepTabTitle, pageName, tabTitle } from "@/lib/tabTitle";
 import { usePageSubject } from "@/lib/askSubject";
+import { engineName } from "@/lib/engineName";
 import { ChromeActions, ChromeFacts, ChromeToolbar, PageChromeProvider, PageHeader, StatusStrip, useChromeBackTo } from "@/components/shell/PageChrome";
 import { InspectorHost, InspectorProvider } from "@/components/shell/Inspector";
 import { AskPanelHost, AskPanelToggle, AskPushedPage } from "@/components/ask/AskPanel";
@@ -1003,7 +1004,7 @@ const INTEL_LAYER_FOR_TAB: Partial<Record<NavTab, IntelLayer>> = {
   graph:       "graph",   // the Graph page's address: it opens the Ontology's Relationships (A6, 2026-11-26)
   memory:      "memory",
   evidence:    "evidence",
-  "declared-actions": "kinetic",   // the layer's frozen id; its one call site below routes through this row's id
+  "declared-actions": "actions",   // its one call site below routes through this row's id
 };
 /** The rail row for each Intelligence layer — the table above read backwards, over the ids a row names, so a
  *  layer lights its own row and the legacy aliases (`briefing`, `intel`) never compete for it. */
@@ -1066,6 +1067,8 @@ function resolveDeepLinkTab(t: NavTab): ResolvedTab {
 // Org and the Brain map were pages until 2026-11-25; both are parts of the Atlas's Overview now (the Atlas plan §7,
 // decision 1), so their links — as a tab or as an Intelligence layer — open the Ontology, which opens on the Atlas.
 const LINK_ALIASES: Record<string, string> = { cockpit: "dashboards", "org-intel": "ontology", brain: "ontology", org: "ontology" };
+/** A layer's address in a retired word that still opens (audit R11): the Actions layer was `?layer=kinetic`. */
+const LAYER_ALIASES: Record<string, string> = { kinetic: "actions" };
 
 function tabFromUrl(): NavTab | null {
   if (typeof window === "undefined") return null;
@@ -1075,7 +1078,7 @@ function tabFromUrl(): NavTab | null {
 }
 
 const VALID_LAYERS = new Set<IntelLayer>([
-  "briefing", "dashboards", "hub", "ontology", "graph", "evidence", "memory", "kinetic",
+  "briefing", "dashboards", "hub", "ontology", "graph", "evidence", "memory", "actions",
 ]);
 
 /** PX-0 (§3.14) — every workspace's layer is addressable, not only Intelligence's
@@ -1090,7 +1093,7 @@ const RECORD_LAYERS = new Set<RecordLayer>(["inquiries", "decisions", "missions"
 function layerFromUrl(): string | null {
   if (typeof window === "undefined") return null;
   const raw = new URLSearchParams(window.location.search).get("layer");
-  return raw && (LINK_ALIASES[raw] ?? raw);
+  return raw && (LAYER_ALIASES[raw] ?? LINK_ALIASES[raw] ?? raw);
 }
 
 export default function Home() {
@@ -2014,7 +2017,7 @@ export default function Home() {
   })();
   const chosenConn = wsConnections.find(c => c.id === selectedConn);
   const statusConn = chosenConn
-    ? { name: chosenConn.name, engine: CONNECTOR_TYPES.find(t => t.type === chosenConn.conn_type)?.label ?? chosenConn.conn_type }
+    ? { name: chosenConn.name, engine: engineName(chosenConn) }
     : null;
 
   return (
@@ -2536,7 +2539,7 @@ export default function Home() {
         <AskPanelHost connectionId={selectedConn} hidden={tab === "chat"}
           canvas={tab === "canvas-workspace" && activeCanvas ? { id: activeCanvas.id, name: activeCanvas.name } : null} />
       </div>
-      <StatusStrip connection={statusConn} running={navCounts?.runningRuns ?? 0} resolving={!contextReady} />
+      <StatusStrip connection={statusConn} running={navCounts?.runningNow ?? 0} resolving={!contextReady} />
 
       {/* ── History popup ── */}
       {showHistory && (

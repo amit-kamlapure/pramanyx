@@ -10659,6 +10659,10 @@ export interface paths {
          *     Agent Ops window) or ``since`` / ``until`` (ISO-8601 UTC, half-open) bound
          *     ``created_at`` — AO-3: a page that captions a window can ask for exactly that window
          *     instead of the newest N of any age. No window named means no bound, as before.
+         *
+         *     ``workspace_id`` keeps the jobs on that workspace's connections — what "running" means wherever a person reads it
+         *     (audit R11, 2026-12-10): Now's "Running now" and the status strip read this one rule, where the strip once counted
+         *     running deep runs and said "No agent runs in flight" beside five running jobs.
          */
         get: operations["list_jobs_jobs_get"];
         put?: never;
@@ -16941,7 +16945,15 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Patch Org Settings
+         * @description Save only what the person changed (audit R11, 2026-12-10). The Settings page used to PUT the whole document it
+         *     loaded, from a page that never refreshes, so a page left open quietly reverted whatever another admin (or another
+         *     page — the Areas, a choice made where a connection is added) saved meanwhile. Now each changed field is written
+         *     only if what is stored is still what the page showed (``loaded``); otherwise it is refused and said, with what is
+         *     stored now. The rest are saved. A field the model does not have is 422.
+         */
+        patch: operations["patch_org_settings_org_settings_patch"];
         trace?: never;
     };
     "/org-settings/agent-policy": {
@@ -22204,7 +22216,7 @@ export interface components {
         /** AllowChoice */
         AllowChoice: {
             /** Allowed */
-            allowed: boolean;
+            allowed: boolean | null;
         };
         /** AllowRequest */
         AllowRequest: {
@@ -26055,6 +26067,15 @@ export interface components {
          */
         OrgSettings: {
             /**
+             * Allows Chosen
+             * @description Server-kept: for each of what the organisation allows that an admin answered, who answered it and when ({by, at}). Ignored on a write.
+             */
+            allows_chosen?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            /**
              * Areas
              * @description The areas the organisation declares, and the owners and places it gives an industry package's own — written by a curator, never inferred.
              */
@@ -26193,7 +26214,7 @@ export interface components {
             scheduled_model_work?: boolean | null;
             /**
              * Share Aggregates
-             * @description Share summary statistics with other installs — how often packs' claims held, never names, ids or values. Off by default.
+             * @description Allow exporting this install's summary statistics — how often packs' claims held, never names, ids or values. Nothing sends them anywhere: the export is read here, by a person. Off by default.
              */
             share_aggregates?: boolean | null;
             /**
@@ -26218,6 +26239,36 @@ export interface components {
              * @default
              */
             website: string;
+        };
+        /**
+         * OrgSettingsPatch
+         * @description What a person changed on the Settings page: each changed field's new value, and the value the page showed when
+         *     it was loaded (audit R11). A field whose stored value is no longer what the page showed was changed by someone else
+         *     meanwhile — it is refused, never overwritten.
+         */
+        OrgSettingsPatch: {
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            };
+            /**
+             * Loaded
+             * @default {}
+             */
+            loaded: {
+                [key: string]: unknown;
+            };
+        };
+        /** OrgSettingsPatchOut */
+        OrgSettingsPatchOut: {
+            /** Refused */
+            refused: components["schemas"]["RefusedField"][];
+            /** Saved */
+            saved: string[];
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
         };
         /** OutcomeIn */
         OutcomeIn: {
@@ -26950,6 +27001,15 @@ export interface components {
              * @default
              */
             why: string;
+        };
+        /** RefusedField */
+        RefusedField: {
+            /** Key */
+            key: string;
+            /** Now */
+            now?: unknown;
+            /** Yours */
+            yours?: unknown;
         };
         /**
          * ReindexIn
@@ -48159,6 +48219,7 @@ export interface operations {
                 range?: string;
                 since?: string;
                 until?: string;
+                workspace_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -58876,6 +58937,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_org_settings_org_settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgSettingsPatchOut"];
                 };
             };
             /** @description Validation Error */

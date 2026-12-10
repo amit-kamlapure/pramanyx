@@ -236,7 +236,8 @@ def write_layout(automation_id: str, body: LayoutRequest, request: Request):
 @router.get("/automations")
 def list_all(conn_id: Optional[str] = None, enabled_only: bool = False):
     from pramanyx.metastore import scoped_to_workspace
-    rows = scoped_to_workspace(list_automations(conn_id, enabled_only), key="conn_id")
+    every = list_automations(conn_id, enabled_only)
+    rows = scoped_to_workspace(every, key="conn_id")
     # `problems`: what is wrong with a chain that its last run alone would not say — today, a Post to Slack step
     # naming a bot that does not exist. Computed on the read, never stored: re-pointing the step clears it.
     from pramanyx.automations.doors import broken_slack_steps
@@ -255,7 +256,10 @@ def list_all(conn_id: Optional[str] = None, enabled_only: bool = False):
     # `last_check`: when the heartbeat last asked it and what it answered — a tick that did nothing is no run.
     return {"automations": [{**a.model_dump(), "problems": broken_slack_steps(a),
                              "paused_by": (monitor_off_reason(a) if a.enabled else None) or "",
-                             "last_check": checks.get(a.id), "last_said": last_said(a)} for a in rows]}
+                             "last_check": checks.get(a.id), "last_said": last_said(a)} for a in rows],
+            # Withheld is said (audit R11, 2026-12-10): how many the workspace leaves out — on connections of other
+            # workspaces — so a list of 2 never reads as all there are.
+            "elsewhere": len(every) - len(rows)}
 
 
 @router.get("/automations/runs")

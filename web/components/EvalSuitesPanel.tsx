@@ -13,11 +13,13 @@ import {
   EvalRun,
   EvalRunSummary,
   EvalSuite,
+  Workspace,
   addEvalCases,
   createEvalSuite,
   deleteEvalCase,
   deleteEvalSuite,
   getConnections,
+  getWorkspaces,
   getEvalRuns,
   getEvalSuite,
   getEvalSuites,
@@ -26,6 +28,8 @@ import {
   runEvalSuite,
 } from "@/lib/api";
 import type { EvalsLayer } from "@/components/EvalsWorkspace";
+import { workspaceOf } from "@/lib/otherWorkspaces";
+import { getActiveWorkspace } from "@/lib/workspace";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icon";
@@ -68,6 +72,8 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
   /** Each suite's cases — null where the read failed, absent while it is being read. */
   const [cases, setCases] = useState<Record<string, EvalCase[] | null>>({});
   const [connections, setConnections] = useState<Connection[]>([]);
+  // The workspaces the person may open — so a suite on another workspace's connection says where it is (audit R11).
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [evaluators, setEvaluators] = useState<EvalEvaluator[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -90,14 +96,16 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [ss, cs, evs] = await Promise.all([
+      const [ss, cs, evs, ws] = await Promise.all([
         getEvalSuites(),
         getConnections().catch(() => [] as Connection[]),
         getEvaluators().then(r => r.evaluators).catch(() => [] as EvalEvaluator[]),
+        getWorkspaces().catch(() => [] as Workspace[]),
         readRuns(),
       ]);
       setSuites(ss);
       setConnections(cs);
+      setWorkspaces(ws);
       setEvaluators(evs);
       setReadFailed(null);
       setLoaded(true);
@@ -118,8 +126,11 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
 
   const connName = useCallback((id: string) => {
     if (!id) return "no connection";
-    return connections.find(c => c.id === id)?.name ?? "a connection no longer listed";
-  }, [connections]);
+    const here = connections.find(c => c.id === id)?.name;
+    if (here) return here;
+    const there = workspaceOf(id, getActiveWorkspace(), workspaces);
+    return there ? `a connection in the ${there} workspace` : "a connection no longer listed";
+  }, [connections, workspaces]);
 
   // ── Actions ──────────────────────────────────────────────────────────────────
 

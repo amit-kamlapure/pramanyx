@@ -495,6 +495,9 @@ export function CurrencyFact({ connectionId, schema }: { connectionId: string; s
         ) : (
           <span className="aug-fs-xs" style={MUTED}>not known · amounts print plain</span>
         )}
+        {c.said && (
+          <span className="aug-fs-xs" data-testid="profile-currency-said" style={{ ...MUTED, flexBasis: "100%" }}>{c.said}</span>
+        )}
         {!editing ? (
           <Button size="xs" variant="ghost" disabled={busy}
             onClick={() => { setDraft(c.code || c.inferred || ""); setEditing(true); }}>

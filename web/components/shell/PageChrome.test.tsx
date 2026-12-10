@@ -50,7 +50,7 @@ describe("the page's chrome", () => {
     expect(screen.getByRole("button", { name: "Publish" }).closest(".aug-title-actions")).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Range" }).closest(".aug-page-toolbar")).toBeTruthy();
     expect(screen.getByLabelText("Status").textContent).toContain("20 rows");
-    expect(screen.getByLabelText("Status").textContent).toContain("No agent runs in flight");
+    expect(screen.getByLabelText("Status").textContent).toContain("Nothing running now");
   });
 
   it("never lets a layer kept mounted while hidden speak for the page", () => {

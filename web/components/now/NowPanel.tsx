@@ -136,7 +136,8 @@ export function NowPanel({ connections, contextReady, doors, workspaceId }: {
   // What is running now, from the kernel's jobs — the record Agent Ops lists — on this workspace's connections
   // (the Olist study, Gaps 9 and 34: Now said "Nothing waits on you" through a live exploration of the workspace's
   // own data, and only the header's "1 live" knew).
-  const running = useLoad(() => getJobs({ state: "active" }), []);
+  // One rule with the status strip (audit R11): the server keeps the jobs on this workspace's connections.
+  const running = useLoad(() => getJobs({ state: "active", workspace_id: workspaceId || undefined }), [workspaceId]);
   useEffect(() => subscribeKernelEvents(() => running.reload(), { kinds: ["job.state"] }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []);

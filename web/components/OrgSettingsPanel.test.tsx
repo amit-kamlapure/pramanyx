@@ -13,7 +13,7 @@ import type { IndustryChoice, OrgSettings, OwnerEntry } from "@/lib/api";
 
 const api = vi.hoisted(() => ({
   getOrgSettings: vi.fn(), getWorkspace: vi.fn(), getCapabilities: vi.fn(), getEffectiveSettings: vi.fn(),
-  updateOrgSettings: vi.fn(), updateWorkspace: vi.fn(), listOwners: vi.fn(), linkOwner: vi.fn(), unlinkOwner: vi.fn(),
+  updateOrgSettings: vi.fn(), patchOrgSettings: vi.fn(), updateWorkspace: vi.fn(), listOwners: vi.fn(), linkOwner: vi.fn(), unlinkOwner: vi.fn(),
   getIndustryChoice: vi.fn(), updateIndustryChoice: vi.fn(), getAgentPolicy: vi.fn(), updateAgentPolicy: vi.fn(),
   clearAgentPolicy: vi.fn(), getMyAccess: vi.fn(), getOrgLLM: vi.fn(), getOrgAllows: vi.fn(),
 }));
@@ -54,6 +54,8 @@ beforeEach(() => {
   api.getCapabilities.mockResolvedValue({ multi_tenant: false });
   api.getEffectiveSettings.mockResolvedValue(SETTINGS);
   api.updateOrgSettings.mockImplementation(async (s: OrgSettings) => s);
+  api.patchOrgSettings.mockImplementation(async (changes: Partial<OrgSettings>) =>
+    ({ settings: { ...SETTINGS, ...changes }, saved: Object.keys(changes), refused: [] }));
   api.listOwners.mockResolvedValue({ owners: [unresolved, reachable], links: [] });
   api.getIndustryChoice.mockResolvedValue(CHOICE);
   api.getAgentPolicy.mockResolvedValue({
@@ -110,13 +112,28 @@ describe("Settings ▸ Organization", () => {
     expect(screen.getByTestId("org-needs")).toHaveTextContent("the owners could not be read");
   });
 
-  it("marks an edit unsaved, and the one Save writes the settings the form holds", async () => {
+  // Audit R11 — Save sends only what the person changed, with what the page showed for it, so a field another admin
+  // changed meanwhile is refused and said, never reverted from a page that never refreshed.
+  it("marks an edit unsaved, and Save sends only that change with what the page showed for it", async () => {
     render(<OrgSettingsPanel />);
     const name = await screen.findByLabelText("Company name");
     fireEvent.change(name, { target: { value: "theLook" } });
     expect(screen.getByTestId("org-save")).toHaveTextContent("unsaved changes");
     fireEvent.click(within(screen.getByTestId("org-save")).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.updateOrgSettings).toHaveBeenCalledWith({ ...SETTINGS, company_name: "theLook" }));
+    await waitFor(() => expect(api.patchOrgSettings).toHaveBeenCalledWith({ company_name: "theLook" }, { company_name: "" }));
+    expect(api.updateOrgSettings).not.toHaveBeenCalled();
+  });
+
+  it("says a field someone else changed since the page loaded was not saved, and what it reads now", async () => {
+    api.patchOrgSettings.mockResolvedValue({ settings: SETTINGS, saved: ["company_name"],
+      refused: [{ key: "currency_code", now: "GBP", yours: "EUR" }] });
+    render(<OrgSettingsPanel />);
+    fireEvent.change(await screen.findByLabelText("Company name"), { target: { value: "theLook" } });
+    change(screen.getByLabelText("Reporting currency"), { target: { value: "EUR" } });
+    fireEvent.click(within(screen.getByTestId("org-save")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByTestId("org-save-refused")).toHaveTextContent(
+      "Not saved: Reporting currency was changed by someone else since this page was loaded — it now reads GBP. "
+      + "Your other change was saved."));
   });
 
   // ROADMAP §3.65 — the choices an organisation makes (§3.68 added the fifth), off unless chosen; one the server's environment turns on
@@ -126,27 +143,32 @@ describe("Settings ▸ Organization", () => {
     const box = await screen.findByRole("textbox", { name: "Instructions for every answer" });
     fireEvent.change(box, { target: { value: "Fiscal year starts in February." } });
     fireEvent.click(within(screen.getByTestId("org-save")).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.updateOrgSettings).toHaveBeenCalledWith(expect.objectContaining({
-      instructions: "Fiscal year starts in February." })));
+    await waitFor(() => expect(api.patchOrgSettings).toHaveBeenCalledWith(
+      { instructions: "Fiscal year starts in February." }, { instructions: null }));
   });
 
-  it("shows what Pramanyx may do, says which one is on only through the environment, and saves a choice", async () => {
-    const off = { allowed: false, set: false };
-    api.getOrgAllows.mockResolvedValue({ share_aggregates: off, reason_to_read_runs: off, scheduled_model_work: off,
-                                         read_query_history: off, outside_row_model: { allowed: true, set: false } });
+  // Audit R11 — each choice says what is in force and why, and can return to the install's default (stored as unset).
+  it("says what is in force for each choice and why, and saves a choice or a return to the install's default", async () => {
+    const off = { allowed: false, set: false, source: "default" as const };
+    api.getOrgSettings.mockResolvedValue({ ...SETTINGS, reason_to_read_runs: false });
+    api.getOrgAllows.mockResolvedValue({ share_aggregates: off, scheduled_model_work: off, read_query_history: off,
+      reason_to_read_runs: { allowed: false, set: true, source: "chosen", chosen_by: "amit", chosen_at: "2026-12-08T10:00:00+00:00" },
+      outside_row_model: { allowed: true, set: false, source: "environment", variable: "PRAMANYX_SEMOPS_JEV_CHEAP_TIER" } });
     render(<OrgSettingsPanel />);
     const card = await screen.findByTestId("org-allows");
     await waitFor(() => expect(screen.getByTestId("org-allows-outside_row_model")).toHaveAttribute("data-on", "true"));
-    expect(screen.getByTestId("org-allows-outside_row_model-from-server")).toHaveTextContent(
-      "On through this server's environment until you choose here.");
-    for (const k of ["share_aggregates", "reason_to_read_runs", "scheduled_model_work", "read_query_history"]) {
-      expect(screen.getByTestId(`org-allows-${k}`)).toHaveAttribute("data-on", "false");
-      expect(screen.queryByTestId(`org-allows-${k}-from-server`)).toBeNull();
-    }
-    fireEvent.click(within(card).getByRole("checkbox", { name: "Share summary statistics with other installs" }));
-    expect(screen.getByTestId("org-allows-share_aggregates")).toHaveAttribute("data-on", "true");
+    expect(screen.getByTestId("org-allows-outside_row_model-state")).toHaveTextContent(
+      "On — set by the former variable PRAMANYX_SEMOPS_JEV_CHEAP_TIER in this install's environment; choose here to decide.");
+    expect(screen.getByTestId("org-allows-share_aggregates-state")).toHaveTextContent("Off — not chosen.");
+    expect(screen.getByTestId("org-allows-reason_to_read_runs-state")).toHaveTextContent("Off — chosen by amit on Tue 8 Dec.");
+    expect(card).not.toHaveTextContent("Off unless chosen here");
+    expect(within(card).getByLabelText("Allow exporting this install's summary statistics")).toBeInTheDocument();
+    change(within(card).getByLabelText("Allow exporting this install's summary statistics"), { target: { value: "on" } });
+    change(within(card).getByLabelText("Ask for a reason before anyone reads a run's details"), { target: { value: "" } });
+    expect(screen.getByTestId("org-allows-reason_to_read_runs-state")).toHaveTextContent("Not chosen — the install's default, Off once you save.");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.updateOrgSettings).toHaveBeenCalledWith(expect.objectContaining({ share_aggregates: true })));
+    await waitFor(() => expect(api.patchOrgSettings).toHaveBeenCalledWith(
+      { share_aggregates: true, reason_to_read_runs: null }, { share_aggregates: null, reason_to_read_runs: false }));
   });
 
   // 2026-11-17 — the map under a map answer: none unless chosen, an own tile server by its style URL.
@@ -161,7 +183,7 @@ describe("Settings ▸ Organization", () => {
     fireEvent.change(await screen.findByLabelText("Your tile server's style URL"),
                      { target: { value: "https://tiles.example.org/styles/basic" } });
     fireEvent.click(within(screen.getByTestId("org-save")).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.updateOrgSettings).toHaveBeenCalledWith(expect.objectContaining({
-      base_map: "own", base_map_url: "https://tiles.example.org/styles/basic" })));
+    await waitFor(() => expect(api.patchOrgSettings).toHaveBeenCalledWith(
+      { base_map: "own", base_map_url: "https://tiles.example.org/styles/basic" }, { base_map: null, base_map_url: null }));
   });
 });

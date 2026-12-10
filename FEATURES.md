@@ -425,7 +425,7 @@ default, an admin's choice in **Settings ▸ Organization ▸ What Pramanyx may 
 
 | Setting | What it allows |
 |---|---|
-| `share_aggregates` | Share summary statistics with other installs. *Limit:* it unlocks a local export of the anonymised aggregate; nothing sends it to another install. |
+| `share_aggregates` | Allow exporting this install's summary statistics (how often packs' claims held; never names, ids or values). Nothing sends them anywhere: the export is read here, by a person. |
 | `outside_row_model` | Send row text to an outside, cheaper judging model. |
 | `reason_to_read_runs` | Ask for a reason before anyone reads a run's details. `GET /audit/feed/export` exists only while this is on (it answers 404 otherwise). |
 | `scheduled_model_work` | Let Pramanyx run model work on its own schedule. |

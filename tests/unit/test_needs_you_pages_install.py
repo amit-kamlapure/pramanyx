@@ -168,17 +168,29 @@ def test_access_says_no_attribution_and_each_group_with_no_members(monkeypatch):
                                                             "oidc_configured": False})
     _groups(monkeypatch, {"finance": [], "leadership": ["user:ann"]})
     attribution, finance = I._access(_scope(), set(CONNS))
-    assert attribution["title"] == "No recorded call carries a user"
+    assert attribution["title"] == "No recorded call carries a person (4,408 recorded)"
     assert attribution["resolve"]["href"] == "?tab=settings&layer=access"
     assert finance["id"] == "empty-group:finance" and finance["title"] == "Finance has no members"
 
 
 def test_access_folds_many_empty_groups_into_one_counted_row(monkeypatch):
     import pramanyx.routers.admin as A
-    monkeypatch.setattr(A, "list_users", lambda scan=5000: {"total_calls": 4408, "coverage": 0.013})
+    monkeypatch.setattr(A, "list_users", lambda scan=5000: {"total_calls": 4408, "coverage": 0.6,
+                                                            "unattributed_calls": 1763})
     _groups(monkeypatch, {g: [] for g in ("digital-and-growth", "finance", "leadership", "supply-chain")})
     (only,) = I._access(_scope(), set(CONNS))
     assert only["count"] == 4 and only["title"] == "4 function groups have no members"
+
+
+def test_access_says_the_real_counts_when_most_calls_carry_no_person(monkeypatch):
+    """Audit R11 — 1.3% attributed (59 of 4,408) read as nothing to set up: the rule asked for exactly 0%."""
+    import pramanyx.routers.admin as A
+    monkeypatch.setattr(A, "list_users", lambda scan=5000: {"total_calls": 4408, "coverage": 0.013,
+                                                            "unattributed_calls": 4349})
+    _groups(monkeypatch, {"finance": ["user:ann"]})
+    (attribution,) = I._access(_scope(), set(CONNS))
+    assert attribution["title"] == "4,349 of 4,408 recorded calls carry no person"
+    assert attribution["line"].startswith("59 carry one.")
 
 
 # ── Models ─────────────────────────────────────────────────────────────────────────────────────────────────────────

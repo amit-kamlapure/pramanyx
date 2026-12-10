@@ -57,7 +57,7 @@ describe("the Briefing's front: a lead figure, then the evidence ranked", () => 
     expect(screen.getByTestId("brief-unread")).toHaveTextContent("Not read: record — the Record could not be opened");
     // in short: counted, never written — 1 shown + 6 more recorded; 1 shown + 2 more waiting, one a dispute
     expect(screen.getByTestId("brief-short")).toHaveTextContent(
-      "Revenue -5.0% against 26 Oct – 1 Nov. 7 answers and findings recorded in the last 30 days. 3 things wait on a person, 1 dispute among them. 2 other metrics moved 10% or more.");
+      "Revenue -5.0% against 26 Oct – 1 Nov. 7 answers and findings recorded in the last 30 days. 3 gaps and proposals on this connection's desk, 1 dispute among them. 2 other metrics moved 10% or more.");
   });
 
   it("says why there is no lead, and says a failed read in its place", async () => {

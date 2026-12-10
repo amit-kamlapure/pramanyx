@@ -13,6 +13,7 @@ import {
   proposeAutomation,
   StagedProposal,
   StandingGrant,
+  getAutomationList,
   getAutomations,
   getConnections,
   deleteAutomation,
@@ -169,9 +170,10 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
    *  message for *nothing exists* — while three sat on another connection. This panel is
    *  connection-scoped (`getAutomations(conn)`) and the scope is chosen on a different
    *  screen, so "yet" was the one word a reader could not check. Found by a user losing
-   *  time to it. Asked only when the scoped list comes back empty: a second request on
-   *  every load, to answer a question nobody asked, is the wrong trade. */
-  const [elsewhere, setElsewhere] = useState<{ count: number; where: string[] } | null>(null);
+   *  time to it. Since audit R11 (2026-12-10) asked on every load, not only when the list is empty: a list of 2 of 20
+   *  read as all there were. `otherWorkspaces` counts those on connections of other workspaces, which this one
+   *  cannot list (the server says how many). */
+  const [elsewhere, setElsewhere] = useState<{ count: number; where: string[]; otherWorkspaces: number } | null>(null);
 
   // AO-3 — a list whose read REJECTED is said with a Retry; it used to become `[]` and
   // render "No automations yet" over automations that exist.
@@ -202,24 +204,25 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
   }, [conn]);
 
   useEffect(() => {
-    if (loading || automations.length > 0 || !conn) { setElsewhere(null); return; }
+    if (loading || !conn) { setElsewhere(null); return; }
     let live = true;
     void (async () => {
       try {
-        const [all, conns] = await Promise.all([getAutomations(), getConnections()]);
+        const [all, conns] = await Promise.all([getAutomationList(), getConnections()]);
         if (!live) return;
-        const others = all.filter(a => a.conn_id !== conn);
+        const others = all.automations.filter(a => a.conn_id !== conn);
         const name = new Map(conns.map(c => [c.id, c.name]));
         setElsewhere({
           count: others.length,
           // Named, deduped, in the words the connection picker uses — an id like
           // `8233e4fd` tells a reader nothing about where to go next.
           where: [...new Set(others.map(a => name.get(a.conn_id) ?? a.conn_id))],
+          otherWorkspaces: all.elsewhere,
         });
       } catch { /* the empty state degrades to its plain form; it must never fail a panel */ }
     })();
     return () => { live = false; };
-  }, [loading, automations.length, conn]);
+  }, [loading, conn]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -496,6 +499,11 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
                       onCanvas={() => { setCanvasFor(a); setView("canvas"); }} />
                   ))}
                 </div>
+                {elsewhere && (elsewhere.count > 0 || elsewhere.otherWorkspaces > 0) && (
+                  <div data-testid="automations-elsewhere" className="aug-fs-sm" style={{ color: "var(--t3)", marginTop: 10 }}>
+                    {elsewhereSaid(automations.length, elsewhere)}
+                  </div>
+                )}
               </>
         )}
 
@@ -940,13 +948,26 @@ function relTime(iso: string): string {
   } catch { return iso; }
 }
 
+/** What the scoped list leaves out, said (audit R11): "Showing the 2 on this connection. 10 more on other connections of
+ *  this workspace (theLook, Sheets) — choose one to see them. 8 more in other workspaces." */
+export function elsewhereSaid(shown: number, e: { count: number; where: string[]; otherWorkspaces: number }): string {
+  const parts = [`Showing the ${shown} on this connection.`];
+  if (e.count > 0) {
+    parts.push(`${e.count} more on other connections of this workspace (${e.where.join(", ")}) — choose one to see them.`);
+  }
+  if (e.otherWorkspaces > 0) {
+    parts.push(`${e.otherWorkspaces} more in other workspaces — switch workspace to see ${e.otherWorkspaces === 1 ? "it" : "them"}.`);
+  }
+  return parts.join(" ");
+}
+
 function EmptyState({ onAdd, elsewhere }: {
   onAdd: () => void;
   /** Automations on OTHER connections, when this one has none. `null` while unknown or
    *  when there genuinely are none anywhere — the two read differently on purpose. */
-  elsewhere?: { count: number; where: string[] } | null;
+  elsewhere?: { count: number; where: string[]; otherWorkspaces: number } | null;
 }) {
-  const hidden = elsewhere && elsewhere.count > 0;
+  const hidden = elsewhere && (elsewhere.count > 0 || elsewhere.otherWorkspaces > 0);
   return (
     <SharedEmptyState icon="flow"
       title={hidden ? "No automations on this connection" : "No automations yet"}
@@ -959,9 +980,12 @@ function EmptyState({ onAdd, elsewhere }: {
         /* The scope, named, and where the rest of them are. "Yet" would be a lie a
            reader has no way to check from this screen. */
         <>
-          {elsewhere.count} automation{elsewhere.count === 1 ? "" : "s"} exist on{" "}
-          {elsewhere.where.join(", ")}. This list shows only the connection you have
-          selected — switch to it to see them.
+          {elsewhere.count > 0 && <>
+            {elsewhere.count} automation{elsewhere.count === 1 ? "" : "s"} exist on{" "}
+            {elsewhere.where.join(", ")}. This list shows only the connection you have
+            selected — switch to it to see them.{" "}
+          </>}
+          {elsewhere.otherWorkspaces > 0 && `${elsewhere.otherWorkspaces} more in other workspaces — switch workspace to see ${elsewhere.otherWorkspaces === 1 ? "it" : "them"}.`}
         </>
       ) : (
         <>

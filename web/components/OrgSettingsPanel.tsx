@@ -23,17 +23,18 @@ import {
   getOrgSettings,
   getWorkspace,
   listOwners,
-  updateOrgSettings,
+  patchOrgSettings,
   updateWorkspace,
   type IndustryChoice,
   type OrgAllowSetting,
+  type OrgAllowState,
   type OrgAllows,
   type OrgSettings,
   type OwnerEntry,
 } from "@/lib/api";
 import { setOrgSettingsCache } from "@/lib/orgSettings";
 import { CHART_PALETTE_NAMES, chartPaletteLabel } from "@/lib/chartPalettes";
-import { compactNumber, formatCount } from "@/lib/format";
+import { compactNumber, formatCount, utcDayWords } from "@/lib/format";
 import { Card, Chip, Figure, Figures, NeedsRow, NeedsYou, ONE_LINE, ROW } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { OrgByokSection } from "@/components/OrgByokSection";
@@ -75,7 +76,44 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
-const same = (a: OrgSettings, b: OrgSettings) => JSON.stringify(a) === JSON.stringify(b);
+/** Kept by the server, never sent back. */
+const SERVER_KEPT = new Set<string>(["allows_chosen"]);
+const norm = (v: unknown) => JSON.stringify(v ?? null);
+/** The fields a person changed on the page — what Save sends, and nothing else (audit R11). */
+export function changedKeys(now: OrgSettings, loaded: OrgSettings): (keyof OrgSettings)[] {
+  const keys = new Set([...Object.keys(now), ...Object.keys(loaded)]) as Set<keyof OrgSettings>;
+  return [...keys].filter(k => !SERVER_KEPT.has(k) && norm(now[k]) !== norm(loaded[k]));
+}
+
+/** A field as the page names it, for the sentence that says one was not saved. */
+const FIELD_WORDS: Partial<Record<keyof OrgSettings, string>> = {
+  company_name: "Company name", website: "Website", hq_location: "HQ location", industry: "Industry",
+  currency_code: "Reporting currency", timezone: "Timezone", date_format: "Date format",
+  fiscal_year_start_month: "Fiscal year starts", chart_palette: "Chart palette", chat_first_home: "Open on the conversation",
+  priorities: "Priorities", instructions: "Instructions for every answer", exploration_monthly_tokens: "Exploration budget",
+  briefing_metric_cap: "Headline metrics per Briefing", base_map: "Base map", base_map_url: "Tile server URL",
+  share_aggregates: "Allow exporting summary statistics", outside_row_model: "Send row text to an outside model",
+  reason_to_read_runs: "Ask for a reason before reading a run", scheduled_model_work: "Model work on its own schedule",
+  read_query_history: "Read each warehouse's query history", copy_rows_across_sources: "Copy rows for cross-source joins",
+  coworker_models: "The coworker's models through Pramanyx", web_search: "Let the coworker search the web",
+  train_own_model: "Train the organisation's own models", coworker_memory_hindsight: "Coworker memory in Hindsight",
+};
+const fieldWords = (k: string) => FIELD_WORDS[k as keyof OrgSettings] ?? k.replace(/_/g, " ");
+const valueWords = (v: unknown) => v === null || v === undefined || v === "" ? "nothing (not set)"
+  : typeof v === "boolean" ? (v ? "on" : "off") : typeof v === "object" ? "a different list" : String(v);
+
+/** What is in force for one choice and why, in a sentence (audit R11): "On — set by the former variable … in this
+ *  install's environment; choose here to decide" · "Off — not chosen" · "On — chosen by … on …". */
+export function allowSaid(st: OrgAllowState | undefined): string {
+  if (!st) return "Reading what is in force…";
+  const on = st.allowed ? "On" : "Off";
+  if (st.source === "environment" || (!st.set && st.allowed)) {
+    return `On — set by the former variable ${st.variable || "of the flag it replaced"} in this install's environment; choose here to decide.`;
+  }
+  if (!st.set) return "Off — not chosen.";
+  if (st.chosen_by) return `${on} — chosen by ${st.chosen_by}${st.chosen_at ? ` on ${utcDayWords(st.chosen_at)}` : ""}.`;
+  return `${on} — chosen here (who and when were not kept before 10 Dec 2026).`;
+}
 
 export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?: string; workspaceName?: string }) {
   const [scope, setScope] = useState<"app" | "workspace">("app");
@@ -85,6 +123,10 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
   // ROADMAP §3.65 — each choice's answer as the server reads it, so one never set shows what it does now
   const [allows, setAllows] = useState<OrgAllows | null>(null);
   const [appDefaults, setAppDefaults] = useState<OrgSettings>(EMPTY);
+  // The workspace's override as stored — a save changes only the fields a person changed in it.
+  const [storedOverride, setStoredOverride] = useState<Record<string, unknown>>({});
+  // What the last Save refused: a field someone else changed since the page was loaded (audit R11).
+  const [refusedNote, setRefusedNote] = useState("");
   const [loading, setLoading] = useState(true);
   // BYOK is a per-ORG override. With a single tenant it can only restate the
   // deployment's own Settings ▸ Models, so it stays hidden rather than presenting a
@@ -107,6 +149,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
       getOrgAllows().then(setAllows).catch(() => setAllows(null));
       if (scope === "workspace" && workspaceId) {
         const ws = await getWorkspace(workspaceId);
+        setStoredOverride({ ...((ws.settings_override ?? {}) as Record<string, unknown>) });
         const over = { ...EMPTY, ...((ws.settings_override ?? {}) as Partial<OrgSettings>) };
         setS(over); setLoaded(over);
       } else {
@@ -139,22 +182,37 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
   }, [readOwners]);
 
   const save = async () => {
-    setSaving(true); setError(""); setSaved(false);
+    setSaving(true); setError(""); setSaved(false); setRefusedNote("");
+    let refusedAny = false;
     try {
+      const changed = changedKeys(s, loaded);
       if (scope === "workspace" && workspaceId) {
-        // Only fields the user actually set go into the override; everything else inherits.
-        const override: Record<string, unknown> = {};
-        (Object.keys(s) as (keyof OrgSettings)[]).forEach((k) => {
+        // The stored override, with only what the person changed: a field set here is kept, one cleared inherits again.
+        // (It used to send every field not blank — pinning the app's defaults into the override it claimed to leave.)
+        const override: Record<string, unknown> = { ...storedOverride };
+        changed.forEach((k) => {
           const v = s[k];
-          if (k === "fiscal_year_start_month") { if (v !== 1) override[k] = v; }
-          else if (v !== "") override[k] = v;
+          const inherit = v === "" || v === null || v === undefined || (k === "fiscal_year_start_month" && v === 1)
+            || (Array.isArray(v) && v.length === 0);
+          if (inherit) delete override[k]; else override[k] = v;
         });
         await updateWorkspace(workspaceId, { settings_override: override });
-      } else {
-        await updateOrgSettings(s);
+      } else if (changed.length) {
+        // Only what changed, with what the page showed for it: a field someone else saved meanwhile is refused, never
+        // overwritten from a page that never refreshed (audit R11).
+        const changes = Object.fromEntries(changed.map(k => [k, s[k] ?? null])) as Partial<OrgSettings>;
+        const was = Object.fromEntries(changed.map(k => [k, loaded[k] ?? null])) as Partial<OrgSettings>;
+        const out = await patchOrgSettings(changes, was);
+        refusedAny = out.refused.length > 0;
+        if (out.refused.length) {
+          setRefusedNote(`Not saved: ${out.refused.map(r => `${fieldWords(r.key)} was changed by someone else since this `
+            + `page was loaded — it now reads ${valueWords(r.now)}`).join("; ")}. `
+            + (out.saved.length ? `Your other ${out.saved.length === 1 ? "change was" : "changes were"} saved. ` : "")
+            + "The page now shows what is stored; change it again to replace it.");
+        }
       }
-      setSaved(true);
-      await load();  // reflect server-side normalization (e.g. currency upper-cased)
+      setSaved(!refusedAny);
+      await load();  // reflect server-side normalization (e.g. currency upper-cased), and what someone else saved
       // Refresh the app-wide formatter cache so tables/dates pick up the new settings.
       getEffectiveSettings(workspaceId || undefined).then(setOrgSettingsCache).catch(() => {});
     } catch (e) {
@@ -213,8 +271,8 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
 
   // ROADMAP §3.65 — the choices an organisation makes about what Pramanyx may do; everything else is the platform's.
   const ALLOWS: { k: OrgAllowSetting; label: string; hint: string }[] = [
-    { k: "share_aggregates", label: "Share summary statistics with other installs",
-      hint: "How often packs' claims held here. Names, ids and values never leave." },
+    { k: "share_aggregates", label: "Allow exporting this install's summary statistics",
+      hint: "How often packs' claims held here, as counts and rates. Nothing sends them anywhere: a person can export them from this install to pass on. Names, ids and values are never in it." },
     { k: "outside_row_model", label: "Send row text to an outside, cheaper model",
       hint: "TypeSafe's Jev judges text rows before your own strong model. Row text leaves this install." },
     { k: "reason_to_read_runs", label: "Ask for a reason before anyone reads a run's details",
@@ -234,35 +292,44 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
     { k: "coworker_memory_hindsight", label: "Keep what each person asks the coworker to remember in Hindsight (a trial)",
       hint: `What a person asks to be remembered is sent to the Hindsight service at ${s.hindsight_url || "http://127.0.0.1:8888"} and to the model it extracts facts with, and is kept there instead of in Pramanyx — one bank per person. Metrics, corrections, meanings and the ontology never go there. Memories kept before stay in Pramanyx, unread while this is on.` },
   ];
+  // Each choice says what is in force and why, and can go back to the install's default (audit R11): "Not chosen"
+  // stores nothing, so the former flag's variable answers again — never an explicit Off that looked like the default.
   const allowField = ({ k, label, hint }: { k: OrgAllowSetting; label: string; hint: string }) => {
-    const chosen = s[k];
-    const fromServer = chosen == null && !!allows?.[k]?.allowed;
+    const chosen = s[k] ?? null;
+    const st = allows?.[k];
+    const unsaved = norm(chosen) !== norm(loaded[k]);
+    const value = chosen === null ? "" : chosen ? "on" : "off";
+    const envOn = st && !st.set && st.allowed;
+    const said = unsaved
+      ? `${chosen === null ? `Not chosen — the install's default${envOn ? `, On through ${st?.variable}` : ", Off"}` : chosen ? "On" : "Off"} once you save.`
+      : allowSaid(st);
     return (
-      <label key={k} data-testid={`org-allows-${k}`} data-on={chosen ?? !!allows?.[k]?.allowed}
-        style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
-        <Checkbox
-          checked={chosen ?? !!allows?.[k]?.allowed}
-          onChange={(e) => { setSaved(false); setS((prev) => ({ ...prev, [k]: e.target.checked })); }}
-          style={{ marginTop: 2, cursor: "pointer" }}
-          aria-label={label}
-        />
-        <span style={{ display: "flex", flexDirection: "column" }}>
+      <div key={k} data-testid={`org-allows-${k}`} data-on={st ? String(unsaved ? (chosen ?? !!envOn) : st.allowed) : undefined}
+        data-source={st?.source} style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+        <span style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
           <span className="aug-fs-chrome" style={{ color: "var(--t1)" }}>{label}</span>
           <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>{hint}</span>
-          {fromServer && (
-            <span className="aug-fs-sm" data-testid={`org-allows-${k}-from-server`} style={{ color: "var(--amb4)" }}>
-              On through this server&apos;s environment until you choose here.
-            </span>
-          )}
+          <span className="aug-fs-sm" data-testid={`org-allows-${k}-state`}
+            style={{ color: envOn && !unsaved ? "var(--amb4)" : "var(--t2)" }}>{said}</span>
         </span>
-      </label>
+        <SelectField value={value} aria-label={label} style={{ cursor: "pointer", minWidth: 150 }}
+          onChange={(e) => {
+            const v = e.target.value;
+            setSaved(false);
+            setS((prev) => ({ ...prev, [k]: v === "" ? null : v === "on" }));
+          }}>
+          <option value="">{envOn ? "Not chosen (On via env)" : "Not chosen (Off)"}</option>
+          <option value="on">On</option>
+          <option value="off">Off</option>
+        </SelectField>
+      </div>
     );
   };
 
   if (loading) return <Loading what="settings" />;
 
   const app = scope === "app";
-  const dirty = !same(s, loaded);
+  const dirty = changedKeys(s, loaded).length > 0;
 
   // ── The figures, and what needs a person ─────────────────────────────────────────────────────────────────────
   const unresolved = (owners ?? []).filter(o => !o.resolved);
@@ -350,7 +417,11 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
             {SettingSelect("date_format", "Date format", DATE_FORMATS)}
             {SettingSelect("fiscal_year_start_month", "Fiscal year starts", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], (m) => MONTHS[(m as number) - 1])}
           </div>
-          <Note>Empty = inferred from the data; a set currency renders every figure in it.</Note>
+          <Note>
+            The reporting currency says how the organisation reports. A figure keeps its data&apos;s currency — confirmed
+            per dataset on its Business profile — and nothing converts: an answer whose data is in another currency
+            says so, and that no rate is set.
+          </Note>
         </Card>
       </Pair>
 
@@ -432,7 +503,11 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }} data-testid="org-allows">
               {ALLOWS.map(allowField)}
             </div>
-            <Note>Off unless chosen here. Everything else Pramanyx does is part of the platform, not a switch.</Note>
+            <Note>
+              Each says what is in force now and why. &quot;Not chosen&quot; is the install&apos;s default: off, unless a
+              variable of the flag it replaced is set in this install&apos;s environment. Everything else Pramanyx does
+              is part of the platform, not a switch.
+            </Note>
           </Card>
           {/* 2026-11-17 — the map drawn under a map answer, in the coworker's card (`orgsettings/base_map.py`). */}
           <Card label="Base map">
@@ -455,13 +530,16 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
         </Pair>
       )}
 
+      {refusedNote && (
+        <div role="alert" data-testid="org-save-refused" className="aug-fs-sm" style={{ color: "var(--amb4)" }}>{refusedNote}</div>
+      )}
       <SaveLine saved={saved && !saving} error={error} testId="org-save">
         <Button variant="default" size="sm" onClick={save} disabled={saving}>
           {saving ? "Saving…" : "Save"}
         </Button>
         {dirty && !saving && <Chip tone="amber">unsaved changes</Chip>}
         <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-          {app ? "Saves everything above" : `Saves ${workspaceName || "this workspace"}'s overrides above`}
+          {app ? "Saves what you changed above" : `Saves what you changed in ${workspaceName || "this workspace"}'s overrides`}
         </span>
       </SaveLine>
 

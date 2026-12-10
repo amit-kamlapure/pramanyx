@@ -3,7 +3,10 @@
 /**
  * The counts behind the rail's badges, from reads that change nothing:
  *
- *   runningRuns     agent runs in flight (GET /investigations, status "running") — neutral: a count
+ *   runningRuns     deep runs and conversations answering now (GET /investigations, status "running") — the Agent
+ *                   runs row's own count
+ *   runningNow      what is running now: the kernel's jobs on this workspace's connections (GET /jobs?state=active&
+ *                   workspace_id=…) — Now's "Running now" and the status strip, one rule (audit R11)
  *   needsYou        the one "Needs you" list's count (GET /needs-you/count): every row this person has not opened of
  *                   what waits on them — to decide, alerts, what the platform's pages hold to look after, and the review
  *                   of the Areas they answer for. Amber: each one waits on a human. The Inbox row carries it.
@@ -37,12 +40,23 @@ import { onAcrossTabs, readAcrossTabs } from "@/lib/acrossTabs";
 
 export interface NavCounts {
   runningRuns: number;
+  runningNow: number;
   needsYou: number;
 }
 
-const NONE: NavCounts = { runningRuns: 0, needsYou: 0 };
+const NONE: NavCounts = { runningRuns: 0, runningNow: 0, needsYou: 0 };
 
-/** The two reads behind the counts, side by side; a count whose read failed is left out (it keeps what it showed). */
+/** What is running now on this workspace's connections: the kernel's active jobs, the one rule Now reads too. */
+export async function readRunningNow(workspaceId?: string): Promise<number> {
+  const ws = workspaceId || undefined;
+  const r = await fetch(`${getApiBase()}/jobs?state=active${ws ? `&workspace_id=${encodeURIComponent(ws)}` : ""}`);
+  if (!r.ok) throw new Error(String(r.status));
+  const rows: unknown = await r.json();
+  return Array.isArray(rows) ? rows.length : 0;
+}
+
+/** The two reads behind the shared counts, side by side; a count whose read failed is left out (it keeps what it
+ *  showed). What is running now is read on its own (`readRunningNow`): it changes in seconds, so each tab reads it. */
 export async function readNavCounts(workspaceId?: string): Promise<Partial<NavCounts>> {
   const ws = workspaceId || undefined;
   const [runs, needs] = await Promise.allSettled([
@@ -96,7 +110,17 @@ export function useNavCounts(workspaceId?: string, ready = true): NavCounts {
       pending.current = setTimeout(() => { pending.current = null; afterEvent.due(); }, 5_000);
     };
     const unsub = subscribeKernelEvents(throttled, { kinds: ["monitor.alert", "investigation.", "inquiry.", "outcome."] });
-    const iv = setInterval(shown.due, 60_000);
+    // A job starting or ending re-reads only what is running — one small read, never the whole Needs-you count — so the
+    // strip follows a person's own answer as Now does, not a minute behind it (audit R11). Read once on a first look
+    // too: another tab's reading of the counts may be up to a minute old, and a job ends in seconds.
+    let jobsPending: ReturnType<typeof setTimeout> | null = null;
+    const jobsNow = whenShown(() => { readRunningNow(workspaceId).then(n => show({ runningNow: n })).catch(() => {}); });
+    const cancelJobsFirst = whenIdle(() => jobsNow.due());
+    const offJobs = subscribeKernelEvents(() => {
+      if (jobsPending) return;
+      jobsPending = setTimeout(() => { jobsPending = null; jobsNow.due(); }, 1_500);
+    }, { kinds: ["job.state"] });
+    const iv = setInterval(() => { shown.due(); jobsNow.due(); }, 60_000);
     return () => {
       alive = false;
       cancelFirst();
@@ -106,6 +130,10 @@ export function useNavCounts(workspaceId?: string, ready = true): NavCounts {
       window.removeEventListener(WAITING_CHANGED_EVENT, loadAfterNow);
       window.removeEventListener(NEEDS_COUNT_EVENT, fromList);
       unsub();
+      offJobs();
+      cancelJobsFirst();
+      jobsNow.stop();
+      if (jobsPending) clearTimeout(jobsPending);
       clearInterval(iv);
       if (pending.current) clearTimeout(pending.current);
       pending.current = null;

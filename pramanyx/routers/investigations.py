@@ -1635,6 +1635,28 @@ def stands_out(items) -> list[str]:
     return [str(x).strip() for x in (items or []) if isinstance(x, str) and x.strip() and not _NOTHING_STANDS_OUT.search(x)]
 
 
+def _not_converted_said(question: str, person_memory: str, figure_codes: set) -> str:
+    """The sentence an answer carries when its money is in one currency and another was asked for — by the question,
+    by the person's remembered preference, or by the organisation's reporting currency, in that order — and nothing
+    converts. '' when the answer's money is in no one known currency, or nothing else was asked for."""
+    if len(figure_codes) != 1:
+        return ""
+    data_code = next(iter(figure_codes))
+    try:
+        from pramanyx.orgsettings.store import currency_asked, effective_settings, not_converted
+        from pramanyx.workspace.context import current_workspace_id
+        if asked := currency_asked(question):
+            return not_converted(data_code, asked, why="you asked for")
+        if remembered := currency_asked(person_memory or ""):
+            return not_converted(data_code, remembered, why="you asked to be shown")
+        return not_converted(data_code, effective_settings(current_workspace_id()).currency_code,
+                             why="the organisation reports in")
+    except Exception as exc:  # noqa: BLE001 — an unread preference leaves the figure as it is, in its own currency
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the currency sentence could not be made", counter="chat.currency_said")
+        return ""
+
+
 def resolve_currency_symbol(connection_id: str, schema_name: Optional[str]) -> str:
     """The symbol a figure from this dataset carries: the currency a PERSON confirmed for it, else
     "" — a plain amount, never a default "$" and never the model's inferred code (2026-10-23)."""
@@ -4093,6 +4115,14 @@ def _answer_core(
                 tolerate(_fmt_exc, "the metric's format could not be read; its column is unlabelled",
                          counter="chat.metric_format", conn_id=connection_id)
         _cur_codes = {str(u).split(":", 1)[1] for u in (_units or {}).values() if str(u).startswith("currency:")}
+        _currency_said = _not_converted_said(question, _qctx.text("person_memory"), _cur_codes)
+        if _currency_said:
+            # Audit R11 (2026-12-10): a figure is never relabelled into a currency it is not in. When the question, the
+            # person's own remembered preference ("show revenue in EUR") or the organisation's reporting currency asks
+            # for another, the answer says which currency it is in and that no rate is set — instead of silence.
+            result.caveats = list(dict.fromkeys([*(result.caveats or []), _currency_said]))
+            _receipt({"guard": "currency", "action": "said_not_converted", "detail": _currency_said,
+                      "caveats": [_currency_said]})
         if _units:
             answer.chart_config = {**(answer.chart_config or {}), "column_units": _units}
         # `doors` rides the frame that says the statement ran (GM-3); the web reads `columns` alone from it.

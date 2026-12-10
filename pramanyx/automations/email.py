@@ -43,9 +43,18 @@ def sending_connection(connection_id: str = "") -> tuple[Optional[str], str]:
     """The Google connection that may send, or (None, why not)."""
     from pramanyx.integrations.store import get_connection, list_connections
     candidates = [get_connection(connection_id)] if connection_id else list_connections()
-    for c in candidates:
-        if c is not None and c.provider == "google" and SEND_SCOPE in (c.scopes or "").split():
+    senders = [c for c in candidates
+               if c is not None and c.provider == "google" and SEND_SCOPE in (c.scopes or "").split()]
+    # The grant's state is asked BEFORE a send is tried (audit R11, 2026-12-10): an expired grant Google refused to
+    # refresh was handed to the send, which failed with the broker's exception text instead of the door to fix it.
+    for c in senders:
+        if c.status == "active":
             return c.id, ""
+    stale = next((c for c in senders if c.status == "needs_reconnect"), None)
+    if stale is not None:
+        return None, (f"the Google account {stale.account or 'that may send'} must be reconnected first: Google "
+                      "refused to renew its permission. On the Google card in Settings ▸ Integrations, choose "
+                      "Reconnect, then send again")
     return None, ("no Google connection may send email: on the Google card in Settings ▸ Integrations, connect Gmail "
                   "and choose Send, which asks Google for permission to send as that account")
 

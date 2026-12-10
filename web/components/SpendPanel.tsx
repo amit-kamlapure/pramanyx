@@ -30,7 +30,7 @@ import {
   getUsageCaps, getUsageReport, getUsageSummary, putUsageCap,
   type AuditFeedEvent, type UsageCap, type UsageCapsResponse, type UsageReport, type UsageSummary,
 } from "@/lib/api";
-import { compactNumber, countNoun, formatCount, formatTimestamp, pct } from "@/lib/format";
+import { compactNumber, countNoun, formatCount, formatTimestamp, pct, utcDayWords } from "@/lib/format";
 import {
   capAmount, dayAfter, eventKey, failedLine, foldFeed, modelBars, money, sinceWords, spendTotals, spentFigure,
   tightestCap, tokens, unpricedModels, whereTokensGo,
@@ -63,8 +63,17 @@ const field: CSSProperties = { background: "var(--bg-1)",
 /** How many events one read pulls. The server filters by CATEGORY only, so every other control
  *  narrows this window in memory — and the screen says how far back it reaches. */
 const FEED_WINDOW = 500;
-/** `/usage` reads the newest this-many calls by default; past it, "all time" would be a lie. */
-const USAGE_SCAN = 5000;
+/** The window `/usage` read, as the server says it (audit R11): the newest N log events since a day, or every call the
+ *  log keeps since its oldest. It compared CALLS with an EVENT scan, so it said "all time" over a window that slid (one
+ *  model's calls fell 762 → 742 in 20 minutes with no new calls). */
+export function usageWindow(report: Pick<UsageReport, "scanned" | "complete" | "since"> | null): string {
+  if (!report) return "";
+  const since = report.since ? utcDayWords(report.since) : "";
+  if (report.complete === false) {
+    return `newest ${formatCount(report.scanned ?? 0)} calls${since ? ` · since ${since}` : ""}`;
+  }
+  return since ? `every call kept · since ${since}` : "every call kept";
+}
 
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -247,7 +256,7 @@ function ModelsCard({ report, error, onRetry }: { report: UsageReport | null; er
   const top = Math.max(1, ...rows.map(r => r.tokens));
   const anyUnknown = rows.some(r => r.unpriced);
   const anyPriced = rows.some(r => !r.unpriced && !r.folded);
-  const scope = report && report.total_calls >= USAGE_SCAN ? `newest ${formatCount(USAGE_SCAN)} calls` : "all time";
+  const scope = usageWindow(report);
   return (
     <section aria-label="Tokens by model" data-testid="spend-models" style={card}>
       <Label right={<span className="aug-fs-xs" style={muted}>{scope}</span>}>Tokens by model</Label>

@@ -1881,7 +1881,7 @@ def list_investigations(limit: int = 50, *, asked_by: str = "", offset: int = 0,
     so a real run of 1 December answered "No run matches."): ``offset`` pages, and the filters narrow in SQL, before the
     page is cut — ``kind`` (``investigation`` / ``chat``), ``q`` (words in the question, the answer's headline or the
     run's id; a conversation matches when any of its turns does), ``status`` (``unfinished``: ended without an answer —
-    a conversation turn is never one) and ``connection_ids`` (a workspace's connections; an empty set holds nothing).
+    a conversation turn is never one; ``paused``: waiting at a gate) and ``connection_ids`` (a workspace's connections; an empty set holds nothing).
     Each part is read to ``offset + limit`` rows and the merge is cut, so a page is the same page however the parts
     interleave."""
     if kind not in RUN_KINDS:
@@ -1911,8 +1911,12 @@ def list_investigations(limit: int = 50, *, asked_by: str = "", offset: int = 0,
     _st, _sp = "", []
     if status == "unfinished":
         _st, _sp = f" AND status IN ({','.join('?' * len(UNFINISHED_STATUSES))})", list(UNFINISHED_STATUSES)
+    elif status == "paused":
+        # every paused deep run, however old (audit R11: "Paused deep runs 0" read the newest 200 runs, and a run
+        # paused since July was never among them)
+        _st, _sp = " AND status = ?", ["paused"]
     elif status:
-        raise ValueError("status must be '' or 'unfinished'")
+        raise ValueError("status must be '', 'unfinished' or 'paused'")
     chats = kind != "investigation" and not status   # a conversation's turn always completes
 
     # Non-chat rows (investigations)

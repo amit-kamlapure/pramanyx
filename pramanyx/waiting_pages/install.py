@@ -315,18 +315,36 @@ def _spend(scope, allowed: set) -> list[dict]:
 # ── Settings ▸ Access — `components/RolesPanel.tsx`, was `access-needs`, now `access-to-set-up` ────────────────────
 
 
+#: Below this share of recorded calls carrying a person, attribution is something to set up (audit R11, 2026-12-10): the
+#: rule asked for exactly 0%, so 0.2% (10 of 4,484) read as "every call carries a person".
+ATTRIBUTED_ENOUGH = 0.5
+
+
+def attribution_said(users: dict) -> Optional[tuple[str, str]]:
+    """``(title, detail)`` when most recorded calls carry no person — the real counts, said plainly — else None.
+    Settings ▸ Access says the same sentence (`RolesPanel.tsx`, `attributionSaid`)."""
+    total = int(users.get("total_calls") or 0)
+    if total <= 0 or float(users.get("coverage") or 0) >= ATTRIBUTED_ENOUGH:
+        return None
+    none = int(users.get("unattributed_calls") if users.get("unattributed_calls") is not None else total)
+    title = (f"No recorded call carries a person ({total:,} recorded)" if none >= total
+             else f"{none:,} of {total:,} recorded calls carry no person")
+    why = ("Identity is configured, but most callers have not signed in." if users.get("oidc_configured")
+           else "Attribution starts once sign-in (OIDC) is configured and callers present tokens.")
+    return title, f"{total - none:,} carry one. {why}"
+
+
 def _access(scope, allowed: set) -> list[dict]:
-    """No recorded call carries a user; a function group with no members."""
+    """Most recorded calls carry no person; a function group with no members."""
     if not _admin(scope):
         return []
     from pramanyx.rbac.groups import list_groups, list_members
     from pramanyx.routers.admin import list_users
     out = []
     users = list_users(scan=5000)
-    if int(users.get("total_calls") or 0) > 0 and not users.get("coverage"):
-        out.append(row("access", "attribution", "No recorded call carries a user", tab="settings", layer="access",
-                       detail=("Identity is configured, but nothing has authenticated yet." if users.get("oidc_configured")
-                               else "Attribution starts once OIDC is configured and callers present tokens.")))
+    said = attribution_said(users)
+    if said:
+        out.append(row("access", "attribution", said[0], tab="settings", layer="access", detail=said[1]))
     org = _org()
     empty = [g for g in list_groups(org) if not list_members(org, g.id)]
     if len(empty) <= MANY:

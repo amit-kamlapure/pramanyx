@@ -67,18 +67,22 @@ export function firstSentence(text: string): string {
   return m ? m[1] : t;
 }
 
+/** A stored lead whose word is retired (GLOSSARY "Names that are frozen"), read in today's. */
+const LEAD_WORDS: Record<string, string> = { cockpit: "Dashboard" };
+
 const sentenceCase = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /**
- * A short label for a long statement: a leading `kind:` the ledger wrote (`open_case:`, `cockpit:`) becomes words, and
- * the first clause stands for the rest — "Open case: order:2 is in overdue dispatch", "Cockpit: Marketing Dashboard".
+ * A short label for a long statement: a leading `kind:` the ledger wrote (`open_case:`) becomes words, and the first
+ * clause stands for the rest — "Open case: order:2 is in overdue dispatch". A stored lead in a retired word says today's
+ * (`LEAD_WORDS`: a dashboard's decisions were filed under its old name and read "Cockpit: …", audit R11).
  */
 export function shortLabel(text: string): string {
   let t = text.replace(/\s+/g, " ").trim();
   let lead = "";
   const m = /^([a-z][a-z0-9_]*):\s*(.+)$/.exec(t);
   if (m) {
-    lead = sentenceCase(m[1].replace(/_/g, " "));
+    lead = LEAD_WORDS[m[1]] ?? sentenceCase(m[1].replace(/_/g, " "));
     t = m[2];
     const colon = t.indexOf(": ");
     if (colon > 2 && colon < 80) t = t.slice(0, colon);

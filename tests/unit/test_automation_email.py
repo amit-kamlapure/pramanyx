@@ -12,7 +12,7 @@ from pramanyx.automations.models import Automation, Effect
 
 class _Conn:
     def __init__(self, scopes):
-        self.id, self.provider, self.scopes = "ic1", "google", scopes
+        self.id, self.provider, self.scopes, self.status, self.account = "ic1", "google", scopes, "active", ""
 
 
 @pytest.fixture

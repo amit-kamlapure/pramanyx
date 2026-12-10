@@ -31,7 +31,7 @@ def quiet_sources(monkeypatch):
     monkeypatch.setattr(inbox, "list_proposals", lambda status=None, limit=100, connection_id=None: [])
     monkeypatch.setattr(autos, "paused_runs", lambda limit=500: [])
     monkeypatch.setattr(autos, "get_runs", lambda limit=500: [])
-    monkeypatch.setattr(history, "list_investigations", lambda limit=200: [])
+    monkeypatch.setattr(history, "list_investigations", lambda limit=200, **kw: [])
     monkeypatch.setattr(alerts, "list_events", lambda unacknowledged_only=True, limit=500: [])
     # R9: the queues Now listed and the pages' own boxes are read into the one list too — empty here unless a test fills them
     import pramanyx.record.needs_you_pages as pages
