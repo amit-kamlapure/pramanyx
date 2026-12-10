@@ -289,7 +289,7 @@ export function DashboardHome({ connectionId, items, onOpen, children }: {
       </div>
       {shown.length > 0 ? <Drawn items={shown} stars={stars} onStar={toggleStar} onOpen={onOpen} /> : (
         <div className="aug-fs-ui" data-testid="dashboards-none-match" style={{ display: "flex", alignItems: "center", gap: 10, padding: "20px 12px", color: "var(--t2)" }}>
-          No dashboard matches these filters.
+          No app matches these filters.
           <Button size="sm" variant="ghost" onClick={() => setFilters(NO_FILTERS)}><span className="aug-fs-ui">Clear filters</span></Button>
         </div>
       )}

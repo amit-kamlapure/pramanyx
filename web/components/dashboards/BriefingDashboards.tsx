@@ -140,6 +140,11 @@ const titleOfSpec = (spec: unknown): string => {
   return String(s?.elements?.[String(s?.root ?? "")]?.props?.title ?? "");
 };
 
+/** What an open app is called: a dashboard by its spec's title, a custom app by its own — never its id, unless it has no
+ *  title at all (2026-12-10: the Ask panel and the browser tab said a custom app's id, "…-what-if-50b4d0"). */
+export const appTitle = (kept: { spec?: unknown; app?: { title?: string } | null } | null | undefined, fallback: string): string =>
+  titleOfSpec(kept?.spec) || kept?.app?.title || fallback;
+
 function person(name: string): string {
   return name.replace(/^user:/, "") || "someone";
 }
@@ -1062,7 +1067,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const [pending, setPending] = useState(false);
   // the dashboard open now, by its id and its title
   const openId = data?.cockpit_id ?? "";
-  const heldTitle = titleOfSpec(data?.cockpit.spec) || openId;
+  const heldTitle = appTitle(data?.cockpit, openId);
   // the Ask panel asks about the dashboard open here, for the period on screen
   useOnPage(data && chosen && chosen !== METRICS_DASHBOARD && !chosen.startsWith("shared:") && !editing
     ? dashboardSubject(connectionId, `${connectionId}:${openId}`, heldTitle, data.range.status === "standing" ? null : data.range)
@@ -1386,7 +1391,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // a favourite, as the Apps list keeps it (`useAppStars`)
   const { stars: starredApps, toggleStar } = useAppStars(connectionId);
   const kept = data?.cockpit;
-  const appName = titleOfSpec(kept?.spec) || (kept as { app?: { title?: string } } | undefined)?.app?.title || chosen;
+  const appName = appTitle(kept, chosen);
   const starred = !!chosen && starredApps.includes(chosen);
   // a favourite, as in the Apps list — the reference's star beside the name, on a canvas and on a written page alike
   const starDoor = (

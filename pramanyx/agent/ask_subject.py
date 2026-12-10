@@ -81,6 +81,10 @@ class Subject:
         2 of the 12 are withheld from you"."""
         if self.refused:
             return f"The subject could not be read: {self.refused}"
+        if self.kind == "dashboard" and self.board.get("app"):
+            queries = self.board.get("queries") or []
+            return (f"About the app “{self.board.get('title')}” · {len(queries):,} "
+                    f"quer{'y' if len(queries) == 1 else 'ies'} on its page · {self.board.get('covers')}")
         if self.kind == "dashboard":
             cards = self.board.get("cards") or []
             head = (f"About “{cards[0]['title']}” on “{self.board.get('title')}”" if self.board.get("card")
@@ -120,6 +124,12 @@ class Subject:
         body: dict[str, Any] = {"subject": self.words()}
         if self.refused:
             body["refused"] = self.refused
+        if self.kind == "dashboard" and not self.refused and self.board.get("app"):
+            return ("## On screen\n"
+                    "The reader asks about an app they have open: one page a model wrote for them, which reads the data "
+                    "through the queries listed here (each by its name and the door it reads through). Answer about this "
+                    "app, and say the period of every figure you give.\n```json\n"
+                    + json.dumps({**body, **self.board}, ensure_ascii=False, default=str)[:_MAX_PROSE] + "\n```")
         if self.kind == "dashboard" and not self.refused:
             held = self.board.get("period")
             rule = (f"Answer for {self.board.get('covers')}, from {held['start']} to {held['last_day']} inclusive, the period the "
@@ -367,6 +377,9 @@ def _about_dashboard(focus: Any, connection_id: str, *, person: str) -> Subject:
     """A dashboard, or one card of it, as the asker may read it: its cards' titles and statements, and the period on screen."""
     from pramanyx.cards.store import get_card
 
+    app = custom_app(connection_id, str(focus.dashboard), str(focus.owner or ""), person)
+    if app is not None:
+        return app
     spec, why = dashboard_spec(connection_id, str(focus.dashboard), str(focus.owner or ""), person)
     if spec is None:
         return Subject(kind="dashboard", refused=why)
@@ -401,9 +414,9 @@ def _about_dashboard(focus: Any, connection_id: str, *, person: str) -> Subject:
                                                          "period": period, "covers": covers})
 
 
-def dashboard_spec(connection_id: str, dashboard: str, owner: str, person: str) -> tuple[Optional[dict], str]:
-    """The spec of the dashboard a set is read from, as the asker reads it: their own newest version, or — for one
-    another person published to them — the version its readers read. ``(None, why)`` when it is not theirs to read."""
+def kept_version(connection_id: str, dashboard: str, owner: str, person: str) -> tuple[Optional[dict], str]:
+    """The version of an app the asker reads: their own newest, or — for one another person published to them — the
+    version its readers read. ``(None, why)`` when it is not theirs to read."""
     from pramanyx.dashboards import sharing, versions
     from pramanyx.dashboards.home import Home, valid_id
     if not valid_id(dashboard):
@@ -413,9 +426,38 @@ def dashboard_spec(connection_id: str, dashboard: str, owner: str, person: str) 
             got = sharing.read_shared(connection_id, owner, dashboard, reader=person)
         except sharing.Refused as exc:
             return None, str(exc)
-        kept = next((v for k, v in got.items() if k != "home"), None)     # the version its readers read
-    else:
-        kept = versions.latest(Home(connection_id, person, dashboard))
+        return next((v for k, v in got.items() if k != "home"), None), ""     # the version its readers read
+    return versions.latest(Home(connection_id, person, dashboard)), ""
+
+
+def custom_app(connection_id: str, dashboard: str, owner: str, person: str) -> Optional[Subject]:
+    """A custom app (Arc CA) as the asker reads it — its title and purpose, and the queries its page makes as its last test
+    saw them — or None when the app asked about is not one. A custom app holds no cards, so it was refused as "not one you
+    can read, or it was retired" and the question was answered about nothing in particular (2026-12-10)."""
+    kept, _why = kept_version(connection_id, dashboard, owner, person)
+    if kept is None or kept.get("kind") != "custom_app" or kept.get("retired"):
+        return None
+    app = kept.get("app") or {}
+    title = str(app.get("title") or dashboard)
+    test = app.get("test") if isinstance(app.get("test"), dict) else {}
+    queries = [{k: q.get(k) for k in ("name", "op", "governed", "rows", "status") if q.get(k) is not None}
+               for q in (test.get("queries") or []) if isinstance(q, dict)]
+    board = {"app": "custom", "title": title, "card": "", "cards": [], "queries": queries[:MAX_DASHBOARD_CARDS],
+             "period": None, "covers": "as written",
+             **({"description": str(app["description"])[:1500]} if app.get("description") else {}),
+             **({"asked_for": str(app["prompt"])[:1500]} if app.get("prompt") else {})}
+    return Subject(kind="dashboard", label=title, board=board)
+
+
+def dashboard_spec(connection_id: str, dashboard: str, owner: str, person: str) -> tuple[Optional[dict], str]:
+    """The spec of the dashboard a set is read from, as the asker reads it: their own newest version, or — for one
+    another person published to them — the version its readers read. ``(None, why)`` when it is not theirs to read."""
+    return _spec_of(*kept_version(connection_id, dashboard, owner, person))
+
+
+def _spec_of(kept: Optional[dict], why: str) -> tuple[Optional[dict], str]:
+    if why:
+        return None, why
     spec = (kept or {}).get("spec")
     if not isinstance(spec, dict) or (kept or {}).get("retired"):
         return None, "this dashboard is not one you can read, or it was retired"

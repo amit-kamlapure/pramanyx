@@ -14,7 +14,7 @@ import { act, change, choose, fireEvent, optionsOf, render, screen, waitFor, wit
 import { measureNothing, writeIn } from "@/components/ui/richTextTesting";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BriefingDashboards } from "@/components/dashboards/BriefingDashboards";
+import { BriefingDashboards, appTitle } from "@/components/dashboards/BriefingDashboards";
 import type { BriefingRangeBlock, DashboardList, PersonDashboard } from "@/lib/api";
 
 const api = vi.hoisted(() => ({
@@ -1422,5 +1422,17 @@ describe("the period as a piece (v15; the user, 2026-11-18: 'remove period bar')
     expect(busy).toHaveAttribute("data-reading");                               // the stylesheet dims the cards inside it alone
     expect(busy.style.opacity).toBe("");                                        // not the filters beside them
     expect(busy.style.pointerEvents).toBe("");
+  });
+});
+
+// 2026-12-10, through the UI: beside a person's own custom app the Ask panel said "Asking about
+// audit-12-08-november-returns-what-if-50b4d0" — its id — and the browser tab said the same, while the title row said its title.
+// What the page is asked about, and the tab, are named by `appTitle`.
+describe("an open app's name", () => {
+  it("is a custom app's own title, a dashboard's spec title, and its id only when it has none", () => {
+    expect(appTitle({ spec: null, app: { title: "November Returns What-If" } }, "returns-what-if-50b4d0")).toBe("November Returns What-If");
+    expect(appTitle({ spec: SPEC }, "returns-1")).toBe(SPEC.elements[SPEC.root].props.title);
+    expect(appTitle({ spec: null, app: null }, "returns-what-if-50b4d0")).toBe("returns-what-if-50b4d0");
+    expect(appTitle(undefined, "x")).toBe("x");
   });
 });
