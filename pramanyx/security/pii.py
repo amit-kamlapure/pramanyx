@@ -165,6 +165,10 @@ def _is_decimal_number(val: str) -> bool:
 
 # ── which columns are a person's (R14b) ─────────────────────────────────────────
 
+#: What a masked cell holds. A reader that must say what was masked (the object search, which lists names) tests a cell
+#: against this one value rather than spelling the marker again.
+MASKED_VALUE = "[REDACTED]"
+
 #: A direct identifier names, or reaches, one person: masked whole wherever it appears.
 DIRECT = "direct"
 #: A quasi-identifier is an area, not a person, until something beside it makes the rows people.
@@ -301,7 +305,7 @@ def _distinct_text(rows: list[list], i: int, limit: int = 200) -> list[str]:
         if v is None:
             continue
         text = str(v).strip()
-        if not text or text in ("NULL", "None", "null", "[REDACTED]"):
+        if not text or text in ("NULL", "None", "null", MASKED_VALUE):
             continue
         seen.setdefault(text, None)
         if len(seen) >= limit:
@@ -527,8 +531,8 @@ class PiiScanner:
                     continue
 
                 if i in masked_whole:
-                    if val != "[REDACTED]":
-                        new_row[i] = "[REDACTED]"
+                    if val != MASKED_VALUE:
+                        new_row[i] = MASKED_VALUE
                         redacted_count += 1
                         changed_columns.add(i)
                     continue

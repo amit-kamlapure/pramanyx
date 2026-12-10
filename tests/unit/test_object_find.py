@@ -33,7 +33,10 @@ def test_an_object_is_found_by_its_name_and_the_search_says_what_it_read(served,
     out = _find(client, "alice smith")
     assert out["path"] == "found" and out["hits"]
     assert {h["type"] for h in out["hits"]} == {"customer"}
-    assert all(h["title"] == "Alice Smith" for h in out["hits"])
+    # Since audit R14b a person's name is masked as an identifier in every result: the hits are found by the name
+    # typed, emptied like a declared mask (the palette shows each by its key), and the search says what was masked.
+    assert all(h["title"] == "" for h in out["hits"])
+    assert len(out["masked"]) == 1 and out["masked"][0].startswith("Customer.")
     hit = out["hits"][0]
     assert hit["key"].startswith("C") and hit["entity_label"] and hit["type_id"] == "Customer"
     assert (out["searched"], out["of"], out["said"]) == (2, 5, "searched 2 of 5 entities")

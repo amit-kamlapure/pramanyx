@@ -17,6 +17,7 @@ import time
 from typing import Any, Callable, Optional
 
 from pramanyx.ontology.models import OntologyEntity, OntologyGraph
+from pramanyx.security.pii import MASKED_VALUE
 from pramanyx.semantic.object_query import (
     MAX_CONTAINS_CHARS,
     NUMERIC_TYPES,
@@ -130,8 +131,15 @@ def find_objects(graph: OntologyGraph, run: Callable[[str], Any], q: str, *, dia
         at = names.index(compiled.columns[0]["name"]) if compiled.columns and compiled.columns[0]["name"] in names else 1
         rows = list(getattr(result, "rows", None) or [])
         for row in rows[:per_entity]:
+            name = row[at]
+            # A name the result masked as a person's identifier (audit R14b, `security/pii.py`) is emptied like a
+            # declared mask and listed in `masked`: the hit is told apart by its key, and the search says why.
+            if name == MASKED_VALUE:
+                label = f"{entity.id}.{title}"
+                if label not in masked:
+                    masked.append(label)
             hits.append({"type": entity.api_name, "type_id": entity.id, "key": str(row[0]),
-                         "title": "" if row[at] in (None, "NULL") else str(row[at]),
+                         "title": "" if name in (None, "NULL", MASKED_VALUE) else str(name),
                          "entity_label": entity.display_name or entity.id})
         if len(rows) > per_entity:
             more.append(entity.api_name)
