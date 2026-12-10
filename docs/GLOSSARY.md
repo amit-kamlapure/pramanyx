@@ -212,6 +212,9 @@ a thing that wave builds — the word is fixed before the thing exists, so it ar
 |---|---|---|
 | **Explorer · Analyst · Responder · Watcher · Briefer · Curator** | The six built-in agents | Scout, "Insight" as an agent, charter (as a user word) |
 | **SQL Engineer · Verifier · Narrator · Orchestrator** | The sub-roles inside a deep analysis | — |
+| **Running (now)** | Work the platform is doing now: a job pending, running or paused on this workspace's connections (`GET /jobs?state=active&workspace_id=…`). Now's "Running now" and the status strip read this one rule (audit R11, 2026-12-10); the Agent runs row's badge counts only its own list, deep runs and conversations answering | "agent runs in flight" for the strip, live (for this) |
+| **Waiting on a person** | A row of the one Needs you list (`GET /needs-you`) — its count is the Inbox badge, and Home, Now and the Inbox say the same number (audit R9). A page's own queue says its own noun: the Briefing's desk holds "gaps and proposals" | "N things wait on a person" for any other count |
+| **Reporting currency · data's currency** | The *reporting currency* (Settings ▸ Organization) says how the organisation reports; it labels no figure. A figure carries its *data's currency*, confirmed per dataset on its Business profile. Nothing converts: where they differ, or a person asks for another, the answer says "Shown in USD, the data's currency, not EUR: no EUR rate is set, so nothing was converted (…)" (audit R11) | "renders every figure in it", converted (without a rate) |
 | **Custom agent** | An agent a user created | persona, hired agent, user-defined agent, Gem |
 | **Pack** | A domain bundle (entities, metrics, questions, evals) | specialist pack, expertise pack, Domain Expertise Pack, expert |
 | **Agent Ops** | The workspace (layers: Overview · Roster · Attention · Automations · Hub · Departures · By duty · Action centre · Developer — Activity folded into Overview 2026-10-13, Runs into Activity before that) — renamed from "Agents" 2026-08-17 so the workspace and its Roster layer stop sharing a name | Agents (as the workspace name), Agentic Ops, Control Room, Fleet |
@@ -299,6 +302,45 @@ Only the first keeps the word in prose: say **validate** for SQL, **feedback** f
 |---|---|---|
 | **Destination** | One of the rail's seven top rows — **Home · Ask · Data · Analyze · Define · Decide · Operations** (`web/lib/navDestinations.ts`, 2026-11-10) — each a small label in the rail with the sections a person opens from it listed under it, all open (2026-11-10) | "Model" for Define (a model is the AI model everywhere else in the product), "Monitor" for Operations (a Monitor is one watch-a-metric rule), "group", "module" |
 | **Section** | One row under a destination: a page, named by the word its page, ⌘K and links share | "tab" (a tab is inside a page), "layer" in anything a reader sees |
+
+### What each rail row is
+
+Each row's "?" says its line, word for word (`web/lib/navDestinations.ts` `help`; `navDestinations.test.ts` holds the
+two together). Plain words, one line — what the page is, not how it works (audit R9, 2026-12-09: a newcomer could not
+tell Profile, Health or Record from their names).
+
+| Row | What it is | Don't use |
+|---|---|---|
+| **Home** | Where you start: ask a question, see what needs you, and get back to your recent work. | — |
+| **Briefing** | The periodic narrative of what changed in your data, every number citing its source. | — |
+| **Now** | Your week: what was sent, what was held back, what was corrected, and what needs you. | — |
+| **Inbox** | The one list of what waits on you — to decide, alerts, and things to look after. | a "Needs you" box of a page's own (one list, one count — audit R9) |
+| **Discover** | Everything you may open — metrics, tables, apps, saved queries — by area of the business. | — |
+| **Catalog** | Your connected data — catalogs, schemas, tables and their columns; add a connection here. | — |
+| **Business profile** | What the platform has learned about the business behind a connection: its industry, currency and areas. | "Profile" (it is the business's, not the person's) |
+| **Documents** | The files the platform reads to answer questions; upload and search them here. | — |
+| **Conversations** | Your conversations on this connection, the ones answering now first. | — |
+| **Data Canvas** | A named working space over chosen tables, where questions are asked within that scope. | — |
+| **Apps** | The dashboards and custom apps you keep watching, each built from pieces on one canvas. | — |
+| **SQL Editor** | Write and run SQL, or build a query visually, and save it to find again. | "Query Builder" (the same page, by an older name) |
+| **Spreadsheets** | Tables you make and edit: from a file, a query, or by hand. | — |
+| **Monitors** | Rules that watch a metric and raise an alert when it crosses a line. | — |
+| **Schedules & alerts** | Everything that runs by itself: monitors, automations, Briefing schedules, app subscriptions and Delivery triggers. | "Operations ▸ Delivery" for where a schedule lives |
+| **Semantic Layer** | How the organisation defines its metrics and words, and the review of what was proposed. | — |
+| **Ontology** | The business's objects and how they relate, by area of the business. | — |
+| **Actions** | What Pramanyx may do on a connection, and which runs a person approves first. | — |
+| **Memory** | What Pramanyx has learned from you and from its answers, and what it may use again. | — |
+| **Decision log** | The log of questions asked, decisions taken, missions, claims and corrections. | "Record" as the page's name (the Record stays the store's) |
+| **Evidence** | What the deep analyses claimed, with the query behind each claim and its review. | — |
+| **Agent runs** | Every question asked and deep analysis run, with its answer and how it was reached. | — |
+| **Agent Ops** | Running the agents: their roster, automations, what waits on them and what they send. | — |
+| **AI Factory** | Where the organisation's own models are trained, measured and put in service. | — |
+| **Evals** | Tests that check the answers, and the context they draw on. | — |
+| **Scorecard** | Each metric scored against the target set for it. | "Health" (it scores metrics against targets; it is not the system's health) |
+| **Delivery** | Where messages go — Slack, webhook and Jira triggers — and what each one sent. | — |
+| **Spend** | What the models cost, by model and by person, and the caps on it. | — |
+| **Security & Audit** | Every query checked, flagged or blocked, and the policies that decide. | — |
+| **Settings** | The organisation, people and access, appearance, models, system and integrations. | — |
 
 ## The look (Settings ▸ Appearance)
 

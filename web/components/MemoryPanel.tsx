@@ -1,12 +1,16 @@
 "use client";
 /* ── Memory — what the closed loop has learned ─────────────────────────────────────────────────────────────────────
    Laid out to CLARITY (`pramanyx-v2/CLARITY.md`) as a page that reads like a document, not a board: one line of what it
-   holds, the trusted queries waiting on a person under "Needs you", then one sheet of headed sections in short lines —
+   holds, the trusted queries waiting on a person (in the one Needs you list too), then one sheet of headed sections in short lines —
    the readings it remembers, the queries it trusts, and side by side what reviewers said and the training corpus their
    verdicts become.
 
-   Drawn only from what the loop stores. Left out: a "retired" list (Revoke DELETES a reading — nothing revoked is
-   kept), "Add lesson" (no route writes a reading; they come from settled clarify questions, probes and verdicts), a
+   "Yours" (2026-12-09) is what the person reading told the platform — the answers they corrected or said were right,
+   what they asked to be remembered, the meanings they picked — each with Withdraw. A withdrawal supersedes: the row is
+   kept with when and why, and is read by nothing. Revoke on a shared reading supersedes too, and asks first.
+
+   Drawn only from what the loop stores. Left out: "Add lesson" (no route writes a reading; they come from settled
+   clarify questions, probes and verdicts), a
    reading's "because", an export of memory itself (the export here is the training corpus, and it writes), and any
    "effect on behaviour" figure (nothing measures one). Each source loads on its own and says when it could not be
    read. Org-wide; reads /learning/*. */
@@ -15,15 +19,16 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { compactNumber, countNoun, formatCount, formatTimestamp, pct } from "@/lib/format";
 import { dayWords } from "@/lib/home";
 import {
-  createTrustedQuery, deleteTrustedQuery, editTrustedQuery, getConnections,
-  getLearningSummary, listRememberedReadings,
-  listTrustedQueries, revokeRememberedReading, transitionTrustedQuery,
-  type Connection, type LearningSummary, type RememberedReading,
+  askForgetEverything, createTrustedQuery, deleteTrustedQuery, editTrustedQuery, forgetEverything, getConnections,
+  getLearningSummary, getMyFeedback, listRememberedReadings,
+  listTrustedQueries, revokeRememberedReading, transitionTrustedQuery, withdrawMyMemory, withdrawMyVerdict,
+  type Connection, type ForgetEverythingAsk, type LearningSummary, type MyFeedback, type RememberedReading,
   type TrustedQueryRow,
 } from "@/lib/api";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { signedInEmail } from "@/lib/auth";
 import {
-  CARD, Chip, Columns, Dot, Empty, HBars, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE,
+  CARD, Chip, Columns, Dot, Empty, HBars, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, ToActOn,
 } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Loading, ReadFailed } from "@/components/ui/states";
@@ -87,6 +92,213 @@ function Line({ first, children, figure, figureTitle, actions, below }: {
   );
 }
 
+/** What a confirm asks: its title, what will happen in a sentence, the word on its button, and what it does. */
+type Ask = { title: string; body: React.ReactNode; action: string; run: () => Promise<void> };
+
+/** The page's one confirm — in the app, never the browser's own: it says what happens and what is kept, and the action
+ *  is taken only on its button. A failure is said in the dialog and the dialog stays. */
+function ConfirmAsk({ ask, onClose }: { ask: Ask | null; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const go = async () => {
+    if (!ask) return;
+    setBusy(true); setErr("");
+    try { await ask.run(); onClose(); }
+    catch (e) { setErr(errText(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={ask !== null} onOpenChange={o => { if (!o && !busy) { setErr(""); onClose(); } }}>
+      <DialogContent maxWidth="440px" data-testid="memory-confirm" closeDisabled={busy}>
+        <DialogHeader>
+          <DialogTitle>{ask?.title}</DialogTitle>
+          <DialogDescription>{ask?.body}</DialogDescription>
+        </DialogHeader>
+        {err && <p role="alert" className="aug-fs-xs" style={{ color: "var(--red4)", margin: 0 }}>{err}</p>}
+        <div style={{ ...ROW, justifyContent: "flex-end" }}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => { setErr(""); onClose(); }}>Cancel</Button>
+          <Button size="sm" variant="destructive" disabled={busy} data-testid="memory-confirm-go" onClick={() => { void go(); }}>
+            {busy ? "Working…" : ask?.action}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const SUBHEAD: React.CSSProperties = { margin: "12px 0 0", color: "var(--t2)", fontWeight: 600 };
+
+/** Yours — what the person reading told the platform, and taking each back. Reads `/me/feedback`. */
+function YoursSection({ conns, onChanged }: { conns: Connection[]; onChanged: () => void }) {
+  const [mine, setMine] = useState<MyFeedback | null>(null);
+  const [err, setErr] = useState("");
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [showGone, setShowGone] = useState(false);
+  const [said, setSaid] = useState("");
+  const fetchMine = useCallback(() => getMyFeedback()
+    .then(m => { setMine(m); setErr(""); })
+    .catch(e => setErr(errText(e))), []);
+  useEffect(() => { void fetchMine(); }, [fetchMine]);
+  const load = () => { setMine(null); setErr(""); void fetchMine(); };
+  const after = (what: string) => { setSaid(what); void fetchMine(); onChanged(); };
+
+  const live = <T extends { withdrawn_at: string }>(rows: T[] | undefined) => (rows ?? []).filter(r => !r.withdrawn_at);
+  const corrections = live(mine?.corrections);
+  const accepted = live(mine?.accepted);
+  const memories = live(mine?.memories);
+  const readings = live(mine?.readings);
+  const gone = mine ? [
+    ...mine.corrections.filter(r => r.withdrawn_at).map(r => ({ key: `v${r.id}`, what: "correction", text: r.note || r.headline, at: r.withdrawn_at, why: r.withdrawn_why })),
+    ...mine.accepted.filter(r => r.withdrawn_at).map(r => ({ key: `v${r.id}`, what: "answer you said was right", text: r.headline, at: r.withdrawn_at, why: r.withdrawn_why })),
+    ...[...mine.memories, ...mine.readings].filter(r => r.withdrawn_at).map(r => ({ key: `r${r.id}`, what: r.kind === "memory" ? "memory" : "meaning", text: r.text, at: r.withdrawn_at, why: r.withdrawn_why })),
+  ].sort((a, b) => (a.at < b.at ? 1 : -1)) : [];
+  const total = corrections.length + accepted.length + memories.length + readings.length;
+  const meta = mine ? [
+    countNoun(corrections.length, "correction"),
+    `${formatCount(accepted.length)} said right`,
+    countNoun(memories.length, "memory", "memories"),
+    ...(readings.length ? [countNoun(readings.length, "meaning")] : []),
+  ].join(" · ") : "";
+  const where = (id: string) => connectionLabel(id, conns) || "every connection";
+
+  const withdrawVerdict = (id: number, kind: "correction" | "right", text: string) => setAsk({
+    title: kind === "correction" ? "Withdraw this correction?" : "Withdraw this 👍?",
+    body: <>
+      “{text}” {kind === "correction"
+        ? "will no longer be given to later answers on its connection, and the answer it judged may be recalled again."
+        : "— its query will no longer be an example later questions are shown, and it leaves the question → SQL pairs at the next export."}
+      {" "}It is kept in your history with today’s date. What it did to the Record’s claims stays as it is.
+    </>,
+    action: "Withdraw",
+    run: async () => { await withdrawMyVerdict(id); after("Withdrawn — kept in your history, and given to no later answer."); },
+  });
+  // Audit R10b — while the organisation keeps memories in Hindsight, a withdrawn one is erased there: it keeps no history.
+  const inService = mine?.memories_kept_by === "hindsight";
+  const withdrawMemory = (id: string, text: string, ofService = false) => setAsk({
+    title: "Withdraw this?",
+    body: ofService
+      ? <>“{text}” will be erased from Hindsight, which keeps your memory for your organisation. It keeps no withdrawn memory as history.</>
+      : <>“{text}” will no longer be read into your questions. It is kept in your history with today’s date.</>,
+    action: "Withdraw",
+    run: async () => {
+      await withdrawMyMemory(id);
+      after(ofService ? "Erased from Hindsight, and read into no question." : "Withdrawn — kept in your history, and read into no question.");
+    },
+  });
+  const forgetAll = async () => {
+    setErr("");
+    let asked: ForgetEverythingAsk;
+    try { asked = await askForgetEverything(); } catch (e) { setErr(errText(e)); return; }
+    const w = asked.will_forget;
+    setAsk({
+      title: "Forget everything about you?",
+      body: <>
+        This ERASES {countNoun(w.memories, "memory", "memories")} and {countNoun(w.meanings + w.other, "meaning")} of
+        yours — the withdrawn ones too — and cannot be undone. Not touched: {asked.not_touched}.
+      </>,
+      action: "Forget everything",
+      run: async () => { await forgetEverything(asked.confirm); after("Forgotten — nothing of yours is remembered."); },
+    });
+  };
+
+  const withdrawBtn = (testId: string, onClick: () => void) => (
+    <Button variant="ghost" size="xs" data-testid={testId} onClick={onClick}
+      title="Withdraw: it is kept in your history and read by nothing">Withdraw</Button>
+  );
+
+  return (
+    <article aria-label="Yours" style={{ ...CARD, padding: "16px 20px" }}>
+      <Section title="Yours" testId="memory-yours" meta={meta}
+        right={mine && (mine.memories.length + mine.readings.length) > 0 ? (
+          <Button variant="ghost" size="xs" data-testid="memory-forget-all" onClick={() => { void forgetAll(); }}
+            title="Erase every memory and meaning of yours — asks first, cannot be undone">
+            Forget everything about me
+          </Button>
+        ) : undefined}>
+        <p className="aug-fs-sm" style={{ ...MUTED, margin: "0 0 4px" }}>
+          What you told Pramanyx{mine?.person ? <> as <span style={{ color: "var(--t2)" }}>{mine.person}</span></> : null}: the
+          answers you corrected or said were right, and what you asked to be remembered. Each changes later answers
+          until you withdraw it; a withdrawn one is kept in your history and read by nothing.
+        </p>
+        {said && <p className="aug-fs-xs" role="status" style={{ color: "var(--grn4)", margin: "0 0 4px" }}>{said}</p>}
+        {mine === null && !err ? <Loading what="what you told Pramanyx" />
+          : err ? <ReadFailed what="what you told Pramanyx" error={err} onRetry={load} />
+          : total === 0 && gone.length === 0 ? (
+            <Empty>Nothing yet — a 👎 with what was wrong, a 👍, or “remember this” in the coworker lands here.</Empty>
+          ) : (
+            <>
+              {corrections.length > 0 && <h3 className="aug-fs-sm" style={SUBHEAD}>Corrections</h3>}
+              {corrections.map((c, i) => (
+                <Line key={c.id} first={i === 0}
+                  actions={withdrawBtn(`yours-withdraw-v${c.id}`, () => withdrawVerdict(c.id, "correction", c.note || c.headline))}>
+                  <div className="aug-fs-chrome" data-testid={`yours-correction-${c.id}`} style={{ ...ONE_LINE, color: "var(--t1)" }}
+                    title={c.note || undefined}>{c.note || (c.corrected_sql ? "a corrected query" : "said wrong, with no note")}</div>
+                  <div className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE }} title={`${c.headline} · ${formatTimestamp(c.at)}`}>
+                    on “{c.headline || "an answer"}” · {where(c.connection_id)} · {dayWords(c.at)}
+                    {c.note || c.corrected_sql ? " · applied to later answers to that question" : " · a bare 👎 changes no later answer"}
+                  </div>
+                </Line>
+              ))}
+              {accepted.length > 0 && <h3 className="aug-fs-sm" style={SUBHEAD}>Answers you said were right</h3>}
+              {accepted.map((c, i) => (
+                <Line key={c.id} first={i === 0}
+                  actions={withdrawBtn(`yours-withdraw-v${c.id}`, () => withdrawVerdict(c.id, "right", c.headline))}>
+                  <div className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t1)" }} title={c.headline}>{c.headline || "an answer"}</div>
+                  <div className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE }} title={formatTimestamp(c.at)}>
+                    {where(c.connection_id)} · {dayWords(c.at)} · its query is an example later similar questions are shown
+                  </div>
+                </Line>
+              ))}
+              {memories.length > 0 && <h3 className="aug-fs-sm" style={SUBHEAD}>What you asked to be remembered</h3>}
+              {memories.length > 0 && inService && (
+                <div className="aug-fs-sm" data-testid="yours-memories-kept-by" style={MUTED}>
+                  Kept by Hindsight, your organisation&apos;s choice — read into your questions as the preferences it keeps for you.
+                </div>
+              )}
+              {memories.map((m, i) => (
+                <Line key={m.id} first={i === 0}
+                  actions={withdrawBtn(`yours-withdraw-r${m.id}`, () => withdrawMemory(m.id, m.text, inService))}>
+                  <div className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t1)" }} title={m.text}>{m.text}</div>
+                  <div className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE }} title={formatTimestamp(m.at)}>
+                    {dayWords(m.at)} · {inService ? "kept by Hindsight" : m.read_in ? "read into each of your questions"
+                      : `kept, not read — only your newest ${formatCount(mine?.read_into_each_question ?? 0)} are`}
+                  </div>
+                </Line>
+              ))}
+              {readings.length > 0 && <h3 className="aug-fs-sm" style={SUBHEAD}>Meanings you picked</h3>}
+              {readings.map((m, i) => (
+                <Line key={m.id} first={i === 0}
+                  actions={withdrawBtn(`yours-withdraw-r${m.id}`, () => withdrawMemory(m.id, `${m.subject} → ${m.text}`))}>
+                  <div className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t1)" }} title={`${m.subject} → ${m.text}`}>
+                    <span style={{ color: "var(--t2)" }}>{m.subject}</span><span style={MUTED}> → </span>{m.text}
+                  </div>
+                  <div className="aug-fs-sm" style={{ ...MUTED, ...ONE_LINE }} title={formatTimestamp(m.at)}>
+                    {where(m.connection_id)} · {dayWords(m.at)} · used for your questions alone
+                  </div>
+                </Line>
+              ))}
+              {gone.length > 0 && (
+                <div className="aug-fs-xs" style={{ ...ROW, ...MUTED, ...RULE, paddingTop: 8, marginTop: 8 }}>
+                  <span>{formatCount(gone.length)} withdrawn — kept, and read by nothing</span>
+                  <Button variant="ghost" size="xs" data-testid="yours-show-withdrawn" onClick={() => setShowGone(g => !g)}>
+                    {showGone ? "Hide" : "Show"}
+                  </Button>
+                </div>
+              )}
+              {showGone && gone.map(g => (
+                <div key={g.key} className="aug-fs-sm" data-testid="yours-withdrawn-row" style={{ ...MUTED, padding: "4px 0" }}
+                  title={g.why || undefined}>
+                  <span style={{ textDecoration: "line-through" }}>{g.text}</span> — {g.what}, withdrawn {dayWords(g.at)}
+                </div>
+              ))}
+            </>
+          )}
+      </Section>
+      <ConfirmAsk ask={ask} onClose={() => setAsk(null)} />
+    </article>
+  );
+}
+
 const SQL_BOX: React.CSSProperties = {
   margin: "6px 0 0", whiteSpace: "pre-wrap", fontFamily: "var(--font-mono)", color: "var(--t2)", background: "var(--bg-1)",
   borderRadius: "var(--r2)", padding: 8, overflowWrap: "anywhere",
@@ -140,15 +352,26 @@ export function MemoryPanel({ connId }: {
   const [showAll, setShowAll] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [revokeErr, setRevokeErr] = useState<{ id: string; text: string } | null>(null);
+  const [ask, setAsk] = useState<Ask | null>(null);
   const revoke = async (id: string) => {
     setRevoking(id);
     setRevokeErr(null);
     try {
       await revokeRememberedReading(id);
       setReadings(rs => (rs ?? []).filter(r => r.id !== id));
-    } catch (e) { setRevokeErr({ id, text: errText(e) }); }   // the row stays; the user can retry
+    } catch (e) { setRevokeErr({ id, text: errText(e) }); throw e; }   // the row stays; the dialog says why
     finally { setRevoking(null); }
   };
+  /** Revoke asks first (2026-12-09): the reading is one the whole connection shares. It is superseded, not deleted. */
+  const askRevoke = (r: RememberedReading) => setAsk({
+    title: "Revoke this reading?",
+    body: <>
+      “{r.subject} → {r.resolved_reading}” will stop being given to answers on {connectionLabel(r.connection_id, conns) || "its connection"},
+      for everyone, and the next matching question is asked again. It is kept in the history with today’s date — not deleted.
+    </>,
+    action: "Revoke",
+    run: () => revoke(r.id),
+  });
 
   // ── trusted-query governance (the write half) ──
   const [busy, setBusy] = useState<string | null>(null);
@@ -163,10 +386,19 @@ export function MemoryPanel({ connId }: {
     catch (e) { setActErr({ id, text: errText(e) }); }
     finally { setBusy(null); }
   };
-  const remove = (q: TrustedQueryRow) => {
-    if (confirm("Remove this trusted query? The removal is audited."))
-      void act(q.id, () => deleteTrustedQuery(q.id, actorName()), "Removed — the removal is on the ledger.");
-  };
+  // the page's one confirm, in the app (the browser's own `confirm()` was answered Cancel by a pane that draws no
+  // dialogs, and is never the platform's look)
+  const remove = (q: TrustedQueryRow) => setAsk({
+    title: "Remove this trusted query?",
+    body: <>“{q.question}” stops being a trusted query on {connectionLabel(q.connection_id, conns) || "its connection"}. The
+      removal is audited.</>,
+    action: "Remove",
+    run: async () => {
+      await deleteTrustedQuery(q.id, actorName());
+      setActNote("Removed — the removal is on the ledger.");
+      afterTrustedWrite();
+    },
+  });
 
   const rows = trusted ?? [];
   // What needs a person: a proposal to approve, a draft to fix — proposals first.
@@ -224,12 +456,10 @@ export function MemoryPanel({ connId }: {
         </section>
       ) : <Empty>Choose a connection in the bar above: its learned list leads this page.</Empty>}
 
-      <NeedsYou testId="memory-needs" waiting={waiting.length > 0}
-        right={waiting.length > 0 ? countNoun(waiting.length, "trusted query", "trusted queries") : undefined}>
-        {trusted === null && !trustedErr ? <Loading what="the trusted queries" />
-          : trustedErr ? <ReadFailed what="the trusted queries" error={trustedErr} onRetry={loadTrusted} />
-          : waiting.length === 0 ? <Empty>No trusted query waits for approval.</Empty>
-          : waiting.map(q => {
+      {/* What waits here is in the one Needs you list too (audit R9): a section in the page's words, drawn only when a
+          trusted query waits — loading and a failed read are said under "Queries it trusts", which reads the same rows */}
+      <ToActOn title="Trusted queries to approve" testId="memory-needs">
+        {waiting.map(q => {
             const failed = q.status === "draft" && (q.verification as { passed?: boolean } | null)?.passed === false;
             return (
               <div key={q.id} data-testid={`tq-${q.id}`}>
@@ -271,7 +501,10 @@ export function MemoryPanel({ connId }: {
               </div>
             );
           })}
-      </NeedsYou>
+      </ToActOn>
+
+      <YoursSection conns={conns} onChanged={() => { void fetchReadings(); void fetchSummary(); }} />
+      <ConfirmAsk ask={ask} onClose={() => setAsk(null)} />
 
       <article aria-label="What the loop has learned" style={{ ...CARD, padding: "16px 20px" }}>
         <Section title="Readings it remembers" testId="memory-readings" meta={readingsMeta}>
@@ -286,8 +519,9 @@ export function MemoryPanel({ connId }: {
                     figure={`${compactNumber(r.use_count)}×`}
                     figureTitle={r.last_used_at ? `served ${formatCount(r.use_count)} times · last ${formatTimestamp(r.last_used_at)}` : "not served yet"}
                     actions={
-                      <Button variant="ghost" size="xs" disabled={revoking === r.id} onClick={() => { void revoke(r.id); }}
-                        title="Revoke: the reading is deleted — nothing revoked is kept — and the next matching question is asked again">
+                      <Button variant="ghost" size="xs" disabled={revoking === r.id} data-testid={`reading-revoke-${r.id}`}
+                        onClick={() => askRevoke(r)}
+                        title="Revoke: asks first. The reading is kept in the history and given to no answer; the next matching question is asked again">
                         {revoking === r.id ? "Revoking" : "Revoke"}
                       </Button>
                     }

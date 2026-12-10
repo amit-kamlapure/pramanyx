@@ -4,6 +4,7 @@
  * The row says the server's proof sentence, runs a backtest on a click, and never sends a
  * test alert through the real channel without the person confirming it.
  */
+import { ConfirmHost } from "@/components/ui/confirm";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -36,9 +37,9 @@ describe("MonitorProofRow", () => {
       series_from: "2025-10-04", series_to: "2026-10-03", firings: [],
       sentence: "would have fired 41 times in the last 365 days; 3.5σ would have fired at most 6 times.",
       quieter_sigma: 3.5 });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const native = vi.spyOn(window, "confirm");
 
-    render(<MonitorProofRow monitorId="m1" />);
+    render(<><MonitorProofRow monitorId="m1" /><ConfirmHost /></>);
     expect(await screen.findByText("never proven — no drill, no delivered alert")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Backtest" }));
@@ -48,7 +49,9 @@ describe("MonitorProofRow", () => {
     expect(stubs.backtestMonitor).toHaveBeenCalledWith("m1");
 
     fireEvent.click(screen.getByRole("button", { name: "Send test alert" }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("Send a [DRILL] alert through this monitor's real channel?")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("confirm-no"));                 // asked in the app (audit R7a), and answered no
     await waitFor(() => expect(stubs.drillMonitor).not.toHaveBeenCalled());
+    expect(native).not.toHaveBeenCalled();
   });
 });

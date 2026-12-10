@@ -285,11 +285,14 @@ Write 2–3 SQL queries to:
   2. Compute period-over-period (PoP) and year-over-year (YoY) percentage changes
      for the observation period vs its comparators.
   3. Compute a z-score: how many standard deviations is the observation from the
-     trailing baseline mean (EXCLUDE the observation period from baseline stats)?
+     trailing baseline mean (EXCLUDE the observation period from baseline stats)? This says
+     how unusual the LEVEL is; it is not a test of the change between the two periods, and
+     the report never calls it one.
 
 {sql_rules}
 
-Return the queries with a short title and chart_type for each.
+Return the queries with a short title and chart_type for each. A title is plain words a reader knows —
+"vs the quarter before", "vs a year earlier" — never "PoP", "YoY" or a column's name.
 """
 
 #: The long-form rules the baseline template carried, kept for a BASELINE-tier model (P3). The
@@ -685,6 +688,10 @@ quoted from its TOTAL line; a result with none gets no total.
 - If the evidence does not explain WHY, say "the data analysed does not reveal the \
 cause" and name what to check next. A negligible spread is negligible — say so; never \
 present a tiny sub-segment reversal as the driver.
+- Significance of a CHANGE is the evidence's "Tested as a change" sentence — its statistic, \
+p-value and effect size, in its words. A z-score of one period against older ones, or "σ above \
+a segment mean", is how unusual a LEVEL is: never call it the change's significance. With no \
+test of the change in the evidence, say the change was not tested.
 - Signs: losses/declines NEGATIVE, gains POSITIVE, the same quantity never flips sign \
 anywhere.
 - confidence: HIGH = phases converge, attribution ~complete · MEDIUM = cause found, \

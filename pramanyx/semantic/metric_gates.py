@@ -17,6 +17,7 @@ return-rate recipe declared a sane range of 0–30% beside a figure of 100%. The
   — a return date that is never empty makes every line a return.
 
 A gate that cannot read its figures says so and does not refuse: not known is said, never taken for a pass or a fail.
+Figures that were read and are empty in every month are known: the metric measures nothing, and it is refused.
 Every verdict is ``{"ok": True | False | None, "why": str}``.
 """
 from __future__ import annotations
@@ -36,6 +37,8 @@ MONTHS = 6
 MIN_MONTHS = 3
 
 REFUSALS = {"moves": "reads_constant", "sane_range": "outside_sane_range", "binding": "binding_mistyped"}
+#: The moves gate's other refusal: read over its months, and not one of them has a figure.
+NO_FIGURES = "no_figures"
 
 
 
@@ -76,6 +79,14 @@ def moves(figures: Optional[list], why: str = "") -> dict:
     if figures is None:
         return {"ok": None, "why": f"its figures could not be read: {why}" if why else "its figures could not be read"}
     have = [v for v in figures if v is not None]
+    if figures and not have:
+        # read, and nothing came back in any month (2026-12-08): theLook's approved Cart-to-order conversion rate
+        # filtered event_type = 'add_to_cart' where the data says 'cart', read NULL for every period, and wore
+        # "measured". "Too few to say" is for a metric with a month or two of figures, not for one with none.
+        return {"ok": False, "reason": NO_FIGURES,
+                "why": (f"it has no figure in any of the last {len(figures)} months of its own data — its formula "
+                        "counts no rows (a filter on a value the data does not hold, or a column that is always "
+                        "empty), so no period can be measured")}
     if len(have) < MIN_MONTHS:
         return {"ok": None, "why": f"only {len(have)} of the last {len(figures)} months have a figure — too few to say "
                                    "whether it moves"}
@@ -316,7 +327,7 @@ def refusal(verdict: dict) -> Optional[tuple[str, str]]:
     for gate in ("binding", "moves", "sane_range"):
         v = verdict.get(gate) or {}
         if v.get("ok") is False:
-            return REFUSALS[gate], v.get("why") or ""
+            return v.get("reason") or REFUSALS[gate], v.get("why") or ""
     return None
 
 

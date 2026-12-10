@@ -1,7 +1,7 @@
 ---
 name: remembering
-description: Remembering, changing or forgetting something about how THIS person asks or likes answers — a currency, a region they look after, what they mean by a word in their own questions, how they like a chart. Use when they ask you to remember or forget something about them, or when they state a lasting preference in passing. Read before remember_for_me.
-user-invocable: false
+description: Remember, change or forget something about how you ask or like answers — a currency, a region you look after, what you mean by a word, how you like a chart. Used when someone asks to remember or forget something about them, or states a lasting preference in passing.
+user-invocable: true
 metadata:
   reads-first: mcp__pramanyx__remember_for_me
 ---

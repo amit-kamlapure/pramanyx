@@ -4,11 +4,12 @@
  * focus (references, or a set by name — never what the set reads), and the dashboard named by a page's key.
  */
 import { createElement } from "react";
-import { render, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  askSubject, changeable, dashboardOf, dashboardSubject, focusOf, nounOf, setAskSubject, subjectWords, useOnPage, usePageSubject,
+  askAbout, askSubject, changeable, dashboardOf, dashboardSubject, focusOf, nounOf, setAskSubject, subjectWords, useOnPage,
+  usePageSubject,
   type AskSubject,
 } from "@/lib/askSubject";
 import { LayerVisibleContext } from "@/lib/useVisiblePoll";
@@ -94,6 +95,42 @@ describe("what a page says it shows (the Ask panel, Stage 1)", () => {
     expect(onPage()).toEqual(TABLE);
     page.unmount();
     expect(onPage()).toBeNull();
+  });
+
+  // 2026-12-10, through the UI: a chart asked about on an app stayed the subject on Ontology, Monitors, Business profile and
+  // Evidence ("Asking about “Orders (copy)” on …"), so a question typed there was asked about the chart.
+  it("lets a subject handed over on it go once the page is left, and keeps it while the page stays", async () => {
+    const settled = () => act(async () => { await Promise.resolve(); });
+    const APP = dashboardSubject("thelook", "thelook:sales-1", "Sales", null)!;
+    const CHART = dashboardSubject("thelook", "thelook:sales-1", "Sales", null, { id: "c1", title: "Revenue by month" })!;
+    const page = render(createElement(Page, { subject: APP, shown: true }));
+    askAbout(CHART);
+    expect(askSubject()).toEqual(CHART);
+    const later = dashboardSubject("thelook", "thelook:sales-1", "Sales", { start: "2026-11-01", last_day: "2026-11-30" })!;
+    page.rerender(createElement(Page, { subject: later, shown: true }));            // the same app, read for a period
+    await settled();
+    expect(askSubject()).toEqual(CHART);
+    page.rerender(createElement(Page, { subject: TABLE, shown: true }));            // another page
+    await settled();
+    expect(askSubject()).toBeNull();
+    page.unmount();
+  });
+
+  it("lets it go when the page is left for one that says nothing it shows", async () => {
+    const APP = dashboardSubject("thelook", "thelook:sales-1", "Sales", null)!;
+    const page = render(createElement(Page, { subject: APP, shown: true }));
+    askAbout(dashboardSubject("thelook", "thelook:sales-1", "Sales", null, { id: "c1", title: "Revenue by month" })!);
+    page.unmount();                                                               // to Evidence, which says nothing
+    await act(async () => { await Promise.resolve(); });
+    expect(askSubject()).toBeNull();
+  });
+
+  it("keeps a subject handed over where no page says what it shows, until it is taken off", async () => {
+    askAbout(TICKED);
+    const page = render(createElement(Page, { subject: TABLE, shown: true }));
+    await act(async () => { await Promise.resolve(); });
+    expect(askSubject()).toEqual(TICKED);
+    page.unmount();
   });
 
   it("is let go while the page is kept behind another, and said again when it shows", () => {

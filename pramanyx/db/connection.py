@@ -192,6 +192,14 @@ def _typed_mirror_redaction(before, after) -> None:
                 return
             for j, (b, a) in enumerate(zip(b_row, a_row)):
                 if b != a:
+                    # A coordinate the scan rounded stays a number in the typed rows (R14b); anything masked is
+                    # the masking string, whatever its type was.
+                    if isinstance(rows[i][j], (int, float)) and not isinstance(rows[i][j], bool):
+                        try:
+                            rows[i][j] = float(a)
+                            continue
+                        except (TypeError, ValueError):
+                            pass
                     rows[i][j] = a
     except Exception:
         sink["armed"] = False
@@ -234,6 +242,22 @@ def gate_user_sql(connection_id: str, label: str, sql: str) -> QueryResult | Non
     and audited, whatever its label (GM-5).
     """
     return _security_pre(connection_id, label, sql)
+
+
+def _output_sources(sql: str) -> dict:
+    """Each output column of ``sql`` → the source column names it is read from, and whether it IS one of them —
+    what the PII classification reads when a column's own name does not say (`security.pii.classify`): `street_address
+    AS a`, `CONCAT(first_name, ' ', last_name) AS who`. Traced by the statement's column lineage in the dialect of the
+    door it is passing; {} when the tracer cannot say, and the name and value readings stand alone."""
+    if not sql or len(sql) > 50_000:
+        return {}
+    from pramanyx.sql.lineage import column_lineage, is_bare_column
+    lin = column_lineage(sql, dialect=door_dialect())
+    out: dict[str, tuple[list[str], bool]] = {}
+    for o in lin.outputs:
+        if o.sources:
+            out[o.name] = ([s.column for s in o.sources], is_bare_column(o.expression))
+    return out
 
 
 def _security_post(
@@ -286,7 +310,8 @@ def _security_post(
         pii_blocked = 0
         if result.columns and result.rows and _policy.pii != "off":
             _pre_scan_rows = result.rows
-            scan = PiiScanner.scan_and_redact(result.columns, result.rows)
+            scan = PiiScanner.scan_and_redact(result.columns, result.rows,
+                                              sources_of=lambda: _output_sources(result.sql or sql))
             # Recorded whether or not anything was found. A rate needs its denominator,
             # and "checked, nothing there" is the denominator (govern/guardrails.record).
             guardrails.record("pii", blocked=bool(scan.redacted_count and _policy.pii == "block"),
@@ -325,6 +350,10 @@ def _security_post(
                     annotations=result.annotations,
                 )
             elif scan.redacted_count > 0:
+                # Withheld is said (R14b): the columns masked or rounded, each with what it is, ride the result's
+                # caveats — every door that shows a result shows its caveats, so the reader is told, never left to
+                # read `[REDACTED]` as the data.
+                _said = scan.sentence
                 result = QueryResult(
                     hypothesis_id=result.hypothesis_id,
                     sql=result.sql,
@@ -332,7 +361,7 @@ def _security_post(
                     rows=scan.rows,
                     row_count=result.row_count,
                     error=result.error,
-                    caveats=result.caveats,
+                    caveats=list(dict.fromkeys([*(result.caveats or []), *([_said] if _said else [])])),
                     annotations=result.annotations,
                 )
                 pii_count = scan.redacted_count
@@ -814,7 +843,9 @@ def _validate(sql: str, dialect: str = "duckdb", *, allow_metadata: bool = False
         # dialect sqlglot does not know is parsed as standard SQL (`known_dialect`).
         parsed = sqlglot.parse_one(sql, read=known_dialect(dialect or "duckdb"), error_level=sqlglot.ErrorLevel.RAISE)
     except Exception as e:
-        return False, f"SQL parse error: {e}"
+        # Said in the author's own statement: no terminal codes, no runner's wrapper or stamp, their line and column.
+        from pramanyx.sql.user_errors import readable_parse_error
+        return False, readable_parse_error(e, sql, known_dialect(dialect or "duckdb"))
     # A metadata read is allowed past the ROOT-TYPE check only — deliberately after
     # the forbidden-keyword scan above, which is what keeps `EXPLAIN DELETE FROM t`
     # rejected (verified: it still answers "Only SELECT statements are permitted").
@@ -2168,36 +2199,50 @@ class PostgresConnection(DatabaseConnection):
 
         ConnectorX reads Postgres data as Arrow batches (bypassing row-by-row
         psycopg2 fetching), then converts to Polars for zero-copy column access.
-        Falls back to execute() if ConnectorX is not installed or errors.
+        Falls back to the ordinary run if ConnectorX is not installed or errors.
+
+        Through the door like every other statement (R14b, 2026-12-10): the fast path used to return its rows
+        straight from ConnectorX, so a person's identifiers came back unmasked, the row policy never narrowed it and
+        the audit log never heard of it. The rows are the same; the steps are every other statement's.
         """
         bounded = (
             f"SELECT * FROM ({sql.strip().rstrip(';')}) __q LIMIT {limit}"
             if limit > 0
             else sql.strip().rstrip(";")
         )
+        return through_door(self, bounded, None, self._bulk_run)
+
+    def _bulk_run(self, statement: str) -> QueryResult:
+        import time as _time
+        conn_id = getattr(self, "_connection_id", "")
+        if (blocked := _security_pre(conn_id, "__bulk__", statement)):
+            return blocked
+        sql, _rp_block = enforce_row_policy(self, "__bulk__", statement)
+        if _rp_block is not None:
+            return _rp_block
+        t0 = _time.monotonic()
         try:
             import connectorx as cx  # type: ignore
             import polars as pl
 
-            df: pl.DataFrame = cx.read_sql(self._dsn, bounded, return_type="polars")
+            ran = self._apply_dialect_fixes(self.translate(sql))
+            df: pl.DataFrame = cx.read_sql(self._dsn, ran, return_type="polars")
             columns = list(df.columns)
             rows = [
                 [str(v) if v is not None else "NULL" for v in row]
                 for row in df.iter_rows()
             ]
-            return QueryResult(
+            result = QueryResult(
                 hypothesis_id="__bulk__",
-                sql=bounded,
+                sql=ran,
                 columns=columns,
                 rows=rows,
                 row_count=len(rows),
             )
-        except ImportError:
-            # ConnectorX not installed — fall back to regular execute
-            return self.execute("__bulk__", bounded)
         except Exception:
-            # Any error (auth, SQL) — fall back to regular execute
-            return self.execute("__bulk__", bounded)
+            # ConnectorX not installed, or any error (auth, SQL) — the ordinary run, which takes every step itself
+            return self._run("__bulk__", statement, MAX_ROWS)
+        return _security_post(conn_id, "__bulk__", sql, result, (_time.monotonic() - t0) * 1000)
 
     def test(self) -> tuple[bool, str]:
         try:

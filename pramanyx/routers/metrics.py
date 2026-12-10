@@ -151,6 +151,9 @@ def get_metrics(connection_id: Optional[str] = None):
         can_group, group_why = groupable(m)
         known = _words(m.connection)
         out.append({**m.model_dump(), "home_schema": home_schema(m), "measurable": ok, "measurable_why": why,
+                    # what its figures said when they were last read (`metric_gates`, within the hour): an approved
+                    # metric with no figure in any month is not "measured" (theLook's cart-to-order rate, 2026-12-08)
+                    "figure_check": _figure_check(m),
                     # M1: a structured metric may be grouped by any dimension; a statement says why not
                     "structured": structured(m), "groupable": can_group, "groupable_why": group_why,
                     "synonyms": known["synonyms"].get(m.name, []), "format": known["formats"].get(f"metric:{m.name}"),
@@ -1638,6 +1641,17 @@ def transition_metric(name: str, req: TransitionRequest):
     return {"metric": updated, "audit": audit}
 
 
+def _figure_check(m: MetricDefinition) -> Optional[dict]:
+    """The moves gate's verdict on an approved metric, when its figures were read within the hour — else None: not
+    read is not a verdict, and this list never opens a warehouse to find out."""
+    if m.status != "approved" or not m.connection or m.connection == GLOBAL_CONNECTION:
+        return None
+    from pramanyx.semantic import metric_gates
+    hit = metric_gates.cached(m, m.connection)
+    moves = (hit or {}).get("moves")
+    return {"ok": moves.get("ok"), "reason": moves.get("reason") or "", "why": moves.get("why") or ""} if moves else None
+
+
 def _figure_gates(m: MetricDefinition, connection: str) -> dict:
     """Arc MC, MC-0 — ``metric_gates.check``: ``{"gates", "refused", "unread"}``, ``refused`` the first gate that failed
     as ``(reason, why)``."""
@@ -2008,6 +2022,10 @@ async def get_metric_value(name: str, conn_id: str):
         # A bare-aggregate metric on an ambiguous (e.g. multi-schema) connection can't
         # be auto-computed — report that honestly rather than 500-ing.
         out["note"] = f"Could not compute against '{conn_id}': {computed.error}"
+    elif computed.value is None:
+        # no value is an answer, and it is said (2026-12-08): a bare null read as a fault, or as nothing at all
+        out["note"] = (f"{metric.label or metric.name} has no figure: its definition matches no rows in this data. "
+                       "Check the values its filters name against the data's own.")
     return out
 
 
@@ -2064,9 +2082,19 @@ async def get_health_scorecard(conn_id: str):
 
     loop = asyncio.get_running_loop()
     try:
-        return await loop.run_in_executor(None, _work)
+        results = await loop.run_in_executor(None, _work)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    # The one "Needs you" list reads the scorecard a person last asked for here — it never runs the warehouse on its own
+    # (audit R9: a read never builds, and nobody asked for those queries).
+    from pramanyx.org.context import current_org_id
+    from pramanyx.util.time import now_iso_z
+    SCORED[(current_org_id() or "", conn_id)] = (now_iso_z(), results)
+    return results
+
+
+#: The newest scorecard this API made per (organisation, connection), and when — what the "Needs you" list reads.
+SCORED: dict[tuple[str, str], tuple[str, list[dict]]] = {}
 
 
 # ── Playbook ──────────────────────────────────────────────────────────────────
@@ -2183,3 +2211,8 @@ def metric_enforcement_rate(connection_id: str = "", limit: int = 500):
         "enforcement_rate": round(enforced / total, 3) if total else None,
         "drift_by_metric": drift_metrics,
     }
+
+# Promoted for the one "Needs you" list's page readers (`pramanyx/waiting_pages/`, audit R9): the same rule the page uses, read
+# by its public name rather than reached into.
+declared_schema = _declared_schema
+figure_check = _figure_check

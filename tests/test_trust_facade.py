@@ -20,7 +20,9 @@ def test_delete_is_blocked():
     assert v.ok is False
     assert [c.name for c in v.blockers] == ["readonly"]
     assert v.reason  # a human reason is present
-    assert v.blockers[0].detail["destructive"] is False  # DELETE mutates but isn't DDL-destructive
+    # DELETE is destructive (R3, 65812413): rows removed are gone as surely as a dropped table's — the audit found
+    # `/query/validate` blocking `DELETE FROM orders` while labelling it "destructive": false.
+    assert v.blockers[0].detail["destructive"] is True
 
 
 def test_drop_is_blocked_and_destructive():

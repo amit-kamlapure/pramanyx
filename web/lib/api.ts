@@ -29,6 +29,8 @@ export interface Connection {
   builtin: boolean;
   /** Whether this connection is opted into Briefings (opt-out: true unless disabled). */
   briefings_enabled?: boolean;
+  /** SE-0 — the SQL dialect its statements run in (`connection_traits`), e.g. "duckdb", "bigquery". */
+  dialect?: string | null;
 }
 
 export interface TestResult {
@@ -229,10 +231,15 @@ export interface OrgSettings {
   web_search?: boolean | null;
   /** 2026-11-23 — train the organisation's own model on what it settled, on this install; nothing leaves it. */
   train_own_model?: boolean | null;
+  /** Audit R10b (a trial) — what each person asks the coworker to remember is kept in Hindsight, one bank each. */
+  coworker_memory_hindsight?: boolean | null;
+  hindsight_url?: string;
   /** 2026-11-17 — the map under a map answer: "" none (shapes on a blank ground), OpenFreeMap's public tiles, or the
    *  organisation's own tile server at `base_map_url`. Which map squares are viewed leave for that server. */
   base_map?: "" | "openfreemap" | "own";
   base_map_url?: string;
+  /** Server-kept (audit R11): who answered each of what the organisation allows, and when. Never sent back. */
+  allows_chosen?: Record<string, { by?: string; at?: string }>;
 }
 
 /** Whether a coworker is running beside the app, and the address to open (`routers/coworker.py`). */
@@ -266,13 +273,27 @@ export async function mintCoworkerDelegation(): Promise<string | null> {
 
 /** The choices an organisation makes about what Pramanyx may do (ROADMAP §3.65; §3.68 added `read_query_history`). */
 export type OrgAllowSetting = "share_aggregates" | "outside_row_model" | "reason_to_read_runs" | "scheduled_model_work"
-  | "read_query_history" | "copy_rows_across_sources" | "coworker_models" | "web_search" | "train_own_model";
+  | "read_query_history" | "copy_rows_across_sources" | "coworker_models" | "web_search" | "train_own_model"
+  | "coworker_memory_hindsight";
 
-/** Each choice's answer, and whether an admin set it — one never set answers from the server's environment. */
-export type OrgAllows = Record<OrgAllowSetting, { allowed: boolean; set: boolean }>;
+/** What is in force for one choice and why (audit R11, `orgsettings/allows.allow_state`): an admin's choice (who, when),
+ *  the former flag's variable in this install's environment, or nobody's choice — off. */
+export interface OrgAllowState {
+  allowed: boolean;
+  set: boolean;
+  source?: "chosen" | "environment" | "default";
+  /** The former flag's variable that has it on, when `source` is "environment". */
+  variable?: string;
+  chosen_by?: string;
+  chosen_at?: string;
+}
 
-/** An admin answers one of the choices, on its own (`PUT /org-settings/allows/{key}`). */
-export async function setOrgAllow(key: OrgAllowSetting, allowed: boolean): Promise<{ key: string; allowed: boolean; set: boolean }> {
+/** Each choice's answer, and why. */
+export type OrgAllows = Record<OrgAllowSetting, OrgAllowState>;
+
+/** An admin answers one of the choices, on its own (`PUT /org-settings/allows/{key}`); null returns it to the
+ *  install's default (unset: the former variable answers again). */
+export async function setOrgAllow(key: OrgAllowSetting, allowed: boolean | null): Promise<{ key: string; allowed: boolean; set: boolean }> {
   const res = await fetch(`${getApiBase()}/org-settings/allows/${encodeURIComponent(key)}`, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ allowed }),
   });
@@ -312,6 +333,28 @@ export interface Priority { metric: string; target: string; direction: "" | "up"
 export async function getOrgSettings(): Promise<OrgSettings> {
   const res = await fetch(`${getApiBase()}/org-settings`);
   if (!res.ok) throw new Error("Failed to fetch org settings");
+  return res.json();
+}
+
+/** What a patch saved and what it refused: a field someone else changed since the page was loaded is never overwritten. */
+export interface OrgSettingsPatchResult {
+  settings: OrgSettings;
+  saved: string[];
+  refused: Array<{ key: string; now: unknown; yours: unknown }>;
+}
+
+/** Save only what the person changed (audit R11, `PATCH /org-settings`): each changed field with the value the page
+ *  showed when it was loaded, so a field changed elsewhere meanwhile is refused and said, not reverted. */
+export async function patchOrgSettings(changes: Partial<OrgSettings>, loaded: Partial<OrgSettings>): Promise<OrgSettingsPatchResult> {
+  const res = await fetch(`${getApiBase()}/org-settings`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ changes, loaded }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(fastApiError(err, "Failed to save the organisation settings"));
+  }
   return res.json();
 }
 
@@ -432,7 +475,7 @@ export function answerableRun(turn: {
   return turn.runHandle && !turn.deepReport ? turn.runHandle : null;
 }
 
-/** Answer now: a running deep analysis stops where it is and answers from what it has found. Says why when it cannot. */
+/** Wrap up and answer (was "Answer now"): a running deep analysis takes no further step and answers from what it has found, once the step under way ends. Says why when it cannot. */
 export async function answerRunNow(runId: string): Promise<void> {
   const res = await fetch(`${getApiBase()}/investigations/${encodeURIComponent(runId)}/answer-now`, { method: "POST" });
   if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "It could not be asked to answer now."));
@@ -575,6 +618,99 @@ export async function revokeRememberedReading(resId: string): Promise<void> {
   const res = await fetch(`${getApiBase()}/learning/resolutions/${encodeURIComponent(resId)}`,
                           { method: "DELETE" });
   if (!res.ok) throw new Error("Failed to revoke reading");
+}
+
+/** The API's own sentence for a refusal (`detail`), else what the caller would say. */
+async function errorDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = await res.json();
+    if (typeof body?.detail === "string" && body.detail) return body.detail;
+  } catch { /* not JSON: the fallback says it */ }
+  return `${fallback} (${res.status})`;
+}
+
+/** One verdict the person gave on an answer — a correction, or a 👍 — as Memory ▸ Yours lists it. */
+export interface MyVerdict {
+  id: number;
+  verdict: "accept" | "correct" | "reject";
+  note: string;
+  headline: string;
+  connection_id: string;
+  investigation_id: string;
+  corrected_sql: string;
+  at: string;
+  /** "" while it stands; when it was withdrawn otherwise — kept, and read by nothing. */
+  withdrawn_at: string;
+  withdrawn_why: string;
+}
+
+/** One row of the person's own in the ledger: what they asked to be remembered, or a meaning they picked. */
+export interface MyReading {
+  id: string;
+  kind: string;
+  subject: string;
+  text: string;
+  connection_id: string;
+  at: string;
+  use_count: number;
+  withdrawn_at: string;
+  withdrawn_why: string;
+  read_in?: boolean;
+}
+
+export interface MyFeedback {
+  person: string;
+  corrections: MyVerdict[];
+  accepted: MyVerdict[];
+  memories: MyReading[];
+  readings: MyReading[];
+  read_into_each_question: number;
+  /** Audit R10b — which keeps the memories: "platform" (its own store) or "hindsight" (an organisation's choice). */
+  memories_kept_by?: string;
+}
+
+/** Everything the person asking has told the platform that changes later answers (`GET /me/feedback`). */
+export async function getMyFeedback(): Promise<MyFeedback> {
+  const res = await fetch(`${getApiBase()}/me/feedback`);
+  if (!res.ok) throw new Error(await errorDetail(res, "What you told Pramanyx could not be read"));
+  return res.json();
+}
+
+/** Take back a verdict the person gave: superseded — kept with when and why — and given to no later answer. */
+export async function withdrawMyVerdict(id: number, why = ""): Promise<void> {
+  const res = await fetch(`${getApiBase()}/me/verdicts/${id}/withdraw`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ why }),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Not withdrawn"));
+}
+
+/** Withdraw one row of the person's own (a memory, a meaning they picked): superseded, kept as their history. */
+export async function withdrawMyMemory(id: string, why = ""): Promise<void> {
+  const res = await fetch(`${getApiBase()}/me/memories/${encodeURIComponent(id)}/withdraw`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ why }),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Not withdrawn"));
+}
+
+export interface ForgetEverythingAsk {
+  confirm: string;
+  expires_in_s: number;
+  will_forget: { memories: number; meanings: number; other: number };
+  not_touched: string;
+}
+
+/** Step one of "forget everything about me": what would be erased, and the confirmation the erase takes back. */
+export async function askForgetEverything(): Promise<ForgetEverythingAsk> {
+  const res = await fetch(`${getApiBase()}/me/memories/forget-everything/confirm`, { method: "POST" });
+  if (!res.ok) throw new Error(await errorDetail(res, "Could not read what would be forgotten"));
+  return res.json();
+}
+
+/** Step two: erase everything remembered about the person, with the confirmation step one gave them. */
+export async function forgetEverything(confirm: string): Promise<{ forgot: Record<string, number>; left: number }> {
+  const res = await fetch(`${getApiBase()}/me/memories?confirm=${encodeURIComponent(confirm)}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(await errorDetail(res, "Nothing was forgotten"));
+  return res.json();
 }
 
 /** K5 — write a human overlay annotation on a table (merged onto reads by K3;
@@ -925,6 +1061,8 @@ export interface TableSample {
   row_count?: number;
   /** Execution error — distinguishes "fetch failed" from a genuinely empty table. */
   error?: string | null;
+  /** What the sample withheld, said: a person's identifiers masked, each with why (R14b). */
+  caveats?: string[];
 }
 
 export async function sampleTable(
@@ -1128,6 +1266,9 @@ export interface Metric {
    *  older client of the list. */
   measurable?: boolean | null;
   measurable_why?: string | null;
+  /** What its figures said when they were last read, within the hour (`metric_gates`): `ok` false with reason
+   *  `no_figures` — approved, and no month of its own data has a figure. Absent when its figures were not read. */
+  figure_check?: { ok: boolean | null; reason?: string; why: string } | null;
   /** Arc OC-3 — the entity whose objects it measures, confirmed by a person through its own door
    *  (`confirmMetricEntity`); never sent with an edit, which keeps it. */
   entity?: string | null;
@@ -5344,7 +5485,8 @@ export async function getColumnDistinct(
   connId: string, table: string, column: string, schema?: string, limit = 200,
   /** DE-5d: a table the route could not read answers a typed refusal — `error` in the engine's words
    *  and `code: "DISTINCT_FAILED"` — never a bare empty list that reads as "the column has no values". */
-): Promise<{ values: (string | null)[]; truncated: boolean; error?: string; code?: string }> {
+  /** R14b: `withheld` — the column holds a person's identifiers, so none is listed, and this says why. */
+): Promise<{ values: (string | null)[]; truncated: boolean; error?: string; code?: string; withheld?: string }> {
   const qs = new URLSearchParams({ table, column, limit: String(limit) });
   if (schema) qs.set("schema", schema);
   const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(connId)}/distinct?${qs.toString()}`);
@@ -6429,6 +6571,21 @@ export interface SlackBotSummary {
   /** Slack's Agent messaging mode. Set with the manifest at creation; carried through
    *  every update unchanged (`patchBodyFor`), because the app and the record must agree. */
   agent_view: boolean;
+  /** What Slack granted this bot's app against what the manifest asks for (`slackbots/manifest.py`). */
+  permissions?: SlackBotPermissions;
+}
+
+/** A bot's Slack app, checked against the manifest Pramanyx renders for it. `unchecked` — never read from Slack,
+ *  which is said rather than shown as fine. The subscribed events cannot be read with a bot token: `events` is the
+ *  list the manifest sets and `events_note` says they are not checked. */
+export interface SlackBotPermissions {
+  state: "unchecked" | "missing" | "ok";
+  checked_at: string;
+  expected_scopes: string[];
+  granted_scopes: string[];
+  missing: { scope: string; why: string }[];
+  events: string[];
+  events_note: string;
 }
 
 /** The plain fields an update sends — ALL of them, every time. The server replaces each
@@ -6980,8 +7137,11 @@ export interface SlackManifest {
 
 export async function getSlackBotManifest(params: {
   name?: string; description?: string; agentId?: string; agentView?: boolean;
+  /** An existing bot: its manifest is rendered from its own record (name, agent, mode) — what its app is updated to. */
+  botId?: string;
 }): Promise<SlackManifest> {
   const qs = new URLSearchParams();
+  if (params.botId) qs.set("bot_id", params.botId);
   if (params.name) qs.set("name", params.name);
   if (params.description) qs.set("description", params.description);
   if (params.agentId) qs.set("agent_id", params.agentId);
@@ -7063,10 +7223,31 @@ export async function unlinkMySlack(externalId: string): Promise<void> {
 }
 
 export async function getSlackBots(): Promise<SlackBotSummary[]> {
+  return (await getSlackBotList()).bots;
+}
+
+/** The bots this workspace lists, and how many it does not: `elsewhere` counts the bots bound to another workspace's
+ *  connection (and how many of those are listening), so a card that says "1 listening" beside a supervisor holding
+ *  two sockets can say where the other one is. */
+export async function getSlackBotList(): Promise<{ bots: SlackBotSummary[]; elsewhere: { bots: number; listening: number } }> {
+  const none = { bots: 0, listening: 0 };
   const res = await fetch(`${getApiBase()}/slack-bots`);
-  if (res.status === 404) return [];
+  if (res.status === 404) return { bots: [], elsewhere: none };
   if (!res.ok) throw new Error("Failed to fetch Slack bots");
-  return (await res.json()).bots ?? [];
+  const body = await res.json();
+  return { bots: body.bots ?? [], elsewhere: body.elsewhere ?? none };
+}
+
+/** Ask Slack, now, what this bot's app was granted; the bot comes back with its `permissions` re-read. Slack's own
+ *  refusal is the error's message. */
+export async function checkSlackBotPermissions(botId: string): Promise<SlackBotSummary> {
+  const res = await fetch(`${getApiBase()}/slack-bots/${encodeURIComponent(botId)}/permissions/check`, { method: "POST" });
+  if (!res.ok) {
+    let detail = "";
+    try { detail = fastApiError(await res.json(), ""); } catch { /* non-JSON body */ }
+    throw new Error(detail || `Could not check the Slack app (${res.status})`);
+  }
+  return res.json();
 }
 
 /** Update a record's plain fields. Whole-record semantics — see `SlackBotPatch`. The
@@ -7310,6 +7491,9 @@ export interface Automation {
   updated_at: string;
   last_run_at: string | null;
   last_status: string | null;
+  /** What is wrong with the chain that its last run alone would not say — today, a Post to Slack step naming a bot
+   *  that does not exist. Computed by the list read; absent on a record read any other way. */
+  problems?: { step: number; alias: string; bot_id: string; why: string }[];
   /** VA-9b — the agent this whole chain RUNS AS ("" = nobody in particular). On the wire
    *  since VA-9b; undeclared here until DS-5 needed to ask which chains an agent
    *  operates. A per-STEP delegation lives on the effect's own config instead. */
@@ -7347,7 +7531,8 @@ export interface AutomationRun {
   // DS-8 — `paused` is the one NON-TERMINAL outcome: the run reached a governed write that
   // needs a human and stopped mid-chain. It ends when its proposal resolves, in this same
   // row. Readers that branch on "did it work" must not fold it in with `error`.
-  outcome: "fired" | "not_fired" | "gated" | "error" | "paused";
+  /** `failed`: the chain ran and a step meant to reach people (a Slack post, an email, a notify) did not arrive. */
+  outcome: "fired" | "not_fired" | "gated" | "error" | "paused" | "failed";
   reason: string;
   conditions_fired: string[];
   effects: EffectOutcome[];
@@ -7720,11 +7905,18 @@ export async function answerDeparture(
 /** List automations. Returns [] when the plane is off (404) so a caller can render the
  *  "not enabled" empty state instead of throwing. */
 export async function getAutomations(connId?: string): Promise<Automation[]> {
+  return (await getAutomationList(connId)).automations;
+}
+
+/** The automations this workspace lists, and how many it leaves out — on connections of other workspaces (audit R11:
+ *  withheld is said). */
+export async function getAutomationList(connId?: string): Promise<{ automations: Automation[]; elsewhere: number }> {
   const qs = connId ? `?conn_id=${encodeURIComponent(connId)}` : "";
   const res = await fetch(`${getApiBase()}/automations${qs}`);
-  if (res.status === 404) return [];
+  if (res.status === 404) return { automations: [], elsewhere: 0 };
   if (!res.ok) throw new Error("Failed to fetch automations");
-  return (await res.json()).automations;
+  const body = await res.json();
+  return { automations: body.automations, elsewhere: Number(body.elsewhere ?? 0) };
 }
 
 /** DS-15 — describe an outcome, get a chain the canvas can render.
@@ -10040,7 +10232,10 @@ export interface RunCost {
 // Per-run receipts stamped on the answer's Trust Receipt (Wave 1 · E4 learning, E3 activations).
 export interface LearningReceiptPayload {
   readings_reused: number;
+  /** Corrections that CHANGED the statement this answer ran — never ones that merely matched its question. */
   corrections_applied: number;
+  /** Corrections that matched the question and changed nothing (absent on a receipt written before 2026-12-09). */
+  corrections_matched?: number;
   by_source: Record<string, number>;
   resolutions_crystallized: number;
 }
@@ -10085,9 +10280,12 @@ export async function getJobs(params?: {
   /** AO-3 — the shared window (`rangeParams`): a named range, or ISO-8601 UTC bounds on
    *  `created_at`, half-open. Omit all three for no bound. */
   range?: string; since?: string; until?: string;
+  /** Only the jobs on this workspace's connections — what "running" means wherever a person reads it (audit R11). */
+  workspace_id?: string;
 }): Promise<FleetJob[]> {
   const q = new URLSearchParams();
   if (params?.state) q.set("state", params.state);
+  if (params?.workspace_id) q.set("workspace_id", params.workspace_id);
   if (params?.conn_id) q.set("conn_id", params.conn_id);
   if (params?.kind) q.set("kind", params.kind);
   if (params?.limit) q.set("limit", String(params.limit));
@@ -10286,7 +10484,10 @@ export interface PublicReceipt {
   };
   confidence: { level: string | null; capped_by: string | null };
   data_trust: { window: string | null; coverage_notes: string | null };
-  model: { role: string; id: string | null };
+  /** The model that actually answered — a fallback named as one (`said` is the platform's one sentence). */
+  model: { role: string; id: string | null; backend?: string; fallback?: boolean; said?: string };
+  /** The dates the question's relative period was read as, on the person's clock; null when it named none. */
+  period?: { start: string; end: string; clock: string; said: string } | null;
   /** Wave H2 — the user-defined persona this answer ran as, or null when unbound. */
   agent: { id: string; name: string } | null;
   /** Ambiguities this connection settled earlier that this answer applied (I6). */
@@ -10362,6 +10563,8 @@ export interface ReceiptSources {
   connection_id: string | null;
   metrics: { name: string; departed: boolean }[];
   definitions: string[];
+  /** The uploaded documents the answer says it rests on (an answer the documents gave, R7b); absent from an older server. */
+  documents?: { id: string; name: string }[];
   objects: string[];
 }
 
@@ -11906,6 +12109,18 @@ export async function runEvalSuite(
   return res.json();
 }
 
+/** Propose the suite's cases that passed every run (at least two) as trusted queries — or, with `dryRun`, count them.
+ *  Each lands PROPOSED: a person approves it under Memory before it reaches a prompt. */
+export async function promoteEvalSuiteToTrusted(suiteId: string, dryRun = false): Promise<{
+  promoted: number; skipped_existing: number; candidates: number; connection_id: string; dry_run: boolean; lands_as: string;
+}> {
+  const res = await fetch(`${getApiBase()}/evals/suites/${encodeURIComponent(suiteId)}/promote-trusted`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dry_run: dryRun }),
+  });
+  if (!res.ok) throw new Error(await errorDetail(res, "Could not propose trusted queries"));
+  return res.json();
+}
+
 export async function getEvalRuns(suiteId?: string, limit = 50): Promise<EvalRun[]> {
   const qs = new URLSearchParams();
   if (suiteId) qs.set("suite_id", suiteId);
@@ -12205,9 +12420,32 @@ export async function getTraces(params?: TraceFilters): Promise<TraceList> {
   return res.json();
 }
 
-export async function getTrace(traceId: string): Promise<TraceDetail | null> {
-  const res = await fetch(`${getApiBase()}/traces/${encodeURIComponent(traceId)}`);
+/** A read the organisation asks a reason for (Settings ▸ "Ask for a reason before anyone reads a run's details") and
+ *  that was sent none: the server's 422 `reason_required`, carried with its own sentence so the page can ask for the
+ *  reason and read again (R7b, 2026-12-09: every trace view said "Failed to fetch trace (422)" with no way to give one). */
+export class ReasonRequired extends Error {
+  constructor(public readonly why: string) { super(why || "A reason is needed to read this."); this.name = "ReasonRequired"; }
+}
+
+/** The server's refusal for want of a reason, or null when the response is not one. */
+export async function reasonRefusal(res: Response): Promise<ReasonRequired | null> {
+  if (res.status !== 422) return null;
+  try {
+    const body = await res.clone().json() as { detail?: { refused?: string; why?: string } };
+    return body?.detail?.refused === "reason_required" ? new ReasonRequired(String(body.detail.why || "")) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A run's trace. ``reason`` is the person's answer to "Why are you reading this?" — sent only when the organisation
+ *  asks for one; without it such a read throws `ReasonRequired`. */
+export async function getTrace(traceId: string, reason?: string): Promise<TraceDetail | null> {
+  const qs = reason?.trim() ? `?${new URLSearchParams({ reason: reason.trim() })}` : "";
+  const res = await fetch(`${getApiBase()}/traces/${encodeURIComponent(traceId)}${qs}`);
   if (res.status === 404) return null;
+  const refused = await reasonRefusal(res);
+  if (refused) throw refused;
   if (!res.ok) throw new Error(`Failed to fetch trace (${res.status})`);
   return res.json();
 }
@@ -12663,11 +12901,86 @@ export interface InvestigationListRow {
   headline: string | null;
   kind: string;
   agent_id: string;
+  /** A schedule ran it — said by the server, which still sees the code-written context the list strips (R7b). */
+  scheduled?: boolean;
 }
 
-export async function getInvestigationsList(limit = 50): Promise<InvestigationListRow[]> {
-  const res = await fetch(`${getApiBase()}/investigations?limit=${limit}`);
+/** The run list's routes and its deep-analysis kind, as the backend spells them (its frozen name) — named here, the one
+ *  file that mirrors the backend contract, so a page and its tests never spell the retired word (R7b). */
+export const RUN_LIST_PATH = "/investigations";
+export const RUN_COUNTS_PATH = "/investigations/counts";
+export const RECOMMENDING_RUNS_PATH = "/investigations/recommendations";
+export const DEEP_RUN_KIND = "investigation" as const;
+
+/** What the run list reads beside a page: which kind, the words searched, the workspace, how far in. */
+export interface RunListQuery {
+  kind?: "" | typeof DEEP_RUN_KIND | "chat";
+  q?: string;
+  workspaceId?: string;
+  offset?: number;
+  /** "unfinished": only the runs that ended without an answer. */
+  status?: "" | "unfinished";
+}
+
+/** The run list's query string — every filter applied in the store, before the page is cut (R7b). */
+export function runListParams(limit: number, o: RunListQuery = {}): string {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (o.offset) qs.set("offset", String(o.offset));
+  if (o.kind) qs.set("kind", o.kind);
+  if (o.q?.trim()) qs.set("q", o.q.trim());
+  if (o.status) qs.set("status", o.status);
+  if (o.workspaceId) qs.set("workspace_id", o.workspaceId);
+  return qs.toString();
+}
+
+export async function getInvestigationsList(limit = 50, o: RunListQuery = {}, signal?: AbortSignal): Promise<InvestigationListRow[]> {
+  const res = await fetch(`${getApiBase()}${RUN_LIST_PATH}?${runListParams(limit, o)}`, { signal });
   if (!res.ok) throw new Error(`Failed to fetch investigations (${res.status})`);
+  return res.json();
+}
+
+/** A page of the run list — every filter applied in the store (the same read as `getInvestigationsList`). */
+export const getRunsPage = getInvestigationsList;
+
+/** Every run's totals under the list's filters — never a page of them (`RUN_COUNTS_PATH`). */
+export interface RunCounts {
+  runs: number; deep: number; chat: number; questions: number;
+  unfinished: number; running: number; paused: number;
+  /** The oldest run's start; "" when there is none. */
+  since: string;
+}
+
+export async function getRunCounts(o: Pick<RunListQuery, "q" | "workspaceId"> = {}, signal?: AbortSignal): Promise<RunCounts> {
+  const qs = new URLSearchParams();
+  if (o.q?.trim()) qs.set("q", o.q.trim());
+  if (o.workspaceId) qs.set("workspace_id", o.workspaceId);
+  const res = await fetch(`${getApiBase()}${RUN_COUNTS_PATH}${qs.size ? `?${qs}` : ""}`, { signal });
+  if (!res.ok) throw new Error(`the counts were refused (${res.status})`);
+  return res.json();
+}
+
+/** A finished deep analysis that recommended something, as `RECOMMENDING_RUNS_PATH` returns it. */
+export interface RecommendingRun {
+  id: string; question: string; headline: string | null; status: string; kind: string;
+  started_at: string; completed_at: string | null;
+  recommendations: unknown[]; recommended_actions: unknown[];
+  outcomes: RecOutcome[];
+}
+
+export interface RecommendingRuns {
+  runs: RecommendingRun[];
+  /** How many deep analyses carry a recommendation — every one, not the page. */
+  with_recommendations: number;
+  /** How many finished deep analyses were read to find them. */
+  deep_analyses: number;
+  limit: number;
+}
+
+export async function getRecommendingRuns(workspaceId?: string, limit = 100): Promise<RecommendingRuns> {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (workspaceId) qs.set("workspace_id", workspaceId);
+  const res = await fetch(`${getApiBase()}${RECOMMENDING_RUNS_PATH}?${qs}`);
+  if (!res.ok) throw new Error(`the recommendations were refused (${res.status})`);
   return res.json();
 }
 
@@ -13123,6 +13436,10 @@ export interface UsageReport {
   refused_calls?: number;
   rows: UsageRow[];
   unattributed: Record<string, number>;
+  /** The window the read covered (audit R11): the log events read, whether that was every one kept, and the oldest. */
+  scanned?: number;
+  complete?: boolean;
+  since?: string;
   [k: string]: unknown;
 }
 
@@ -13171,6 +13488,23 @@ export async function getAuditFeed(category = "", limit = 100, window?: AuditFee
 
 /** Arc TC, TC-5 — the feed's whole window as a file, written by the server page by page (every
  *  event, not the window held on screen), saved by the browser. */
+/** The ledger as one file of JSON lines (`GET /ledger/v1/export`), saved by the browser. ``reason`` answers "Why are you
+ *  reading this?" when the organisation asks for one; without it such an export throws `ReasonRequired` — never a
+ *  file holding the refusal (R7b: the Gate map's Download saved the 422 as `pramanyx-ledger.jsonl`). */
+export async function downloadLedger(reason?: string): Promise<void> {
+  const qs = reason?.trim() ? `?${new URLSearchParams({ reason: reason.trim() })}` : "";
+  const res = await fetch(`${getApiBase()}/ledger/v1/export${qs}`);
+  const why = await reasonRefusal(res);
+  if (why) throw why;
+  if (!res.ok) throw await refused(res, "Exporting the ledger");
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "pramanyx-ledger.jsonl";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export async function downloadAuditFeed(format: "csv" | "jsonl",
                                         filters: { category?: string; since?: string; until?: string }): Promise<void> {
   const q = new URLSearchParams({ format });

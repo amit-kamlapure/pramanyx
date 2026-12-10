@@ -110,9 +110,33 @@ class TestNoCallSiteStillAsksForTheWholeThing:
 
     def test_each_one_widens(self):
         """Each round-trip goes through `_intake_from`, which widens — and splits a metric
-        that holds several measures into one expression each (item 4)."""
-        src = inspect.getsource(I)
-        assert src.count('_intake_from(_provider("coder").complete(') == 4
+        that holds several measures into one expression each (item 4).
+
+        Read from the syntax tree, not a fixed spelling: the first call is waited out on a
+        provider's rate limit (`patiently(lambda: …)`), and a text count of
+        `_intake_from(_provider(…` stopped seeing it. What must hold is that every call
+        asking for `IntakeAsk` sits inside an `_intake_from(…)`, however it is wrapped."""
+        import ast
+        tree = ast.parse(inspect.getsource(I))
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+        def _asks_intake(node) -> bool:
+            return isinstance(node, ast.Call) and any(
+                k.arg == "response_model" and isinstance(k.value, ast.Name) and k.value.id == "IntakeAsk"
+                for k in node.keywords)
+
+        def _inside_intake_from(node) -> bool:
+            while node in parents:
+                node = parents[node]
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                        and node.func.id == "_intake_from":
+                    return True
+            return False
+
+        asks = [n for n in ast.walk(tree) if _asks_intake(n)]
+        assert len(asks) == 4, "four intake round-trips: first, validation, unsafe-SQL, money"
+        unwidened = [n.lineno for n in asks if not _inside_intake_from(n)]
+        assert not unwidened, f"intake calls that skip `_intake_from` (lines {unwidened})"
         assert "widen_intake(asked)" in inspect.getsource(I._intake_from)
 
 

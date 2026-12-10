@@ -94,14 +94,16 @@ export function BriefSchedule({ connId }: { connId: string }) {
       <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginBottom: 8 }}>
         <span style={{ fontWeight: 600, color: "var(--t1)" }}>Scheduled delivery</span>
         <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-          this briefing, pushed to a Delivery trigger on a cron
+          {/* Audit R9: a row that posts through a Slack bot uses no Delivery trigger — saying "pushed to a Delivery trigger"
+              over one, while Delivery listed 0 triggers, was a contradiction. Each row says its own route below. */}
+          this briefing, sent on a schedule — through a Slack bot or a Delivery trigger; every schedule is also listed in Schedules &amp; alerts
         </span>
       </div>
 
       {loaded && subs.length === 0 && triggers.length === 0 && (
         <EmptyState variant="inline"
           title="No delivery triggers exist yet — a schedule needs somewhere to send.">
-          Create a webhook or Slack trigger under Operations ▸ Delivery first;
+          Create a webhook or Slack trigger under Admin ▸ Delivery first;
           this form will then offer it.
         </EmptyState>
       )}

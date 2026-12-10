@@ -23,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 
 function fmtBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -202,7 +203,7 @@ export function PermissionsPanel({ catalogId }: { catalogId: string }) {
       await load();
     } catch (e) {
       // A silent failure skipped load() and the grant appeared unchanged.
-      window.alert(e instanceof Error ? e.message : "Grant change failed");
+      toast.error("The grant was not changed", { description: e instanceof Error ? e.message : undefined });
     } finally { setBusy(""); }
   };
 

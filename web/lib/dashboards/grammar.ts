@@ -100,7 +100,8 @@ const PIECES = [
     + `(text), agg (one of: ${FIGURE_AGGS.join(", ")}), path (the property it aggregates; left out for a count), format (optional, `
     + `one of: ${FIGURE_FORMATS.join(", ")}), and size or w/h.`,
   "- MetricBreakdown: a GOVERNED metric, grouped by one dimension or, with no by, as one figure. props: metric (its name), label, "
-    + `by (optional: a property path of its source, or through to-one links, e.g. "order_item_to_product.category"), top (optional, `
+    + `by (optional: a property path of its source, or through to-one links, e.g. "order_item_to_product.category"), grain (optional: `
+    + `day, week, month, quarter or year — the metric over its own date, one figure a period, a governed trend), top (optional, `
     + `one of: ${BREAKDOWN_TOPS.join(", ")}), and size or w/h. Prefer it whenever a governed metric measures what is asked.`,
   "- ObjectBreakdown: an entity's objects grouped by one property, largest first, the rest as Other; a click on a group filters "
     + `the dashboard. props: entity, label, by (a property path), measures (1 to ${MAX_BREAKDOWN_MEASURES} of {agg, path?, label?, `

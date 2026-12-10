@@ -56,6 +56,15 @@ jobs:
         # Every runner ships a Node.js, so without the second half the download path — the
         # one a machine with no Node.js takes — would never run here.
         node: [installed, downloaded]
+        # One macOS runner, not two. GitHub's macOS arm64 pool is short: the second runner this
+        # matrix asked for arrived minutes late or never, and a job nobody picks up is cancelled
+        # after 15 minutes ("not acquired by Runner of type hosted") — which read as a timeout
+        # and failed the run though no step had started. No step here is slow on macOS (a whole
+        # leg takes 4–8 minutes). The download path still runs on macOS, in the snapshot step
+        # below, on the one runner.
+        exclude:
+          - os: macos-latest
+            node: downloaded
     env:
       PRAMANYX_NODE_DOWNLOAD: ${{ matrix.node == 'downloaded' && '1' || '' }}
       # No monitor, automation or exploration clock in a smoke run.
@@ -80,6 +89,11 @@ jobs:
       - name: Fresh install from an empty folder, as a snapshot (macOS, Linux)
         if: runner.os != 'Windows' && matrix.node == 'installed'
         timeout-minutes: 20
+        env:
+          # macOS has no leg of its own for the download path (see the matrix), so its snapshot
+          # install takes it: Node.js fetched from nodejs.org, verified, and the web app built
+          # with it. Starting the servers on a downloaded Node.js is covered on Linux and Windows.
+          PRAMANYX_NODE_DOWNLOAD: ${{ runner.os == 'macOS' && '1' || '' }}
         run: |
           git archive --format=tar.gz --prefix=pramanyx-main/ -o "$RUNNER_TEMP/pramanyx-main.tar.gz" HEAD
           mkdir -p "$RUNNER_TEMP/fresh"
@@ -88,6 +102,9 @@ jobs:
           PRAMANYX_ARCHIVE_URL="file://$RUNNER_TEMP/pramanyx-main.tar.gz" \
             sh -s -- --no-start < "$GITHUB_WORKSPACE/install.sh"
           test -f "$HOME/pramanyx/web/.next/BUILD_ID"
+          if [ -n "$PRAMANYX_NODE_DOWNLOAD" ]; then
+            ls "$HOME"/pramanyx/.pramanyx/node/*/bin/node
+          fi
           # ...and left one command behind that starts Pramanyx's CLI from any folder.
           "$HOME/.local/bin/pramanyx" --help
 

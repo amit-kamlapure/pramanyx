@@ -17,7 +17,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { CARD, Chip, Dot, Empty, Figure, Label, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE, Tally }
+import { CARD, Chip, Dot, Empty, Figure, Label, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, Tally, ToActOn }
   from "@/components/clarity/kit";
 import { ChromeToolbar, useInShell } from "@/components/shell/PageChrome";
 import { InspectorFacts, useInspector } from "@/components/shell/Inspector";
@@ -26,9 +26,8 @@ import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { Loading, ReadFailed } from "@/components/ui/states";
-import { getConnections, getJobs, getRunRecord, getWorkspace, DEEP_ANALYSIS_JOB_KIND, type Connection, type JobRow, type RunFinding,
-  type RunRecord } from "@/lib/api";
-import { getApiBase } from "@/lib/config";
+import { getConnections, getJobs, getRunCounts, getRunRecord, getRunsPage, getWorkspace, DEEP_ANALYSIS_JOB_KIND, DEEP_RUN_KIND,
+  type Connection, type JobRow, type RunCounts, type RunFinding, type RunRecord } from "@/lib/api";
 import { subscribeKernelEvents } from "@/lib/events";
 import { countNoun, formatCount, formatSeconds, formatTimestamp, relTime } from "@/lib/format";
 import { dayWords, normalizeQuestion } from "@/lib/home";
@@ -38,7 +37,9 @@ import { useOpenInQuery } from "@/lib/openInQuery";
 import { localizeCurrency } from "@/lib/orgSettings";
 import { runDisplayTitle } from "@/lib/runTitle";
 
-/** How many of the newest runs the page reads — the list endpoint's own default, said on the page when it is hit. */
+/** How many runs a page of the list reads; "Show N more" reads the next page. Every filter and search runs in the
+ *  store over every run (R7b, 2026-12-09: the page read the newest 50 of 1,930 and searched only those), and the
+ *  figures are the store's totals (`getRunCounts`), so a page never reads as the whole. */
 export const READ = 50;
 
 /** The two kinds the run list holds, spelled as the wire spells them (the deep analysis keeps its frozen name). */
@@ -59,6 +60,8 @@ export interface Run {
   query_count?: number;
   /** A repeat handed the run of its question already under way (status `handed_back`): that run, which answers it. */
   handed_to?: string | null;
+  /** A schedule ran it — the list's own field (its question arrives stripped of the schedule's context). */
+  scheduled?: boolean;
 }
 
 /** A status that is not "complete", as a mark: its word and its hue. A completed run wears none. */
@@ -116,7 +119,9 @@ export function foldRuns(runs: readonly Run[]): RunGroup[] {
   const groups = new Map<string, RunGroup>();
   const newestFirst = [...runs].sort((a, b) => b.started_at.localeCompare(a.started_at));
   for (const r of newestFirst) {
-    const { title, scheduled } = runDisplayTitle(r.question);
+    const shown = runDisplayTitle(r.question);
+    const { title } = shown;
+    const scheduled = !!r.scheduled || shown.scheduled;
     const key = `${kindOf(r)}|${r.connection_id ?? ""}|${normalizeQuestion(title)}`;
     const g = groups.get(key);
     if (g) g.runs.push(r);
@@ -126,18 +131,12 @@ export function foldRuns(runs: readonly Run[]): RunGroup[] {
     || b.runs[0].started_at.localeCompare(a.runs[0].started_at));
 }
 
-/** A question's runs that match a search: its words, or any run's headline. */
-export function matchesSearch(g: RunGroup, q: string): boolean {
-  const needle = q.trim().toLowerCase();
-  return !needle || g.title.toLowerCase().includes(needle)
-    || g.runs.some(r => (r.headline ?? "").toLowerCase().includes(needle));
-}
-
-type Filter = "all" | "deep" | "chat";
+type Filter = "all" | "deep" | "chat" | "unfinished";
 
 export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceId }: {
-  /** Opens a chat — with a question it asks it straight away. */
-  onGoToChat: (q?: string) => void;
+  /** Opens a chat — with a question it asks it straight away, of ``connectionId`` when one is named (a run asked
+   *  again is asked of the connection it read, not of whichever one the page has open). */
+  onGoToChat: (q?: string, connectionId?: string) => void;
   onOpenRun: (id: string, kind: RunKind, connectionId?: string, canvasId?: string | null) => void;
   onOpenMachineView?: () => void;
   workspaceId?: string;
@@ -153,23 +152,46 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
 
   const [tick, setTick] = useState(0);
   const retry = useCallback(() => setTick(t => t + 1), []);
+  // The words searched, once typing pauses: the search runs in the store, over every run.
+  const [searched, setSearched] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setSearched(query.trim()), 300);
+    return () => clearTimeout(t);
+  }, [query]);
+  // How many pages are read: "Show N more" reads one more.
+  const [pages, setPages] = useState(1);
+  useEffect(() => { setPages(1); }, [filter, searched, workspaceId]);
+  // A run's lifecycle event re-reads the list and the totals, so a run started elsewhere appears without a reload.
+  const [heard, setHeard] = useState(0);
+  useEffect(() => subscribeKernelEvents(() => setHeard(h => h + 1), { kinds: ["investigation."] }), []);
+  const [readingMore, setReadingMore] = useState(false);
   useEffect(() => {
     let alive = true;
-    const load = () => {
-      const ctrl = new AbortController();
-      const to = setTimeout(() => ctrl.abort(), 8_000);
-      const scope = workspaceId ? `&workspace_id=${encodeURIComponent(workspaceId)}` : "";
-      fetch(`${getApiBase()}/investigations?limit=${READ}${scope}`, { signal: ctrl.signal })
-        .then(r => (r.ok ? r.json() : Promise.reject(new Error(`the list was refused (${r.status})`))))
-        .then(d => { if (alive) { setRuns(Array.isArray(d) ? d : []); setFailed(null); } })
-        .catch(e => { if (alive) setFailed(e instanceof Error ? e.message : String(e)); })
-        .finally(() => clearTimeout(to));
-    };
-    load();
-    // Refresh on a run's lifecycle events, so a run started elsewhere (another tab, the API) appears without a reload.
-    const unsub = subscribeKernelEvents(() => load(), { kinds: ["investigation."] });
-    return () => { alive = false; unsub(); };
-  }, [workspaceId, tick]);
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 8_000);
+    const kind = filter === "deep" ? DEEP_RUN_KIND : filter === "chat" ? "chat" : "";
+    getRunsPage(READ * pages, { kind, q: searched, workspaceId, status: filter === "unfinished" ? "unfinished" : "" },
+      ctrl.signal)
+      .then(d => { if (alive) { setRuns(Array.isArray(d) ? d : []); setFailed(null); } })
+      .catch(e => { if (alive) setFailed(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { clearTimeout(to); if (alive) setReadingMore(false); });
+    return () => { alive = false; ctrl.abort(); clearTimeout(to); };
+  }, [workspaceId, tick, heard, filter, searched, pages]);
+
+  // Every run's totals, and — while a search is typed — the totals of the runs it matches.
+  const [totals, setTotals] = useState<RunCounts | null>(null);
+  const [matched, setMatched] = useState<RunCounts | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getRunCounts({ workspaceId }).then(c => { if (alive) setTotals(c); }).catch(() => { /* the page's own figures stand */ });
+    return () => { alive = false; };
+  }, [workspaceId, tick, heard]);
+  useEffect(() => {
+    let alive = true;
+    if (!searched) { setMatched(null); return; }
+    getRunCounts({ workspaceId, q: searched }).then(c => { if (alive) setMatched(c); }).catch(() => {});
+    return () => { alive = false; };
+  }, [workspaceId, tick, heard, searched]);
 
   // What else is running in this workspace — the explorer, an automation — from the kernel's jobs, the record Agent Ops
   // lists (the Olist study, Gaps 10 and 34: this page said "No runs yet" through a live exploration). A deep analysis
@@ -213,7 +235,7 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
     [onOpenRun]);
   const subjectOf = useCallback((r: Run, g: RunGroup) => runSubject({
     run: r, group: g, detail: details[r.id], detailRead: r.id in details, conns,
-    onOpen: () => open(r), onAskAgain: () => onGoToChat(runDisplayTitle(r.question).title), onOpenMachineView,
+    onOpen: () => open(r), onAskAgain: () => onGoToChat(runDisplayTitle(r.question).title, r.connection_id || undefined), onOpenMachineView,
     onReadAgain: () => readDetail(r),
   }), [details, conns, open, onGoToChat, onOpenMachineView, readDetail]);
   const pick = (r: Run, g: RunGroup) => { inspector.inspect(subjectOf(r, g)); readDetail(r); };
@@ -250,7 +272,7 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
       : <Loading what="the runs" style={CARD} />}</Page>;
   }
 
-  if (all.length === 0) {
+  if (all.length === 0 && !searched && filter === "all") {
     return (
       <Page testId="runs">
         {liveLine}
@@ -262,30 +284,40 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
     );
   }
 
-  const deep = all.filter(r => !isChat(r)).length;
-  const unfinished = all.filter(r => UNFINISHED.has(r.status)).length;
-  const running = all.filter(r => r.status === "running").length + live.length;
-  const paused = all.filter(r => r.status === "paused").length;
-  const since = all.reduce((min, r) => (r.started_at < min ? r.started_at : min), all[0].started_at);
+  // The figures are every run's (the store's totals); until they arrive, what this page read.
+  const deep = totals?.deep ?? all.filter(r => !isChat(r)).length;
+  const total = totals?.runs ?? all.length;
+  const unfinished = totals?.unfinished ?? all.filter(r => UNFINISHED.has(r.status)).length;
+  const running = (totals?.running ?? all.filter(r => r.status === "running").length) + live.length;
+  const paused = totals?.paused ?? all.filter(r => r.status === "paused").length;
+  const since = totals?.since || (all.length
+    ? all.reduce((min, r) => (r.started_at < min ? r.started_at : min), all[0].started_at) : "");
   // Said once: one connection is named in the figures, not on every row; several are named on each row.
   const connIds = [...new Set(all.map(r => r.connection_id).filter((id): id is string => !!id))];
   const where = connIds.length === 1 ? ` · ${connectionLabel(connIds[0], conns)}`
     : connIds.length > 1 ? ` · ${countNoun(connIds.length, "connection")}` : "";
-  const capped = all.length >= READ;
+  // How many runs the list in view is a page of: the filter's (and the search's) total.
+  const pool = searched ? matched : totals;
+  const poolSize = pool ? (filter === "deep" ? pool.deep : filter === "chat" ? pool.chat
+    : filter === "unfinished" ? pool.unfinished : pool.runs) : null;
+  const more = poolSize !== null && all.length < poolSize;
   const waiting = groups.filter(g => NEEDS.has(g.runs[0].status));
-  const ofKind = filter === "all" ? groups : groups.filter(g => (filter === "chat") === isChat(g.runs[0]));
-  const shown = ofKind.filter(g => matchesSearch(g, query));
+  // The store filtered and searched them: every group read is shown.
+  const shown = groups;
   const showConn = connIds.length > 1;
   const grid = showConn ? REGISTER_CONN : REGISTER;
+  const counts = searched && matched ? matched : totals;
+  const of = (n: number) => formatCount(n);
 
   const tools = (
     <>
       <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search questions and answers…"
         aria-label="Search runs" leading={<Icon name="search" size={11} />} style={{ width: 240 }} />
       <Segmented label="Which runs" value={filter} onChange={setFilter} options={[
-        { value: "all", label: <>All <span style={{ ...MUTED, ...NUM }}>{formatCount(all.length)}</span></> },
-        { value: "deep", label: <>Deep analyses <span style={{ ...MUTED, ...NUM }}>{formatCount(deep)}</span></> },
-        { value: "chat", label: <>Conversations <span style={{ ...MUTED, ...NUM }}>{formatCount(all.length - deep)}</span></> },
+        { value: "all", label: <>All <span style={{ ...MUTED, ...NUM }}>{of(counts?.runs ?? total)}</span></> },
+        { value: "deep", label: <>Deep analyses <span style={{ ...MUTED, ...NUM }}>{of(counts?.deep ?? deep)}</span></> },
+        { value: "chat", label: <>Conversations <span style={{ ...MUTED, ...NUM }}>{of(counts?.chat ?? total - deep)}</span></> },
+        { value: "unfinished", label: <>Didn&apos;t finish <span style={{ ...MUTED, ...NUM }}>{of(counts?.unfinished ?? unfinished)}</span></> },
       ]} />
       {onOpenMachineView && (
         <Button variant="ghost" size="xs" onClick={onOpenMachineView}
@@ -299,13 +331,11 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
   return (
     <Page testId="runs">
       <Tally testId="runs-figures">
-        <Figure testId="runs-fig-runs" label="Runs" value={formatCount(all.length)}
-          sub={<>
-            <span>since {dayWords(since)}{where}</span>
-            {capped && <Chip title={`This page reads the newest ${READ} runs; older ones are not listed`}>newest {READ}</Chip>}
-          </>} />
-        <Figure testId="runs-fig-questions" label="Questions" value={formatCount(groups.length)}
-          sub={all.length > groups.length ? `${formatCount(all.length - groups.length)} repeat runs folded` : "none repeated"} />
+        <Figure testId="runs-fig-runs" label="Runs" value={formatCount(total)}
+          sub={<span>{since ? `since ${dayWords(since)}` : "none yet"}{where}</span>} />
+        <Figure testId="runs-fig-questions" label="Questions" value={formatCount(totals?.questions ?? groups.length)}
+          sub={total > (totals?.questions ?? groups.length)
+            ? `${formatCount(total - (totals?.questions ?? groups.length))} repeat runs folded` : "none repeated"} />
         <Figure testId="runs-fig-unfinished" label="Didn't finish" value={formatCount(unfinished)}
           tone={unfinished ? "red" : undefined} sub="failed, timed out or stopped" />
         <Figure testId="runs-fig-running" label="Running" value={formatCount(running)}
@@ -321,8 +351,11 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
         </div>
       )}
 
+      {/* In the one list too (audit R9): an unfinished question under "To look after", a paused run under "To decide". */}
       {waiting.length > 0 && (
-        <NeedsYou testId="runs-needs" right={countNoun(waiting.length, "question")}>
+        <ToActOn title="Didn't finish, or waiting at a step" testId="runs-needs" right={more
+          ? `${countNoun(waiting.length, "question")} in the newest ${formatCount(all.length)} read`
+          : countNoun(waiting.length, "question")}>
           {waiting.map(g => {
             const latest = g.runs[0];
             const repeats = g.runs.filter(r => r.status === latest.status).length;
@@ -336,28 +369,33 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
                   <Button size="xs" variant="secondary" onClick={() => open(latest)}>Open</Button>
                   {!g.scheduled && latest.status !== "paused" && (
                     <Button size="xs" variant="ghost" title="Asks it again in a chat"
-                      onClick={() => onGoToChat(runDisplayTitle(latest.question).title)}>
+                      onClick={() => onGoToChat(runDisplayTitle(latest.question).title, latest.connection_id || undefined)}>
                       Ask again
                     </Button>
                   )}
                 </>} />
             );
           })}
-        </NeedsYou>
+        </ToActOn>
       )}
 
       {/* the register's search and filters: inside the app, the page's toolbar row; on its own, the card's head */}
       {inShell && <ChromeToolbar>{tools}</ChromeToolbar>}
       <section aria-label="Runs by question" data-testid="runs-list" style={CARD}>
         <Label right={<>
-          {query.trim() ? <span style={NUM}>{formatCount(shown.length)} of {formatCount(ofKind.length)}</span> : null}
+          {poolSize !== null && (searched || more)
+            ? <span data-testid="runs-page" style={NUM}>{searched
+              ? `${countNoun(poolSize, "run")} match`
+              : `the newest ${formatCount(all.length)} of ${formatCount(poolSize)}`}</span>
+            : null}
           {!inShell && tools}
         </>}>
           By question
         </Label>
         {shown.length === 0 ? (
-          <Empty>{query.trim() ? "No run matches."
-            : `${filter === "chat" ? "No conversations" : "No deep analyses"} in the ${capped ? `newest ${READ} runs` : "runs"}.`}</Empty>
+          <Empty>{searched ? `No run matches “${searched}” — every one of the ${countNoun(total, "run")} was searched.`
+            : filter === "chat" ? "No conversations yet." : filter === "unfinished" ? "Every run finished."
+            : "No deep analyses yet."}</Empty>
         ) : (
           <div style={{ overflowX: "auto" }}>
             <div role="table" aria-label="Runs by question" style={{ minWidth: showConn ? 900 : 800 }}>
@@ -374,6 +412,17 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
                   onPick={r => pick(r, g)} onOpen={open} />
               ))}
             </div>
+            {more && poolSize !== null && (
+              <div className="aug-fs-xs" style={{ ...ROW, ...RULE, gap: 8, paddingTop: 8, color: "var(--t2)" }}>
+                <span data-testid="runs-more-said" style={NUM}>
+                  Showing the newest {formatCount(all.length)} of {countNoun(poolSize, searched ? "matching run" : "run")}
+                </span>
+                <Button size="xs" variant="outline" disabled={readingMore}
+                  onClick={() => { setReadingMore(true); setPages(p => p + 1); }}>
+                  {readingMore ? "Reading…" : `Show ${formatCount(Math.min(READ, poolSize - all.length))} more`}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </section>

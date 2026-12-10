@@ -1129,3 +1129,110 @@ def _extract_floats(rows: list[list], col_idx: int) -> list[float]:
         except (ValueError, TypeError, IndexError):
             pass
     return result
+
+
+# ── A test of the CHANGE between two periods (the deep-analysis audit, 2026-12-10) ─────────────────────────────────────
+#
+# "Which change is statistically meaningful?" was answered with a z-score of the latest quarter against four trailing
+# quarters of a trending series, and with "2.6σ above the category mean" — the size of a level, not a test that
+# anything changed. A total is how many rows times the value per row, so its change is tested as those two: the count
+# per day as two Poisson rates, the value per row by Welch's t on the two periods' means, and the total per day as a
+# compound-Poisson rate. Each with its effect size and one sentence a reader can take.
+
+@dataclass
+class ChangeTest:
+    """The test of one part of a change: ``part`` (``total`` · ``volume`` · ``value``), the figures before and after, the
+    statistic and its p-value, the effect size, and whether the change is significant at 5%."""
+    part: str
+    before: float
+    after: float
+    change_pct: Optional[float]
+    statistic: float
+    statistic_name: str
+    p_value: float
+    effect: Optional[float] = None
+    effect_name: str = ""
+    significant: bool = False
+
+    def as_dict(self) -> dict:
+        return {k: (round(v, 6) if isinstance(v, float) else v) for k, v in self.__dict__.items()}
+
+
+def _p_text(p: float) -> str:
+    return "p < 0.001" if p < 0.001 else f"p = {p:.3f}" if p < 0.01 else f"p = {p:.2f}"
+
+
+def _d_size(d: float) -> str:
+    a = abs(d)
+    return "negligible" if a < 0.2 else "small" if a < 0.5 else "medium" if a < 0.8 else "large"
+
+
+def change_significance(*, n_before: int, n_after: int, mean_before: float, mean_after: float,
+                        sd_before: Optional[float], sd_after: Optional[float],
+                        days_before: float = 1.0, days_after: float = 1.0) -> list[ChangeTest]:
+    """Test a change in a total between two periods as its parts: the rows per day (two Poisson rates, z), the value
+    per row (Welch's t, with Cohen's d), and — when the rows' spread is known — the total per day (a compound-Poisson z:
+    a total's variance is n·E[x²]). Periods of different lengths are compared per day. [] on degenerate input."""
+    import math
+    if n_before <= 0 or n_after <= 0 or days_before <= 0 or days_after <= 0:
+        return []
+    out: list[ChangeTest] = []
+    r1, r2 = n_before / days_before, n_after / days_after
+    se = math.sqrt(n_before / days_before ** 2 + n_after / days_after ** 2)
+    z = (r2 - r1) / se if se else 0.0
+    p = float(2 * scipy_stats.norm.sf(abs(z)))
+    out.append(ChangeTest("volume", float(n_before), float(n_after), (r2 / r1 - 1) * 100 if r1 else None,
+                          z, "z", p, significant=p < 0.05))
+    if sd_before is not None and sd_after is not None and n_before > 1 and n_after > 1:
+        v1, v2 = sd_before ** 2 / n_before, sd_after ** 2 / n_after
+        se_t = math.sqrt(v1 + v2)
+        if se_t > 0:
+            t = (mean_after - mean_before) / se_t
+            df = (v1 + v2) ** 2 / ((v1 ** 2) / (n_before - 1) + (v2 ** 2) / (n_after - 1)) if (v1 or v2) else 1.0
+            p_t = float(2 * scipy_stats.t.sf(abs(t), df))
+            pooled = math.sqrt(((n_before - 1) * sd_before ** 2 + (n_after - 1) * sd_after ** 2)
+                               / (n_before + n_after - 2)) or 1.0
+            d = (mean_after - mean_before) / pooled
+            out.append(ChangeTest("value", mean_before, mean_after,
+                                  (mean_after / mean_before - 1) * 100 if mean_before else None,
+                                  t, "Welch t", p_t, d, "d", p_t < 0.05))
+        s1, s2 = n_before * mean_before / days_before, n_after * mean_after / days_after
+        var = (n_before * (sd_before ** 2 + mean_before ** 2) / days_before ** 2
+               + n_after * (sd_after ** 2 + mean_after ** 2) / days_after ** 2)
+        if var > 0:
+            zt = (s2 - s1) / math.sqrt(var)
+            pt = float(2 * scipy_stats.norm.sf(abs(zt)))
+            out.insert(0, ChangeTest("total", n_before * mean_before, n_after * mean_after,
+                                     (s2 / s1 - 1) * 100 if s1 else None, zt, "z", pt, significant=pt < 0.05))
+    return out
+
+
+def change_sentence(tests: list[ChangeTest], *, measure: str, rows: str, per_day: bool,
+                    money: str = "") -> str:
+    """The tests in plain words: whether the change is real, then its parts, each with its statistic, p-value and —
+    for the value per row — how large the effect is."""
+    if not tests:
+        return ""
+    by = {t.part: t for t in tests}
+
+    def pct(t: ChangeTest) -> str:
+        return "" if t.change_pct is None else f"{t.change_pct:+.1f}%{' per day' if per_day else ''}"
+
+    parts = []
+    head = by.get("total")
+    if head is not None:
+        parts.append(f"Tested as a change: {measure} moved {pct(head)} ({head.statistic_name} = {head.statistic:.1f}, "
+                     f"{_p_text(head.p_value)}) — "
+                     + ("a real change, not noise." if head.significant else "within what chance alone would give."))
+    vol = by.get("volume")
+    if vol is not None:
+        parts.append(f"{rows[:1].upper() + rows[1:]} {int(vol.before):,} → {int(vol.after):,} ({pct(vol)}; "
+                     f"z = {vol.statistic:.1f}, {_p_text(vol.p_value)})"
+                     + ("." if vol.significant else ", not a significant change."))
+    val = by.get("value")
+    if val is not None:
+        parts.append(f"{measure[:1].upper() + measure[1:]} per {rows.rstrip('s')} {money}{val.before:,.2f} → "
+                     f"{money}{val.after:,.2f} ({val.change_pct:+.1f}%; Welch t = {val.statistic:.1f}, "
+                     f"{_p_text(val.p_value)}; effect size d = {val.effect:.2f}, {_d_size(val.effect or 0.0)})"
+                     + ("." if val.significant else ", not a significant change."))
+    return " ".join(parts)

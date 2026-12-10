@@ -18,7 +18,7 @@ import { isEmptyVizConfig, type VizConfig } from "@/components/charts/vizConfig"
 import { closeVizEditor, openVizEditor, setVizDock } from "@/components/charts/vizEditorStore";
 import { QUERY_DEFAULT } from "@/components/dashboards/QuerySetup";
 import { SqlView } from "@/components/query/SqlView";
-import { updateCard, type QueryShown, type TypedColumn } from "@/lib/api";
+import { updateCard, type QueryShown, type StoredCard, type TypedColumn } from "@/lib/api";
 
 const NOTE = { padding: "12px 14px", color: "var(--t2)", lineHeight: 1.5 } as const;
 
@@ -89,8 +89,10 @@ export type { KeptValueColors };
  * labels are its setup, read again by the server; how it is dressed (format, titles, range, tooltip, lines) is its chart
  * settings. Each change is kept on the card as it is made.
  */
-export function QueryChartEditor({ cs, onKept, colors = null, dataset }: {
+export function QueryChartEditor({ cs, onKept, onChanged, colors = null, dataset }: {
   cs: CardState; onKept: () => void; colors?: KeptValueColors | null;
+  /** Each change kept, as the card was before and after it — a step the page's Undo can take back (audit R7a). */
+  onChanged?: (before: StoredCard, after: StoredCard) => void;
   /** The dataset it is built on, and the way to another, said under its Visualization (2026-11-19). */
   dataset?: ReactNode;
 }) {
@@ -126,8 +128,9 @@ export function QueryChartEditor({ cs, onKept, colors = null, dataset }: {
       const out: Record<string, unknown> = { ...(card.render ?? {}), shown: next.shown };
       const viz = cleanViz(next.viz);
       if (isEmptyVizConfig(viz)) delete out.viz; else out.viz = viz;
-      updateCard(card.id, { ...card, render: out })
-        .then(() => setProblem(""))
+      const after = { ...card, render: out };
+      updateCard(card.id, after)
+        .then(() => { setProblem(""); onChanged?.(card, after); })
         .catch(e => setProblem((e as Error).message || "It could not be kept."))
         .finally(() => {
           if (mine !== seq.current) return;

@@ -69,6 +69,19 @@ def set_canvas_instructions(canvas_id: str, text: str) -> None:
     _save(_canvas_file(), canvas_id, text)
 
 
+def remove_canvas_instructions(canvas_id: str) -> bool:
+    """Take a removed canvas's instructions with it — removal takes everything but the audit (2026-10-11). Before this
+    a deleted canvas's instructions stayed readable at ``GET /canvases/{id}/instructions`` (audit 2026-12-08, R7a).
+    True when there were some."""
+    path = _canvas_file()
+    data = _load(path)
+    if canvas_id not in data:
+        return False
+    del data[canvas_id]
+    path.write_text(json.dumps(data, indent=2))
+    return True
+
+
 def organisation_instructions() -> str:
     """What the organisation wrote for every question on every connection (punch list 94, 2026-11-18): Settings ▸
     Organization ▸ Instructions for every answer, saved with the organisation settings. '' when nothing is written, or

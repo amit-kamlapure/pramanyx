@@ -35,7 +35,7 @@
   {
    "name": "deep_analysis",
    "words": "Ran a deep analysis",
-   "about_to": "Ran a deep analysis",
+   "about_to": "Running a deep analysis",
    "which": [
     "question"
    ],
@@ -363,12 +363,9 @@
   },
   {
    "name": "get_investigation",
-   "words": "Read an earlier analysis",
-   "about_to": "Read an earlier analysis",
-   "which": [
-    "investigation_id",
-    "id"
-   ],
+   "words": "Read the deep analysis",
+   "about_to": "Waiting on the deep analysis",
+   "which": [],
    "needs": "read",
    "allowed": "goes_ahead",
    "why": "",
@@ -978,6 +975,22 @@
    "about_to": "Made a deck of answers",
    "which": [
     "title"
+   ],
+   "needs": "read",
+   "allowed": "goes_ahead",
+   "why": "",
+   "places": [
+    "coworker"
+   ],
+   "only_when": "",
+   "same_as": ""
+  },
+  {
+   "name": "what_if",
+   "words": "Drew a what-if you can adjust",
+   "about_to": "Drew a what-if you can adjust",
+   "which": [
+    "label"
    ],
    "needs": "read",
    "allowed": "goes_ahead",

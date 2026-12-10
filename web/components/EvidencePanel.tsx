@@ -2,7 +2,7 @@
 
 /**
  * Evidence — the claim ledger, laid out to CLARITY (`pramanyx-v2/CLARITY.md`) and, since 2026-11-10, to the Evidence →
- * Action study's register and inspector: one line of what it holds, the claims no one has reviewed under "Needs you",
+ * Action study's register and inspector: one line of what it holds, the claims no one has reviewed (to review),
  * then the claims as a register (Claim · Review · Mentions · Reads · Recorded) under the deep analysis that made them,
  * with search, the review filter and Copy/CSV in the toolbar row. A chosen claim opens in the inspector — the claim said
  * as the run's narrative, its marks and the review buttons (Overview), its whole query with Open in SQL Editor
@@ -19,7 +19,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { CARD, Chip, Dot, Empty, Label, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE }
+import { CARD, Chip, Dot, Empty, Label, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, ToActOn }
   from "@/components/clarity/kit";
 import { TableActions } from "@/components/TableActions";
 import { Button } from "@/components/ui/button";
@@ -304,7 +304,8 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
     <Page testId="evidence-page">
       {lead}
 
-      <NeedsYou testId="evidence-needs" empty="Every claim here has been reviewed.">
+      {/* What waits here is in the one list too (audit R9): a section in the page's words, Review beside it. */}
+      <ToActOn title="Claims to review" testId="evidence-needs">
         {unreviewed.length > 0 && (
           <NeedsRow key="unreviewed" testId="evidence-needs-unreviewed"
             title={`${countNoun(unreviewed.length, "claim")} no one has reviewed`}
@@ -316,7 +317,7 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
             detail="Open one and Re-examine sends it to a deep analysis."
             actions={<Button size="xs" variant="ghost" onClick={() => { setFilter("disputed"); setSelectedId(null); }}>Show</Button>} />
         )}
-      </NeedsYou>
+      </ToActOn>
 
       {/* the register's search, review filter and copy: inside the app, the page's toolbar row; on its own, the card's head */}
       {inShell && <ChromeToolbar>{tools}</ChromeToolbar>}

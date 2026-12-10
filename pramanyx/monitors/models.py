@@ -114,6 +114,12 @@ class Monitor(BaseModel):
         ),
     )
     enabled: bool = True
+    #: Why the platform turned this monitor off, in words; "" when a person did, or it is on (audit R6, 2026-12-09).
+    #: Today one reason: its source stopped (`runner.SourceStopped`). Cleared when a person turns it back on.
+    paused_reason: str = ""
+    #: The newest day of data when the monitor last said its source stopped (YYYY-MM-DD), "" when it never has. A
+    #: person who turns the monitor back on over the same edge is not told twice, and it is not paused again.
+    source_stopped_at: str = ""
     created_at: str = Field(default="")
     updated_at: str = Field(default="")
 
@@ -133,6 +139,9 @@ class MonitorAlert(BaseModel):
     previous_value: Optional[float] = None
     threshold: Optional[float] = None
     message: str = ""
+    #: The period the reading covers, in words ("September 2018"), "" when it covers no period (a monitor's own SQL,
+    #: a metric with no dates). A repeat is judged within one period: a new period is a new alert (audit R6).
+    period: str = ""
     # WP-1b — a deterministic correctness finding on the monitor's SQL (id-arithmetic,
     # fan-out): the alert still fires, but carries the reason its number may be
     # mis-valued. None when the probes are quiet. (Unconditional since 2026-08-06; the

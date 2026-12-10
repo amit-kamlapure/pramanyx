@@ -160,7 +160,10 @@ def test_the_door_forgets_everything_and_says_what_it_did_not_touch(as_person):
     from pramanyx.routers import learning as R
     as_person("ola@example.com")
     R.remember(R.RememberIn(text="I look after the North region"))
-    said = R.forget_everything()
+    with pytest.raises(Exception) as bare:                      # a bare call erases nothing (2026-12-09)
+        R.forget_everything()
+    assert getattr(bare.value, "status_code", None) == 428 and R.my_memories()["memories"]
+    said = R.forget_everything(confirm=R.forget_everything_confirm()["confirm"])
     assert said["forgot"]["memories"] == 1 and said["left"] == 0
     assert "conversations" in said["not_touched"] and "schedules" in said["not_touched"]
     assert R.my_memories()["memories"] == [] and R.my_memories(history=True)["replaced"] == []
@@ -186,6 +189,9 @@ def test_the_routes_as_the_coworker_calls_them(as_person):
     read = http.get("/me/memories", params={"history": "true"}).json()
     assert [m["text"] for m in read["memories"]] == ["I prefer figures in USD"]
     assert [m["text"] for m in read["replaced"]] == ["I prefer figures in EUR"]
-    gone = http.delete("/me/memories")                                              # everything
+    assert http.delete("/me/memories").status_code == 428                           # everything — not without asking
+    ask = http.post("/me/memories/forget-everything/confirm", json={}).json()     # the two steps the MCP client takes
+    assert ask["will_forget"]["memories"] == 2
+    gone = http.delete("/me/memories", params={"confirm": ask["confirm"]})
     assert gone.status_code == 200 and gone.json()["forgot"]["memories"] == 2 and gone.json()["left"] == 0
     assert http.get("/me/memories", params={"history": "true"}).json()["replaced"] == []

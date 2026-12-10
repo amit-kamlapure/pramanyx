@@ -29,7 +29,7 @@ import { createChartRenderer } from "./chart.js";
 import { createTableRenderer } from "./artifacts.js";
 import { hostname } from "node:os";
 
-import { createHeartbeat, createRegistry, type BotRecord } from "./registry.js";
+import { createHeartbeat, createRegistry, createScopeReader, type BotRecord } from "./registry.js";
 import { createSupervisor } from "./supervisor.js";
 
 /** How often to ask Pramanyx what should be running. */
@@ -136,6 +136,9 @@ function envBot(): BotRecord[] {
 }
 
 const readRegistry = createRegistry();
+/** The records of the last reconcile — whose tokens the scope reader asks Slack about. */
+let lastRecords: BotRecord[] = [];
+const readScopes = createScopeReader();
 
 const supervisor = createSupervisor({
   makeBot,
@@ -143,7 +146,7 @@ const supervisor = createSupervisor({
   fetchBots: async () => {
     try {
       const bots = await readRegistry();
-      if (bots.length) return bots;
+      if (bots.length) { lastRecords = bots; return bots; }
     } catch (err) {
       // A registry that cannot be read is not the same as a registry with no bots. Say
       // so, then fall back — silently serving the env bot would hide a broken API.
@@ -159,9 +162,12 @@ const postHeartbeat = createHeartbeat();
 const supervisorId = `${hostname()}:${process.pid}:${new Date().toISOString()}`;
 let heartbeatLanded: boolean | null = null;
 async function beat(failed: { id: string; error: string }[]): Promise<void> {
+  const running = supervisor.runningIds();
+  // What Slack granted each running bot's app, so the bot card can say what its manifest asks for and it lacks.
+  const scopes = await readScopes(lastRecords.filter((b) => running.includes(b.id)));
   const ok = await postHeartbeat({
-    supervisor_id: supervisorId, running: supervisor.runningIds(), failed,
-    reconcile_ms: RECONCILE_MS,
+    supervisor_id: supervisorId, running, failed,
+    reconcile_ms: RECONCILE_MS, scopes,
   });
   // Say it on a CHANGE of state only — a heartbeat that fails every 30 s would otherwise
   // bury the bot's own log, and the API's card already says "not listening".

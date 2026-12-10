@@ -41,7 +41,7 @@ function guardVerdict(action: string): { verdict: GuardVerdict; verb: string } {
 }
 
 const MODE_LABEL: Record<string, string> = {
-  quick: "Quick answer", deep: "Agent", builder: "Query Builder",
+  quick: "Quick answer", deep: "Agent", builder: "SQL Editor",
   explore: "Exploration", monitor: "Monitor", brief: "Briefing",
 };
 
@@ -196,16 +196,25 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
   // listed as one. It also carries a whole question as its name, which is a sentence, not
   // a chip label. So the two are separated here and rendered differently.
   const allRows: PublicReceiptGuard[] = rec?.guards ?? [];
-  const guards = allRows.filter(g => g.action !== "trusted");
+  const guards = allRows.filter(g => g.action !== "trusted" && g.action !== "example");
   const trusted = allRows.filter(g => g.action === "trusted");
+  // The accepted examples the SQL writer was shown: each names the question it answered, and its caveat says why it
+  // matched and who said that answer was right.
+  const examples = allRows.filter(g => g.action === "example");
 
   // The Learning Receipt as sentences. Only what this run actually did — a zeroed
   // counter is "the loop ran and changed nothing", which is not worth a line.
   const l = rec?.learning;
   const learned: string[] = [];
   if (l?.readings_reused) {
-    learned.push(`reused ${l.readings_reused} resolved reading${l.readings_reused !== 1 ? "s" : ""}` +
-      (l.corrections_applied ? ` (${l.corrections_applied} correction${l.corrections_applied !== 1 ? "s" : ""})` : ""));
+    learned.push(`was given ${l.readings_reused} resolved reading${l.readings_reused !== 1 ? "s" : ""}`);
+  }
+  // A correction is "applied" only when it changed the statement; one that matched and changed nothing says so.
+  if (l?.corrections_applied) {
+    learned.push(`applied ${l.corrections_applied} correction${l.corrections_applied !== 1 ? "s" : ""} (the statement changed)`);
+  }
+  if (l?.corrections_matched) {
+    learned.push(`${l.corrections_matched} matching correction${l.corrections_matched !== 1 ? "s" : ""} did not change the statement`);
   }
   if (l?.resolutions_crystallized) {
     learned.push(`crystallized ${l.resolutions_crystallized} new resolution${l.resolutions_crystallized !== 1 ? "s" : ""}`);
@@ -326,10 +335,28 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
                 </Section>
               )}
 
+              {examples.length > 0 && (
+                <Section title={`Examples the writer was shown (${examples.length})`}>
+                  <div className="aug-fs-xs" style={{ color: "var(--t3)", lineHeight: 1.5 }}>
+                    Queries of earlier answers a person said were right, shown to the model that wrote this
+                    statement. Withdrawing the 👍 (Memory › Yours) stops one being shown.
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 6 }}>
+                    {examples.map((t, i) => (
+                      <div key={`ex:${i}`} data-testid="receipt-example" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                        <div className="aug-fs-xs" style={{ color: "var(--t2)", lineHeight: 1.5 }}>“{t.name}”</div>
+                        {t.caveat && <div className="aug-fs-xs" style={{ color: "var(--t3)", lineHeight: 1.5 }}>{t.caveat}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </Section>
+              )}
+
               {rec.resolved_readings.length > 0 && (
                 <Section title="Readings this connection already settled">
                   <div className="aug-fs-xs" style={{ color: "var(--t3)", lineHeight: 1.5 }}>
-                    Applied so this question does not re-ask what was decided before.
+                    What was decided before on this connection and given to this answer. A correction says
+                    beside it whether it changed the statement.
                   </div>
                   {rec.resolved_readings.map((r, i) => (
                     <div key={`rr:${i}`} className="aug-fs-xs"
@@ -517,7 +544,13 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
                     Connection: {rec.connection.name}{rec.connection.dialect ? ` · ${rec.connection.dialect}` : ""}
                   </div>
                 )}
-                {rec.model.id && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Model: {rec.model.id} ({rec.model.role})</div>}
+                {rec.period?.said && <div data-testid="receipt-period" className="aug-fs-xs" style={{ color: "var(--t3)" }}>{rec.period.said}</div>}
+                {rec.model.id && (
+                  <div data-testid="receipt-model" className={rec.model.fallback ? "aug-fs-xs text-amber-400/90" : "aug-fs-xs"}
+                    style={rec.model.fallback ? undefined : { color: "var(--t3)" }}>
+                    {rec.model.said || `Model: ${rec.model.id} (${rec.model.role})`}
+                  </div>
+                )}
                 {costSummary(rec.cost) && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Cost: {costSummary(rec.cost)}</div>}
                 {rec.created_at && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Recorded {formatTimestamp(rec.created_at)}</div>}
                 <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Receipt {rec.id} · server-signed (HMAC)</div>

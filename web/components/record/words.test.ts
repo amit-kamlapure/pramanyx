@@ -37,7 +37,7 @@ describe("short words for long ledger text", () => {
     expect(shortLabel("open_case: order:2 is in overdue_dispatch; proposed by the OC-8 receipt script"))
       .toBe("Open case: order:2 is in overdue dispatch");
     expect(shortLabel("cockpit:Marketing Dashboard: I am creating a Marketing dashboard using the existing cards."))
-      .toBe("Cockpit: Marketing Dashboard");
+      .toBe("Dashboard: Marketing Dashboard");   // a stored lead in a retired word, in today's (audit R11)
   });
 
   it("cuts at the first full stop, not at a decimal", () => {

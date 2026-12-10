@@ -1,13 +1,18 @@
-"""Proposed pack deltas (Bet 1 flywheel — the safe writeback).
+"""Proposed pack deltas — changes proposed to a pack, for a person to accept or dismiss (the 'expert changelog').
 
-A steered, VERIFIED run distills learnings (caveats, diagnostics) via flywheel.distill_deltas.
-Rather than auto-mutate the pack folder, we PROPOSE them to this org-scoped store; a human
-accepts or dismisses (the 'expert changelog' UI). That keeps the flywheel compounding without
-letting an unattended loop rewrite an expert. Mirrors pramanyx/feedback/verdicts.py.
+Rather than auto-mutate the pack folder, a learning is PROPOSED to this org-scoped store and a human accepts or
+dismisses it. Mirrors pramanyx/feedback/verdicts.py.
+
+NOTHING WRITES HERE TODAY (2026-12-09). The distiller that was to fill it (`packs/flywheel.py`) and the trust gate in
+front of it (`feedback/gate.py`) read a run's ``VerificationManifest`` — and no run has ever produced one, so neither
+had a production caller; both were deleted with their tests rather than left reading as a working loop. The store, its
+routes and its page stay for whatever proposes pack changes next; until then the list is empty because nothing
+proposes, not because nothing was learned.
 """
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -18,6 +23,16 @@ from pramanyx.db.backend import connect_store
 from pramanyx.db.store_pool import ensure_once
 
 _DB_PATH = resolve_db_path("PRAMANYX_PACK_DELTAS_DB", Path(__file__).parent.parent.parent / "data" / "pack_deltas.db")
+
+
+@dataclass
+class PackDelta:
+    """One proposed change to a pack, as `record_deltas` takes it."""
+    kind: str                 # "caveat" | "diagnostic" | "binding_fix"
+    target: str               # e.g. "table.column" for a caveat, "" for a diagnostic
+    content: str
+    source_run: str = ""
+    confidence: float = 0.5
 
 
 def _conn() -> sqlite3.Connection:

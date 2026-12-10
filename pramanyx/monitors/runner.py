@@ -121,6 +121,61 @@ class PeriodUnreadable(QueryRefused):
     run (GM-4) — never read over all history instead, which is the defect this replaced."""
 
 
+class SourceStopped(Exception):
+    """The data a dated-metric monitor reads stopped arriving (audit R6, 2026-12-09): its newest day is further behind
+    today than the source's own lag plus two of the monitor's periods. Not a failure and not a reading — the Olist "Monthly
+    GMV floor" judged September 2018, the dataset's 16-order tail month, and raised the same critical alert every day for
+    40 days. The monitor says so once and is paused (`engine._dispatch_monitor`)."""
+
+    def __init__(self, edge: str, covers: str, words: str):
+        super().__init__(words)
+        self.edge = edge          # the newest day of data, YYYY-MM-DD
+        self.covers = covers      # the newest period it can read, in words
+        self.words = words
+
+
+#: How many of a monitor's periods past the source's lag its data may fall behind before it has stopped. Two: one period
+#: late is a slow load, two is a source that is not coming.
+STOPPED_AFTER_PERIODS = 2
+_GRAIN_DAYS = {"day": 1, "week": 7, "month": 31, "quarter": 92, "year": 366}
+
+
+def cadence_days(cron: str) -> float:
+    """Days between two checks of a monitor's cron; 1 when it cannot be read."""
+    try:
+        from datetime import timedelta
+        from apscheduler.triggers.cron import CronTrigger
+        trig = CronTrigger.from_crontab(cron or "0 * * * *", timezone="UTC")
+        now = datetime.now(timezone.utc)
+        t1 = trig.get_next_fire_time(None, now)
+        t2 = trig.get_next_fire_time(t1, t1 + timedelta(seconds=1)) if t1 else None
+        return max((t2 - t1).total_seconds() / 86400.0, 1 / 1440) if t1 and t2 else 1.0
+    except Exception:  # noqa: BLE001
+        return 1.0
+
+
+def source_stopped(monitor: Monitor, spec, grain: str, *, today=None) -> Optional[SourceStopped]:
+    """``SourceStopped`` when this monitor's source has stopped, else None. Stopped: the data's newest day is more than
+    the source's settling lag plus ``STOPPED_AFTER_PERIODS`` of the monitor's period — the metric's grain or its
+    schedule, whichever is longer — before today. A source that was never read (no edge) has not stopped."""
+    through = getattr(spec, "data_through", None)
+    if through is None:
+        return None
+    today = today or datetime.now(timezone.utc).date()
+    period = max(_GRAIN_DAYS.get(grain, 1), cadence_days(monitor.check_cron))
+    allowed = int(getattr(spec, "lag_days", 0) or 0) + STOPPED_AFTER_PERIODS * period
+    behind = (today - through).days
+    if behind <= allowed:
+        return None
+    from pramanyx.briefing.ranges import phrases
+    covers = phrases(spec).get("covers") or ""
+    edge = through.isoformat()
+    words = (f"its source stopped at {edge}: the newest data is {behind:,} days old, more than its lag and two "
+             f"{grain}s, so {covers or f'its latest {grain}'} is the last period it can read and will not change. "
+             f"The monitor is paused; turn it back on to resume.")
+    return SourceStopped(edge, covers, words)
+
+
 class SeriesUndated(QueryRefused):
     """An anomaly check whose query's first column is not a date — a category breakdown, say. Its rows are no daily
     series, so z-scoring them as days could never mean anything; the check is a failed run that says why (GM-4)."""
@@ -177,6 +232,10 @@ def _reading_sql(monitor: Monitor, db) -> tuple[Optional[str], Optional[str]]:
                           schema=getattr(metric, "schema_name", None) or None)
     if spec is None:
         raise PeriodUnreadable(f"no {grain} of {label} old enough to read could be read")
+    stopped = source_stopped(monitor, spec, grain)
+    # A person who turned it back on over the same edge was told once; it is not paused again.
+    if stopped is not None and stopped.edge != (monitor.source_stopped_at or ""):
+        raise stopped
     dialect = getattr(db, "dialect", None) or "duckdb"
     sql, why = mt.measure_sql(metric, [mt.Window("current", spec.start, spec.end, as_of=spec.as_of)],
                               dialect=dialect)
@@ -211,7 +270,9 @@ def reading_words(monitor: Monitor, run: "MonitorRun") -> str:
 #: The kinds of the two alerts about whether a monitor can run — never a reading of its metric.
 QUERY_FAILING = "query_failing"
 QUERY_RUNS_AGAIN = "query_runs_again"
-_HEALTH = (QUERY_FAILING, QUERY_RUNS_AGAIN)
+#: The kind of the one notice a monitor raises when its source stopped (audit R6) — no reading of its metric either.
+SOURCE_STOPPED = "source_stopped"
+_HEALTH = (QUERY_FAILING, QUERY_RUNS_AGAIN, SOURCE_STOPPED)
 #: How far back a lookup reads past the alerts it skips.
 _SCAN = 50
 
@@ -280,6 +341,42 @@ def _suppressed_by_grace(monitor: Monitor, alert: MonitorAlert) -> bool:
         return False
     age = _age_hours(last.triggered_at)
     return age is not None and age < grace
+
+
+def _same_value(a: Optional[float], b: Optional[float]) -> bool:
+    if a is None or b is None:
+        return a is b
+    return abs(float(a) - float(b)) <= 1e-9 * max(1.0, abs(float(a)), abs(float(b)))
+
+
+def _same_period(last: MonitorAlert, alert: MonitorAlert) -> bool:
+    """Whether two alerts read one period. An alert raised before periods were kept says its period only in its
+    message (" for September 2018 "), so that is read when its own field is empty."""
+    if (last.period or "") == (alert.period or ""):
+        return True
+    return not last.period and bool(alert.period) and f" for {alert.period} " in (last.message or "")
+
+
+def repeat_of(monitor: Monitor, alert: MonitorAlert) -> Optional[MonitorAlert]:
+    """The earlier alert ``alert`` only repeats, or None (audit R6, 2026-12-09).
+
+    A repeat is the same monitor, the same period and the same severity or a lower one, and either the same value or
+    an earlier alert a person acknowledged — acknowledging an alert quiets ITS repeats. A changed value, a new period, an
+    escalation, and anything after a recovery are new and raised. The grace period could not do this: four hours on a
+    daily check suppressed nothing, and "Monthly GMV floor: 145 for September 2018" was raised 40 times."""
+    last = _last_alert(monitor.id)
+    if last is None or not _same_period(last, alert):
+        return None
+    if _SEVERITY_RANK.get(alert.severity, 0) > _SEVERITY_RANK.get(last.severity, 0):
+        return None
+    from pramanyx.monitors import recovery
+    if recovery.recovered_after(monitor.id, last):
+        return None
+    if last.acknowledged:
+        return last
+    if last.severity == alert.severity and _same_value(last.current_value, alert.current_value):
+        return last
+    return None
 
 
 def _guard_caveats(monitor: Monitor, db) -> Optional[str]:
@@ -769,6 +866,10 @@ def run_freshness_monitor(monitor: Monitor, db) -> Optional[MonitorAlert]:
 WITHIN = "within"
 FIRED = "fired"
 SUPPRESSED = "suppressed"
+#: Audit R6 — the alert only repeats one already raised (`repeat_of`): not raised again.
+REPEAT = "repeat"
+#: Audit R6 — its source stopped (`SourceStopped`): no reading was judged; the monitor says so once and is paused.
+STOPPED = "stopped"
 
 
 @dataclass
@@ -787,6 +888,10 @@ class MonitorRun:
     #: The value a rule judged within its limit, and what that judgement says in words ("" when the reading says it).
     judged: Optional[float] = None
     judged_words: str = ""
+    #: REPEAT — the earlier alert this check's alert only repeats.
+    repeat_of: Optional[MonitorAlert] = None
+    #: STOPPED — why, and the newest day of data.
+    stopped: Optional[SourceStopped] = None
 
 
 def run_monitor(monitor: Monitor, db, suppress: bool = True) -> Optional[MonitorAlert]:
@@ -834,6 +939,8 @@ def _check_monitor(monitor: Monitor, db, suppress: bool = True) -> MonitorRun:
             logger.warning("Unknown alert_on '%s' for monitor %s", monitor.alert_on, monitor.id)
             return MonitorRun()
         alert = fn(monitor, db)
+    except SourceStopped as exc:
+        return MonitorRun(outcome=STOPPED, stopped=exc, covered=exc.covers)
     except QueryRefused as exc:
         logger.warning("Monitor %s (%s): its query could not run: %s", monitor.id, monitor.name, exc)
         return MonitorRun(failed=str(exc) or "the warehouse refused the query")
@@ -855,6 +962,12 @@ def _check_monitor(monitor: Monitor, db, suppress: bool = True) -> MonitorRun:
         except Exception:
             logger.debug("monitor guard probes are best-effort; skipped", exc_info=True)
 
+    if alert is not None and not alert.period:
+        over = covered_words()
+        alert.period = "" if not over or over.startswith("all history") else over
+    # Audit R6 — the same reading of the same period is not raised again, however long ago the first was.
+    if suppress and alert is not None and (prior := repeat_of(monitor, alert)) is not None:
+        return MonitorRun(outcome=REPEAT, held=alert, repeat_of=prior)
     # Anti-flap: debounce a repeat alert of the same-or-lower severity within the grace window.
     if suppress and alert is not None and _suppressed_by_grace(monitor, alert):
         logger.debug("Monitor %s (%s): %s alert suppressed (grace window)", monitor.id, monitor.name, alert.severity)
@@ -872,6 +985,15 @@ def outcome_words(monitor: Monitor, run: MonitorRun) -> str:
     with the alert it held back — never "no alert" for both. "" for a check that was neither."""
     if run.outcome == WITHIN:
         return "within its limit"
+    if run.outcome == STOPPED and run.stopped is not None:
+        return run.stopped.words
+    if run.outcome == REPEAT and run.held is not None and run.repeat_of is not None:
+        prior = run.repeat_of
+        value = f"{plain_figure(run.held.current_value)}" if run.held.current_value is not None else "the same reading"
+        state = "acknowledged" if prior.acknowledged else "still open"
+        return (f"not raised again: the same {run.held.severity} reading ({value}"
+                f"{f' for {run.held.period}' if run.held.period else ''}) as the alert of {prior.triggered_at[:10]}, "
+                f"{state}")
     if run.outcome == SUPPRESSED and run.held is not None:
         grace = getattr(monitor, "grace_period_hours", 0.0) or 0.0
         return (f"suppressed by its grace period: a {run.held.severity} alert inside {grace:g}h of the last one, "
@@ -884,6 +1006,13 @@ def failure_alert(monitor: Monitor, failed: str) -> MonitorAlert:
     return _make_alert(monitor, "warning",
                        f"{monitor.name}: its query could not run, so it is not being checked — {failed[:300]}",
                        alert_on=QUERY_FAILING)
+
+
+def stopped_alert(monitor: Monitor, stopped: SourceStopped) -> MonitorAlert:
+    """The one notice a monitor raises when its source stopped (audit R6) — a warning a person acknowledges."""
+    notice = _make_alert(monitor, "warning", f"{monitor.name}: {stopped.words}", alert_on=SOURCE_STOPPED)
+    notice.period = stopped.covers
+    return notice
 
 
 def health_alert(monitor: Monitor, run: MonitorRun) -> Optional[MonitorAlert]:

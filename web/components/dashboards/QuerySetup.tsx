@@ -61,10 +61,23 @@ const PREVIEW_SHOWN = 5;
  *  starts from (2026-12-03: a funnel drawn by its step index stood widest at purchase). */
 const ORDINAL = /(^|_)(index|rank|position|ordinal|seq|sequence_number|id)$/i;
 
-function firstSetup(columns: TypedColumn[], as: QueryShownAs): QueryShown {
+/** A word as a name is matched on: lower case, one form for one and many ("Orders" and `order` alike). */
+const stem = (w: string) => w.toLowerCase().replace(/(ies)$/, "y").replace(/(?<!s)s$/, "");
+
+/** The number column a chart's name names — "Revenue" its `revenue`, "Sale price by month" its `sale_price` — else none. */
+function namedNumber(numbers: TypedColumn[], named: string): TypedColumn | undefined {
+  const words = new Set(named.split(/[^A-Za-z0-9]+/).filter(Boolean).map(stem));
+  return numbers.find(c => !ORDINAL.test(c.name) && c.name.split(/_+/).filter(Boolean).map(stem).every(w => words.has(w)))
+    ?? numbers.find(c => !ORDINAL.test(c.name) && c.name.split(/_+/).filter(Boolean).some(w => w.length > 3 && words.has(stem(w))));
+}
+
+/** The first setup that reads the columns. `rowsNamed` — a chart drawn on a table's rows, by the name it is given: it
+ *  measures the number its name names, else it counts the rows (audit 2026-12-08, A7: a figure called "Orders" on the
+ *  orders table read "Sum of num_of_item", the first number the table happened to hold). */
+function firstSetup(columns: TypedColumn[], as: QueryShownAs, rowsNamed?: string): QueryShown {
   const time = columns.find(c => ["date", "time"].includes(kindOf(c.type)));
   const numbers = columns.filter(c => kindOf(c.type) === "number");
-  const num = numbers.find(c => !ORDINAL.test(c.name)) ?? numbers[0];
+  const num = rowsNamed !== undefined ? namedNumber(numbers, rowsNamed) : numbers.find(c => !ORDINAL.test(c.name)) ?? numbers[0];
   const text = columns.find(c => kindOf(c.type) === "text");
   const series = [{ column: num?.name ?? "", agg: (num ? "sum" : "count") as QueryAgg }];
   if (as === "table") return { ...QUERY_DEFAULT, as };
@@ -79,14 +92,19 @@ function firstSetup(columns: TypedColumn[], as: QueryShownAs): QueryShown {
 }
 
 /** The setup shown another way — a table, a figure, a kind of chart: a table or a setup with nothing along the bottom
- *  starts again from the columns, a chart keeps what it is set up with. The one rule wherever the kind is chosen. */
-export function setupAs(s: QueryShown, as: QueryShownAs, columns: TypedColumn[]): QueryShown {
+ *  starts again from the columns, a chart keeps what it is set up with. The one rule wherever the kind is chosen.
+ *  `rowsNamed` — a new chart on a table's rows, by its name (see `firstSetup`). */
+export function setupAs(s: QueryShown, as: QueryShownAs, columns: TypedColumn[], rowsNamed?: string): QueryShown {
   // what the view works out, the rows it keeps and adds up, and its label stay whatever it is drawn as (2026-12-03, Pricing
   // what-if rebuilt by hand: a table of sixteen formulas switched to a figure lost them all, and the figure could not read
   // the scenario's sales it was made to show)
   const own = { ...(s.worked ? { worked: s.worked } : {}), ...(s.where ? { where: s.where } : {}),
     ...(s.totals_by ? { totals_by: s.totals_by } : {}), ...(s.label ? { label: s.label } : {}) };
-  return columns.length && (s.as === "table" || !s.x) ? { ...firstSetup(columns, as), ...own } : { ...s, as,
+  // a figure turned into a chart keeps what it measures — the count a person chose stays the count (audit 2026-12-08, A8:
+  // Figure → Line went back to the sum of the first number); a scatter's two numbers are its own
+  const measured = s.as !== "table" && s.as !== "scatter" && as !== "scatter" && s.series?.some(x => x.column || x.agg === "count")
+    ? { series: s.series } : {};
+  return columns.length && (s.as === "table" || !s.x) ? { ...firstSetup(columns, as, rowsNamed), ...measured, ...own } : { ...s, as,
     summed: as === "scatter" ? false : s.summed, segments: as === "line" || as === "scatter" ? "stacked" : s.segments };
 }
 

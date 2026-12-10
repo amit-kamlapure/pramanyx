@@ -24,15 +24,17 @@ from __future__ import annotations
 
 from typing import Optional
 
-# Resolution sources that represent a human CORRECTION (override-wins), vs an autonomous probe.
-_CORRECTION_SOURCES = frozenset({"user", "verdict"})
-
-
-def build_learning_receipt(resolved_ambig: Optional[list[dict]] = None) -> Optional[dict]:
+def build_learning_receipt(resolved_ambig: Optional[list[dict]] = None,
+                           corrections: Optional[list[dict]] = None) -> Optional[dict]:
     """A per-run learning summary, or ``None`` when nothing happened.
 
-    ``resolved_ambig`` is the Trust-Receipt writer's list of ``{subject, reading, source}`` for the
-    resolutions this question matched; pass it so the two receipts agree (single source of truth)."""
+    ``resolved_ambig`` is the Trust-Receipt writer's list of ``{subject, reading, source[, state]}`` for the
+    resolutions this question matched; pass it so the two receipts agree (single source of truth).
+
+    ``corrections`` is the answer's own account of each correction that matched its question — ``{id, note, state}``
+    — and the only thing ``corrections_applied`` counts: a correction is APPLIED when it changed the statement
+    (2026-12-09; until then every matching reading a person or a verdict had settled was counted as an applied
+    correction, changed statement or not). The ones that matched and changed nothing are ``corrections_matched``."""
     ra = resolved_ambig or []
     by_source: dict[str, int] = {}
     for r in ra:
@@ -42,9 +44,12 @@ def build_learning_receipt(resolved_ambig: Optional[list[dict]] = None) -> Optio
     from pramanyx.kernel import metering
     snap = metering.learning_snapshot() or {}
 
+    cs = list(corrections or [])
+    applied = sum(1 for c in cs if c.get("state") == "applied")
     receipt = {
         "readings_reused": len(ra),
-        "corrections_applied": sum(1 for r in ra if r.get("source") in _CORRECTION_SOURCES),
+        "corrections_applied": applied,
+        "corrections_matched": max(len(cs), sum(1 for r in ra if r.get("source") == "verdict")) - applied,
         "by_source": by_source,
         "resolutions_crystallized": int(snap.get("resolutions_crystallized", 0) or 0),
     }

@@ -39,5 +39,8 @@ def test_a_scheduled_runs_title_is_what_was_asked():
     from pramanyx.automations.temporal import OBSERVATION_HEADER
     from pramanyx.routers.investigations import _as_asked
     asked = f"{OBSERVATION_HEADER}\nThis is a scheduled daily run.\nObserve 2026-11-14 (UTC).\n\nSummarise GMV by platform."
+    # Each row also says whether a schedule ran it (R7b, e55d0c73): read here, before the context is stripped, so a
+    # reader tests the field and never the words.
     assert _as_asked([{"id": "a", "question": asked}, {"id": "b", "question": "Why did returns rise?"}]) == [
-        {"id": "a", "question": "Summarise GMV by platform."}, {"id": "b", "question": "Why did returns rise?"}]
+        {"id": "a", "question": "Summarise GMV by platform.", "scheduled": True},
+        {"id": "b", "question": "Why did returns rise?", "scheduled": False}]

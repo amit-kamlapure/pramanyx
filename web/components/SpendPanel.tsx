@@ -4,7 +4,7 @@
  * Spend — what model calls cost, what is unknown, and what to fix.
  *
  * Laid out as the approved mockup lays it out (`design-mockups/spend.html`, 2026-10-10; the law is
- * `pramanyx-v2/CLARITY.md`): four figures, then what needs a person in amber, then two pictures side
+ * `pramanyx-v2/CLARITY.md`): four figures, then the prices and caps to set right, then two pictures side
  * by side (tokens by model · where tokens go), then the governance window said once per kind of
  * thing that happened. 5,257 words a reader faced became about two hundred; nothing left the screen
  * that a person could act on — the caps editor opens from "Set a cap" or "Edit", the full feed with
@@ -26,11 +26,11 @@
 import { pressKeys } from "@/lib/pressable";
 import React, { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  deleteUsageCap, downloadAuditFeed, getAuditFeed, getConnections, getCostSql, getOrgAllows, getRouteMix,
+  deleteUsageCap, downloadAuditFeed, getAuditFeed, getConnections, getCostSql, getRouteMix,
   getUsageCaps, getUsageReport, getUsageSummary, putUsageCap,
   type AuditFeedEvent, type UsageCap, type UsageCapsResponse, type UsageReport, type UsageSummary,
 } from "@/lib/api";
-import { compactNumber, countNoun, formatCount, formatTimestamp, pct } from "@/lib/format";
+import { compactNumber, countNoun, formatCount, formatTimestamp, pct, utcDayWords } from "@/lib/format";
 import {
   capAmount, dayAfter, eventKey, failedLine, foldFeed, modelBars, money, sinceWords, spendTotals, spentFigure,
   tightestCap, tokens, unpricedModels, whereTokensGo,
@@ -44,7 +44,7 @@ import { SelectField } from "@/components/ui/select";
 import { Table, TableHeader, TableBody, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { csvFilename, downloadCsv, toCsv } from "@/lib/query/csv";
-import { CARD, NEEDS_EDGE } from "@/components/clarity/kit";
+import { CARD, NeedsRow, ToActOn } from "@/components/clarity/kit";
 
 /** No edge: the card is its surface on the ground (2026-11-20, borders are the exception). */
 const card: CSSProperties = {
@@ -63,8 +63,17 @@ const field: CSSProperties = { background: "var(--bg-1)",
 /** How many events one read pulls. The server filters by CATEGORY only, so every other control
  *  narrows this window in memory — and the screen says how far back it reaches. */
 const FEED_WINDOW = 500;
-/** `/usage` reads the newest this-many calls by default; past it, "all time" would be a lie. */
-const USAGE_SCAN = 5000;
+/** The window `/usage` read, as the server says it (audit R11): the newest N log events since a day, or every call the
+ *  log keeps since its oldest. It compared CALLS with an EVENT scan, so it said "all time" over a window that slid (one
+ *  model's calls fell 762 → 742 in 20 minutes with no new calls). */
+export function usageWindow(report: Pick<UsageReport, "scanned" | "complete" | "since"> | null): string {
+  if (!report) return "";
+  const since = report.since ? utcDayWords(report.since) : "";
+  if (report.complete === false) {
+    return `newest ${formatCount(report.scanned ?? 0)} calls${since ? ` · since ${since}` : ""}`;
+  }
+  return since ? `every call kept · since ${since}` : "every call kept";
+}
 
 const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -199,31 +208,26 @@ export function SpendPanel() {
 
         {capsErr && <ReadFailed what="the spend caps" error={capsErr} onRetry={readCaps} />}
 
-        {(unpriced.length > 0 || noCap) && (
-          <section aria-label="Needs you" data-testid="spend-needs"
-            style={{ ...CARD, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "10px 14px",
-              boxShadow: NEEDS_EDGE }}>
-            <span style={{ flex: "1 1 320px", minWidth: 0 }}>
-              {totals && unpriced.length > 0 ? (
-                <>
-                  <span className="aug-fs-chrome" style={{ fontWeight: 500, color: "var(--t1)", display: "block" }}
-                    title="A price is declared by the operator (PRAMANYX_MODEL_PRICES) or published in the provider's catalogue; a model with neither stays unpriced.">
-                    {totals.unpriced === 1 ? "1 call has no price" : `${formatCount(totals.unpriced)} calls have no price`}, so the real spend is unknown
-                  </span>
-                  <span className="aug-fs-sm" style={{ color: "var(--t2)", display: "block", ...oneLine }}>
-                    {unpriced.slice(0, 3).map(m => `${m.name} · ${countNoun(m.calls, "call")}`).join("  ·  ")}
-                    {unpriced.length > 3 ? `  ·  +${unpriced.length - 3} more` : ""}
-                  </span>
-                </>
-              ) : (
-                <span className="aug-fs-chrome" style={{ fontWeight: 500, color: "var(--t1)" }}>
-                  No spend cap is set — nothing stops a runaway run
-                </span>
-              )}
-            </span>
-            {noCap && !capsOpen && <Button size="sm" variant="secondary" onClick={() => setCapsOpen(true)}>Set a cap</Button>}
-          </section>
-        )}
+        {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
+            here they are with the button that settles one (audit R9). */}
+        <ToActOn testId="spend-to-set" title="Prices and caps">
+          {[
+            totals && unpriced.length > 0 && (
+              <NeedsRow key="unpriced" testId="spend-unpriced"
+                title={<span title="A price is declared by the operator (PRAMANYX_MODEL_PRICES) or published in the provider's catalogue; a model with neither stays unpriced.">
+                  {totals.unpriced === 1 ? "1 call has no price" : `${formatCount(totals.unpriced)} calls have no price`}, so the real spend is unknown
+                </span>}
+                detail={<>
+                  {unpriced.slice(0, 3).map(m => `${m.name} · ${countNoun(m.calls, "call")}`).join("  ·  ")}
+                  {unpriced.length > 3 ? `  ·  +${unpriced.length - 3} more` : ""}
+                </>} />
+            ),
+            noCap && (
+              <NeedsRow key="no-cap" testId="spend-no-cap" title="No spend cap is set — nothing stops a runaway run"
+                actions={!capsOpen ? <Button size="sm" variant="secondary" onClick={() => setCapsOpen(true)}>Set a cap</Button> : undefined} />
+            ),
+          ]}
+        </ToActOn>
 
         {capsOpen && caps && <CapsEditor data={caps} onChanged={readCaps} onClose={() => setCapsOpen(false)} />}
 
@@ -252,7 +256,7 @@ function ModelsCard({ report, error, onRetry }: { report: UsageReport | null; er
   const top = Math.max(1, ...rows.map(r => r.tokens));
   const anyUnknown = rows.some(r => r.unpriced);
   const anyPriced = rows.some(r => !r.unpriced && !r.folded);
-  const scope = report && report.total_calls >= USAGE_SCAN ? `newest ${formatCount(USAGE_SCAN)} calls` : "all time";
+  const scope = usageWindow(report);
   return (
     <section aria-label="Tokens by model" data-testid="spend-models" style={card}>
       <Label right={<span className="aug-fs-xs" style={muted}>{scope}</span>}>Tokens by model</Label>
@@ -431,9 +435,6 @@ function GovernanceCard() {
   const [full, setFull] = useState(false);
   const [focus, setFocus] = useState<Focus | null>(null);
   const [shown, setShown] = useState<AuditFeedEvent[] | null>(null);
-  // Arc TC, TC-5 — while the organisation asks for a reason to read runs (its setting since 2026-10-28), the full
-  // feed takes dates and exports its whole window from the server. A setting that cannot be read leaves both out.
-  const [windowed, setWindowed] = useState(false);
 
   const read = useCallback(() => {
     setErr(null);
@@ -443,7 +444,6 @@ function GovernanceCard() {
     read();
     // Names a connection on a folded row; a read that fails leaves the name out, never the row.
     getConnections().then(cs => setNames(new Map(cs.map(c => [c.id, c.name])))).catch(() => setNames(new Map()));
-    getOrgAllows().then(a => setWindowed(!!a.reason_to_read_runs?.allowed)).catch(() => setWindowed(false));
   }, [read]);
 
   const events = useMemo(() => feed?.events ?? [], [feed]);
@@ -489,7 +489,7 @@ function GovernanceCard() {
           </div>
         ))}
       {full && feed && (
-        <FullFeed base={events} categories={feed.categories} focus={focus} windowed={windowed}
+        <FullFeed base={events} categories={feed.categories} focus={focus}
           onClearFocus={() => setFocus(null)} onRows={setShown} />
       )}
     </section>
@@ -564,8 +564,8 @@ function FeedRow({ ev }: { ev: AuditFeedEvent }) {
  *  SERVER filter (the endpoint rejects an unknown one rather than answering empty); event, actor
  *  and search narrow the fetched window in memory — which is why the count says how many of how
  *  many, rather than presenting a slice as the whole. */
-function FullFeed({ base, categories, focus, windowed = false, onClearFocus, onRows }: {
-  base: AuditFeedEvent[]; categories: string[]; focus: Focus | null; windowed?: boolean;
+function FullFeed({ base, categories, focus, onClearFocus, onRows }: {
+  base: AuditFeedEvent[]; categories: string[]; focus: Focus | null;
   onClearFocus: () => void; onRows: (rows: AuditFeedEvent[]) => void;
 }) {
   const [category, setCategory] = useState("");
@@ -576,12 +576,13 @@ function FullFeed({ base, categories, focus, windowed = false, onClearFocus, onR
   const [sort, setSort] = useState<FeedSort>({ key: "at", desc: true });
   const [err, setErr] = useState("");
   const [attempt, setAttempt] = useState(0);
-  // TC-5: a first and last day, read by the server; "more" when the window holds more than one read.
+  // TC-5: a first and last day, read by the server; "more" when the window holds more than one read. Always offered,
+  // as is the export: until R7b (2026-12-09) both waited on the reason-to-read switch, which says nothing about them.
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [more, setMore] = useState(false);
   const [exportErr, setExportErr] = useState("");
-  const dated = windowed && Boolean(from || to);
+  const dated = Boolean(from || to);
   const serverRead = Boolean(category) || dated;
 
   useEffect(() => {
@@ -647,14 +648,10 @@ function FullFeed({ base, categories, focus, windowed = false, onClearFocus, onR
         </SelectField>
         <Input variant="soft" style={{ ...field, width: 220 }} value={q} onChange={e => setQ(e.target.value)}
           placeholder="Search summary, event, actor…" aria-label="Search the feed" data-testid="feed-search" />
-        {windowed && (
-          <>
-            <Input type="date" variant="soft" style={{ ...field, width: 150 }} value={from} max={to || undefined}
-              onChange={e => setFrom(e.target.value)} aria-label="From" title="From this day" data-testid="feed-since" />
-            <Input type="date" variant="soft" style={{ ...field, width: 150 }} value={to} min={from || undefined}
-              onChange={e => setTo(e.target.value)} aria-label="To" title="To this day, inclusive" data-testid="feed-until" />
-          </>
-        )}
+        <Input type="date" variant="soft" style={{ ...field, width: 150 }} value={from} max={to || undefined}
+          onChange={e => setFrom(e.target.value)} aria-label="From" title="From this day" data-testid="feed-since" />
+        <Input type="date" variant="soft" style={{ ...field, width: 150 }} value={to} min={from || undefined}
+          onChange={e => setTo(e.target.value)} aria-label="To" title="To this day, inclusive" data-testid="feed-until" />
         {(category || kind || actor || q || from || to) && (
           <Button size="xs" variant="ghost"
             onClick={() => { setCategory(""); setKind(""); setActor(""); setQ(""); setFrom(""); setTo(""); }}>
@@ -668,12 +665,10 @@ function FullFeed({ base, categories, focus, windowed = false, onClearFocus, onR
             : countNoun(rows.length, "event")}
           {more ? ` — the newest ${formatCount(events.length)}; the export has every one` : ""}
         </span>
-        {windowed && (
-          <Button size="xs" variant="ghost" onClick={exportFile} data-testid="feed-export"
-            title="Every event in the chosen dates and category, as a CSV file">
-            <Icon name="download" size={12} /> Export
-          </Button>
-        )}
+        <Button size="xs" variant="ghost" onClick={exportFile} data-testid="feed-export"
+          title="Every event in the chosen dates and category, as a CSV file">
+          <Icon name="download" size={12} /> Export
+        </Button>
       </div>
       {exportErr && <div className="aug-fs-sm" style={{ color: "var(--red4)", marginBottom: 8 }}>{exportErr}</div>}
       {focus && (

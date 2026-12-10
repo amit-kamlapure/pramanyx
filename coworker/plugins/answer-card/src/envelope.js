@@ -145,6 +145,11 @@ export function sectionsOf(env, { said = [], extra = {} } = {}) {
     gaps: str(e.gaps),
     path: pathWords(prov.path),
     why: str(prov.path?.why),
+    // which model actually answered — a fallback named as one — and the dates the question's period was read as: the
+    // platform's own sentences (2026-12-09), the same under an answer here as in the app
+    answeredBy: str(prov.answered_by?.said),
+    fallback: prov.answered_by?.fallback === true,
+    period: str(prov.period?.said),
     // the parts the conversation composed (`present`), in the platform's closed vocabulary — drawn after the figures, as
     // the platform's answer view draws them (2026-11-30); a follow-up an action offers joins the follow-ups
     parts: partsOf(e.parts),

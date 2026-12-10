@@ -106,13 +106,10 @@ def _alias_stripped_norm(sql: str) -> str:
 def _wrong_usage_idents(metric) -> list[str]:
     """Column/table identifiers (snake_case) a metric's `wrong_usage_examples` warn against —
     the positive drift signal (`line_total` for order-grain revenue). Underscore-bearing only,
-    so SQL keywords ('from', 'select') can't masquerade as a wrong column."""
-    out: list[str] = []
-    for ex in (getattr(metric, "wrong_usage_examples", []) or []):
-        for ident in re.findall(r"[a-z]+_[a-z0-9_]+", ex.lower()):
-            if ident not in out:
-                out.append(ident)
-    return out
+    so SQL keywords ('from', 'select') can't masquerade as a wrong column. The one reading:
+    `semantic.enforcement.warned_identifiers`."""
+    from pramanyx.semantic.enforcement import warned_identifiers
+    return [ident for ident, _warning in warned_identifiers(metric)]
 
 
 def asserted_governed_metrics(text: str, connection_id: str = "",

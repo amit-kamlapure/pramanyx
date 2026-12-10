@@ -794,8 +794,9 @@ export function projectTurn(
     question,
     mode: opts.initialMode ?? "ask",
     startedAt: opts.timing?.startedAt ?? 0,
-    // measured here while the turn ran; a turn read back from the server carries how long it took
-    elapsedMs: opts.timing?.elapsedMs ?? keptTook(message),
+    // the run's own time when the server has said it (the envelope a live turn ends on, the row a turn read back
+    // carries); else the page's clock for a turn it sent and watched to the end
+    elapsedMs: keptTook(message) ?? opts.timing?.elapsedMs ?? null,
   };
 
   // The latest full text per channel. Each adapter channel grows ONE part (a

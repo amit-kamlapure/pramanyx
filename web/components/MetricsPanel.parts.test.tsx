@@ -122,7 +122,7 @@ describe("a metric grouped by any dimension (M2)", () => {
     await choose(by, "order.channel");
     fireEvent.click(screen.getByTestId("metric-grouped-run"));
     await waitFor(() => expect(screen.getAllByTestId("metric-grouped-row")).toHaveLength(2));
-    expect(screen.getAllByTestId("metric-grouped-row").map((r) => r.textContent)).toEqual(["app250 $", "web100 $"]);
+    expect(screen.getAllByTestId("metric-grouped-row").map((r) => r.textContent)).toEqual(["app$250", "web$100"]);
     expect(screen.getByTestId("metric-grouped-sum")).toHaveTextContent("2 rows · joined through order (N:1, joined)");
     expect(asked).toEqual([{ metric: "revenue", connection_id: "c", schema_name: null, by: ["order.channel"], grain: null, limit: 200 }]);
   });
@@ -173,7 +173,7 @@ describe("the words a metric is known by, and how its figures are shown (M4)", (
     expect(formatFigure(0.256, { format: "percent" })).toBe("25.6%");
     expect(formatFigure(1234567.891, { format: "compact" })).toBe("1.2M");
     expect(formatFigure(1234.5, { format: "number", decimals: 0 }, "days")).toBe("1,235 days");
-    expect(formatFigure(1234567.891, null, "$")).toBe("1.23M $");
+    expect(formatFigure(1234567.891, null, "$")).toBe("$1.23M");   // a symbol before the figure (audit 2026-12-08, A9)
     expect(formatFigure(null, { format: "currency", currency: "USD" })).toBe("—");
   });
 

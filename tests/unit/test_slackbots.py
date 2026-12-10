@@ -200,6 +200,27 @@ def test_a_rename_does_not_blank_the_credentials(client, slack_ok):
     assert store.get_bot_decrypted(created["id"]).bot_token == "xoxb-keepme"
 
 
+def test_a_patch_changes_only_what_it_names(client, slack_ok):
+    """Audit 2026-12-08: a PATCH of `{"enabled": false}` blanked the bot's name, agent and connection, because every
+    field the body left out took its default — the bot then read "answers as nobody · asks on no connection". The body
+    the web's edit form sends (every field) is held by the test above; this one holds the partial body."""
+    created = client.post("/slack-bots", json={
+        "name": "Lux Analyst", "agent_id": "ag-lux", "connection_id": "conn-lux", "channel_id": "C1",
+        "bot_token": "xoxb-keepme", "app_token": "xapp-x", "signing_secret": "s"}).json()
+
+    r = client.patch(f"/slack-bots/{created['id']}", json={"enabled": False})
+
+    assert r.status_code == 200, r.text
+    after = r.json()
+    assert after["enabled"] is False
+    assert (after["name"], after["agent_id"], after["connection_id"], after["channel_id"]) == (
+        "Lux Analyst", "ag-lux", "conn-lux", "C1")
+    assert store.get_bot_decrypted(created["id"]).bot_token == "xoxb-keepme"
+
+    r = client.patch(f"/slack-bots/{created['id']}", json={"enabled": True})
+    assert r.json()["enabled"] is True and r.json()["name"] == "Lux Analyst"
+
+
 def test_listing_masks_every_bot(client, slack_ok):
     client.post("/slack-bots", json={"name": "b1", "bot_token": "xoxb-secret1",
                                      "app_token": "xapp-x", "signing_secret": "s"})

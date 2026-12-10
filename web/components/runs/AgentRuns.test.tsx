@@ -28,10 +28,10 @@ vi.mock("@/lib/events", () => ({
   subscribeKernelEvents: (cb: () => void) => { subscribers.add(cb); return () => { subscribers.delete(cb); }; },
 }));
 
-import { AgentRuns, foldRuns, matchesSearch, type Run } from "./AgentRuns";
+import { AgentRuns, foldRuns, type Run } from "./AgentRuns";
 import { InspectorHost, InspectorProvider } from "@/components/shell/Inspector";
 import { OpenInQueryProvider } from "@/lib/openInQuery";
-import { DEEP_ANALYSIS_JOB_KIND } from "@/lib/api";
+import { DEEP_ANALYSIS_JOB_KIND, RUN_COUNTS_PATH, RUN_LIST_PATH } from "@/lib/api";
 import { setCurrentDataset, setDataCurrency } from "@/lib/orgSettings";
 
 const SCHEDULED = (day: string) =>
@@ -49,8 +49,32 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   if (p === "/connections") return json([{ id: "8233e4fd", name: "theLook" }]);
   if (p === "/jobs" && jobs) return json(jobs);
   if (p.startsWith("/workspaces/") && jobs) return json({ id: "default", name: "Default", is_default: true, connection_ids: ["8233e4fd"] });
-  return list instanceof Error ? json({ detail: "down" }, 503) : json(list);
+  if (list instanceof Error) return json({ detail: "down" }, 503);
+  const q = new URL(url, "http://x").searchParams;
+  if (p === RUN_COUNTS_PATH) return json(countsOf(matching(list as Run[], q)));
+  if (p === RUN_LIST_PATH) {
+    const off = Number(q.get("offset") || 0);
+    return json(matching(list as Run[], q).slice(off, off + Number(q.get("limit") || 50)));
+  }
+  return json(list);
 }) as typeof fetch;
+
+/** The store's filters, as the run list's route applies them: kind, the words searched, the runs that did not finish. */
+function matching(rows: Run[], q: URLSearchParams): Run[] {
+  const words = (q.get("q") || "").toLowerCase();
+  return [...rows].sort((a, b) => b.started_at.localeCompare(a.started_at))
+    .filter(r => !q.get("kind") || (q.get("kind") === "chat") === (r.kind === "chat"))
+    .filter(r => !words || [r.question, r.headline ?? "", r.id].some(t => t.toLowerCase().includes(words)))
+    .filter(r => q.get("status") !== "unfinished" || ["failed", "timed_out", "interrupted", "cancelled"].includes(r.status));
+}
+/** The run list's counts over the rows. */
+function countsOf(rows: Run[]) {
+  const deep = rows.filter(r => r.kind !== "chat").length;
+  return { runs: rows.length, deep, chat: rows.length - deep, questions: foldRuns(rows).length,
+    unfinished: rows.filter(r => ["failed", "timed_out", "interrupted", "cancelled"].includes(r.status)).length,
+    running: rows.filter(r => r.status === "running").length, paused: rows.filter(r => r.status === "paused").length,
+    since: rows.reduce((m, r) => (!m || r.started_at < m ? r.started_at : m), "") };
+}
 
 const run = (id: string, over: Partial<Run> = {}): Run => ({
   id, question: "What was total revenue in July 2026?", headline: `Headline of ${id}`, status: "complete",
@@ -59,7 +83,9 @@ const run = (id: string, over: Partial<Run> = {}): Run => ({
 
 const opened: unknown[][] = [];
 const asked: (string | undefined)[] = [];
-const mount = () => render(<Theme><InspectorProvider pageKey="runs"><AgentRuns onGoToChat={q => asked.push(q)} onOpenRun={(...a) => opened.push(a)}
+/** The connection each "Ask again" named — the run's own, so the question is not re-asked of another dataset. */
+const askedOf: (string | undefined)[] = [];
+const mount = () => render(<Theme><InspectorProvider pageKey="runs"><AgentRuns onGoToChat={(q, conn) => { asked.push(q); askedOf.push(conn); }} onOpenRun={(...a) => opened.push(a)}
   onOpenMachineView={() => {}} workspaceId="default" /><InspectorHost /></InspectorProvider></Theme>);
 
 
@@ -74,7 +100,7 @@ function confirmUsd(): void {
 beforeEach(confirmUsd);
 
 beforeEach(() => {
-  urls.length = 0; opened.length = 0; asked.length = 0; record.next = null; record.read.length = 0;
+  urls.length = 0; opened.length = 0; asked.length = 0; askedOf.length = 0; record.next = null; record.read.length = 0;
   list = [
     run("rev3", { started_at: "2026-10-12T10:00:00Z", headline: "July revenue was $231.5K" }),
     run("rev2", { started_at: "2026-10-11T10:00:00Z", headline: null }),
@@ -98,6 +124,13 @@ describe("folding the run list", () => {
     expect(groups[1].runs.map(r => r.id)).toEqual(["rev3", "rev2", "rev1"]);
     expect(groups[2].scheduled).toBe(true);
   });
+
+  it("reads a scheduled run from the list's own field — the list strips the schedule's context from the question (R7b)", () => {
+    const asked = "What changed in theLook in the last day?";
+    const [g] = foldRuns([run("s1", { question: asked, scheduled: true }), run("s2", { question: asked, scheduled: true })]);
+    expect(g.scheduled).toBe(true);
+    expect(foldRuns([run("p1", { question: asked })])[0].scheduled).toBe(false);
+  });
 });
 
 describe("Agent runs", () => {
@@ -110,9 +143,10 @@ describe("Agent runs", () => {
     expect(within(figures).getByTestId("runs-fig-questions")).toHaveTextContent("3 repeat runs folded");
     expect(within(figures).getByTestId("runs-fig-unfinished-value")).toHaveTextContent("2");
     expect(within(figures).getByTestId("runs-fig-running-value")).toHaveTextContent("0");
-    // the page reads the newest runs and says so only when it hit the limit
+    // the page reads a page of runs, and says it is a page only when there are more
     expect(urls.some(u => /limit=50&workspace_id=default/.test(u))).toBe(true);
-    expect(within(figures).queryByText(/newest 50/)).toBeNull();
+    expect(screen.queryByTestId("runs-page")).toBeNull();
+    expect(screen.queryByTestId("runs-more-said")).toBeNull();
   });
 
   it("folds repeats into one row with ×N and the latest headline; the earlier runs open from the count", async () => {
@@ -162,15 +196,19 @@ describe("Agent runs", () => {
     expect(within(screen.getByTestId("runs-needs")).queryByText(/What drove the revenue change/)).toBeNull();
   });
 
-  it("puts a run that ended without an answer under Needs you, with Open and Ask again on its row", async () => {
+  it("puts a run that ended without an answer under \"Didn't finish\", with Open and Ask again on its row", async () => {
     mount();
     const needs = await screen.findByTestId("runs-needs");
+    expect(needs).toHaveAccessibleName("Didn't finish, or waiting at a step");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     const rows = within(needs).getAllByTestId("runs-needs-row");
     expect(rows).toHaveLength(1);   // the revenue question's failure was answered by a later run
     expect(rows[0]).toHaveTextContent("What is causing delivery delays?");
     expect(rows[0]).toHaveTextContent("timed out");
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Ask again" }));
     expect(asked).toEqual(["What is causing delivery delays?"]);
+    // of the connection the run read (2026-12-08 audit: a re-run answered from whichever connection was open)
+    expect(askedOf).toEqual(["8233e4fd"]);
     fireEvent.click(within(rows[0]).getByRole("button", { name: "Open" }));
     expect(opened.at(-1)).toEqual(["late", "investigation", "8233e4fd", null]);
   });
@@ -187,18 +225,43 @@ describe("Agent runs", () => {
     expect(within(daily).getByTestId("run-row")).toHaveAttribute("title",
       "What changed in theLook in the last day? Give me the top three findings with the numbers.");
     fireEvent.click(screen.getByRole("radio", { name: /Conversations/ }));
+    // the store filters by kind; the list re-reads
+    await vi.waitFor(() => expect(screen.getAllByTestId("run-group")).toHaveLength(1));
+    expect(urls.some(u => /kind=chat/.test(u))).toBe(true);
     const chats = screen.getAllByTestId("run-group");
-    expect(chats).toHaveLength(1);
     fireEvent.click(within(chats[0]).getByRole("button", { name: "Open" }));
     expect(opened.at(-1)).toEqual(["chat1", "chat", "8233e4fd", null]);
   });
 
-  it("says the list holds only the newest 50 when it is full", async () => {
-    list = Array.from({ length: 50 }, (_, i) => run(`r${i}`, { question: `Question ${i}?`,
-      started_at: `2026-10-${String(1 + (i % 9)).padStart(2, "0")}T0${i % 10}:00:00Z` }));
+  it("counts every run, says the list is a page of them, and reads the next page (R7b)", async () => {
+    list = Array.from({ length: 120 }, (_, i) => run(`r${i}`, { question: `Question ${i}?`,
+      status: i % 40 === 39 ? "failed" : "complete",
+      started_at: new Date(Date.UTC(2026, 9, 1) + i * 3_600_000).toISOString() }));
     mount();
     const figures = await screen.findByTestId("runs-figures");
-    expect(within(figures).getByText("newest 50")).toBeInTheDocument();
+    // the figures are the store's totals, not the 50 read
+    await vi.waitFor(() => expect(within(figures).getByTestId("runs-fig-runs-value")).toHaveTextContent("120"));
+    expect(within(figures).getByTestId("runs-fig-unfinished-value")).toHaveTextContent("3");
+    expect(screen.getAllByTestId("run-row")).toHaveLength(50);
+    expect(screen.getByTestId("runs-page")).toHaveTextContent("the newest 50 of 120");
+    expect(screen.getByTestId("runs-more-said")).toHaveTextContent("Showing the newest 50 of 120 runs");
+    fireEvent.click(screen.getByRole("button", { name: "Show 50 more" }));
+    await vi.waitFor(() => expect(screen.getAllByTestId("run-row")).toHaveLength(100));
+    expect(urls.some(u => /limit=100/.test(u))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Show 20 more" }));
+    await vi.waitFor(() => expect(screen.getAllByTestId("run-row")).toHaveLength(120));
+    expect(screen.queryByTestId("runs-more-said")).toBeNull();
+  });
+
+  it("lists every run that did not finish, from the store, under its own filter", async () => {
+    list = Array.from({ length: 120 }, (_, i) => run(`r${i}`, { question: `Question ${i}?`,
+      status: i % 40 === 0 ? "timed_out" : "complete",
+      started_at: new Date(Date.UTC(2026, 9, 1) + i * 3_600_000).toISOString() }));
+    mount();
+    await screen.findAllByTestId("run-row");
+    fireEvent.click(screen.getByRole("radio", { name: /Didn't finish/ }));
+    await vi.waitFor(() => expect(screen.getAllByTestId("run-row")).toHaveLength(3));
+    expect(urls.some(u => /status=unfinished/.test(u))).toBe(true);
   });
 
   it("names one connection once, in the figures — several on each row", async () => {
@@ -345,17 +408,33 @@ describe("a run in the inspector", () => {
     expect(opened.at(-1)).toEqual(["chat1", "chat", "8233e4fd", null]);
     fireEvent.click(within(panel).getByRole("button", { name: "Ask again" }));
     expect(asked).toEqual(["How many orders yesterday?"]);
+    expect(askedOf).toEqual(["8233e4fd"]);
   });
 
-  it("searches the questions and their answers", async () => {
-    const groups = foldRuns(list as Run[]);
-    expect(groups.filter(g => matchesSearch(g, "delivery")).map(g => g.title)).toEqual(["What is causing delivery delays?"]);
-    expect(groups.filter(g => matchesSearch(g, "231.5")).map(g => g.title)).toEqual(["What was total revenue in July 2026?"]);
+  it("searches every run in the store — one older than the page read is found (R7b)", async () => {
+    list = [...Array.from({ length: 80 }, (_, i) => run(`r${i}`, { question: `Question ${i}?`,
+      started_at: new Date(Date.UTC(2026, 10, 1) + i * 3_600_000).toISOString() })),
+      run("3e57c522", { question: "Why did revenue change last month compared with the month before?",
+        started_at: "2026-10-01T16:18:00Z", headline: "Revenue fell 4%" })];
     mount();
     await screen.findAllByTestId("run-row");
-    fireEvent.change(screen.getByRole("textbox", { name: "Search runs" }), { target: { value: "orders yesterday" } });
-    expect(screen.getAllByTestId("run-row")).toHaveLength(1);
-    expect(screen.getByTestId("runs-list")).toHaveTextContent("1 of 4");
+    expect(screen.queryByText(/Why did revenue change/)).toBeNull();   // not in the newest 50
+    fireEvent.change(screen.getByRole("textbox", { name: "Search runs" }), { target: { value: "revenue change last month compared" } });
+    await vi.waitFor(() => expect(screen.getAllByTestId("run-row")).toHaveLength(1));
+    expect(screen.getByTestId("run-row")).toHaveTextContent("Why did revenue change last month compared with the month before?");
+    expect(urls.some(u => /q=revenue\+change\+last\+month\+compared/.test(u))).toBe(true);
+    await vi.waitFor(() => expect(screen.getByTestId("runs-page")).toHaveTextContent("1 run match"));
+    // a search nothing matches says every run was searched — never a silent window
+    fireEvent.change(screen.getByRole("textbox", { name: "Search runs" }), { target: { value: "no such words" } });
+    expect(await screen.findByText("No run matches “no such words” — every one of the 81 runs was searched.")).toBeInTheDocument();
+  });
+
+  it("searches the answers' headlines too", async () => {
+    mount();
+    await screen.findAllByTestId("run-row");
+    fireEvent.change(screen.getByRole("textbox", { name: "Search runs" }), { target: { value: "231.5" } });
+    await vi.waitFor(() => expect(screen.getAllByTestId("run-row")).toHaveLength(1));
+    expect(screen.getByTestId("run-row")).toHaveTextContent("What was total revenue in July 2026?");
   });
 });
 

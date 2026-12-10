@@ -141,18 +141,27 @@ def person_memory() -> str:
     byte-identical."""
     def build() -> str:
         from pramanyx.db.history import person_now
-        from pramanyx.semantic.ambiguity_ledger import READ_INTO_EACH_QUESTION, memories_of
-        mine = memories_of(person_now())
-        if not mine:
+        from pramanyx.memory.person import LedgerMemory, MemoryUnavailable, backend
+        from pramanyx.org.context import current_org_id
+        kept_by = backend()
+        try:
+            # The organisation's choice (audit R10b): the platform's own memory, or the person's preferences as the
+            # memory service keeps them — a read there, never a model call.
+            prefs = kept_by.preferences(person_now(), current_org_id() or "")
+        except MemoryUnavailable as exc:
+            # Withheld is said: an empty block would read as "they asked for nothing".
+            return (f"WHAT THE PERSON ASKING ASKED YOU TO REMEMBER could not be read ({exc}). If their preferences "
+                    "would shape this answer, say that they were not read.\n\n")
+        if not prefs.lines:
             return ""
         lines = ["WHAT THE PERSON ASKING ASKED YOU TO REMEMBER — theirs alone. Follow it, and where it shapes the answer "
                  "say so in a few words (\"as you asked me to remember\"):"]
-        lines += [f"- {m.resolved_reading}" for m in mine[:READ_INTO_EACH_QUESTION]]
-        left = len(mine) - READ_INTO_EACH_QUESTION
-        if left > 0:
+        if not isinstance(kept_by, LedgerMemory):
+            lines[0] += f" (from {prefs.source})"
+        lines += [f"- {line}" for line in prefs.lines]
+        if prefs.left_out:
             # Withheld is said: the oldest were dropped here without a word before (2026-11-26).
-            lines.append(f"- ({left} older memor{'y' if left == 1 else 'ies'} of theirs not read into this question: "
-                         "only the newest are.)")
+            lines.append(f"- ({prefs.left_out})")
         return "\n".join(lines) + "\n\n"
     return _safe(build, "grounding: the person's memory")
 
@@ -218,17 +227,19 @@ def kb_patterns(question: str, connection_id: str = "") -> str:
                  "grounding: KB planning patterns")
 
 
-def sql_examples(question: str, connection_id: str) -> tuple[str, str]:
-    """``(block, note)`` — the few-shot block, and why it could not be searched when it could not (PENDING item 24): a
-    vector store or embedder that is down used to read here exactly like "nothing similar was ever asked"."""
-    from pramanyx.tools.prior_analyses import search_sql_examples_checked
+def sql_examples(question: str, connection_id: str) -> tuple[str, str, list]:
+    """``(block, note, used)`` — the few-shot block, why it could not be searched when it could not (PENDING item 24: a
+    vector store or embedder that is down used to read here exactly like "nothing similar was ever asked"), and each
+    example's provenance for the answer's receipt. Only the queries of answers a person said were right
+    (`prior_analyses.accepted_examples`)."""
+    from pramanyx.tools.prior_analyses import accepted_examples
     try:
         # two: the nearest queries are the ones worth following; a third was another question's, joined another way
-        return search_sql_examples_checked(question, connection_id, top_k=2)
+        return accepted_examples(question, connection_id, top_k=2)
     except Exception as exc:  # noqa: BLE001 — a receipt block never breaks the receipt
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "grounding: prior-analysis SQL examples", counter="grounding.block")
-        return "", f"past SQL was not searched ({type(exc).__name__})"
+        return "", f"past SQL was not searched ({type(exc).__name__})", []
 
 
 def exploration_annotations(question: str, connection_id: str) -> str:
@@ -449,7 +460,7 @@ _BLOCKS: list[tuple[str, str, Callable[..., str], bool]] = [
     ("synonyms", "Business synonyms (human-curated)",
      lambda q, c, **k: vocabulary_synonyms(c), False),
     ("kb_patterns", "Knowledge-base planning patterns", lambda q, c, **k: kb_patterns(q, c), False),
-    ("sql_examples", "Prior-analysis SQL examples", lambda q, c, **k: sql_examples(q, c), False),
+    ("sql_examples", "SQL examples (answers a person said were right)", lambda q, c, **k: sql_examples(q, c), False),
     ("exploration", "Exploration annotations", lambda q, c, **k: exploration_annotations(q, c), False),
     ("docs", "Connection documents",
      lambda q, c, **k: external_docs(q, c, k.get("canvas_id") or ""), False),
@@ -469,8 +480,10 @@ _BLOCKS: list[tuple[str, str, Callable[..., str], bool]] = [
 ]
 
 #: What every engine's prompt is handed from the builder (`GroundingContext.prompt`), in the order the quick core
-#: prepends them — the SQL-writer-only blocks (dialect rules, KB planning patterns, past SQL, exploration annotations,
-#: the schema slice) are the quick core's own and stay out of the conversation's and the analyst's prompts.
+#: prepends them. The SQL-writer-only blocks stay out of the conversation's and the analyst's prompts; of those the
+#: quick core reads the accepted SQL examples (`sql_examples`, in its `_ANSWER_CONTEXT`) when a model writes the
+#: statement. The KB planning patterns and the exploration annotations are read by NO prompt — they are shown on the
+#: grounding receipt (`GET /ask/context`) only (2026-12-09; this comment used to say the quick core used them).
 KNOWLEDGE_KEYS: tuple[str, ...] = ("instructions", "person_memory", "question_frame", "hub_notes", "synonyms",
                                    "briefing", "known", "refuted", "calendar", "playbook", "trusted", "corrections",
                                    "glossary", "docs", "prior_answers")
@@ -604,6 +617,11 @@ def build_grounding_context(
             text, entries = out
             extras["playbook_entries"] = entries
             return text, ""
+        if key == "sql_examples" and isinstance(out, tuple) and len(out) == 3:
+            text, note, used = out
+            if (text or "").strip():
+                extras["examples_used"] = used
+            return text, note
         return out if isinstance(out, tuple) else (out, "")
 
     if watched is None:

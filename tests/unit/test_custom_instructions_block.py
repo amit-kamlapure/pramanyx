@@ -136,7 +136,13 @@ def test_what_the_endpoints_store_is_what_the_prompt_gets(stores):
     producer injects — the endpoint existing is not the feature; this is."""
     from fastapi.testclient import TestClient
     from pramanyx.api import app
+    from pramanyx.canvas.models import CanvasScope
+    from pramanyx.canvas.store import create_canvas, get_canvas
     client = TestClient(app)
+    # A canvas's instructions are its own: since R7a (d3bc7b9f) the doors answer 404 for a canvas that does not exist,
+    # so a removed canvas's instructions cannot be read or written back — the canvas is made first, as the app does.
+    if get_canvas("cv_1") is None:
+        create_canvas(name="instructions canvas", scopes=[CanvasScope(connection_id="conn_a")], canvas_id="cv_1")
 
     r = client.put("/connections/conn_a/instructions",
                    json={"text": "Fiscal year starts in February."})

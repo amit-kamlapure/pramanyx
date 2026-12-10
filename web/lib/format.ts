@@ -174,14 +174,24 @@ export function formatMetricValue(n: number | null | undefined): string {
  *  `FormatSpec`) and read here in place of guessing from its unit's words. */
 export interface FigureFormat { format: string; decimals?: number | null; currency?: string; compact?: boolean }
 
+/** A unit that is a currency's symbol — "$", "€", "₹", "R$" — written before the figure, as money is everywhere else. */
+const CURRENCY_SYMBOL = /^[A-Z]{0,2}\p{Sc}$/u;
+
+/** A figure and its unit: a currency's symbol before it, its sign before that ("-$1.20M"); any other unit after it. */
+function inUnit(n: number, written: (abs: number) => string, unit?: string | null): string {
+  if (unit && CURRENCY_SYMBOL.test(unit)) return `${n < 0 ? "-" : ""}${unit}${written(Math.abs(n))}`;
+  return `${written(n)}${unit ? ` ${unit}` : ""}`;
+}
+
 /** A metric's figure as its declared format says — a currency by its code, a percent of a fraction, compact or plain
- *  to its decimals — else as a metric's figure always read, with its unit after it. */
+ *  to its decimals — else as a metric's figure always read: its unit after it, or a currency's symbol before it
+ *  ("$9.14M", never "9.14M $" — audit 2026-12-08, A9). */
 export function formatFigure(n: number | null | undefined, fmt?: FigureFormat | null, unit?: string | null): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   if (!fmt || !fmt.format) {
     // a ratio is written as a share ("10.0%", never "0.1004 ratio"); a count needs no word after it (2026-12-02)
     if (unit === "ratio") return n.toLocaleString("en-US", { style: "percent", maximumFractionDigits: 1, minimumFractionDigits: 1 });
-    return `${formatMetricValue(n)}${unit && unit !== "count" ? ` ${unit}` : ""}`;
+    return inUnit(n, formatMetricValue, unit && unit !== "count" ? unit : null);
   }
   const digits = fmt.decimals ?? undefined;
   const fixed = digits !== undefined ? { minimumFractionDigits: digits, maximumFractionDigits: digits } : {};
@@ -190,7 +200,7 @@ export function formatFigure(n: number | null | undefined, fmt?: FigureFormat | 
   }
   if (fmt.format === "percent") return n.toLocaleString("en-US", { style: "percent", ...(digits !== undefined ? fixed : { maximumFractionDigits: 1 }) });
   if (fmt.format === "compact" || fmt.compact) return n.toLocaleString("en-US", { notation: "compact", ...(digits !== undefined ? fixed : { maximumFractionDigits: 1 }) });
-  return `${n.toLocaleString("en-US", digits !== undefined ? fixed : { maximumFractionDigits: 2 })}${unit ? ` ${unit}` : ""}`;
+  return inUnit(n, x => x.toLocaleString("en-US", digits !== undefined ? fixed : { maximumFractionDigits: 2 }), unit);
 }
 
 /**
@@ -589,6 +599,31 @@ const MONTH_WORD = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?"
 const monthNo = (m: string) => ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
   .indexOf(m.slice(0, 3).toLowerCase()) + 1;
 const two = (n: number | string) => String(n).padStart(2, "0");
+
+/** A month written in words with its year: "November 2026", "Nov 2026", "Sept. 2025". */
+const MONTH_YEAR = new RegExp(`^${MONTH_WORD}\\s+(\\d{4})$`, "i");
+
+/**
+ * Each column whose every value is a month written in words ("November 2026") as that month's first day ("2026-11-01"),
+ * so a chart reads it as a date at the month's grain. A deep run's `period` column held "October 2026" and "November
+ * 2026": nothing read a grain from those words, so the axis took a day's ticks with a month's labels and said "Oct 2026"
+ * seventeen times, and the browser read each as local midnight — November's point landed on 31 October (run 66d1a99a,
+ * 2026-12-10). Rows are returned as given when no column is one.
+ */
+export function monthsAsDates(rows: unknown[][]): unknown[][] {
+  const width = Math.max(0, ...rows.map((r) => r.length));
+  const months: number[] = [];
+  for (let c = 0; c < width; c++) {
+    const vals = rows.map((r) => r[c]).filter((v) => v !== null && v !== undefined && String(v).trim() !== "");
+    if (vals.length && vals.every((v) => typeof v === "string" && MONTH_YEAR.test(v.trim()))) months.push(c);
+  }
+  if (!months.length) return rows;
+  return rows.map((r) => r.map((v, c) => {
+    if (!months.includes(c) || typeof v !== "string") return v;
+    const m = v.trim().match(MONTH_YEAR);
+    return m ? `${m[2]}-${two(monthNo(m[1]))}-01` : v;
+  }));
+}
 
 /** The days and months a text names in full: "March 5, 2026", "5 March 2026" and "2026-03-05" as "2026-03-05";
  *  "September 2025" as "2025-09". */

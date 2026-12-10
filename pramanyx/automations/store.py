@@ -5,12 +5,16 @@ Two tables in ``data/automations.db`` (env ``PRAMANYX_AUTOMATIONS_DB``), followi
 live store (DATA-01), a module lock, and the forward-only migration framework (DATA-05) registered
 from day one so the first additive column rides it instead of an ad-hoc ALTER.
 
-  automations     — configuration rows; mutable (upsert by id)
-  automation_runs — append-only tick history, INCLUDING ticks that did nothing
+  automations       — configuration rows; mutable (upsert by id)
+  automation_runs   — append-only run history: every run that did something, or that a person asked for
+  automation_checks — when the heartbeat last asked each automation, and what it answered
 
 The second table is the point. ``monitor_alerts`` records only alerts that fired, so "did my monitor
-run at 03:00, and if so why did nothing happen?" is unanswerable today. Every tick writes exactly one
-row here with an ``outcome`` and a human ``reason``.
+run at 03:00, and if so why did nothing happen?" is unanswerable without it. Until 2026-12-09 the
+heartbeat also wrote a ``not_fired`` row there on EVERY tick — once a minute per automation, 4,995 of
+the newest 5,000 rows on the audited install — so the real runs sat a day of noise apart and a failed
+run was buried under the next minute's tick. A tick that did nothing is now said once, on the third
+table (its time, outcome and reason, overwritten each tick), and the history holds only real runs.
 
 Composite fields (conditions, effects, per-effect outcomes) are stored as JSON columns rather than
 child tables: they are always read as a whole automation, never queried across, and JSON keeps the
@@ -149,6 +153,17 @@ CREATE TABLE IF NOT EXISTS admitted_keys (
     PRIMARY KEY (automation_id, target, object_key)
 );
 
+-- 2026-12-09 (audit R6): the heartbeat's last question to each automation — when, what it answered and
+-- why — one row per automation, overwritten each tick. A tick that did nothing is no run: it was a row
+-- in `automation_runs` every minute, which buried the real ones. Keyed by automation id, adopted ones
+-- (`monitor:<id>`) included; a sidecar in the base DDL for `probe_state`'s reason.
+CREATE TABLE IF NOT EXISTS automation_checks (
+    automation_id TEXT PRIMARY KEY,
+    checked_at    TEXT NOT NULL,
+    outcome       TEXT NOT NULL DEFAULT '',
+    reason        TEXT NOT NULL DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_auto_conn      ON automations (conn_id);
 CREATE INDEX IF NOT EXISTS idx_runs_automation ON automation_runs (automation_id);
 CREATE INDEX IF NOT EXISTS idx_runs_conn       ON automation_runs (conn_id);
@@ -230,6 +245,41 @@ def _add_exposed_as_tool(conn: sqlite3.Connection) -> None:
                           "INTEGER NOT NULL DEFAULT 0")
 
 
+#: A run row that was a heartbeat's tick which did nothing: kept (supersede, do not delete) and read by nothing.
+_REAL = "tick = 0"
+
+
+def _mark_ticks(conn: sqlite3.Connection) -> None:
+    """Audit R6 (2026-12-09) — the heartbeat wrote a ``not_fired`` (or ``gated``) row on every tick, one a minute per
+    automation: 4,995 of the newest 5,000 rows on the audited install, and a failed run read "● failed" for under a
+    minute before the next tick's row covered it. From this version a tick that did nothing writes no run
+    (`record_check`); the rows it wrote before are MARKED, not deleted — additive, as every migration here is — and
+    every history read leaves them out. Until its first new check, an automation's newest marked tick is its last
+    check (`last_checks`), so a schedule's "since last time" reads the same moment it read before.
+
+    A tick is a quiet row (``not_fired`` / ``gated``) whose kept stamp says the heartbeat asked (``"via": "tick"``), or
+    — from before stamps were kept (TC-3) — one no person asked for: its reason names no hand, webhook or parent chain.
+    A Run now that did not fire stays a run: a person asked for it."""
+    add_column_if_missing(conn, "automation_runs", "tick", "INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        "UPDATE automation_runs SET tick = 1 WHERE outcome IN ('not_fired', 'gated') AND ("
+        " id IN (SELECT run_id FROM automation_run_stamps WHERE trigger LIKE '%\"via\": \"tick\"%')"
+        " OR (id NOT IN (SELECT run_id FROM automation_run_stamps)"
+        "     AND reason NOT LIKE '%by hand%' AND reason NOT LIKE '%webhook%' AND reason NOT LIKE '%parent chain%'))")
+
+
+def _last_status_from_runs(conn: sqlite3.Connection) -> None:
+    """The summary on each automation row (``last_run_at`` / ``last_status``) was written by every tick, so it read
+    "not_fired" on a chain whose last run failed. It now reads its newest real run; a chain with none keeps its own."""
+    conn.execute(
+        "UPDATE automations SET "
+        "last_status = (SELECT r.outcome FROM automation_runs r WHERE r.automation_id = automations.id AND r.tick = 0 "
+        "               ORDER BY r.started_at DESC LIMIT 1), "
+        "last_run_at = (SELECT COALESCE(r.finished_at, r.started_at) FROM automation_runs r "
+        "               WHERE r.automation_id = automations.id AND r.tick = 0 ORDER BY r.started_at DESC LIMIT 1) "
+        "WHERE EXISTS (SELECT 1 FROM automation_runs r WHERE r.automation_id = automations.id AND r.tick = 0)")
+
+
 _MIGRATIONS: list[Migration] = [
     Migration(version=2, name="automation agent binding (VA-9b's missing column)",
               apply=_add_agent_binding),
@@ -286,6 +336,11 @@ _MIGRATIONS: list[Migration] = [
     Migration(version=9, name="workspace ownership (the sub-tenant that owns this chain)",
               apply=lambda conn: add_column_if_missing(
                   conn, "automations", "workspace_id", "TEXT NOT NULL DEFAULT ''")),
+    #: Version 10, numbered by construction as 8 was: 9 is the highest this file has listed, so 10 runs on every
+    #: possible live value.
+    Migration(version=10, name="heartbeat ticks are no runs (audit R6, 2026-12-09)", apply=_mark_ticks),
+    Migration(version=11, name="an automation's last status is its last run, not its last tick (audit R6)",
+              apply=_last_status_from_runs),
 ]
 
 
@@ -514,6 +569,7 @@ def delete_automation(automation_id: str) -> bool:
             conn.execute("DELETE FROM automation_run_stamps WHERE automation_id = ?",
                          (automation_id,))
             conn.execute("DELETE FROM probe_state WHERE automation_id = ?", (automation_id,))
+            conn.execute("DELETE FROM automation_checks WHERE automation_id = ?", (automation_id,))
             # FA-5 — the keys a trigger last saw go with the trigger's automation.
             conn.execute("DELETE FROM admitted_keys WHERE automation_id = ?", (automation_id,))
             # The arrangement goes with the thing it arranged — otherwise a new automation
@@ -605,6 +661,9 @@ def purge_connection(conn_id: str) -> int:
             n = conn.execute(
                 "DELETE FROM probe_state WHERE automation_id IN "
                 "(SELECT id FROM automations WHERE conn_id = ?)", (conn_id,)).rowcount
+            n += conn.execute(
+                "DELETE FROM automation_checks WHERE automation_id IN "
+                "(SELECT id FROM automations WHERE conn_id = ?)", (conn_id,)).rowcount
             n += conn.execute("DELETE FROM automations WHERE conn_id = ?", (conn_id,)).rowcount
             n += conn.execute("DELETE FROM automation_runs WHERE conn_id = ?", (conn_id,)).rowcount
             n += conn.execute("DELETE FROM automation_run_stamps WHERE conn_id = ?",
@@ -619,6 +678,7 @@ def purge_connection(conn_id: str) -> int:
 
 def _row_to_run(row: sqlite3.Row) -> AutomationRun:
     d = dict(row)
+    d.pop("tick", None)
     d["fallback_used"] = bool(d["fallback_used"])
     d["conditions_fired"] = json.loads(d["conditions_fired"] or "[]")
     d["effects"] = json.loads(d["effects"] or "[]")
@@ -702,7 +762,7 @@ def get_runs(automation_id: Optional[str] = None, conn_id: Optional[str] = None,
     Same law as ``count_runs_since`` below, and the same way of obeying it: a windowed
     question gets a windowed query.
     """
-    clauses, params = [], []
+    clauses, params = [_REAL], []
     if automation_id:
         clauses.append("automation_id = ?"); params.append(automation_id)
     if conn_id:
@@ -738,7 +798,7 @@ def count_runs_since(day_floor: str) -> dict[str, int]:
         try:
             rows = conn.execute(
                 "SELECT outcome, COUNT(*) AS n FROM automation_runs "
-                "WHERE substr(started_at, 1, 10) >= ? GROUP BY outcome",
+                f"WHERE substr(started_at, 1, 10) >= ? AND {_REAL} GROUP BY outcome",
                 (day_floor,),
             ).fetchall()
             return {str(r["outcome"] or "unknown"): int(r["n"]) for r in rows}
@@ -766,9 +826,9 @@ def failure_counts_since(day_floor: str, conn_id: Optional[str] = None) -> dict[
     that can carry steps (fired, paused) have their steps read.
     """
     out: dict[str, dict[str, int]] = {}
-    scope, params = "", [day_floor]
+    scope, params = f" AND {_REAL}", [day_floor]
     if conn_id:
-        scope = " AND conn_id = ?"
+        scope += " AND conn_id = ?"
         params.append(conn_id)
     with _LOCK:
         conn = _connect()
@@ -779,7 +839,7 @@ def failure_counts_since(day_floor: str, conn_id: Optional[str] = None) -> dict[
                 params).fetchall()
             stepped = conn.execute(
                 "SELECT automation_id, outcome, effects FROM automation_runs "
-                f"WHERE substr(started_at, 1, 10) >= ?{scope} AND outcome IN ('fired', 'paused')",
+                f"WHERE substr(started_at, 1, 10) >= ?{scope} AND outcome IN ('fired', 'paused', 'failed')",
                 params).fetchall()
         finally:
             conn.close()
@@ -797,16 +857,69 @@ def failure_counts_since(day_floor: str, conn_id: Optional[str] = None) -> dict[
             steps = json.loads(r["effects"] or "[]")
         except (TypeError, ValueError):
             steps = []
-        if any(isinstance(s, dict) and s.get("status") in FAILED_STEP_STATUSES for s in steps):
+        # a run recorded `failed` (its delivery did not arrive, 2026-12-08) is a failed run whatever its steps say
+        if str(r["outcome"] or "") == "failed" or any(isinstance(s, dict) and s.get("status") in FAILED_STEP_STATUSES for s in steps):
             out.setdefault(str(r["automation_id"]), {"ran": 0, "failed": 0, "gated": 0})["failed"] += 1
     return out
 
 
 def last_run(automation_id: str) -> Optional[AutomationRun]:
-    """The most recent tick, or None. Used by ``schedule`` conditions to know what
+    """The most recent run, or None. Used by ``schedule`` conditions — with ``last_check`` — to know what
     'since last time' means and by the UI to explain the current state."""
     runs = get_runs(automation_id=automation_id, limit=1)
     return runs[0] if runs else None
+
+
+def record_check(automation_id: str, checked_at: str, outcome: str, reason: str) -> None:
+    """The heartbeat asked this automation and it did nothing (``not_fired`` or ``gated``): said here, one row per
+    automation, overwritten — never a run (audit R6, 2026-12-09). Best-effort: a check that is not kept only means
+    the next tick asks again."""
+    try:
+        with _LOCK:
+            conn = _connect()
+            try:
+                conn.execute(
+                    "INSERT INTO automation_checks (automation_id, checked_at, outcome, reason) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(automation_id) DO UPDATE SET checked_at = excluded.checked_at, "
+                    "outcome = excluded.outcome, reason = excluded.reason",
+                    (automation_id, checked_at, outcome, (reason or "")[:500]))
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception as exc:  # noqa: BLE001
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the heartbeat's last check could not be kept; the next tick asks again",
+                 counter="automations.store.record_check")
+
+
+def last_check(automation_id: str) -> Optional[dict]:
+    """``{checked_at, outcome, reason}`` of the heartbeat's last tick that did nothing, or None."""
+    return last_checks([automation_id]).get(automation_id)
+
+
+def last_checks(automation_ids: Sequence[str]) -> dict[str, dict]:
+    """``last_check`` for many automations at once, by id — one read for a list."""
+    ids = [str(a) for a in automation_ids if a]
+    if not ids:
+        return {}
+    with _LOCK:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                f"SELECT * FROM automation_checks WHERE automation_id IN ({', '.join('?' * len(ids))})", ids).fetchall()
+            out = {str(r["automation_id"]): {"checked_at": r["checked_at"], "outcome": r["outcome"], "reason": r["reason"]}
+                   for r in rows}
+            # An install upgraded past v10 has its old ticks marked, not moved: until an automation's first new check,
+            # its newest marked tick is its last one.
+            for aid in (a for a in ids if a not in out):
+                tick = conn.execute(
+                    "SELECT started_at, outcome, reason FROM automation_runs WHERE automation_id = ? AND tick = 1 "
+                    "ORDER BY started_at DESC LIMIT 1", (aid,)).fetchone()
+                if tick is not None:
+                    out[aid] = {"checked_at": tick["started_at"], "outcome": tick["outcome"], "reason": tick["reason"]}
+        finally:
+            conn.close()
+    return out
 
 
 def get_run(run_id: str) -> Optional[AutomationRun]:

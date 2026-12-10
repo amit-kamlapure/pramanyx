@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import {
-  Card, Chip, Empty, Figure, Figures, HBars, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE, Bar,
+  Card, Chip, Empty, Figure, Figures, HBars, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, ToActOn, Bar,
 } from "@/components/clarity/kit";
 import { FilterBox, LIST_CELL, LIST_HEAD, PAIR, StateMark, favorites, recents } from "@/components/catalog/CatalogTools";
 import { IcoCatalog, IcoSchema, IcoTable } from "@/components/icons/catalog";
@@ -110,8 +110,10 @@ function Overview({ entries, views, dups, label, status, onOpenCatalog, onRetryV
           title="Schemas and tables a person turned off for analysis — never explored, never asked" sub={offSub} />
       </Figures>
 
-      <NeedsYou testId="catalog-home-needs"
-        empty={`Nothing needs you${status === null ? " · the search index's status could not be read" : ""}`}>
+      {/* The one "Needs you" list counts what a catalog lists twice (`waiting_pages/install.py`, the same rule;
+          the documents search cannot reach are said there once, by Documents) and opens this page; here they are with
+          their buttons, beside what only this tab knows — a catalog whose read failed here (audit R9). */}
+      <ToActOn testId="catalog-home-to-look-at" title="Catalogs to look at">
         {[
           ...dups.map(d => {
             const pct = pctOf(d.copy.id);
@@ -133,7 +135,12 @@ function Overview({ entries, views, dups, label, status, onOpenCatalog, onRetryV
               actions={<Button size="xs" variant="ghost" onClick={() => onRetryViews(e.conn_id)}>Retry</Button>} />
           )),
         ]}
-      </NeedsYou>
+      </ToActOn>
+      {status === null && (
+        <div className="aug-fs-sm" data-testid="catalog-home-index-unread" style={MUTED}>
+          The search index&apos;s status could not be read, so documents that can&apos;t be searched are not said here
+        </div>
+      )}
 
       <div style={PAIR}>
         <Card label="Catalogs" right="bar: how far the platform has explored it" testId="catalog-home-catalogs"

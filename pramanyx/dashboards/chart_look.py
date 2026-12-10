@@ -50,6 +50,15 @@ CAN_SET = ("kind (bar, line, area, scatter, table, figure); along the bottom and
            f"({', '.join(DATE_FORMATS)}); value axis range and log scale; bar order; only the largest; legend; axis titles; "
            "tooltip on or off; reference lines; a table's signals")
 AS_WORDS = {"table": "Table", "figure": "Figure", "bar": "Bar", "line": "Line", "area": "Area", "scatter": "Scatter"}
+#: A setting's stored value as the chart editor's own control names it (`QuerySetup`, `VizEditorPanel`), so a staged change
+#: reads "Parts: Stacked → Side by side", never the stored "stacked → side_by_side" (audit 2026-12-08, B12).
+VALUE_WORDS = {
+    "segments": {"stacked": "Stacked", "side_by_side": "Side by side", "shares": "Shares"},
+    "bucket": {"day": "Day", "week": "Week", "month": "Month", "quarter": "Quarter", "year": "Year"},
+    "lineShape": {"smooth": "Smooth", "step": "Step"},
+    "orient": {"vertical": "Vertical", "horizontal": "Horizontal"},
+    "sortBy": {"value": "Largest first", "label": "By name"},
+}
 
 
 class Refused(Exception):
@@ -147,6 +156,8 @@ def _said(key: str, v: Any) -> str:
         return "yes" if v else "no"
     if key == "as":
         return AS_WORDS.get(str(v), str(v))
+    if key in VALUE_WORDS:
+        return VALUE_WORDS[key].get(str(v), str(v))
     if key == "series":
         return ", ".join(f"{queries.AGG_WORDS.get(s.get('agg', ''), s.get('agg', ''))} of {s.get('column') or 'rows'}"
                          for s in v if isinstance(s, dict)) or "none"

@@ -726,6 +726,27 @@ def build_external_context_section(query: str, top_k: int = 4,
     return "\n".join(lines)
 
 
+def uploaded_passages(query: str, *, connection_id: Optional[str] = None, top_k: int = 24) -> list[dict]:
+    """The passages people UPLOADED that bear on ``query``, best first — scoped as the documents block every engine is
+    given (:func:`build_external_context_section`): an active agent's own documents only (none for an agent bound to
+    none), never a deprecated document, never a compiled schema write-up (``fqn``). Raises `DocumentSearchUnavailable`
+    as :func:`search_documents` does. Read by `knowledge.asked_of_documents` (R7b)."""
+    from pramanyx.custom_agents.context import agent_doc_ids
+    allowed = agent_doc_ids()
+    if allowed is not None and not allowed:
+        return []
+    marks = _document_marks()
+    out = []
+    for h in search_documents(query, top_k=top_k, connection_id=connection_id):
+        doc = str(h.get("doc_id") or "")
+        if h.get("fqn") or (allowed is not None and doc not in allowed):
+            continue
+        if (marks.get(doc) or {}).get("status") == "deprecated":
+            continue
+        out.append(h)
+    return out
+
+
 def _document_marks() -> dict:
     """The organisation's certified and deprecated documents, by id; {} when they could not be read."""
     try:

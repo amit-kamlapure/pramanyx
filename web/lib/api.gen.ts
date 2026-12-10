@@ -151,6 +151,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/access/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Invites
+         * @description Every invite with its state (open · used · withdrawn · expired), and whether sign-in is on — with no identity
+         *     provider an invite cannot be made, and ``said`` says why.
+         */
+        get: operations["list_invites_access_invites_get"];
+        put?: never;
+        /**
+         * Make Invite
+         * @description A one-time invite for a role. Its ``code`` is returned this once — the maker hands the link on; the platform
+         *     sends nothing. Refused (409) while sign-in is off.
+         */
+        post: operations["make_invite_access_invites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/invites/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Invite
+         * @description Redeem an invite for the person signed in: the role is theirs. Never for anyone else — the person comes from
+         *     sign-in, never from the body.
+         */
+        post: operations["accept_invite_access_invites_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/invites/{invite_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw Invite */
+        post: operations["withdraw_invite_access_invites__invite_id__withdraw_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/access/route": {
         parameters: {
             query?: never;
@@ -1347,8 +1411,32 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ack Alert */
+        /**
+         * Ack Alert
+         * @description Acknowledge ONE alert. Its repeats — the same monitor, period and severity or a lower one — are then not raised
+         *     again (`runner.repeat_of`); a new period, an escalation or a recovery opens a new one.
+         */
         post: operations["ack_alert_alerts__alert_id__acknowledge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alerts/{alert_id}/unacknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unack Alert
+         * @description Take an acknowledgement back (audit R6: it was irreversible). The alert is open again.
+         */
+        post: operations["unack_alert_alerts__alert_id__unacknowledge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2205,9 +2293,10 @@ export interface paths {
          *     reads them under one category vocabulary. An unknown category is a 400 rather than an
          *     empty list — "no events" and "that category does not exist" are different answers.
          *
-         *     Arc TC, TC-5 (`govern.justifications`, off by default): `since`/`until` bound the window
-         *     and `cursor` pages past the newest thousand — a position in the feed's own order, so a
-         *     page never shifts as events arrive. Off, those three are read by nothing.
+         *     `since`/`until` bound the window and `cursor` pages past the newest thousand — a position in the feed's own
+         *     order, so a page never shifts as events arrive. Always: they came with Arc TC-5 and were read only while the
+         *     organisation asked for a reason to read runs, a switch that says nothing about the feed (R7b, 2026-12-09: turning
+         *     it on silently unlocked the dates and the export, and off the export answered 404 "Not Found").
          */
         get: operations["get_audit_feed_audit_feed_get"];
         put?: never;
@@ -2227,9 +2316,9 @@ export interface paths {
         };
         /**
          * Export Audit Feed
-         * @description Arc TC, TC-5 (`govern.justifications`) — the feed's whole window as a file, streamed
-         *     page by page through the same cursor, with the same filters as the feed. Off: the answer
-         *     of a route that does not exist.
+         * @description The feed's whole window as a file, streamed page by page through the same cursor, with the same filters as the
+         *     feed. Served whatever the organisation's settings: the reason-to-read switch gates reading a run's payload and
+         *     exporting the ledger, never the audit feed (R7b).
          */
         get: operations["export_audit_feed_audit_feed_export_get"];
         put?: never;
@@ -3627,7 +3716,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Canvas Instructions */
+        /**
+         * Get Canvas Instructions
+         * @description A removed canvas has no instructions to read — they went with it (audit 2026-12-08, R7a).
+         */
         get: operations["get_canvas_instructions_canvases__canvas_id__instructions_get"];
         /** Put Canvas Instructions */
         put: operations["put_canvas_instructions_canvases__canvas_id__instructions_put"];
@@ -3649,6 +3741,27 @@ export interface paths {
         get: operations["get_canvas_recents_canvases__canvas_id__recents_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/canvases/{canvas_id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revert Canvas Endpoint
+         * @description Make an earlier version the canvas again (Configure ▸ Versions ▸ Revert to): the live canvas changes, and the
+         *     change is kept as a new version. 409 with the reason when that version cannot be applied.
+         */
+        post: operations["revert_canvas_endpoint_canvases__canvas_id__revert_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4706,6 +4819,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connections/{conn_id}/native-sql": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Native Sql For Connection
+         * @description ``sql``, written in DuckDB's dialect, as this connection runs it — the one translation every platform read uses
+         *     (`db.dialects.native_sql`), here for a statement a person builds by hand in the Query Builder's Visual mode. A
+         *     connection that runs SQL as written (BigQuery, Snowflake, MySQL, Exasol) is handed it translated: on BigQuery a
+         *     double-quoted table is a string literal, and Postgres's ``DATE_TRUNC('month', x)`` is not its spelling (audit
+         *     2026-12-08, R7a). One that translates from DuckDB itself is handed it as written. Nothing is run and no connection
+         *     is opened: the dialect is the connector class's own. ``translated`` says whether it changed; a statement sqlglot
+         *     cannot read comes back as written, with ``note`` saying so, and the engine's refusal names what it could not run.
+         */
+        post: operations["native_sql_for_connection_connections__conn_id__native_sql_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections/{conn_id}/prerequisites": {
         parameters: {
             query?: never;
@@ -5216,14 +5355,22 @@ export interface paths {
         };
         /**
          * Confirmed Divergences
-         * @description Detection plus execution in one call, ranked by the gap between the answers.
-         *
-         *     The expensive-but-honest view: only divergences whose variants genuinely return
-         *     different data, ordered by how much separates them.
+         * @description The last confirmed run on this connection — only divergences whose variants genuinely returned different
+         *     data, ranked by the gap between the answers. A read: it runs nothing. Before any run, ``ran_at`` is null and
+         *     it says so rather than answering an empty list that would read as "nothing disagrees".
          */
         get: operations["confirmed_divergences_consistency_confirmed_get"];
         put?: never;
-        post?: never;
+        /**
+         * Run Confirmed Divergences
+         * @description Start the expensive-but-honest check as a job: detection plus execution, every variant of up to
+         *     ``max_questions`` contested questions run on the warehouse. It answers at once with the job; the result is
+         *     read with ``GET /consistency/confirmed`` when the job has finished. One run per connection at a time.
+         *
+         *     A POST because it runs warehouse queries — it was a GET that ran up to 25 questions' variants (142 s on
+         *     BigQuery, audit 2026-12-08), which a prefetch, a crawler or a retry could start by reading a link.
+         */
+        post: operations["run_confirmed_divergences_consistency_confirmed_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7588,6 +7735,29 @@ export interface paths {
         put?: never;
         /** Add Cases */
         post: operations["add_cases_evals_suites__suite_id__cases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/evals/suites/{suite_id}/promote-trusted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote Suite To Trusted
+         * @description What an eval result FEEDS (2026-12-09): the cases of this suite that passed in every one of at least two
+         *     finished runs are PROPOSED as trusted queries on the suite's connection. Proposed, not approved — each waits
+         *     under Memory ▸ Needs you, and reaches a prompt only when a person approves it there. With ``dry_run``, the count
+         *     alone. Idempotent by question: a case already in the trusted store, in any status, is skipped.
+         */
+        post: operations["promote_suite_to_trusted_evals_suites__suite_id__promote_trusted_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10053,6 +10223,10 @@ export interface paths {
          *     connection belongs to that workspace are returned (data-path tenancy). ``mine`` keeps the caller's own questions
          *     (2026-11-17: a person's own coworker lists theirs, not everyone's); on an install without sign-in there is one
          *     person, and it changes nothing.
+         *
+         *     Pages over every run (R7b, 2026-12-09): ``offset`` with ``limit``, and ``kind`` / ``q`` / ``status`` narrow in the
+         *     store before the page is cut — a search reaches a run of any age, not the newest page. `GET /investigations/counts`
+         *     says how many there are under the same filters.
          */
         get: operations["get_investigations_investigations_get"];
         put?: never;
@@ -10064,6 +10238,28 @@ export interface paths {
          *     index; the runs' findings stay in the Record, which supersedes and never deletes. Returns a count summary of what was removed.
          */
         delete: operations["clear_investigations_investigations_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/investigations/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Investigation Counts
+         * @description How many runs there are — every one, under the list's own filters (``q`` searches as the list does): runs, deep
+         *     analyses, conversations, the questions they fold into, how many did not finish, run or wait now, and the oldest
+         *     run's start. The run list's figures are these, so a page of 50 never reads as the whole (R7b).
+         */
+        get: operations["get_investigation_counts_investigations_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -10103,6 +10299,31 @@ export interface paths {
         };
         /** Get Indexed Ids */
         get: operations["get_indexed_ids_investigations_indexed_ids_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/investigations/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Recommendations
+         * @description The deep analyses that recommended something, newest first, each with its recommendations as its report keeps
+         *     them and what became of each (`playbook.outcomes`) — read in the store, over every deep analysis, not the newest
+         *     page of runs of any kind (R7b, 2026-12-09: the Inbox read the newest 20 runs, kept the deep ones — none that day —
+         *     and said "No recommendation in the newest 20 deep analyses" while 254 carried one). ``with_recommendations`` is how
+         *     many deep analyses carry one; ``deep_analyses`` how many finished deep analyses were read; ``runs`` holds the newest
+         *     ``limit`` of them, so a capped page says so.
+         */
+        get: operations["get_recommendations_investigations_recommendations_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10438,6 +10659,10 @@ export interface paths {
          *     Agent Ops window) or ``since`` / ``until`` (ISO-8601 UTC, half-open) bound
          *     ``created_at`` — AO-3: a page that captions a window can ask for exactly that window
          *     instead of the newest N of any age. No window named means no bound, as before.
+         *
+         *     ``workspace_id`` keeps the jobs on that workspace's connections — what "running" means wherever a person reads it
+         *     (audit R11, 2026-12-10): Now's "Running now" and the status strip read this one rule, where the strip once counted
+         *     running deep runs and said "No agent runs in flight" beside five running jobs.
          */
         get: operations["list_jobs_jobs_get"];
         put?: never;
@@ -10925,6 +11150,10 @@ export interface paths {
          *     and suggested edits, proposed synonyms, an import's candidates, answers marked wrong or unhelpful) and conflicts (a
          *     word meaning two things across areas, a question answered two ways). Busiest first; each row names its area's
          *     owners and the page it is decided on. A view over the stores that hold them — a source not read is named.
+         *
+         *     Kept for `REVIEW_KEPT_S` (R8): it reads a dozen stores — four seconds on theLook — and the Now page reads every
+         *     connection's on each visit. Never across a write this API served; a kept reading says when it was read
+         *     (``kept_said``).
          */
         get: operations["read_review_knowledge__connection_id__review_get"];
         put?: never;
@@ -11115,7 +11344,8 @@ export interface paths {
          * Get Resolutions
          * @description S5 cited memory — the remembered readings, listed with their citations:
          *     who settled each (probe/user/reviewer), when, and how many times it has been
-         *     served as a prior. The revoke route below is what makes showing them honest.
+         *     served as a prior. The revoke route below is what makes showing them honest. With ``history``, the revoked and
+         *     replaced ones follow — each kept with when and why, and served to nothing.
          */
         get: operations["get_resolutions_learning_resolutions_get"];
         put?: never;
@@ -11139,8 +11369,9 @@ export interface paths {
         /**
          * Delete Resolution
          * @description S5 cited memory — revoke one remembered reading. The next matching question
-         *     re-ambiguates instead of inheriting a reading the user no longer stands behind. A person's own row is revoked
-         *     by its person alone; to anyone else it does not exist.
+         *     re-ambiguates instead of inheriting a reading the user no longer stands behind. A reading the connection shares is
+         *     SUPERSEDED — kept with when and why, never served again (until 2026-12-09 it was deleted at one click). A
+         *     person's own row is erased by its person alone (their right to be forgotten); to anyone else it does not exist.
          */
         delete: operations["delete_resolution_learning_resolutions__res_id__delete"];
         options?: never;
@@ -12003,6 +12234,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/llm/door/key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Door Key
+         * @description The install's door key, for a coworker starting on this machine (`coworker/start.sh` asks once, before the
+         *     shell starts). Given only to a caller on this machine that asked this machine by its own name: a page from
+         *     elsewhere cannot read another origin's answer, and a name pointed at this machine is refused by the second
+         *     check. On an install with sign-in the caller is a signed-in person too, as on every route — there the API
+         *     starts each person's coworker itself and hands the key in its environment (`pramanyx/coworkers.py`).
+         */
+        get: operations["door_key_llm_door_key_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/llm/door/v1/chat/completions": {
         parameters: {
             query?: never;
@@ -12368,6 +12623,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Feedback
+         * @description Everything the person asking has told the platform that changes later answers, newest first:
+         *
+         *     * ``corrections`` — answers they said were wrong or partly wrong (each is given to later matching questions);
+         *     * ``accepted`` — answers they said were right (each one's query is an example later similar questions are shown);
+         *     * ``memories`` — what they asked to be remembered about how they ask;
+         *     * ``readings`` — the meanings they picked for a word that has more than one here.
+         *
+         *     Each row says ``withdrawn_at`` when it was taken back; a withdrawn row is read by nothing.
+         */
+        get: operations["my_feedback_me_feedback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/memories": {
         parameters: {
             query?: never;
@@ -12379,7 +12661,9 @@ export interface paths {
          * My Memories
          * @description What the person asking asked to be remembered about how they ask — theirs alone, newest first. ``read_in`` says
          *     whether a memory is read into their questions: only the newest ``read_into_each_question`` are. With ``history``,
-         *     the memories they replaced follow, each with when and why.
+         *     the memories they replaced follow, each with when and why. With ``about``, the ones about that, best first — the
+         *     memory service's own recall when it keeps them, every memory when the platform does (it has no ranked recall).
+         *     ``kept_by`` says which keeps them (audit R10b: an organisation's choice).
          */
         get: operations["my_memories_me_memories_get"];
         put?: never;
@@ -12387,7 +12671,7 @@ export interface paths {
          * Remember
          * @description Remember something about how the person asking asks, for them alone. Through the coworker it is asked first: the
          *     person allows it in the conversation. With ``replaces``, the memory it changes is kept as history and no longer
-         *     read into their questions; ``replaced`` says which one it was.
+         *     read into their questions; ``replaced`` says which one it was. Kept where the organisation chose (``kept_by``).
          */
         post: operations["remember_me_memories_post"];
         /**
@@ -12395,8 +12679,33 @@ export interface paths {
          * @description Forget everything held about the person asking: every memory (and the ones they replaced) and every meaning
          *     they picked for a word — theirs alone, deleted, and read again to be sure none is left. Through the coworker it is
          *     asked first. What the connection shares, their conversations and their schedules are not touched.
+         *
+         *     It takes the confirmation ``POST /me/memories/forget-everything/confirm`` gave this person within the last few
+         *     minutes (2026-12-09): a bare DELETE — a stray call, a replayed link — erases nothing and says why.
          */
         delete: operations["forget_everything_me_memories_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/memories/forget-everything/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forget Everything Confirm
+         * @description The first of two steps: what "forget everything" would erase for the person asking, and a confirmation that
+         *     names them and lapses in a few minutes. Nothing is erased here. The dialog (or the coworker's Allow) shows the
+         *     counts, and ``DELETE /me/memories`` takes the confirmation back.
+         */
+        post: operations["forget_everything_confirm_me_memories_forget_everything_confirm_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12414,9 +12723,31 @@ export interface paths {
         post?: never;
         /**
          * Forget
-         * @description Forget one of the person's own memories; anyone else's does not exist to them.
+         * @description Forget one of the person's own memories; anyone else's does not exist to them. One the memory service keeps
+         *     (audit R10b) is erased there.
          */
         delete: operations["forget_me_memories__res_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/memories/{res_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw My Memory
+         * @description Withdraw one row of the person's own — a memory, or a meaning they picked: superseded, kept as their history,
+         *     and read into no question again. (``DELETE /me/memories/{id}`` erases it instead.)
+         */
+        post: operations["withdraw_my_memory_me_memories__res_id__withdraw_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12495,6 +12826,27 @@ export interface paths {
          * @description Unlink one of the person's own Slack accounts; anyone else's does not exist to them.
          */
         delete: operations["unlink_my_slack_me_slack__external_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/verdicts/{verdict_id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw My Verdict
+         * @description Take back a verdict the person asking gave — a correction, or a 👍. Superseded: kept with when and why, and
+         *     from here on given to no answer. Someone else's verdict does not exist to them.
+         */
+        post: operations["withdraw_my_verdict_me_verdicts__verdict_id__withdraw_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -13579,8 +13931,9 @@ export interface paths {
         put?: never;
         /**
          * Trigger Monitor
-         * @description Check a monitor now and return the alert it would raise (or null if no condition met). Shown, not filed or
-         *     sent: the scheduled check owns the record and the send.
+         * @description Run now (audit R6): a monitor that is on runs its scheduled check — an alert it raises is filed, a repeat is not
+         *     raised again, a source that stopped pauses it; one that is off is checked and SHOWN only (`scheduler.run_now`).
+         *     What the check read is said beside its verdict either way (the Olist study, Gap 36).
          */
         post: operations["trigger_monitor_monitors__monitor_id__trigger_post"];
         delete?: never;
@@ -13621,8 +13974,10 @@ export interface paths {
         /**
          * Get Needs You
          * @description What waits on this person across the connections in view: ``lanes`` — to decide (staged proposals, automation
-         *     approvals, paused deep runs, automations that cannot dispatch), alerts (monitor and agent), the knowledge review by
-         *     Area — each row with ``key`` and ``read``; ``badge``, what this person has not opened that is theirs to act on.
+         *     approvals, paused deep runs, automations that cannot dispatch, decisions and inquiries due, sends owed), alerts
+         *     (monitor and agent), what the platform's pages hold to look after, the knowledge review by Area — each row with
+         *     ``key`` and ``read``; ``badge``, what this person has not opened that is theirs to act on (the one count); ``waiting``,
+         *     how many wait in all.
          */
         get: operations["get_needs_you_needs_you_get"];
         put?: never;
@@ -16590,7 +16945,15 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Patch Org Settings
+         * @description Save only what the person changed (audit R11, 2026-12-10). The Settings page used to PUT the whole document it
+         *     loaded, from a page that never refreshes, so a page left open quietly reverted whatever another admin (or another
+         *     page — the Areas, a choice made where a connection is added) saved meanwhile. Now each changed field is written
+         *     only if what is stored is still what the page showed (``loaded``); otherwise it is refused and said, with what is
+         *     stored now. The rest are saved. A field the model does not have is 422.
+         */
+        patch: operations["patch_org_settings_org_settings_patch"];
         trace?: never;
     };
     "/org-settings/agent-policy": {
@@ -19236,6 +19599,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/record/what-if": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read What If
+         * @description A what-if a person can move (`record/what_if.py`): a formula over figures answers gave, and one assumption with
+         *     its range, checked before it is drawn — every base figure found in the rows of the answer it cites, the formula
+         *     worked along the whole range. Stores nothing; the page recomputes it as the control moves, without a model call.
+         *     A figure no answer gave is refused by name.
+         */
+        post: operations["read_what_if_record_what_if_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/record/you": {
         parameters: {
             query?: never;
@@ -19357,6 +19743,29 @@ export interface paths {
          *     path (`spec.filters[0].op`), not as a re-indented JSON blob.
          */
         get: operations["saved_query_version_diff_saved_queries__query_id__versions__version__diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Schedules
+         * @description Everything that runs by itself on the connections in view: ``items`` — each with ``kind``, ``state`` and
+         *     ``state_words`` (on · paused · off · failed · muted · ended), ``said`` (when, in words, its clock named),
+         *     ``next_run`` (UTC), its last run and where it goes, and ``edit`` — the page it is changed on; ``counts`` by kind;
+         *     ``not_read``, what could not be read.
+         */
+        get: operations["get_schedules_schedules_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -20649,6 +21058,10 @@ export interface paths {
          *
          *     A bot bound to no connection is org-level and stays listed everywhere — it answers
          *     about whatever the caller asks, so no workspace owns it yet.
+         *
+         *     ``elsewhere`` counts the bots this workspace does not list — bound to a connection of another workspace — and
+         *     how many of those are listening. Measured 2026-12-08: the card read "1 listening" beside a supervisor holding
+         *     two sockets, and nothing said a second bot existed. Counted, never named: a workspace is a boundary.
          */
         get: operations["list_slack_bots_slack_bots_get"];
         put?: never;
@@ -20959,6 +21372,29 @@ export interface paths {
          *     deployment's own credentials alone, as the bot runtime's other doors are.
          */
         post: operations["send_link_code_slack_bots__bot_id__link_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/slack-bots/{bot_id}/permissions/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Slack Bot Permissions
+         * @description Ask Slack what this bot's app was granted, now (`auth.test`), keep it, and return the card.
+         *
+         *     A read of Slack with the bot's own token: nothing is posted and no socket is opened. 502 when Slack cannot be
+         *     reached or refuses the token — said, never recorded as "nothing granted".
+         */
+        post: operations["check_slack_bot_permissions_slack_bots__bot_id__permissions_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -21780,7 +22216,7 @@ export interface components {
         /** AllowChoice */
         AllowChoice: {
             /** Allowed */
-            allowed: boolean;
+            allowed: boolean | null;
         };
         /** AllowRequest */
         AllowRequest: {
@@ -22953,6 +23389,21 @@ export interface components {
              * @default
              */
             question: string;
+        };
+        /** ConfirmIn */
+        ConfirmIn: {
+            /** Connection Id */
+            connection_id: string;
+            /**
+             * Limit
+             * @default 2000
+             */
+            limit: number;
+            /**
+             * Max Questions
+             * @default 25
+             */
+            max_questions: number;
         };
         /** ConfirmRequest */
         ConfirmRequest: {
@@ -24707,6 +25158,13 @@ export interface components {
              * @default []
              */
             running: string[];
+            /**
+             * Scopes
+             * @default {}
+             */
+            scopes: {
+                [key: string]: string[];
+            };
             /** Supervisor Id */
             supervisor_id: string;
         };
@@ -25330,6 +25788,11 @@ export interface components {
             /** Canvas Id */
             canvas_id: string;
         };
+        /** NativeSqlRequest */
+        NativeSqlRequest: {
+            /** Sql */
+            sql: string;
+        };
         /** NextCheckRequest */
         NextCheckRequest: {
             /**
@@ -25604,6 +26067,15 @@ export interface components {
          */
         OrgSettings: {
             /**
+             * Allows Chosen
+             * @description Server-kept: for each of what the organisation allows that an admin answered, who answered it and when ({by, at}). Ignored on a write.
+             */
+            allows_chosen?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            /**
              * Areas
              * @description The areas the organisation declares, and the owners and places it gives an industry package's own — written by a curator, never inferred.
              */
@@ -25651,6 +26123,11 @@ export interface components {
              */
             copy_rows_across_sources?: boolean | null;
             /**
+             * Coworker Memory Hindsight
+             * @description Keep what each person asks the coworker to remember in Hindsight, one bank per person, instead of the platform's own store. The remembered words are sent to the Hindsight service at hindsight_url and to the model it extracts facts with. Metrics, corrections, meanings and the ontology never go there. Off by default.
+             */
+            coworker_memory_hindsight?: boolean | null;
+            /**
              * Coworker Models
              * @description Let the coworker make its model calls through Pramanyx, with the organisation's models and keys. A conversation there, and the answers in it, go to that provider. Each call is recorded and counts against the usage caps. Off by default.
              */
@@ -25679,6 +26156,12 @@ export interface components {
              * @default 1
              */
             fiscal_year_start_month: number;
+            /**
+             * Hindsight Url
+             * @description Where the Hindsight service answers, read when coworker_memory_hindsight is on.
+             * @default http://127.0.0.1:8888
+             */
+            hindsight_url: string;
             /**
              * Hq Location
              * @description HQ location, e.g. 'London, UK' or 'United States'
@@ -25731,7 +26214,7 @@ export interface components {
             scheduled_model_work?: boolean | null;
             /**
              * Share Aggregates
-             * @description Share summary statistics with other installs — how often packs' claims held, never names, ids or values. Off by default.
+             * @description Allow exporting this install's summary statistics — how often packs' claims held, never names, ids or values. Nothing sends them anywhere: the export is read here, by a person. Off by default.
              */
             share_aggregates?: boolean | null;
             /**
@@ -25756,6 +26239,36 @@ export interface components {
              * @default
              */
             website: string;
+        };
+        /**
+         * OrgSettingsPatch
+         * @description What a person changed on the Settings page: each changed field's new value, and the value the page showed when
+         *     it was loaded (audit R11). A field whose stored value is no longer what the page showed was changed by someone else
+         *     meanwhile — it is refused, never overwritten.
+         */
+        OrgSettingsPatch: {
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            };
+            /**
+             * Loaded
+             * @default {}
+             */
+            loaded: {
+                [key: string]: unknown;
+            };
+        };
+        /** OrgSettingsPatchOut */
+        OrgSettingsPatchOut: {
+            /** Refused */
+            refused: components["schemas"]["RefusedField"][];
+            /** Saved */
+            saved: string[];
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
         };
         /** OutcomeIn */
         OutcomeIn: {
@@ -26213,6 +26726,14 @@ export interface components {
              */
             target: string;
         };
+        /** PromoteIn */
+        PromoteIn: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+        };
         /** ProposalBody */
         ProposalBody: {
             /** Params */
@@ -26481,6 +27002,15 @@ export interface components {
              */
             why: string;
         };
+        /** RefusedField */
+        RefusedField: {
+            /** Key */
+            key: string;
+            /** Now */
+            now?: unknown;
+            /** Yours */
+            yours?: unknown;
+        };
         /**
          * ReindexIn
          * @description `dry_run` defaults TRUE. Everything this endpoint can do is destructive.
@@ -26592,6 +27122,11 @@ export interface components {
             hint: string;
             /** Sql */
             sql: string;
+        };
+        /** RevertCanvasRequest */
+        RevertCanvasRequest: {
+            /** To Version */
+            to_version: number;
         };
         /** RevisionOut */
         RevisionOut: {
@@ -27946,6 +28481,99 @@ export interface components {
              */
             session_id: string;
         };
+        /** WhatIf */
+        WhatIf: {
+            assumption: components["schemas"]["WhatIfAssumption"];
+            /**
+             * Connection Id
+             * @default
+             */
+            connection_id: string;
+            /** Formula */
+            formula: string;
+            /** Inputs */
+            inputs?: components["schemas"]["WhatIfInput"][];
+            /**
+             * Label
+             * @description What the formula gives, in words.
+             * @default
+             */
+            label: string;
+            /**
+             * Question
+             * @default
+             */
+            question: string;
+            /**
+             * Unit
+             * @description The result's unit: USD, %, items…
+             * @default
+             */
+            unit: string;
+        };
+        /** WhatIfAssumption */
+        WhatIfAssumption: {
+            /**
+             * As Is
+             * @description The value at which the scenario equals what happened.
+             */
+            as_is: number;
+            /**
+             * Label
+             * @description What it is, in the person's words.
+             * @default
+             */
+            label: string;
+            /** Max */
+            max: number;
+            /** Min */
+            min: number;
+            /**
+             * Name
+             * @description The name the formula uses for it.
+             */
+            name: string;
+            /**
+             * Step
+             * @default 0
+             */
+            step: number;
+            /**
+             * Unit
+             * @description percent (a fraction, 0.2 is 20%) or number.
+             * @default number
+             */
+            unit: string;
+            /**
+             * Value
+             * @description Where the control starts: the person's own what-if.
+             */
+            value: number;
+        };
+        /** WhatIfInput */
+        WhatIfInput: {
+            /**
+             * Answer Id
+             * @description The answer it was read from: its investigation_id.
+             */
+            answer_id: string;
+            /**
+             * Label
+             * @description What it is, in the person's words.
+             * @default
+             */
+            label: string;
+            /**
+             * Name
+             * @description The name the formula uses for it.
+             */
+            name: string;
+            /**
+             * Value
+             * @description The figure, as the answer it came from gave it.
+             */
+            value: number;
+        };
         /** WidenBody */
         WidenBody: {
             /**
@@ -27980,6 +28608,19 @@ export interface components {
              * @default
              */
             why: string;
+        };
+        /** WithdrawIn */
+        WithdrawIn: {
+            /**
+             * Why
+             * @default
+             */
+            why: string;
+        };
+        /** _Accept */
+        _Accept: {
+            /** Code */
+            code: string;
         };
         /** _ActionOverride */
         _ActionOverride: {
@@ -28725,6 +29366,20 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** _Make */
+        _Make: {
+            /**
+             * Note
+             * @description Who it is for, in the maker's words — kept with it.
+             * @default
+             */
+            note: string;
+            /**
+             * Role
+             * @description viewer · analyst (shown as Editor) · owner
+             */
+            role: string;
+        };
         /** _MeasureDef */
         _MeasureDef: {
             /**
@@ -29469,6 +30124,11 @@ export interface components {
              * @default
              */
             file_format: string;
+            /**
+             * First Copy Now
+             * @default false
+             */
+            first_copy_now: boolean;
             /** Name */
             name: string;
             /**
@@ -30198,6 +30858,131 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_invites_access_invites_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    make_invite_access_invites_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_Make"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_invite_access_invites_accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_Accept"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_invite_access_invites__invite_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -32148,6 +32933,39 @@ export interface operations {
             };
         };
     };
+    unack_alert_alerts__alert_id__unacknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alert_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_answer_receipt_answer__connection_id___inv_id__receipt_get: {
         parameters: {
             query?: never;
@@ -33495,11 +34313,11 @@ export interface operations {
                 /** @description data_access | governance_change | action_decision | model_call | human_verdict | enforcement */
                 category?: string | null;
                 limit?: number;
-                /** @description govern.justifications: from this date or moment (ISO-8601), inclusive */
+                /** @description from this date or moment (ISO-8601), inclusive */
                 since?: string | null;
-                /** @description govern.justifications: before this date or moment, exclusive */
+                /** @description before this date or moment, exclusive */
                 until?: string | null;
-                /** @description govern.justifications: the `next_cursor` of the page before */
+                /** @description the `next_cursor` of the page before */
                 cursor?: string | null;
             };
             header?: never;
@@ -36112,6 +36930,41 @@ export interface operations {
             };
         };
     };
+    revert_canvas_endpoint_canvases__canvas_id__revert_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                canvas_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertCanvasRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_canvas_schema_canvases__canvas_id__schema_get: {
         parameters: {
             query?: never;
@@ -37952,6 +38805,41 @@ export interface operations {
             };
         };
     };
+    native_sql_for_connection_connections__conn_id__native_sql_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NativeSqlRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     connection_prerequisites_connections__conn_id__prerequisites_get: {
         parameters: {
             query?: never;
@@ -38792,8 +39680,6 @@ export interface operations {
         parameters: {
             query: {
                 connection_id: string;
-                max_questions?: number;
-                limit?: number;
             };
             header?: never;
             path?: never;
@@ -38803,6 +39689,39 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_confirmed_divergences_consistency_confirmed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -42510,6 +43429,43 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_suite_to_trusted_evals_suites__suite_id__promote_trusted_post: {
+        parameters: {
+            query?: {
+                connection_id?: string | null;
+            };
+            header?: never;
+            path: {
+                suite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PromoteIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -46553,6 +47509,10 @@ export interface operations {
                 limit?: number;
                 workspace_id?: string | null;
                 mine?: boolean;
+                offset?: number;
+                kind?: string;
+                q?: string;
+                status?: string;
             };
             header?: never;
             path?: never;
@@ -46584,6 +47544,39 @@ export interface operations {
         parameters: {
             query?: {
                 workspace_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_investigation_counts_investigations_counts_get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+                mine?: boolean;
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -46660,6 +47653,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    get_recommendations_investigations_recommendations_get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -47194,6 +48219,7 @@ export interface operations {
                 range?: string;
                 since?: string;
                 until?: string;
+                workspace_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -48179,6 +49205,7 @@ export interface operations {
         parameters: {
             query?: {
                 connection_id?: string;
+                history?: boolean;
             };
             header?: never;
             path?: never;
@@ -49781,6 +50808,26 @@ export interface operations {
             };
         };
     };
+    door_key_llm_door_key_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     door_chat_llm_door_v1_chat_completions_post: {
         parameters: {
             query?: never;
@@ -50444,10 +51491,31 @@ export interface operations {
             };
         };
     };
+    my_feedback_me_feedback_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     my_memories_me_memories_get: {
         parameters: {
             query?: {
                 history?: boolean;
+                about?: string;
             };
             header?: never;
             path?: never;
@@ -50510,6 +51578,37 @@ export interface operations {
     };
     forget_everything_me_memories_delete: {
         parameters: {
+            query?: {
+                confirm?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_everything_confirm_me_memories_forget_everything_confirm_post: {
+        parameters: {
             query?: never;
             header?: never;
             path?: never;
@@ -50545,6 +51644,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_my_memory_me_memories__res_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                res_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
@@ -50682,6 +51816,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    withdraw_my_verdict_me_verdicts__verdict_id__withdraw_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                verdict_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
@@ -57781,6 +58950,39 @@ export interface operations {
             };
         };
     };
+    patch_org_settings_org_settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgSettingsPatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_policy_org_settings_agent_policy_get: {
         parameters: {
             query?: never;
@@ -62299,6 +63501,41 @@ export interface operations {
             };
         };
     };
+    read_what_if_record_what_if_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatIf"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_record_you_record_you_get: {
         parameters: {
             query?: {
@@ -62582,6 +63819,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_schedules_schedules_get: {
+        parameters: {
+            query?: {
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -65463,6 +66733,7 @@ export interface operations {
                 description?: string;
                 agent_id?: string;
                 agent_view?: boolean;
+                bot_id?: string;
             };
             header?: never;
             path?: never;
@@ -65860,6 +67131,37 @@ export interface operations {
                 "application/json": components["schemas"]["LinkCodeBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_slack_bot_permissions_slack_bots__bot_id__permissions_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

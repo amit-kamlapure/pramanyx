@@ -163,6 +163,12 @@ def _deliver(url: str, answer: dict) -> dict[str, Any]:
     import urllib.request
     if not url.lower().startswith(("http://", "https://")):
         return {"ok": False, "why": "callback_url must be http(s)"}
+    # The same guard every other outbound webhook passes (`util/url_guard.py`), asked at send time: the answer —
+    # rows included — is never POSTed to this machine, a private network or a cloud's metadata address.
+    from pramanyx.util.url_guard import is_safe_webhook_url
+    if not is_safe_webhook_url(url):
+        return {"ok": False, "why": "callback_url was refused: it must be a public http(s) address — not this "
+                                    "machine, a private network or a link-local address. Nothing was sent."}
     req = urllib.request.Request(url, data=json.dumps(answer).encode("utf-8"), method="POST",
                                  headers={"content-type": "application/json"})
     try:

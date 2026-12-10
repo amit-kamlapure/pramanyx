@@ -69,6 +69,9 @@ class RunMetrics:
     #: `to_dict` (below) so the Trust Receipt's cost blob stays byte-identical — this is
     #: an instrument, not a billed quantity.
     _sql_seen: set = field(default_factory=set, repr=False, compare=False)
+    #: The models that ANSWERED this run's calls, ``(backend, model) → {"calls", "role", "fallback_of"}`` — what the
+    #: answer's receipt names (`answered_by`). Not a billed quantity, so it leaves `to_dict` as `_sql_seen` does.
+    _models: dict = field(default_factory=dict, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         # The COST view — learning signals and capability activations ride the same run accumulator but
@@ -81,6 +84,7 @@ class RunMetrics:
         # JSON encoder accepts. Both leave here so the receipt's cost blob is unchanged
         # by their existence — read `distinct_queries` off the live RunMetrics instead.
         d.pop("_sql_seen", None)
+        d.pop("_models", None)
         d.pop("distinct_queries", None)
         return d
 
@@ -131,6 +135,66 @@ def record_llm(prompt_tokens: int = 0, completion_tokens: int = 0, ms: float = 0
     except Exception as exc:  # never let metering break a completion
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "llm metering", counter="metering")
+
+
+def record_model(backend: str, model: str, role: str = "", fallback_of: Optional[dict] = None) -> None:
+    """Note the model that answered one call of the active run — and, when it stood in for another binding, which one
+    and why (the provider's own hop: ``{"backend", "model", "why"}``). No-op when no run is active."""
+    m = _current.get()
+    if m is None or not model:
+        return
+    try:
+        with _lock:
+            row = m._models.setdefault((str(backend or ""), str(model)), {"calls": 0, "role": str(role or ""),
+                                                                           "fallback_of": None})
+            row["calls"] += 1
+            if fallback_of and not row["fallback_of"]:
+                row["fallback_of"] = {k: str(fallback_of.get(k) or "") for k in ("backend", "model", "why")}
+    except Exception as exc:  # never let metering break a completion
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "model metering", counter="metering")
+
+
+def answered_by() -> Optional[dict]:
+    """The model that actually answered the active run — the one that answered most of its calls — as the receipt
+    carries it: ``{"role", "id", "backend", "fallback", "primary"?, "why"?, "said"}``. ``fallback`` is true when ANY call
+    of the run was answered by a binding standing in for the configured one, and ``primary`` names the one that did not
+    respond. None when no run is active or no call was answered (an answer served from the cache, a governed
+    statement no model wrote) — the caller says what it knows instead, never a guess. (The 2026-12-08 audit: a receipt
+    read the configured model on an answer the fallback had written.)"""
+    m = _current.get()
+    if m is None:
+        return None
+    with _lock:
+        rows = [(k, dict(v)) for k, v in m._models.items()]
+    if not rows:
+        return None
+    stood_in = [(k, v) for k, v in rows if v.get("fallback_of")]
+    (backend, model), row = max(stood_in or rows, key=lambda kv: kv[1]["calls"])
+    out: dict = {"role": row.get("role") or "coder", "id": model, "backend": backend, "fallback": bool(stood_in)}
+    if stood_in:
+        of = row["fallback_of"]
+        out["primary"] = {"backend": of.get("backend", ""), "id": of.get("model", "")}
+        out["why"] = of.get("why", "")
+        if len(rows) > len(stood_in):
+            out["in_part"] = True                       # some calls were answered by the configured model
+    out["said"] = answered_by_said(out)
+    return out
+
+
+def answered_by_said(model: Optional[dict]) -> str:
+    """The one sentence that names the model behind an answer, the same on every door: "Answered by <model>", and for a
+    stand-in "… — the fallback; <primary> did not respond". "" when the model is not known."""
+    mid = str((model or {}).get("id") or "").strip()
+    if not mid:
+        return ""
+    if not (model or {}).get("fallback"):
+        return f"Answered by {mid}."
+    primary = str(((model or {}).get("primary") or {}).get("id") or "").strip() or "the main model"
+    why = {"quota_cooldown": "is out of its allowance", "quota_exhausted": "is out of its allowance",
+           "rate_limited": "was over its rate limit"}.get(str((model or {}).get("why") or ""), "did not respond")
+    part = " for part of it" if (model or {}).get("in_part") else ""
+    return f"Answered by {mid} — the fallback{part}; {primary} {why}."
 
 
 def record_query(rows: int = 0, ms: float = 0.0, sql: str = "") -> None:
@@ -328,6 +392,17 @@ def current_budget() -> Optional[tuple]:
     """
     b = _budget.get()
     return None if b is None else (b.token_budget, b.time_budget_s)
+
+
+def time_left() -> Optional[tuple[float, float]]:
+    """``(seconds left, the time budget)`` of the armed in-context budget, or None when no time budget is armed. Read by
+    a run that would rather write up what it has than be stopped mid-step (`agent/analyst`, 2026-12-08: a deep run on
+    a slow model was stopped at 1800 s with 16 queries run and nothing written)."""
+    b = _budget.get()
+    if b is None or not b.time_budget_s:
+        return None
+    import time as _time
+    return float(b.time_budget_s) - (_time.monotonic() - b.t0), float(b.time_budget_s)
 
 
 def check_budget() -> None:

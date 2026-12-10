@@ -31,7 +31,21 @@ def register_agent_plugins() -> None:
     _register_exclusions()
     _register_object_policies()
     _register_governed_metrics()
+    _register_overruled_reader()
     _REGISTERED = True
+
+
+def _register_overruled_reader() -> None:
+    """Audit R5 (2026-12-09) — the answers a person overruled, readable by the platform's cross-session recall
+    (`db.history.find_prior_answers`) through the registry seam (no Platform→Agent import). Unregistered, nothing is
+    overruled; a reader that fails recalls nothing."""
+    from pramanyx.kernel.registries.verdicts import register_overruled_reader
+
+    def _reader(connection_id):
+        from pramanyx.feedback.verdicts import overruled
+        return overruled(connection_id)
+
+    register_overruled_reader(_reader)
 
 
 def _register_governed_metrics() -> None:
@@ -258,6 +272,16 @@ def _register_purge_hooks() -> None:
     # investigation-keyed. A deep analysis's findings are claims in the Record (2026-11-30), which supersedes and
     # never deletes: they go with their connection (`Ledger.purge_connection`), not with a run a person deletes.
     ph.register_investigations_purge_hook("qdrant", _qdrant_inv)
+
+    # canvas-keyed: a deleted canvas takes its instructions (audit R7a, 2026-12-09)
+    ph.register_canvas_purge_hook("canvas_instructions", _canvas_instructions)
+
+
+# canvas-keyed hooks ----------------------------------------------------------
+
+def _canvas_instructions(canvas_id):
+    from pramanyx.semantic.instructions import remove_canvas_instructions
+    return {"instructions": 1 if remove_canvas_instructions(canvas_id) else 0}
 
 
 # connection-keyed hooks ------------------------------------------------------

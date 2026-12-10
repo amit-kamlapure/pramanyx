@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Evidence, redone to CLARITY: claims sit under the question their run asked (never the run's id), a ledger that could
- * not be read says so instead of "no claims yet", "Needs you" carries the unreviewed claims with a door to them, and a
+ * not be read says so instead of "no claims yet", "Claims to review" carries the unreviewed claims with a door to them
+ * (the one list says they wait, audit R9), and a
  * review that is not saved says so and puts the claim back.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -64,14 +65,15 @@ describe("EvidencePanel", () => {
     expect(screen.getByText("Retry")).toBeTruthy();
   });
 
-  it("Needs you counts the unreviewed claims, and Review narrows the list to them", async () => {
+  it("Claims to review counts the unreviewed claims, and Review narrows the list to them", async () => {
     getRecentEvidenceClaims.mockResolvedValue([
       claim({ id: "a1", claim_text: "Reviewed one: fine.", owner_feedback: "validated" }),
       claim({ id: "a2", claim_text: "Open one: still open." }),
     ]);
     render(<EvidencePanel connectionId="c1" />);
     const needs = await screen.findByTestId("evidence-needs");
-    expect(needs.dataset.waiting).toBe("true");
+    expect(needs).toHaveAccessibleName("Claims to review");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     expect(needs.textContent).toContain("1 claim no one has reviewed");
     fireEvent.click(within(needs).getByText("Review"));
     const rows = screen.getAllByTestId("evidence-claim");
@@ -79,17 +81,15 @@ describe("EvidencePanel", () => {
     expect(rows[0].textContent).toContain("Open one");
   });
 
-  it("with every claim reviewed, Needs you is one muted line; a disputed claim still waits", async () => {
+  it("with every claim reviewed, the section draws nothing; a disputed claim still waits", async () => {
     getRecentEvidenceClaims.mockResolvedValue([claim({ owner_feedback: "validated" })]);
     const { unmount } = render(<EvidencePanel connectionId="c1" />);
-    const quiet = await screen.findByTestId("evidence-needs");
-    expect(quiet.dataset.waiting).toBe("false");
-    expect(quiet.textContent).toContain("Every claim here has been reviewed.");
+    await screen.findAllByTestId("evidence-claim");
+    expect(screen.queryByTestId("evidence-needs")).toBeNull();
     unmount();
     getRecentEvidenceClaims.mockResolvedValue([claim({ owner_feedback: "disputed" })]);
     render(<EvidencePanel connectionId="c1" />);
     const needs = await screen.findByTestId("evidence-needs");
-    expect(needs.dataset.waiting).toBe("true");
     expect(needs.textContent).toContain("1 claim disputed");
     expect(needs.textContent).not.toContain("no one has reviewed");
   });
@@ -203,7 +203,7 @@ describe("EvidencePanel in the app", () => {
     }
   });
 
-  it("Review under Needs you opens the first unreviewed claim", async () => {
+  it("Review under Claims to review opens the first unreviewed claim", async () => {
     getRecentEvidenceClaims.mockResolvedValue([
       claim({ id: "a1", claim_text: "Reviewed one: fine.", owner_feedback: "validated" }),
       claim({ id: "a2", claim_text: "Open one: still open." }),

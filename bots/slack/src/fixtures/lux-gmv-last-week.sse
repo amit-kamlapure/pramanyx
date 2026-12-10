@@ -1,0 +1,50 @@
+data: {"type": "agent", "agent_id": "ua_398e56e339c3", "name": "KPI Analyst", "connection_id": "dcc63d83", "doc_count": 1}
+
+data: {"type": "route", "depth": "quick", "mode": "direct", "tier": "simple", "score": 0.08, "confidence": 1.0, "ambiguous": false, "why": "a direct lookup", "alternatives": ["deep"], "forced": null, "downgraded_from": null, "question_shape": "describe", "body": "converse", "history_turns": 0, "history_chars": 0, "history_reconstructed": false, "trace_id": "6f0c961e"}
+
+: keep-alive
+
+: keep-alive
+
+: keep-alive
+
+: keep-alive
+
+data: {"type": "structured", "path": "complete", "source": "metric", "metric": "gmv", "leftover": []}
+
+data: {"type": "guard_receipt", "guard": "structured_reading", "action": "compiled", "detail": "GMV (EUR) (from 2026-11-30 up to 2026-12-07): compiled by the platform from its metric engine"}
+
+data: {"type": "governed_metric", "metric": "gmv", "label": "GMV (EUR)", "by": [], "grain": null, "start": "2026-11-30", "end": "2026-12-07", "adopted": true, "ran_by": "platform"}
+
+data: {"type": "sql", "sql": "SELECT __metric__gmv AS gmv FROM (SELECT SUM(t0.gmv_eur) AS __metric__gmv FROM orders AS t0 WHERE (t0.order_date >= '2026-11-30') AND (t0.order_date < '2026-12-07') LIMIT 1000) AS governed"}
+
+data: {"type": "columns", "columns": ["gmv"], "doors": ["stamped", "validated:postgres", "safety-checked", "translated:duckdb\u2192postgres", "pii-checked", "audited", "guarded:entity-columns", "guarded:fan-out", "guarded:scope", "guarded:breakdown-grain", "guarded:id-arithmetic", "guarded:ratio-of-sums", "guarded:chasm", "guarded:preflight", "guarded:filter-domain", "guarded:result-shape"]}
+
+data: {"type": "rows", "rows": [["217903.35"]]}
+
+data: {"type": "headline", "headline": "GMV (EUR) (from 2026-11-30 up to 2026-12-07)"}
+
+data: {"type": "chart_type", "chart_type": "counter"}
+
+data: {"type": "chart_config", "chart_config": {"column_units": {"gmv": "currency:EUR"}}}
+
+data: {"type": "tables_used", "tables": ["orders"]}
+
+data: {"type": "analysis", "intent": "You want to see GMV (EUR) (from 2026-11-30 up to 2026-12-07).", "steps": ["Read the approved metric GMV (EUR): Gross merchandise value before returns, in EUR as booked on the order; one row per order in orders.", "Count from 2026-11-30 up to 2026-12-07 by orders.order_date"]}
+
+data: {"type": "playbook_refs", "items": [{"id": "kb_ec_gmv_gmv_up_ec_aov_flat_e51579", "recommendation": "When GMV up, ec_aov flat: investigate Order volume (COUNT DISTINCT order_id) drove the increase, not basket size \u2014 verify with order count trend. in that order to identify the root cause.", "trigger_condition": "GMV up, ec_aov flat", "status": "active", "tags": ["gmv", "gross merchandise value", "total revenue", "total sales", "revenue before returns", "top line revenue"], "historical_success_rate": 0.0, "source_kb_id": "ec_gmv"}, {"id": "kb_ec_gmv_gmv_up_order_count_flat_35921f", "recommendation": "When GMV up, order count flat: investigate Unit prices or quantities per order increased \u2014 check for price changes or bundle promotions. in that order to identify the root cause.", "trigger_condition": "GMV up, order count flat", "status": "active", "tags": ["gmv", "gross merchandise value", "total revenue", "total sales", "revenue before returns", "top line revenue"], "historical_success_rate": 0.0, "source_kb_id": "ec_gmv"}, {"id": "kb_ec_gmv_gmv_up_ec_net_revenue_flat_f6bd4d", "recommendation": "When GMV up, ec_net_revenue flat: investigate Refund rate or discount rate increased in the same period \u2014 cross-check ec_return_rate and ec_refund_rate. in that order to identify the root cause.", "trigger_condition": "GMV up, ec_net_revenue flat", "status": "active", "tags": ["gmv", "gross merchandise value", "total revenue", "total sales", "revenue before returns", "top line revenue"], "historical_success_rate": 0.0, "source_kb_id": "ec_gmv"}, {"id": "kb_ec_gmv_gmv_up_only_in_one_category_f0d7c5", "recommendation": "When GMV up only in one category: investigate Likely a product launch or pricing change in that category, not broad demand growth. in that order to identify the root cause.", "trigger_condition": "GMV up only in one category", "status": "active", "tags": ["gmv", "gross merchandise value", "total revenue", "total sales", "revenue before returns", "top line revenue"], "historical_success_rate": 0.0, "source_kb_id": "ec_gmv"}]}
+
+data: {"type": "receipt_id", "receipt_id": "f21e52cdcee3"}
+
+data: {"type": "headline", "headline": "GMV last week was \u20ac217,903.35."}
+
+data: {"type": "converse_step", "index": 1, "tool": "answer_question", "arguments": {"question": "What was GMV last week?"}, "ok": true, "detail": "answered by the pipeline; the conversation added nothing to a direct lookup", "result_chars": 0, "refused": false}
+
+data: {"type": "headline", "headline": "GMV last week was \u20ac217,903.35."}
+
+data: {"type": "followups", "questions": ["break this out by day", "compare with previous week", "show GMV by region"]}
+
+data: {"type": "done", "inv_id": "4e790b10", "has_receipt": true, "body": "converse", "stop_reason": "answered", "steps": 1}
+
+data: {"type": "envelope", "envelope": {"version": 2, "question": "What was GMV last week?", "headline": "GMV last week was \u20ac217,903.35.", "body": "", "grid": {"columns": ["gmv"], "rows": [["217903.35"]], "caption": ""}, "chart": {"chart_type": "counter", "chart_config": {"column_units": {"gmv": "currency:EUR"}, "names": {"labels": {"gmv": "Metric gmv"}}}}, "caveats": [], "follow_ups": ["break this out by day", "compare with previous week", "show GMV by region"], "figures": [], "exhibits": [], "gaps": "", "parts": [], "provenance": {"investigation_id": "4e790b10", "receipt_id": "f21e52cdcee3", "connection_id": "dcc63d83", "session_id": "slack:D0TESTR2B:1765200000.000200", "mode": "converse", "confidence": "", "sql": ["SELECT __metric__gmv AS gmv FROM (SELECT SUM(t0.gmv_eur) AS __metric__gmv FROM orders AS t0 WHERE (t0.order_date >= '2026-11-30') AND (t0.order_date < '2026-12-07') LIMIT 1000) AS governed"], "tables_used": ["orders"], "guard_receipts": [{"guard": "structured_reading", "action": "compiled", "detail": "GMV (EUR) (from 2026-11-30 up to 2026-12-07): compiled by the platform from its metric engine"}], "doors": [{"sql": "SELECT __metric__gmv AS gmv FROM (SELECT SUM(t0.gmv_eur) AS __metric__gmv FROM orders AS t0 WHERE (t0.order_date >= '2026-11-30') AND (t0.order_date < '2026-12-07') LIMIT 1000) AS governed", "doors": ["stamped", "validated:postgres", "safety-checked", "translated:duckdb\u2192postgres", "pii-checked", "audited", "guarded:entity-columns", "guarded:fan-out", "guarded:scope", "guarded:breakdown-grain", "guarded:id-arithmetic", "guarded:ratio-of-sums", "guarded:chasm", "guarded:preflight", "guarded:filter-domain", "guarded:result-shape"]}], "handed_to": "", "path": {"kind": "describe", "depth": "quick", "engine": "converse", "why": "a direct lookup"}, "folded_at": "2026-12-08T17:35:59+00:00"}, "error": "", "lifted_tables": 0}}
+

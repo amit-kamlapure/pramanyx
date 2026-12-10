@@ -110,6 +110,8 @@ import { ChooseFigures, EveryFigure, FrontFooter } from "@/components/brief/Brie
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Icon } from "@/components/ui/icon";
+import { onBriefScheduleAsked, wantsBriefSchedule } from "@/lib/schedules";
+import { askText } from "@/components/ui/confirm";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -1027,7 +1029,10 @@ export function FindingActions({ insight, domain, connectionId, canvasId, schema
   const handleDismiss = useCallback(async () => {
     // Capture a reason — it feeds the guard/eval backlog (finding_dismissals.jsonl),
     // turning a one-off correction into systematic signal.
-    const reason = (window.prompt("Dismiss this finding. Why is it wrong or stale? (optional)") ?? "").trim();
+    const asked = await askText({ title: "Dismiss this finding?", body: "Why is it wrong or stale? Optional — a reason feeds the checks that catch the next one.",
+      label: "Why it is wrong or stale", placeholder: "e.g. the period was not complete", confirm: "Dismiss" });
+    if (asked === null) return;            // Cancel leaves the finding as it was — the browser's prompt dismissed it anyway
+    const reason = asked.trim();
     try {
       if (canvasId) await dismissCanvasInsight(canvasId, insight.id, reason);
       else await dismissConnectionInsight(connectionId, insight.id, reason);
@@ -3184,7 +3189,9 @@ export function BriefingPanel({
   const { configFor: vizConfigFor, save: saveVizConfigFor } = useVizConfigs(narrativeScope);
 
   // PX-6 — the scheduled-delivery card, toggled from the control bar.
-  const [showSchedule, setShowSchedule] = useState(false);
+  // Opened on it when a link names it — Schedules & alerts' Edit on a Briefing schedule (`?schedule=1`, audit R9).
+  const [showSchedule, setShowSchedule] = useState(wantsBriefSchedule);
+  useEffect(() => onBriefScheduleAsked(setShowSchedule), []);
 
   // The first open of a session enters verdict → numbers → cards (.aug-brief-entering in globals.css,
   // components/brief/firstOpen.ts). Claimed before paint, the moment there is a brief to show, and

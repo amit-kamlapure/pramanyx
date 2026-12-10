@@ -39,6 +39,7 @@ import { openAskPanelOn } from "@/lib/askPanel";
 import { askInPanel, useOnPage, type AskSubject } from "@/lib/askSubject";
 import { forReader } from "@/lib/briefingAccount";
 import { countNoun, formatTimestamp, utcDayWords } from "@/lib/format";
+import { onBriefScheduleAsked, wantsBriefSchedule } from "@/lib/schedules";
 import { ORGANISATION, drillLabel, fromServerReader, partWords, readerOptions, toServerReader, writeLabel, type DrillStep } from "@/lib/briefingEdition";
 
 const PRESETS = ["last_week", "last_month", "last_year"] as const;
@@ -82,7 +83,9 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
    *  holds other parts — and ``n``, the clicks that pointed it (§6 item 46). */
   const [asking, setAsking] = useState<{ writing: string; card: string; n: number } | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
-  const [schedule, setSchedule] = useState(false);
+  // Schedules & alerts' Edit opens the Briefing with its Schedule shown (audit R9)
+  const [schedule, setSchedule] = useState(wantsBriefSchedule);
+  useEffect(() => onBriefScheduleAsked(setSchedule), []);
   // The running account (2026-11-12): the storyline open, the stage picked on the business line, which of the line's
   // two views is drawn, the storyline a decision is being taken on, and the one whose owner is being written.
   const [openStory, setOpenStory] = useState<string | null>(null);

@@ -11,7 +11,7 @@ import { act, fireEvent, render, screen } from "@/lib/testing";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CardState } from "@/components/brief/PinnedCardBody";
-import { CardPrompt } from "@/components/dashboards/CardPrompt";
+import { ASK_ABOUT_CHART, CardPrompt } from "@/components/dashboards/CardPrompt";
 import { ComposedDashboard } from "@/components/dashboards/ComposedDashboard";
 import type { StoredCard } from "@/lib/api";
 import { resetAskPanel, takeQueuedAsk, useAskPanel, useQueuedAsk } from "@/lib/askPanel";
@@ -45,7 +45,11 @@ describe("a chart's own prompt", () => {
     render(<><ComposedDashboard spec={SPEC()} cards={CARDS} host={HOST} doors={{ onRefresh: vi.fn() }} connectionId="sheets"
       dashboardId="sheets:ops" /><Queue /></>);
     fireEvent.click(screen.getAllByTestId("card-ask")[0]);
-    const input = screen.getByRole("textbox", { name: "Ask to edit this chart" });
+    // the line the spark opens wears the spark's own name (audit 2026-12-08, A12: the spark said "Ask about this chart" and
+    // opened "Ask to edit this chart…"); the tile's door reads the same word, and the hint says it may change the chart
+    const input = screen.getByRole("textbox", { name: ASK_ABOUT_CHART });
+    expect(ASK_ABOUT_CHART).toBe("Ask about this chart");
+    expect(input).toHaveAttribute("placeholder", "Ask about this chart or how it is drawn…");
     fireEvent.change(input, { target: { value: "Increase the thickness of lines" } });
     act(() => { fireEvent.keyDown(input, { key: "Enter" }); });
     expect(screen.queryByTestId("card-prompt")).toBeNull();                  // it hands over, and gets out of the way

@@ -194,7 +194,18 @@ def test_a_draft_that_could_not_be_SAVED_is_not_previewed_either(flag_on):
     assert client.post("/automations/dry-run", json=bad).status_code == 422
 
 
-def test_a_preview_leaves_NO_run_in_the_history(flag_on):
+@pytest.fixture
+def bot_b1():
+    """The bot `DRY_CHAIN` posts as, in the registry: since 2026-12-08 a chain is not SAVED posting as a bot that does
+    not exist (a preview of an unsaved design still walks — it sends nothing)."""
+    from pramanyx.slackbots import store as bots
+    from pramanyx.slackbots.models import SlackBot
+    bots.save_bot(SlackBot(id="b1", name="b1", bot_token="xoxb-t", app_token="xapp-t", signing_secret="s"))
+    yield
+    bots.delete_bot("b1")
+
+
+def test_a_preview_leaves_NO_run_in_the_history(flag_on, bot_b1):
     """`Activity` reads runs. A preview that appeared there is a run that happened."""
     created = client.post("/automations", json=DRY_CHAIN)
     aid = created.json()["id"]
@@ -204,7 +215,7 @@ def test_a_preview_leaves_NO_run_in_the_history(flag_on):
     client.delete(f"/automations/{aid}")
 
 
-def test_a_DISABLED_automation_still_previews_and_says_so(flag_on):
+def test_a_DISABLED_automation_still_previews_and_says_so(flag_on, bot_b1):
     """You dry-run precisely because it is not armed yet. Gating on `enabled` would
     answer "disabled" to every question a preview exists to ask — but hiding that it is
     disabled would be its own lie."""
@@ -390,3 +401,60 @@ def test_omitting_the_frontier_is_the_whole_chain_exactly_as_before(flag_on):
     body = client.post("/automations/dry-run", json=CHAIN).json()
     assert len(body["run"]["effects"]) == 3
     assert body["until"] == ""
+
+
+# ── 2026-12-08 · a Post to Slack step names a bot that exists ───────────────────────────────────
+
+def test_a_chain_is_not_saved_posting_as_a_bot_that_does_not_exist(flag_on, bot_b1):
+    """Three chains on the owner's install posted as bots that did not exist — one typed as "1234" — and each failed
+    later, alone, as "unknown Slack bot". The save says so, naming the step and the bots there are."""
+    bad = dict(DRY_CHAIN, effects=[DRY_CHAIN["effects"][0],
+                                   {**DRY_CHAIN["effects"][1], "config": {**DRY_CHAIN["effects"][1]["config"], "bot_id": "1234"}}])
+    r = client.post("/automations", json=bad)
+    assert r.status_code == 422, r.text
+    assert "Step 2 posts as a Slack bot that does not exist (1234)" in r.json()["detail"]
+    assert "b1" in r.json()["detail"]                       # the bots there are, to choose from
+
+    made = client.post("/automations", json=DRY_CHAIN)
+    assert made.status_code == 200, made.text
+    aid = made.json()["id"]
+    try:
+        # re-pointing a saved chain at a bot that does not exist is refused the same way
+        assert client.put(f"/automations/{aid}", json=bad).status_code == 422
+        # a bot id bound from an earlier step is not an id, and is not judged as one
+        bound = dict(DRY_CHAIN, effects=[DRY_CHAIN["effects"][0], {**DRY_CHAIN["effects"][1], "config": {
+            **DRY_CHAIN["effects"][1]["config"], "bot_id": {"$from": "numbers.answer"}}}])
+        assert client.put(f"/automations/{aid}", json=bound).status_code == 200
+    finally:
+        client.delete(f"/automations/{aid}")
+
+
+def test_a_chain_already_broken_is_listed_as_broken_and_can_still_be_edited(flag_on):
+    """A chain whose bot was deleted after it was saved: the list says which step is broken and why, and an edit that
+    leaves that step alone (a rename, a mute) is not held hostage to it; choosing a real bot clears the mark."""
+    from pramanyx.automations.models import Automation
+    from pramanyx.automations.store import delete_automation, upsert_automation
+    from pramanyx.slackbots import store as bots
+    from pramanyx.slackbots.models import SlackBot
+    stored = upsert_automation(Automation(**dict(DRY_CHAIN, conn_id="conn-broken", effects=[
+        DRY_CHAIN["effects"][0],
+        {**DRY_CHAIN["effects"][1], "config": {**DRY_CHAIN["effects"][1]["config"], "bot_id": "sb_deleted"}}])))
+    try:
+        listed = next(a for a in client.get("/automations", params={"conn_id": "conn-broken"}).json()["automations"]
+                      if a["id"] == stored.id)
+        assert [(p["step"], p["bot_id"]) for p in listed["problems"]] == [(2, "sb_deleted")]
+        assert "does not exist (sb_deleted)" in listed["problems"][0]["why"]
+
+        body = {k: listed[k] for k in ("conn_id", "name", "conditions", "effects")}
+        renamed = client.put(f"/automations/{stored.id}", json={**body, "name": "renamed, still broken"})
+        assert renamed.status_code == 200, renamed.text
+
+        bots.save_bot(SlackBot(id="sb_real", name="real", bot_token="xoxb-t", app_token="xapp-t", signing_secret="s"))
+        body["effects"][1]["config"]["bot_id"] = "sb_real"
+        assert client.put(f"/automations/{stored.id}", json=body).status_code == 200
+        again = next(a for a in client.get("/automations", params={"conn_id": "conn-broken"}).json()["automations"]
+                     if a["id"] == stored.id)
+        assert again["problems"] == []
+    finally:
+        bots.delete_bot("sb_real")
+        delete_automation(stored.id)

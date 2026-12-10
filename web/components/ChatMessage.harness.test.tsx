@@ -92,3 +92,16 @@ describe("an answer in the Ask panel", () => {
   });
 });
 
+
+describe("the time a finished turn took", () => {
+  // 2026-12-10: "Completed in 12m 31s · 7 steps" sat over "Answer failed" on a deep analysis the provider had refused
+  it("says a failed turn stopped, and an answered one completed", () => {
+    const steps = [{ tool: "run_sql", label: "Ran a query", status: "done" }];
+    inPanel({ ...TURN, status: "error", error: "Stopped before answering", elapsedMs: 751_000, converseSteps: steps } as unknown as ChatTurn);
+    expect(screen.getByText(/Stopped after 12m 31s/)).toBeInTheDocument();
+    expect(screen.queryByText(/Completed in/)).not.toBeInTheDocument();
+    cleanup();
+    inPanel({ ...TURN, elapsedMs: 4_000, converseSteps: steps } as unknown as ChatTurn);
+    expect(screen.getByText(/Completed in/)).toBeInTheDocument();
+  });
+});

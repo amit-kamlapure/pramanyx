@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { createHeartbeat, createRegistry, fingerprint, type BotRecord } from "./registry.js";
+import { createHeartbeat, createRegistry, createScopeReader, fingerprint, type BotRecord } from "./registry.js";
 
 type Call = { url: string; init?: RequestInit };
 
@@ -70,5 +70,39 @@ describe("the heartbeat", () => {
     const down = createHeartbeat({ PRAMANYX_API_URL: "http://api" },
       (async () => { throw new Error("ECONNREFUSED"); }) as unknown as typeof fetch);
     expect(await down(beat)).toBe(false);
+  });
+});
+
+describe("createScopeReader — what Slack granted each bot's app", () => {
+  function slack(header: string | null, ok = true) {
+    const calls: { url: string; auth: string }[] = [];
+    const impl = (async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), auth: String((init?.headers as Record<string, string>).authorization) });
+      return new Response(JSON.stringify({ ok }), {
+        status: 200, headers: header === null ? {} : { "x-oauth-scopes": header } });
+    }) as unknown as typeof fetch;
+    return { calls, impl };
+  }
+
+  it("reads the scopes off auth.test's header, with the bot's own token, and caches them", async () => {
+    const { calls, impl } = slack("chat:write, app_mentions:read,im:history");
+    let t = 0;
+    const read = createScopeReader(impl, 600_000, () => t);
+    const bots = [{ id: "sb_1", bot_token: "xoxb-test-1" }];
+    expect(await read(bots)).toEqual({ sb_1: ["app_mentions:read", "chat:write", "im:history"] });
+    expect(calls).toEqual([{ url: "https://slack.com/api/auth.test", auth: "Bearer xoxb-test-1" }]);
+    t = 30_000;
+    await read(bots);
+    expect(calls).toHaveLength(1);                 // a heartbeat every 30 s is not a Slack call every 30 s
+    t = 700_000;
+    await read(bots);
+    expect(calls).toHaveLength(2);                 // read again later: a reinstall changes the grant
+  });
+
+  it("an app Slack does not answer for is left out — never reported as granted nothing", async () => {
+    expect(await createScopeReader(slack(null).impl)([{ id: "sb_1", bot_token: "x" }])).toEqual({});
+    expect(await createScopeReader(slack("chat:write", false).impl)([{ id: "sb_1", bot_token: "x" }])).toEqual({});
+    const down = (async () => { throw new Error("ENOTFOUND"); }) as unknown as typeof fetch;
+    expect(await createScopeReader(down)([{ id: "sb_1", bot_token: "x" }])).toEqual({});
   });
 });

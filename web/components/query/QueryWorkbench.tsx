@@ -200,11 +200,18 @@ function WorkbenchInner({
   // Visual mode would come up on nothing. It also re-points when the workspace's list
   // stops containing the current connection — a stale id queries a warehouse this
   // workspace is not allowed to see.
+  // The page's connection wins over the list's first whenever it is in the list: the workspace's list can arrive before
+  // the page's connection is in it, and a default of the first then stuck — the editor opened on "Workspace" while the
+  // page was on theLook (audit 2026-12-08, R7a). A connection the person picked is never moved.
+  const defaulted = useRef(false);
   useEffect(() => {
     const list = connections ?? [];
     if (!list.length) { setConnId(""); return; }
-    if (!connId || !list.some(c => c.id === connId)) setConnId(list[0].id);
-  }, [connections, connId]);
+    const page = initialConnId && list.some(c => c.id === initialConnId) ? initialConnId : "";
+    if (page && connId !== page && (defaulted.current || !connId)) { defaulted.current = false; setConnId(page); return; }
+    if (!connId || !list.some(c => c.id === connId)) { defaulted.current = !page; setConnId(page || list[0].id); }
+  }, [connections, connId, initialConnId]);
+  const pickConn = (id: string) => { defaulted.current = false; setConnId(id); };
 
   // An imported query lands where its caller asked. `mode: "sql"` (a finding's evidence, a
   // chat answer's SQL) opens as a NEW tab in the SQL editor, on the connection it ran
@@ -216,7 +223,7 @@ function WorkbenchInner({
   useEffect(() => {
     if (!importRequest?.sql) return;
     if (importRequest.mode === "sql") {
-      if (importRequest.connId) setConnId(importRequest.connId);
+      if (importRequest.connId) pickConn(importRequest.connId);
       setMode("sql");
       setPendingOpen({ sql: importRequest.sql, name: importRequest.name, nonce: importRequest.nonce });
     } else {
@@ -402,7 +409,7 @@ function WorkbenchInner({
         if (v === EVERY) { setRailScope("workspace"); return; }
         if (!queryable.has(v)) { setRailScope({ conn: v }); return; }   // browsed, not queried
         setRailScope(null);
-        if (v !== connId) setConnId(v);
+        if (v !== connId) pickConn(v);
       }}>
       {!connId && <option value="">Select a connection…</option>}
       {railChoices.filter(c => !c.browseOnly).map(c => <option key={c.conn} value={c.conn}>{c.label}</option>)}
@@ -436,7 +443,7 @@ function WorkbenchInner({
   const tableActions = useRef<TableActions | null>(null);
   const insertTable = useCallback((t: RailTable) => {
     if (t.connectionId && t.connectionId !== connId) {
-      setConnId(t.connectionId);
+      pickConn(t.connectionId);
       setPendingInsert({ text: t.name, nonce: Date.now(), table: true });
       return;
     }
@@ -444,7 +451,7 @@ function WorkbenchInner({
   }, [connId]);
   const previewTable = useCallback((t: RailTable) => {
     if (t.connectionId && t.connectionId !== connId) {
-      setConnId(t.connectionId);
+      pickConn(t.connectionId);
       setPendingOpen({ sql: tableStarter(t.name), name: t.name.split(".").pop() || t.name, nonce: Date.now(), run: true });
       return;
     }
@@ -502,7 +509,7 @@ function WorkbenchInner({
     <SelectField bespoke
       style={controlStyle}
       value={connId}
-      onChange={e => setConnId(e.target.value)}
+      onChange={e => pickConn(e.target.value)}
       title="The warehouse this workbench queries, in both modes"
     >
       {!connId && <option value="">Select a connection…</option>}
@@ -629,7 +636,7 @@ function WorkbenchInner({
                           flexDirection: "column" }}>
               <QueryBuilder
                 connId={connId}
-                onConnIdChange={setConnId}
+                onConnIdChange={pickConn}
                 onOpenCanvas={onOpenCanvas}
                 importRequest={visualImport}
                 onRailBinding={setRailBinding}

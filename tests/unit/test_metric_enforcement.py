@@ -189,3 +189,195 @@ def test_a_formula_in_brackets_and_a_metric_written_as_parts_are_found_in_an_ans
     ratio = NS(name="r", label="Ratio", sql="SELECT (SUM(a)) / (SUM(b)) FROM t", wrong_usage_examples=[])
     assert check_metric_enforcement("Ratio?", "SELECT SUM(a) / SUM(b) FROM t", [ratio])[0]["status"] == "drift", \
         "brackets that are not around the whole stay"
+
+
+# ── a form its owners warned against: an identifier their warning names, said in their words ──────────────────────
+# Audit 2026-12-08 (theLook Q7, LuxExperience Q4; the owner's screenshot of conversation j5cb63gblf9l0er036ev6l): the
+# answer said "a metric is computed in a form its owners warned against" on SQL that was the approved form, and on a
+# person's own correction. Every ≥3-letter word of the owners' prose was read as a "column" and matched as a substring of
+# the statement — "cancelled" in the warning matched the `'Cancelled'` of the very filter the warning asks for, and
+# "rate" matched the statement's own alias.
+
+_THELOOK_RETURN_WARNINGS = [
+    "Reading it over a population that still contains cancelled lines: a cancelled line never shipped, so it was never "
+    "eligible to be returned, and leaving it in the denominator understates the rate. Filter cancellations out of the "
+    "population first — the formula cannot, because not every warehouse marks them the same way.",
+    "Counting return ROWS rather than returned lines: one returned line can carry several rows in a returns table, "
+    "which inflates the numerator.",
+    "Reading a period's rate without its lag: a line sold on the last day of the period has not had time to be "
+    "returned, so a recent window always reads low until the return window closes.",
+]
+
+
+def _thelook_return_rate():
+    return SimpleNamespace(
+        name="return_rate", label="Return rate", status="approved",
+        sql="SELECT SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0) AS return_rate "
+            "FROM order_items",
+        wrong_usage_examples=list(_THELOOK_RETURN_WARNINGS))
+
+
+def test_the_owners_prose_is_not_a_column_and_the_correction_it_asks_for_is_no_warned_form():
+    from pramanyx.semantic.enforcement import warned_forms
+    corrected = ("SELECT __metric__return_rate AS return_rate FROM (SELECT SUM(CASE WHEN (NOT t0.returned_at IS NULL AND "
+                 "CAST(t0.returned_at AS DATE) < CAST('2026-12-09' AS DATE)) THEN 1.0 ELSE 0.0 END) / NULLIF(SUM(CASE "
+                 "WHEN t0.status <> 'Cancelled' THEN 1 ELSE 0 END), 0) AS __metric__return_rate FROM order_items AS t0 "
+                 "LIMIT 1000) AS governed")
+    m = _thelook_return_rate()
+    [v] = check_metric_enforcement("What is our item return rate? — Order Line", corrected, [m])
+    assert v["status"] == "drift" and v["detail"] == "did not use the governed formula" and "warning" not in v
+    assert warned_forms("What is our item return rate? — Order Line", corrected, [m]) == []
+    # a model's own spelling of the rate, aliased `item_return_rate`, is not a warned form either
+    model = ("SELECT SUM(CASE WHEN returned_at IS NOT NULL THEN 1 ELSE 0 END) / COUNT(*) AS item_return_rate "
+             "FROM order_items")
+    assert warned_forms("What is our item return rate?", model, [m]) == []
+
+
+def test_the_metric_the_question_names_most_specifically_is_the_one_judged():
+    """LuxExperience Q4: "Item return rate by platform" ran the approved `item_return_rate` verbatim and was told it read
+    `return_rate`'s warnings — the check was handed the warned metrics alone, so it never saw the one asked for."""
+    from pramanyx.semantic.enforcement import warned_forms
+    item = SimpleNamespace(
+        name="item_return_rate", label="Item Return Rate", status="approved",
+        sql="SELECT SUM(CASE WHEN r.return_date IS NOT NULL THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(*), 0) AS "
+            "item_return_rate FROM order_items oi LEFT JOIN returns r ON r.order_item_id = oi.order_item_id",
+        wrong_usage_examples=[])   # theLook's shape: the metric asked for carries no warnings of its own
+    ret = SimpleNamespace(
+        name="return_rate", label="Return rate", status="approved",
+        sql="SELECT SUM(CASE WHEN NOT return_date IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0) FROM returns",
+        wrong_usage_examples=["Reading refunds as returns: refund_amount is money, a return is goods."])
+    answer = ("SELECT o.platform, SUM(CASE WHEN r.return_date IS NOT NULL THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(*), 0) "
+              "AS item_return_rate, SUM(r.refund_amount) AS refunded FROM order_items oi JOIN orders o "
+              "ON o.order_id = oi.order_id LEFT JOIN returns r ON r.order_item_id = oi.order_item_id GROUP BY o.platform")
+    q = "Item return rate by platform this year"
+    assert {v["metric"] for v in check_metric_enforcement(q, answer, [item, ret])} == {"item_return_rate"}
+    assert warned_forms(q, answer, [item, ret]) == []
+    # handed `return_rate` alone (the old call), its warning WOULD be read into an answer it was never asked for
+    assert [v["metric"] for v in warned_forms(q, answer, [ret])] == ["return_rate"]
+
+
+def test_a_real_warned_form_is_said_with_the_warning_whole():
+    from pramanyx.semantic.enforcement import warned_form_said, warned_forms
+    long_tail = " ".join(["the line grain diverges from order totals"] * 12)
+    rev = SimpleNamespace(name="revenue", label="Revenue", status="approved", sql="SUM(total_amount)",
+                          wrong_usage_examples=[f"SUM(order_items.line_total) — {long_tail}."])
+    sql = "SELECT SUM(oi.line_total) AS revenue FROM order_items oi"
+    [v] = warned_forms("total revenue", sql, [rev])
+    assert v["detail"] == "used a non-governed form (references order_items)" or "line_total" in v["detail"]
+    said = warned_form_said([v], [rev])
+    assert said.startswith("Revenue is computed in a form its owners warned against — they wrote: “SUM(order_items.")
+    assert said.endswith("order totals.”"), "quoted whole, never cut mid-sentence"
+    # a string literal is a value, never the column a warning names
+    off_formula = "SELECT SUM(amount) FROM orders WHERE note <> 'line_total'"
+    assert check_metric_enforcement("total revenue", off_formula, [rev])[0]["status"] == "drift"
+    assert warned_forms("total revenue", off_formula, [rev]) == []
+
+
+class TestThePlatformsOwnStatement:
+    """2026-12-10, the deep-analysis audit: every answer that ran the metric engine's own statement for theLook's return
+    rate carried "return_rate · not used as approved". The engine counts a cohort's outcome only before today
+    (`metric_engine.outcome_counted_by`) and a translation can guard the divisor twice; the detector looked for the
+    formula as written and found neither."""
+
+    @staticmethod
+    def _return_rate():
+        measure = "SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0)"
+        return SimpleNamespace(name="return_rate", label="Return rate", measure=measure, filters=[],
+                               sql=f"SELECT {measure} AS return_rate FROM order_items", time_kind="cohort",
+                               outcome_column="order_items.returned_at", wrong_usage_examples=[])
+
+    def test_the_engines_as_of_bound_reads_used(self):
+        from pramanyx.semantic.metric_engine import outcome_counted_by
+        from pramanyx.sql.engine_fit import from_duckdb
+        m = self._return_rate()
+        bounded = outcome_counted_by(m, m.measure, "2026-12-10")
+        assert bounded != m.measure                                   # the premise: the engine does bound it
+        for dialect in ("duckdb", "bigquery", "snowflake"):
+            sql = from_duckdb(f"SELECT p.category, {bounded} AS return_rate FROM order_items oi JOIN products p "
+                              "ON p.id = oi.product_id WHERE oi.created_at < '2026-12-10' GROUP BY 1", dialect)
+            v = check_metric_enforcement("what is the return rate by category", sql, [m])
+            assert [x["status"] for x in v] == ["used"], (dialect, sql)
+
+    def test_a_divisor_guarded_twice_reads_used(self):
+        sql = ("SELECT SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(NULLIF(COUNT(*), 0), 0) "
+               "FROM order_items")
+        assert check_metric_enforcement("return rate", sql, [self._return_rate()])[0]["status"] == "used"
+
+    def test_a_different_formula_still_reads_drift(self):
+        m = self._return_rate()
+        for sql in ("SELECT COUNT(returned_at) / COUNT(*) FROM order_items",
+                    # a bound on another column, or a guard against something other than zero, is not the engine's
+                    "SELECT SUM(CASE WHEN (NOT returned_at IS NULL AND CAST(shipped_at AS DATE) < CAST('2026-12-10' "
+                    "AS DATE)) THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0) FROM order_items",
+                    "SELECT SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(NULLIF(COUNT(*), 1), 0) "
+                    "FROM order_items"):
+            assert check_metric_enforcement("return rate", sql, [m])[0]["status"] == "drift", sql
+
+    def test_the_statement_as_the_canvas_ran_it_reads_used(self):
+        """The statement the canvas showed under "return_rate · not used as approved", as it ran: qualified columns
+        (`NOT t0.returned_at`), the engine's as-of bound, the divisor guarded twice. Whitespace collapsed before the
+        qualifiers came off made `NOT t0.` one name, and the NOT went with it."""
+        sql = ("SELECT * FROM (SELECT j1.category AS category, SUM(CASE WHEN (NOT t0.returned_at IS NULL AND "
+               "CAST(t0.returned_at AS DATE) < CAST('2026-12-10' AS DATE)) THEN 1.0 ELSE 0.0 END) / "
+               "NULLIF(NULLIF(COUNT(*), 0), 0) AS __metric__return_rate FROM order_items AS t0 LEFT JOIN products AS j1 "
+               "ON t0.product_id = j1.id GROUP BY 1 ORDER BY 2 DESC LIMIT 1000) AS governed")
+        v = check_metric_enforcement("What is the return rate by product category?", sql, [self._return_rate()])
+        assert [x["status"] for x in v] == ["used"]
+
+
+class TestARunsOwnPeriodSplit:
+    """Run 2a0e1d72 (2026-12-10): the deep run's decomposition statement split theLook's revenue into Q2 and Q3 with
+    ``SUM(IF(is_q2, sale_price, 0))``, kept the metric's ``status <> 'Cancelled'``, and read "revenue · not used as
+    approved" — "used a non-governed form (references order_items)": the formula was not found as written, and the
+    warning that names order_items as the RIGHT table was read as naming a wrong form."""
+
+    REV = SimpleNamespace(
+        name="revenue", label="Revenue", status="approved", measure="SUM(sale_price)", filters=["status <> 'Cancelled'"],
+        sql="SELECT SUM(sale_price) AS revenue FROM order_items WHERE (status <> 'Cancelled')",
+        wrong_usage_examples=[
+            "SUM(sale_price) with no status filter — includes Cancelled items that never shipped, overstating revenue.",
+            "Summing from orders instead of order_items — theLook carries the money on the ITEM, so an order-grain sum "
+            "has no amount column to read."])
+    Q = "Why did revenue change between Q2 and Q3 2026? Break it down by product category, traffic source and age band"
+    # the statement as the run executed it (its CTEs shortened to the parts the check reads)
+    RUN = ("WITH base AS (SELECT oi.created_at < '2026-07-01' AS is_q2, oi.sale_price, COALESCE(u.traffic_source,"
+           "'Unknown') AS source FROM order_items oi LEFT JOIN users u ON oi.user_id=u.id WHERE oi.created_at >= "
+           "'2026-04-01' AND oi.created_at < '2026-10-01' AND oi.status <> 'Cancelled'), segments AS (SELECT source, "
+           "SUM(IF(is_q2,sale_price,0)) AS q2_revenue, SUM(IF(is_q2,0,sale_price)) AS q3_revenue FROM base GROUP BY 1) "
+           "SELECT *, 100*SAFE_DIVIDE(q3_revenue-q2_revenue,q2_revenue) AS change_pct FROM segments")
+
+    def test_the_runs_period_split_reads_used(self):
+        assert [v["status"] for v in check_metric_enforcement(self.Q, self.RUN, [self.REV])] == ["used"]
+
+    def test_a_case_when_split_reads_used(self):
+        sql = ("SELECT SUM(CASE WHEN created_at < '2026-07-01' THEN sale_price ELSE 0 END) AS q2, "
+               "SUM(CASE WHEN created_at >= '2026-07-01' THEN sale_price END) AS q3 FROM order_items "
+               "WHERE status <> 'Cancelled'")
+        assert check_metric_enforcement(self.Q, sql, [self.REV])[0]["status"] == "used"
+
+    def test_the_split_without_the_metrics_filter_still_departs(self):
+        sql = self.RUN.replace(" AND oi.status <> 'Cancelled'", "")
+        v = check_metric_enforcement(self.Q, sql, [self.REV])
+        assert v[0]["status"] == "drift" and "status <> 'Cancelled'" in v[0]["detail"]
+
+    def test_a_split_of_something_else_still_departs(self):
+        for sql in ("SELECT SUM(IF(is_q2, retail_price, 0)) FROM order_items WHERE status <> 'Cancelled'",
+                    "SELECT SUM(IF(is_q2, sale_price, 1)) FROM order_items WHERE status <> 'Cancelled'",
+                    "SELECT SUM(CASE WHEN is_q2 THEN sale_price ELSE cost END) FROM order_items WHERE status <> 'Cancelled'"):
+            assert check_metric_enforcement(self.Q, sql, [self.REV])[0]["status"] == "drift", sql
+
+    def test_the_table_the_metric_is_read_from_is_never_a_warned_form(self):
+        sql = "SELECT SUM(retail_price) FROM order_items WHERE status <> 'Cancelled'"
+        v = check_metric_enforcement(self.Q, sql, [self.REV])
+        assert v[0]["status"] == "drift" and "warning" not in v[0], v
+        assert v[0]["detail"] == "did not use the governed formula"
+        # a warned identifier the definition does not read is still named
+        warned = SimpleNamespace(**{**vars(self.REV), "wrong_usage_examples": ["Never sum line_total: it double counts."]})
+        v = check_metric_enforcement(self.Q, "SELECT SUM(line_total) FROM order_items", [warned])
+        assert v[0]["detail"] == "used a non-governed form (references line_total)"
+
+    def test_a_metric_that_is_itself_a_conditional_sum_is_found_as_written(self):
+        m = SimpleNamespace(**{**vars(self.REV), "name": "shipped_revenue", "label": "Shipped revenue", "filters": [],
+                               "measure": "SUM(CASE WHEN status = 'Shipped' THEN sale_price ELSE 0 END)"})
+        sql = "SELECT SUM(CASE WHEN status = 'Shipped' THEN sale_price ELSE 0 END) FROM order_items"
+        assert check_metric_enforcement("shipped revenue", sql, [m])[0]["status"] == "used"

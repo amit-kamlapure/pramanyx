@@ -187,7 +187,7 @@ describe("the doors", () => {
     const doors = owner();
     render(<ComposedDashboard spec={canvas()} cards={CARDS} host={host("final", "within")} doors={doors} images={{ ab12cd34ef56: PROMO }} />);
     const note = screen.getByTestId("dashboard-note");
-    fireEvent.click(within(note).getByRole("button", { name: "Take off this dashboard" }));
+    fireEvent.click(within(note).getByRole("button", { name: "Take it off this app" }));
     expect(doors.onTakeOff).toHaveBeenCalledWith("note-1");
 
     change(within(cellOf("c91b2002")).getByTestId("size-pick"), { target: { value: "hero" } });
@@ -207,7 +207,7 @@ describe("the doors", () => {
     render(<ComposedDashboard spec={canvas()} cards={CARDS} host={host("final", "within")} doors={READER} images={{ ab12cd34ef56: PROMO }} />);
     expect(screen.queryAllByTestId("resize-corner")).toEqual([]);
     expect(screen.queryAllByTestId("size-pick")).toEqual([]);
-    expect(within(screen.getByTestId("dashboard-note")).queryByRole("button", { name: "Take off this dashboard" })).toBeNull();
+    expect(within(screen.getByTestId("dashboard-note")).queryByRole("button", { name: "Take it off this app" })).toBeNull();
   });
 });
 

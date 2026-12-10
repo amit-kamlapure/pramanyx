@@ -62,7 +62,7 @@ export function FixItForm({
           className="w-full resize-none"
         />
       )}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="plain"
           size="xs"
@@ -81,8 +81,8 @@ export function FixItForm({
         >
           Cancel
         </Button>
-        <span className="aug-fs-xs text-zinc-600">
-          The next answer on this connection cites your correction.
+        <span className="aug-fs-xs text-zinc-600" style={{ flex: "1 1 240px", minWidth: 0 }}>
+          A later answer to this question on this connection applies it, and says so. Withdraw it under Memory › Yours.
         </span>
       </div>
     </div>

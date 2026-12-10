@@ -11,17 +11,22 @@ import type { FigureSource } from "@/components/brief/Brief";
 import { detectGranularity, fmtDate, normDateStr } from "@/lib/format";
 import { DATE_VALUE_RE } from "@/components/charts/columnRoles";
 
-const FROM_JOIN_RE = /\b(?:from|join)\s+([a-zA-Z_][\w.]*)/gi;
+const FROM_JOIN_RE = /\b(?:from|join)\s+`?([a-zA-Z_][\w.-]*)`?(\s*\()?/gi;
+/** A step of the statement itself: `name AS (`, or `name (a, b) AS (`. */
+const CTE_RE = /\b([a-zA-Z_]\w*)\s*(?:\([^()]*\)\s*)?as\s*\(/gi;
 
-/** Input tables referenced by a SQL string, in first-seen order (deduped, capped). */
+/** Input tables referenced by a SQL string, in first-seen order (deduped, capped). A step the statement names for
+ *  itself (a CTE) and a table function (`UNNEST(…)`) are not tables it read: the deep report's sources read
+ *  "order_items · inventory_items · users · base · UNNEST · segments" (the deep-analysis audit, 2026-12-10). */
 export function tablesInSql(sql: string | null | undefined): string[] {
   if (!sql) return [];
+  const steps = new Set([...sql.matchAll(CTE_RE)].map((m) => m[1].toLowerCase()));
   const seen: string[] = [];
   for (const m of sql.matchAll(FROM_JOIN_RE)) {
     const t = m[1];
-    // skip subquery aliases / CTE refs that aren't real tables (no dot, single word
-    // that reappears as an alias) — keep it simple: keep dotted names + bare identifiers.
-    if (t && !seen.includes(t)) seen.push(t);
+    if (!t || m[2] || steps.has(t.toLowerCase()) || /^(unnest|lateral|select)$/i.test(t)) continue;
+    const name = t.split(".").pop() ?? t;           // `thelook.order_items` and `order_items` are one table
+    if (!seen.includes(name)) seen.push(name);
   }
   return seen.slice(0, 6);
 }

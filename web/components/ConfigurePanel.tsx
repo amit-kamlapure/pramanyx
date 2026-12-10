@@ -5,7 +5,7 @@ import { SqlResultTable } from "@/components/AugTable";
 import { Button } from "@/components/ui/button";
 import { compactNumber, formatCount } from "@/lib/format";
 import { MetricsPanel } from "./MetricsPanel";
-import { useSchema } from "@/lib/schema-context";
+import { useRichSchema } from "@/lib/schema-context";
 import {
   updateCanvas,
   getCanvasInstructions,
@@ -39,6 +39,21 @@ interface SchemaTable {
 }
 
 const leaf = (s: string) => (s || "").split(".").pop()!.toLowerCase();
+
+/** Make an earlier version the canvas again (`POST /canvases/{id}/revert`) — the canvas's own door, which writes the
+ *  version to the live canvas and keeps it as a new version. A refusal's reason is thrown for the panel to say. */
+export async function revertCanvas(canvasId: string, toVersion: number): Promise<Canvas> {
+  const res = await fetch(`${getApiBase()}/canvases/${encodeURIComponent(canvasId)}/revert`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to_version: toVersion }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error((err as { detail?: string }).detail ?? `The revert was refused (HTTP ${res.status}).`);
+  }
+  return res.json();
+}
 
 // ── Shared tab bar ────────────────────────────────────────────────────────────
 
@@ -277,11 +292,16 @@ function DataTab({
    *  points at their real home instead of hosting an uploader that would imply they are. */
   onOpenDocuments?: () => void;
 }) {
-  const { schema } = useSchema();
+  // The canvas's OWN connection's tables — not the page's selected connection, which may be another one.
+  const { schema, loading: schemaLoading, error: schemaError } = useRichSchema(connId);
   const allTables: SchemaTable[] = (schema?.tables ?? []) as SchemaTable[];
   const [selected, setSelected] = useState<SchemaTable | null>(null);
   const [filter, setFilter] = useState("");
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // Nothing ticked is not a canvas: stored, an empty list means EVERY table (the "all" sentinel), so a Clear that saved
+  // it widened the canvas to all of them (audit 2026-12-08, R7a). An empty choice is shown and said, never saved.
+  const [noneChosen, setNoneChosen] = useState(false);
 
   const scope = canvas.scopes[0];
   const scopeTables = scope?.tables ?? [];
@@ -300,6 +320,9 @@ function DataTab({
 
   const persist = (next: Set<string>) => {
     if (!scope) return;
+    setSaveError(null);
+    if (next.size === 0) { setNoneChosen(true); return; }
+    setNoneChosen(false);
     const coversAll = allLeaves.length > 0 && allLeaves.every((l) => next.has(l));
     const tables = coversAll
       ? []                                   // all tables → store empty (means "all")
@@ -309,7 +332,7 @@ function DataTab({
       scopes: [{ connection_id: scope.connection_id, schema_name: scope.schema_name ?? null, tables }],
     })
       .then((updated) => onCanvasUpdate?.(updated))
-      .catch(() => {})
+      .catch((e) => setSaveError(`Not saved: ${e instanceof Error ? e.message : "the change did not reach the server"}. The canvas reads what it read before.`))
       .finally(() => setSaving(false));
   };
 
@@ -337,16 +360,23 @@ function DataTab({
   );
   const includedCount = allLeaves.filter((l) => included.has(l)).length;
   const isAll = includedCount === allLeaves.length && allLeaves.length > 0;
+  const savedReads = scopeTables.length === 0
+    ? "every table"
+    : `its ${scopeTables.length} saved table${scopeTables.length === 1 ? "" : "s"}`;
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
       {/* Scope note + filter */}
       <div className="px-3 pt-2 pb-3 shrink-0 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <p className="aug-fs-xs text-[var(--t3)]">
-            {isAll
-              ? "All tables included in this canvas."
-              : `${includedCount} of ${allTables.length} table${allTables.length === 1 ? "" : "s"} included.`}
+          <p className="aug-fs-xs text-[var(--t3)]" data-testid="canvas-scope-note">
+            {schemaLoading
+              ? "Reading the tables…"
+              : noneChosen
+                ? `No tables chosen — not saved. A canvas reads at least one table; it still reads ${savedReads}. Tick the tables it should read.`
+                : isAll
+                  ? "All tables included in this canvas."
+                  : `${includedCount} of ${allTables.length} table${allTables.length === 1 ? "" : "s"} included.`}
             {saving && <span className="text-[var(--t3)]"> · saving…</span>}
           </p>
           <div className="flex items-center gap-2 shrink-0">
@@ -367,6 +397,7 @@ function DataTab({
             </Button>
           </div>
         </div>
+        {saveError && <p className="aug-fs-xs" role="alert" style={{ color: "var(--red4)", margin: 0 }}>{saveError}</p>}
         <Input aria-label="Filter tables"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
@@ -430,7 +461,13 @@ function DataTab({
           <p className="aug-fs-sm text-[var(--t2)] p-4">No tables match &ldquo;{filter}&rdquo;.</p>
         )}
         {!filter && allTables.length === 0 && (
-          <p className="aug-fs-sm text-[var(--t2)] p-4">No tables available in this connection.</p>
+          <p className="aug-fs-sm text-[var(--t2)] p-4">
+            {schemaLoading
+              ? "Reading the tables…"
+              : schemaError
+                ? "The tables could not be read just now — the canvas keeps what it reads; open this tab again to retry."
+                : "No tables available in this connection."}
+          </p>
         )}
       </div>
     </div>
@@ -643,7 +680,9 @@ export function ConfigurePanel({ canvas, connections, onClose, onCanvasUpdate, o
           {tab === "versions" && (
             <div className="flex-1 overflow-auto p-4">
               <LifecyclePanel kind="canvas" naturalKey={`canvas:${canvas.id}`} connectionId={connectionId}
-                empty="No versions yet. Each change to its name, description, tables or pinned documents is kept as one." />
+                empty="No versions yet. Each change to its name, description, tables or pinned documents is kept as one."
+                applyVersion={async (version) => { onCanvasUpdate?.(await revertCanvas(canvas.id, version)); }}
+                appliesNote="A change to a canvas takes effect when it is made, so there is no draft to publish, and its answers always read live data, so there is nothing to freeze. Revert to makes that version the canvas again, kept as a new version." />
             </div>
           )}
           {tab === "artifacts" && (

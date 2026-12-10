@@ -388,7 +388,7 @@ class PramanyxClient:
         # The server's own fold, frame by frame — not a copy of it. This had a copy, and the copy kept the
         # first query's columns over every query's rows under the last query's SQL (receipt 2026-11-13).
         from pramanyx.custom_agents.reach import finish_fold, fold_frame, start_fold
-        acc = start_fold(agent_id, question)
+        acc = start_fold(agent_id, question, connection_id=body["connection_id"])
         async for ev in self._stream_sse("POST", "/ask", body, timeout=self.deep_timeout):
             fold_frame(acc, ev)
         acc = finish_fold(acc)
@@ -417,13 +417,18 @@ class PramanyxClient:
         """Drive ``/ask`` — the one door, where the router reads the question — to completion and fold the stream into
         one governed answer + its Trust Receipt. Until 2026-11-27 this drove ``/chat``: the bare question-to-SQL core,
         with no router, no tools and no subject, so the coworker's answer to a question was not the Ask panel's."""
+        # A question asked while the asker's own deep analysis runs is answered directly, never as a second deep run
+        # (2026-12-10: the coworker's "while the deep analysis runs, give a verified baseline" was taken deep by the
+        # router, 62bacf26 beside a027165c — two runs, and two reports, for one question the person asked). A person who
+        # wants another deep run asks for one (`deep_analysis`); the running one's report comes from `get_investigation`.
+        in_flight = await self._own_deep_run_in_flight(connection)
         body = {
             "question": question,
             "connection_id": connection,
             "canvas_id": canvas,
             "history": history or [],
             "session_id": "",
-            "depth": "auto",
+            "depth": "quick" if in_flight else "auto",
             "allow_clarify": False,
         }
         acc: dict[str, Any] = {
@@ -488,12 +493,29 @@ class PramanyxClient:
         if acc["error"] and acc["answer"] is None:
             raise PramanyxError(f"ask failed: {acc['error']}")
         acc["envelope"] = _envelope_of(acc, folder)
+        if in_flight:
+            acc["answered_directly_beside"] = in_flight
+            acc["message"] = (f"Answered directly: your deep analysis {in_flight} is still running, so this question was "
+                              f"not started as a second one. get_investigation('{in_flight}') returns its report.")
         if with_receipt and acc["investigation_id"] and acc["has_receipt"]:
             try:
                 acc["receipt"] = await self._get(f"/chat/{connection}/{acc['investigation_id']}/receipt")
             except PramanyxError:
                 acc["receipt"] = None
         return acc
+
+    async def _own_deep_run_in_flight(self, connection: str) -> str:
+        """The id of a deep analysis the asker started on this connection that is still running, or "". Read from the
+        asker's own newest runs (`GET /investigations?mine=1&kind=investigation`), as the coworker's card finds its running
+        run; a list that cannot be read is no run, and the question is routed as it always was."""
+        try:
+            rows = await self._get("/investigations", params={"mine": "true", "kind": "investigation", "limit": 20})
+        except PramanyxError:
+            return ""
+        for r in rows if isinstance(rows, list) else []:
+            if _running(r) and str(r.get("connection_id") or "") in ("", connection) and r.get("id"):
+                return str(r["id"])
+        return ""
 
     async def _drive_deep(self, body: dict, acc: dict, folder: Any) -> None:
         """Read a deep ``/ask`` stream, folding each frame into ``acc`` as it lands — so a caller that stops waiting
@@ -888,8 +910,9 @@ class PramanyxClient:
         of one of their memories, which is kept as history."""
         return await self._post("/me/memories", json_body={"text": text, **({"replaces": replaces} if replaces else {})})
 
-    async def my_memories(self, *, history: bool = False) -> dict:
-        return await self._get("/me/memories", params={"history": "true"} if history else None)
+    async def my_memories(self, *, history: bool = False, about: str = "") -> dict:
+        params = {**({"history": "true"} if history else {}), **({"about": about} if about.strip() else {})}
+        return await self._get("/me/memories", params=params or None)
 
     async def forget_for_me(self, memory_id: str) -> dict:
         from urllib.parse import quote
@@ -897,8 +920,16 @@ class PramanyxClient:
         return {"forgotten": memory_id}
 
     async def forget_everything_about_me(self) -> dict:
-        """Every memory and meaning of the person's own, deleted and read again to be sure none is left."""
-        return await self._delete("/me/memories")
+        """Every memory and meaning of the person's own, deleted and read again to be sure none is left. Two steps,
+        as the door asks: the confirmation it gives this person, then the erase that takes it back — the person's
+        Allow in the conversation is what stands between this tool being called and either step."""
+        from urllib.parse import quote
+        ask = await self._post("/me/memories/forget-everything/confirm", json_body={})
+        return await self._delete(f"/me/memories?confirm={quote(str(ask.get('confirm') or ''), safe='')}")
+
+    async def what_if(self, body: dict) -> dict:
+        """A what-if a person moves (`POST /record/what-if`): checked against the answers its figures came from."""
+        return await self._post("/record/what-if", json_body=body)
 
     async def search_my_drive(self, words: str, *, limit: int = 10) -> dict:
         """Files in the person's own Google Drive whose names hold the words (punch list 91): names and links only."""

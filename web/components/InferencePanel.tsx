@@ -22,7 +22,7 @@ import {
   type CacheProbeResult, type LlmAddedProvider, type LlmCapability, type LlmConfig, type LlmModelCatalog,
   type LlmTestReport, type UsageReport,
 } from "@/lib/api";
-import { Card, Chip, Figure, Figures, NeedsRow, NeedsYou, ONE_LINE, ROW, RULE, type Tone } from "@/components/clarity/kit";
+import { Card, Chip, Figure, Figures, MUTED, NeedsRow, ONE_LINE, ROW, RULE, ToActOn, type Tone } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
 import { formatCount } from "@/lib/format";
@@ -938,11 +938,14 @@ export function InferencePanel() {
             : "providers with a usable key"} />
       </Figures>
 
-      <NeedsYou testId="models-needs"
-        empty={usageFailed ? "Nothing needs you · prices not checked (the usage ledger could not be read)"
-          : "Nothing needs you · every role has a model and the provider a key"}>
-        {needs}
-      </NeedsYou>
+      {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
+          here they are with the buttons that settle them (audit R9). What could not be checked is still said. */}
+      <ToActOn testId="models-to-set-right" title="To set right">{needs}</ToActOn>
+      {usageFailed && (
+        <div className="aug-fs-sm" data-testid="models-prices-unchecked" style={MUTED}>
+          Prices not checked · the usage ledger could not be read
+        </div>
+      )}
 
       <Pair min={380}>
         <div id="models-provider" style={{ minWidth: 0 }}>

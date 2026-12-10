@@ -100,7 +100,7 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -356,11 +356,9 @@ def ensure_once(conn: Any, ensure: Callable[[Any], None]) -> bool:
         try:
             conn._ensured = done
         except AttributeError:
-            # A raw sqlite3.Connection rejects attributes. Nothing to memoize on, and
-            # nothing to gain — this connection was opened for this operation alone.
-            _count("ran")
-            ensure(conn)
-            return True
+            # A raw sqlite3.Connection rejects attributes: it was opened for this
+            # operation alone, so the memo is the FILE's, once per process (below).
+            return _ensure_once_per_file(conn, key, ensure)
     if key in done:
         _count("skipped")
         return False
@@ -369,6 +367,65 @@ def ensure_once(conn: Any, ensure: Callable[[Any], None]) -> bool:
     # Added only on success: a failed CREATE must not mark the schema as present.
     done.add(key)
     return True
+
+
+#: (database file, ensure key) → the file's fingerprint when that store's DDL last ran on it.
+#: Once per process per store: the 2026-12-08 audit read `store.schema_ddl.ran` at 44,835 in the
+#: thirteen minutes after a start — every SQLite store operation opens a fresh connection, so
+#: every one replayed its store's whole `CREATE TABLE IF NOT EXISTS` block and migration check.
+_FILE_DONE: dict[tuple[str, str], tuple[int, int, int, int]] = {}
+_FILE_LOCK = threading.Lock()
+
+
+def _file_fingerprint(conn: Any) -> Optional[tuple[str, tuple[int, int, int, int]]]:
+    """``(path, (device, inode, schema_version, user_version))`` of the file ``conn`` opened, or
+    None for a database with no file (``:memory:``, a temporary one) or one that cannot be read.
+
+    The DDL is idempotent and only ever ADDS, so having run it once on a file holds for as long as
+    the file is the same file with the same schema. Each part of the fingerprint is a way that stops
+    being true: the file deleted and made again (another inode); a table dropped or altered by
+    anyone, in any process (SQLite bumps ``schema_version`` on every schema change); a migration
+    stamped elsewhere (``user_version``). All of it is read from the file itself, so another process
+    changing the store is seen, never assumed away."""
+    try:
+        path = ""
+        for row in conn.execute("PRAGMA database_list").fetchall():
+            if row[1] == "main":
+                path = str(row[2] or "")
+        if not path:
+            return None
+        st = os.stat(path)
+        schema_version = int(conn.execute("PRAGMA schema_version").fetchone()[0])
+        user_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        return path, (st.st_dev, st.st_ino, schema_version, user_version)
+    except Exception:  # noqa: BLE001 — unreadable is "not known", and then the DDL runs as it always did
+        return None
+
+
+def _ensure_once_per_file(conn: Any, key: str, ensure: Callable[[Any], None]) -> bool:
+    """A SQLite store's DDL, run once per process per file — and again whenever the file's
+    fingerprint (`_file_fingerprint`) moved since it ran. True when ``ensure`` ran."""
+    seen = _file_fingerprint(conn)
+    if seen is not None:
+        with _FILE_LOCK:
+            if _FILE_DONE.get((seen[0], key)) == seen[1]:
+                _count("skipped")
+                return False
+    _count("ran")
+    ensure(conn)
+    # Read AFTER the DDL: it may itself have created tables (schema_version moves) or stamped a
+    # migration (user_version moves). Kept only on success, like the connection memo above.
+    after = _file_fingerprint(conn)
+    if after is not None:
+        with _FILE_LOCK:
+            _FILE_DONE[(after[0], key)] = after[1]
+    return True
+
+
+def forget_files() -> None:
+    """Forget every file's memo, so each store's DDL runs again on its next operation."""
+    with _FILE_LOCK:
+        _FILE_DONE.clear()
 
 
 def _count(outcome: str, prefix: str = "store.schema_ddl") -> None:

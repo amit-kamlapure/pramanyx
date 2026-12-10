@@ -6,6 +6,7 @@ import { PramanyxMark } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { fetchCoworkerDoor, mintCoworkerDelegation, startMyCoworker, type CoworkerDoor } from "@/lib/api";
+import { tabHidden } from "@/lib/whenShown";
 
 /**
  * The nine dots: the way from the app to the coworker, and the place a person learns there is one.
@@ -21,7 +22,9 @@ import { fetchCoworkerDoor, mintCoworkerDelegation, startMyCoworker, type Cowork
  * the person: a short-lived delegation the API mints for whoever is signed in here (`security/delegation.py`), so
  * what the coworker does for them is recorded under them, and reads only what they may read.
  */
-export type Carried = { connectionId?: string; theme?: string; back?: string; delegation?: string };
+export type Carried = { connectionId?: string; theme?: string; back?: string; delegation?: string;
+  /** A conversation of the app's to carry on there (audit R10, "Continue in coworker"): its id. */
+  chat?: string };
 
 /**
  * The address the dots open: the coworker's own entry page, with the coworker's access and what is carried in the
@@ -41,6 +44,7 @@ export function coworkerHref(url: string, carried: Carried): string {
     if (carried.connectionId) said.set("conn", carried.connectionId);
     if (carried.theme) said.set("theme", carried.theme);
     if (carried.back) said.set("back", carried.back);
+    if (carried.chat) said.set("chat", carried.chat);
     to.hash = said.toString();
     return to.toString();
   } catch {
@@ -77,7 +81,8 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
   // started after this page loaded was never offered, because the page had asked once and been told "none".
   useEffect(() => {
     look();
-    const again = window.setInterval(look, 30_000);
+    // Not from a tab in the background (R8): it looks again the moment it is shown.
+    const again = window.setInterval(() => { if (!tabHidden()) look(); }, 30_000);
     const back = () => { if (document.visibilityState === "visible") look(); };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("focus", look);

@@ -60,10 +60,45 @@ def _values(cond) -> tuple[Optional[str], list[str]]:
     return None, []
 
 
-def _named(value: str, question: str) -> bool:
+def value_named(value: str, question: str) -> bool:
+    """Whether the question names a condition's value: every word of it (three letters or more) is in the question, or
+    its stem is ("cancelled" for ``'Cancelled'``, "return" for ``'Returned'``)."""
     words = [w for w in re.split(r"[^a-z0-9]+", value.lower().replace("_", " ")) if len(w) >= 3]
     q = question.lower()
     return bool(words) and all(w in q or (w.endswith("ed") and w[:-2] in q) for w in words)
+
+
+#: "not returned", "excluding cancelled", "other than complete": a value the question names to leave it out.
+_LEFT_OUT = r"\b(?:not|non|excluding|exclude|except|without|other\s+than|besides|apart\s+from)\W+(?:\w+\W+){0,2}"
+
+
+def conditions_named(sql: str, question: str, dialect: str = "") -> list[tuple[str, list[str], str]]:
+    """The conditions of a statement that select what the question itself asks for — ``status = 'Returned'`` for "how
+    many order items were returned" — as ``(column, values, the condition as written)``. The same rule the part of a
+    whole is found by (`value_named`, a selecting condition on a column that is neither a time nor an identifier); a
+    value the question names only to leave out ("not returned") is not one. [] when the statement cannot be read."""
+    try:
+        import sqlglot
+        from sqlglot import exp
+        tree = sqlglot.parse_one(sql, read=dialect or None)
+    except Exception:  # noqa: BLE001 — a statement this reader cannot parse names nothing here
+        return []
+    q = " ".join(question.lower().split())
+    out: list[tuple[str, list[str], str]] = []
+    for sel in tree.find_all(exp.Select):
+        where = sel.args.get("where")
+        if where is None:
+            continue
+        for cond in _conjuncts(where.this):
+            col, vals = _values(cond)
+            if not col or _TIME.search(col) or _IDENT.search(col):
+                continue
+            named = [v for v in vals if value_named(v, question) and not any(
+                re.search(_LEFT_OUT + re.escape(w[:-2] if w.endswith("ed") and w not in q else w), q)
+                for w in re.split(r"[^a-z0-9]+", v.lower().replace("_", " ")) if len(w) >= 3)]
+            if named:
+                out.append((col, named, cond.sql(dialect=dialect or None)))
+    return out
 
 
 def whole_of(sql: str, question: str, dialect: str = "duckdb") -> Optional[Whole]:
@@ -87,7 +122,7 @@ def whole_of(sql: str, question: str, dialect: str = "duckdb") -> Optional[Whole
     keep, taken = [], []
     for cond in _conjuncts(where.this):
         col, vals = _values(cond)
-        if col and not _TIME.search(col) and not _IDENT.search(col) and any(_named(v, question) for v in vals):
+        if col and not _TIME.search(col) and not _IDENT.search(col) and any(value_named(v, question) for v in vals):
             taken.append(col)
         else:
             keep.append(cond)
@@ -116,9 +151,11 @@ def _number(v) -> Optional[float]:
 
 def share_said(part, whole_value, whole: Whole) -> str:
     """The sentence under the figure: "That is 4.0% of all 19,901 orders, every status included." — '' when the two
-    figures cannot make a share (no whole, a whole of zero, a part larger than its whole)."""
+    figures cannot make a share (no whole, a whole of zero, a part larger than its whole), and when the whole is no
+    larger than its part: another kept condition still picked the same rows (a period bound on `returned_at` for
+    "returned"), so the whole did not widen, and "100.0% of all 916" would say something false (audit 2026-12-10)."""
     p, w = _number(part), _number(whole_value)
-    if p is None or w is None or w <= 0 or p < 0 or p > w:
+    if p is None or w is None or w <= 0 or p < 0 or p >= w:
         return ""
     share = 100.0 * p / w
     pct = f"{share:.1f}%" if share >= 0.1 else "under 0.1%"

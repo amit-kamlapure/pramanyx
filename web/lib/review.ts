@@ -34,6 +34,8 @@ export interface Review {
   /** Sources that could not be read: what they hold is not in the list. */
   unread: string[];
   areas: ReviewArea[];
+  /** Served from a reading kept a moment ago (R8): when it was read, said; null when read just now. */
+  kept_said?: string | null;
 }
 
 export async function readReview(connectionId: string, area = ""): Promise<Review> {

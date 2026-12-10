@@ -229,9 +229,12 @@ def test_a_raising_dispatcher_becomes_a_failed_outcome_not_a_crashed_tick():
 
     run = run_automation(_automation(), now=NOW, probe=_probe(True), dispatch=dispatch,
                          sleeper=lambda s: None, rng=lambda: 0.0, persist=False)
-    assert run.outcome == "fired"
+    # The tick did not crash — and the run is not recorded as if it had worked: its one send did not arrive
+    # (2026-12-08; until then this read `fired`).
+    assert run.outcome == "failed"
     assert run.effects[0].status == "failed"
     assert "webhook exploded" in run.effects[0].message
+    assert "the delivery failed" in run.reason and "webhook exploded" in run.reason
 
 
 def test_retry_backoff_is_jittered():
@@ -330,13 +333,58 @@ def test_fallback_is_skipped_when_any_effect_executed():
     ({}, False, "not_fired"),
     ({}, True, "fired"),
 ])
-def test_every_tick_persists_exactly_one_run(kw, probe_fires, expected):
+def test_every_run_a_person_asked_for_persists_exactly_one_run(kw, probe_fires, expected):
     a = upsert_automation(_automation(conn_id=f"conn-persist-{expected}", **kw))
-    run_automation(a, now=NOW, probe=_probe(probe_fires), dispatch=_dispatch())
+    run_automation(a, now=NOW, probe=_probe(probe_fires), dispatch=_dispatch(), manual=True)
     runs = get_runs(automation_id=a.id)
     assert len(runs) == 1
     assert runs[0].outcome == expected
     assert runs[0].duration_ms >= 0
+
+
+@pytest.mark.parametrize("kw,probe_fires,expected", [
+    ({"enabled": False}, True, "gated"),
+    ({}, False, "not_fired"),
+])
+def test_a_heartbeat_tick_that_did_nothing_is_its_last_check_not_a_run(kw, probe_fires, expected):
+    """Audit R6 (2026-12-09): 4,995 of the newest 5,000 runs were per-minute `not_fired` ticks, and a failed run was
+    covered by the next minute's. A tick that does nothing is the automation's last check, overwritten; no run."""
+    from pramanyx.automations.store import last_check
+    a = upsert_automation(_automation(conn_id=f"conn-tick-{expected}", **kw))
+    for minute in range(3):
+        run = run_automation(a, now=NOW + timedelta(minutes=minute), probe=_probe(probe_fires), dispatch=_dispatch())
+        assert run.outcome == expected                # the caller is still told what the tick found
+    assert get_runs(automation_id=a.id) == []
+    check = last_check(a.id)
+    assert check is not None and check["outcome"] == expected
+    assert check["checked_at"].startswith((NOW + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M"))
+
+
+def test_a_tick_that_fired_is_a_run_and_a_quiet_tick_after_it_does_not_cover_it():
+    """The R2 note: a run's "● failed" was overwritten within a minute by the next `not_fired` row."""
+    from pramanyx.automations.store import get_automation
+    a = upsert_automation(_automation(conn_id="conn-tick-fired"))
+    run_automation(a, now=NOW, probe=_probe(True), dispatch=_dispatch())
+    run_automation(a, now=NOW + timedelta(minutes=1), probe=_probe(False), dispatch=_dispatch())
+    runs = get_runs(automation_id=a.id)
+    assert [r.outcome for r in runs] == ["fired"]
+    assert get_automation(a.id).last_status == "fired"
+
+
+def test_a_schedule_reads_its_last_check_as_its_last_time():
+    """A `schedule AND metric` chain whose metric did not hold at 09:00 waits for tomorrow's 09:00 — the last check is
+    "since last time", as the `not_fired` row was; without it the cron would read as due every minute after."""
+    from pramanyx.automations.engine import _schedule_fired
+    from pramanyx.automations.store import record_check
+    a = upsert_automation(_automation(conn_id="conn-tick-sched", conditions=[
+        Condition(kind="schedule", config={"cron": "0 9 * * *"})]))
+    cond = a.conditions[0]
+    nine = NOW.replace(hour=9, minute=0, second=30)
+    record_check(a.id, nine.isoformat().replace("+00:00", "Z"), "not_fired", "metric did not hold")
+    due, why = _schedule_fired(cond, a, nine + timedelta(minutes=5))
+    assert due is False, why
+    due, _ = _schedule_fired(cond, a, nine + timedelta(days=1, minutes=1))
+    assert due is True
 
 
 # ── the Wave-K joint: a write effect goes through the governed executor ──────────

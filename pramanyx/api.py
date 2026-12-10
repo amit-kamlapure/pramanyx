@@ -125,6 +125,13 @@ async def _lifespan(app: "FastAPI"):
     defined below — they are resolved at call time (startup), not import time.
     """
     # ── Startup ────────────────────────────────────────────────────────────────
+    # This machine only, unless an operator opened it AND sign-in is on (audit 2026-12-08, R1). Refused here, at
+    # the cause, so it holds however the server was started — a launcher says the same sentence before it starts.
+    from pramanyx.security import exposure
+    closed = exposure.refusal(exposure.bind_host())
+    if closed:
+        logger.error("refusing to start: %s", closed)
+        raise RuntimeError(closed)
     # Before anything, and before the state directory is claimed: a migrated install that still owes a tree's move
     # into its data home (`db.migrate.top_up`) does not serve — served, that tree would go on taking people's writes
     # outside every backup. The move happens in `pramanyx migrate-state`, with this process stopped.
@@ -149,6 +156,15 @@ async def _lifespan(app: "FastAPI"):
     unverifiable = identity_unverifiable()
     if unverifiable:
         logger.error("refusing every request: %s", unverifiable)
+    # The install's own keys for the model door and the clock's tick, made now if this is the first start — so
+    # neither door is ever without one (security/install_keys.py).
+    if not os.environ.get("VERCEL"):
+        try:
+            from pramanyx.security import install_keys
+            for _name in install_keys.ENV:
+                install_keys.get(_name)
+        except Exception as _exc:  # noqa: BLE001 — the doors make their key on first ask as well
+            logger.warning("the install's door keys could not be made at start (non-fatal): %s", _exc)
     await _register_agent_plugins()
     # Then: make contextvars (current job id + per-run metering) cross the
     # run_in_executor boundary, before any startup step dispatches into a thread.
@@ -505,6 +521,25 @@ class _TraceFlushMiddleware:
             telemetry.flush_traces()
 
 
+class _WriteGenerationMiddleware:
+    """Moves the write count (`kernel.write_generation`) when a request that can change something is done, so a
+    reading kept for speed (Discover's) is never served across a person's own change (R8, 2026-12-09)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        from pramanyx.kernel.write_generation import SAFE_METHODS, bump
+        if str(scope.get("method") or "GET").upper() in SAFE_METHODS:
+            return await self.app(scope, receive, send)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            bump()
+
+
 from pramanyx.rbac.agent_gate import enforce_agent_policy  # noqa: E402
 from pramanyx.rbac.deps import enforce_rbac  # noqa: E402
 
@@ -517,6 +552,7 @@ app.add_middleware(_WorkspaceContextMiddleware)
 app.add_middleware(_ClockMiddleware)
 app.add_middleware(_OntologyViewMiddleware)
 app.add_middleware(_TraceFlushMiddleware)
+app.add_middleware(_WriteGenerationMiddleware)
 
 
 class _RenamedPathMiddleware:
@@ -1294,6 +1330,10 @@ app.include_router(security.router)
 app.include_router(governance.router)
 app.include_router(discover.router)  # Discover — everything one may open, by Area (docs/DISCOVER_PLAN_2026-11-23.md)
 app.include_router(needs_you.router)  # Needs you — the Inbox over every queue that waits on a person (Atlas plan §7.8)
+from pramanyx.routers import schedules as schedules_router  # noqa: E402 — Schedules & alerts, one list (audit R9)
+app.include_router(schedules_router.router)
+from pramanyx.routers import invites as invites_router  # noqa: E402 — invite a colleague (audit R9)
+app.include_router(invites_router.router)
 app.include_router(access_requests_router.router)  # Ask for access — a refused canvas or sheet, its maker answers (C5)
 app.include_router(admin.router)  # VA-10 — the cross-user view (metadata only, §6.4)
 app.include_router(authcfg.router)  # VA-10 — how to authenticate (public; see _AUTH_EXEMPT)

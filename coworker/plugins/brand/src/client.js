@@ -64,10 +64,13 @@ body[data-ds-dark-theme] [class*="_sessionRow"][class*="_selected"] { background
 /* The sidebar is the frame's surface: told from the page by its fill, no line at its edge and no macOS tint over it. */
 body[data-ds-dark-theme] [class*="_sidebarCol"][class*="_sidebarCol"] { background: #1f272d !important; border-right: none !important; }
 body:not([data-ds-dark-theme]) [class*="_sidebarCol"][class*="_sidebarCol"] { border-right: none !important; }
-/* New conversation: a soft fill, not an outline — the platform's button at rest. */
-[class*="_newSession"][class*="_newSession"] { border-color: transparent !important; box-shadow: none !important; }
-body[data-ds-dark-theme] [class*="_newSession"][class*="_newSession"] { background: #27343e !important; }
-body[data-ds-dark-theme] [class*="_newSession"][class*="_newSession"]:hover { background: #2e3d49 !important; }
+/* New conversation: OUTLINED, the platform's action at rest since 2026-12-04 (the 11-20 soft fill is retired; audit R10,
+   2026-12-09: "a filled grey slab"). A fill only on hover. */
+[class*="_newSession"][class*="_newSession"] {
+  background: transparent !important; box-shadow: none !important;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent) !important;
+}
+[class*="_newSession"][class*="_newSession"]:hover { background: color-mix(in srgb, currentColor 8%, transparent) !important; }
 /* A badge is its tint and its words, no edge. */
 [class*="_previewBadge"] { border-color: transparent !important; }
 /* The conversation list is a list: its rows at 13 and their times at 11, as every list on the platform (2026-11-20; it
@@ -238,6 +241,16 @@ const WORDS = {
     "hero.headline": "Ask your data anything",
     "hero.preview": "Coworker",
     "placeholder.hero": "Ask anything about your data, / for commands, @ for conversations",
+    // inside a conversation too (audit R10, 2026-12-09): the shell's "@ files or sessions" offered file mentions, which
+    // are off here — only what works is said
+    "placeholder.default": "Ask a follow-up, / for commands and skills, @ for conversations",
+    "placeholder.unavailable": "This conversation is not available",
+  },
+  // While a turn runs, what it is said to be doing (audit R10): the shell's "Deep diving for 31s" was drawn over a memory
+  // written in a second. A turn is working; what it is working on is its latest row, above.
+  chat: {
+    "chat.deepDiving": "Working",
+    "chat.deepDivingFor": "Working for {duration} ···",
   },
   sidebar: {
     "session.new": "New conversation",

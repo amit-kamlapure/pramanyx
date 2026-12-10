@@ -1,9 +1,9 @@
 "use client";
 /**
  * Evals ▸ Suites — redone to `pramanyx-v2/CLARITY.md` (2026-10-13): four figures (suites, cases, how many passed in full
- * at their last run, how many never ran), then what needs a person — a suite whose last run fell or failed, a suite
- * never run — with Run on the row, then the suites as one line each (name · cases · what it runs as and where · its
- * last result). Authoring sits behind *New suite*, and a suite's cases, its run settings and Delete behind *Open*.
+ * at their last run, how many never ran), then the suites as one line each (name · cases · what it runs as and where ·
+ * its last result, with Run on the row). What waits on a person — a suite whose last run fell or failed, a suite never
+ * run — is in the one list since audit R9 (2026-12-09), each suite's own row says it here. Authoring sits behind *New suite*, and a suite's cases, its run settings and Delete behind *Open*.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -13,18 +13,23 @@ import {
   EvalRun,
   EvalRunSummary,
   EvalSuite,
+  Workspace,
   addEvalCases,
   createEvalSuite,
   deleteEvalCase,
   deleteEvalSuite,
   getConnections,
+  getWorkspaces,
   getEvalRuns,
   getEvalSuite,
   getEvalSuites,
   getEvaluators,
+  promoteEvalSuiteToTrusted,
   runEvalSuite,
 } from "@/lib/api";
 import type { EvalsLayer } from "@/components/EvalsWorkspace";
+import { workspaceOf } from "@/lib/otherWorkspaces";
+import { getActiveWorkspace } from "@/lib/workspace";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icon";
@@ -33,13 +38,14 @@ import { SelectField } from "@/components/ui/select";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  CARD, Chip, Empty, Figure, Figures, Tally, Label, MUTED, NeedsRow, NeedsYou, NUM, ONE_LINE, Page, ROW, RULE, type Tone,
+  CARD, Chip, Empty, Figure, Figures, Tally, Label, MUTED, NUM, ONE_LINE, Page, ROW, RULE, type Tone,
 } from "@/components/clarity/kit";
 import { formatCount } from "@/lib/format";
 import {
   bandOf, bandText, cellOf, day, floorOf, measuresConsistency, noteOf, passRate, plural, rate, runBlock, suiteState,
   targetWords, type RunState, type SuiteState,
 } from "@/lib/evalSummary";
+import { askConfirm } from "@/components/ui/confirm";
 
 type View = "list" | "detail";
 type Detail = EvalSuite & { cases: EvalCase[] };
@@ -66,6 +72,8 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
   /** Each suite's cases — null where the read failed, absent while it is being read. */
   const [cases, setCases] = useState<Record<string, EvalCase[] | null>>({});
   const [connections, setConnections] = useState<Connection[]>([]);
+  // The workspaces the person may open — so a suite on another workspace's connection says where it is (audit R11).
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [evaluators, setEvaluators] = useState<EvalEvaluator[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -88,14 +96,16 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [ss, cs, evs] = await Promise.all([
+      const [ss, cs, evs, ws] = await Promise.all([
         getEvalSuites(),
         getConnections().catch(() => [] as Connection[]),
         getEvaluators().then(r => r.evaluators).catch(() => [] as EvalEvaluator[]),
+        getWorkspaces().catch(() => [] as Workspace[]),
         readRuns(),
       ]);
       setSuites(ss);
       setConnections(cs);
+      setWorkspaces(ws);
       setEvaluators(evs);
       setReadFailed(null);
       setLoaded(true);
@@ -116,8 +126,11 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
 
   const connName = useCallback((id: string) => {
     if (!id) return "no connection";
-    return connections.find(c => c.id === id)?.name ?? "a connection no longer listed";
-  }, [connections]);
+    const here = connections.find(c => c.id === id)?.name;
+    if (here) return here;
+    const there = workspaceOf(id, getActiveWorkspace(), workspaces);
+    return there ? `a connection in the ${there} workspace` : "a connection no longer listed";
+  }, [connections, workspaces]);
 
   // ── Actions ──────────────────────────────────────────────────────────────────
 
@@ -166,7 +179,8 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
   }
 
   async function removeSuite(id: string) {
-    if (!confirm("Delete this suite and all its cases and runs?")) return;
+    if (!(await askConfirm({ title: "Delete this suite?", body: "Its cases and runs go with it. This cannot be undone.",
+      confirm: "Delete", destructive: true }))) return;
     try {
       await deleteEvalSuite(id);
       if (detail?.id === id) { setDetail(null); setView("list"); }
@@ -229,7 +243,7 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
   );
 }
 
-// ── The overview: figures, Needs you, the list ───────────────────────────────────
+// ── The overview: figures, the list ───────────────────────────────────
 
 function Overview({ suites, runs, cases, connName, running, ran, onNew, onOpen, onRun }: {
   suites: EvalSuite[];
@@ -269,34 +283,6 @@ function Overview({ suites, runs, cases, connName, running, ran, onNew, onOpen, 
       </Button>
     );
   };
-  const openButton = (s: EvalSuite) => <Button size="xs" variant="ghost" onClick={() => onOpen(s.id)}>Open</Button>;
-
-  const needs = runsRead ? suites.flatMap(s => {
-    const st = state[s.id];
-    const block = runBlock(s);
-    const where = [count(s), targetWords(s.target), s.connection_id ? connName(s.connection_id) : ""].filter(Boolean).join(" · ");
-    const actions = <>{block && <Chip title={block.why}>{block.chip}</Chip>}{runButton(s, "secondary")}{openButton(s)}</>;
-    if (!st.last) {
-      return [<NeedsRow key={`never-${s.id}`} testId="needs-never" title={`${s.name} has never run`}
-        detail={cut ? `${where} · no run among the latest ${formatCount(RUN_LIMIT)}` : where} actions={actions} />];
-    }
-    if (st.regressed) {
-      return [<NeedsRow key={`fell-${s.id}`} testId="needs-fell"
-        title={`${s.name} fell to ${rate(st.regressed.to)}`}
-        detail={`from ${rate(st.regressed.from)} the run before, same set-up · ${day(st.last.started_at)}`} actions={actions} />];
-    }
-    if (st.lastState === "failed") {
-      return [<NeedsRow key={`failed-${s.id}`} testId="needs-failed" title={`${s.name}: its last run failed`}
-        detail={`${day(st.last.started_at)}${noteOf(st.last) ? ` · ${noteOf(st.last)}` : " · no result came back"}`}
-        actions={actions} />];
-    }
-    if (st.lastState === "unfinished") {
-      return [<NeedsRow key={`stuck-${s.id}`} testId="needs-unfinished" title={`${s.name}: its last run never finished`}
-        detail={`marked running since ${day(st.last.started_at)}`} actions={actions} />];
-    }
-    return [];
-  }) : [];
-
   return (
     <>
       <Tally testId="suite-figures">
@@ -311,14 +297,13 @@ function Overview({ suites, runs, cases, connName, running, ran, onNew, onOpen, 
             ? "every last run passed every case" : `${measured.length - full.length} below 100% at their last run`} />
         <Figure label="Never run" testId="fig-never" value={runsRead ? formatCount(never.length) : "—"}
           tone={runsRead && never.length ? "amber" : undefined}
-          sub={!runsRead ? "runs could not be read" : never.length ? "no measurement yet" : "every suite has a result"} />
+          sub={!runsRead ? "runs could not be read" : never.length
+            ? (cut ? `no run among the latest ${formatCount(RUN_LIMIT)}` : "no measurement yet") : "every suite has a result"} />
       </Tally>
 
-      {runsRead ? (
-        <NeedsYou testId="suite-needs" empty="Nothing needs you · every suite has run, and none fell or failed at its last run">
-          {needs}
-        </NeedsYou>
-      ) : <Empty>{"Could not read the runs, so no suite's last result is known."}</Empty>}
+      {/* What waits on a person here — a suite never run, one whose last run fell, failed or never finished — is in the
+          one list (`waiting_pages/work.py`, audit R9); each suite's row below says it, with Run and Open. */}
+      {!runsRead && <Empty>{"Could not read the runs, so no suite's last result is known."}</Empty>}
 
       <section aria-label="Suites" data-testid="suite-list" style={CARD}>
         <Label right={<>
@@ -483,6 +468,25 @@ function SuiteDetail({ suite, runs, connName, evaluators, onBack, onChanged, onR
     }
   }
 
+  const [proposing, setProposing] = useState(false);
+  const [proposed, setProposed] = useState<string | null>(null);
+  async function propose() {
+    setProposing(true);
+    setError(null);
+    try {
+      const out = await promoteEvalSuiteToTrusted(suite.id);
+      setProposed(out.candidates === 0
+        ? "No case has passed every run at least twice yet — nothing was proposed."
+        : `Proposed ${formatCount(out.promoted)} of ${formatCount(out.candidates)} passing cases`
+          + (out.skipped_existing ? ` (${formatCount(out.skipped_existing)} already in the trusted queries)` : "")
+          + ". Each waits under Memory › Needs you for approval.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not propose trusted queries");
+    } finally {
+      setProposing(false);
+    }
+  }
+
   const s = st.last?.summary;
   return (
     <>
@@ -538,6 +542,19 @@ function SuiteDetail({ suite, runs, connName, evaluators, onBack, onChanged, onR
               </span>}
             </div>
             {summary && <RunSummaryView summary={summary} onViewRuns={onViewRuns} />}
+            {/* What a result feeds (2026-12-09): a case that passed every run, at least twice, can be proposed as a
+                trusted query — a person approves it under Memory before it reaches a prompt. */}
+            {suite.connection_id && (
+              <div style={{ ...ROW, marginTop: 10 }}>
+                <Button size="xs" variant="outline" disabled={proposing} data-testid="suite-propose-trusted" onClick={propose}
+                  title="Cases that passed in every run (at least two runs) are proposed as trusted queries — each waits under Memory for a person to approve">
+                  {proposing ? "Proposing…" : "Propose passing cases as trusted queries"}
+                </Button>
+                <span className="aug-fs-sm" role="status" data-testid="suite-propose-said" style={MUTED}>
+                  {proposed ?? "A case that passed every run, at least twice. Proposed, not approved: Memory › Needs you decides."}
+                </span>
+              </div>
+            )}
           </>
         )}
       </section>

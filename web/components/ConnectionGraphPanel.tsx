@@ -595,14 +595,14 @@ function AtRest({ graph, review, reviewError, audit, auditError, driftShown, onR
   const groups = groupReview(items);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18, padding: "12px 14px 14px" }}>
-      <section aria-label="Needs you" data-testid="graph-needs" data-waiting={items.length > 0 ? "true" : "false"}>
-        <Label tone={items.length ? "amber" : undefined}
-          right={review && items.length > 0 ? (review.truncated ? `${formatCount(items.length)} of ${formatCount(review.total_found)}` : formatCount(items.length)) : null}>
-          Needs you
+      {/* What this graph cannot vouch for is in the one list too (audit R9); here in the page's words, with its checks.
+          Drawn only when something waits, or when the queue could not be read — that is said, never left blank. */}
+      {(reviewError || items.length > 0) && (
+      <section aria-label="To check" data-testid="graph-needs">
+        <Label right={review && items.length > 0 ? (review.truncated ? `${formatCount(items.length)} of ${formatCount(review.total_found)}` : formatCount(items.length)) : null}>
+          To check
         </Label>
         {reviewError ? <ReadFailed what="what needs checking" error={reviewError} onRetry={onRetry} />
-          : !review ? <SkeletonRows rows={3} />
-          : items.length === 0 ? <Empty>Nothing to check — joins measured, tables connected and defined, no finding contested.</Empty>
           : groups.map((g, i) => {
             const first = g.items[0];
             if (g.items.length === 1) {
@@ -636,6 +636,7 @@ function AtRest({ graph, review, reviewError, audit, auditError, driftShown, onR
             );
           })}
       </section>
+      )}
 
       <section aria-label="How it is known">
         <Label right={audit ? countNoun(audit.totals.edges, "link") : null}>How it is known</Label>
@@ -930,15 +931,15 @@ function ReviewList({ review, error, graph, onRetry, onAsk, isTableNode, onOpenT
   // badge had.
   const waiting = !!review && review.total > 0;
   return (
-    <section aria-label="Needs you" style={CARD} data-testid="graph-review" data-waiting={waiting ? "true" : "false"}>
-      <Label tone={waiting ? "amber" : undefined}
+    <section aria-label="To check" style={CARD} data-testid="graph-review" data-waiting={waiting ? "true" : "false"}>
+      <Label
         right={review && review.total > 0 ? (
           <span title="Ranked by how much depends on each, never by a guessed severity.">
             {review.truncated ? `${formatCount(review.total)} of ${formatCount(review.total_found)}` : formatCount(review.total)}
             {" · most consequential first"}
           </span>
         ) : null}>
-        Needs you
+        To check
       </Label>
       {error ? <ReadFailed what="what this graph cannot vouch for" error={error} onRetry={onRetry} />
         : !review ? <SkeletonRows rows={4} />

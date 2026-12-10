@@ -180,3 +180,43 @@ test("a run handed the analysis already under way reads on as that run; one nami
   assert.equal(facts.stopped, false, "never drawn as stopped");
   assert.match(facts.why, /already being analysed/);
 });
+
+test("a running deep run's card lists the stages it has done, in the platform's words", async () => {
+  const { runningStages } = await import("../src/report.js");
+  const got = runningStages({ id: "r1", status: "running", progress: { steps: 2, running_for_s: 185,
+    stages: ["Set the baseline and looked for anomalies", "Ran a query · 26 rows", ""] } });
+  assert.deepEqual(got, { id: "r1", stages: ["Set the baseline and looked for anomalies", "Ran a query · 26 rows"],
+                          ran: "3m 05s", queued: false });
+  assert.equal(runningStages({ id: "r1", status: "complete", progress: {} }), null, "a run that landed is its report");
+  assert.deepEqual(runningStages({ id: "r2", status: "running", progress: { queued: true } }),
+                   { id: "r2", stages: [], ran: "", queued: true });
+});
+
+test("a run read back whole but cut short on its way still names its run, so its card reads it whole (2026-12-10)", () => {
+  // a027165c's record, read back complete by get_investigation, was too long for the page: the card found no run in it
+  // and the turn ended without that run's report
+  const record = { id: "a027165c", question: "Why did revenue change?", connection_id: "8233e4fd", status: "complete",
+                   kind: "investigation", report: { headline: "Revenue rose $63.3K", phases: [{ findings: [] }] } };
+  const whole = JSON.stringify(record, null, 2);
+  const got = reportOf(whole.slice(0, whole.indexOf('"report"')));
+  assert.equal(got.cut, true);
+  assert.equal(got.investigation_id, "a027165c");
+  assert.equal(reportFacts(got).id, "a027165c");
+  // an id deeper in some other result is not taken for the run's
+  assert.equal(reportOf('{\n  "question": "q", "rows": [{"id": "x1"}'), null);
+});
+
+test("a run that has landed is read at once, not after the first wait (2026-12-10)", async () => {
+  const { follow } = await import("../src/report.js");
+  const waits = [];
+  const seen = [];
+  follow("a027165c", {
+    read: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ status: "complete", report: {} }) }),
+    onLanded: (record) => seen.push(record), every: 10_000, firstIn: 0, forMs: 60_000, now: () => 0,
+    later: (fn, ms) => { waits.push(ms); fn(); return 1; }, cancel: () => {},
+    controller: () => ({ signal: { aborted: false }, abort() {} }),
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(waits, [0], "read once, straight away");
+  assert.equal(seen.length, 1);
+});

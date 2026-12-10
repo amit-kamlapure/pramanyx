@@ -63,6 +63,9 @@ import { AnswerRecheck } from "@/components/AnswerRecheck";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 
+/** How a finished turn's time is said: "Completed in" a turn that answered, "Stopped after" one that failed. */
+const endedIn = (turn: { status: string }) => (turn.status === "error" ? "Stopped after" : "Completed in");
+
 // Format a wall-clock duration for the "Completed in …" line.
 /** Open one built-in agent's page in Agent Ops — where its per-run budget is raised. The
  *  page shell follows the address on popstate, and the workspace reads `?agent=` once. */
@@ -439,10 +442,10 @@ export function SourcePanel({
                 variant="link"
                 size="xs"
                 onClick={() => openInQuery?.({ sql, mode: "sql" })}
-                title="Open this query in the Query Builder"
+                title="Open this query in the SQL Editor"
                 className="h-auto gap-1 px-0 aug-fs-xs text-blue-400 hover:text-blue-300"
               >
-                Explore with Query Builder
+                Open in the SQL Editor
                 <Icon name="next" size={16} />
               </Button>
             )}
@@ -658,7 +661,9 @@ function InlineAgentTrace({ turn, onShowSource }: { turn: ChatTurn; onShowSource
   const latest = turn.statusText || latestThought(traceState) || "Thinking…";
   const steps = traceState.investigationPhases?.length || (harness.on ? turn.converseSteps.length : 0) || 0;
   // The coworker's words for the work once it is done: how long it took, the steps one click away. No word for thinking.
-  const done = harness.on && turn.elapsedMs != null ? `Completed in ${formatElapsed(turn.elapsedMs)}` : harness.on ? "The work" : "Thought process";
+  // A run that failed did not complete: its time is how long it ran before it stopped (2026-12-10: "Completed in 12m 31s"
+  // sat over "Answer failed" on a deep analysis the model provider had refused).
+  const done = harness.on && turn.elapsedMs != null ? `${endedIn(turn)} ${formatElapsed(turn.elapsedMs)}` : harness.on ? "The work" : "Thought process";
 
   return (
     <div className="mb-4" role="group" aria-label={harness.on ? "The work" : "Thought process"}>
@@ -1151,7 +1156,7 @@ export function AnswerEvidence({
       {hasPlaybook && <PlaybookRefs refs={turn.playbookRefs} />}
 
       {hasElapsed && (
-        <p className="aug-text-xs text-zinc-500">Completed in {formatElapsed(turn.elapsedMs!)}</p>
+        <p className="aug-text-xs text-zinc-500">{endedIn(turn)} {formatElapsed(turn.elapsedMs!)}</p>
       )}
     </Fold>
   );

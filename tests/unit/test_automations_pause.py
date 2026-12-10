@@ -446,7 +446,9 @@ def test_the_heartbeat_resumes_a_run_no_surface_remembered_to_wake():
     # Nobody called resume_run. The run is still parked.
     assert get_run(parked.id).outcome == "paused"
     assert resume_parked_runs() >= 1
-    assert get_run(parked.id).outcome == "fired"
+    # Finished, by the real dispatcher — which holds no such Slack bot, so the chain's post did not arrive and the run
+    # says so (`failed`, 2026-12-08) instead of reading `fired`. What this test is about is that it is no longer parked.
+    assert get_run(parked.id).outcome == "failed"
 
 
 def test_the_sweep_leaves_a_run_that_is_still_waiting_alone():
@@ -469,7 +471,7 @@ def test_the_heartbeat_reports_what_it_resumed():
 
     counts = tick_once()
     assert counts["resumed"] >= 1
-    assert get_run(parked.id).outcome == "fired"
+    assert get_run(parked.id).outcome == "failed"      # resumed and finished; the real dispatcher has no such bot
 
 
 def test_the_inbox_never_imports_the_automation_engine():

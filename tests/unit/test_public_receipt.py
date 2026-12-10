@@ -49,7 +49,10 @@ def test_public_receipt_projection_surfaces_the_trust_signals():
     assert names == {"measure_grain": "flagged", "fan_out_defan": "validated_by"}
     assert "measure summed at the wrong grain" in pub["caveats"]   # a flagged guard → caveat
     assert pub["metrics"]["used"] == ["customer_count"]
-    assert pub["model"] == {"role": "coder", "id": "glm-5.2:cloud"}
+    # a receipt that recorded only the model SET says so, and never that it answered (R4, 2026-12-09)
+    assert pub["model"] == {"role": "coder", "id": "glm-5.2:cloud",
+                            "said": "Model set for this install: glm-5.2:cloud — the receipt did not record which "
+                                    "model answered."}
     assert pub["connection"]["dialect"] == "duckdb"
 
 

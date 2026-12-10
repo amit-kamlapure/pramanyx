@@ -670,6 +670,26 @@ def _reset_atlas_reading():
 
 
 @pytest.fixture(autouse=True)
+def _reset_kept_readings():
+    """Forget what R8 keeps between requests, between tests: Discover's every-kind reading (`discover.service.gather`,
+    keyed by person and connections — every test's "user:ana" on "c1" is another test's data) and each connection's
+    review queue (`routers.knowledge`), each connection's
+    listed schemas (`routers._shared.forget_schemas`), and what each keyed JSON store learnt on opening
+    (`util.json_store.forget_opened`)."""
+    from pramanyx.discover import service as _discover_service
+    from pramanyx.routers import _shared as _sh
+    from pramanyx.routers import knowledge as _knowledge
+    from pramanyx.util import json_store as _js
+    _discover_service.forget_kept()
+    _knowledge._REVIEW_KEPT.forget()
+    from pramanyx.routers import datasets as _datasets_router
+    _datasets_router._DATASETS_KEPT.forget()
+    _sh.forget_schemas()
+    _js.forget_opened()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_answers_read():
     """Forget the answers each thing was used in between tests (`discover.usage.answers_of`, read every five minutes):
     one test's journal is not the next one's."""

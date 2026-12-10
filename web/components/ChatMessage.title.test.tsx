@@ -19,4 +19,11 @@ describe("inferSourceTitle", () => {
     const rows = [["2018-08-01", 120], ["2018-08-02", 131], ["2018-08-03", 118]];
     expect(inferSourceTitle(columns, rows)).toBe("Daily Orders");
   });
+
+  it("names no grain over two periods compared (the deep-analysis audit, 2026-12-10: \"Daily Total by Segment\")", () => {
+    const columns = ["period_start", "segment", "total"];
+    const rows = [["2026-06-11", "paid_social", 41000], ["2026-09-10", "paid_social", 82500],
+                  ["2026-06-11", "organic", 30100], ["2026-09-10", "organic", 2700]];
+    expect(inferSourceTitle(columns, rows)).toBe("Total by Segment");
+  });
 });

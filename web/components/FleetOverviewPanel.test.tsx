@@ -14,7 +14,7 @@ import { Theme } from "@radix-ui/themes";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TraceFocus } from "@/components/FleetOverviewPanel";
-import type { FleetJob, FleetOverview, NeedsHumanRow } from "@/lib/api";
+import type { FleetJob, FleetOverview } from "@/lib/api";
 import { isBudgetStop, saidState } from "@/lib/runState";
 
 /** The trace index's filter to one deep run — the wire's own name for it. */
@@ -40,8 +40,11 @@ vi.mock("@/lib/api", async importOriginal => ({
   getActivityEvents: spy("getActivityEvents"),
   getTraces: spy("getTraces"),
   getTrace: spy("getTrace"),
-  // The run list and one run's phases, stubbed as `runs` and `phases`.
+  // The run list and one run's phases, stubbed as `runs` and `phases`; the deep runs are asked of the store by kind, and
+  // their total comes from the run list's counts (R7b).
   getInvestigationsList: spy("runs"),
+  getRunsPage: spy("runs"),
+  getRunCounts: spy("runCounts"),
   getInvestigationGraph: spy("phases"),
 }));
 
@@ -81,12 +84,6 @@ function overview(over: Partial<FleetOverview["tiles"]> = {}): FleetOverview {
     runners: [], window, edges: [], session_log_recording: true,
   };
 }
-
-const needs = (n: number): NeedsHumanRow[] => Array.from({ length: n }, (_, i) => ({
-  // An automation's approval carries its proposal, so it is decided on the row; a paused run opens its run.
-  source: i === 0 ? "automation_approval" : "paused_run", id: `r${i}`, title: `monitor:Units Sold watch: pause the feed ${i}?`,
-  connection_id: "c1", since: "2026-10-11T20:00:00Z", waiting_ms: 3_900_000, resolve: (i === 0 ? { proposal_id: "p1" } : {}) as Record<string, string>,
-}));
 
 const job = (over: Partial<FleetJob>): FleetJob => ({
   id: "j", kind: "exploration", state: "SUCCEEDED", conn_id: "c1", canvas_id: null, created_at: "2026-10-11T22:00:00Z",
@@ -129,7 +126,7 @@ const range = { key: "24h" as const, since: null, until: null };
 type Focus = TraceFocus | null;
 const mount = (connections: { id: string; name: string }[] = [], traceFocus: Focus = null) =>
   render(<Theme><FleetOverviewPanel range={range}
-    onBrush={() => {}} onClearBrush={() => {}} onOpenAttention={() => {}} connections={connections}
+    onBrush={() => {}} onClearBrush={() => {}} connections={connections}
     traceFocus={traceFocus} /></Theme>);
 
 beforeEach(() => {
@@ -145,6 +142,7 @@ beforeEach(() => {
   stubs.getTraces = () => Promise.resolve({ measured: true, recording: true, traces: [], total: 2_478, scanned_events: 4_000 });
   stubs.getTrace = () => Promise.resolve(null);
   stubs.runs = () => Promise.resolve([]);
+  stubs.runCounts = () => Promise.resolve({ runs: 0, deep: 0, chat: 0, questions: 0, unfinished: 0, running: 0, paused: 0, since: "" });
   stubs.phases = () => Promise.resolve(null);
   streams.length = 0;
 });
@@ -181,59 +179,15 @@ describe("the figures row", () => {
   });
 });
 
-describe("needs you", () => {
-  it("is one muted line on a plain card when nothing waits", async () => {
+describe("what needs a person", () => {
+  it("has no box of its own on the Overview: the one list and the Attention layer hold it (audit R9)", async () => {
+    let read = 0;
+    stubs.getNeedsHuman = () => { read += 1; return Promise.resolve({ count: 0, sources: {}, rows: [] }); };
     mount();
-    expect(await screen.findByText("Nothing waits on a person.")).toBeInTheDocument();
-    expect(screen.getByTestId("ao-needs")).toHaveAttribute("data-waiting", "false");
-  });
-
-  it("puts each row's buttons on the row, shows three and folds the rest into a count", async () => {
-    stubs.getNeedsHuman = () => Promise.resolve({ count: 5, sources: {}, rows: needs(5) });
-    mount();
-    const card = await screen.findByTestId("ao-needs");
-    await within(card).findByText("+2 more in Attention");
-    expect(card).toHaveAttribute("data-waiting", "true");
-    expect(card).toHaveTextContent("5 items waiting");
-    expect(within(card).getAllByRole("button", { name: "Accept" })).toHaveLength(1);
-    expect(within(card).getAllByRole("button", { name: "Open & resume" })).toHaveLength(2);
-    // the action key's name leads; its sentence is the muted line under it
-    expect(within(card).getAllByText("Units Sold watch")).toHaveLength(3);
-  });
-
-  it("accepts and rejects an automation's approval by its proposal id, never the row's own id", async () => {
-    stubs.getNeedsHuman = () => Promise.resolve({ count: 1, sources: {}, rows: needs(1) });
-    stubs.acceptProposal = () => Promise.resolve({});
-    stubs.rejectProposal = () => Promise.resolve(true);
-    mount();
-    const card = await screen.findByTestId("ao-needs");
-    fireEvent.click(await within(card).findByRole("button", { name: "Accept" }));
-    await vi.waitFor(() => expect(calls.acceptProposal).toHaveLength(1));
-    fireEvent.click(await within(card).findByRole("button", { name: "Reject" }));
-    await vi.waitFor(() => expect(calls.rejectProposal).toHaveLength(1));
-    // the row is "r0"; the inbox resolves the proposal it carries, "p1"
-    expect(calls.acceptProposal[0][0]).toBe("p1");
-    expect(calls.rejectProposal[0][0]).toBe("p1");
-  });
-
-  it("opens what each waiting row is about: a paused run itself, a broken automation, an alert in Attention", async () => {
-    const at = { since: "2026-10-11T20:00:00Z", waiting_ms: 60_000, connection_id: "c1" };
-    stubs.getNeedsHuman = () => Promise.resolve({ count: 3, sources: {}, rows: [
-      { ...at, source: "paused_run", id: "inv-7", title: "Why did revenue fall?", resolve: { feedback: "/investigations/inv-7/feedback" } },
-      { ...at, source: "automation_broken", id: "a9:broken", title: "Hourly pulse — cannot dispatch: unknown trigger",
-        resolve: { surface: "automation", automation_id: "a9", run_id: "r1" } },
-      { ...at, source: "agent_alert", id: "e1", title: "Error rate: crossed 40%", resolve: { ack: "/obs/agent-alerts/events/e1/ack" } },
-    ] as NeedsHumanRow[] });
-    const opened: string[] = [];
-    render(<Theme><FleetOverviewPanel range={range} onBrush={() => {}} onClearBrush={() => {}} connections={[]}
-      traceFocus={null} onOpenInvestigation={id => opened.push(`run ${id}`)}
-      onOpenAutomation={id => opened.push(`automation ${id}`)} onOpenAttention={() => opened.push("attention")} /></Theme>);
-    const card = await screen.findByTestId("ao-needs");
-    fireEvent.click(await within(card).findByRole("button", { name: "Open & resume" }));
-    fireEvent.click(within(card).getByRole("button", { name: "Open automation" }));
-    fireEvent.click(within(card).getByRole("button", { name: "Open in Attention" }));
-    // the paused run's own id — "Open & resume" read an id the API never sends and only ever opened Attention
-    expect(opened).toEqual(["run inv-7", "automation a9", "attention"]);
+    await screen.findByTestId("ao-fig-runs");
+    expect(screen.queryByTestId("ao-needs")).toBeNull();
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
+    expect(read).toBe(0);
   });
 });
 
@@ -436,6 +390,16 @@ describe("the deep runs, by their question", () => {
     await vi.waitFor(() => expect(calls.getTrace?.[0]?.[0]).toBe("f7a6d188"));
     // The log holds none under that id either: said, not "select a trace".
     expect(await within(row).findByText("The log holds no trace under this id.")).toBeInTheDocument();
+  });
+
+  it("asks the store for deep runs and says the page is the newest of all of them (R7b: it showed 2 of 580)", async () => {
+    stubs.runs = () => Promise.resolve([deepRun("f7a6d188", "What is causing delivery delays?", "2026-10-10T08:21:22Z")]);
+    stubs.runCounts = () => Promise.resolve({ runs: 1930, deep: 580, chat: 1350, questions: 300, unfinished: 84, running: 0,
+      paused: 0, since: "" });
+    mount();
+    const card = await screen.findByTestId("ao-deep-runs");
+    expect(await within(card).findByTestId("ao-deep-runs-window")).toHaveTextContent("the newest 1 of 580 deep runs");
+    expect((calls.runs ?? []).at(-1)?.[1]).toEqual({ kind: (await import("@/lib/api")).DEEP_RUN_KIND });
   });
 
   it("says a failed read of the deep runs, never that there are none", async () => {

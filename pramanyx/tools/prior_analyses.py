@@ -3,9 +3,12 @@
 Written from:
   - the ``investigation_index`` ingestion sink (agent/bootstrap.py) when a deep run completes;
   - :func:`index_answer` when a quick answer's envelope is filed (routers/investigations.py ``_fold_envelope``).
-Read from:
-  - pramanyx.agent.nodes — past findings for planning, examples for each hypothesis's SQL;
-  - the quick path's ``_sqlex`` and the grounding receipt — examples for the question's SQL.
+Read from (2026-12-09 — until then NO prompt read it, whatever this said: 897 examples and 570 investigations
+were indexed on the live install and shown only on ``GET /ask/context``):
+  - the quick answer's SQL writer, through the one context builder (`agent/grounding.sql_examples` →
+    :func:`accepted_examples`): the queries of answers a person said were right, each cited on the answer's receipt;
+  - the statement miner (`sql/query_log_miner`) and the History page's "indexed" mark (the investigations collection).
+The investigation "cache hit" reader (`find_similar_investigation`) had no caller and is gone.
 
 PENDING item 24 (the ML review's point 2, at answer time): this memory is the self-improving loop that exists without
 training, and it learned from almost nothing — only deep runs wrote to it, never a quick answer or a chat turn; a
@@ -26,49 +29,6 @@ logger = logging.getLogger(__name__)
 
 INVESTIGATIONS_COLLECTION = "pramanyx_investigations"
 SQL_EXAMPLES_COLLECTION   = "pramanyx_sql_examples"
-_CACHE_SCORE = 0.88     # minimum score to short-circuit and return prior result directly
-
-
-# ── Temporal entity guard ─────────────────────────────────────────────────────
-# Prevents returning a cached investigation about January when the user asked
-# about February, or a Q3 investigation when the question concerns Q1.
-
-_MONTH_RE = re.compile(
-    r'\b(january|february|march|april|may|june|july|august|september|october|november|december'
-    r'|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b'
-    r'[\s\-]?(\d{4})?',
-    re.IGNORECASE,
-)
-_QUARTER_RE = re.compile(r'\b(q[1-4])\s*(\d{4})?\b', re.IGNORECASE)
-_YEAR_RE    = re.compile(r'\b(20\d{2})\b')
-
-
-def _temporal_tokens(text: str) -> set[str]:
-    """Extract normalised temporal tokens (month abbreviations, quarters, years)."""
-    tokens: set[str] = set()
-    for m in _MONTH_RE.finditer(text):
-        tokens.add(m.group(1).lower()[:3])          # "feb", "jan", …
-        if m.group(2):
-            tokens.add(m.group(2))                   # year alongside month
-    for m in _QUARTER_RE.finditer(text):
-        tokens.add(m.group(1).lower())               # "q1", "q3", …
-        if m.group(2):
-            tokens.add(m.group(2))
-    for m in _YEAR_RE.finditer(text):
-        tokens.add(m.group(1))
-    return tokens
-
-
-def _temporal_compatible(q_new: str, q_cached: str) -> bool:
-    """
-    Return False when both questions reference specific time periods that don't overlap.
-    If either question has no temporal tokens, we assume compatible (conservative).
-    """
-    t_new    = _temporal_tokens(q_new)
-    t_cached = _temporal_tokens(q_cached)
-    if not t_new or not t_cached:
-        return True
-    return bool(t_new & t_cached)
 
 
 # ── Saying so — an unreachable memory is never "nothing similar" ──────────────
@@ -120,6 +80,12 @@ def _overruled(connection_id: str = "") -> tuple[set[str], set[str]]:
     be read: every caller fails CLOSED — memory that cannot be checked is not written or served."""
     from pramanyx.feedback.verdicts import overruled
     return overruled(connection_id)
+
+
+def same_query(sql: str) -> str:
+    """One query however it was written down (`_same_query_key`) — what "the statement changed" is judged by where a
+    correction is applied (`routers/investigations`)."""
+    return _same_query_key(sql)
 
 
 def _same_query_key(sql: str) -> str:
@@ -192,45 +158,6 @@ def _index(inv_id: str, question: str, headline: str, key_findings: list[str], c
             "connection_id": connection_id,
         },
     }])
-
-
-# ── Cache hit check ──────────────────────────────────────────────────────────
-
-def find_similar_investigation(question: str, connection_id: str = "") -> tuple[str, float] | None:
-    """
-    Return (inv_id, score) if a past investigation is similar enough to short-circuit.
-    Returns None if Qdrant is unavailable or no hit above _CACHE_SCORE.
-    Scoped to connection_id when provided — same question on a different DB won't match.
-    An investigation a person has since rejected or corrected is never served as a cached answer.
-    """
-    try:
-        return _find_similar(question, connection_id)
-    except Exception as exc:  # noqa: BLE001 — a miss, said: the run investigates afresh
-        _said(exc, "the investigation cache was not searched", "prior_analyses.search_failed")
-        return None
-
-
-def _find_similar(question: str, connection_id: str) -> tuple[str, float] | None:
-    from pramanyx.semantic.vector_store import search
-
-    _backend_or_raise()
-    vector = _embed([question])[0]
-    query_filter = _connection_filter(connection_id)
-    # Fetch a few candidates so we can apply the temporal guard and still find a hit
-    hits = search(INVESTIGATIONS_COLLECTION, vector, top_k=3, query_filter=query_filter)
-    if not hits:
-        return None
-    overruled = _overruled(connection_id)[0]
-    for hit in hits:
-        if hit["score"] < _CACHE_SCORE:
-            break  # sorted descending — no point checking further
-        if hit["payload"].get("inv_id") in overruled:
-            continue  # a person said this one was wrong
-        cached_q = hit["payload"].get("question", "")
-        if not _temporal_compatible(question, cached_q):
-            continue  # period mismatch — skip this candidate
-        return hit["payload"]["inv_id"], hit["score"]
-    return None
 
 
 # ── SQL examples — (question, SQL) pairs from successful past executions ──────
@@ -345,7 +272,7 @@ def search_sql_examples(
     connection_id: str = "",
     top_k: int = 3,
 ) -> str:
-    """Return a formatted few-shot block of validated SQL examples for this question.
+    """Return a formatted few-shot block of accepted SQL examples for this question.
 
     Returns an empty string when the memory is unreachable or has no match above the score threshold —
     safe to inject directly into any prompt. Unreachable is SAID, though never into the prompt: counted, logged, and
@@ -358,48 +285,102 @@ def search_sql_examples_checked(question: str, connection_id: str = "", top_k: i
 
     ``note`` is "" when the search ran, hits or not: an empty block then means nothing similar was remembered, and
     only then."""
+    block, note, _used = accepted_examples(question, connection_id, top_k)
+    return block, note
+
+
+def accepted_examples(question: str, connection_id: str = "", top_k: int = 2) -> tuple[str, str, list[dict]]:
+    """``(block, note, used)`` — the examples a SQL writer is shown for ``question``, and each one's provenance.
+
+    Only a query from an answer a PERSON SAID WAS RIGHT is an example (2026-12-09): its latest standing verdict is
+    ``accept`` (`verdicts.accepted`). Until then this memory held every clean query any run had issued — 897 on the
+    live install — and no prompt read it. An unjudged query stays remembered and unread; a 👍 is what makes it an
+    example, a 👎 or a withdrawn 👍 what stops it being one.
+
+    ``used`` is what the answer's receipt cites: ``{inv_id, question, score, verdict_id, by, at, why}``."""
     try:
-        return _search_sql_examples(question, connection_id, top_k), ""
+        return _accepted_examples(question, connection_id, top_k)
     except Exception as exc:  # noqa: BLE001
         return "", "past SQL was not searched: " + _said(exc, "past SQL was not searched",
-                                                         "prior_analyses.search_failed")
+                                                         "prior_analyses.search_failed"), []
 
 
 def _search_sql_examples(question: str, connection_id: str, top_k: int) -> str:
+    return _accepted_examples(question, connection_id, top_k)[0]
+
+
+def _accepted_examples(question: str, connection_id: str, top_k: int) -> tuple[str, str, list[dict]]:
+    from pramanyx.feedback.verdicts import accepted
     from pramanyx.semantic.vector_store import search
 
+    said_right = accepted(connection_id)
+    if not said_right:
+        return "", "", []                 # nothing a person accepted: nothing to search for
     _backend_or_raise()
     vector = _embed([question])[0]
     query_filter = _connection_filter(connection_id)
-    # Over-fetch: the tombstone below may refuse some of the nearest
-    hits = search(SQL_EXAMPLES_COLLECTION, vector, top_k=max(top_k * 3, 9), query_filter=query_filter)
+    # Over-fetch: most of the nearest are unjudged, and the tombstone below may refuse some
+    hits = search(SQL_EXAMPLES_COLLECTION, vector, top_k=max(top_k * 12, 40), query_filter=query_filter)
     answers, queries = _overruled(connection_id)
 
     examples: list[str] = []
+    used: list[dict] = []
     shown: set[str] = set()
     for hit in hits:
         p = hit["payload"]
-        if (hit["score"] < _SQL_EXAMPLES_MIN_SCORE or p.get("inv_id") in answers
+        verdict = said_right.get(p.get("inv_id") or "")
+        if (verdict is None or hit["score"] < _SQL_EXAMPLES_MIN_SCORE or p.get("inv_id") in answers
                 or _sql_key(p.get("sql", "")) in queries):
             continue
         same = _same_query_key(p.get("sql", ""))
         if same in shown:
             continue
         shown.add(same)
-        examples.append(
-            f"Q: {p['question']}\nSQL:\n{p['sql']}"
-        )
+        who = str(verdict.get("judged_by") or "").removeprefix("user:") or "a person"
+        when = str(verdict.get("created_at") or "")[:10]
+        examples.append(f"Q: {p['question']}\nSQL:\n{p['sql']}")
+        used.append({"inv_id": p.get("inv_id") or "", "question": p.get("question") or "",
+                     "score": round(float(hit["score"]), 3), "verdict_id": verdict.get("id"), "by": who, "at": when,
+                     "why": (f"a similar question (similarity {float(hit['score']):.2f}) whose answer "
+                             f"{who} said was right on {when}")})
         if len(examples) == top_k:
             break
 
     if not examples:
-        return ""
+        return "", "", []
 
-    lines = ["SCHEMA-SPECIFIC SQL EXAMPLES (previously validated on this database — follow their table/column naming and join style):"]
+    lines = ["SQL EXAMPLES FROM THIS DATABASE — each answered a similar question and a person said the answer was "
+             "right. Follow their table and column naming, their joins and their filters where the question is the "
+             "same kind; they are examples, not this question's answer:"]
     for i, ex in enumerate(examples, 1):
         lines.append(f"\n-- Example {i}\n{ex}")
     lines.append("")
-    return "\n".join(lines)
+    return "\n".join(lines), "", used
+
+
+def remember_accepted(inv_id: str) -> bool:
+    """A person said this answer was right: its query is remembered as an example whatever its guards said (their
+    word outranks a guard's doubt), so the 👍 itself is what makes it one. True when it is in memory afterwards.
+    Chat answers only — a deep run's queries were remembered when it ran."""
+    if not inv_id:
+        return False
+    try:
+        from pramanyx.agent.followup import is_followup
+        from pramanyx.db.history import get_chat_answer
+        answer = get_chat_answer(inv_id)
+        if not answer:
+            return False
+        report = answer.get("report") or {}
+        question, sql = str(answer.get("question") or "").strip(), str(report.get("sql") or "").strip()
+        rows = report.get("rows") or []
+        if not (question and sql and rows) or is_followup(question):
+            return False
+        return _index_sql_examples(inv_id, question, [{"sql": sql, "row_count": len(rows),
+                                                       "columns": report.get("columns") or []}],
+                                   str(answer.get("connection_id") or ""), []) > 0
+    except Exception as exc:  # noqa: BLE001
+        _said(exc, "an accepted answer was not remembered as an example", "prior_analyses.index_failed")
+        return False
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

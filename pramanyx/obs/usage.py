@@ -350,9 +350,16 @@ class UsageReport:
     refused_calls: int = 0
     #: axis → how many calls carried no value for it. The honest half of the report.
     unattributed: dict[str, int] = field(default_factory=dict)
+    #: The window the read covered (audit R11, 2026-12-10): how many log events it read, whether that was all of them
+    #: (``complete``) or the newest ``scanned`` only, and the oldest event's time — so a page says "since 2 Dec", never
+    #: "all time" over a window that slides (Spend read 762 → 742 calls of one model in 20 minutes, no new calls).
+    scanned: int = 0
+    complete: bool = True
+    since: str = ""
 
     def to_dict(self) -> dict:
         return {"axes": list(self.axes), "total_calls": self.total_calls, "refused_calls": self.refused_calls,
+                "scanned": self.scanned, "complete": self.complete, "since": self.since,
                 "rows": [r.to_dict() for r in self.rows],
                 "unattributed": dict(self.unattributed),
                 "coverage": {
@@ -487,8 +494,14 @@ def usage_report(
     """Read the session log and roll it up — the store-backed convenience wrapper."""
     from pramanyx.kernel.ledger import Ledger
 
-    rows = Ledger.default().session_events(kind=LLM_CALL, org_id=org_id, limit=scan)
-    return rollup(rows, axes=axes)
+    rows = list(Ledger.default().session_events(kind=LLM_CALL, org_id=org_id, limit=scan))
+    report = rollup(rows, axes=axes)
+    # The read is the newest ``scan`` events: a full page means older ones may exist, and the window starts at the
+    # oldest event read — said, never called "all time".
+    report.scanned = len(rows)
+    report.complete = len(rows) < scan
+    report.since = min((str(r.get("at") or "") for r in rows if r.get("at")), default="")
+    return report
 
 
 #: Copy-pasteable cost SQL against our own session log, for an operator who would rather

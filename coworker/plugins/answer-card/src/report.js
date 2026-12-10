@@ -16,7 +16,11 @@ export function reportOf(text) {
     const m = new RegExp(`"${name}":\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(String(text || ""));
     return m ? m[1] : "";
   };
-  const investigation = field("investigation_id");
+  // a `deep_analysis` result names its run `investigation_id`; the run read back (`get_investigation`) is the record,
+  // whose first key is its `id` — a finished run's record is the longest result there is, and was the one most often cut
+  // (2026-12-10: a027165c read back whole drew nothing at the end of its turn)
+  const record = /^\s*\{\s*"id":\s*"([^"\\]+)"/.exec(String(text || ""));
+  const investigation = field("investigation_id") || (record ? record[1] : "");
   return investigation ? { investigation_id: investigation, connection: field("connection"), question: field("question"), cut: true,
                            envelope: envelopeIn(text) } : null;
 }
@@ -110,7 +114,7 @@ export function handedTo(record) {
  *  sign in again, the platform restarting) is read again. A run handed the analysis of its question already under way
  *  reads on as that run, which answers it (a few hops at most). `read(id, signal)` answers like `fetch`; the clock and the timers are passed in, so this is tested
  *  without a page. */
-export function follow(id, { read, onLanded, every = FOLLOW_EVERY_MS, forMs = FOLLOW_FOR_MS, now = () => Date.now(),
+export function follow(id, { read, onLanded, every = FOLLOW_EVERY_MS, firstIn = every, forMs = FOLLOW_FOR_MS, now = () => Date.now(),
                              later = setTimeout, cancel = clearTimeout, controller = () => new AbortController() }) {
   let live = true;
   let timer = null;
@@ -137,6 +141,21 @@ export function follow(id, { read, onLanded, every = FOLLOW_EVERY_MS, forMs = FO
       })
       .catch(() => again());
   }
-  timer = later(tick, every);
+  // `firstIn` 0 reads at once: a card drawn at the end of a turn whose run has already landed says what it found then,
+  // not "still running" for the first ten seconds
+  timer = later(tick, firstIn);
   return () => { live = false; cancel(timer); abort?.abort(); };
+}
+
+/** A deep run still going, as its card shows it while it runs (2026-12-10: the coworker drew "Asking: <question>" and
+ *  nothing else for the whole of a ten-minute run): the stages it has done, in the platform's words
+ *  (`agent/progress.step_said`), how long it has run, and whether it waits for a slot — or null for a run not running. */
+export function runningStages(record) {
+  if (!record || !["running", "pending", "started", "queued"].includes(String(record.status || ""))) return null;
+  const p = record.progress && typeof record.progress === "object" ? record.progress : {};
+  const stages = (Array.isArray(p.stages) ? p.stages : []).map((s) => String(s || "").trim()).filter(Boolean);
+  const secs = Number(p.running_for_s);
+  const ran = Number.isFinite(secs) && secs > 0
+    ? (secs < 60 ? `${Math.round(secs)}s` : `${Math.floor(secs / 60)}m ${String(Math.round(secs % 60)).padStart(2, "0")}s`) : "";
+  return { id: String(record.id || ""), stages, ran, queued: Boolean(p.queued) };
 }

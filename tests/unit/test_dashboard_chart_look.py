@@ -37,7 +37,7 @@ def _propose(c, shown=None, viz=None):
 def test_only_the_settings_named_change_and_each_is_said_as_a_line(chart):
     p = _propose(chart, shown={"split": "priority"}, viz={"lineWidth": 4, "lineShape": "smooth"})
     assert p.kind == "chart_look" and p.status == "pending"
-    assert p.detail["lines"] == ["Coloured by: none → priority", "Line width: 2 → 4", "Line shape: none → smooth"]
+    assert p.detail["lines"] == ["Coloured by: none → priority", "Line width: 2 → 4", "Line shape: none → Smooth"]
     assert p.params["shown"]["x"] == "day" and p.params["shown"]["split"] == "priority"     # the rest stay
     assert p.params["viz"] == {"lineWidth": 4, "lineShape": "smooth"}
     # nothing is drawn differently until the person allows it
@@ -142,3 +142,14 @@ def test_a_stand_in_for_what_no_setting_does_says_so_and_a_change_as_asked_does_
 def _pending(chart):
     from pramanyx.actions.inbox import list_proposals
     return [p for p in list_proposals(status="pending") if p.kind == "chart_look" and p.params.get("card") == chart.card.id]
+
+
+def test_a_staged_change_reads_in_the_editors_words_not_the_stored_values():
+    """Audit 2026-12-08, B12: the staged change read "Parts: stacked → side_by_side" — the stored values, not the words
+    the chart editor's own controls say."""
+    from pramanyx.dashboards.chart_look import lines_of
+
+    before = {"shown": {"as": "bar", "bucket": "month", "segments": "stacked"}, "viz": {"orient": "vertical"}}
+    after = {"shown": {"as": "line", "bucket": "year", "segments": "side_by_side"}, "viz": {"orient": "horizontal"}}
+    assert lines_of(before, after) == ["Drawn as: Bar → Line", "Counted by: Month → Year", "Parts: Stacked → Side by side",
+                                       "Bars run: Vertical → Horizontal"]

@@ -368,6 +368,12 @@ def retire_if_ended(automation, run) -> bool:
     if stored is None or not stored.enabled:
         return False
     set_automation_enabled(str(automation.id), False)
+    # Said once, on a run: a tick that did nothing is no run (audit R6), but the tick that switched a schedule off did
+    # something, and it is the one row that says why.
+    from pramanyx.automations.engine import QUIET_TICKS
+    from pramanyx.automations.store import append_run, get_run
+    if run.outcome in QUIET_TICKS and get_run(run.id) is None:
+        append_run(run.model_copy(update={"reason": f"{run.reason} — switched off: {why}"}))
     logger.info("automation %s (%s) ended and was switched off: %s", automation.id, automation.name, why)
     return True
 

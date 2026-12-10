@@ -336,3 +336,26 @@ describe("the run's handle", () => {
     expect(meta({ question: "Why?" })).toEqual([{ question: "Why?" }]);
   });
 });
+
+describe("the run's own time", () => {
+  // 2026-12-10: a page that joined a finished run timed the replay — "Completed in 177ms" over "Answered at the time
+  // limit (170 s of 120 s)". The server measures the run and says it with the envelope; it rides as message metadata.
+  const took = (chunks: { type: string }[]) => chunks.filter((c) => c.type === "message-metadata")
+    .map((c) => (c as unknown as { messageMetadata: unknown }).messageMetadata);
+
+  it("rides the envelope, whether it comes after the turn settled or within it", () => {
+    const a = new PramanyxToUIMessage();
+    a.feed({ event: "done", data: {} });
+    const late = a.trailing({ event: "envelope", data: { envelope: { headline: "h" }, took_ms: 174_764 } });
+    expect(late.map((c) => c.type)).toEqual(["data-envelope", "message-metadata"]);
+    expect(took(late)).toEqual([{ took_ms: 174_764 }]);
+    const inline = new PramanyxToUIMessage().feed({ event: "envelope", data: { envelope: {}, took_ms: 900 } });
+    expect(took(inline.chunks)).toEqual([{ took_ms: 900 }]);
+  });
+
+  it("is said only when the server measured it", () => {
+    const a = new PramanyxToUIMessage();
+    a.feed({ event: "done", data: {} });
+    expect(took(a.trailing({ event: "envelope", data: { envelope: {} } }))).toEqual([]);
+  });
+});

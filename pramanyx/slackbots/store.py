@@ -283,6 +283,25 @@ def save_bot(bot: SlackBot) -> SlackBot:
     return bot
 
 
+def record_granted_scopes(bot_id: str, scopes: "list[str] | None", *, asked: bool = False) -> Optional[SlackBot]:
+    """Keep what Slack says the bot's app was granted (`verify.auth_test`, or the supervisor's own reading sent with
+    its heartbeat). ``None`` — Slack named no scopes — changes nothing: an unread grant is not an empty one. The
+    record is rewritten only when the scopes differ or were never read, so a heartbeat every 30 s is not a write
+    every 30 s. ``asked`` — a person pressed Check — stamps the time of the reading even when nothing changed, so
+    the card says when it was last looked at."""
+    if scopes is None:
+        return None
+    bot = get_bot(bot_id)
+    if bot is None:
+        return None
+    clean = sorted({str(s).strip() for s in scopes if str(s).strip()})
+    if not asked and bot.scopes_checked_at and clean == sorted(bot.granted_scopes):
+        return bot
+    bot = bot.model_copy(update={"granted_scopes": clean, "scopes_checked_at": now_iso_z()})
+    _STORE.upsert(bot.to_dict())          # the secrets are already encrypted on a stored record
+    return bot
+
+
 def delete_bot(bot_id: str) -> bool:
     return _STORE.delete(bot_id)
 

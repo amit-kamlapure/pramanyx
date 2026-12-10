@@ -171,3 +171,26 @@ def test_a_name_that_holds_every_word_comes_first(world, monkeypatch):
     world.hits["c1"] = [_node("metric", "metric:session_to_purchase", "session_to_purchase")]
     out = D.search(_scope(), "repeat purchase")
     assert names(out)[0] == "Repeat Purchase Rate"
+
+
+
+def test_a_saved_query_is_found_in_discover_by_its_exact_name_and_opens_in_the_sql_editor(world, monkeypatch):
+    """Audit R9: a query saved in the SQL Editor was invisible to Discover (and so to ⌘K's "Search everything") even by
+    its exact name. It is a kind of its own now, read from the editor's own store, on the connections in view."""
+    import uuid
+
+    from pramanyx.savedquery.store import create_saved_query, delete_saved_query
+    monkeypatch.setattr("pramanyx.security.authz.org_visible_conn_ids", lambda: None)
+    name = f"Audit monthly revenue {uuid.uuid4().hex[:6]}"
+    mine = create_saved_query("c1", name, "SELECT 1", {})
+    elsewhere = create_saved_query("c9", name + " elsewhere", "SELECT 2", {})
+    try:
+        ours = [i for i in I.saved_queries(_scope()).items if i.name.startswith(name)]
+        assert [i.id for i in ours] == [mine.id], "a connection out of view is not listed"
+        assert ours[0].href == f"/?tab=builder&conn=c1&query={mine.id}" and ours[0].kind == "saved_query"
+        monkeypatch.setitem(I.READERS, "saved_query", I.saved_queries)
+        out = D.search(_scope(), name)
+        assert out["items"][0]["id"] == mine.id and out["items"][0]["kind"] == "saved_query"
+    finally:
+        delete_saved_query(mine.id)
+        delete_saved_query(elsewhere.id)

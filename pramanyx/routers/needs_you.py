@@ -21,8 +21,10 @@ def _scope(request: Request, workspace_id: Optional[str]):
 @router.get("/needs-you")
 def get_needs_you(request: Request, workspace_id: Optional[str] = None) -> dict:
     """What waits on this person across the connections in view: ``lanes`` — to decide (staged proposals, automation
-    approvals, paused deep runs, automations that cannot dispatch), alerts (monitor and agent), the knowledge review by
-    Area — each row with ``key`` and ``read``; ``badge``, what this person has not opened that is theirs to act on."""
+    approvals, paused deep runs, automations that cannot dispatch, decisions and inquiries due, sends owed), alerts
+    (monitor and agent), what the platform's pages hold to look after, the knowledge review by Area — each row with
+    ``key`` and ``read``; ``badge``, what this person has not opened that is theirs to act on (the one count); ``waiting``,
+    how many wait in all."""
     from pramanyx.record.needs_you import needs_you
     return needs_you(_scope(request, workspace_id))
 
@@ -34,7 +36,7 @@ def get_needs_you_count(request: Request, workspace_id: Optional[str] = None) ->
     got = needs_you(_scope(request, workspace_id))
     lanes = {lane["id"]: (lane.get("mine_unread", lane["unread"]) if lane["id"] == "review" else lane["unread"])
              for lane in got["lanes"]}
-    return {"badge": got["badge"], "lanes": lanes}
+    return {"badge": got["badge"], "waiting": got["waiting"], "lanes": lanes}
 
 
 class Marks(BaseModel):

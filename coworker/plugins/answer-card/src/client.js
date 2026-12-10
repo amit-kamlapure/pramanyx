@@ -22,12 +22,17 @@ import { driveFilesOf } from "./drive.js";
 import { ABOUT_TO, DOES, PREFIX, STAGED, saidOf, stagedOf, turnedDown } from "./steps.js";
 import { labelOf, numericColumns } from "./chart";
 import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebButton, WebFigure, readEnvelope } from "./web.js";
-import { follow, isDeepRecord, reportFacts, reportOf } from "./report.js";
+import { follow, isDeepRecord, reportFacts, reportOf, runningStages } from "./report.js";
 import { envelopeOf, partsOf, sectionsOf } from "./envelope.js";
+import { connectionOf } from "./connection.js";
+import { assumptionWords, figureWords, resultWords, whatIfOf, workedAt } from "./whatif.js";
+import { builtOf, testWords } from "./built.js";
+import { appConversation, sessionOf } from "./handoff.js";
 import { unstatedFigures } from "../../../../web/lib/statedFigures";
 import { boldable, titleOf as answerTitleOf } from "../../../../web/lib/answerTitle";
+import { WRAP_UP, WRAP_UP_TITLE, WRAPPING_UP } from "../../../../web/lib/wrapUp";
 import {
-  PANE, PANE_PATTERN, PaneBody, groundingOf, pageFor, PaneTitle, ResultGrid, button, code, faint, hasPane, idOf, line,
+  PANE, PANE_PATTERN, PaneBody, appOrigin, groundingOf, pageFor, PaneTitle, ResultGrid, button, code, faint, hasPane, idOf, line,
   primary, soft, surface, edge, inlineCode,
   openBeside, quiet, remember, rememberThing, setOpener, shown, unitsOf, sheetsByTable, thingId, useChosen,
 } from "./exhibit";
@@ -76,6 +81,11 @@ function inOneShape(answer) {
   const out = { ...answer };
   if (out.answer == null && typeof out.headline === "string" && out.headline) out.answer = out.headline;
   if (out.has_receipt == null && out.receipt_id) out.has_receipt = true;
+  // …and it names no `connection` at all, as an answer kept before the field existed does not. The foot's 👍 👎 and
+  // "Schedule it / Keep on a dashboard / Make an agent from it" are drawn for an answer on a connection, so every
+  // coworker answer from an agent went without them (the audit, 2026-12-08). The connection is read from wherever the
+  // answer does say it.
+  if (!out.connection) out.connection = connectionOf(out);
   return out;
 }
 
@@ -308,23 +318,30 @@ export function SkillDoor({ text }) {
 }
 
 /**
- * ANSWER NOW (punch list 89, 2026-11-18). While a deep analysis runs, its row offers to stop it and answer from what it
- * has found — cancelling answers nothing. The running analysis is found among the person's own (`/investigations?mine=1`,
- * the newest running one asking this question) and asked through this coworker's door, as the person. Its report then
- * says it was answered early.
+ * WRAP UP AND ANSWER (punch list 89, 2026-11-18; the app's words since 2026-12-10). While a deep analysis runs, its row
+ * offers to have it take no further step and answer from what it has found — cancelling answers nothing. The running
+ * analysis is found among the person's own (`/investigations?mine=1`, the newest running one asking this question) and
+ * asked through this coworker's door, as the person. Its report then says it was answered early. The words are the web
+ * app's own (`web/lib/wrapUp.ts`): it was "Answer now" and, once pressed, "Answering now" here while the app under the
+ * same run said "Wrap up and answer" — and the run does not answer now (the step under way finishes first).
  */
-function AnswerNow({ question }) {
+function AnswerNow({ question, investigation = "" }) {
   const [state, setState] = useState("");          // "" | "asking" | "asked" | <what went wrong>
   const ask = async () => {
     setState("asking");
     try {
-      const listed = await fetch("/pramanyx/investigations?mine=1&limit=20", { headers: { accept: "application/json" } });
-      const rows = listed.ok ? await listed.json() : [];
-      const running = (Array.isArray(rows) ? rows : []).find((r) => ["running", "pending", "started"].includes(String(r.status))
-        && String(r.question || "").trim() === String(question || "").trim());
-      if (!running) { setState("This analysis could not be found running."); return; }
+      // the run itself when the card knows it (a run handed on to the platform: its report card), else found by question
+      let id = String(investigation || "");
+      if (!id) {
+        const listed = await fetch("/pramanyx/investigations?mine=1&limit=20", { headers: { accept: "application/json" } });
+        const rows = listed.ok ? await listed.json() : [];
+        const running = (Array.isArray(rows) ? rows : []).find((r) => ["running", "pending", "started"].includes(String(r.status))
+          && String(r.question || "").trim() === String(question || "").trim());
+        id = running ? String(running.id) : "";
+      }
+      if (!id) { setState("This analysis could not be found running."); return; }
       const answer = await fetch("/pramanyx-answer-now", { method: "POST", headers: { "content-type": "application/json" },
-                                                            body: JSON.stringify({ investigation: running.id }) });
+                                                            body: JSON.stringify({ investigation: id }) });
       const got = await answer.json().catch(() => ({}));
       setState(answer.ok ? "asked" : (typeof got.detail === "string" ? got.detail : `Not asked (${answer.status})`));
     } catch (error) {
@@ -332,12 +349,120 @@ function AnswerNow({ question }) {
     }
   };
   if (state === "asked") return h("div", { "data-pramanyx-answer-now": "asked", style: { ...quiet, fontSize: 12, padding: "2px 0 6px" } },
-    "Answering now, from what it has found so far.");
+    WRAPPING_UP);
   return h("div", { "data-pramanyx-answer-now": "", style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "2px 0 6px", fontSize: 12 } },
     h("button", { type: "button", style: button(false), disabled: state === "asking", onClick: () => { void ask(); },
-                  title: "Stop it here and have it answer from what it has found — some planned steps will not run" },
-      state === "asking" ? "Asking…" : "Answer now"),
+                  title: WRAP_UP_TITLE, "aria-label": WRAP_UP },
+      state === "asking" ? "Asking…" : WRAP_UP),
     state && state !== "asking" ? h("span", { style: { color: "#c2410c" } }, state) : null);
+}
+
+/**
+ * A DEEP RUN, WHILE IT RUNS (the deep-analysis audit, 2026-12-10). The coworker drew "Asking: <question>" for the whole of
+ * a ten-minute run, and its "Wrap up and answer" sat with the work, folded under "Show the work". This is the run as the
+ * Data Canvas shows one: how long it has run, each stage it has done in the platform's words, and the wrap-up — in the
+ * conversation itself, under the running line, not in the work. The run is the person's own running analysis of this
+ * question (or the one named), read every few seconds through this coworker's door until it lands; a question that was
+ * not taken to a deep analysis finds none, and shows nothing.
+ */
+export function LiveDeep({ question, investigation = "" }) {
+  const [run, setRun] = useState(null);
+  useEffect(() => {
+    let live = true;
+    let timer = null;
+    let id = String(investigation || "");
+    const asked = String(question || "").trim();
+    const tick = async () => {
+      try {
+        if (!id && asked) {
+          const listed = await fetch("/pramanyx/investigations?mine=1&limit=20", { headers: { accept: "application/json" } });
+          const rows = listed.ok ? await listed.json() : [];
+          const found = (Array.isArray(rows) ? rows : []).find((r) => ["running", "pending", "started"].includes(String(r.status))
+            && String(r.kind || "investigation") === "investigation" && String(r.question || "").trim() === asked);
+          id = found ? String(found.id) : "";
+        }
+        if (id) {
+          const read = await fetch(`/pramanyx/investigations/${encodeURIComponent(id)}`, { headers: { accept: "application/json" } });
+          const got = read.ok ? runningStages(await read.json()) : null;
+          if (!live) return;
+          setRun(got);
+          if (read.ok && !got) return;                 // it landed: its report is the card at the end of the turn
+        }
+      } catch { /* read again */ }
+      if (live) timer = setTimeout(() => { void tick(); }, 4000);
+    };
+    void tick();
+    return () => { live = false; if (timer !== null) clearTimeout(timer); };
+  }, [question, investigation]);
+  const place = useRunningPlace();
+  const owns = useOwnsRun(run?.id || "");
+  if (!run || !owns) return null;
+  const panel = h("div", { "data-pramanyx-live-deep": "", style: { display: "flex", flexDirection: "column", gap: 6, padding: "8px 0 10px", fontSize: 13 } },
+    h("div", { style: { fontWeight: 600 } }, run.queued ? "A deep analysis, waiting for a free slot" : "Running a deep analysis",
+      run.ran ? h("span", { style: { ...quiet, fontWeight: 400 } }, ` · ${run.ran}`) : null),
+    run.stages.length ? h("ol", { "aria-label": "Its stages so far", style: { margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 2 } },
+      run.stages.map((stage, i) => h("li", { key: i, style: quiet }, stage))) : null,
+    h("div", { style: { display: "flex", alignItems: "center", gap: 8, ...quiet } },
+      h("span", { className: "pramanyx-step-busy", "aria-hidden": "true" }),
+      run.queued ? "It starts by itself as a slot frees." : run.stages.length ? "Working on the next stage…" : "Reading the question…"),
+    h(AnswerNow, { question, investigation: run.id }));
+  // only there: with no running line the turn has ended, and the run's card at the end of the turn says it
+  return place ? createPortal(panel, place) : null;
+}
+
+/** The place in the conversation under the shell's running line — outside the turn's work, which stays folded — kept
+ *  for as long as the run is: put back if the shell draws the line again, taken away when it goes. ONE place, shared by
+ *  every card that asks for it: a run's call and the reads that wait on it each draw a card, and two places each
+ *  putting itself straight after the line moved each other for ever (2026-12-10, the coworker's page hung). */
+let livePlace = null;
+let livePlaceUsers = 0;
+function useRunningPlace() {
+  const [place, setPlace] = useState(null);
+  useEffect(() => {
+    livePlaceUsers += 1;
+    const tend = () => {
+      const running = document.querySelector("[data-chat-running]:not([data-holding])");
+      if (!running) {
+        if (livePlace) { livePlace.remove(); livePlace = null; }
+        setPlace(null);
+        return;
+      }
+      // already after the line, in its parent: left where it is, whatever the shell draws between
+      const placed = livePlace && livePlace.isConnected && livePlace.parentElement === running.parentElement
+        && (running.compareDocumentPosition(livePlace) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (!placed) {
+        livePlace = livePlace || document.createElement("div");
+        livePlace.setAttribute("data-pramanyx-live-place", "");
+        running.insertAdjacentElement("afterend", livePlace);
+      }
+      setPlace((was) => (was === livePlace ? was : livePlace));
+    };
+    let timer = null;
+    const watch = new MutationObserver(() => { if (timer === null) timer = setTimeout(() => { timer = null; tend(); }, 150); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    tend();
+    return () => {
+      watch.disconnect();
+      if (timer !== null) clearTimeout(timer);
+      livePlaceUsers -= 1;
+      if (!livePlaceUsers && livePlace) { livePlace.remove(); livePlace = null; }
+    };
+  }, []);
+  return place;
+}
+
+/** The one card that draws a run while it runs: the first to show it, so a run read by two cards is drawn once. */
+const liveOwners = new Map();
+function useOwnsRun(id) {
+  const me = useRef({});
+  const [owns, setOwns] = useState(false);
+  useEffect(() => {
+    if (!id) { setOwns(false); return undefined; }
+    if (!liveOwners.has(id)) liveOwners.set(id, me.current);
+    setOwns(liveOwners.get(id) === me.current);
+    return () => { if (liveOwners.get(id) === me.current) liveOwners.delete(id); };
+  }, [id]);
+  return owns;
 }
 
 /** What an analysis answered early says, under it. */
@@ -348,20 +473,75 @@ function AnsweredEarly({ text }) {
     String(got.answered_early)) : null;
 }
 
+/** The run a deep analysis's result says is still going on in the platform (handed on after its call's time), or "". */
+function stillGoing(block) {
+  if (!block || block.isError) return "";
+  const got = reportOf(resultText(block));
+  const facts = got ? reportFacts(got) : null;
+  return facts?.running && facts.id ? String(facts.id) : "";
+}
+
 const DeepAnalysisCard = inTail(
+  // while the call runs, the run's stages and its wrap-up, in the conversation under the running line (`LiveDeep`); after
+  // it, while the run it handed on goes on in the platform, its card at the end of the turn offers the wrap-up (2026-12-10:
+  // past five minutes the row said "Read an earlier analysis" and nothing in the conversation could wrap the run up)
   (props) => h("div", null, h(ToolStep, props),
-    props.phase !== "result" ? h(AnswerNow, { question: argsOf(props.block).question }) : null),
+    props.phase !== "result" ? h(LiveDeep, { question: argsOf(props.block).question })
+      : stillGoing(props.block) ? h(LiveDeep, { question: argsOf(props.block).question, investigation: stillGoing(props.block) })
+      : null),
   (props) => (props.phase === "result" && !props.block?.isError
-    ? h(DeepReport, { text: resultText(props.block), asked: argsOf(props.block).question })
+    ? h(DeepReport, { text: resultText(props.block), asked: argsOf(props.block).question, place: props.place })
     : null));
 
 /** An earlier analysis read back (`get_investigation`) — the run a deep analysis handed over while it went on — drawn
  *  as its report once it is one, so a run that outlasted the call ends where every deep analysis ends. */
 const EarlierAnalysisCard = inTail(
-  (props) => h(ToolStep, props),
-  (props) => (props.phase === "result" && !props.block?.isError && isDeepRecord(reportOf(resultText(props.block)))
-    ? h(DeepReport, { text: resultText(props.block), asked: "" })
+  // reading a run that goes on waits for it: its stages and wrap-up show while the read waits, as the run's own call's do
+  (props) => h("div", null, h(ToolStep, props),
+    props.phase !== "result" && argsOf(props.block).investigation_id
+      ? h(LiveDeep, { question: "", investigation: argsOf(props.block).investigation_id }) : null),
+  // …and a finished run read back whole but cut short on its way to the page is read again here, and drawn when it is a
+  // deep analysis's (2026-12-10: a027165c read back complete, its record too long for the page, drew nothing)
+  (props) => (props.phase === "result" && !props.block?.isError && readBackDeep(reportOf(resultText(props.block)))
+    ? h(DeepReport, { text: resultText(props.block), asked: "", place: props.place, readBack: true })
     : null));
+
+/** A run read back that its card may draw: a deep analysis's record, or one cut short that names its run. */
+function readBackDeep(got) {
+  return isDeepRecord(got) || Boolean(got?.cut && got.investigation_id);
+}
+
+/**
+ * EVERY DEEP RUN IN A TURN ENDS DRAWN, ONCE (2026-12-10). A run is read by more than one card in a turn — the call that
+ * started it, and each read that waited on it — and the turn ends with its report from whichever is the first to draw
+ * it; if that card goes, the next one that reads the run draws it. Kept per end-of-turn place, so a run read again in a
+ * later turn is drawn there too.
+ */
+const runDrawers = new WeakMap();                    // end-of-turn place → (run id → the card that draws it)
+const drawerWaiters = new Set();
+function useDrawsRun(place, id) {
+  const me = useRef({});
+  const [draws, setDraws] = useState(!id || !place);
+  useEffect(() => {
+    if (!id || !place) { setDraws(true); return undefined; }
+    if (!runDrawers.has(place)) runDrawers.set(place, new Map());
+    const drawers = runDrawers.get(place);
+    const claim = () => {
+      if (!drawers.has(id)) drawers.set(id, me.current);
+      setDraws(drawers.get(id) === me.current);
+    };
+    drawerWaiters.add(claim);
+    claim();
+    return () => {
+      drawerWaiters.delete(claim);
+      if (drawers.get(id) === me.current) {
+        drawers.delete(id);
+        for (const wake of [...drawerWaiters]) wake();
+      }
+    };
+  }, [place, id]);
+  return draws;
+}
 
 /**
  * A deep analysis's result as its report reads (the user, 2026-11-23: one output format in the coworker, a Data Canvas
@@ -371,25 +551,30 @@ const EarlierAnalysisCard = inTail(
  * sources open the whole report beside the conversation (`/report/<id>`, the platform's own report view, as
  * `/chart/<id>` is its chart editor). A result cut short on its way to the page still names its analysis, and opens it.
  */
-function DeepReport({ text, asked }) {
+function DeepReport({ text, asked, place = null, readBack = false }) {
   const [onward, setOnward] = useState(false);
   const [copied, setCopied] = useState(false);
   const [later, setLater] = useState(null);            // the run read again, once it has landed
   const first = reportOf(text);
   const following = first ? reportFacts(first) : null;
-  // A run still going when its card was drawn is read again until it lands; the card then says what it found, or why it
-  // stopped — the turn that drew it may have ended a minute before the run did.
+  const draws = useDrawsRun(place, following?.id || "");
+  // A run still going when its card was drawn is read again until it lands — and read at once, so a run that landed
+  // before its turn ended is drawn as the turn ends; the card then says what it found, or why it stopped — the turn
+  // that drew it may have ended a minute before the run did. A result cut short on its way is read whole the same way.
   useEffect(() => {
     setLater(null);                                    // another run, or the same one drawn afresh: nothing landed yet
-    if (!following?.running || !following.id) return undefined;
+    if (!(following?.running || following?.cut) || !following.id) return undefined;
     return follow(following.id, {
       read: (id, signal) => fetch(`/pramanyx/investigations/${encodeURIComponent(id)}`,
                                   { headers: { accept: "application/json" }, signal }),
       onLanded: (record) => setLater({ ...record, question: record.question || first?.question }),
+      firstIn: 0,
     });
-  }, [following?.id, following?.running]);
+  }, [following?.id, following?.running, following?.cut]);
   const got = later || first;
-  if (!got) return null;
+  if (!got || !draws) return null;
+  // a record read back cut short is drawn once it has been read whole, and only when it is a deep analysis's
+  if (readBack && first?.cut && (!later || !isDeepRecord(later))) return null;
   const { id, connection, running, stopped, handed, why, cut, head, summary, period, closing, recs, sources, message } = reportFacts(got);
   const ended = stopped || handed;                     // no answer of its own: nothing to save, export or copy but why
   const question = String(got.question || asked || "").trim();
@@ -425,6 +610,9 @@ function DeepReport({ text, asked }) {
     summary ? prose(summary) : null,
     period.length ? h("div", { style: { ...quiet, fontSize: 12 } }, period.join(" · ")) : null,
     running ? h("div", { style: { ...quiet, fontSize: 13 } }, message || "It goes on in the platform; its report opens here when it is done.") : null,
+    // …and it can still be wrapped up from here: the row that offered it is gone once the run is handed to the platform
+    // (2026-12-10: a Lux run past five minutes had no "Wrap up and answer" anywhere in the conversation)
+    running && id ? h(AnswerNow, { question, investigation: id }) : null,
     // why it stopped, in the platform's own sentence — withheld is said, never implied (2026-11-24)
     stopped ? h("div", { "data-pramanyx-stopped": "" }, why || "No reason was recorded for it.") : null,
     handed ? h("div", { "data-pramanyx-handed": "" }, why || "It was handed the analysis of this question already under way.") : null,
@@ -450,6 +638,7 @@ function DeepReport({ text, asked }) {
       full ? h("button", { key: "source", type: "button", className: "pramanyx-source",
                            title: running ? "Its report, beside the conversation, once it lands" : "The whole report, each source with its rows and SQL",
                            onClick: full }, running ? "Open the report" : sources ? `${sources} ${sources === 1 ? "source" : "sources"}` : "Report") : null,
+      h(OpenInApp, { key: "app", connection }),
     ] }));
 }
 
@@ -567,11 +756,14 @@ function inTail(Step, Whole) {
   // that place exists: the whole card.
   return h("div", { ref: here },
     h(Step, props),
-    tail ? createPortal(h(Whole, props), tail) : null);
+    tail ? createPortal(h(Whole, { ...props, place: tail }), tail) : null);
   };
 }
 
-const AnswerCard = inTail((props) => h(AnswerStep, props), (props) => h(Card, props));
+// an `ask` the platform takes to a deep analysis runs as one: its stages and wrap-up show while it runs (`LiveDeep`; a
+// question answered directly finds no deep run, and shows nothing more than its row)
+const AnswerCard = inTail((props) => h("div", null, h(AnswerStep, props),
+  props.phase !== "result" ? h(LiveDeep, { question: argsOf(props.block).question }) : null), (props) => h(Card, props));
 
 /**
  * AN EMAIL, DRAFTED HERE AND SENT BY THE PERSON (2026-11-15). The agent's `draft_email` hands back words; this is
@@ -1151,15 +1343,16 @@ const STEPS_LOOK = `
 }
 .pramanyx-live-work {
   position: absolute; right: 0; top: 2px; font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 4px;
-  cursor: pointer; color: inherit; border: 0;
-  background: color-mix(in srgb, currentColor 9%, transparent);
+  cursor: pointer; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: transparent;
 }
 /*
- * When a turn has an answer to show, the answer is the output: the headline and the words are the platform's, and
- * the agent's closing remark is not shown beside them. A turn with no answer drawn (a question declined, a reply in
- * words) keeps its reply, which is then all there is. The remark stays in the conversation's record.
+ * The agent's own closing reply is always shown, an answer card or not (the owner, 2026-12-10). Until then a turn
+ * with an answer drawn hid the reply as a "closing remark" — and a follow-up whose reply WAS the answer ("Sep, Oct and
+ * Nov are not complete … the best complete cohort is August, 20.9%") showed only the card of the one figure it had
+ * asked along the way (the deep-analysis audit, 2b). A question worked by helpers keeps its own rule: its output is
+ * the close their reports end on (below), and the turn that started them says only that it did.
  */
-[data-chat-flow-kind="assistant-step"]:not([data-pramanyx-close]):has(+ [data-chat-flow-kind="turn-tail"] [data-pramanyx-answers] > *),
 [data-chat-flow-kind="assistant-step"]:not([data-pramanyx-close]):has(+ [data-chat-flow-kind="turn-tail"] [data-pramanyx-helpers] > *) { display: none; }
 /*
  * A QUESTION WORKED BY HELPERS HAS ONE OUTPUT (2026-11-16). Its helpers are rows of the work under the question; the
@@ -1237,8 +1430,8 @@ a.pramanyx-icon { color: inherit; }
 }
 .pramanyx-live-work {
   position: absolute; right: 0; top: 2px; font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 4px;
-  cursor: pointer; color: inherit; border: 0;
-  background: color-mix(in srgb, currentColor 9%, transparent);
+  cursor: pointer; color: inherit; border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  background: transparent;
 }
 .pramanyx-step-busy { animation: none; } }
 `;
@@ -1281,6 +1474,38 @@ function foldRunningWork() {
   new MutationObserver(tend).observe(document.body, { childList: true, subtree: true });
   tend();
 }
+
+/**
+ * THE SHELL'S BOOKKEEPING IS NOT A STEP (audit R10, 2026-12-09: "Tools updated · 9 added" and "Reached for more tools" read
+ * as work). The shell writes a row each time the list of tools it holds changes — a group the platform lists once a
+ * conversation needs it (`pramanyx/mcp/server.py`, `more_tools`). It is the shell's record of its own list, and stays in
+ * the conversation's Trajectory; in the conversation it is not drawn. Found by the shell's own words for it, in the
+ * English it is drawn in; a row whose words change is drawn as before.
+ */
+export const TOOL_LIST_ROW = /^(Tools updated|Tool added: |Tool removed: )/;
+
+function hideToolListRows() {
+  const MARK = "data-pramanyx-tool-list";
+  const tend = () => {
+    // the row is the innermost element of the shell's row class whose words begin with the shell's words for it
+    const rows = [...document.querySelectorAll('[class*="_root"]:not([' + MARK + '])')]
+      .filter((el) => TOOL_LIST_ROW.test((el.textContent || "").trim()));
+    for (const row of rows) if (!rows.some((other) => other !== row && row.contains(other))) row.setAttribute(MARK, "");
+  };
+  let timer = null;
+  new MutationObserver(() => { if (timer === null) timer = setTimeout(() => { timer = null; tend(); }, 150); })
+    .observe(document.body, { childList: true, subtree: true, characterData: true });
+  if (!document.getElementById("pramanyx-tool-list-rows")) {
+    const style = document.createElement("style");
+    style.id = "pramanyx-tool-list-rows";
+    style.textContent = `[${MARK}] { display: none !important; }`;
+    document.head.appendChild(style);
+  }
+  tend();
+}
+
+/** A step that is bookkeeping, not work: drawn as nothing (`hideToolListRows`). */
+const NoStep = () => null;
 
 const SAID = "pramanyx.coworker.said.";
 
@@ -1365,9 +1590,24 @@ const GLYPH = {
   copy: ["M5.5 5.5h8v8h-8z", "M10.5 5.5V3a.5.5 0 00-.5-.5H3a.5.5 0 00-.5.5v7a.5.5 0 00.5.5h2.5"],
   right: ["M5 7.2v6.3H2.8V7.2z", "M5 7.2l2.6-4.7c1 0 1.7.7 1.7 1.7v2.2h3a1 1 0 011 1.2l-.9 4.4a1.3 1.3 0 01-1.3 1.1H5"],
   wrong: ["M11 8.8V2.5h2.2v6.3z", "M11 8.8l-2.6 4.7c-1 0-1.7-.7-1.7-1.7V9.6h-3a1 1 0 01-1-1.2l.9-4.4A1.3 1.3 0 014.9 2.9H11"],
+  // a box with an arrow leaving it: open this in the app
+  open: ["M9.5 2.5h4v4", "M13.5 2.5L7.5 8.5", "M12 9.5v3.5a.5.5 0 01-.5.5h-8a.5.5 0 01-.5-.5v-8a.5.5 0 01.5-.5H7"],
 };
 const Glyph = ({ d }) => h("svg", { width: 15, height: 15, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
   d.map((path, i) => h("path", { key: i, d: path })));
+
+/**
+ * "Open in Pramanyx" (audit R10, 2026-12-09): the same conversation in the app, from the foot of every answer here
+ * (`./handoff.js`). It opens where the nine dots open the app, in this tab, and the app's nine dots lead back.
+ */
+function OpenInApp({ connection }) {
+  const here = useRef(null);
+  const [href, setHref] = useState("");
+  useEffect(() => { setHref(appConversation(appOrigin(), sessionOf(here.current), connection)); }, [connection]);
+  return h("a", { ref: here, className: "pramanyx-icon", href: href || undefined, target: "_top", rel: "noopener noreferrer",
+                  "data-pramanyx-open-in-app": "", "aria-label": "Open in Pramanyx", title: "Open this conversation in Pramanyx",
+                  style: href ? undefined : { visibility: "hidden" } }, h(Glyph, { d: GLYPH.open }));
+}
 
 /**
  * Write a question into the question box, for the person to send or change. The shell hands the box's own setter
@@ -1640,7 +1880,11 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
                                      onClick: report }, sources ? `${sources} ${sources === 1 ? "source" : "sources"}` : "Report") : null)
         : sources ? h("button", { key: "source", type: "button", className: "pramanyx-source", "aria-expanded": open === "source",
                                   onClick: () => toggle("source") }, `${sources} ${sources === 1 ? "source" : "sources"}`) : null,
+      h(OpenInApp, { key: "app", connection: onConnection }),
     ] }),
+    S && (S.period || S.answeredBy) ? h("div", { key: "said", "data-pramanyx-said": "", style: { ...quiet, fontSize: 11 } },
+      S.period ? h("span", { key: "period" }, S.period, S.answeredBy ? " " : "") : null,
+      S.answeredBy ? h("span", { key: "model", style: S.fallback ? { color: "var(--amber-11, #f59e0b)" } : undefined }, S.answeredBy) : null) : null,
     open === "nopdf" ? h("div", { key: "nopdf", style: { ...quiet, fontSize: 12 } },
       "This answer was not stored, so there is no PDF of it. Its rows download as CSV under its source.") : null,
     open === "source" ? h("div", { key: "source", "data-pramanyx-source": "", style: { display: "flex", flexDirection: "column", gap: 10, paddingBottom: 4 } },
@@ -1935,6 +2179,97 @@ function StagedCard(props) {
   return h(StagedDecision, { id: got.id, title });
 }
 
+/**
+ * AN APP BUILT HERE, SHOWN HERE (audit R10, 2026-12-09; `./built.js`). The step says what was built; at the end of the turn,
+ * a card with its name, what it does, how its test went and the app's own page to open it, where the nine dots open the app.
+ */
+function AppBuiltStep(props) {
+  const args = argsOf(props.block);
+  if (props.phase !== "result") return h(Step, { kind: "read", busy: true, title: saidOf(props.toolName || "", args, false) });
+  const refused = props.block?.isError ? turnedDown(resultText(props.block)) : null;
+  if (refused) return h(Step, { kind: "read", title: saidOf(props.toolName || "", args, false), note: refused });
+  const got = builtOf(resultText(props.block), appOrigin(), String(argsOf(props.block).connection || ""));
+  if (got.failed || props.block?.isError) {
+    return h(Step, { kind: "read", failed: true, title: "The app was not built" }, h("div", { style: quiet }, got.failed || resultText(props.block).slice(0, 600)));
+  }
+  return h(Step, { kind: "read", title: `Built the app: ${got.name}`, note: got.test === "passed" ? "tested" : got.test || "draft" });
+}
+
+function AppBuiltWhole(props) {
+  if (props.phase !== "result" || props.block?.isError) return null;
+  const got = builtOf(resultText(props.block), appOrigin(), String(argsOf(props.block).connection || ""));
+  if (got.failed) return null;
+  return h("section", { "data-pramanyx-app-built": got.id, style: { margin: "10px 0", padding: "12px 14px", border: edge, borderRadius: 8, fontSize: 13,
+                                                                     display: "flex", flexDirection: "column", gap: 6 } },
+    h("div", { style: { ...quiet, fontSize: 11 } }, "App · your draft until you publish it"),
+    h("div", { style: { fontSize: 15, fontWeight: 600 } }, got.name),
+    got.said ? h("div", { style: { lineHeight: 1.5 } }, got.said) : null,
+    h("div", { style: { ...quiet, fontSize: 12 } }, testWords(got.test)),
+    got.findings.length ? h("ul", { style: { ...quiet, margin: 0, paddingLeft: 18, fontSize: 12 } }, got.findings.map((f, i) => h("li", { key: i }, f))) : null,
+    h("div", { style: { paddingTop: 4 } },
+      h("a", { href: got.href, target: "_top", rel: "noopener noreferrer", "data-pramanyx-open-app": "", style: { ...button(false), textDecoration: "none", display: "inline-block" } },
+        "Open in Pramanyx")));
+}
+
+const AppBuiltCard = inTail(AppBuiltStep, AppBuiltWhole);
+
+/**
+ * A WHAT-IF THE PERSON MOVES (audit R10, 2026-12-09; `./whatif.js`). The control is the assumption; the figure is worked
+ * from the what-if's own formula and figures as it moves, here, with no model call. What it holds fixed, where each
+ * figure came from, and that the assumption is not data are said under it.
+ */
+function WhatIfStep(props) {
+  const args = argsOf(props.block);
+  if (props.phase !== "result") return h(Step, { kind: "read", busy: true, title: "Drawing a what-if you can adjust" });
+  const refused = props.block?.isError ? turnedDown(resultText(props.block)) : null;
+  if (refused) return h(Step, { kind: "read", title: "Draw a what-if", note: refused });
+  const w = whatIfOf(resultText(props.block));
+  if (w.failed || props.block?.isError) {
+    return h(Step, { kind: "read", failed: true, title: `A what-if was not drawn${args.label ? `: ${args.label}` : ""}` },
+      h("div", { style: quiet }, w.failed || resultText(props.block).slice(0, 600)));
+  }
+  return h(Step, { kind: "read", title: `Drew a what-if you can adjust: ${w.label || w.assumption.label}` });
+}
+
+function WhatIfWhole(props) {
+  const w = props.phase === "result" && !props.block?.isError ? whatIfOf(resultText(props.block)) : { failed: "not yet" };
+  const [at, setAt] = useState(w.failed ? 0 : w.assumption.value);
+  if (w.failed) return null;
+  const a = w.assumption;
+  const now = workedAt(w, at);
+  const asIs = workedAt(w, a.asIs);
+  const change = now !== null && asIs !== null ? now - asIs : null;
+  const span = a.max - a.min;
+  return h("section", { "data-pramanyx-what-if": "", style: { margin: "10px 0", padding: "12px 14px", border: edge, borderRadius: 8, fontSize: 13,
+                                                                display: "flex", flexDirection: "column", gap: 10 } },
+    h("div", { style: { ...quiet, fontSize: 11 } }, "What-if · an assumption, not data"),
+    h("div", { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "4px 14px" } },
+      h("span", { "data-pramanyx-what-if-value": "", style: { fontSize: 22, fontWeight: 600, fontVariantNumeric: "tabular-nums" } }, resultWords(now, w.unit)),
+      h("span", { style: quiet }, w.label),
+      change !== null ? h("span", { style: { ...quiet, fontSize: 12, fontVariantNumeric: "tabular-nums" } },
+        change === 0 ? "as it was" : `${change > 0 ? "+" : "−"}${resultWords(Math.abs(change), w.unit)} against ${resultWords(asIs, w.unit)} as it was`) : null),
+    h("label", { style: { display: "flex", flexDirection: "column", gap: 4 } },
+      h("span", { style: { display: "flex", justifyContent: "space-between", gap: 10 } },
+        h("span", null, a.label),
+        h("span", { "data-pramanyx-what-if-assumption": "", style: { fontWeight: 600, fontVariantNumeric: "tabular-nums" } }, assumptionWords(at, a.unit))),
+      h("input", { type: "range", "aria-label": a.label, min: a.min, max: a.max, step: a.step, value: at,
+                   onChange: (e) => setAt(Number(e.target.value)),
+                   style: { width: "100%", accentColor: "var(--dsw-alias-state-business-primary, #46a0c4)",
+                            background: `linear-gradient(to right, var(--dsw-alias-state-business-primary, #46a0c4) ${((at - a.min) / span) * 100}%, transparent 0)` } }),
+      h("span", { style: { ...quiet, display: "flex", justifyContent: "space-between", fontSize: 11 } },
+        h("span", null, assumptionWords(a.min, a.unit)), h("span", null, assumptionWords(a.max, a.unit)))),
+    h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+      h("button", { type: "button", style: button(at === a.value), onClick: () => setAt(a.value) }, `Your what-if: ${assumptionWords(a.value, a.unit)}`),
+      h("button", { type: "button", style: button(at === a.asIs), onClick: () => setAt(a.asIs) }, `As it was: ${assumptionWords(a.asIs, a.unit)}`)),
+    h("div", { style: { ...quiet, fontSize: 12, display: "flex", flexDirection: "column", gap: 3 } },
+      h("div", null, "Worked as ", h("code", { style: { fontSize: 12 } }, w.formula), ", from:"),
+      w.inputs.map((i) => h("div", { key: i.name }, `${i.label} — ${figureWords(i.value)}`,
+        i.answer ? h("span", null, " · from answer ", h("code", { style: { fontSize: 11 } }, i.answer.slice(0, 8))) : null)),
+      w.mustSay.slice(1).map((m) => h("div", { key: m }, m))));
+}
+
+const WhatIfCard = inTail(WhatIfStep, WhatIfWhole);
+
 function Card(props) {
   const frame = { margin: "8px 0", fontSize: 13 };
   const asked = String(argsOf(props.block).question || "");
@@ -2055,6 +2390,9 @@ export function apply(ctx) {
           : name === PREFIX + "get_investigation" ? EarlierAnalysisCard
           : name === PREFIX + "deck_of_answers" ? DeckCard
           : name === PREFIX + "search_my_drive" ? DriveCard
+          : name === PREFIX + "app_build" ? AppBuiltCard
+          : name === PREFIX + "what_if" ? WhatIfCard
+          : name === PREFIX + "more_tools" ? NoStep
           : SCHEDULES.test(name) ? ScheduleCard
           : STAGED.has(name.slice(PREFIX.length)) ? StagedCard : ToolStep)));
   };
@@ -2073,6 +2411,7 @@ export function apply(ctx) {
   for (const short of Object.keys(DOES)) nameStepsOf(PREFIX + short);
   wearStepsLook();
   foldRunningWork();
+  hideToolListRows();
   foldHelperReports();
   // The shell's right-hand pane, when it has one: one kind of tab, for an answer's SQL and rows and for its chart's
   // editor. Without it the SQL opens in the card and there is no editor.

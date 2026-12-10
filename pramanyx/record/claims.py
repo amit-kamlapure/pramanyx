@@ -27,7 +27,9 @@ what it replaced in ``supersedes``.
 from __future__ import annotations
 
 import datetime as _dt
-from typing import Any, Literal, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterator, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -284,6 +286,31 @@ def versions(key: str, *, limit: int = 100) -> list[Claim]:
     return [_from_artifact(a) for a in _ledger().artifact_versions(key, limit=limit) if a.get("kind") == KIND]
 
 
+#: Inside `one_reading`: every current claim, by the connection asked for, read once (R8).
+_READING: ContextVar[Optional[dict]] = ContextVar("claims_one_reading", default=None)
+
+
+@contextmanager
+def one_reading() -> Iterator[None]:
+    """Every claim is read once inside this, whatever each `list_claims` asks for (R8, 2026-12-09): a view that lists
+    claims several ways — the Corrections view five times, the review queue three — read and parsed every claim each
+    time (6,400 on theLook, a third of a second a time). Nothing is kept after. Inside another, it is that one's."""
+    if _READING.get() is not None:
+        yield
+        return
+    token = _READING.set({})
+    try:
+        yield
+    finally:
+        _READING.reset(token)
+
+
+def _matches(c: Claim, kind: Optional[str], about_kind: Optional[str], about_key: Optional[str],
+             state: Optional[str]) -> bool:
+    return not ((kind and c.kind != kind) or (about_kind and c.about.kind != about_kind)
+                or (about_key and c.about.key != about_key) or (state and c.state != state))
+
+
 def list_claims(*, kind: Optional[str] = None, about_kind: Optional[str] = None,
                 about_key: Optional[str] = None, conn_id: Optional[str] = None,
                 state: Optional[str] = None, limit: int = 200) -> list[Claim]:
@@ -294,6 +321,12 @@ def list_claims(*, kind: Optional[str] = None, about_kind: Optional[str] = None,
     approved "Repeat buyer" Definition fell out of every definitions reader, the context evals among them, after one day
     of chats and eval runs booked 2,000 newer observations and findings (2026-12-01). With a filter the window pages
     back until ``limit`` claims match or none are left; withdrawn is said, never implied."""
+    reading = _READING.get()
+    if reading is not None:
+        every = reading.get(conn_id or "")
+        if every is None:
+            every = reading[conn_id or ""] = _every_claim(conn_id)
+        return [c for c in every if _matches(c, kind, about_kind, about_key, state)][:limit]
     out: list[Claim] = []
     filtered = bool(kind or about_kind or about_key or state)
     page = max(limit * 4, 200)
@@ -302,13 +335,7 @@ def list_claims(*, kind: Optional[str] = None, about_kind: Optional[str] = None,
         arts = _ledger().artifacts_of_kind(KIND, conn_id=conn_id, limit=page, offset=offset)
         for art in arts:
             c = _from_artifact(art)
-            if kind and c.kind != kind:
-                continue
-            if about_kind and c.about.kind != about_kind:
-                continue
-            if about_key and c.about.key != about_key:
-                continue
-            if state and c.state != state:
+            if not _matches(c, kind, about_kind, about_key, state):
                 continue
             out.append(c)
             if len(out) >= limit:
@@ -317,6 +344,18 @@ def list_claims(*, kind: Optional[str] = None, about_kind: Optional[str] = None,
             return out
         offset += page
         page = min(page * 2, 5000)
+
+
+def _every_claim(conn_id: Optional[str]) -> list[Claim]:
+    """Every current claim (of one connection, when named), newest first — what `list_claims` filters inside a reading."""
+    out: list[Claim] = []
+    offset, page = 0, 5000
+    while True:
+        arts = _ledger().artifacts_of_kind(KIND, conn_id=conn_id, limit=page, offset=offset)
+        out.extend(_from_artifact(a) for a in arts)
+        if len(arts) < page:
+            return out
+        offset += page
 
 
 def _as_dt(value: str) -> Optional[_dt.datetime]:

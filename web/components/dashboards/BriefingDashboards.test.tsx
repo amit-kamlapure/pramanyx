@@ -14,7 +14,7 @@ import { act, change, choose, fireEvent, optionsOf, render, screen, waitFor, wit
 import { measureNothing, writeIn } from "@/components/ui/richTextTesting";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BriefingDashboards } from "@/components/dashboards/BriefingDashboards";
+import { BriefingDashboards, appTitle } from "@/components/dashboards/BriefingDashboards";
 import type { BriefingRangeBlock, DashboardList, PersonDashboard } from "@/lib/api";
 
 const api = vi.hoisted(() => ({
@@ -240,7 +240,7 @@ describe("a retired dashboard", () => {
     fireEvent.click(screen.getByTestId("dashboard-retire-open"));
     fireEvent.click(screen.getByRole("button", { name: "Retire it" }));
     await waitFor(() => expect(api.retireDashboard).toHaveBeenCalledWith("thelook", "returns-1"));
-    expect(screen.queryByRole("button", { name: "Retire this dashboard" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retire this app" })).toBeNull();
   });
 
   it("leaves the home for good: nothing offers to bring a retired dashboard back (the user, 2026-10-11 — once it's gone it's gone)", async () => {
@@ -253,7 +253,7 @@ describe("a retired dashboard", () => {
     await openFromHome("Returns");
     fireEvent.click(await screen.findByTestId("dashboard-edit"));
     fireEvent.click(await screen.findByTestId("dashboard-retire-open"));
-    expect(screen.getByTestId("dashboard-retire-confirm")).toHaveTextContent("It leaves your dashboards for good and cannot be brought back");
+    expect(screen.getByTestId("dashboard-retire-confirm")).toHaveTextContent("Retire this app? It leaves your apps for good and cannot be brought back");
     expect(api.restoreDashboard).not.toHaveBeenCalled();
   });
 });
@@ -293,9 +293,23 @@ describe("a new dashboard started without a model", () => {
     expect(screen.queryByTestId("dashboards-home")).toBeNull();
     expect(screen.getByLabelText("What this dashboard is for")).toBeInTheDocument();
     expect(within(screen.getByTestId("dashboard-new-ways")).getAllByRole("button").map(b => b.textContent?.trim()))
-      .toEqual(["From tables", "From SQL", "From a file", "From an object", "From a pack template", "For a process", "Start empty"]);
+      .toEqual(["From tables", "From SQL", "From a file", "From an object", "From a pack template", "For a process", "Start empty",
+        "A page written for you"]);
     fireEvent.click(screen.getByTestId("dashboard-new-back"));
     expect(await screen.findByTestId("dashboards-home")).toBeInTheDocument();
+  });
+
+  // Audit 2026-12-08, R7a: two doors with two words ("New app" and a primary "Create dashboard") — now one, "New app",
+  // with a page written from a description as one of its ways.
+  it("is one door, New app, and a written page is one of its ways", async () => {
+    show();
+    const door = await screen.findByTestId("dashboard-new-open");
+    expect(door).toHaveTextContent("New app");
+    expect(screen.queryByText("Create dashboard")).toBeNull();
+    expect(screen.queryByTestId("custom-app-new-open")).toBeNull();
+    fireEvent.click(door);
+    expect(screen.getByText("New app", { selector: ".aug-fs-display" })).toBeInTheDocument();
+    expect(screen.getByTestId("custom-app-new-open")).toHaveTextContent("A page written for you");
   });
 
   it("goes to another way and back to describing it, and holds the page while a start is in flight", async () => {
@@ -536,6 +550,23 @@ describe("the dashboards home, where Dashboards opens (the user, 2026-11-18)", (
     fireEvent.click(await screen.findByTestId("dashboards-back"));
     expect(await screen.findByTestId("dashboards-home")).toBeInTheDocument();
     expect(sessionStorage.getItem("pramanyx:dashboard-open:thelook")).toBeNull();
+  });
+
+  it("opens the list when the rail's Apps is chosen from another page, never the app open last (audit 2026-12-08, A15)", async () => {
+    const { openAppsList } = await import("@/lib/dashboards/start");
+    const first = show();
+    await openFromHome("Returns");
+    await waitFor(() => expect(api.getDashboard).toHaveBeenCalledWith("thelook", "returns-1", null));
+    // the rail's Apps from another page, the Apps page gone with it: it opens on the list
+    first.unmount();
+    act(() => openAppsList("thelook"));
+    show();
+    expect(await screen.findByTestId("dashboards-home")).toBeInTheDocument();
+    // and from a page that kept Apps mounted behind it: it goes to the list too
+    await openFromHome("Returns");
+    await waitFor(() => expect(screen.queryByTestId("dashboards-home")).toBeNull());
+    act(() => openAppsList("thelook"));
+    expect(await screen.findByTestId("dashboards-home")).toBeInTheDocument();
   });
 
   it("opens what another page asked for once, and the home after that", async () => {
@@ -1146,9 +1177,12 @@ describe("your own query on the dashboard (Arc AP-7)", () => {
       api.getDashboard.mockResolvedValue({ ...READ, cards: [...READ.cards, queryCard("qdata")] });
       fireEvent.click(screen.getByTestId("chart-from-data-place"));
       await waitFor(() => expect(api.keepDashboard).toHaveBeenCalled());
-      // drawn first from the data's own columns: its date along the bottom, its number summed; the colour is left for the person
+      // drawn first from the data's own columns: its date along the bottom; on a table's rows called "Orders" it counts the
+      // orders, as its name says, not the first number the table holds (audit 2026-12-08, A7); the colour is left for the person
       expect(api.keepDashboardQuery).toHaveBeenCalledWith("thelook", expect.objectContaining({ sql: "SELECT * FROM thelook.orders", title: "Orders",
-        shown: expect.objectContaining({ as: "line", x: "day", bucket: "day", split: "", series: [{ column: "sales", agg: "sum" }] }) }));
+        shown: expect.objectContaining({ as: "line", x: "day", bucket: "day", split: "", series: [{ column: "", agg: "count" }] }) }));
+      // and the toast says what a line is set up by: its axes and its colour
+      expect(JSON.stringify([...toasts.success.mock.calls, ...toasts.error.mock.calls])).toContain("Its X axis, Y axis and colour are set in the panel");
       const [, , kept, note] = api.keepDashboard.mock.calls.at(-1)!;
       expect(note).toBe("a chart built on a dataset by hand");
       const placed = Object.values((kept as { elements: Record<string, { type: string; props: Record<string, unknown> }> }).elements)
@@ -1344,8 +1378,8 @@ describe("inside the app's shell (2026-11-10, the dashboard mockup)", () => {
     await waitFor(() => expect(drawn.props.length).toBeGreaterThan(0));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Returns");
     expect(screen.queryByRole("tablist")).toBeNull();
-    // no way back drawn before the title: the rail's Dashboards row goes back
-    expect(screen.queryByTestId("page-back")).toBeNull();
+    // "‹ Apps" before the title (audit 2026-12-08, A15: a person can always get back), and it goes to the list
+    expect(screen.getByTestId("page-back")).toHaveTextContent("Dashboards");
     // Edit, Publish… and ⋯ in the title row, and nothing else: no View, no Ask (the top bar's icon asks), no History
     expect(screen.getByTestId("dashboard-edit").closest(".aug-title-actions")).toBeTruthy();
     expect(screen.queryByTestId("dashboard-view")).toBeNull();
@@ -1408,5 +1442,17 @@ describe("the period as a piece (v15; the user, 2026-11-18: 'remove period bar')
     expect(busy).toHaveAttribute("data-reading");                               // the stylesheet dims the cards inside it alone
     expect(busy.style.opacity).toBe("");                                        // not the filters beside them
     expect(busy.style.pointerEvents).toBe("");
+  });
+});
+
+// 2026-12-10, through the UI: beside a person's own custom app the Ask panel said "Asking about
+// audit-12-08-november-returns-what-if-50b4d0" — its id — and the browser tab said the same, while the title row said its title.
+// What the page is asked about, and the tab, are named by `appTitle`.
+describe("an open app's name", () => {
+  it("is a custom app's own title, a dashboard's spec title, and its id only when it has none", () => {
+    expect(appTitle({ spec: null, app: { title: "November Returns What-If" } }, "returns-what-if-50b4d0")).toBe("November Returns What-If");
+    expect(appTitle({ spec: SPEC }, "returns-1")).toBe(SPEC.elements[SPEC.root].props.title);
+    expect(appTitle({ spec: null, app: null }, "returns-what-if-50b4d0")).toBe("returns-what-if-50b4d0");
+    expect(appTitle(undefined, "x")).toBe("x");
   });
 });

@@ -282,8 +282,9 @@ function Check({ sheetId, draft, onRedraft, onOver, onKept, busy, noticed, fromM
       {noticed.length > 0 && <Noticed noticed={noticed} />}
 
       {waiting && (
-        <section aria-label="Needs you" data-testid="from-file-needs" style={{ ...CARD_STYLE, boxShadow: NEEDS_EDGE, padding: "12px 16px" }}>
-          <div className="aug-label" style={{ color: "var(--amb3)" }}>Needs you</div>
+        // A step of making the app, in its own words (audit R9: "Needs you" is the one list's alone, on Home and in the Inbox)
+        <section aria-label="Before it is made" data-testid="from-file-needs" style={{ ...CARD_STYLE, boxShadow: NEEDS_EDGE, padding: "12px 16px" }}>
+          <div className="aug-label" style={{ color: "var(--amb3)" }}>Before it is made, a question or two</div>
           {draft.questions.map(q => (
             <div key={q.says} data-testid="from-file-question" style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0 0", flexWrap: "wrap" }}>
               <div className="aug-fs-ui" style={{ flex: "1 1 320px", minWidth: 0, color: answered[q.says] ? "var(--t3)" : undefined }}>

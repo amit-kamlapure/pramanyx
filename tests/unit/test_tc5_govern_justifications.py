@@ -92,18 +92,24 @@ def _summaries(events: list[dict]) -> list[str]:
 
 # ── off ──────────────────────────────────────────────────────────────────────────────────────
 
-def test_off_the_feed_reads_no_window_and_the_export_does_not_exist(client, monkeypatch):
-    monkeypatch.delenv(_ENV, raising=False)
-    plain = client.get("/audit/feed", params={"limit": 50})
-    windowed = client.get("/audit/feed", params={"limit": 50, "since": _DAY, "until": "2001-02-04",
-                                                 "cursor": "anything"})
-    assert plain.status_code == windowed.status_code == 200
-    assert plain.json() == windowed.json(), "since/until/cursor changed the feed while off"
-    assert set(plain.json()) == {"categories", "category", "count", "events"}
-
-    off = client.get("/audit/feed/export", params={"format": "csv"})
-    absent = client.get("/audit/feed/no-such-route", params={"format": "csv"})
-    assert off.status_code == absent.status_code == 404 and off.content == absent.content
+@pytest.mark.parametrize("switch,day", [("", "2001-08-03"), ("1", "2001-09-03")])
+def test_the_window_and_the_export_do_not_wait_for_the_reason_switch(client, monkeypatch, switch, day):
+    """R7b (2026-12-09): the reason-to-read switch gates reading a run's payload and exporting the ledger — never the
+    audit feed. Off, the feed ignored its dates and the export answered 404 "Not Found"; on, both appeared, and the
+    switch's label said neither."""
+    if switch:
+        monkeypatch.setenv(_ENV, switch)
+    else:
+        monkeypatch.delenv(_ENV, raising=False)
+    _seed_window(day)
+    body = client.get("/audit/feed", params=_window(day, limit=100)).json()
+    assert body["since"].startswith(day) and "next_cursor" in body
+    assert len(body["events"]) == 6 and all(e["at"].startswith(day) for e in body["events"]), "the window was not read"
+    plain = client.get("/audit/feed", params={"limit": 5}).json()
+    assert set(plain) == {"categories", "category", "count", "events"}
+    exported = client.get("/audit/feed/export", params=_window(day, format="csv"))
+    assert exported.status_code == 200, exported.text
+    assert len(list(csv.DictReader(io.StringIO(exported.text)))) == len(body["events"])
 
 
 def test_off_a_payload_read_and_an_export_need_no_reason(client, monkeypatch):

@@ -1,7 +1,9 @@
 """Needs you — one view over every queue that waits on a person (the Atlas plan's §7.8; decision 2, the user,
 2026-11-25: "Yes to all three, go ahead"). The Inbox is this view.
 
-Four lanes are read here; a fifth, the deep analyses' recommendations, is read by the Inbox's own list as before:
+Five lanes are read here; a sixth, the deep analyses' recommendations, is read by the Inbox's own list as before. Since
+the audit's R9 (2026-12-09) this is THE one "Needs you" list: Home, Now and the Inbox show it, the rail's badge is its
+count, and no page carries a box of its own — what those boxes listed is read in `needs_you_pages.py`:
 
 * **for_you** — what is addressed to this person alone (Discover's C5 and P1, 2026-11-26): an ask for access to a thing
   they made (or, an admin, to one nobody made), the answer to an ask of their own, and a comment that mentions them.
@@ -12,6 +14,9 @@ Four lanes are read here; a fifth, the deep analyses' recommendations, is read b
   two readers, so resolving a row anywhere takes it off both.
 * **alerts** — monitor alerts no person acknowledged and no recovery closed, agent alerts nobody acknowledged, and a
   repeated question whose figure moved while the plain model's held (`figures_moved`): three stores, one lane.
+* **look_after** — what the platform's pages held in their own boxes until R9: a claim nobody reviewed, a suite that
+  failed, a send that died, a model role with no model… (`needs_you_pages.PAGE_SOURCES`), each with the page it opens.
+  To decide also gained the queues Now listed: decisions and inquiries due, sends a person owes.
 * **review** — the knowledge review by Area, from the Atlas's kept reading (A5), its rows on the Atlas's own door.
 
 A READ WRITES NOTHING. Agent Ops' route sweeps lapsed proposals and resumes the runs parked behind them on every call
@@ -35,8 +40,9 @@ logger = logging.getLogger(__name__)
 #: The inbox's key on the needs-human wire — a row's `source` and its count's key, spelled once (a frozen name).
 INBOX = "kinetic_inbox"
 #: The lanes this module reads, in the order the page lists them; the page adds the recommendations after "alerts".
-LANES = ("for_you", "decide", "alerts", "review")
-LANE_TITLES = {"for_you": "For you", "decide": "To decide", "alerts": "Alerts", "review": "Knowledge review"}
+LANES = ("for_you", "decide", "alerts", "look_after", "review")
+LANE_TITLES = {"for_you": "For you", "decide": "To decide", "alerts": "Alerts", "look_after": "To look after",
+               "review": "Knowledge review"}
 #: The read marks' artifact kind; one artifact per person.
 READ_KIND = "inbox_read"
 #: Past this many marks, a mark drops those whose rows no longer wait (read afresh then, not on every mark).
@@ -138,7 +144,9 @@ def waiting(*, sweep: bool, scan: int) -> dict:
             inv = (ev.get("payload") or {}).get("investigation_id")
             if inv and inv not in paused_at:
                 paused_at[inv] = ev["at"]
-        for inv in list_investigations(limit=200):
+        # Every paused deep run, read by its status in the query — not the newest 200 runs filtered here, which left
+        # one paused since July off the list and the tile at 0 (audit R11, 2026-12-10).
+        for inv in list_investigations(limit=scan, kind="investigation", status="paused"):
             if inv.get("status") != "paused":
                 continue
             paused_count += 1
@@ -410,13 +418,18 @@ def needs_you(scope, *, scan: int = 500, with_live: bool = False) -> dict:
     for_you.sort(key=lambda r: str(r.get("since") or ""), reverse=True)
 
     got = waiting(sweep=False, scan=scan)
-    decide = [stamp(r, "decide") for r in got["rows"] if r["source"] != "agent_alert" and keep(r)]
+    from pramanyx.record.needs_you_pages import decide_queues, page_rows
+    queued, queued_failed = decide_queues(allowed)
+    decide = sorted([stamp(r, "decide") for r in [*got["rows"], *queued] if r["source"] != "agent_alert" and keep(r)],
+                    key=lambda r: -(r.get("waiting_ms") or 0))
     agent = [stamp(r, "alerts") for r in got["rows"] if r["source"] == "agent_alert"]
     monitors, read_ok = monitor_alerts(allowed=allowed, org_conns=org_conns, scan=scan)
     moved, moved_ok = figures_moved(allowed=allowed)
     alerts = sorted([*agent, *(stamp(r, "alerts") for r in [*monitors, *moved])],
                     key=lambda r: -(r.get("waiting_ms") or 0))
-    unread = [s for s in got["unread"] if s != "agent_alerts"]
+    unread = [s for s in got["unread"] if s != "agent_alerts"] + queued_failed
+    looked, looked_failed = page_rows(scope)
+    look_after = [stamp(r, "look_after") for r in looked if keep(r)]
     alerts_unread = ((["agent_alerts"] if "agent_alerts" in got["unread"] else []) + ([] if read_ok else ["monitor_alerts"])
                      + ([] if moved_ok else ["figures_moved"]))
 
@@ -444,7 +457,7 @@ def needs_you(scope, *, scan: int = 500, with_live: bool = False) -> dict:
         a = areas.get(a_id) or {}
         cur.update(name=a.get("name") or ("In no Area" if a_id == "none" else a_id), icon=a.get("icon") or "",
                    mine=a_id in mine)
-    live = {r["key"] for r in [*for_you, *decide, *alerts]} | {row_key(i) for i in review_rows}
+    live = {r["key"] for r in [*for_you, *decide, *alerts, *look_after]} | {row_key(i) for i in review_rows}
 
     def lane(lane_id: str, rows: list[dict], failed: list[str]) -> dict:
         return {"id": lane_id, "title": LANE_TITLES[lane_id], "rows": rows, "count": len(rows),
@@ -454,13 +467,17 @@ def needs_you(scope, *, scan: int = 500, with_live: bool = False) -> dict:
         lane("for_you", for_you, for_you_failed),
         lane("decide", decide, unread),
         lane("alerts", alerts, alerts_unread),
+        lane("look_after", look_after, looked_failed),
         {"id": "review", "title": LANE_TITLES["review"], "count": len(review_rows), "unread": review_unread,
          "mine": mine_count, "mine_unread": mine_unread, "unplaced": unplaced, "read_at": rev.get("read_at"),
          "areas": sorted(by_area.values(), key=lambda a: (a["id"] == "none", -a["unread"], -a["count"], a["name"])),
          "not_read": []},
     ]
-    badge = out_lanes[0]["unread"] + out_lanes[1]["unread"] + out_lanes[2]["unread"] + mine_unread
-    out = {"person": person, "lanes": out_lanes, "badge": badge, "said": said}
+    # The one count (audit R9): every row of the first four lanes this person has not opened, and the review rows of the
+    # Areas they answer for. The list's head says this number in the same words, and the rail's badge is it.
+    badge = sum(lane_["unread"] for lane_ in out_lanes[:4]) + mine_unread
+    waiting_total = sum(lane_["count"] for lane_ in out_lanes[:4]) + mine_count
+    out = {"person": person, "lanes": out_lanes, "badge": badge, "waiting": waiting_total, "said": said}
     return {**out, "live": sorted(live)} if with_live else out
 
 

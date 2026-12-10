@@ -73,10 +73,12 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
     if (!connId) return;
     setLoadingTables(true);
     setAllTables([]);
+    // Still reading: stay "loading" — settling here drew "No tables found" over a connection with tables while its
+    // schema was in flight (audit 2026-12-08, R7a: theLook's 7 tables read as none for a few seconds).
+    if (!schemaError && !sharedSchema) return;
     Promise.resolve()
       .then(() => {
-        if (schemaError) throw new Error("schema unavailable");
-        if (!sharedSchema) return;                      // still loading
+        if (schemaError || !sharedSchema) throw new Error("schema unavailable");
         if (sharedSchema.tables.length > 0) {
           setAllTables(sharedSchema.tables.map((t: { name: string }) => t.name));
         } else {

@@ -56,6 +56,8 @@ def test_server_registers_the_governed_tools():
         "deck_of_answers",
         # punch list 91 (2026-11-18) — the person's own Drive, by file names, through their own grant (a read).
         "search_my_drive",
+        # audit R10 (2026-12-09) — a what-if drawn as a control, over figures answers gave (a read; stores nothing).
+        "what_if",
         "list_findings", "get_briefing", "explore", "list_jobs", "get_job", "cancel_job",
         # 2026-12-02 — the tools held back until a conversation needs them, added by group (a read).
         "more_tools",
@@ -155,6 +157,37 @@ def test_ask_goes_through_the_one_door_and_lets_the_router_decide():
     res = _run(_client({"/ask": ask}).ask("Show me interesting trends", "conn1"))
     assert seen["depth"] == "auto" and seen["allow_clarify"] is False
     assert res["answer"].startswith("Return rate rose") and res["report"]["headline"] == res["answer"]
+
+
+def test_an_ask_beside_the_askers_running_deep_analysis_is_answered_directly():
+    """2026-12-10: the coworker, its deep analysis a027165c still running, asked "While the deep analysis runs, give a
+    verified baseline…" — and the router took that `ask` deep too (62bacf26): two runs, two reports, for one question the
+    person asked. While a deep run of the asker's own on that connection is running, an `ask` is answered directly and
+    says so; another deep run is the person's to ask for (`deep_analysis`). Nothing running: the router decides."""
+    import json as _json
+    seen: list = []
+
+    def ask(request):
+        seen.append(_json.loads(request.content))
+        return httpx.Response(200, content=_sse([{"type": "headline", "headline": "November revenue was $446,682"},
+                                                 {"type": "done", "inv_id": "q1", "has_receipt": False}]))
+
+    def runs(rows):
+        def listed(request):
+            assert request.url.params.get("mine") == "true" and request.url.params.get("kind") == "investigation"
+            return httpx.Response(200, json=rows)
+        return listed
+
+    running = [{"id": "a027165c", "status": "running", "kind": "investigation", "connection_id": "conn1"}]
+    res = _run(_client({"/ask": ask, "/investigations": runs(running)}).ask("Why did revenue rise by source?", "conn1"))
+    assert seen[-1]["depth"] == "quick"
+    assert res["answered_directly_beside"] == "a027165c" and "not started as a second one" in res["message"]
+    # a run on another connection, a run that has ended, or no list at all: the router decides, as before
+    for rows in ([{**running[0], "connection_id": "other"}], [{**running[0], "status": "complete"}]):
+        res = _run(_client({"/ask": ask, "/investigations": runs(rows)}).ask("Why did revenue rise by source?", "conn1"))
+        assert seen[-1]["depth"] == "auto" and "answered_directly_beside" not in res
+    _run(_client({"/ask": ask}).ask("Why did revenue rise by source?", "conn1"))
+    assert seen[-1]["depth"] == "auto"
 
 
 def test_ask_caps_the_row_sample():

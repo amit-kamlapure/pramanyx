@@ -48,6 +48,24 @@ export interface FormCtx {
   } | null;
 }
 
+/** Whether a measure adds up across rows: a rate, share, ratio or average does not. */
+const NOT_ADDITIVE = /(rate|ratio|share|pct|percent|proportion|avg|average|mean|median|per_)/i;
+export function adds(measure: string | undefined): boolean {
+  return !NOT_ADDITIVE.test(measure ?? "");
+}
+
+/** What kind of quantity a measure's name says it is — money, a count, a rate or a plain amount — so that only measures
+ *  of one kind share an axis. */
+const MONEY = /(revenue|sales|gmv|price|cost|amount|value|spend|profit|margin|fee|eur|usd|gbp|chf|aov)/i;
+const COUNT = /(count|orders|items|units|users|customers|sessions|visits|rows|events|_n$|^n_|num_|number)/i;
+export function measureKind(measure: string | undefined): "rate" | "money" | "count" | "amount" {
+  const m = measure ?? "";
+  if (!adds(m)) return "rate";
+  if (MONEY.test(m)) return "money";
+  if (COUNT.test(m)) return "count";
+  return "amount";
+}
+
 export interface FormResult {
   spec: Record<string, unknown>;
   defaultH: number;
@@ -246,7 +264,9 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
     case "stacked_bar":
     case "grouped-bar":
     case "grouped_bar": {
-      const grouped = type.startsWith("grouped");
+      // A rate, a share or an average does not add up across a band: stacked, six categories' return rates drew one bar
+      // reaching 2.5 (the deep-analysis audit, 2026-12-10). Such a measure stands side by side.
+      const grouped = type.startsWith("grouped") || !adds(c.measure) || c.format === "percent";
       // The BAND is chosen first and the series is whatever is left. Picking the series
       // first landed both on the same column whenever the band was a date, because
       // `c.band` already holds the first category — and the form then refused itself.
@@ -292,7 +312,10 @@ export function resolveExtendedForm(type: string, c: FormCtx): FormResult | null
       if (!series) {
         // The measures the chart plots, not every number in the result: folding them all put
         // an item count beside two hour averages on one "Value" axis (theLook, 2026-10-01).
-        const folded = c.plotted?.length ? c.plotted : numCols;
+        // …and only measures of one kind: orders, items and dollars on one "Value" axis read as one quantity (Q3 of the
+        // deep-analysis audit, 2026-12-10). The measures of the first one's kind are folded; the rest are the table's.
+        const candidates = c.plotted?.length ? c.plotted : numCols;
+        const folded = candidates.filter((m) => measureKind(m) === measureKind(candidates[0]));
         if (folded.length < 2) return null;
         return {
           resolved: grouped ? "grouped-bar" : "stacked-bar", defaultH: 320,

@@ -20,6 +20,9 @@ export const READS = [
   // relayed until 2026-11-25, the card read a 404, took the run for gone and said "still running" for good.
   /^\/investigations\/[A-Za-z0-9_-]{1,64}$/,
   /^\/chat-sessions$/,        // the group conversations a person is in (2026-11-17), opened as the app's own thread
+  // One of the person's conversations in the app, its questions and answers (audit R10, 2026-12-09): "Continue here" and
+  // "Continue in coworker" begin a conversation here that carries it on. Checked as the person's own by the platform.
+  /^\/chat-sessions\/[A-Za-z0-9:_-]{1,90}\/turns$/,
   /^\/sheets$/,               // the sheets by name, so an answer that read one can open it
   // An answer as a file — Excel, PowerPoint, Word or PDF — built by Pramanyx from the answer's stored rows, never by
   // code the model wrote (`pramanyx/export`). A GET like the rest; the bytes are passed through as they come.
@@ -76,15 +79,46 @@ export async function agentsWords(api, connection, { send = fetch } = {}) {
   }
 }
 
+/**
+ * A connection as a person names it. A connection is often named for its engine ("PostgreSQL", "BigQuery"), and the
+ * coworker's list of conversations-per-connection read "PostgreSQL" where the person knew the data as LuxExperience
+ * (the deep-analysis audit, 2026-12-10). The workspace a person keeps it in names the data — its one workspace that is
+ * not the install's default — and the dataset it reads is said beside an engine's name when no workspace says it. One
+ * kept nowhere else and reading no one dataset is named by the install's default workspace, as every other entry is
+ * named by its workspace: the picker read a bare "BigQuery" among "Luxeperience GmbH · PostgreSQL" and "Superstore ·
+ * DuckDB" (2026-12-10).
+ */
+export function connectionTitle(connection, workspaces = []) {
+  const id = String(connection?.id || "");
+  const name = String(connection?.name || id);
+  const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+  const all = Array.isArray(workspaces) ? workspaces : [];
+  const keeps = (w) => w && Array.isArray(w.connection_ids) && w.connection_ids.includes(id);
+  const homes = all.filter((w) => keeps(w) && w.id !== "default");
+  const home = homes.length === 1 ? String(homes[0].name || "").trim() : "";
+  if (home && !same(home, name)) return `${home} · ${name}`;
+  const dataset = String(connection?.schema_name || connection?.meta?.schema_name || "").trim();
+  if (dataset && !same(dataset, name) && !home) return `${name} · ${dataset}`;
+  const fallback = !home && !homes.length ? String(all.find((w) => keeps(w) && w.id === "default")?.name || "").trim() : "";
+  return fallback && !same(fallback, name) ? `${fallback} · ${name}` : name;
+}
+
 async function workspacePerConnection(ctx, api) {
   const home = process.env.DSH_HOME || join(homedir(), ".dsh");
   const answer = await fetch(`${api}/connections`, { headers: { accept: "application/json" } });
   if (!answer.ok) throw new Error(`connections: ${answer.status}`);
+  let workspaces = [];
+  try {
+    const kept = await fetch(`${api}/workspaces`, { headers: { accept: "application/json" } });
+    workspaces = kept.ok ? await kept.json() : [];
+  } catch {
+    workspaces = [];                                   // unread, a connection is named as it names itself
+  }
   const sources = [];
   for (const connection of await answer.json()) {
     const id = String(connection.id || "");
     if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;          // an id becomes a folder name: nothing else is let through
-    const name = String(connection.name || id);
+    const name = connectionTitle(connection, workspaces);
     const folder = join(home, "connections", id);
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, "AGENTS.md"), [
@@ -487,18 +521,36 @@ export function refusalFor(name, args, held, also = [], homes = new Map()) {
  * of the platform's while its rows cannot be read. What is asked is written here from the call, in the platform's words.
  */
 const ABILITIES_FOR = 30_000;
-/** The platform's rows, as name → how it is allowed, read at most every half minute; null when they cannot be read. */
+/** How long the platform is given to answer. It answers in milliseconds when idle and has taken twelve seconds under
+ *  load (the 2026-12-08 audit); three seconds read that as "not known" and asked about every read. */
+const ABILITIES_WAIT = 10_000;
+/** After a reading that failed, the next one is tried this soon — not held as "not known" for the half minute. */
+const ABILITIES_RETRY = 5_000;
+/** Rows read this long ago are still used while the platform cannot be read: how an ability is allowed is the
+ *  platform's code, which changes with a release and not from minute to minute. Older than this, nothing is known. */
+const ABILITIES_KEPT = 60 * 60_000;
+/**
+ * The platform's rows, as name → how it is allowed, read at most every half minute; null when they cannot be read
+ * and never were (or were too long ago to trust).
+ *
+ * A reading that FAILS keeps the last rows that were read. Until 2026-12-09 one slow answer (over three seconds)
+ * made every platform tool "ask first" for the next half minute: the coworker asked "Allow this: list connections?"
+ * about a read the platform had already said goes ahead (the 2026-12-08 audit).
+ */
 export function abilitiesReader(api, send = fetch) {
-  let known = { at: -ABILITIES_FOR, how: null };
+  let known = { at: -ABILITIES_FOR, how: null, read: false };
+  let good = { at: 0, how: null };
   return async (now = Date.now()) => {
-    if (now - known.at < ABILITIES_FOR) return known.how;
+    if (now - known.at < (known.read ? ABILITIES_FOR : ABILITIES_RETRY)) return known.how;
     let how = null;
     try {
-      const answer = await send(`${api}/abilities`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(3000) });
+      const answer = await send(`${api}/abilities`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(ABILITIES_WAIT) });
       if (answer.ok) how = abilitiesOf(await answer.json());
-    } catch { /* not known: everything of the platform's is asked about until it is */ }
-    known = { at: now, how };
-    return how;
+    } catch { /* not read this time: the last rows read stand in, below */ }
+    if (how) good = { at: now, how };
+    const kept = good.how && now - good.at < ABILITIES_KEPT ? good.how : null;
+    known = { at: now, how: how ?? kept, read: how !== null };
+    return known.how;
   };
 }
 /** The rows of `GET /abilities` as name → how each is allowed ("goes_ahead", "staged" or "asks_once"). */
@@ -688,6 +740,45 @@ export function skillGatesOf(dir = skillsDir()) {
   return gates;
 }
 
+/**
+ * THE SKILLS, AS A PERSON READS THEM (audit R10, 2026-12-09: "no list of skills anywhere a person can reach", and asked to
+ * "list the skills you have" the coworker ignored it). Each skill's name and what it does, from its own frontmatter, for
+ * Settings ▸ Skills (`/pramanyx-skills`); the "/" menu lists the same skills through the shell's own catalog.
+ */
+export function skillOf(text) {
+  const raw = String(text ?? "").replace(/\r\n/g, "\n");
+  if (!raw.startsWith("---\n")) return null;
+  const end = raw.indexOf("\n---", 3);
+  if (end < 0) return null;
+  const head = {};
+  for (const line of raw.slice(4, end).split("\n")) {
+    const kv = /^([a-z-]+):\s*(.*)$/.exec(line);
+    if (kv) head[kv[1]] = kv[2].replace(/^["']|["']$/g, "").trim();
+  }
+  if (!head.name || !head.description) return null;
+  return { name: head.name, description: head.description, invocable: head["user-invocable"] !== "false" };
+}
+
+export function skillsListed(dir = skillsDir()) {
+  let names = [];
+  try { names = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { return []; }
+  const out = [];
+  for (const name of names.sort()) {
+    let text = "";
+    try { text = readFileSync(join(dir, name, "SKILL.md"), "utf8"); } catch { continue; }
+    const skill = skillOf(text);
+    if (skill && skill.name === name) out.push(skill);
+  }
+  return out;
+}
+
+/** A skill named at the start of the person's own message (`/scheduling …`, picked from the "/" menu or typed): the shell
+ *  loads it into that turn itself, so it counts as read — the agent is not sent back to read it again. */
+export function skillsNamedIn(said, known) {
+  const named = /^\s*\/([a-z0-9]+(?:-[a-z0-9]+)*)(?=\s|$)/.exec(String(said ?? ""));
+  return named && known.has(named[1]) ? [named[1]] : [];
+}
+
 /** Why a call goes back to the agent unread, or undefined when its skill (if it has one) was loaded. */
 export function skillFirstRefusal(name, read, gates) {
   const skill = gates.get(String(name));
@@ -717,6 +808,8 @@ export function askBeforeActing(ctx, readAutomations = automationsReader((proces
       if (event?.type === "user/message" && data.source?.kind === "user") {
         declined.delete(id);
         lastSaid.set(id, textOf(data.content));
+        const named = skillsNamedIn(textOf(data.content), new Set(gates.values()));
+        if (id && named.length) skillsRead.set(id, new Set([...(skillsRead.get(id) ?? []), ...named]));
         return;
       }
       if (event?.type === "tool/call" && data.callId) {
@@ -1527,6 +1620,15 @@ export function apply(ctx) {
     path: "/pramanyx-person",
     handler: (req, res) => keepThePerson(req, res, api),
   }), "pramanyx-home: the person the coworker acts for");
+  ctx.effect(() => ctx.webServer.register({
+    kind: "exact",
+    path: "/pramanyx-skills",
+    handler: (req, res) => {
+      if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405); return res.end(); }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      return res.end(req.method === "HEAD" ? undefined : JSON.stringify({ skills: skillsListed() }));
+    },
+  }), "pramanyx-home: the skills, as a person reads them");
   ctx.effect(() => ctx.webServer.register({
     kind: "exact",
     path: "/pramanyx-clock",

@@ -64,7 +64,7 @@ _ROWS: tuple[Ability, ...] = (
     # ── a question, answered ───────────────────────────────────────────────────────────────────────────────────────
     Ability("answer_question", "Answered through the governed pipeline", "run", PANEL_ONLY, which=("question",), same_as="ask"),
     Ability("ask", "Answered through the governed pipeline", "run", COWORKER_ONLY, which=("question",), same_as="answer_question"),
-    Ability("deep_analysis", "Ran a deep analysis", "run", BOTH, which=("question",)),
+    Ability("deep_analysis", "Ran a deep analysis", "run", BOTH, which=("question",), about_to="Running a deep analysis"),
     Ability("run_sql", "Ran a query through the guard battery", "read", PANEL_ONLY),
     # the metric-views plan's M5 — a governed metric grouped by the engine, offered only where it met the bar
     Ability("query_metric", "Read a governed metric, grouped", "read", PANEL_ONLY, which=("metric",),
@@ -91,7 +91,7 @@ _ROWS: tuple[Ability, ...] = (
     Ability("get_briefing", "Read the Briefing", "run", BOTH),
     Ability("get_table_health", "Checked the health of the table", "read", BOTH, which=("table", "table_name")),
     Ability("list_trusted_queries", "Read the trusted queries", "read", BOTH),
-    Ability("get_investigation", "Read an earlier analysis", "read", COWORKER_ONLY, which=("investigation_id", "id")),
+    Ability("get_investigation", "Read the deep analysis", "read", COWORKER_ONLY, about_to="Waiting on the deep analysis"),
     Ability("get_metric", "Read the definition of the metric", "read", COWORKER_ONLY, which=("name", "metric", "metric_name")),
     Ability("get_definitions", "Read what the words mean", "read", COWORKER_ONLY, which=("term",)),
     Ability("read_learned", "Read what is already learned", "read", COWORKER_ONLY, which=("about",)),
@@ -136,6 +136,8 @@ _ROWS: tuple[Ability, ...] = (
     Ability("search_the_web", "Searched the web", "read", COWORKER_ONLY, which=("query",)),
     Ability("search_my_drive", "Searched your Drive", "read", COWORKER_ONLY, which=("words",)),
     Ability("deck_of_answers", "Made a deck of answers", "read", COWORKER_ONLY, which=("title",)),
+    # 2026-12-09 (audit R10): a what-if drawn as a control the person moves, over figures answers gave
+    Ability("what_if", "Drew a what-if you can adjust", "read", COWORKER_ONLY, which=("label",)),
     Ability("draft_email", "Drafted an email", "read", COWORKER_ONLY, which=("subject", "to")),
     Ability("bring_in_file", "Brought in a file", "act", COWORKER_ONLY, which=("name",)),
     Ability("my_memories", "Read what you asked me to remember", "read", COWORKER_ONLY),

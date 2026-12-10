@@ -12,17 +12,11 @@ from pramanyx.feedback.verdicts import (
     list_verdicts,
     list_corrections,
 )
-from pramanyx.feedback.gate import (
-    is_compoundable,
-    can_act_autonomously,
-    COMPOUND_MIN_CONFIDENCE,
-)
 from pramanyx.feedback.priors import (
     build_corrections_section,
 )
 
 __all__ = [
     "VERDICTS", "record_verdict", "verdict_stats", "list_verdicts", "list_corrections",
-    "is_compoundable", "can_act_autonomously", "COMPOUND_MIN_CONFIDENCE",
     "build_corrections_section",
 ]

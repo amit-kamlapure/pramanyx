@@ -3,18 +3,18 @@
 /**
  * The counts behind the rail's badges, from reads that change nothing:
  *
- *   unackedAlerts   open monitor alerts (GET /alerts) — not acknowledged and not closed by a recovery (`isOpen`) —
- *                   amber: each one waits on a human
- *   runningRuns     agent runs in flight (GET /investigations, status "running") — neutral: a count
- *   decisionsDue    decisions whose review date has come with no outcome booked (GET /record/decisions?due)
- *   inquiriesDue    waiting inquiries whose check date has come (GET /record/inquiries?due)
- *   departuresOwed  sends held for a person's mark or answer (GET /departures/summary)
- *   needsYou        what waits in the Inbox that this person has not opened (GET /needs-you/count, 2026-11-26) — to
- *                   decide, alerts, and the review of the Areas they answer for; a read, never the sweep Agent Ops runs
+ *   runningRuns     deep runs and conversations answering now (GET /investigations, status "running") — the Agent
+ *                   runs row's own count
+ *   runningNow      what is running now: the kernel's jobs on this workspace's connections (GET /jobs?state=active&
+ *                   workspace_id=…) — Now's "Running now" and the status strip, one rule (audit R11)
+ *   needsYou        the one "Needs you" list's count (GET /needs-you/count): every row this person has not opened of
+ *                   what waits on them — to decide, alerts, what the platform's pages hold to look after, and the review
+ *                   of the Areas they answer for. Amber: each one waits on a human. The Inbox row carries it.
  *
- * The last three are what the Now page lists under "Waiting on you"; their sum is its badge, amber
- * like the alerts: each one waits on a human. What a person set aside on that page until a later
- * day (GET /record/set-aside) is left out of each, as it is left off the page's list.
+ * ONE amber count since the audit's R9 (2026-12-09; the owner: "one Needs you list with one count"). The rail carried
+ * three of its own until then — open monitor alerts on Monitors, decisions/inquiries/sends due on Now, the Inbox's — each
+ * a different number for "what needs me". The alerts and Now's queues are rows of the one list now, so its count holds
+ * them; the five reads that made the other two are gone.
  *
  * Agent Ops' needs-human count is deliberately absent. Its route (GET …/needs-human) runs the
  * expiry and parked-run sweeps on every call, so polling it from the shell would run those sweeps
@@ -22,32 +22,54 @@
  *
  * Refresh rides the shared kernel event stream (monitor.alert, investigation.*), throttled, with
  * a slow fallback interval — acknowledging an alert emits no event, so the interval catches it.
+ *
+ * One reading for every tab, and none from a hidden one (R8, 2026-12-08): the tabs take turns (`lib/acrossTabs.ts`): the
+ * first that needs the counts reads them, and the others take its reading when it is recent enough — under a minute old
+ * for the minute's tick, made after the event for an event. A hidden tab notes that its counts are due and reads them
+ * when it is shown again (`whenShown`).
  */
 import { useEffect, useRef, useState } from "react";
 
-import { getAllAlerts, getDepartureSummary, getDepartures } from "@/lib/api";
-import { isOpen } from "@/lib/monitorSummary";
 import { getApiBase } from "@/lib/config";
-import { owes } from "@/lib/departures";
 import { subscribeKernelEvents } from "@/lib/events";
-import { WAITING_CHANGED_EVENT, getSetAside, listDecisions, listInquiries } from "@/lib/record";
-import { readNeedsYouCount } from "@/lib/needsYou";
+import { WAITING_CHANGED_EVENT } from "@/lib/record";
+import { NEEDS_COUNT_EVENT, readNeedsYouCount } from "@/lib/needsYou";
 import { whenIdle } from "@/lib/whenIdle";
+import { whenShown } from "@/lib/whenShown";
+import { onAcrossTabs, readAcrossTabs } from "@/lib/acrossTabs";
 
 export interface NavCounts {
-  unackedAlerts: number;
   runningRuns: number;
-  decisionsDue: number;
-  inquiriesDue: number;
-  departuresOwed: number;
+  runningNow: number;
   needsYou: number;
 }
 
-const NONE: NavCounts = { unackedAlerts: 0, runningRuns: 0, decisionsDue: 0, inquiriesDue: 0, departuresOwed: 0, needsYou: 0 };
+const NONE: NavCounts = { runningRuns: 0, runningNow: 0, needsYou: 0 };
 
-/** What the Now page holds for a person — its badge. */
-export function waitingOnAPerson(c: NavCounts): number {
-  return c.decisionsDue + c.inquiriesDue + c.departuresOwed;
+/** What is running now on this workspace's connections: the kernel's active jobs, the one rule Now reads too. */
+export async function readRunningNow(workspaceId?: string): Promise<number> {
+  const ws = workspaceId || undefined;
+  const r = await fetch(`${getApiBase()}/jobs?state=active${ws ? `&workspace_id=${encodeURIComponent(ws)}` : ""}`);
+  if (!r.ok) throw new Error(String(r.status));
+  const rows: unknown = await r.json();
+  return Array.isArray(rows) ? rows.length : 0;
+}
+
+/** The two reads behind the shared counts, side by side; a count whose read failed is left out (it keeps what it
+ *  showed). What is running now is read on its own (`readRunningNow`): it changes in seconds, so each tab reads it. */
+export async function readNavCounts(workspaceId?: string): Promise<Partial<NavCounts>> {
+  const ws = workspaceId || undefined;
+  const [runs, needs] = await Promise.allSettled([
+    fetch(`${getApiBase()}/investigations${ws ? `?workspace_id=${encodeURIComponent(ws)}` : ""}`)
+      .then(r => (r.ok ? r.json() : []))
+      .then((rows: unknown) => Array.isArray(rows)
+        ? rows.filter(r => (r as { status?: string }).status === "running").length : 0),
+    readNeedsYouCount(ws).then(n => n.badge),
+  ]);
+  const got: Partial<NavCounts> = {};
+  if (runs.status === "fulfilled") got.runningRuns = runs.value;
+  if (needs.status === "fulfilled") got.needsYou = needs.value;
+  return got;
 }
 
 /** `ready` is false while the shell is still finding the person's workspace: read before it, every count was read twice on
@@ -59,57 +81,59 @@ export function useNavCounts(workspaceId?: string, ready = true): NavCounts {
   useEffect(() => {
     if (!ready) return;
     let alive = true;
-    const load = () => {
-      getAllAlerts(undefined, 100, workspaceId || undefined)
-        .then(alerts => { if (alive) setCounts(c => ({ ...c, unackedAlerts: alerts.filter(isOpen).length })); })
-        .catch(() => {});
-      fetch(`${getApiBase()}/investigations${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`)
-        .then(r => (r.ok ? r.json() : []))
-        .then((rows: unknown) => {
-          if (!alive) return;
-          const running = Array.isArray(rows)
-            ? rows.filter(r => (r as { status?: string }).status === "running").length
-            : 0;
-          setCounts(c => ({ ...c, runningRuns: running }));
-        })
-        .catch(() => {});
-      // What a person set aside is off the count as it is off the list. An older API has no such
-      // read, and then nothing is set aside.
-      const aside = getSetAside()
-        .then(a => new Set(a.active.map(x => `${x.item_kind}:${x.ref}`)))
-        .catch(() => new Set<string>());
-      Promise.all([listDecisions({ due: true }), aside])
-        .then(([rows, off]) => { if (alive) setCounts(c => ({ ...c, decisionsDue: rows.filter(d => !off.has(`decision:${d.key}`)).length })); })
-        .catch(() => {});
-      Promise.all([listInquiries({ due: true }), aside])
-        .then(([rows, off]) => { if (alive) setCounts(c => ({ ...c, inquiriesDue: rows.filter(q => !off.has(`inquiry:${q.key}`)).length })); })
-        .catch(() => {});
-      aside.then(async off => {
-        // The summary is one cheap count; the rows are read only when one of them is set aside.
-        if (![...off].some(k => k.startsWith("departure:"))) return (await getDepartureSummary())?.awaiting ?? 0;
-        const rows = (await getDepartures({ awaiting: true, limit: 200 })) ?? [];
-        return rows.filter(d => owes(d) !== null && !off.has(`departure:${d.id}`)).length;
-      })
-        .then(n => { if (alive) setCounts(c => ({ ...c, departuresOwed: n })); })
-        .catch(() => {});
-      readNeedsYouCount(workspaceId || undefined)
-        .then(n => { if (alive) setCounts(c => ({ ...c, needsYou: n.badge })); })
-        .catch(() => {});
+    const name = `navCounts:${getApiBase()}:${workspaceId || ""}`;
+    const show = (got: Partial<NavCounts>) => { if (alive) setCounts(c => ({ ...c, ...got })); };
+    // `newerThan`: how recent another tab's reading must be to stand for this one (`lib/acrossTabs.ts`).
+    const loadNewerThan = (newerThan: number) => {
+      readAcrossTabs(name, () => readNavCounts(workspaceId), newerThan).then(show).catch(() => {});
     };
+    // A minute's tick, or a first look: a reading less than a minute old, from any tab, will do.
+    const load = () => loadNewerThan(Date.now() - 55_000);
+    // Something happened (an event, this person's own act): only a reading made after it.
+    const loadAfterNow = () => loadNewerThan(Date.now());
+    const offOthers = onAcrossTabs<Partial<NavCounts>>(name, show);
     // the frame's counts wait for the page's own first reads (`lib/whenIdle.ts`)
     const cancelFirst = whenIdle(load);
-    window.addEventListener(WAITING_CHANGED_EVENT, load);
+    // A hidden tab reads nothing; it reads once when it is shown again, if anything fell due meanwhile.
+    const shown = whenShown(load);
+    const afterEvent = whenShown(loadAfterNow);
+    window.addEventListener(WAITING_CHANGED_EVENT, loadAfterNow);
+    // The one list read whole in this tab (Home, Now, the Inbox) is the newest reading of the count: the badge takes it,
+    // so the list's head and the badge always say the same number (R9).
+    const fromList = (e: Event) => {
+      const d = (e as CustomEvent<{ badge: number; workspaceId: string }>).detail;
+      if (d && (d.workspaceId || "") === (workspaceId || "")) show({ needsYou: d.badge });
+    };
+    window.addEventListener(NEEDS_COUNT_EVENT, fromList);
     const throttled = () => {
       if (pending.current) return;
-      pending.current = setTimeout(() => { pending.current = null; load(); }, 5_000);
+      pending.current = setTimeout(() => { pending.current = null; afterEvent.due(); }, 5_000);
     };
     const unsub = subscribeKernelEvents(throttled, { kinds: ["monitor.alert", "investigation.", "inquiry.", "outcome."] });
-    const iv = setInterval(load, 60_000);
+    // A job starting or ending re-reads only what is running — one small read, never the whole Needs-you count — so the
+    // strip follows a person's own answer as Now does, not a minute behind it (audit R11). Read once on a first look
+    // too: another tab's reading of the counts may be up to a minute old, and a job ends in seconds.
+    let jobsPending: ReturnType<typeof setTimeout> | null = null;
+    const jobsNow = whenShown(() => { readRunningNow(workspaceId).then(n => show({ runningNow: n })).catch(() => {}); });
+    const cancelJobsFirst = whenIdle(() => jobsNow.due());
+    const offJobs = subscribeKernelEvents(() => {
+      if (jobsPending) return;
+      jobsPending = setTimeout(() => { jobsPending = null; jobsNow.due(); }, 1_500);
+    }, { kinds: ["job.state"] });
+    const iv = setInterval(() => { shown.due(); jobsNow.due(); }, 60_000);
     return () => {
       alive = false;
       cancelFirst();
-      window.removeEventListener(WAITING_CHANGED_EVENT, load);
+      shown.stop();
+      afterEvent.stop();
+      offOthers();
+      window.removeEventListener(WAITING_CHANGED_EVENT, loadAfterNow);
+      window.removeEventListener(NEEDS_COUNT_EVENT, fromList);
       unsub();
+      offJobs();
+      cancelJobsFirst();
+      jobsNow.stop();
+      if (jobsPending) clearTimeout(jobsPending);
       clearInterval(iv);
       if (pending.current) clearTimeout(pending.current);
       pending.current = null;

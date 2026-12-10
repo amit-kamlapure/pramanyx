@@ -34,6 +34,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { AnswerNow } from "@/components/chat/AnswerNow";
 import { SourceBeside } from "@/components/chat/AnswerSources";
 import { HarnessContext, type HarnessLook } from "@/components/chat/harnessLook";
+import { ConversationOf } from "@/components/chat/ContinueInCoworker";
 import type { AnswerSource } from "@/lib/answerSources";
 
 import { getApiBase } from "@/lib/config";
@@ -540,7 +541,8 @@ function DepthBanner({ turn, onRerun }: { turn: ChatTurn; onRerun: (depth: "quic
   // a change asked in the conversation is not re-run as an answer, nor read as a question; a turn the conversation
   // decided already chose its depth, and asking again at the other would reach the same conversation
   const change = turn.stagedProposals.length > 0;
-  const rerun = done && !overview && !change && !r.conversationDecided;
+  // …and a turn the uploaded documents answered (R7b) is the documents' answer at either depth: asking again would say it again
+  const rerun = done && !overview && !change && !r.conversationDecided && r.engine !== "documents";
   // Why the router chose this depth ("answering directly, as you asked") is the receipt's, under the answer's source —
   // never a line over the turn (the user, 2026-12-01, of the same words under the answer: "unnecessary & stupid").
   if (!r.subject && !r.downgradedFrom && !rerun) return null;
@@ -706,6 +708,21 @@ export function claimChatAddress(params: URLSearchParams, address?: string): str
   return null;
 }
 
+/** A question asked from OUTSIDE a conversation — Home's box, ⌘K, a run's "Ask again" — starts a conversation of its
+ *  own. The address may still name the last one (`?chat=` stays while the person is on another page), and a
+ *  conversation mounting for the first time since the page loaded adopts what the address names — so the new question
+ *  was appended to a conversation nobody had open (the 2026-12-08 audit). The asker forgets it first. */
+export function dropChatFromAddress(): void {
+  if (typeof window === "undefined") return;
+  _urlSessionUnclaimed = false;
+  _claimed = null;
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has("chat")) return;
+  params.delete("chat");
+  const qs = params.toString();
+  window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+}
+
 
 // ── Agent landing block ───────────────────────────────────────────────────────
 
@@ -795,6 +812,10 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   // session back and continuing it are the same act); "Clear" mints a fresh one,
   // which rebuilds the Chat instance and with it an empty message list.
   const [sessionId, setSessionId] = useState<string>(() => resumeId || newSessionId());
+  // Whether the conversation's earlier turns are on screen yet: a thread read back from the server replaces what the panel
+  // holds, so a question queued from outside waits for it (2026-12-10: a chart's question, sent the moment the panel
+  // mounted on an earlier conversation, was wiped from the screen by that conversation's turns landing a beat later).
+  const [threadRead, setThreadRead] = useState(() => !resumeId);
 
   // Debug event log — ring buffer, never triggers re-render; read on demand.
   const eventLogRef = useRef<DebugEvent[]>([]);
@@ -808,7 +829,7 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   const [timings, setTimings] = useState<Map<string, { startedAt: number; elapsedMs: number | null }>>(new Map());
 
   const {
-    messages, sendMessage, setMessages, regenerate, stop: sdkStop, status, error, clearError,
+    messages, sendMessage: sdkSend, setMessages, regenerate: sdkRegenerate, stop: sdkStop, status, error, clearError,
   } = usePramanyxChat({
     connectionId,
     sessionId,
@@ -823,6 +844,18 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
       }];
     },
   });
+
+  // When this panel last sent a turn (0: none since that turn's clock started) — the clock below starts only for a turn
+  // the panel sent, never for a stream it joined.
+  const sentAtRef = useRef(0);
+  const sendMessage = useCallback((...args: Parameters<typeof sdkSend>) => {
+    sentAtRef.current = Date.now();
+    return sdkSend(...args);
+  }, [sdkSend]);
+  const regenerate = useCallback((...args: Parameters<typeof sdkRegenerate>) => {
+    sentAtRef.current = Date.now();
+    return sdkRegenerate(...args);
+  }, [sdkRegenerate]);
 
   const busy = status === "submitted" || status === "streaming";
   // read by the reload's restore (below), which runs in timers: whether a reattached stream is still delivering
@@ -874,14 +907,18 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
     cancelActiveDeepRun(activeTurnRef.current);
   }, []);
 
-  // Wall-clock bookkeeping: stamp a turn when its stream opens, freeze it when
-  // the stream settles. Mirrors the reducer's ASK / finish() pair.
+  // Wall-clock bookkeeping: stamp a turn this panel SENT when its stream opens, freeze it when the stream settles.
+  // Mirrors the reducer's ASK / finish() pair. A stream the panel joined (a reload, a page that reattached to a run under
+  // way) gets no clock of its own: it would time the replay, not the run (2026-12-10: "Completed in 177ms" over
+  // "Answered at the time limit (170 s of 120 s)"); the run's own time arrives with its answer (`took_ms`).
   useEffect(() => {
     const last = turns[turns.length - 1];
     if (!last) return;
     const t = timings.get(last.userMsg.id);
-    if (busy && !t) {
-      setTimings((prev) => new Map(prev).set(last.userMsg.id, { startedAt: Date.now(), elapsedMs: null }));
+    if (busy && !t && sentAtRef.current) {
+      const startedAt = sentAtRef.current;
+      sentAtRef.current = 0;
+      setTimings((prev) => new Map(prev).set(last.userMsg.id, { startedAt, elapsedMs: null }));
     } else if (!busy && t && t.elapsedMs == null) {
       setTimings((prev) => new Map(prev).set(last.userMsg.id, { ...t, elapsedMs: Date.now() - t.startedAt }));
     }
@@ -1070,11 +1107,13 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
           if (!Array.isArray(msgs) || !msgs.length) {
             if (waited === 0) await showRunning();
             if (cancelled) return;
+            // nothing to show and nothing running: an empty thread is read, and a queued question may go now
+            if (waited === 0 && !running) setThreadRead(true);
             if (tries > 0) setTimeout(() => { if (!cancelled) attempt(tries - 1, waited + 1500); }, 1500);
             else if ((running || afterEnd-- > 0) && waited < 15 * 60_000) {
               // a few more reads once it ends: the thread is filed a beat after the server stops calling it running
               setTimeout(() => { if (!cancelled) { void showRunning(); attempt(0, waited + 3000); } }, 3000);
-            }
+            } else setThreadRead(true);
             return;
           }
           // The thread is filed while a reattached stream may still be delivering its last frames: shown now, the stream's
@@ -1084,8 +1123,9 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
             return;
           }
           setMessages(msgs);
+          setThreadRead(true);
         })
-        .catch(() => {});
+        .catch(() => { if (!cancelled) setThreadRead(true); });
     };
     attempt(8);
     return () => { cancelled = true; };
@@ -1213,12 +1253,16 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   useEffect(() => {
     if (typeof window === "undefined" || beside) return;
     if (!messages.length) return;   // see below: emptiness is not a reason to forget
+    // a past run drawn as its own turn is no stored conversation: the address names the run (`pastRun.runInAddress`)
+    // until a question is asked after it — then this conversation is the one to come back to
+    if (initialMessages?.length && messages.length <= initialMessages.length) return;
     const params = new URLSearchParams(window.location.search);
     // a panel behind another screen keeps its conversation out of that screen's address
     if (params.get("chat") === sessionId || !addressIsMine(params, address)) return;
     params.set("chat", sessionId);
+    params.delete("run");
     window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
-  }, [messages.length, sessionId, beside, address]);
+  }, [messages.length, sessionId, beside, address, initialMessages]);
 
   // The Ask panel names its tab after the conversation's first question, and keeps the conversation's id to open it again.
   const onSessionRef = useRef(onSession);
@@ -1272,11 +1316,17 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   useEffect(() => {
     // a question queued with a subject is sent only with that subject; one queued with none (the command palette's) is sent
     // as typed, with whatever the page on screen is
-    if (!takesQueued || !queued || queued.connectionId !== connectionId
+    if (!takesQueued || !queued || !threadRead || queued.connectionId !== connectionId
         || (queued.subject && (!subject || subjectKey(subject) !== queued.subject))) return;
-    takeQueuedAsk(queued.n);
-    sendQuestionRef.current(queued.text, "ask");
-  }, [takesQueued, queued, connectionId, subject]);
+    // Sent from a timer the effect's cleanup clears, and only by the run that takes it — as the injected question above is.
+    // 2026-12-10: a chart's question opened the hidden panel, and the conversation it mounted asked it TWICE — React's dev
+    // double-run mounts, unmounts and mounts again, and each mount sent it from its own copy: two runs, two turns kept. Sent
+    // before the conversation's earlier turns were read back (`threadRead`), it was then wiped from the screen by them, and
+    // its answer drawn under "(resumed conversation)".
+    const { n, text } = queued;
+    const t = setTimeout(() => { if (takeQueuedAsk(n)) sendQuestionRef.current(text, "ask"); }, 0);
+    return () => clearTimeout(t);
+  }, [takesQueued, queued, threadRead, connectionId, subject]);
 
   /** Upload one attachment through the door its kind names, and SHOW the outcome. */
   const takeFile = useCallback(async (file: File) => {
@@ -1403,8 +1453,11 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
     </p>
   );
 
+  const conversationOf = { sessionId: messages.length ? sessionId : undefined, connectionId: connectionId || undefined };
   return (
     <HarnessContext.Provider value={harnessLook}>
+    {/* which conversation an answer is in, for "Continue in coworker" under each one (audit R10) */}
+    <ConversationOf.Provider value={conversationOf}>
     {harness && wantsObjects && <MentionObjects connectionId={connectionId} onObjects={setObjects} />}
     <div
       data-testid="chat-drop"
@@ -1757,6 +1810,7 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
         <DebugLogDrawer eventLogRef={eventLogRef} onClose={() => setShowDebug(false)} />
       )}
     </div>
+    </ConversationOf.Provider>
     </HarnessContext.Provider>
   );
 }

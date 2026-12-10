@@ -14,13 +14,18 @@ import { brandEdge } from "@/components/ui/brand";
 import { Icon } from "@/components/ui/icon";
 import { askInPanel, changeable, type AskSubject } from "@/lib/askSubject";
 
+/** One name for a chart's spark and the line it opens (audit 2026-12-08, A12): the tile's door reads it from here. */
+export const ASK_ABOUT_CHART = "Ask about this chart";
+
 /** The most a chart's prompt takes: one request, said in a line. */
 export const MAX_PROMPT = 500;
 
 export function CardPrompt({ subject, onClose }: { subject: AskSubject; onClose: () => void }) {
   const [text, setText] = useState("");
-  const edits = changeable(subject);
-  const words = edits ? "Ask to edit this chart" : "Ask about this chart";
+  // one name for the spark and the line it opens (audit 2026-12-08, A12: "Ask about this chart" opened "Ask to edit this
+  // chart…"); on a chart the person keeps, its hint says it may also change how the chart is drawn, as the spark's does
+  const words = ASK_ABOUT_CHART;
+  const hint = changeable(subject) ? `${ASK_ABOUT_CHART} or how it is drawn…` : `${ASK_ABOUT_CHART}…`;
   const send = () => {
     const asked = text.trim();
     if (!asked) return;
@@ -31,7 +36,7 @@ export function CardPrompt({ subject, onClose }: { subject: AskSubject; onClose:
     <div data-testid="card-prompt" className="aug-ring-frame" role="group" aria-label={words}
       style={{ ...brandEdge("var(--bg-2)"), position: "absolute", top: 6, left: 6, right: 6, zIndex: 5, borderRadius: 10,
         display: "flex", alignItems: "center", gap: 2, padding: "3px 4px 3px 10px", boxShadow: "var(--shadow-md)" }}>
-      <input autoFocus aria-label={words} placeholder={`${words}…`} value={text} maxLength={MAX_PROMPT} className="aug-fs-sm"
+      <input autoFocus aria-label={words} placeholder={hint} value={text} maxLength={MAX_PROMPT} className="aug-fs-sm"
         data-testid="card-prompt-input" onChange={e => setText(e.target.value)}
         onKeyDown={e => {
           if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }

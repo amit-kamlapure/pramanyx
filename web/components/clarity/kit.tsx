@@ -292,6 +292,27 @@ export function NeedsYou({ right, children, testId, waiting, empty }: {
 }
 
 /**
+ * What a page holds to act on, in the page's own words (audit R9, 2026-12-09). The one "Needs you" list — Home, Now and
+ * the Inbox, its count the rail's badge — lists it and opens this page; here are its rows with the buttons that settle
+ * them. So it wears no amber, no "Needs you" heading and no Dismiss: the one list is the only place that says a person is
+ * needed, and saying it again here with a count of its own is what made thirty pages disagree. Nothing waiting, it draws
+ * nothing — the page's own content says the rest.
+ */
+export function ToActOn({ title, right, children, testId }: {
+  /** What the rows are, in the page's words: "Claims nobody has reviewed", "Suites to look at". */
+  title: ReactNode; right?: ReactNode; children: ReactNode; testId?: string;
+}) {
+  const rows = Children.toArray(children).filter(Boolean);
+  if (!rows.length) return null;
+  return (
+    <section aria-label={typeof title === "string" ? title : "To act on here"} data-testid={testId} className="aug-section" style={{ minWidth: 0 }}>
+      <SectionHead right={right}>{title}</SectionHead>
+      {rows}
+    </section>
+  );
+}
+
+/**
  * A section folded shut at the foot of a page: its name, what it holds in a few muted words, and Show. Its body is not
  * mounted until it is first opened — a live tail or a long index costs nothing until somebody asks for it — and stays
  * mounted after, hidden, so what was chosen inside it survives closing it (the Workspace keeps its layers the same way).

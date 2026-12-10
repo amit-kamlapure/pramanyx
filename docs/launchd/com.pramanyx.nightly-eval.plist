@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  F1 — the nightly evaluation (evals/nightly.py, docs/TENX_PROGRAM_2026-11-05.md Track F).
+  F1 — the nightly evaluation (evals/nightly.py; described in evals/README.md).
   NOT INSTALLED. To turn it on (the operator's step):
 
       cp docs/launchd/com.pramanyx.nightly-eval.plist ~/Library/LaunchAgents/

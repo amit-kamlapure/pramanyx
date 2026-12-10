@@ -96,6 +96,13 @@ class SlackBot(BaseModel):
     #: ("always allow" on the card) lifts it per channel. False = posts as its effect says.
     rehearse: bool = False
 
+    #: What Slack says this app was GRANTED, read from `auth.test` (its `x-oauth-scopes` header) when the bot is
+    #: saved, when its supervisor connects, and when a person presses Check — and when it was read. The manifest the
+    #: platform renders is what the bot NEEDS; the difference is shown on the bot's card (`manifest.permissions`).
+    #: Empty with no `scopes_checked_at` means never read, which the card says rather than "nothing missing".
+    granted_scopes: list[str] = Field(default_factory=list)
+    scopes_checked_at: str = ""
+
     created_at: str = Field(default_factory=now_iso_z)
     updated_at: str = Field(default_factory=now_iso_z)
 

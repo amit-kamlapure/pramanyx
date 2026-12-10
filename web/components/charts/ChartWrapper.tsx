@@ -13,6 +13,10 @@ interface Props {
   subtitle?: string;
   loading?: boolean;
   error?: string | null;
+  /** What failed, when it is not the drawing — a query the engine refused is not a chart that failed (audit R7a). */
+  errorKind?: string;
+  /** What that means for the reader, with `errorKind`. */
+  errorMeans?: string;
   /** True when the query returned 0 rows or the data cannot be charted */
   empty?: boolean;
   emptyMessage?: string;
@@ -31,6 +35,8 @@ export function ChartWrapper({
   subtitle,
   loading,
   error,
+  errorKind,
+  errorMeans,
   empty,
   emptyMessage = "No data for this period",
   height = 240,
@@ -88,9 +94,9 @@ export function ChartWrapper({
         ) : error ? (
           <div style={{ minHeight: height - 24, display: "flex", alignItems: "center" }}>
             <ErrorState
-              kind="Chart failed"
+              kind={errorKind ?? "Chart failed"}
               what={error}
-              means="The rows behind it are unchanged; refreshing the query draws it again."
+              means={errorMeans ?? "The rows behind it are unchanged; refreshing the query draws it again."}
               style={{ flex: 1 }}
             />
           </div>

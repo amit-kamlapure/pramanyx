@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -61,3 +62,36 @@ def tolerate(
             )
         except Exception:
             pass
+
+
+# Instructor stringifies its wrapper as an XML-ish transcript of every attempt. Seeing it
+# rendered live is what prompted this: the most prominent line of a failed turn was
+# `<failed_attempts> <generation number="1"> <exception> Connection error. </exception> …`,
+# with the actual cause — two words — buried inside it.
+_ATTEMPT_DUMP_RE = re.compile(r"<(?:last_)?exception>\s*(.*?)\s*</(?:last_)?exception>",
+                              re.DOTALL | re.IGNORECASE)
+
+
+def legible(text: str) -> str:
+    """The human-readable cause inside a provider/library wrapper dump.
+
+    LOSSLESS in the sense that matters: it drops only scaffolding, never the message. If
+    no dump is recognised the text is returned untouched, so every other site's wording is
+    exactly what it was — this narrows "message is never rewritten" to "message is never
+    *replaced*", which is the property that mattered (no consumer loses information).
+
+    Sibling of :func:`pramanyx.llm.reliability._validation_detail`, which does the same dig
+    for the repair prompt. Same wrapper, same problem, two audiences. It lives here, beside
+    ``tolerate``, so the kernel's own stop sentence (`kernel/jobs.py`) reads a dump the same way
+    the answer path (`agent/answer_errors.py`) does: 2026-12-10 a failed deep run showed the
+    whole ``<failed_attempts>`` transcript of four 429s as its reason.
+    """
+    raw = (text or "").strip()
+    if "<failed_attempts>" not in raw and "<last_exception>" not in raw:
+        return raw
+    seen: list[str] = []
+    for m in _ATTEMPT_DUMP_RE.finditer(raw):
+        part = " ".join(m.group(1).split())
+        if part and part.lower() != "none" and part not in seen:
+            seen.append(part)
+    return " · ".join(seen) if seen else raw

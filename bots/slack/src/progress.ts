@@ -81,8 +81,25 @@ export function createProgressCards(): ProgressMapper {
     };
   };
 
+  // A quick answer's one card. Its text is said once, at the turn's end (`pramanyx.ts`), and a quick run streams no
+  // phases — so without this the thread shows nothing at all while it works (a minute, on a slow model). The route
+  // frame is the platform's own account of what it is doing and why; a deep run has its phases and needs no such card.
+  let answering: "" | "open" | "closed" = "";
+
   return (frame) => {
     switch (frame.type) {
+      case "route": {
+        if (str(frame.depth) !== "quick" || answering) return [];
+        answering = "open";
+        return [task("answering", "Answering", "in_progress", { details: str(frame.why) })];
+      }
+      case "done":
+      case "error": {
+        if (answering !== "open") return [];
+        answering = "closed";
+        return [task("answering", "Answering", frame.type === "done" ? "complete" : "error")];
+      }
+
       // The deep path's per-dimension scan, inside a phase that has not landed
       // yet. Same words the web uses for the same frame, so the two surfaces
       // narrate one run identically.

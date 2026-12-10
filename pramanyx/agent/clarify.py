@@ -71,6 +71,11 @@ def assess_clarification(question: str, connection_id: str = "") -> ClarifyDecis
     q = (question or "").strip()
     if not q:
         return ClarifyDecision(False)
+    # A question that says where its answer is — "according to our documents", "per the policy" — is not asked back:
+    # the answer reads there (`knowledge/asked_of_documents`; R7b, 2026-12-09).
+    from pramanyx.knowledge.asked_of_documents import ASKS_DOCUMENTS
+    if ASKS_DOCUMENTS.search(q):
+        return ClarifyDecision(False)
 
     # Source C (the ontology study, 2026-11-17) — a word the organisation has defined differently in two areas of the
     # business, and the question names neither: ask which, with each area as a choice. Rivals are said, never picked.
@@ -115,10 +120,15 @@ def assess_clarification(question: str, connection_id: str = "") -> ClarifyDecis
     # Source B — a subjective qualifier that implies an unstated value filter, not already grounded. A qualifier inside
     # a word the organisation has defined ("active" in a written "active customer") is defined, not vague (2026-11-17).
     ql = q.lower()
-    terms = [t for t in _QUALIFIER_TERMS if re.search(rf"(?<![\w-]){re.escape(t)}(?![\w-])", ql)]
+    terms = qualifiers_in(ql)
     if terms and connection_id:
         defined = _defined_words_in(ql, connection_id)
         terms = [t for t in terms if not any(t in d for d in defined)]
+    if terms and not _GROUNDED_NEAR.search(ql):
+        # …nor one the uploaded documents define (R7b, 2026-12-09: "premium" was asked about while a glossary in
+        # Documents said what a premium order is): the answer reads the documents, and the gate does not ask first.
+        held = _held_by_documents(q, terms, connection_id)
+        terms = [t for t in terms if t not in held]
     if terms and not _GROUNDED_NEAR.search(ql):
         t = terms[0]
         return ClarifyDecision(
@@ -178,3 +188,21 @@ def _defined_words_in(question: str, connection_id: str) -> list[str]:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the definitions could not be read", counter="clarify.defined")
         return []
+
+
+def _held_by_documents(question: str, terms: list[str], connection_id: str) -> set[str]:
+    """The qualifiers the uploaded documents define, in so many words (`knowledge.asked_of_documents.passages_holding`)
+    — each a word the answer reads there rather than asks about. Empty when none is, or the documents were not read."""
+    from pramanyx.knowledge.asked_of_documents import passages_holding
+    held: set[str] = set()
+    for p in passages_holding(question, connection_id or None, terms=list(terms)):
+        held.update(p.get("holds") or [])
+    return {t for t in terms if t in held}
+
+
+def qualifiers_in(question: str) -> list[str]:
+    """The subjective qualifiers the question says ("premium", "loyal"), each a word that implies an unstated value
+    filter (:data:`_QUALIFIER_TERMS`), in the list's order. Read by the gate and by the quick answer, which is handed the
+    documents when they define one (R7b)."""
+    ql = (question or "").lower()
+    return [t for t in _QUALIFIER_TERMS if re.search(rf"(?<![\w-]){re.escape(t)}(?![\w-])", ql)]

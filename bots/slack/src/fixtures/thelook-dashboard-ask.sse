@@ -1,0 +1,8 @@
+data: {"type": "agent", "agent_id": "ua_aaeb9e07870a", "name": "The Look Analyst", "connection_id": "8233e4fd", "doc_count": 1}
+
+data: {"type": "headline", "headline": "Dashboards are drafted in the Briefing, in its Dashboards tab: name the area \u2014 returns, pricing, the operations team \u2014 and a model drafts one there for you to keep or discard. This chat answers questions about the data."}
+
+data: {"type": "done"}
+
+data: {"type": "envelope", "envelope": {"version": 2, "question": "Build me a dashboard of orders", "headline": "Dashboards are drafted in the Briefing, in its Dashboards tab: name the area \u2014 returns, pricing, the operations team \u2014 and a model drafts one there for you to keep or discard. This chat answers questions about the data.", "body": "", "grid": null, "chart": null, "caveats": [], "follow_ups": [], "figures": [], "exhibits": [], "gaps": "", "parts": [], "provenance": {"investigation_id": "", "receipt_id": "", "connection_id": "8233e4fd", "session_id": "slack:D0TESTR2A:1765200000.000300", "mode": "", "confidence": "", "sql": [], "tables_used": [], "guard_receipts": [], "doors": [], "handed_to": "", "path": {}, "folded_at": "2026-12-08T17:36:58+00:00"}, "error": "", "lifted_tables": 0}}
+

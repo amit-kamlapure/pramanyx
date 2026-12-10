@@ -196,7 +196,7 @@ Structured data → tables (Parquet/Delta/DuckLake). Unstructured objects (video
 raw files) → **Volumes**: bytes in the object store under the tenant path, with a catalog row
 of metadata (path, type, size, extracted text, embedding). SQL runs over the *catalog* ("all
 videos > 1 GB uploaded last week"); the **R8 semantic operators** (`prompt()` / `embedding()`,
-already built in `pramanyx/semops/ai_sql.py`) reason over the *extracted content*. This is the
+once built as an AI-SQL operator, removed on 2026-08-01; the operators that remain are in `pramanyx/semops/operators.py`) reason over the *extracted content*. This is the
 honest version of "SQL over any object" — not "video as a table," but a governed catalog of
 objects with AI operators bridging to their content.
 
@@ -500,5 +500,4 @@ Each phase ships value and is independently stoppable.
 8. **Platform ≠ Agent** — the Agent may import the Platform; the **Platform never imports the
    Agent**. Enforced by `tests/unit/test_platform_agent_boundary.py` (empty allowlist). The agent
    plugs into the platform's registries (`pramanyx/kernel/registries`, via `agent/bootstrap`); with
-   nothing registered the platform runs raw. See
-   `PLATFORM_AGENT_SEPARATION.md`.
+   nothing registered the platform runs raw.

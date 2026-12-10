@@ -131,6 +131,15 @@ def health(port: int, timeout: float, say) -> bool:
     return False
 
 
+def api_command(repo: Path, host: str, port: int) -> list[str]:
+    """The command the API is started with. The address is this machine's unless --host said another."""
+    return [
+        str(repo / ".venv/bin/uvicorn"), "pramanyx.api:app",
+        "--host", host, "--port", str(port),
+        "--timeout-graceful-shutdown", "3",
+    ]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", type=Path, default=REPO_ROOT,
@@ -139,6 +148,13 @@ def main() -> int:
                          "running a worktree's copy targets the WORKTREE's data/, not "
                          "the operator's.")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="address to listen on. This machine only by default; another address "
+                         "opens the API to the network and is refused while sign-in is off.")
+    ap.add_argument("--web-url", default=os.environ.get("PRAMANYX_WEB_URL") or "http://localhost:3000",
+                    help="where a person opens the web app — what an 'Open in Pramanyx' link in a Slack post, "
+                         "an alert or an export points at (PRAMANYX_WEB_URL). Defaults to the web app "
+                         "scripts/start_all.sh starts; pass '' for no links.")
     ap.add_argument("--log", default=DEFAULT_LOG)
     ap.add_argument("--grace", type=float, default=25.0,
                     help="seconds to wait for a clean exit before SIGKILL")
@@ -153,6 +169,15 @@ def main() -> int:
     os.chdir(repo)                   # data/ is cwd-relative; resolve it the way the app does
     sys.path.insert(0, str(repo))
     from pramanyx.db import serving
+
+    # Asked BEFORE anything is stopped: an address the API would refuse to start on must not
+    # cost the operator the server they had.
+    from pramanyx.security import exposure
+    closed = exposure.refusal(args.host)
+    if closed:
+        say(f"REFUSED — {closed}")
+        say("Nothing was stopped or started.")
+        return 7
 
     state = _state_dir().resolve()   # absolute, so a mismatch is visible in the output
     state.mkdir(parents=True, exist_ok=True)
@@ -205,11 +230,7 @@ def main() -> int:
 
         log = Path(args.log)
         log.parent.mkdir(parents=True, exist_ok=True)
-        cmd = [
-            str(repo / ".venv/bin/uvicorn"), "pramanyx.api:app",
-            "--host", "0.0.0.0", "--port", str(args.port),
-            "--timeout-graceful-shutdown", "3",
-        ]
+        cmd = api_command(repo, args.host, args.port)
         say(f"  starting: {' '.join(cmd)}")
         # APPEND, never truncate — the previous run's exit is the only evidence of
         # why it stopped, and several sessions restart this same API.
@@ -217,8 +238,15 @@ def main() -> int:
             fh.write(f"\n=== restart by pid {os.getpid()} at "
                      f"{time.strftime('%Y-%m-%d %H:%M:%S')} ===\n".encode())
             fh.flush()
+            # The API does not know where its web app is; the one who starts both does. Unset, every link back
+            # into the app was left off the daily Slack report, alerts and exports (measured 2026-12-08).
+            env = dict(os.environ)
+            if args.web_url:
+                env["PRAMANYX_WEB_URL"] = args.web_url
+            else:
+                env.pop("PRAMANYX_WEB_URL", None)
             proc = subprocess.Popen(
-                cmd, cwd=str(repo), stdout=fh, stderr=subprocess.STDOUT,
+                cmd, cwd=str(repo), stdout=fh, stderr=subprocess.STDOUT, env=env,
                 start_new_session=True,     # survives this script exiting
             )
 

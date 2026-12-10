@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from pramanyx.licensing import Capability, gate
 from pramanyx.record import claims as C
 from pramanyx.record import decisions as D
+from pramanyx.record.what_if import WhatIf as WhatIfBody
 from pramanyx.security.authz import connection_owner_guard, get_principal
 
 # Router-level, so a door added here later is covered without anyone remembering to (DATA-06): a
@@ -1164,6 +1165,29 @@ def book_record_scenario(decision_id: str, req: ScenarioRequest, principal=Depen
                                           methods=[req.method], connection_id=d.connection_id))
     return {"scenario": scenario.model_dump(), "projection": proj.model_dump(),
             "prediction": (C.get(pid).model_dump() if C.get(pid) else None)}
+
+
+@router.post("/record/what-if")
+def read_what_if(req: WhatIfBody, principal=Depends(get_principal)) -> dict:
+    """A what-if a person can move (`record/what_if.py`): a formula over figures answers gave, and one assumption with
+    its range, checked before it is drawn — every base figure found in the rows of the answer it cites, the formula
+    worked along the whole range. Stores nothing; the page recomputes it as the control moves, without a model call.
+    A figure no answer gave is refused by name."""
+    from pramanyx.govern.departure_basis import measurement_for_analysis
+    from pramanyx.record import what_if as W
+    from pramanyx.security.authz import Ownership, resolve_ownership
+
+    def cells_of(answer_id: str) -> Optional[list[float]]:
+        measured = measurement_for_analysis(answer_id)
+        return [float(v) for v in measured.values] if measured is not None and measured.values else None
+
+    def readable(answer_id: str) -> bool:
+        return resolve_ownership("investigation", answer_id, principal) in (Ownership.OWNED, Ownership.SHARED)
+
+    try:
+        return W.check(req, cells_of, readable)
+    except W.WhatIfRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 def _metric_spec(metric: str, connection_id: str) -> Optional[dict]:

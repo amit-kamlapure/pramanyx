@@ -57,9 +57,16 @@ const GUARD_LABEL: Record<string, string> = {
   warned_form: "A form people were warned off, checked",
   metric_quality: "The governed metric's own quality checks said",
   object_policy: "Read as your access policy allows",
+  identifiers: "A person's identifiers masked, each column said",
   structured_reading: "Compiled from your definitions: the metric or the object the question names",
   time_limit: "The answer's time was spent: what it did not do, said",
   answer_caveats: "What qualifies this figure, said with it",
+  unit_premise: "A unit the question or the statement assumed, tested against the column's own values",
+  correction: "A correction a person recorded on an earlier answer to this question",
+  authored_text: "Text the statement wrote itself kept out of the data",
+  empty_result: "An empty result said in words: why there is no figure",
+  source_scope: "A source the question names that cannot be read from here, said",
+  currency: "A figure in a currency other than the one asked for, said: nothing converts without a rate",
 };
 
 /** The mechanism's short name, for its chip. */
@@ -91,17 +98,24 @@ const GUARD_SHORT: Record<string, string> = {
   warned_form: "warned form",
   metric_quality: "metric quality",
   object_policy: "access policy",
+  identifiers: "identifiers",
   structured_reading: "your definitions",
   time_limit: "time limit",
   answer_caveats: "caveats",
+  unit_premise: "unit premise",
+  correction: "a person's correction",
+  authored_text: "authored text",
+  empty_result: "empty result",
+  source_scope: "source scope",
+  currency: "currency",
 };
 
 /** A repair means the check ran and the figure survived it; a flag or a caveat means the check
  *  found something the reader must know — and so does a read the reader's access policy narrowed
  *  or refused, whose receipt says the policy's own words. */
 function verdictFor(action: string): GuardVerdict {
-  return action === "flagged" || action === "caveated" || action === "caveated_headline"
-    || action === "narrowed" || action === "refused" ? "warned" : "passed";
+  return action === "flagged" || action === "caveated" || action === "caveated_headline" || action === "not_applied"
+    || action === "narrowed" || action === "refused" || action === "said_not_converted" ? "warned" : "passed";
 }
 
 /** Compact verb for the action — reads as the step's sub-line with the detail. */
@@ -122,6 +136,14 @@ const ACTION_VERB: Record<string, string> = {
   refused: "refused it — it reads what you may not see",
   answered_at_the_limit: "answered at the time limit, and said what it left undone",
   as_it_stands: "gave the platform's statement as it stands",
+  corrected_by_a_person: "changed the platform's statement as a person's correction says",
+  applied: "applied — the statement changed",
+  not_applied: "matched, NOT applied — the statement is unchanged",
+  given: "given to the writer of the statement",
+  removed_column: "left the column out of the result",
+  not_answered: "did not answer it, and said why",
+  said_empty: "said so in place of an empty figure",
+  said_not_converted: "said which currency the figure is in, and that it was not converted",
 };
 
 function truncate(s: string, n = 90): string {

@@ -164,7 +164,8 @@ def stop_sentence(*, reason: str, in_job: bool, cancelled: bool, error: str = ""
     if reason:
         return f"Stopped before answering{spent} — {reason}."
     if not cancelled:
-        return f"Stopped before answering{spent}: {error}"
+        from pramanyx.kernel.errors import legible
+        return f"Stopped before answering{spent}: {legible(error)}"
     if in_job:
         return (f"Cancelled before answering{spent}, with no recorded reason (an API "
                 "restart does this). Run it again.")

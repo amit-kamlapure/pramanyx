@@ -21,11 +21,15 @@ Design
 """
 from __future__ import annotations
 
+import logging
+import re
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
 from pramanyx.llm.provider import get_provider
+
+logger = logging.getLogger(__name__)
 
 
 # ── Result type ───────────────────────────────────────────────────────────────
@@ -57,7 +61,7 @@ QUESTION:
 
 SQL WRITTEN TO ANSWER IT:
 {sql}
-{schema_block}{declared_block}
+{schema_block}{declared_block}{asked_block}
 FIRST FEW RESULT COLUMNS AND ROWS (sample):
 {result_sample}
 
@@ -94,6 +98,20 @@ _GRAIN_RULE = ("6. Do NOT flag time-GRAIN mismatches (monthly vs yearly etc.) �
                "deterministic gate owns that; focus on the checks above.\n")
 
 
+def _about(issue: str, named: list[tuple[str, list[str], str]]) -> bool:
+    """Whether a finding objects to a condition the question itself asks for: it quotes the value ('Returned'), or
+    names its column and its value together."""
+    low = issue.lower()
+    for col, vals, written in named:
+        if written.lower() in low:
+            return True
+        for v in vals:
+            if re.search(r"['\"`]" + re.escape(v.lower()) + r"['\"`]", low) or (
+                    col.lower() in low and re.search(r"\b" + re.escape(v.lower()) + r"\b", low)):
+                return True
+    return False
+
+
 # ── Inspector ─────────────────────────────────────────────────────────────────
 
 def inspect(
@@ -105,13 +123,19 @@ def inspect(
     schema: str = "",
     skip_grain: bool = False,
     declared: str = "",
+    dialect: str = "",
 ) -> InspectResult:
     """Run semantic inspection.  Never raises — returns valid=True on any error.
 
     ``schema`` (the rendered schema slice) grounds the inspector so it stops
     inventing columns in ``suggested_fix``. ``skip_grain`` tells it to leave
     time-grain mismatches to the deterministic grain-feasibility gate (which owns
-    that verdict), so the two don't emit contradictory advice."""
+    that verdict), so the two don't emit contradictory advice.
+
+    A condition the question itself asks for — ``status = 'Returned'`` for "how many order items were returned"
+    (`answer.part_of_whole.conditions_named`) — is the question's, not a departure from a definition: the check is told
+    so, and a finding that objects to one is dropped (2026-12-10: "The query includes a filter on status = 'Returned'
+    which is not part of…" stood beside a count of returned items, and its repair spent the answer's time)."""
     try:
         sample_rows = rows[:max_rows]
         if columns and sample_rows:
@@ -123,6 +147,8 @@ def inspect(
         else:
             result_sample = "(no rows)"
 
+        from pramanyx.answer.part_of_whole import conditions_named
+        named = conditions_named(sql, question, dialect)
         schema_block = f"\nSCHEMA (the only columns that exist):\n{schema}\n" if schema else ""
         declared_block = (f"\nWHAT THIS ORGANISATION DECLARED (the authority on what its words mean):\n{declared}\n"
                           if declared.strip() else "")
@@ -133,6 +159,10 @@ def inspect(
             declared_block=declared_block,
             grain_rule=_GRAIN_RULE if skip_grain else "",
             result_sample=result_sample,
+            asked_block=(
+                "\nCONDITIONS THE QUESTION ITSELF ASKS FOR (its own words name each value — what was asked, never a "
+                "departure from a definition; never flag them):\n" + "\n".join(w for _c, _v, w in named) + "\n"
+                if named else ""),
         )
 
         answer: _InspectAnswer = get_provider("narrator").complete(
@@ -141,10 +171,18 @@ def inspect(
             response_model=_InspectAnswer,
         )
 
+        issues = [i for i in (answer.issues or []) if not _about(str(i), named)]
+        if len(issues) < len(answer.issues or []):
+            # said where an operator reads it: a finding not acted on is not silently gone
+            logger.info("[inspect] a finding objected to a condition the question asks for, so it was not used: %r",
+                        [str(i)[:240] for i in (answer.issues or []) if i not in issues])
+        if len(issues) < len(answer.issues or []) and not issues:
+            return InspectResult(valid=True)      # every finding objected to what the question asked for
+        fix = answer.suggested_fix or ""
         return InspectResult(
             valid=answer.valid,
-            issues=answer.issues or [],
-            suggested_fix=answer.suggested_fix or "",
+            issues=issues,
+            suggested_fix="" if _about(fix, named) else fix,
         )
     except Exception:
         return InspectResult(valid=True)   # non-blocking — assume OK on failure

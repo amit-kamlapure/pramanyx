@@ -2,16 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import type { Claim, Decision } from "@/lib/record";
 import {
-  ASKED, SCHEDULED_HEADER, byDay, dayWords, daysBehind, leadFigure, metricWords, percentOf, pickLead, pickQuestion,
+  ASKED, byDay, dayWords, daysBehind, leadFigure, metricWords, percentOf, pickLead, pickQuestion,
   pickWorthALook, rangeText, standingQuestions, weekAhead,
   type Analysis, type Finding,
   leadReading, plainDays,
 } from "@/lib/home";
 
-// The install's own records, 2026-10-02 to 10-06 (theLook): four daily runs and the asks around them.
+// The install's own records, 2026-10-02 to 10-06 (theLook): four daily runs and the asks around them — as the run list
+// returns them: the question as asked (the schedule's context stripped) and `scheduled` saying a schedule ran it.
 const run = (id: string, at: string, headline: string): Analysis => ({
   id, started_at: at, status: "complete", headline, connection_id: "c1",
-  question: `${SCHEDULED_HEADER}\nThis is a scheduled daily run.\n\nWhat changed in theLook in the last day?`,
+  question: "What changed in theLook in the last day?", scheduled: true,
 });
 const ask = (id: string, at: string, question: string, headline: string): Analysis =>
   ({ id, started_at: at, status: "complete", question, headline, connection_id: "c1" });

@@ -14,7 +14,7 @@ import {
   type AdminUsers, type MyAccess, type RoleInfo, type RoleAssignment,
   type GroupsCatalogue, type LevelGrant, type ActionTrigger,
 } from "@/lib/api";
-import { Card, Chip, Empty, Figure, Figures, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, ROW, RULE } from "@/components/clarity/kit";
+import { Card, Chip, Empty, Figure, Figures, MUTED, NUM, NeedsRow, ONE_LINE, ROW, RULE, ToActOn } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icon";
@@ -47,6 +47,24 @@ function Refused({ text }: { text: string | null }) {
 
 const LIST_ROW = { ...ROW, gap: 10, padding: "7px 0", ...RULE, flexWrap: "nowrap" as const };
 
+/** Below this share of recorded calls carrying a person, attribution is something to set up — the one rule the "Needs
+ *  you" list reads too (`waiting_pages/install.py`, `ATTRIBUTED_ENOUGH`). It asked for exactly 0%, so 0.2% read as
+ *  "every call carries a person" (audit R11). */
+export const ATTRIBUTED_ENOUGH = 0.5;
+
+/** The real counts, in a plain sentence, when most recorded calls carry no person — else null. */
+export function attributionSaid(au: { total_calls: number; unattributed_calls?: number; coverage: number; oidc_configured?: boolean }):
+  { title: string; detail: string } | null {
+  if (!(au.total_calls > 0) || au.coverage >= ATTRIBUTED_ENOUGH) return null;
+  const none = au.unattributed_calls ?? au.total_calls;
+  const title = none >= au.total_calls
+    ? `No recorded call carries a person (${formatCount(au.total_calls)} recorded)`
+    : `${formatCount(none)} of ${formatCount(au.total_calls)} recorded calls carry no person`;
+  const why = au.oidc_configured ? "Identity is configured, but most callers have not signed in."
+    : "Attribution starts once sign-in (OIDC) is configured and callers present tokens.";
+  return { title, detail: `${formatCount(au.total_calls - none)} carry one. ${why}` };
+}
+
 export function RolesPanel() {
   const [me, setMe] = useState<MyAccess | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
@@ -62,7 +80,7 @@ export function RolesPanel() {
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [members, setMembers] = useState<string[] | null>(null);
   const [grants, setGrants] = useState<LevelGrant[] | null>(null);
-  // How many members each function group has — read for the figures and "Needs you"; null where the reader may not
+  // How many members each function group has — read for the figures and what to set up; null where the reader may not
   // see them (members are visible to role administrators only).
   const [memberCounts, setMemberCounts] = useState<Record<string, number | null>>({});
   const [newGroupId, setNewGroupId] = useState("");
@@ -254,7 +272,8 @@ export function RolesPanel() {
   const empty = groups.filter(g => memberCounts[g.id] === 0);
   const triggerName = (id: string) => triggers.find(t => t.id === id)?.name ?? id;
   const au = adminUsers;
-  const noOneAttributed = !!au && au.total_calls > 0 && au.coverage === 0;
+  const attribution = au ? attributionSaid(au) : null;
+  const noOneAttributed = !!attribution;
   const byRole = assignments
     ? Object.entries(assignments.reduce<Record<string, number>>((n, a) => ({ ...n, [a.role]: (n[a.role] ?? 0) + 1 }), {}))
     : [];
@@ -280,20 +299,21 @@ export function RolesPanel() {
           sub={!assignments ? "visible to role administrators"
             : byRole.length ? byRole.map(([r, n]) => `${n} ${roleName(r)}`).join(" · ") : "the first identified user becomes Owner"} />
         <Figure label="Function groups" testId="fig-groups" value={formatCount(groups.length)}
-          sub={`plus ${plural(catalogue?.builtin_groups.length ?? 0, "built-in group")}`} />
+          tone={groups.length && empty.length === groups.length ? "amber" : undefined}
+          sub={`${groups.length && groups.every(g => memberCounts[g.id] != null)
+            ? `${groups.length - empty.length} of ${groups.length} with members · ` : ""}plus ${plural(catalogue?.builtin_groups.length ?? 0, "built-in group")}`} />
         <Figure label="Calls attributed" testId="fig-attributed"
           value={au && au.total_calls > 0 ? pct(au.coverage) : "—"} tone={noOneAttributed ? "amber" : undefined}
           sub={!au ? "not measured" : au.total_calls > 0 ? `of ${formatCount(au.total_calls)} recorded calls` : "no calls recorded yet"} />
       </Figures>
 
-      <NeedsYou testId="access-needs" empty="Nothing needs you · every call carries a person and every group has members">
+      {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
+          here they are with Add members (audit R9). */}
+      <ToActOn testId="access-to-set-up" title="Access to set up">
         {[
           noOneAttributed && (
             <NeedsRow key="attribution" testId="needs-attribution"
-              title="No recorded call carries a user"
-              detail={au!.oidc_configured
-                ? "Identity is configured, but nothing has authenticated yet."
-                : "Attribution starts once OIDC is configured and callers present tokens."} />
+              title={attribution!.title} detail={attribution!.detail} />
           ),
           ...empty.map(g => (
             <NeedsRow key={`empty-${g.id}`} testId="needs-empty-group"
@@ -301,7 +321,7 @@ export function RolesPanel() {
               actions={<Button size="xs" variant="secondary" onClick={() => openFromNeeds(g.id)}>Add members</Button>} />
           )),
         ]}
-      </NeedsYou>
+      </ToActOn>
 
       <Pair>
         <Card label="Roles" testId="access-roles">

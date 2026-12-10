@@ -39,3 +39,40 @@ test("no card source draws a table or a chart of its own", () => {
   assert.doesNotMatch(read("client.js"), /\bdrawChart\b/, "the card draws no chart of its own");
   assert.doesNotMatch(read("exhibit.js"), /\bdrawChart\b/, "the card draws no chart of its own");
 });
+
+test("a running analysis is wrapped up in the app's words, not words of the card's own", () => {
+  // 2026-12-10: under the same run the app said "Wrap up and answer" and the card "Answer now", then "Answering now"
+  const client = read("client.js");
+  assert.match(client, /import \{[^}]*\bWRAP_UP\b[^}]*\} from "\.\.\/\.\.\/\.\.\/\.\.\/web\/lib\/wrapUp"/,
+    "the card reads the app's wrap-up words");
+  assert.doesNotMatch(client, /:\s*"Answer now"|"Answering now,/, "no word of its own for the same act");
+  const words = readFileSync(join(src, "..", "..", "..", "..", "web", "lib", "wrapUp.ts"), "utf8");
+  assert.match(words, /export const WRAP_UP = "Wrap up and answer"/);
+  assert.doesNotMatch(words, /^import /m, "the words import nothing, so the card's bundle carries only them");
+});
+
+test("a run handed on to the platform can still be wrapped up from its card", () => {
+  // 2026-12-10: past five minutes the deep row (and its button) gave way to "Read an earlier analysis", and the card that
+  // said "still running" offered no way to wrap it up
+  const client = read("client.js");
+  assert.match(client, /running && id \? h\(AnswerNow, \{ question, investigation: id \}\)/, "the still-running card offers it");
+  assert.match(client, /let id = String\(investigation \|\| ""\)/, "and asks for that run, not one found by its words");
+  assert.match(client, /stillGoing\(props\.block\) \? h\(LiveDeep,/, "and so does its row, while the coworker waits on it");
+});
+
+test("a deep run shows its stages and its wrap-up in the conversation while it runs, not in the folded work", () => {
+  // 2026-12-10: the coworker drew "Asking: <question>" for a whole deep run, and its wrap-up sat under "Show the work"
+  const client = read("client.js");
+  assert.match(client, /props\.phase !== "result" \? h\(LiveDeep, \{ question: argsOf\(props\.block\)\.question \}\) : null\), \(props\) => h\(Card, props\)\)/,
+    "an ask the platform takes deep shows the run while it runs");
+  assert.match(client, /props\.phase !== "result" \? h\(LiveDeep, \{ question: argsOf\(props\.block\)\.question \}\)\n/,
+    "and so does a deep analysis call");
+  assert.doesNotMatch(client, /props\.phase !== "result" \? h\(AnswerNow/, "the wrap-up is never a row of the work");
+  assert.match(client, /h\(AnswerNow, \{ question, investigation: run\.id \}\)\);\n[^]*?createPortal\(panel, place\) : null/,
+    "the live panel holds the wrap-up, drawn under the running line and nowhere else");
+  assert.match(client, /running\.insertAdjacentElement\("afterend", livePlace\)/, "its place is after the shell's running line");
+  // two cards each putting their own place straight after the line moved each other for ever: the page hung (2026-12-10)
+  assert.match(client, /^let livePlace = null;$/m, "one place, shared by every card");
+  assert.match(client, /DOCUMENT_POSITION_FOLLOWING\);\n\s+if \(!placed\)/, "a place already after the line is left there");
+  assert.match(client, /if \(!run \|\| !owns\) return null;/, "a run read by two cards is drawn once");
+});

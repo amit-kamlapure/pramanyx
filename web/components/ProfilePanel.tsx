@@ -120,6 +120,30 @@ export function statusValues(lc: LifecycleMap): { shown: { text: string; full: s
 
 const TERM: CSSProperties = { ...MUTED, paddingTop: 2 };
 
+/** The table profile's rows for a schema, each with the mean empty share of its measured columns. A schema's tables are
+ *  the ones named under it — where the profile names tables by schema at all. On a connection that reads one dataset
+ *  (theLook's `thelook`), the profile names them bare, and filtering by "thelook." hid all seven: "No table profile yet"
+ *  over a profiled connection (audit 2026-12-08, R7a). */
+export function profileTables(data: SchemaProfile, schema?: string) {
+  if (!data.available) return [];
+  const qualified = data.tables.some(t => t.table.includes("."));
+  const prefix = schema && qualified ? `${schema}.` : null;
+  const nulls = new Map<string, { sum: number; n: number }>();
+  for (const c of data.columns) {
+    if (typeof c.null_rate !== "number") continue;   // an unmeasured column is not a zero
+    const acc = nulls.get(c.table) ?? { sum: 0, n: 0 };
+    acc.sum += c.null_rate;
+    acc.n += 1;
+    nulls.set(c.table, acc);
+  }
+  return data.tables
+    .filter(t => !prefix || t.table.startsWith(prefix))
+    .map(t => {
+      const acc = nulls.get(t.table);
+      return { ...t, name: prefix ? t.table.slice(prefix.length) : t.table, avgNull: acc?.n ? acc.sum / acc.n : null };
+    });
+}
+
 export function ProfilePanel({ connectionId, canvasId, schema, workspaceId }: {
   connectionId: string;
   canvasId?:    string;
@@ -138,24 +162,7 @@ export function ProfilePanel({ connectionId, canvasId, schema, workspaceId }: {
   const generatedAt = profile.state === "ready" ? profile.data.generated_at ?? null : null;
   const org = settings.state === "ready" ? settings.data : null;
 
-  const tableRows = useMemo(() => {
-    if (tables.state !== "ready" || !tables.data.available) return [];
-    const prefix = schema ? `${schema}.` : null;
-    const nulls = new Map<string, { sum: number; n: number }>();
-    for (const c of tables.data.columns) {
-      if (typeof c.null_rate !== "number") continue;   // an unmeasured column is not a zero
-      const acc = nulls.get(c.table) ?? { sum: 0, n: 0 };
-      acc.sum += c.null_rate;
-      acc.n += 1;
-      nulls.set(c.table, acc);
-    }
-    return tables.data.tables
-      .filter(t => !prefix || t.table.startsWith(prefix))
-      .map(t => {
-        const acc = nulls.get(t.table);
-        return { ...t, name: prefix ? t.table.slice(prefix.length) : t.table, avgNull: acc?.n ? acc.sum / acc.n : null };
-      });
-  }, [tables, schema]);
+  const tableRows = useMemo(() => (tables.state === "ready" ? profileTables(tables.data, schema) : []), [tables, schema]);
   const lastProfiled = tableRows.reduce<string | null>((a, t) => (!a || t.computed_at > a ? t.computed_at : a), null);
   // Said once in the label when every table was profiled the same day; a column only when they differ.
   const profiledApart = new Set(tableRows.map(t => (t.computed_at || "").slice(0, 10))).size > 1;
@@ -487,6 +494,9 @@ export function CurrencyFact({ connectionId, schema }: { connectionId: string; s
           </>
         ) : (
           <span className="aug-fs-xs" style={MUTED}>not known · amounts print plain</span>
+        )}
+        {c.said && (
+          <span className="aug-fs-xs" data-testid="profile-currency-said" style={{ ...MUTED, flexBasis: "100%" }}>{c.said}</span>
         )}
         {!editing ? (
           <Button size="xs" variant="ghost" disabled={busy}

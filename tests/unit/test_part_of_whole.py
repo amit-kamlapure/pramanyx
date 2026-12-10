@@ -47,6 +47,16 @@ def test_no_share_is_said_where_the_figures_cannot_make_one():
     assert share_said(801, 0, w) == "" and share_said(900, 800, w) == "" and share_said("n/a", 10, w) == ""
 
 
+def test_a_whole_no_larger_than_its_part_says_no_share():
+    """Audit 2026-12-10: "how many order items were returned in November 2026?" answered 916, then "That is 100.0% of all
+    916 order items, every status included." The status condition came off, but the November bound sat on `returned_at`,
+    so the derived whole still counted only returned items. A whole equal to its part did not widen: it is no whole,
+    and a 100% share says something false about the data."""
+    w = whole_of("SELECT COUNT(*) FROM orders WHERE status = 'Cancelled'", Q)
+    assert share_said(916, 916, w) == "" and share_said("916", "916.0", w) == ""
+    assert share_said(801, 19901, w).startswith("That is 4.0%")
+
+
 def test_a_vip_rule_named_in_the_question_is_the_part():
     w = whole_of("SELECT COUNT(*) FROM customers WHERE segment IN ('VIP', 'Top Customer')",
                  "How many VIP customers are there?")

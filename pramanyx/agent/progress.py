@@ -121,3 +121,31 @@ def report_delta_emitter():
                      counter="ada.report_delta_emit")
 
     return _emit
+
+
+#: A deep run's steps as a person reads them, by the analyst's tool (`agent/analyst.py`) — the coworker draws a running
+#: run's stages from these (2026-12-10: it showed only "Asking: <question>" for ten minutes). Past tense: each is done
+#: once it is listed; the run's current step is the one after the last.
+STEP_WORDS: dict[str, str] = {
+    "baseline": "Set the baseline and looked for anomalies",
+    "decompose": "Broke the metric into its drivers",
+    "cross_section": "Compared the segments for where it is weakest",
+    "premise_check": "Checked the question's premise",
+    "z_score": "Tested how unusual the change is",
+    "value_lookup": "Looked up a value",
+    "profile_column": "Profiled a column",
+    "run_sql": "Ran a query",
+    "list_tables": "Listed the tables",
+    "describe_table": "Read a table's columns",
+    "conclude": "Wrote the conclusion",
+    # the loop's own step: a draft answer a check handed back to be measured again (`tool_loop`), not a failure
+    "(answer held)": "Held its draft answer back, to measure again",
+}
+
+
+def step_said(tool: str, ok: bool = True, rows: Optional[int] = None) -> str:
+    """One step of a deep run in words: what it did, how many rows it returned, or that it did not work."""
+    words = STEP_WORDS.get(tool) or (tool.replace("_", " ").strip().capitalize() or "A step")
+    if not ok and tool != "(answer held)":
+        return f"{words} — it did not work"
+    return f"{words} · {rows:,} row{'' if rows == 1 else 's'}" if isinstance(rows, int) and tool == "run_sql" else words

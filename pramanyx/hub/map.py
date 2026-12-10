@@ -204,7 +204,7 @@ def hub_map(conn_id: str = "", window_days: int = FAILURE_WINDOW_DAYS) -> dict:
     # carry effects and spend; `not_fired` probes are SQL, and at 1,440/day per schedule
     # they would bury everything else, which is the store's own documented trap).
     runs = [r for r in get_runs(conn_id=conn_id or None, limit=500,
-                                outcomes=["fired", "error", "paused"])
+                                outcomes=["fired", "error", "paused", "failed"])
             if r.started_at >= since]
     traces_by_auto: dict[str, set[str]] = {}
     invs_by_auto: dict[str, set[str]] = {}

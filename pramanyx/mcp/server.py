@@ -25,9 +25,9 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.func_metadata import ArgModelBase
 from mcp.server.lowlevel.server import NotificationOptions
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from pramanyx.mcp.client import PramanyxClient
+from pramanyx.mcp.client import PramanyxClient, PramanyxError
 
 _INSTRUCTIONS = """\
 Pramanyx is an autonomous, governed data-intelligence platform over a connected warehouse.
@@ -48,7 +48,12 @@ How to use this server:
    went, what it cost, what failed) → `read_run_span` for the one span that matters. Do not
    ask for a whole trace; the summary plus one span is the surface, by design.
 7. Tools for other work — the platform itself (including the three above), agents, automations, the
-   Record — are listed when you ask for their group with `more_tools`.
+   Record — are listed when you ask for their group with `more_tools`. `ask` and the other tools in 1–5 stay
+   listed whatever you add. Your list is read again after `more_tools`; if a tool of this server reads as
+   unknown in that moment, call the SAME tool again.
+8. A custom agent's tool (`ask_<agent>`) is for a question meant for that agent — one the person addressed
+   to it, or one its stated purpose covers. It is not a second way to ask: when `ask` fails, say so or try
+   `ask` again, and never answer a general question through an agent whose purpose is something else.
 
 Every answer is auditable: `ask` and `deep_analysis` results carry a `receipt` with the
 executed SQL, the input tables, and the trust guards that fired.
@@ -341,7 +346,9 @@ async def more_tools(group: Annotated[str, Field(description="A group this tool'
     names = sorted(n for n in getattr(mcp._tool_manager, "_tools", {}) if group_of(n) == group)
     return {"added": [] if already else names,
             "summary": (f"The {group} tools are already listed." if already
-                        else f"Added the {group} tools; use them from your next step.")}
+                        else f"Added the {group} tools; use them from your next step. `ask` and the tools you "
+                             "already had are still listed — if one reads as unknown while your list is read "
+                             "again, call the same tool once more.")}
 
 
 @mcp.tool()
@@ -429,7 +436,9 @@ async def ask(
 
     Prefer this over writing SQL yourself: the answer is verified, not plausible. It goes through the
     same door as the app's Ask panel: a direct question is answered directly, and an open one ("what is
-    interesting", "what stands out") or a why is taken to the deep analysis by the platform itself.
+    interesting", "what stands out") or a why is taken to the deep analysis by the platform itself — except while a
+    deep analysis you started on this connection is running: then it is answered directly, never as a second deep run
+    (the result says so in `message`), and the running one's report comes from `get_investigation`.
 
     Returns: {envelope (the answer as the platform folded it: headline, body, figures, exhibits, grid, caveats,
     follow_ups, provenance), answer, sql, columns, rows (sample), row_count, trusted_metrics, receipt, …}.
@@ -603,10 +612,11 @@ async def remember_for_me(
 @mcp.tool()
 async def my_memories(
     history: Annotated[bool, Field(description="Also list the memories they replaced, each with when and why.")] = False,
+    about: Annotated[str, Field(description="Only the ones about this, best first (e.g. \"currency\").")] = "",
 ) -> dict:
     """What this person asked you to remember about how they ask, newest first, each with its id. `read_in` says
     whether it is read into their questions — only the newest `read_into_each_question` are."""
-    return await _client.my_memories(history=history)
+    return await _client.my_memories(history=history, about=about)
 
 
 @mcp.tool()
@@ -652,6 +662,48 @@ async def app_build(
     every figure from the platform, tested in a browser before it is kept. Takes minutes. Returns its id, name and test;
     say what it shows and that it is in Apps under its name, where they can inspect it and ask for changes."""
     return await _client.app_build(connection, request, app_id, block)
+
+
+class WhatIfFigure(BaseModel):
+    name: str = Field(description="The name the formula uses for it: letters, digits and _.")
+    label: str = Field(default="", description="What it is, in the person's words: 'Jeans net revenue, Q3'.")
+    value: float = Field(description="The figure exactly as the answer gave it.")
+    answer_id: str = Field(description="The investigation_id of the answer that gave it.")
+
+
+class WhatIfControl(BaseModel):
+    name: str = Field(description="The name the formula uses for the value the person moves.")
+    label: str = Field(default="", description="What it is, in the person's words: 'Fall in the return rate'.")
+    value: float = Field(description="Their what-if: where the control starts (a fall of 20% is 0.2 with unit percent).")
+    as_is: float = Field(description="Where the scenario equals what happened (0 for 'no change').")
+    min: float = Field(description="The control's smallest value.")
+    max: float = Field(description="The control's largest value.")
+    step: float = Field(default=0.0, description="How far one notch moves it; 0 for a hundredth of the range.")
+    unit: str = Field(default="number", description="percent (a fraction: 0.2 is 20%) or number.")
+
+
+@mcp.tool()
+async def what_if(
+    connection: Annotated[str, Field(description="A connection id from list_connections.")],
+    question: Annotated[str, Field(description="The person's what-if, in their words.")],
+    label: Annotated[str, Field(description="What the formula gives, in words: 'Net revenue, Jeans, Q3 2026'.")],
+    formula: Annotated[str, Field(description="Arithmetic over the names below: names, numbers, + - * / and brackets only.")],
+    inputs: Annotated[list[WhatIfFigure], Field(description="Every base figure the formula reads, each from an answer.")],
+    assumption: Annotated[WhatIfControl, Field(description="The one value the person moves.")],
+    unit: Annotated[str, Field(description="The result's unit: USD, %, items.")] = "",
+) -> dict:
+    """When the person asks WHAT IF ("if the return rate fell by 20%, what would net revenue have been?") or for a
+    control, slider or knob to adjust: the conversation draws a control they move, and the figure recomputes from your
+    formula as they move it — no further call. First get every base figure with `ask` (each answer's investigation_id
+    is its source; a figure must be one an answer's rows hold — a rate you worked out is not one: pass its parts and
+    divide in the formula). Then call this once. Never work the scenario out in your reply; say in a sentence what the
+    control moves and what it holds fixed. A refusal names the figure or the part of the formula to fix."""
+    body = {"connection_id": connection, "question": question, "label": label, "formula": formula, "unit": unit,
+            "inputs": [i.model_dump() for i in inputs], "assumption": assumption.model_dump()}
+    try:
+        return {"drawn": True, **(await _client.what_if(body))}
+    except PramanyxError as exc:
+        return {"drawn": False, "refused": str(exc)}
 
 
 @mcp.tool()
@@ -1368,7 +1420,8 @@ def _agent_description(row: dict) -> str:
     desc += f". Answers on connection {conn}" if conn else ". Answers on the connection you name"
     desc += f", schema {scope}" if scope else ""
     desc += (". Returns the agent's own answer: headline, the SQL that ran, rows and a receipt; "
-             "the agent's grants only ever PROPOSE, never execute.")
+             "the agent's grants only ever PROPOSE, never execute. Use it for a question meant for this agent, "
+             "never as a stand-in for `ask`.")
     return desc
 
 

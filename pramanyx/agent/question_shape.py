@@ -202,6 +202,30 @@ _ASKS_FOR_FIGURES_RE = re.compile(
 _TERM_WORDS = 6
 
 
+#: A question about what the connection HOLDS — its schemas, datasets, tables — rather than about the data in them
+#: (R14b): "What schemas and tables are there?", "List the datasets", "Which tables do we have?". The words of a figure
+#: ("how many orders", "rows by table") are not this: a count of rows is a question for the data.
+_CATALOG_NOUN = r"(?:schemas?|datasets?|tables?|databases?|catalog(?:ue)?s?)"
+_ASKS_CATALOG_RE = re.compile(
+    rf"^\s*(?:(?:please|can you|could you|would you)\s+)?(?:"
+    rf"(?:what|which)\s+(?:\w+\s+){{0,2}}{_CATALOG_NOUN}\b(?:\s+and\s+{_CATALOG_NOUN})?\s+"
+    rf"(?:are\s+there|exist|do\s+(?:we|i|you)\s+have|are\s+(?:available|in\s+(?:here|this|the)\b)|can\s+(?:i|we|you)\s+(?:see|query|use|read))"
+    rf"|(?:list|show|name)(?:\s+me)?\s+(?:all\s+|every\s+|the\s+)*(?:\w+\s+)?{_CATALOG_NOUN}\b(?:\s+and\s+{_CATALOG_NOUN})?\s*"
+    rf"(?:$|[?.!]|(?:in|on|of|you\s+can|available)\b)"
+    rf")", re.I)
+
+
+def asks_what_the_catalog_holds(question: str) -> bool:
+    """Whether ``question`` asks which schemas or tables the connection holds — answered from the platform's catalog
+    (`converse_tools.list_tables`), never by a statement: the pipeline wrote one of literals naming three tables of
+    seven (theLook, 2026-12-10), and before that the conversation read `INFORMATION_SCHEMA.SCHEMATA`, which lists what
+    the service account sees rather than what the connection may read. A question for figures is not one."""
+    q = (question or "").strip()
+    if not _ASKS_CATALOG_RE.match(q):
+        return False
+    return not re.search(r"\b(?:how many|count|number of|rows?\s+(?:by|per)|revenue|orders?\s+(?:by|per))\b", q, re.I)
+
+
 def asks_what_a_term_means(question: str) -> bool:
     """Whether ``question`` asks what a TERM means — "What is GMV?", "Define take rate" — and
     not for figures that happen to be asked for with the same first words.

@@ -62,6 +62,7 @@ import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { askConfirm } from "@/components/ui/confirm";
 
 type Selection =
   | { kind: "charter"; id: string }
@@ -1156,8 +1157,8 @@ function PersonaConfigure({ agent, onChanged, onDeleted, onError }: {
   };
 
   const remove = async () => {
-    if (!window.confirm(`Delete agent “${agent.name}”? Its Slack bots are switched off, its `
-      + "automations keep running as nobody, its configuration history is kept; documents stay.")) return;
+    if (!(await askConfirm({ title: `Delete agent “${agent.name}”?`, confirm: "Delete", destructive: true,
+      body: "Its Slack bots are switched off, its automations keep running as nobody, its configuration history is kept; documents stay." }))) return;
     // AO-1e — the receipt is read, not discarded: a delete that did not happen used to
     // close the page exactly like one that did.
     try { onDeleted(await deleteUserAgent(agent.id)); }
@@ -1890,13 +1891,12 @@ export function AgentModelPin({ pinned, busy, onPin }: {
   const trimmed = draft.trim();
   const dirty = trimmed !== (pinned ?? "");
 
-  const save = () => {
+  const save = async () => {
     // Free-by-default: pinning a paid OpenRouter model is a deliberate act — the
     // server refuses it without allow_paid; this confirm is how the user grants it.
     const paid = backend === "openrouter" && !!trimmed && !trimmed.endsWith(":free");
-    if (paid && !window.confirm(
-      `${trimmed} is a PAID OpenRouter model — free (:free) models are the default, ` +
-      "and every call with this pin bills your OpenRouter credit. Pin it anyway?")) {
+    if (paid && !(await askConfirm({ title: `Pin ${trimmed}, a PAID OpenRouter model?`, confirm: "Pin it anyway",
+      body: "Free (:free) models are the default, and every call with this pin bills your OpenRouter credit." }))) {
       return;
     }
     onPin(trimmed, paid);

@@ -1,6 +1,7 @@
 /**
  * Where each metric of a connection stands, for the Semantic Layer's Metrics tab (`pramanyx-v2/CLARITY.md`): the figures
- * it opens on, what goes under "Needs you", and the group each row of the list sits in.
+ * it opens on, what it lists to review, fix or bind (the one list reads it by the same rule,
+ * `waiting_pages/work.py`), and the group each row of the list sits in.
  *
  * Read from what the tab already holds — the connection's catalogue (`GET /metrics/catalogue/{id}`) and its stored
  * definitions (`GET /metrics?connection_id=`); nothing here fetches or decides a write. The screen only lays it out.
@@ -34,6 +35,7 @@ export type Standing =
   | "no_date"       // approved, with SQL, no date column: it cannot be measured for a period
   | "date_unread"   // approved, with SQL and a date on a table the SQL does not read: it cannot be measured for a period
   | "no_sql"        // approved, with no SQL: it cannot be measured at all
+  | "no_figure"     // approved, dated, and its figures were read: not one month has a figure (a filter matches nothing)
   | "unchecked"     // approved, but its stored definition could not be read — whether it is measured is not known
   | "proposed"      // waiting for a person's review
   | "draft"
@@ -58,6 +60,7 @@ export const GROUPS: readonly { id: Group; label: string; folded?: boolean }[] =
 
 const GROUP_OF: Record<Standing, Group> = {
   measured: "approved", no_date: "approved", date_unread: "approved", no_sql: "approved", unchecked: "approved",
+  no_figure: "approved",
   proposed: "review", draft: "draft", retired: "retired",
   suggested: "suggested", needs_sql: "suggested", sql_rejected: "suggested", check_failed: "suggested",
   not_bound: "not_bound",
@@ -90,7 +93,10 @@ export function standingOf(row: CatalogueMetric, stored: Metric | null | undefin
   if (!hasDates(stored)) return "no_date";
   // The server read whether the date can measure it: a date on a table the SQL does not read stood as
   // "✓ measured" for two days (Gross Margin %, 2026-10-15). An older list without the field keeps the old reading.
-  return stored.measurable === false ? "date_unread" : "measured";
+  if (stored.measurable === false) return "date_unread";
+  // Read, and nothing came back in any month: "✓ measured" over a figure that is NULL everywhere (theLook's
+  // cart-to-order rate, 2026-12-08). Only what the server read — unread stays measured, as before.
+  return stored.figure_check?.ok === false && stored.figure_check.reason === "no_figures" ? "no_figure" : "measured";
 }
 
 /** A row with where it stands and the stored definition behind it. */
@@ -136,6 +142,8 @@ export interface StandingFigures {
   /** Approved, dated, but the date is on a table the SQL does not read — not measurable for a period either. */
   dateUnread: number;
   noSql: number;
+  /** Approved and dated, but no month of its data has a figure. */
+  noFigure: number;
   /** Approved, but the registry could not be read, so whether each is measured is not known. */
   unchecked: number;
   review: number;
@@ -148,14 +156,15 @@ export interface StandingFigures {
 export function figures(placed: Placed[]): StandingFigures {
   const n = (...s: Standing[]) => placed.filter(p => s.includes(p.standing)).length;
   return {
-    approved: n("measured", "no_date", "date_unread", "no_sql", "unchecked"),
-    measured: n("measured"), noDate: n("no_date"), dateUnread: n("date_unread"), noSql: n("no_sql"), unchecked: n("unchecked"),
+    approved: n("measured", "no_date", "date_unread", "no_sql", "no_figure", "unchecked"),
+    measured: n("measured"), noDate: n("no_date"), dateUnread: n("date_unread"), noSql: n("no_sql"),
+    noFigure: n("no_figure"), unchecked: n("unchecked"),
     review: n("proposed"), drafts: n("draft"), suggested: n("suggested", "needs_sql", "sql_rejected"),
     notBound: n("not_bound"), retired: n("retired"),
   };
 }
 
-// ── Needs you ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── To review, fix or bind ──────────────────────────────────────────────────────────────────────────────────────────
 
 /** One kind of thing that needs a person, with every row of that kind — said once, its rows its buttons. */
 export interface Need {
@@ -307,6 +316,9 @@ export function standingChip(p: Placed): { tone: ChipTone; text: string; title: 
         title: `Approved, but ${m?.measurable_why || "its date is on a table its SQL does not read"} — it can't be measured for a period. Join that table in the SQL, then choose the date.` };
     case "no_sql":
       return { tone: "amber", text: "no SQL", title: "Approved, but it has no SQL — it can't be measured." };
+    case "no_figure":
+      return { tone: "amber", text: "no figure",
+        title: `Approved, but ${m?.figure_check?.why || "no period of its data has a figure"}.` };
     case "unchecked":
       return { tone: "plain", text: "not checked",
         title: "Its stored definition could not be read, so whether it can be measured is not known." };

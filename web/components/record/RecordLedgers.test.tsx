@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The Record's five views, laid out to CLARITY: the figures first, what needs a person under "Needs you", then one
+ * The Record's five views, laid out to CLARITY: the figures first, what needs a person in the page's own words (no
+ * "Needs you" box — the one list carries it, audit R9), then one
  * row per thing. What every row would repeat — a state, a status, a warrant, an author — is said once, in a figure or
  * a group's heading; a row carries a chip only where it differs. The full text stays on the hover and in Copy · CSV.
  */
@@ -85,7 +86,7 @@ describe("Inquiries", () => {
     expect(within(list).getAllByText(/next check Tue 10 Nov/).length).toBe(2);
     // The open inquiry nobody has run is what needs a person, with its button on the row.
     const needs = screen.getByTestId("inquiry-needs");
-    expect(needs).toHaveAttribute("data-waiting", "true");
+    expect(needs).toHaveAccessibleName("Due for a check, or with no run yet");
     expect(within(needs).getByText(/order fulfilment slowed/)).toBeInTheDocument();
     expect(within(needs).getByRole("button", { name: "Open" })).toBeInTheDocument();
   });
@@ -107,7 +108,9 @@ describe("Decisions", () => {
     expect(within(list).getByText("declined")).toBeInTheDocument();
     expect(list.textContent).not.toMatch(/OC-8|2026-12-08/);
     expect(within(screen.getByTestId("fig-dec-expect")).getByText("1 cannot be scored")).toBeInTheDocument();
-    expect(within(screen.getByTestId("decision-needs")).getByText("Nothing needs you")).toBeInTheDocument();
+    // No "Needs you" box: a due review or a reopened decision is marked on its row, and the one list says it waits.
+    expect(screen.queryByTestId("decision-needs")).toBeNull();
+    expect(screen.queryByText(/Nothing needs you/)).toBeNull();
   });
 
   it("lists the kinds of decision people declared, with the rules each keeps", async () => {
@@ -187,6 +190,28 @@ describe("Claims", () => {
     expect(within(list).getByText("Recorded Mon 12 Oct")).toBeInTheDocument();
     expect(within(list).getByText(/4 claims · mostly findings · The shop · mostly by the explorer agent/)).toBeInTheDocument();
     expect(within(list).getByText("said · by ana")).toBeInTheDocument();
+  });
+});
+
+describe("Claims · held for a definition", () => {
+  it("says the messages a definition holds under the page's own heading, with the door that clears them", async () => {
+    record.getOnboarding.mockResolvedValue({
+      coverage: { line: "Reads 5 of your 5 tables · 3 messages wait for you to approve “revenue”",
+        top_blocker: { definition: "revenue", holds: 3 } },
+      shopping_list: [], shopping_note: "",
+    });
+    record.listClaims.mockResolvedValue([claim({ id: "a" })]);
+    const opened: string[] = [];
+    mount(<RecordPanel connections={CONNECTIONS} selectedConn="shop" openId={null} onOpen={noop} onOpenDecision={noop}
+      onOpenRun={noop} onOpenReceipt={noop} onOpenDefinitions={() => opened.push("definitions")} onOpenMap={noop} />);
+    const held = await screen.findByTestId("claim-needs");
+    expect(held).toHaveAccessibleName("Held for a definition");
+    expect(held).toHaveTextContent("3 messages wait for you to approve “revenue”");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
+    fireEvent.click(within(held).getByRole("button", { name: "Open definitions" }));
+    expect(opened).toEqual(["definitions"]);
+    // said once: the coverage line stops before the held messages
+    expect(screen.getByTestId("claim-coverage")).not.toHaveTextContent("wait for you to approve");
   });
 });
 

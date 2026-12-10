@@ -143,7 +143,7 @@ def test_the_file_rides_in_the_message(monkeypatch):
     from pramanyx.automations import email as E
     sent = []
     monkeypatch.setattr("pramanyx.integrations.store.list_connections",
-                        lambda user_id="": [type("C", (), {"id": "ic1", "provider": "google", "scopes": E.SEND_SCOPE})()])
+                        lambda user_id="": [type("C", (), {"id": "ic1", "provider": "google", "scopes": E.SEND_SCOPE, "status": "active", "account": ""})()])
     monkeypatch.setattr("pramanyx.integrations.broker.fresh_access_token", lambda cid: "token")
 
     class _R:

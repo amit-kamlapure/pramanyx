@@ -178,6 +178,8 @@ describe("the Ask composer", () => {
     await waitFor(() => expect(screen.getAllByTestId("composer-offer").map(o => o.textContent))
       .toEqual(["main.orderstable", "main.order_itemstable", "Orders by daycard · Operations"]));
     fireEvent.keyDown(box, { key: "ArrowDown" });
+    // the second offer is lit before it is taken — under a loaded run the highlight can land a render later
+    await waitFor(() => expect(screen.getAllByTestId("composer-offer")[1]).toHaveAttribute("aria-selected", "true"));
     fireEvent.keyDown(box, { key: "Tab" });
     expect(box.value).toBe("How many rows in @main.order_items ");
     expect(api.getSchemaRich).toHaveBeenCalledTimes(1);

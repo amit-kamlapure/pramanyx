@@ -23,6 +23,7 @@ CARDS = {"rev": SimpleNamespace(title="Revenue", sql="SELECT SUM(x) FROM o"), "o
 def board(monkeypatch):
     import pramanyx.cards.store as store
     monkeypatch.setattr(S, "dashboard_spec", lambda *_a: (SPEC, ""))
+    monkeypatch.setattr(S, "kept_version", lambda *_a: ({"kind": "dashboard", "spec": SPEC}, ""))
     monkeypatch.setattr(store, "get_card", CARDS.get)
 
 
@@ -68,3 +69,45 @@ def test_a_period_that_is_not_two_real_days_in_order_holds_nothing(said):
 def test_a_dashboard_subject_names_its_dashboard():
     with pytest.raises(ValidationError):
         AskFocus(kind="dashboard")
+
+
+# ── a custom app (Arc CA): one page a model wrote, with no cards ──
+# 2026-12-10, through the UI: "summarise this app" asked in the Ask panel beside the person's own custom app was told "The
+# subject could not be read: this dashboard is not one you can read, or it was retired", and answered about the platform.
+
+APP = {"kind": "custom_app", "retired": False, "spec": None, "app": {
+    "title": "November Returns What-If", "description": "Estimate the revenue kept if fewer November items were returned.",
+    "prompt": "a what-if on November returns",
+    "test": {"status": "passed", "queries": [
+        {"name": "cohort", "op": "query", "status": "done", "rows": 1},
+        {"name": "rate", "op": "metric", "status": "done", "rows": 1, "governed": True}]}}}
+
+
+def _ask_app(monkeypatch, kept):
+    monkeypatch.setattr(S, "kept_version", lambda *_a: (kept, ""))
+    # the focus as the web app sends it for an app on screen (`focusOf` in web/lib/askSubject.ts)
+    return S.resolve(AskFocus(kind="dashboard", dashboard="november-returns-what-if-50b4d0",
+                              label="November Returns What-If", period=""), "c", person="me")
+
+
+def test_a_custom_app_is_told_by_its_title_purpose_and_queries(monkeypatch):
+    got = _ask_app(monkeypatch, APP)
+    assert not got.refused
+    assert got.words() == "About the app “November Returns What-If” · 2 queries on its page · as written"
+    prose = got.prose()
+    assert "an app they have open" in prose and "say the period of every figure" in prose
+    body = json.loads(prose.split("```json\n")[1].split("\n```")[0])
+    assert body["description"].startswith("Estimate the revenue kept")
+    assert [q["name"] for q in body["queries"]] == ["cohort", "rate"] and body["queries"][1]["governed"] is True
+
+
+def test_a_retired_custom_app_is_refused_as_a_dashboard_is(monkeypatch):
+    got = _ask_app(monkeypatch, {**APP, "retired": True})
+    assert got.refused == "this dashboard is not one you can read, or it was retired"
+
+
+def test_a_custom_app_another_person_did_not_share_is_refused(monkeypatch):
+    monkeypatch.setattr(S, "kept_version", lambda *_a: (None, "This app is not shared with you."))
+    got = S.resolve(AskFocus(kind="dashboard", dashboard="their-app", owner="bo"), "c", person="me")
+    assert got.refused == "This app is not shared with you." and "queries" not in got.prose()
+

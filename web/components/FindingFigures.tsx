@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cleanLabel, formatMoney, formatPercent, formatTableNumber } from "@/lib/format";
 import { columnCurrencySymbol, isMoneyColumn } from "@/lib/orgSettings";
+import { unitWords, type ColumnUnits } from "@/lib/columnUnits";
 import { ORDINAL_COL, SHARE_COL } from "@/components/charts/columnRoles";
 import { statedAt, unstatedFigures } from "@/lib/statedFigures";
 
@@ -32,13 +33,16 @@ export function isOneRecord(columns: string[], rows: unknown[][]): boolean {
   return rows.length === 1 && columns.length >= 1 && columns.length <= MAX_FIGURES;
 }
 
-/** One value as a figure: a share as a percentage, money to the cent with its symbol, a count with
- *  separators; a key (a year, an id) and any text as written. Money and shares are read first, as the
- *  table's cells read them: `monthly_revenue` names a month and is money. */
-export function figureValue(col: string, v: unknown): string {
+/** One value as a figure: in its unit when the answer says what the column is (`unitWords`, as the table's cells read
+ *  it); else a share as a percentage, money to the cent with its symbol, a count with separators; a key (a year, an
+ *  id) and any text as written. Money and shares are read first, as the table's cells read them: `monthly_revenue`
+ *  names a month and is money. */
+export function figureValue(col: string, v: unknown, unit?: string | null): string {
   if (v === null || v === undefined || v === "") return "—";
   const n = Number(v);
   if (typeof v === "boolean" || Number.isNaN(n)) return String(v);
+  const said = unitWords(v, unit);
+  if (said !== null) return said;
   if (SHARE_COL.test(col)) return formatPercent(n, 1);
   if (isMoneyColumn(col)) return formatMoney(n, columnCurrencySymbol(col));
   if (ORDINAL_COL.test(col)) return String(v);
@@ -46,7 +50,9 @@ export function figureValue(col: string, v: unknown): string {
 }
 
 /** One record's figures — those the answer (when given) does not already state; nothing when it states them all. */
-export function FindingFigures({ columns, row, answer = "" }: { columns: string[]; row: unknown[]; answer?: string }) {
+export function FindingFigures({ columns, row, answer = "", units }: {
+  columns: string[]; row: unknown[]; answer?: string; units?: ColumnUnits | null;
+}) {
   const shown = unstatedFigures(columns, row, answer);
   if (!shown.length) return null;
   return (
@@ -54,11 +60,36 @@ export function FindingFigures({ columns, row, answer = "" }: { columns: string[
       {shown.map((i) => (
         <div key={`${columns[i]}-${i}`} className="flex items-baseline gap-1.5">
           <span className="aug-fs-xs text-zinc-500">{cleanLabel(columns[i])}</span>
-          <span className="aug-text-ui font-semibold text-zinc-200 tabular-nums">{figureValue(columns[i], row[i])}</span>
+          <span className="aug-text-ui font-semibold text-zinc-200 tabular-nums">{figureValue(columns[i], row[i], units?.[columns[i]])}</span>
         </div>
       ))}
     </div>
   );
+}
+
+/** A figure the answer wrote as a bare number ("65723.02"). */
+const BARE_NUMBER = /^[-+]?\d+(?:\.\d+)?$/;
+
+/**
+ * An answer's figure as it reads: a figure the answer wrote as a bare number is written in the unit of the result it was
+ * read from — the column of a cited result holding that number — else by its own label (a "Revenue increase" is money),
+ * else as a number with separators. A figure already written ("$65.7K", "17.25%") is left as it is. Run 66d1a99a's
+ * figure row read "65723.02 Revenue increase" and "63278.21 Volume effect" over a headline in dollars (2026-12-10).
+ */
+export function figureWords(value: string, label: string,
+  results: readonly { columns: readonly string[]; rows: readonly (readonly unknown[])[]; units?: ColumnUnits | null }[]): string {
+  const v = (value ?? "").trim();
+  if (!BARE_NUMBER.test(v)) return value;
+  const n = Number(v);
+  const near = (cell: unknown) => cell !== null && cell !== undefined && String(cell).trim() !== ""
+    && Math.abs(Number(cell) - n) <= Math.max(0.005, Math.abs(n) * 1e-9);
+  for (const r of results) {
+    for (const row of r.rows) {
+      const at = row.findIndex(near);
+      if (at >= 0 && r.columns[at]) return figureValue(r.columns[at], n, r.units?.[r.columns[at]]);
+    }
+  }
+  return figureValue(label, n);
 }
 
 type Source = { finding_id: string; title: string; sql?: string | null; columns: string[]; rows: unknown[][] };

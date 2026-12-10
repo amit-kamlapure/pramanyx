@@ -40,10 +40,23 @@ def _add_by_col(c: "sqlite3.Connection") -> None:
     add_column_if_missing(c, "finding_verdicts", "judged_by", "TEXT NOT NULL DEFAULT ''")
 
 
+def _add_withdrawn_cols(c: "sqlite3.Connection") -> None:
+    # A person may take their word back (2026-12-09, the audit: a correction could be recorded and never seen or
+    # removed again). Superseded, not deleted: the row keeps what was said, and says when, by whom and why it stopped
+    # counting. Every reader below leaves a withdrawn verdict out (`_LIVE`).
+    add_column_if_missing(c, "finding_verdicts", "withdrawn_at", "TEXT NOT NULL DEFAULT ''")
+    add_column_if_missing(c, "finding_verdicts", "withdrawn_by", "TEXT NOT NULL DEFAULT ''")
+    add_column_if_missing(c, "finding_verdicts", "withdrawn_why", "TEXT NOT NULL DEFAULT ''")
+
+
 # Schema evolution (DATA-05). The `finding_verdicts` base table is v1; changes are Migration(v>=2).
 _MIGRATIONS = [Migration(2, "close-the-loop columns (sql_source, corrected_sql)", _add_closeloop_cols),
                Migration(3, "agent_id (the custom agent whose answer was judged)", _add_agent_col),
-               Migration(4, "judged_by (the person whose verdict it is)", _add_by_col)]
+               Migration(4, "judged_by (the person whose verdict it is)", _add_by_col),
+               Migration(5, "a verdict may be withdrawn: kept, and read by nothing", _add_withdrawn_cols)]
+
+#: The predicate every reader of the store shares: a withdrawn verdict is history, and counts for nothing.
+_LIVE = "withdrawn_at = ''"
 
 
 def _person(by: str) -> str:
@@ -118,6 +131,7 @@ def record_verdict(
         raise ValueError(f"verdict must be one of {VERDICTS}, got {verdict!r}")
     by = _person(by)
     _OVERRULED.clear()          # the few-shot memory's tombstone reads the verdict store fresh from here on
+    _ACCEPTED.clear()
     turn = _turn_record(investigation_id) if investigation_id else {}
     if turn:
         agent_id = agent_id or str(turn.get("agent_id") or "")
@@ -280,7 +294,7 @@ def _overruled_now(connection_id: str) -> tuple[set[str], set[str]]:
     try:
         rows = c.execute(
             f"SELECT investigation_id, verdict, sql_source FROM finding_verdicts WHERE id IN ("
-            f"SELECT MAX(id) FROM finding_verdicts WHERE {where} AND investigation_id != '' "
+            f"SELECT MAX(id) FROM finding_verdicts WHERE {where} AND {_LIVE} AND investigation_id != '' "
             f"GROUP BY investigation_id)", params).fetchall()
     finally:
         c.close()
@@ -307,7 +321,7 @@ def latest_verdict(investigation_id: str) -> Optional[dict]:
         return None
     c = _conn()
     try:
-        row = c.execute("SELECT * FROM finding_verdicts WHERE org_id=? AND investigation_id=? "
+        row = c.execute(f"SELECT * FROM finding_verdicts WHERE org_id=? AND investigation_id=? AND {_LIVE} "
                         "ORDER BY id DESC LIMIT 1", (current_org_id(), investigation_id)).fetchone()
         return dict(row) if row else None
     finally:
@@ -322,13 +336,13 @@ def verdict_stats(connection_id: Optional[str] = None) -> dict:
     try:
         if connection_id:
             rows = c.execute(
-                "SELECT verdict, COUNT(*) n FROM finding_verdicts "
-                "WHERE org_id=? AND connection_id=? GROUP BY verdict",
+                f"SELECT verdict, COUNT(*) n FROM finding_verdicts "
+                f"WHERE org_id=? AND connection_id=? AND {_LIVE} GROUP BY verdict",
                 (org, connection_id),
             ).fetchall()
         else:
             rows = c.execute(
-                "SELECT verdict, COUNT(*) n FROM finding_verdicts WHERE org_id=? GROUP BY verdict",
+                f"SELECT verdict, COUNT(*) n FROM finding_verdicts WHERE org_id=? AND {_LIVE} GROUP BY verdict",
                 (org,),
             ).fetchall()
     finally:
@@ -351,7 +365,7 @@ def _acceptance_trend(org: str, connection_id: Optional[str], weeks: int = 8) ->
     "no measurements", which must not render as 0% accuracy."""
     c = _conn()
     try:
-        where = "WHERE org_id=?"
+        where = f"WHERE org_id=? AND {_LIVE}"
         params: list = [org]
         if connection_id:
             where += " AND connection_id=?"
@@ -384,25 +398,117 @@ def _acceptance_trend(org: str, connection_id: Optional[str], weeks: int = 8) ->
     return out
 
 
-def list_verdicts(connection_id: Optional[str] = None, limit: int = 50) -> list[dict]:
-    """Most-recent verdicts for the current org (optionally one connection)."""
+def list_verdicts(connection_id: Optional[str] = None, limit: int = 50, *,
+                  include_withdrawn: bool = False) -> list[dict]:
+    """Most-recent verdicts for the current org (optionally one connection). A withdrawn verdict is left out — it
+    weighs on nothing — unless ``include_withdrawn`` (its history)."""
     org = current_org_id()
     limit = max(1, min(int(limit), 500))
+    where, args = ["org_id=?"], [org]
+    if connection_id:
+        where.append("connection_id=?")
+        args.append(connection_id)
+    if not include_withdrawn:
+        where.append(_LIVE)
     c = _conn()
     try:
-        if connection_id:
-            rows = c.execute(
-                "SELECT * FROM finding_verdicts WHERE org_id=? AND connection_id=? "
-                "ORDER BY id DESC LIMIT ?", (org, connection_id, limit),
-            ).fetchall()
-        else:
-            rows = c.execute(
-                "SELECT * FROM finding_verdicts WHERE org_id=? ORDER BY id DESC LIMIT ?",
-                (org, limit),
-            ).fetchall()
+        rows = c.execute(f"SELECT * FROM finding_verdicts WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?",
+                         (*args, limit)).fetchall()
     finally:
         c.close()
     return [dict(r) for r in rows]
+
+
+def verdicts_of(person: str, *, include_withdrawn: bool = True, limit: int = 200) -> list[dict]:
+    """Every verdict ``person`` gave in this organisation, newest first — what Memory ▸ Yours lists. Withdrawn ones
+    too by default: the page shows a person their own history. An unnamed verdict (from before verdicts named a
+    person) is nobody's."""
+    who = (person or "").strip()
+    if not who:
+        return []
+    who = who if who.startswith("user:") else f"user:{who}"
+    c = _conn()
+    try:
+        rows = c.execute(
+            "SELECT * FROM finding_verdicts WHERE org_id=? AND lower(judged_by)=lower(?)"
+            + ("" if include_withdrawn else f" AND {_LIVE}") + " ORDER BY id DESC LIMIT ?",
+            (current_org_id(), who, max(1, min(int(limit), 1000)))).fetchall()
+    finally:
+        c.close()
+    return [dict(r) for r in rows]
+
+
+class VerdictNotTheirs(LookupError):
+    """The verdict named is not one ``person`` gave (someone else's, unnamed, or none), or is already withdrawn."""
+
+
+def withdraw_verdict(verdict_id: int, *, by: str, why: str = "") -> dict:
+    """A person takes back a verdict they gave (2026-12-09). SUPERSEDED, not deleted: the row keeps what was said and
+    says when and why it stopped counting; from here on no reader of this store sees it (`_LIVE`) — it is no longer a
+    correction a prompt is given, no longer a tombstone over the answer's SQL, no longer a 👍 that makes its SQL an
+    example. The reading the ledger crystallised from it is superseded with it, when it is still this verdict's.
+
+    Only its own person may: anyone else's verdict does not exist to them (:class:`VerdictNotTheirs`).
+
+    What it does not undo, said here because the page says it too: a Wrong withdrew the answer's claims from the
+    Record, and a Right approved them — those are the Record's own decisions and stay as they are."""
+    who = _person(by)
+    c = _conn()
+    try:
+        row = c.execute("SELECT * FROM finding_verdicts WHERE id=? AND org_id=?",
+                        (int(verdict_id), current_org_id())).fetchone()
+        if row is None or (row["judged_by"] or "").lower() != who.lower() or row["withdrawn_at"]:
+            raise VerdictNotTheirs(str(verdict_id))
+        now = _now()
+        c.execute("UPDATE finding_verdicts SET withdrawn_at=?, withdrawn_by=?, withdrawn_why=? WHERE id=?",
+                  (now, who, (why or "").strip()[:500], int(verdict_id)))
+        c.commit()
+        out = {**dict(row), "withdrawn_at": now, "withdrawn_by": who, "withdrawn_why": (why or "").strip()[:500]}
+    finally:
+        c.close()
+    _OVERRULED.clear()
+    _ACCEPTED.clear()
+    if out["verdict"] in ("reject", "correct") and (out.get("headline") or "").strip():
+        try:
+            from pramanyx.semantic.ambiguity_ledger import supersede_verdict_reading
+            out["reading_superseded"] = supersede_verdict_reading(
+                out.get("connection_id") or "", out["headline"], note=out.get("note") or "", org_id=out["org_id"],
+                why=f"its correction (verdict {verdict_id}) was withdrawn by its person")
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "the reading a withdrawn correction left in the ledger could not be superseded; "
+                          "the correction itself is withdrawn", counter="verdicts.withdraw_ledger")
+    return out
+
+
+#: The same short-lived read `overruled` keeps, for the answers a person said were right.
+_ACCEPTED: dict[tuple[str, str], tuple[float, dict[str, dict]]] = {}
+
+
+def accepted(connection_id: str = "") -> dict[str, dict]:
+    """The answers whose LATEST standing verdict is ``accept`` — ``{investigation_id: verdict row}`` — in this
+    organisation (and on ``connection_id`` when given). What makes a remembered query an example a writer is shown
+    (`tools/prior_analyses`): a person said that answer was right, and has not taken it back or been overruled."""
+    import time
+    key = (current_org_id() or "", connection_id or "")
+    hit = _ACCEPTED.get(key)
+    if hit and time.monotonic() - hit[0] < _OVERRULED_TTL_S:
+        return dict(hit[1])
+    where, params = "org_id=?", [current_org_id()]
+    if connection_id:
+        where += " AND connection_id=?"
+        params.append(connection_id)
+    c = _conn()
+    try:
+        rows = c.execute(
+            f"SELECT * FROM finding_verdicts WHERE id IN ("
+            f"SELECT MAX(id) FROM finding_verdicts WHERE {where} AND {_LIVE} AND investigation_id != '' "
+            f"GROUP BY investigation_id) AND verdict='accept'", params).fetchall()
+    finally:
+        c.close()
+    out = {r["investigation_id"]: dict(r) for r in rows}
+    _ACCEPTED[key] = (time.monotonic(), out)
+    return dict(out)
 
 
 def accepted_by(person: str, connection_id: str, limit: int = 200) -> list[dict]:
@@ -416,8 +522,8 @@ def accepted_by(person: str, connection_id: str, limit: int = 200) -> list[dict]
     c = _conn()
     try:
         rows = c.execute(
-            "SELECT investigation_id, created_at FROM finding_verdicts WHERE org_id=? AND connection_id=? "
-            "AND verdict='accept' AND lower(judged_by)=lower(?) ORDER BY id DESC LIMIT ?",
+            f"SELECT investigation_id, created_at FROM finding_verdicts WHERE org_id=? AND connection_id=? "
+            f"AND verdict='accept' AND {_LIVE} AND lower(judged_by)=lower(?) ORDER BY id DESC LIMIT ?",
             (current_org_id(), connection_id, who, max(1, min(int(limit), 1000))),
         ).fetchall()
     finally:
@@ -441,7 +547,7 @@ def list_for_export(kinds: tuple[str, ...] = ("accept",), *, require_sql: bool =
     """
     org = current_org_id()
     placeholders = ",".join("?" for _ in kinds)
-    q = (f"SELECT * FROM finding_verdicts WHERE org_id=? AND verdict IN ({placeholders})")
+    q = (f"SELECT * FROM finding_verdicts WHERE org_id=? AND {_LIVE} AND verdict IN ({placeholders})")
     if require_sql:
         q += " AND sql_source != ''"
     q += " ORDER BY id ASC LIMIT ?"
@@ -450,6 +556,12 @@ def list_for_export(kinds: tuple[str, ...] = ("accept",), *, require_sql: bool =
         return [dict(r) for r in c.execute(q, (org, *kinds, max(1, int(limit)))).fetchall()]
     finally:
         c.close()
+
+
+def judged_turn(investigation_id: str) -> dict:
+    """What the history store knows about the turn a verdict judged — its question first of all; ``{}`` when it has
+    nothing. The public reading of `_turn_record`, for a reader outside this store (`feedback.priors`)."""
+    return _turn_record(investigation_id)
 
 
 def _turn_record(investigation_id: str) -> dict:
@@ -482,7 +594,7 @@ def list_corrections(connection_id: Optional[str] = None, limit: int = 20,
     ``agent_id`` (AO-7a) narrows to the lessons ONE agent earned."""
     org = current_org_id()
     limit = max(1, min(int(limit), 200))
-    where = ["org_id=?", "verdict IN ('reject','correct')"]
+    where = ["org_id=?", "verdict IN ('reject','correct')", _LIVE]
     args: list = [org]
     if connection_id:
         where.append("connection_id=?")
@@ -506,7 +618,7 @@ def count_verdicts_for_agent(agent_id: str) -> int:
     org = current_org_id()
     c = _conn()
     try:
-        row = c.execute("SELECT COUNT(*) FROM finding_verdicts WHERE org_id=? AND agent_id=?",
+        row = c.execute(f"SELECT COUNT(*) FROM finding_verdicts WHERE org_id=? AND agent_id=? AND {_LIVE}",
                         (org, agent_id)).fetchone()
     finally:
         c.close()

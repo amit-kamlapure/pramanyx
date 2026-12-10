@@ -190,6 +190,11 @@ def _api_env(web_port: Optional[int]) -> dict:
         origin = f"http://localhost:{web_port}"
         if origin not in _DEFAULT_CORS_ORIGINS.split(","):
             env["PRAMANYX_CORS_ORIGINS"] = f"{_DEFAULT_CORS_ORIGINS},{origin}"
+    # Where a person opens the web app this command starts — what an "Open in Pramanyx" link in a Slack post, an
+    # alert or an export points at. The API cannot know it; this command starts both, so it does. One the user set
+    # (a public address) is left exactly as it is.
+    if web_port is not None and not env.get("PRAMANYX_WEB_URL"):
+        env["PRAMANYX_WEB_URL"] = f"http://localhost:{web_port}"
     return env
 
 
@@ -656,16 +661,26 @@ def restore_cmd(name: str, yes: bool) -> None:
         raise SystemExit(1)
 
 
+def api_command(host: str, api_port: int) -> list[str]:
+    """The command `pramanyx up` starts the API with. The address is always named — this machine only unless
+    `--host` said another — so what the server listens on is never a default somebody has to remember."""
+    return [sys.executable, "-m", "uvicorn", "pramanyx.api:app", "--host", host, "--port", str(api_port),
+            "--timeout-graceful-shutdown", "3"]
+
+
 @cli.command()
 @click.option("--api-port", default=8000, show_default=True, type=int, help="Port for the API")
 @click.option("--web-port", default=3000, show_default=True, type=int, help="Port for the web app")
+@click.option("--host", default="127.0.0.1", show_default=True,
+              help="Address the API listens on. This machine only by default; another address opens the API "
+                   "to the network and is refused while sign-in is off")
 @click.option("--dev", is_flag=True,
               help="Development mode: hot reload for the API and the web app, their logs in this terminal")
 @click.option("--api-only", is_flag=True, help="Start only the API")
 @click.option("--web-only", is_flag=True, help="Start only the web app")
 @click.option("--no-browser", is_flag=True, help="Don't open the web app in a browser")
 @click.option("--verbose", "-v", is_flag=True, help="Show install, build and server output in this terminal")
-def up(api_port: int, web_port: int, dev: bool, api_only: bool, web_only: bool,
+def up(api_port: int, web_port: int, host: str, dev: bool, api_only: bool, web_only: bool,
        no_browser: bool, verbose: bool):
     """Start Pramanyx — the API and the web app — with one command.
 
@@ -682,6 +697,11 @@ def up(api_port: int, web_port: int, dev: bool, api_only: bool, web_only: bool,
 
     root = _repo_root()
     run_api, run_web = not web_only, not api_only
+    if run_api:
+        from pramanyx.security import exposure
+        closed = exposure.refusal(host)
+        if closed:
+            raise click.UsageError(closed)
     steps = installer.Steps(verbose=verbose, show_up_to_date=False)
     if not os.environ.get("PRAMANYX_INSTALLER"):  # started by the installer, its list continues
         steps.header("Pramanyx")
@@ -733,8 +753,7 @@ def up(api_port: int, web_port: int, dev: bool, api_only: bool, web_only: bool,
                     # A bounded graceful shutdown. An open browser tab holds a stream to the API,
                     # and without a bound uvicorn waits on it until `_terminate` gives up and
                     # kills the API — skipping its own shutdown (clocks stopped, traces flushed).
-                    api_cmd = [sys.executable, "-m", "uvicorn", "pramanyx.api:app", "--port", str(api_port),
-                               "--timeout-graceful-shutdown", "3"]
+                    api_cmd = api_command(host, api_port)
                     if dev:
                         api_cmd += ["--reload"]
                     api_proc = _launch(api_cmd, cwd=root, env=_api_env(web_port if run_web else None),

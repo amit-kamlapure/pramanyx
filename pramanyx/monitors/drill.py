@@ -161,14 +161,17 @@ def drill_monitor(monitor: Monitor, *, deliver: bool = True, today: Optional[dat
     return drill
 
 
-def proof(monitor: Monitor) -> dict:
+def proof(monitor: Monitor, *, logs: Optional[list[dict]] = None) -> dict:
     """"Last proven working" for one monitor: the last drill, the last real delivery, and
-    the sentence a card shows."""
+    the sentence a card shows. ``logs`` — the delivery log already read (its newest 500), so a
+    reader proving every monitor reads it once rather than once a monitor."""
     drill = last_drill(monitor.id)
     last_real = None
     try:
-        from pramanyx.notifications.store import list_logs
-        mine = [log for log in list_logs(limit=500) if log.get("investigation_id") == f"monitor:{monitor.id}"]
+        if logs is None:
+            from pramanyx.notifications.store import list_logs
+            logs = list_logs(limit=500)
+        mine = [log for log in logs if log.get("investigation_id") == f"monitor:{monitor.id}"]
         oks = [log for log in mine if log.get("status") == "ok"]
         if oks:
             last_real = max(oks, key=lambda log: str(log.get("fired_at", "")))

@@ -1,7 +1,7 @@
 ---
 name: scheduling
-description: Setting something up to happen later, on a rhythm or when something happens — a question asked again, a summary, a Slack post or an email; once ("tomorrow at three"), repeating ("every Monday at 9") or on an event ("when yesterday's orders land"). Also when an answer waits on something that has not happened yet, to offer to come back to it. Read before calling schedule.
-user-invocable: false
+description: Set something up to happen later, on a rhythm or when something happens — a question asked again, a summary, a Slack post or an email; once ("tomorrow at three"), repeating ("every Monday at 9") or on an event ("when yesterday's orders land"). Also offered when an answer waits on something that has not happened yet.
+user-invocable: true
 metadata:
   reads-first: mcp__pramanyx__schedule
 ---

@@ -17,11 +17,10 @@ export function objectHref(objectType: string, pk: string, connectionId?: string
   return `/objects/${encodeURIComponent(objectType)}/${encodeURIComponent(pk)}${s ? `?${s}` : ""}`;
 }
 
-/** Where declared actions are proposed and reviewed: Intelligence's Actions layer. The layer's id
- *  is a URL value frozen from before the glossary named the plane "actions", spelled as the
- *  workspace reads it. */
+/** Where declared actions are proposed and reviewed: Intelligence's Actions layer (`?layer=actions`; the retired
+ *  `?layer=kinetic` still opens it). */
 export function declaredActionsHref(connectionId?: string): string {
-  const q = new URLSearchParams({ tab: "intelligence", layer: "kinetic" });
+  const q = new URLSearchParams({ tab: "intelligence", layer: "actions" });
   if (connectionId) q.set("conn", connectionId);
   return `/?${q.toString()}`;
 }

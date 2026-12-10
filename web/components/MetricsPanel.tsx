@@ -14,7 +14,7 @@
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { Card, Chip, Empty, Facts, Figure, Figures, Label, MUTED, NUM, NeedsYou, NotSet, ONE_LINE, Page, ROW, RULE } from "@/components/clarity/kit";
+import { Card, Chip, Empty, Facts, Figure, Figures, Label, MUTED, NUM, NotSet, ONE_LINE, Page, ROW, RULE, ToActOn } from "@/components/clarity/kit";
 import { FoldLine, GroupHead, Sql, ToolsMenu, rowButtonStyle } from "@/components/semantic/parts";
 import { AdoptProposals } from "@/components/semantic/AdoptProposals";
 import { CoverageCard } from "@/components/semantic/CoverageCard";
@@ -89,6 +89,7 @@ import { DefinitionBody, PROSE_TEXT } from "@/components/definitions/DefinitionB
 import { RichText } from "@/components/ui/rich-text";
 import { plainWords } from "@/lib/definitionBody";
 import { noteOpened } from "@/lib/discover";
+import { useOnPage } from "@/lib/askSubject";
 
 const GRAINS = ["day", "week", "month", "quarter", "year"] as const;
 
@@ -307,7 +308,7 @@ function DateColumnPicker({ value, onChange, candidates, label, placeholder }: {
 
 function DatesSection({ metric, proposals, onChanged, startEditing = false, onEditSql, draftSql }: {
   metric: Metric; proposals: MetricProposals | null; onChanged: () => void;
-  /** Open straight on the form — the door from "Needs you" for a metric with no date column. */
+  /** Open straight on the form — the door from "To review, fix or bind" for a metric with no date column. */
   startEditing?: boolean;
   /** Open the definition's SQL — where a date one join away is made usable, by reading its table. */
   onEditSql?: () => void;
@@ -737,7 +738,7 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
   }, [wantsSource, connId]);
   // Binding a package's roles, here rather than in Settings (2026-10-13): the package and the metrics that read it.
   const [binding, setBinding] = useState<{ packId: string; rows: Placed[] } | null>(null);
-  /** Opened from "Needs you" to set a date: the Dates view opens on its form. */
+  /** Opened from "To review, fix or bind" to set a date: the Dates view opens on its form. */
   const [datesEditing, setDatesEditing] = useState(false);
 
   // validation / freshness state
@@ -761,6 +762,11 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
   const [registryError, setRegistryError] = useState(false);
   /** The stored definition behind a row: same name AND dataset. */
   const storedOf = (name: string | null, ds: string) => (name === null ? undefined : storedFor(metrics, name, ds));
+  // The Ask panel asks about the metric open here (2026-12-10: on a metric's page the panel said nothing of it, and "what
+  // drives this metric?" was answered about nothing in particular). The ask door explains a metric focus from its store.
+  const openMetric = !adding && selected ? storedOf(selected, selectedSchema) : undefined;
+  useOnPage(openMetric && connId ? { kind: "focus", connectionId: connId, noun: ["metric", "metrics"],
+    focus: { kind: "metric", id: openMetric.name }, label: `the metric ${openMetric.label || openMetric.name}` } : null);
 
   // The model writes the statement from the fields in the editor, on a click (the user, 2026-09-26): one model call,
   // the result filled into the field and said to be the model's until saved. Kept apart from the platform's proposals
@@ -823,7 +829,7 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
   const [materialising, setMaterialising] = useState<string | null>(null);
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [unfolded, setUnfolded] = useState<Record<string, boolean>>({});
-  /** A row opened from "Needs you" is scrolled to once it is open. */
+  /** A row opened from "To review, fix or bind" is scrolled to once it is open. */
   const [scrollTo, setScrollTo] = useState<string | null>(null);
   useEffect(() => {
     if (!scrollTo) return;
@@ -1364,6 +1370,9 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
                 ...(status === "approved" ? [["Measured", sm.measured
                   ? <span key="ms" data-testid="metric-measured" title={sm.measured.question}>an answer used its formula · {dayWords(sm.measured.at)} — it stands on a person&apos;s word and a measured result</span>
                   : <NotSet key="ms" word="Not yet" what="No answer has been shown using its formula in the last 45 days — Evals › Context layer" />] as [string, ReactNode]] : []),
+                // read, and no month of its data has a figure: said here, where its definition is read (2026-12-08)
+                ...(p.standing === "no_figure" ? [["Figure", <span key="nf" data-testid="metric-no-figure" style={{ color: "var(--amb4)" }}>
+                  {`None — ${sm.figure_check?.why || "no period of its data has one"}.`}</span>] as [string, ReactNode]] : []),
                 ["Unit", sm.unit?.trim() || <NotSet key="u" what="No unit is set" />],
                 ["Additivity", sm.additivity ? (sm.additivity === "additive" ? "additive — its figures may be summed, across groups and periods" : "non-additive — its figures may not be summed, across groups or periods")
                   : <NotSet key="a" what="Whether its figures may be summed is not set" />],
@@ -1439,7 +1448,7 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
   const groups = grouped(placed);
   const last = lastDecision(placed.map(p => p.stored).filter((m): m is Metric => !!m), removed);
   const proposedAt = placed.filter(p => p.standing === "proposed").map(p => p.stored?.proposed_at).filter((a): a is string => !!a).sort();
-  const unmeasured = f.noDate + f.dateUnread + f.noSql;
+  const unmeasured = f.noDate + f.dateUnread + f.noSql + f.noFigure;
 
   return (
     <Page testId="metrics-tab">
@@ -1462,12 +1471,13 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
                 ? (proposedAt.length ? `proposed ${dayWords(proposedAt[0])}` : "proposed")
                 : f.drafts ? `${countNoun(f.drafts, "draft")} not yet proposed` : "nothing proposed"} />
             <Figure label="Can't be measured" value={formatCount(unmeasured)} tone={unmeasured ? "amber" : undefined} testId="fig-unmeasured"
-              title="Approved, but with no SQL, or no date column — so no figure for a period"
+              title="Approved, but with no SQL, no date column, or a formula that matches no rows — so no figure for a period"
               sub={registryError ? "the definitions could not be read"
                 : unmeasured === 0 ? (f.approved ? "every approved one has SQL and a date" : "nothing approved yet")
                 : [f.noDate ? `${unmeasured > f.noDate ? `${formatCount(f.noDate)} ` : ""}no date column` : "",
                    f.dateUnread ? `${unmeasured > f.dateUnread ? `${formatCount(f.dateUnread)} ` : ""}date on a table the SQL doesn't read` : "",
-                   f.noSql ? `${unmeasured > f.noSql ? `${formatCount(f.noSql)} ` : ""}no SQL` : ""].filter(Boolean).join(" · ")} />
+                   f.noSql ? `${unmeasured > f.noSql ? `${formatCount(f.noSql)} ` : ""}no SQL` : "",
+                   f.noFigure ? `${unmeasured > f.noFigure ? `${formatCount(f.noFigure)} ` : ""}no figure in any month` : ""].filter(Boolean).join(" · ")} />
             <Figure label="Last decision" value={last ? dayWords(last.at) : "—"} testId="fig-last"
               title={last ? formatTimestamp(last.at) : "Approvals, proposals and removals are dated; an edit is not"}
               sub={last
@@ -1475,14 +1485,15 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
                 : "none recorded"} />
           </Figures>
 
-          <NeedsYou testId="metrics-needs"
-            empty={`Nothing needs you${registryError ? " · the definitions could not be read, so their dates are not checked" : ""}`}>
+          {/* In the one list too (audit R9); here in the page's words, each kind with the buttons that settle it. A registry
+              that could not be read is said on the "Can't be measured" figure. */}
+          <ToActOn title="To review, fix or bind" testId="metrics-needs">
             {withUniqueKeys(waiting, n => n.kind).map(([key, n]) => (
               <NeedsGroup key={key} need={n}
                 onOpen={(p, tab, editDates) => open(p, tab, { editDates, scroll: true })}
                 onBind={(packId, rows) => setBinding({ packId, rows })} />
             ))}
-          </NeedsYou>
+          </ToActOn>
         </>
       )}
 
@@ -1494,7 +1505,8 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
       </FormDialog>
 
       {/* Arc MC — the areas a business like this one is read by, and how far its metrics cover them. */}
-      {connId && !every && <CoverageCard connId={connId} schema={schema || undefined} rows={rows} onAdopted={() => { load(); }} />}
+      {connId && !every && <CoverageCard connId={connId} schema={schema || undefined} rows={rows} onAdopted={() => { load(); }}
+        onFiguresRead={() => { load(); }} />}
 
       {/* The proposals, adopted as a set: dated, proposed and approved together, approved once (2026-10-23). */}
       {connId && !every && <AdoptProposals connId={connId} schema={schema || undefined} rows={rows} onDone={() => { load(); }} />}

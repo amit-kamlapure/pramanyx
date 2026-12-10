@@ -31,3 +31,21 @@ def test_the_npm_audit_runs_whatever_the_python_audit_found():
     step = _steps()["npm audit (production)"]
     assert "!cancelled()" in str(step.get("if", "")) or "always()" in str(step.get("if", "")), (
         "a failed pip-audit skips the npm audit unless the step runs regardless")
+
+
+def test_every_tracked_node_lockfile_is_audited():
+    """Found 2026-12-08: only web/ was audited; the Slack bot's lockfile was never looked at. Every
+    package-lock.json the repository tracks has an `npm audit` step in its folder, run regardless."""
+    import subprocess
+
+    repo = WORKFLOW.parents[2]
+    tracked = subprocess.run(["git", "ls-files", "*package-lock.json"], cwd=repo, capture_output=True,
+                             text=True, check=True).stdout.split()
+    folders = {str(Path(p).parent) for p in tracked}
+    assert {"web", "bots/slack"} <= folders, f"the lockfiles this test was written for went missing: {folders}"
+    audited = {s.get("working-directory"): s for s in _steps().values() if "npm audit" in str(s.get("run", ""))}
+    assert folders <= set(audited), f"no npm audit step for: {sorted(folders - set(audited))}"
+    for folder in folders:
+        step = audited[folder]
+        assert "--omit=dev" in step["run"] and "--audit-level=high" in step["run"]
+        assert "!cancelled()" in str(step.get("if", "")) or "always()" in str(step.get("if", ""))

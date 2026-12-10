@@ -50,7 +50,7 @@ describe("the page's chrome", () => {
     expect(screen.getByRole("button", { name: "Publish" }).closest(".aug-title-actions")).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Range" }).closest(".aug-page-toolbar")).toBeTruthy();
     expect(screen.getByLabelText("Status").textContent).toContain("20 rows");
-    expect(screen.getByLabelText("Status").textContent).toContain("No agent runs in flight");
+    expect(screen.getByLabelText("Status").textContent).toContain("Nothing running now");
   });
 
   it("never lets a layer kept mounted while hidden speak for the page", () => {
@@ -84,6 +84,44 @@ describe("the page's chrome", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to Spreadsheets" }));
     expect(back).toHaveBeenCalledTimes(1);
     expect(document.querySelector(".aug-titlebar")?.getAttribute("data-plain")).toBeNull();
+  });
+
+  it("names the way back by the section it goes to when the page names no trail (audit 2026-12-08, A14)", () => {
+    const back = vi.fn();
+    function NewApp() {
+      usePageChrome({ title: "New app" });
+      useChromeBack(back);
+      return null;
+    }
+    render(
+      <PageChromeProvider pageKey="dashboards">
+        <PageHeader place={[{ label: "Analytics" }, { label: "Apps", id: "dashboards" }]} fallbackTitle="Apps" />
+        <NewApp />
+      </PageChromeProvider>,
+    );
+    // "‹ Apps", where it goes — never "‹ Analytics", the destination above it
+    expect(screen.getByTestId("page-back")).toHaveTextContent("Apps");
+    fireEvent.click(screen.getByRole("button", { name: "Back to Apps" }));
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("never names the way back by the page it is on: an open canvas goes back to \"‹ Data Canvas\"", () => {
+    const back = vi.fn();
+    function OpenCanvas() {
+      useChromeBack(back);
+      return null;
+    }
+    render(
+      <PageChromeProvider pageKey="canvas-workspace">
+        <PageHeader place={[{ label: "Ask", id: "canvases" }, { label: "Data Canvas", id: "canvases" }, { label: "Returns" }]}
+          fallbackTitle="Returns" />
+        <OpenCanvas />
+      </PageChromeProvider>,
+    );
+    expect(screen.getByTestId("page-back")).toHaveTextContent("Data Canvas");
+    expect(screen.queryByRole("button", { name: "Back to Returns" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Data Canvas" }));
+    expect(back).toHaveBeenCalledTimes(1);
   });
 
   it("takes a reader opened from a list back to the list from the crumb before its title", async () => {

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 /**
- * The Catalog's right panel, redone to CLARITY.md from the approved mockup: every catalog (four figures, Needs you,
+ * The Catalog's right panel, redone to CLARITY.md from the approved mockup: every catalog (four figures, what to look at,
  * the catalogs beside the largest tables), one catalog (its figures, rows by table beside what the platform knows,
  * the tables) and one table (its figures, the lifecycle beside its columns). Held on theLook's shapes, with the
  * BigQuery connection that lists the same seven tables — said as exactly that, with Compare and no destructive door.
  */
+import { ConfirmHost } from "@/components/ui/confirm";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -154,7 +155,10 @@ describe("the Catalog with nothing chosen", () => {
 
   it("says what is visible about a repeated listing, offers Compare and nothing destructive", async () => {
     const open = home();
-    const needs = screen.getByTestId("catalog-home-needs");
+    const needs = screen.getByTestId("catalog-home-to-look-at");
+    // the page's own words: the one "Needs you" list is the only place that says a person is needed (audit R9)
+    expect(within(needs).getByText("Catalogs to look at")).toBeInTheDocument();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
     const row = within(needs).getByTestId("needs-listed-twice");
     expect(row).toHaveTextContent("BigQuery lists the same 7 tables as theLook, with the same row counts");
     expect(within(needs).queryByText(/keep .* only/i)).toBeNull();
@@ -202,14 +206,14 @@ describe("one catalog", () => {
     return props;
   };
 
-  it("opens on its figures, the other listing under Needs you, and its tables with their business objects", async () => {
+  it("opens on its figures, the other listing under To look at, and its tables with their business objects", async () => {
     const p = scope();
     expect(screen.getByTestId("catalog-scope-head")).toHaveTextContent("BigQuery · thelook");
     expect(screen.getByTestId("catalog-state-chip")).toHaveTextContent("✓ watched daily · 100%");
     expect(screen.getByTestId("fig-scope-tables")).toHaveTextContent("5 watched daily · 2 learned");
     expect(screen.getByTestId("fig-scope-explored")).toHaveTextContent("12 new findings · nothing failed");
     await waitFor(() => expect(screen.getByTestId("fig-scope-metrics-value")).toHaveTextContent("2"));
-    const needs = screen.getByTestId("catalog-scope-needs");
+    const needs = screen.getByTestId("catalog-scope-to-look-at");
     expect(needs).toHaveTextContent("Its 7 tables are also listed under BigQuery");
     fireEvent.click(within(needs).getByRole("button", { name: "Compare" }));
     expect(p.onOpenCatalog).toHaveBeenCalledWith("04465387");
@@ -247,14 +251,15 @@ describe("one catalog", () => {
   it("says a copy as a copy, and asks in words", async () => {
     const p = scope({ entry: BIGQUERY, view: VIEWS["04465387"] });
     expect(screen.getByTestId("catalog-scope-head")).toHaveTextContent("the same tables as theLook");
-    expect(screen.getByTestId("catalog-scope-needs")).toHaveTextContent("BigQuery lists the same 7 tables as theLook");
+    expect(screen.getByTestId("catalog-scope-to-look-at")).toHaveTextContent("BigQuery lists the same 7 tables as theLook");
     fireEvent.click(screen.getByRole("button", { name: "Ask about it" }));
     expect(p.onAsk).toHaveBeenCalledWith("Tell me about BigQuery");
   });
 
-  it("shows no Needs you when nothing needs a person", () => {
+  it("draws nothing to look at when nothing needs a person", () => {
     scope({ dups: [] });
-    expect(screen.queryByTestId("catalog-scope-needs")).toBeNull();
+    expect(screen.queryByTestId("catalog-scope-to-look-at")).toBeNull();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
   });
 });
 
@@ -363,14 +368,18 @@ describe("one table", () => {
     expect(api.getQueryHistory).toHaveBeenCalledWith("8233e4fd", 500, "");
   });
 
-  it("keeps the tools behind Tools ▾ — removing it asks first", async () => {
+  it("keeps the tools behind Tools ▾ — removing it asks first, in the app", async () => {
     const onRemoved = table();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<ConfirmHost />);
+    const native = vi.spyOn(window, "confirm");
     fireEvent.keyDown(screen.getByTestId("catalog-tools"), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove table…" }));
-    expect(confirm).toHaveBeenCalled();
+    expect(await screen.findByText("Remove table “orders” from the workspace?")).toBeInTheDocument();
+    expect(api.deleteConnectionTable).not.toHaveBeenCalled();          // nothing goes before the answer
+    fireEvent.click(screen.getByTestId("confirm-yes"));
     await waitFor(() => expect(api.deleteConnectionTable).toHaveBeenCalledWith("8233e4fd", "orders", "thelook"));
     await waitFor(() => expect(onRemoved).toHaveBeenCalled());
-    confirm.mockRestore();
+    expect(native).not.toHaveBeenCalled();                              // never the browser's own dialog
+    native.mockRestore();
   });
 });

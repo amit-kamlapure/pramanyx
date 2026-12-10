@@ -1,626 +1,482 @@
 # Pramanyx — Feature Reference
 
 **Product:** Pramanyx — an autonomous, grounded data-warehouse intelligence platform.
-**This document:** a tight, current map of what Pramanyx does, organized by capability area.
+**This document:** a map of what Pramanyx does today, by capability area, with the files behind each.
 
-> **One-line thesis:** not a SQL copilot — an always-thinking analyst that builds a business ontology,
-> explores your warehouse in the background (and re-explores as it changes, in continuous mode), and is
-> engineered so *the numbers are trustworthy, not just plausible*.
+> **One-line thesis:** not a SQL copilot — an analyst that builds a business ontology, explores your
+> warehouse in the background (and re-explores as it changes), and is engineered so *the numbers are
+> trustworthy, not just plausible*.
 > Values, in priority order: **trustworthiness > autonomy > discipline (test ratchets) > local/privacy > breadth**.
+
+**How to read it.** Everything described here is part of the platform and on. There are **no feature
+flags**: `GET /system/flags` answers `{}`, and `pramanyx/kernel/flags.py` keeps only the machinery and the
+record of what each retired flag became. The only switches are the nine organisation settings listed in
+[§14](#14-what-an-organisation-and-an-operator-may-switch). Where a capability has a known limit, the limit
+is stated beside it. Every repo path, `docs/` file and `METHOD /route` named in this file is checked
+against the tree and the app's route table by `tests/unit/test_docs_name_real_things.py`.
 
 ---
 
-## 1. One conversational agent — depth chosen for you (`POST /ask`)
+## 1. One conversational door — depth chosen for you (`POST /ask`)
 
-A single conversational entry decides **how deep to go** instead of making the user pick a mode up
-front (BIRD-INTERACT-driven, arXiv 2510.05318). A **deterministic-first router** (`pramanyx/agent/ask_router.py`)
-picks the depth — clear lookup → quick, causal/complex → deep, with no model call on the obvious cases;
-the user sees a `route` receipt explaining *why* and can re-run at another depth (**auto + transparency**).
-The underlying depths:
+A single entry decides **how deep to go** instead of making the person pick a mode. A
+**deterministic-first router** (`pramanyx/agent/ask_router.py`) reads the question's **shape** —
+describe · check · diagnose · survey (`pramanyx/agent/question_shape.py`) — from its words, with no model
+call on the obvious cases. The stream opens with a `route` frame that says the depth, *why*, and the
+alternative; the person can re-run at the other depth. An explicit depth changes the budget, never the
+reading of the question.
 
-- **Quick (Insight)** — fast NL→SQL→answer with auto-charting and a plain-English headline.
-- **Deep / ADA** — an autonomous investigative loop: decompose a question into hypotheses, run
-  evidence-gathering SQL, synthesize, and report with a confidence verdict; resumable and crash-recoverable.
-- **Explorer** — background autonomous learning: probes connected warehouses to build and refresh the
-  ontology, surface findings, and seed suggestions. It runs on connect and on demand; an opt-in
-  **continuous mode** (`explorer.continuous`) re-arms it whenever the schema fingerprint changes (a table
-  or column added/removed) or the last run ages past a staleness window, so it keeps learning as the data
-  evolves — re-runs are frontier-incremental (only genuinely new cuts spend budget).
+- **Quick answer** — NL → SQL → answer, with a chart and a plain-English headline, shown as
+  Results · Explanation · SQL · Evidence.
+- **Deep analysis** — one deep engine, the analyst (`pramanyx/agent/analyst.py`): the intake runs once
+  (metric resolution, the coverage clamp, premise and prior-period verdicts), then the model chooses each
+  next slice after seeing the last one, with the deterministic phase library of
+  `pramanyx/agent/investigate.py` (baseline, decomposition, cross-section, the premise probe) as its tools
+  and every guard still inside them. An open question ("what is interesting?") and a survey are answered by
+  the same engine, from every approved metric measured first (`pramanyx/agent/landscape.py`). A run is a
+  supervised job that survives a closed tab; `POST /investigations/{inv_id}/cancel` stops one. A run short
+  of its time budget writes up what it has, and one that stops keeps its finished stages and says what it
+  had finished.
+- **Exploration** — background learning (`pramanyx/explorer/`): it probes a connected warehouse to build
+  and refresh the ontology, surface findings and seed suggestions, up to 300 questions of a dataset in a
+  run (`pramanyx/explorer/budget.py`). A continuous loop (`pramanyx/explorer/continuous.py`) starts it
+  again when a dataset's fingerprint changes or a budget-stopped run is owed; re-runs are
+  frontier-incremental. `POST /exploration/{conn_id}/resume` continues an interrupted run.
 
-On top of the depths, the conversational agent (the unified-answer-path arc, PR #89):
+On top of the depths:
 
 - **Ask-vs-guess clarification** — when a question is materially ambiguous it asks **one** targeted
-  question instead of guessing: deterministic under-spec + value-term detection (`pramanyx/agent/clarify.py`)
-  **plus SOMA candidate-disagreement** (`pramanyx/agent/soma.py`) — generate N candidate readings, execute
-  them, and ask **only when their results diverge**, with each reading surfaced as a grounded option chip
-  **carrying its result preview** (`= 68` vs `= 1131`), so the divergence is visible before you choose.
-- **The Ambiguity Ledger — resolution that COMPOUNDS** (`pramanyx/semantic/ambiguity_ledger.py`) — when an
-  ambiguity is settled (by an execution probe, by the user's clarify choice, or by a reviewer verdict) the
-  resolution **crystallizes as a first-class, per-connection record** and is read back as an authoritative
-  plan-time prior (`verify/priors.py`, the leading block on the live answer paths). Idempotent burn-down
-  (one row per dimension), **override-wins** authority (verdict > user > probe — machinery never clobbers a
-  human decision). So the same question class never re-ambiguates: ambiguity **burns down per connection**
-  instead of re-paying a probe pipeline every question. Flag-gated (`closed_loop`); `ledger_stats` reports
-  the burn-down (served-from-ledger vs freshly asked).
-- **Interactive metric clarify — pause, ask, remember** (`deep_analysis.clarify_gate`, default ON) — when a metric's GOVERNED reading and
-  the LLM's parsed reading both run over the metric table but give **materially different numbers** (the count-vs-value
-  split — e.g. a value-weighted 27.8% vs a count-based 26.2% return rate), a deep run **pauses before the scan** and
-  asks which reading you meant, showing **each reading's probed value**. It is a real interrupt/resume gate — a faithful
-  sibling of the editable plan gate — so the run genuinely halts and continues on your answer (not an ignorable banner).
-  Your choice binds the metric for the run and crystallizes to the Ambiguity Ledger (source=user, override-wins), so a
-  subsequent run **hard-binds it and never re-asks** (precedence: resolution > clarify > canonical pin). Off by default;
-  fires only on a genuine divergence, at most once per run.
-- **Conversational follow-ups** — "now break that down by region / just for the ultra tier" composes on the
-  prior query (`pramanyx/agent/followup.py` + a result digest carried across turns), on **every** path: the
-  quick Insight path, AND the deep/Direct-lookup path (a follow-up in a canvas anchors on the previous turn's
-  query via an origin-finding seed — kept its metric/filters/grain, extended by the new dimension).
-- **Progressive escalation (ITS)** — a quick answer that's inconclusive (errored, empty on an analytical
-  question, or a "why" answered by a single figure) **offers** a deeper investigation rather than leaving
-  a thin answer (`pramanyx/agent/escalate.py`).
-- **Wide questions route to the explore wave** (`explore.route_wide`, default-off) — a genuinely BROAD
-  "characterize / profile / map how X varies across the business" question routes to the **multi-cut explore
-  subgraph** (decompose → dependency-respecting parallel waves → synthesis) instead of a single investigation.
-  The detector is deterministic (no model in the routing path) and **yields to causal/driver "why" questions**,
-  which stay investigations; locked by a routing eval (`evals/route_wide_eval.py`: wide 1.0, poached 0.0).
-- **The deep report streams as it's written** — ada_synthesize's executive summary token-streams to the
-  canvas (`report_delta` SSE → live prose above the phase cards), so a multi-minute deep run isn't silent
-  between the last phase and the final report; the terminal report stays authoritative (rides
-  `ada.progress_events`, default-on; self-heals to the blocking call).
-- **Measured discipline** — every interaction feature is gated by the interactive eval harness
-  (`evals/interactive.py`, `evals/ambiguity_eval.py`, `evals/its_structural.py`): built and measured
-  before it ships (the SOMA build was justified by a measured 0/6 detection gap + a 0/3→3/3 asking gain).
+  question instead of guessing: deterministic under-specification and value-term detection
+  (`pramanyx/agent/clarify.py`) plus a candidate-disagreement probe (`pramanyx/agent/ambiguity_probe.py`)
+  that runs the candidate readings and asks only when their results differ, each reading offered with its
+  result preview. A request may pause for this unless it sends `allow_clarify: false` (headless doors do);
+  `skip_clarify` on a single turn answers anyway.
+  *Limit:* in Slack the clarifying question and its readings are posted, but the reading a person picks is
+  not carried back to the run — they ask again with the reading in their words.
+- **The Ambiguity Ledger** (`pramanyx/semantic/ambiguity_ledger.py`) — a settled ambiguity (by a probe, by
+  the person's choice, or by a reviewer's verdict) is kept per connection and read back as a plan-time
+  prior (`pramanyx/feedback/priors.py`), with human decisions outranking machine ones. `GET /learning/summary`
+  reports how many resolutions are held and how often they were served.
+- **Follow-ups** — "now break that down by region" composes on the previous turn's query
+  (`pramanyx/agent/followup.py`), on the quick and the deep path.
+- **Escalation offered** — a quick answer that is inconclusive (errored, empty on an analytical question,
+  a "why" answered by one figure) offers the deep analysis instead of leaving a thin answer
+  (`pramanyx/agent/escalate.py`).
+- **The deep report streams as it is written** — the summary arrives as `report_delta` frames
+  (`pramanyx/agent/progress.py`), with per-dimension scan progress before it; the final report stays the
+  authority.
+- **One answer in every place** — the coworker, the Ask panel and a Data Canvas reach the same door and
+  differ only in scope.
+  - *The clock.* One resolver (`pramanyx/kernel/clock.py`, `resolve_clock`): a zone the person named, their
+    own setting, their browser's (`X-Pramanyx-Clock`, forwarded by the web chat route,
+    `web/lib/chatProxy.ts`), the workspace's, the organisation's, then UTC. `GET /me/clock` reads it.
+    "Last month" is the calendar month before this one and "last quarter" the whole quarter before this one,
+    counted from today in that clock. Every answer states the dates its relative period was read as.
+    A governed metric's period is bounded in that clock too (Q3 2026 read from India runs from
+    `TIMESTAMP(DATE '2026-07-01', 'Asia/Calcutta')`). *Limit:* a statement the model writes itself is not checked
+    for this; its day boundaries may be the source's own timestamps as stored.
+  - *The model.* Each answer and receipt names the model that actually answered, and says so when it was the
+    fallback (`pramanyx/kernel/metering.py`).
+  - *An empty period* is answered in a sentence: no data for that day yet, with the latest day that has data.
+- **Measured** — the interaction features have eval harnesses in `evals/`: `evals/interactive.py`,
+  `evals/ambiguity_eval.py`, `evals/its_structural.py`.
 
-All depths share **one SQL-safety pipeline** (`pramanyx/sql/safety.py` `preflight_repair`) and **one
-data-understanding context**, so quick and deep stay at parity (mode cross-pollination). `/chat` and
-`/investigate` remain as back-compat shims.
+All depths share **one SQL-safety pipeline** (`pramanyx/sql/safety.py`, `preflight_repair`). `POST /chat` and
+`POST /investigate` remain as back-compatible doors.
 
-## 2. Grounded NL2SQL & trust guards (the core differentiator)
+## 2. Grounded NL2SQL and trust guards (the core differentiator)
 
-Deterministic, execution-grounded guards over LLM-generated SQL — each ships with a test that proves it fires.
+Deterministic, execution-grounded guards over model-written SQL. A guard that fires emits a
+`guard_receipt` frame on the stream naming itself and what it did.
 
-- **Unit-conversion guard** — a planner-invented "stored in cents" ÷100 on a money column is detected at
-  intake **and at every phase's fresh SQL**; one data probe (a multiplicative sibling relation like
-  `totalPrice = unitPrice × quantity`) proves the true unit — proven wrong → stripped with a structured
-  note, unproven → kept but explicitly caveated. Paired with a **money-coherence retry** (a money question
-  with a COUNT-only metric is re-parsed once).
-- **Join-coverage guard** — the deflation counterpart to the fan-out battery: an INNER JOIN that drops
-  base rows (a dimension map covering half the fact table) is probed (joined SUM vs base SUM) and the
-  finding caveated + confidence-capped instead of shipping an understated total at High confidence.
-- **Explicit depth binds** — `/investigate` stamps the user's Deep Analysis choice into the run; the LLM
-  route classifier can never silently downgrade it to a direct lookup.
-- **SQL self-correction** — `SqlWriter` centralizes generation + deterministic bind-error repair (no-LLM
-  candidate substitution first, typed LLM repair as fallback, every candidate dry-run-validated).
-- **Error classification & SQL hardening** — classify a failure by root cause, inject the right fix hint.
-- **Connector-capability contract** (`capability.contract`) — a machine-checkable per-dialect descriptor
-  (`db/capabilities.py`) of constructs that error on each native warehouse (QUALIFY/ILIKE/SAFE_DIVIDE/DATE_TRUNC/…).
-  It seeds an "avoid these" line into the SQL-writer prompt (pre-empting the footgun) and, when a native-dialect
-  query still fails, names the exact unsupported construct in the repair prompt (fewer dry-run round trips).
-  Deterministic; permissive for transpile-from-DuckDB dialects (capability-negotiated, DataAgentBench).
-- **Fan-out / grain guards** — deterministic de-fan (parent + chasm), AVG-over-chasm linter, and a
-  uniqueness-probe grain guard (`COUNT(*)` vs `COUNT(DISTINCT key)`) that flags over-counting on real data.
-- **Value-domain join guard** — refuse/repair joins whose key domains don't actually overlap ("fool-proof joins");
-  when a mismatch fires, **ill-formatted-key reconciliation** (`join.key_reconciliation`) tries deterministic
-  normalizations (digits-only, strip-prefix, trim/case) and surfaces the exact normalized join when the keys are
-  the same entity in a different format (`bid_123` ↔ `bref_123`) — in-source and across sources (DataAgentBench GAP-3).
-- **Filter-literal binding** — a guessed enum/literal that matches no row is bound to its confirmed stored
-  value (`'cancelled' → 'canceled'`), including a CHESS-style trigram value index for high-cardinality columns.
-- **Persisted high-cardinality value index** — the profiler captures bounded distinct-value samples for
-  entity-dimension columns (brands/merchants — the 30<distinct≤2000 class) into the profile store, and
-  ground-first entity resolution consults them **offline first** (exact→fuzzy), skipping the live probe on a
-  hit and still probing on a miss — staleness-safe ("never false-absent" holds).
-- **Unique output-column aliasing** — a pure sqlglot compile pass in `preflight_repair` renames duplicate
-  top-level output names (`id, id_1`) on every NL2SQL path, dry-run-gated with an `aliases_uniquified` receipt,
-  so downstream renderers/exports never see colliding columns.
-- **Measure-additivity layer** — per-unit vs per-line grain, ratio-of-sums (never AVG of per-row ratios).
-- **Semantic compiler** — typed intent IR → deterministic SQL for the well-specified core.
-- **Result-trust checks (CIDR-E1)** — flag function-semantics footguns (timestamp vs date-literal boundary,
-  lexicographic order of numeric text, text↔numeric comparison) as labelled caveats, never overwriting the query.
-  **On by default** on every live answer — the quick/chat headline and each Deep-Analysis phase query
-  (`trust.e1_live`) — reading the connection's real column types so a DATE column merely *named* like a
-  timestamp (`acquired_at`) is not false-flagged; validated by a live A/B over 1,837 executed statements
-  (zero false-positive caveats). Previously these ran only on `/query/validate`.
-- **Finding-trust ladder** — guards → quarantine → dismiss-with-reason; pre-emission insight verification;
-  numeral grounding; ratio-aware cross-sectional scans; angle-feasibility + repair intent-preservation gates.
-- **Numeric grounding, reconciled** — a claimed figure is credited when it appears in the result cells **or is
-  derived from them** (a % change / share / delta), so the grounding advisory stops crying wolf on valid
-  arithmetic; a fired trust caveat then **caps report confidence** (HIGH→MEDIUM, so "high confidence" can't sit
-  beside "claim not grounded"); and each narrator finding **binds to the query whose cells actually contain its
-  numbers**, so a z-score card can't inherit a period-over-period finding's figures just because both are "by tier".
-- **Grain-aware cross-section** — an **event-only** dimension (return reason/condition) is read as a
-  **composition** (share of the event), never a tautological "rate by it" (which is always 100%);
-  a **saturated** result (every group pinned at 0/100%) triggers a single grain-corrected reattempt; and
-  discriminating **population attributes** the plan missed (a joinable table's price band / season) are
-  surfaced deterministically, gated by a uniqueness probe so the added join can't fan out.
-- **One canonical grain + temporal feasibility** — every lens of a "why is X high" investigation computes
-  the metric at the **same unit of observation** (the metric table's grain, via a denominator-pinning plan
-  directive), so the WHERE/WHY/WHEN cards can't contradict each other (per-order 40% vs per-line-item 76%);
-  and the event-rate-aware **temporal-axis recovery** runs at **intake**, so a metric on a dateless child
-  table still trends on the join-reachable purchase date instead of being declared non-temporal.
-- **Period-comparison integrity guards** — a period-over-period comparison is trustworthy only when the two
-  windows are like-for-like, so three deterministic guards run at **intake**: a **duration-mismatch** guard (a
-  prior window far shorter than the observation — the ~18× "56-months-vs-3-months" artifact), a **density**
-  guard (a window whose calendar span is fine but is sparsely populated — an internal gap/ramp), and a
-  **trailing-partial** guard (an incomplete final period that reads as a false drop). When one fires it is
-  **enforced**, not merely advised: the absolute-change waterfall is neutralised and the summary reframed to
-  average per-period run-rate, so the report can't headline a duration artifact the narrator was told to avoid.
-- **Global-ratio plausibility guard** — for a cross-table rate (`SUM(event)/SUM(population)`), a per-segment
-  scan that inner-joins the denominator *through* the numerator's event table silently counts only the
-  population that already had the event — inflating every segment (a refund rate of ~73% when the truth is
-  ~10%) with no row fan-out to trip the other guards. The metric's **true global level is recomputed
-  independently** (each aggregate over its own full table), and when every scanned segment sits ≥2.5× above it —
-  the systematic-inflation signature of a conditioned denominator — the guard fires.
-- **Grain-correct ratio repair** (`pramanyx/sql/ratio_grain.py`) — the guard now **recomputes rather than only
-  suppressing**: a corrupted per-segment ratio is rebuilt deterministically (numerator over its own table,
-  denominator over its own, joined at the segment grain) and **accepted only when the recompute's own
-  whole-population level reproduces the independently-computed true global within 2%** — a wrong join guess
-  re-multiplies a side, fails that checksum, and degrades to suppression, so a bad repair is a wrong checksum,
-  never a confident wrong ranking. What the checksum rejects is suppressed **terminally**: the artifact reaches
-  no reader surface — not a tile, chart, export table, or the synthesis prose (rows are redacted from the
-  narrator's evidence, so it can't cite a value it was told is corrupt), and the one caveat renders once.
-- **Loss-lens decision-grade opportunity** (`pramanyx/agent/opportunity.py`) — a
-  "where are we losing money?" (or its optimisation flip side — "where can we improve / what's underutilised")
-  is answered with a **gap × volume opportunity computed deterministically**, not written by the model:
-  the utilization lens's "long-haul flies 74.5% vs short-haul's 77.2% → ~1,812 empty seats" and the leakage
-  lens's "closing the gap ≈ 381K CHF", both benchmarked against the best material peer with the direction
-  (higher-is-worse for a cost-like rate) and scale pinned from the data. The claim is grouped by a
-  **low-cardinality class** (haul, cabin) with named units as evidence, materiality is measured against the
-  *addressable* base (empty seats, not the whole business) with the gap's own sampling error as the floor, and
-  a probed **lifecycle filter** (`pramanyx/sql/lifecycle_guard.py`) is **enforced into the planned SQL** —
-  values read off the data name which units count as sold (flown, not cancelled/no-show), a contract the
-  planner kept ignoring as prose.
-- **Report relevance & ranking** — a deterministic pass drops findings that can't move the reader toward a
-  conclusion (a suppressed metric, a zero-variance ranking that reads 100% in every segment, a self-declared
-  "inconclusive — no peer range" finding), **hides** a phase left with nothing to say (a flag the renderers
-  honour — never a hard delete, so the phase-count and plan reconciliation stay intact), and **re-orders by
-  decision-impact** so the phase carrying the opportunity gap **leads** instead of trailing. The narrator sees
-  the pruned, ranked set, so it neither writes about the noise nor buries the answer: the losing-money report
-  goes from 13 findings with the decision last to the utilization gap headlining — *what → why → how*.
-- **Sustained level-shift detection** — a "why did X change?" investigation no longer relies on single-point
-  anomaly detection alone (which is blind to a gradual multi-period shift where no single point is an outlier —
-  a real −6.4% year-over-year decline dismissed as "within normal variance" because the mean gap was divided by
-  a single-period σ, wrong by √n). A **Welch two-sample test** on the series' earlier-vs-later halves
-  (SE = √(s₁²/n₁+s₂²/n₂)) runs alongside, and a material, statistically-real shift **proceeds to dimensional
-  decomposition** instead of a Tier-0 "it's just noise" abstention that lists the dimensions it never queried.
-- **Structural trust caveat** — a computation-error trust check (conditioned denominator, fan-out, formula
-  drift) now **leads the executive summary with an honest reframe and floors confidence to LOW** *when a flagged
-  finding's numbers are actually headlined* (its figures appear in the conclusion, checked by numeric grounding);
-  a peripheral flagged finding whose numbers don't reach the conclusion is surfaced in the data-gaps instead of
-  nuking a grounded answer — rather than only capping HIGH→MEDIUM while the flagged figures ride into the headline.
-- **Render-boundary number hygiene** — a report never ships a raw 17-significant-digit float in prose: any
-  over-long decimal run in a headline/summary/narrative is deterministically rounded to display precision (the
-  "0.20829576194770064" miss), on both the investigate and explore paths.
-- **Fraction↔percent prose consistency** — when the metric is a percentage, a value written BOTH ways in the same
-  prose ("0.208" next to "20.8%") is normalized to the percent form. Self-grounded: a fraction is rewritten only
-  when its ×100 value is literally present as an explicit percent in the same text, so an unrelated sub-1 number —
-  a correlation `0.82`, a p-value `0.05`, a `$0.50` price, a `0.36 pp` spread — is never rescaled.
-- **Inspectable exploration traces** — a "what's driving X?" exploration forwards **every** sub-question's SQL,
-  rows, and result (not just the final one), emits a **per-step progress event** as each sub-question completes
-  (no multi-minute silent gap on the parallel-wave path), and — because each step now carries its own result —
-  **charts every step** through the existing per-result renderer.
-- **Live per-dimension scan progress** (`ada.progress_events`) — a Deep-Analysis cross-section / decompose scan
-  streams a progress event as **each dimension query completes** ("scanning brand · 3/6…"), so a multi-minute
-  phase reports what it's doing DURING execution instead of a silent spinner between phase-complete events. It is
-  a genuine mid-node → SSE channel: a best-effort in-process sink bound inside the scan's execution context and
-  carried through its worker threads into the response stream (no extra model cost). Off by default = byte-identical stream.
-- **Data-coverage transparency** — intake runs one deterministic `MIN/MAX(date)` probe and the report states the
-  **real coverage window** it analyzed (populated even for a cross-sectional scan, which used to blank it), and a
-  sample-inferred observation window that falls outside the real data span is replaced with the probed one.
-- **Metric-definition receipt** — every report states **how the metric was computed** in plain language (formula,
-  and for a ratio whether it's a value-weighted `SUM/SUM` or a count-based rate — the two can differ and the
-  reading was chosen automatically), so a silently-picked definition is visible and challengeable, not buried.
-- **Canonical-metric pinning at intake** (`ada.pin_canonical_metric`) — when a deep investigation parses a metric
-  the connection already GOVERNS (curated catalog · connection north-star · verified ontology), the intake's
-  formula is **pinned to the governed one** so the cross-section scan decomposes on a stable, canonical definition
-  instead of a run-varying LLM guess (the count-vs-value "refund rate" that left the breakdown un-decomposable →
-  "cause remains unidentified"). Fail-open: it only replaces the LLM formula when a governed metric matches the
-  label on its distinctive tokens, its SQL is a bare substitutable aggregate, AND a dry-run confirms it runs over
-  the metric table. Deterministic; the resolution also **crystallizes to the Ambiguity Ledger** (source=probe) so
-  it compounds per connection to every path.
-- **Verdict↔recommendation coherence** — the cross-phase contradiction detector now also checks the **headline
-  against the recommendations**: a verdict that rejects the premise ("X is not the problem") or reports no
-  material issue while still shipping actionable recommendations is flagged, instead of reading as "no contradiction".
-- **Tiered adversarial verification** (opt-in, `ada.adversarial_verify`) — a ReFoRCE-style skeptic pass that fires
-  **only** on a decision-changing verdict (a premise rejection or an abstention) to try to refute it before
-  shipping; a surviving refutation records the objection and caps confidence **HIGH→MEDIUM**. Off by default (one
-  extra LLM call on those runs); the deterministic default path is unchanged. A cheaper **materiality-gated tier**
-  (`ada.adversarial_high_stakes`) spends the skeptic call **only on a HIGH-confidence** decision-changing verdict —
-  the costly-if-wrong minority, and the only case where the cap can bite (confidence-triggered activation).
+**Honouring what the answer is given**
 
-## 3. Evidence, trust receipts & statistical rigor
+- **The metric the question names is the one read** — a qualified name ("net revenue") resolves to the
+  approved metric labelled so, not to the metric whose name is its last word, and the answer says which
+  metric it used. A receipt records a governed metric as *used* only when the statement keeps the metric's
+  filters and does not rescale its figure.
+- **A unit the question asserts is tested, not obeyed** — "stored in cents, divide by 100" is checked
+  against the column's own profile on the quick path, the conversation's SQL tool and the deep path:
+  disproved, the division is removed and said; unproven, it is kept and said. A planner-invented conversion
+  gets the same treatment, with a **money-coherence retry** when a money question is parsed to a count.
+- **Typed query first** — when a question fits the connection's declared objects, the SQL is compiled by
+  the platform from those objects (`pramanyx/agent/typed_query.py` →
+  `pramanyx/semantic/object_query.py`) rather than written by the model, and the answer says so.
+- **Canonical-metric pinning** — a deep analysis whose parsed metric the connection already governs is
+  pinned to the governed statement, after a dry run confirms it runs; the resolution is written to the
+  Ambiguity Ledger.
+- **A metric with no figure is refused at approval** (`pramanyx/semantic/metric_gates.py`); an approved
+  metric that reads nothing says so on its Semantic Layer row, on `GET /metrics/{name}/value` and in an
+  answer.
+- **A source the answer cannot read is named**, with the reason, before any model is asked; a column of
+  prose the statement wrote itself is left out of the rows and said.
 
-- **Statistical Evidence Engine** — significance, effect size, and direction behind every claim.
-- **Evidence Ledger / Trust Receipt** — per-answer lineage: executed SQLs, input tables, which guards fired,
-  earned confidence (`kernel/ledger.py`, `_write_answer_receipt`) — **and any resolved ambiguity the answer
-  applied** ("followed a previously-resolved reading, settled by a probe / the user / a reviewer"), so the
-  compounding machinery is inspectable, not hidden (`web/components/TrustReceipt.tsx`).
-- **Trustworthy by inspection — the public Trust Receipt** (`GET /receipt/{id}`, `pramanyx/trust/receipt.py`) —
-  every answer, of any mode (quick · deep · builder · briefing figure), carries a stable **receipt id** (the
-  kernel ledger artifact id, streamed as a `receipt_id` event) that resolves to ONE signed, inspectable
-  contract: the executed SQL, input tables, the guards that fired (each named, with its action), caveats,
-  governed-metric enforcement, cost and the model used. An **HMAC signature** over the canonical JSON proves
-  the server issued it and detects tampering (server-side secret — issuance proof, not third-party
-  non-repudiation). RBAC-scoped: a receipt on a connection outside the caller's org 404s identically to a
-  missing one (no existence leak). The moat, made inspectable — one "why this number" object across surfaces.
-- **Finding Dossier** — drill-down is a *read* of captured derivation, not a second (re-)analysis.
-- **Outcome tracking & feedback loop** — close the loop on whether findings were acted on.
+**Shape and grain**
+
+- **Fan-out and grain guards** — deterministic de-fan (parent and chasm), an AVG-over-chasm lint, and a
+  uniqueness probe (`COUNT(*)` against `COUNT(DISTINCT key)`) that flags over-counting on the real data.
+- **Join guards** (`pramanyx/sql/join_guard.py`) — a join whose key domains do not overlap is refused or
+  repaired; when the keys are the same entity in different notation (`bid_123` ↔ `bref_123`) a deterministic
+  normalisation is offered; a **join-coverage** probe (joined total against base total) caveats an inner
+  join that silently drops rows.
+- **Measure additivity** — per-unit against per-line grain; ratio of sums, never the average of per-row
+  ratios.
+- **Global-ratio guard and grain-correct repair** (`pramanyx/sql/ratio_grain.py`) — for a cross-table rate
+  the true global level is recomputed independently; when every scanned segment sits far above it (the mark
+  of a conditioned denominator) the per-segment ratio is rebuilt from each side's own table and accepted only
+  if its own whole-population level reproduces the true global. What fails that check is withheld from every
+  reader surface and said once.
+- **One canonical grain** — every lens of a deep analysis computes the metric at the same unit of
+  observation, so its sections cannot contradict each other; a metric on a table without a date still
+  trends on a join-reachable one.
+
+**Literals, dialects, repair**
+
+- **Filter-literal binding** — a guessed literal that matches no row is bound to the stored value
+  (`'cancelled'` → `'canceled'`), with a trigram value index (`pramanyx/sql/value_index.py`) and profiled
+  distinct-value samples consulted before a live probe.
+- **Connector-capability contract** (`pramanyx/db/capabilities.py`) — a per-dialect descriptor of constructs
+  that error on each engine; it seeds the SQL prompt and names the unsupported construct in a repair.
+- **SQL self-correction** (`pramanyx/sql/writer.py`) — one writer with deterministic bind-error repair
+  first, a typed model repair as the fallback, every candidate dry-run-validated.
+- **Unique output-column aliasing** — duplicate output names are renamed in `preflight_repair`, with an
+  `aliases_uniquified` receipt.
+- **Result-trust checks** — a timestamp compared with a date literal, numeric text ordered as text, a text
+  date compared as text, an integer division the engine truncates, a literal a hundred times off the
+  column's scale: each is a labelled caveat, never a silent rewrite. They run on every live answer and on
+  `POST /query/validate`.
+
+**Deep-analysis integrity**
+
+- **Premise validation** — a "why is X so high" question has its premise tested against the overall level
+  and peers before it is explained.
+- **Period-comparison guards** — duration mismatch, a sparsely populated window and a trailing partial
+  period are detected at intake and enforced: the absolute-change comparison is neutralised and the summary
+  reframed to a per-period rate.
+- **Sustained level shift** — a Welch two-sample test on the series' halves
+  (`pramanyx/tools/stats.py`, `mean_shift_significance`) runs beside single-point anomaly detection, so a
+  gradual decline is not dismissed as noise.
+- **Decision-grade opportunity** (`pramanyx/agent/opportunity.py`) — a "where are we losing money" question
+  is answered with a gap × volume figure computed by code against the best material peer, with a probed
+  lifecycle filter (`pramanyx/sql/lifecycle_guard.py`) enforced into the planned SQL.
+- **Relevance and ranking** — findings that cannot move the reader (a withheld metric, a ranking that
+  reads the same in every segment) are dropped, an empty phase is hidden, and the phase carrying the
+  opportunity leads.
+- **Refutation on high stakes** — a high-confidence, decision-changing verdict (a rejected premise, an
+  abstention) gets one sceptic pass that tries to refute it; a surviving objection is recorded and caps
+  confidence. There is one tier and it is always on.
+- **Numeric grounding** — a claimed figure is credited when it is in the result cells or derived from
+  them; an ungrounded claim caps confidence; a computation-error check on a headlined figure leads the
+  summary and floors confidence.
+- **Coverage and definition, stated** — every report states the real date window it analysed (one
+  `MIN/MAX` probe) and how the metric was computed.
+- **Number hygiene at the boundary** — no 17-digit float in prose; a value written both as a fraction and
+  as a percent in one text is normalised to the percent.
+
+## 3. Evidence, trust receipts and statistical rigour
+
+- **Statistical evidence** (`pramanyx/tools/stats.py`) — significance, effect size and direction behind a
+  claim.
+- **The Trust Receipt** (`GET /receipt/{receipt_id}`, `pramanyx/trust/receipt.py`) — an answer streams a
+  `receipt_id` that resolves to one signed contract: the executed SQL, input tables, guards, caveats,
+  governed-metric use, cost, the model that answered and the dates a relative period was read as. An HMAC
+  over the canonical JSON proves the server issued it and detects tampering (a server-side secret — proof of
+  issuance, not third-party non-repudiation). A receipt on a connection outside the caller's organisation
+  answers 404 exactly as a missing one does. `GET /receipt/{receipt_id}/sources` and
+  `GET /receipt/{receipt_id}/trace` open what it read and how. In the app a receipt reads through
+  `web/components/WhyThisNumber.tsx`.
+  *Limits (audit of 2026-12-08):* a quick answer's stream reported three guards where its receipt listed
+  one; and `GET /chat/{connection_id}/{turn_id}/receipt` answered 404 for stored chat turns, because the
+  conversation list keys them by session.
+- **Evidence ledger** (`pramanyx/evidence/`, `pramanyx/kernel/ledger.py`) — what deep analyses claimed and
+  the query behind each, reviewed as validated, disputed or needing context.
+- **Finding detail is a read** — drilling into a finding reads its captured derivation; it is not a second
+  analysis.
+- **Outcome tracking** — `POST /investigations/{inv_id}/recommendations/{rec_index}/outcome` and
+  `GET /investigations/{inv_id}/outcomes` record what became of a recommendation.
 
 ## 4. Business intelligence layer (ontology · metrics · glossary)
 
-- **Business ontology** — auto-built segments + computed properties + causal graph; refreshed by the
-  domain-intelligence loop; **per-schema isolated**; org-level ontology board.
-- **Human-editable, version-controlled overrides** — YAML ontology with override-wins; a Phase-8 gate
-  binds every per-domain block against the live schema (dry-run/EXPLAIN as the universal binder).
-- **Metrics catalog** — governed metric definitions, targets & health scorecard, one unified resolver
-  (`UNIFY`) shared by chat and Deep Analysis, with cross-connection leak prevention.
-- **One metric contract** — a governed metric (curated catalog · connection north-star · ontology-derived)
-  resolves to a single `SemanticContract` type the whole platform points at: one precedence rank (catalog >
-  north-star > verified-ontology > unverified), one render-authority signal, one dedup. Planning renders from
-  it and `/query/semantic-context` surfaces it, flag-gated (`semantic.contract_live`) and byte-identical off —
-  the "20-year ontology bet" type unification (REC-U10).
-- **Business glossary** — manual + dbt-manifest + LLM auto-seed (override precedence), injected into context.
-  **Scoped per schema**: canonical-on-write (`schema.table` whenever the schema is known) and tolerant-on-read
-  (exact first, then schema-tolerant via `tools/table_names.resolve_in`), so two schemas that share a table name
-  no longer overwrite each other's descriptions — a bare key still answers for any schema as the migration path.
-- **Industry-aware intelligence** — `BusinessProfile` + per-industry metric knowledge base.
-- **The AI Factory** (Define ▸ AI Factory, 2026-11-23/24; engines: Built-in and LlamaFactory, TRL said) — small models trained on the install from what
-  the organisation settled: approved metrics, the glossary, published Definitions, confirmed findings and trusted
-  queries become questions and answers by template (`learning/knowledge.py`, each row citing its source), with what is
-  NOT settled taught as such so it says so rather than inventing. A base an admin names (minimind-3 first), minimind's
-  fine-tuning loop in its own process (`training/worker.py`), measured on held-out phrasings before and after, kept as
-  lifecycle versions, served through Ollama once an admin puts one in service, and silent to anyone who may not see
-  every connection it learned from. Off until an admin allows it (`train_own_model`). Study:
-  `docs/OWN_MODEL_STUDY_2026-11-23.md`, `docs/AI_FACTORY_ENGINES_STUDY_2026-11-24.md`.
+- **Business ontology** (`pramanyx/ontology/`) — entities, relationships, lifecycles, processes and
+  actions, built per schema and refreshed by exploration. It opens on the organisation's **Areas**; the
+  findings promoted to the whole organisation and the map of stores sit on its Overview.
+- **Human-editable overrides** — a person's declaration wins over what was learned, and is bound against
+  the live schema by a dry run before it is accepted. Shipped declarations live in
+  `data/shipped/ontology_overrides/`.
+- **Metrics catalog** — governed metric statements, targets and a health scorecard, with one resolver
+  shared by the quick answer and the deep analysis.
+- **One metric contract** (`pramanyx/semantic/contracts.py`) — a governed metric (curated catalog ·
+  connection north-star · ontology-derived) resolves to one `SemanticContract` with one precedence
+  (catalog > north-star > verified ontology > unverified). `POST /query/semantic-context` returns it.
+- **Business glossary** — manual, dbt-manifest and model-seeded entries (a person's entry wins), scoped per
+  schema: written as `schema.table` and read tolerantly (`pramanyx/tools/table_names.py`, `resolve_in`).
+- **Industry packages** (`packs/`) — a business profile and per-industry metric knowledge; an industry
+  package guides and the data decides. Draft ontology maps are activated through a gate that measures their
+  claims on the connection's own data (`POST /ontology/measure`).
+- **The AI Factory** (AI ▸ AI Factory; `pramanyx/training/`) — small models trained on the install from what
+  the organisation settled: approved metrics, the glossary, published Definitions, confirmed findings and
+  trusted queries become questions and answers by template (`pramanyx/learning/knowledge.py`), each row
+  citing its source. Engines are listed in `pramanyx/training/engines.py`; training runs in its own process
+  (`pramanyx/training/worker.py`), is measured on held-out phrasings before and after, and a model answers
+  only people who may see every connection it learned from. Off until an admin allows it
+  (`train_own_model`). Studies: `docs/OWN_MODEL_STUDY_2026-11-23.md`,
+  `docs/AI_FACTORY_ENGINES_STUDY_2026-11-24.md`.
 
-## 5. Data understanding & schema intelligence
+## 5. Data understanding and schema intelligence
 
-- **Profiling** — per-column stats (distinct/null/range/top-k/semantic-type), cached by schema fingerprint.
-- **Join inference & fingerprinting**, **FK-neighbour expansion**, value-verified join edges + "DO NOT JOIN" hints.
-- **Schema linking & compression** — trim wide schemas to the relevant tables; collapse sharded/dated table families.
-- **Query-log mining** — learn real join paths, value domains, and business formulas from past queries.
-- **Ontology docs as a build artifact** (`ontology.autodoc`, default-off; CLI `pramanyx ontology-docs`) — the
-  built ontology compiles into a **persisted, Merkle-checksummed doc tree** (column→table→schema→connection;
-  file-per-node YAML under `data/ontology_docs/`) where every parent folds its children's *summaries* —
-  understanding compiled once and re-read cheaply. Incremental rebuild reuses unchanged subtrees (cache hits
-  are counted, not assumed); per-table **"3 analyst questions"** seed suggestion chips; ignore-globs skip
-  pipeline scaffolding (`tmp_%`, `_airbyte_%`, `dbt_%` — logged, never silent); **estimate-then-confirm**
-  dry-runs the identical pipeline before any spend. Deterministic — no model in the core.
-- **Vector search over schema** + semantic suggestions cache (Qdrant); ER diagram; rich schema-card UI; data catalog.
+- **Profiling** — per-column statistics (distinct, null, range, top values, semantic type), cached by schema
+  fingerprint.
+- **Join inference**, foreign-key neighbour expansion, value-verified join edges and "do not join" hints.
+- **Schema linking and compression** (`pramanyx/tools/schema_linker.py`) — trim a wide schema to the
+  relevant tables; collapse sharded and dated table families.
+- **Query-history mining** — where the organisation allows it (`read_query_history`), a warehouse's own
+  query history is read as statement text, never rows, and mined for joins, filters and formulas to propose.
+- **Ontology docs** (CLI `pramanyx ontology-docs`; `pramanyx/ontology/doctree.py`) — the built ontology
+  compiles into a persisted, checksummed doc tree (column → table → schema → connection) in which each
+  parent folds its children's summaries. Rebuilds reuse unchanged subtrees; pipeline scaffolding
+  (`tmp_%`, `_airbyte_%`, `dbt_%`) is skipped and logged; the command estimates before it spends and waits
+  for `--confirm`. The tree is generated state (`PRAMANYX_ONTOLOGY_DOCS_DIR` moves it).
+- **Vector search over schema and past analyses** (embedded Qdrant, the `semantic` extra;
+  `pramanyx/tools/prior_analyses.py`), an ER diagram (`web/components/ERDiagram.tsx`) and the Catalog.
 
-## 6. Connections & data ingestion
+## 6. Connections and data ingestion
 
-- **Multi-database connectors** — DuckDB, Postgres, Snowflake, BigQuery, SQLite (first-class), and more;
-  Fernet-encrypted DSNs, exclusive-checkout pool, health checks.
-- **Add data** — new connectors, **bulk-CSV import** (with catalog-delete intelligence cascade), workspace
-  file uploads (size-capped), **document ingestion** as a context layer.
-- **Upload birth rite** — new data is studied the moment it arrives: an upload into an existing connection
-  **re-arms exploration** on the touched schema (all upload paths, bulk debounced-once; the response carries
-  an `exploring` flag), and ingest **pins the inferred schema contract** (full column types + provenance:
-  source file, creator, format) into the file's sidecar — reloads TRY_CAST from the pinned contract, immune
-  to re-sniff drift, surfaced in `list_files`.
-- **Integrations** — dbt (manifest-driven glossary/metrics), the ECharts engine and per-dialect rules.
+- **Connectors** — DuckDB, MotherDuck, PostgreSQL, BigQuery, Snowflake, MySQL, MariaDB, SQL Server, Oracle,
+  ClickHouse, SQLite, Trino and more, plus local uploads, S3, Google Sheets and CRM mirrors; the
+  machine-readable list is `pramanyx/connectors/catalog.json`. Stored credentials are Fernet-encrypted
+  (`pramanyx/secretvault.py`). Confluence and Notion are document sources read through knowledge sync, not
+  query connectors.
+- **Add data** — connectors, bulk CSV import, size-capped workspace uploads, and documents as a context
+  layer.
+- **An upload is studied when it arrives** — an upload into an existing connection starts exploration on
+  the touched schema (the response carries `exploring`), and ingest pins the inferred column types and
+  provenance beside the file so a reload cannot drift (`pramanyx/connectors/file/local_upload.py`).
+- **Integrations** — dbt (manifest-driven glossary and metrics) and per-dialect rules.
 
-## 7. Briefings & proactive monitors
+## 7. Briefings and proactive monitors
 
-- **Proactive monitors** + **scheduled brief delivery** on the kernel event spine (anti-flap).
-- **Briefing live dashboard**, **CEO-grade triage** (impact-ranked lead, trust gate, currency),
-  **interactive briefings** (interrogate the brief in place), conclusion-first design.
-- **Briefing trust** — gated on governed metrics with live re-validation; multi-tier dedup; metric-explainer charts.
-- **Scope-guarded briefs** — the response stamps the `scope_key` it was generated for and the client refuses to paint a
-  narrative that doesn't claim the scope it is rendering under; the schema filter fails **CLOSED** rather than serving
-  another schema's findings. Trust-gate reasons are grouped with occurrence counts (`15 signals · 4 reasons`) instead of
-  repeating one sentence per finding.
-- **"Numbers that moved" expands in place** — a digest tile opens its finding's untruncated statement plus the grounded
-  chart/table and the same Evidence / Investigate actions the ledger row offers (one shared `<FindingDetail>`).
-- **Ask this briefing** — a side panel holding ONE conversation pinned to insights mode (`depth:"quick"`, honoured by the
-  router with no model call), scoped to the brief's connection AND schema, and grounded server-side in the same cached
-  brief the page is rendering. Deep analysis escalates to the full Ask surface.
-- **The brief is about the DATASET** — the per-schema `BusinessProfile` characterization leads the narrator prompt and the
-  org block is explicitly the reader ("ORGANIZATION reading this brief"), so a workspace holding several unrelated
-  datasets never attributes one schema's activity to the company that owns another.
+- **The Briefing** (`pramanyx/briefing/`) — written per dataset from a guide a person publishes; an edition
+  is the Briefing for one range and one reader, composed from blocks that each cite a governed source and
+  can be drilled in place. The page opens on figures counted without a model call.
+- **Scope-guarded** — a response carries the `scope_key` it was generated for and the client refuses to
+  paint one that does not match the scope on screen; the schema filter fails closed. Trust-gate reasons are
+  grouped with their counts.
+- **Monitors and scheduled delivery** run on the kernel's job spine. A run whose delivery did not arrive is
+  recorded as failed, not fired; a step that posts to a Slack bot that does not exist is refused on save.
+- **Asking about a Briefing** — the Ask control on the Briefing (`web/components/BriefingPanel.tsx`) opens
+  the Ask panel on the Briefing's connection (`web/lib/askPanel.ts`).
+  *Limit:* that conversation is not pinned to the quick depth, to the Briefing's schema or to the cached
+  edition; "Ask about this" on a block is what points a question at one part.
+- **Slack** — a bot's reply carries the sentence that answers, its figures and body; a refusal, an error or
+  a post that failed says so in the thread. A bot's card says which permissions its Slack app is missing
+  against its manifest (`POST /slack-bots/{bot_id}/permissions/check`). The daily report compares
+  provisional days with provisional days, opens with one sentence and ends on a link back when the API
+  knows its web address (`PRAMANYX_WEB_URL`).
 
-## 8. Query Builder
+## 8. SQL Editor
 
-A first-class, schema-qualified query surface: bounded preview, saved queries, first-class time range &
-grain (with grain-misuse warnings on metric chips), HAVING + distinct-value picker + CSV export, a real
-SQL editor (highlight + format), a chart-type gallery + customize panel, pivot mode, and "open in Query
-Builder" from Insights/Deep. Schema-qualified correctness; user-typed SQL is **gated** (no safety bypass).
+A schema-qualified query surface (the rail calls it **SQL Editor**; the chat hand-off still says "Explore
+with Query Builder"): SQL or a visual composer, a bounded preview, saved queries in folder tabs, time range
+and grain, a distinct-value picker, CSV export, formatting, a chart gallery, and pivot. A typed statement
+is **gated** like any other: `POST /query/validate` reports a mutating statement as blocked and
+destructive, and a statement held in a string (`query()`) is refused too.
 
-## 9. Charts & the answer surface
+## 9. Charts and the answer surface
 
-- **Display edits persist** — chart type, chart/table/pivot view, x/y/aggregation, colour binding, legend, number
-  format, axis titles, labels, tooltip, transform and reference lines survive collapse, remount and reload. A pinned card
-  stores its `VizConfig` in `DashboardCard.render`; a card-less chart (findings-ledger row, digest tile, KPI trend) in the
-  `viz_configs` store, keyed by the insight and the brief's `scope_key`. An untouched chart persists nothing.
-- **Identifiers are never measures** — one camelCase-aware `isIdLike()` shared by the column classifier,
-  chart inference, LLM chart-config validation, captions, and the PDF export renderer, so `franchiseID`
-  can't be plotted (or captioned) as a quantity on any surface; export grouped bars also drop >25×
-  scale-gap series and prefer name columns over ids on the category axis.
-- **Thinking trace** — the agent trace reads as thinking out loud, not a status widget: it sits
-  directly on the chat background (no boxed chrome), the live line types character-by-character (gated to the
-  running turn, so restored history renders whole), each step leads with the model's actual conclusion (the
-  phase summary) rather than a canned action, and every nested query node is **clickable** — opening its SQL
-  and result. Setup ceremony is gone (no "Question intake" section, no "interpreting automatically" banner).
-- **Report presentation** — a collapsible thinking trace with nested, named query steps;
-  clean-output policy (no internal phase headers — method lives in a Details disclosure); per-finding
-  numbered **Sources** (claim → numbered query → SQL); criterion-complete extreme-tie enumeration;
-  adaptive temporal grain (a 17-day window charts daily, never one monthly point); humanized scan labels
-  ("revenue", never "metric_total"); full-panel-width answers; one currency per metric card.
-- **Auto-charting** on one **Apache ECharts** engine (chat + report + explorer + query builder share it),
-  with **intent-driven chart selection** — the chart follows the finding's *narrative*, not a data-shape
-  guess: composition → **donut** (parts-of-a-whole) / ranked bar, trend → **line**, ranking → **sorted
-  horizontal bar**, relationship → scatter; plus **100%-stacked** (composition-over-time) and
-  **small-multiples** (many-group trends). One shared column-role classifier (`columnRoles.ts`) feeds both
-  inference and rendering. Fixed bar thickness + count-adaptive height, on-by-default data labels with
-  overlap-drop, nice-axis/headroom + apply-able customize knobs, sub-day grain axis handling. See
-  `docs/CHART_SELECTION_GUIDE.md`.
-- **Consistent numbers everywhere** — a backend per-column **unit hint** (`column_units`) drives one
-  scale-aware formatter so a rate reads **"41.0%"** on the chart axis, the data labels, AND the key numbers
-  (never "0.4" / "0.41%" / "40.96%" for the same value); a temporal peak/trough is recomputed from the full
-  series so it matches the chart.
-- **Source-data panel** — a **"Source data"** trigger on every finding chart (report + quick answer) opens
-  a right-side drawer: the result table + the **SQL at 50%** + an **"Explore with Query Builder"** hand-off.
-- **Chart source-footers** — a provenance line under every exhibit ("Source: order_items · 12,345 rows ·
-  Jan–Dec 2024"), derived from the query result (input tables, row count, date range) — a chart is only as
-  trustworthy as its source, made inspectable at a glance.
-- **The Brief** — the answer surface with agent-reasoning quality + data-shape intelligence. **One enforced
-  3-tier design layer** (tokens → primitives → composites) behind it — a `StatusChip` vocabulary, a size-only
-  type scale, and a **turn renderer registry** (`registerTurnRenderer`) so a domain pack can contribute a
-  custom answer surface without a frontend release (the AI-native "the agent composes its own UI" seam).
-- **KPI highlight / scorecard**, smart report formatting + collapsible sections,
-  thinking trace, **PDF / PowerPoint export**.
+- **One chart grammar: Vega-Lite** (`web/components/charts/vega/VegaChart.tsx`) for the chat, reports, the
+  explorer and the SQL Editor; `POST /charts/svg` draws the same chart headless for PDF and PowerPoint
+  export. Chart choice follows the finding's narrative — composition, trend, ranking, relationship — with one
+  column-role classifier (`web/components/charts/columnRoles.ts`). See `docs/CHART_SELECTION_GUIDE.md`.
+- **Identifiers are never measures** — one `isIdLike()` shared by the classifier, chart inference and
+  captions, so `franchiseID` is never plotted as a quantity.
+- **Display edits persist** — chart type, view, axes, aggregation, colour, legend, format and reference
+  lines survive reload: on a pinned card in the card itself, otherwise in the `viz_configs` store
+  (`pramanyx/cards/store.py`, `web/components/charts/vizConfig.ts`). An untouched chart stores nothing.
+- **Consistent numbers** — a per-column unit hint (`column_units`) drives one formatter, so a rate reads
+  "41.0%" on the axis, the labels and the key numbers alike.
+- **Source data** — a "Source data" control on a finding's chart opens the result table and the SQL.
+- **The thinking trace** — each step leads with what was concluded, and every query in it opens its SQL and
+  result.
+- **Export** — `GET /investigations/{inv_id}/export` returns a deep report as PDF or PowerPoint (the
+  `export` extra; without it the route answers 501 naming the extra). *Limit:* a quick-answer conversation
+  listed beside reports cannot be exported through this route.
+- **A registry for answer renderers** exists (`registerTurnRenderer` in `web/components/ChatMessage.tsx`);
+  nothing registers one today.
 
 ## 10. Semantic operators over SQL
 
-LLM-grounded operators that compose with SQL: **filter · extract · top_k · aggregate**, hierarchical
-tree-reduce synthesis, embedding-based entity dedup, a Query Builder "semantic step", and an AI-SQL operator.
+Model-judged operators that compose with SQL (`pramanyx/semops/operators.py`): **filter · extract · top_k ·
+aggregate**, and a semantic step in the SQL Editor. `aggregate` is one model call over the rows it is
+given.
 
-- **Guarded extraction** (`semops.guarded_extract`) — the extract operator infers a type (year/date/email/
-  number) from each field and re-extracts the off-type values with targeted feedback (a bounded gleaning loop),
-  surfacing and keeping residuals rather than dropping them. Turns text extraction from regex-fragile into a
-  self-correcting, type-checked step (gleaning, arXiv 2410.12189; the DataAgentBench axis where frontier models score 0%).
-- **Champion cost/quality cascade** (`semops.champion_validate`) — the filter operator runs on the cheap tier,
-  re-judges an evenly-spread sample on the strong "champion" model, and escalates the whole batch only when they
-  disagree beyond a bar — a label-free quality estimator after the semantic-operators research (arXiv 2407.11418).
+- **Guarded extraction** — the extract operator infers a type (year, date, email, number) for each field
+  and re-extracts off-type values with targeted feedback, keeping and naming what it could not fix.
+- **Banded cascade** — the filter runs on the cheap tier, which states a probability per row; only rows
+  inside the uncertainty band go to the strong model, and a row still uncertain is kept and named. Where
+  the organisation allows it (`outside_row_model`), the cheap tier may be an outside judging model; row
+  text then leaves the install, and the answer says so.
 
-## 11. RAG & knowledge
+## 11. Retrieval and knowledge
 
-- **Prior-investigations RAG** — reuse past analyses for similar questions.
-- **SQL Knowledge Base** + pattern enrichment; **structured playbook** retrieval for metric/phase planning.
+- **Prior analyses** — past analyses are retrieved for similar questions
+  (`pramanyx/tools/prior_analyses.py`).
+- **SQL knowledge base** (`pramanyx/semantic/kb_retriever.py`) from the industry packages' patterns, and a
+  structured playbook for metric and phase planning.
 
-## 12. Platform & infrastructure
+## 12. Platform and infrastructure
 
-- **User-defined agents** (`agents.user_defined`) — reusable domain personas ("Gems on governed data"):
-  an agent binds standing INSTRUCTIONS + a set of uploaded DOCUMENTS + a CONNECTION
-  (`pramanyx/custom_agents/`, store `data/agents.db`, CRUD `/agents/custom`). Answering via
-  `/ask` + `agent_id`: the instructions lead the prompt (rules_block-style), document retrieval is
-  restricted to the agent's bound documents (fail-closed — an agent with none sees none), the
-  connection binding wins (a conflicting explicit connection is a 409, never a silent override), and
-  the stream opens with an `agent` receipt event. Unlike a Gem/custom-GPT, the persona inherits the
-  whole trust substrate — guards, receipts, RBAC — untouched. **Builder UI included**: the
-  Intelligence-rail **Agents** panel (roster + create/edit with connection select + document
-  multi-attach + enable toggle, `web/components/AgenticAgentsPanel.tsx`), an agent picker on the ask
-  composer, and an "Answering as …" `AgentBadge` receipt per turn. **Deep path included**: the
-  persona persists in the run's checkpointed state (`AgentState.agent_id`) so a plan/clarify-gate
-  resume re-activates it (fail-open), the brief leads the ADA synthesis prompt, and deep document
-  retrieval is agent-scoped through the same seam as the quick path. **Schema + pack bindings
-  included**: `schema_scope` pins the agent to one schema (conflicting explicit schema → 409) and
-  `pack_ids` restricts specialist-pack selection to the agent's packs — a preference, never a
-  deploy-gate bypass (the pinned-binding requirement applies unchanged). **Measured agents
-  included**: each agent carries its own GOLDEN QUESTIONS (question + read-only reference SQL);
-  `POST /agents/custom/{id}/evaluate` generates SQL as the agent, executes both, compares result
-  sets deterministically (no LLM judges), and stamps the "n/m passing" chip — quality is measured,
-  not vibes. Slices 1–5 of the agentic-platform arc.
-  Off by default (routes 404, answer path byte-identical, picker hidden).
-- **The Agent Workspace** (`web/components/AgentWorkspace.tsx`) — one perspective-switched surface
-  (an instance of the `<Workspace>` shell) that folds the formerly-scattered agent surfaces into
-  **Overview / Manage / Fleet**: the Agents and Fleet rail items are now two deep-links into one
-  workspace. **Overview** renders Pramanyx's own "native cards" over
-  `GET /agents/custom/{id}/observability` — per-agent run count + recent runs (from the history
-  store, joinable now that the run row carries `agent_id`) and, when `obs.mlflow` is on, MLflow
-  trace stats (traces, errored, tokens, cost, latency p50/p90 — `telemetry.agent_trace_stats`,
-  filtered by the `agent_id` trace tag). MLflow stays **backend-only** (no iframe / cross-origin /
-  no-auth exposure); the Overview **degrades to run-history-only** with an explicit note when
-  tracing is off, so the workspace is useful without a running MLflow server (a one-directional
-  dependency). E6 item (1) of the platform-critique wave (study Part E).
-- **MLflow investigation tracing** (`obs.mlflow`) — every investigation exported to a self-hosted MLflow
-  server as one inspectable trace tree: LangChain/OpenAI autolog creates the trace root per graph run (LLM
-  calls with token counts), the existing `node_span` seam nests each graph node under it, and every guarded
-  SQL execution (`sql/executor.py`) appears as a `TOOL` span carrying the SQL — searchable by
-  `tags.investigation_id`, and attributed to its **session** (`mlflow.trace.session`), **user**
-  (`mlflow.trace.user`) and **agent** (`tags.agent_id`) so MLflow's Sessions / user / per-agent /
-  cost views populate — all ambient from request-scoped contextvars, no threading through the
-  graph. Third backend of the one telemetry seam (`pramanyx/telemetry.py`, beside
-  Langfuse/OTel): lazy lock-serialized init, transient server failures retry on a 60s cooldown (never a
-  process-lifetime disable), HTTP timeout/retries bounded so a dead server can't stall the answer path,
-  and flipping the flag OFF **unpatches autolog** (no silent trace export after opting out). Client is
-  `mlflow-skinny` (`uv sync --extra observability` — the full server distribution would downgrade
-  pandas/cryptography); server via `docker compose --profile obs up -d mlflow` (localhost:5001).
-  Engineer-facing observability only — answers, receipts, ledgers unchanged. Off by default = byte-identical.
-  Phase 1 of the MLflow arc.
-- **Functional-plane consolidation** (Part 2 of the 2026-07-03 review, flag-gated) — the diffused agent
-  runtime is being re-drawn as clean horizontal planes, each with a typed contract + a conformance test:
-  a **Trust plane** (`pramanyx/trust:verify(sql|code|metadata, scope) → Verdict`) hoisting the ~9 scattered
-  validation guards behind one façade — its live consumers are now **on by default** (WP-1f): the AST
-  read-only/mutation **BLOCK** runs on the Deep-Analysis generation path (`trust.verify_live`) and on the
-  `/query/validate` surface (`trust.verify_facade`), so a mutating/DDL statement is stopped at the plane,
-  not just at the fail-closed connection layer;
-  and a **Semantic plane** (`pramanyx/semantic/context.py:resolve → SemanticContext`) that resolves
-  metrics/ontology/profile/KB **once** per run instead of ad-hoc, read back by the planner. (The
-  Capability plane's template and `POST /query/capability-answer` were removed 2026-11-27: nothing called
-  them; its NL→SQL step, `pramanyx/pipeline/sql_generate.py`, is the deep path's.)
-- **One noun model at the boundaries** (Part 2 Wave 3) — **`ExecutionScope`** (`pramanyx/canvas/scope.py`):
-  the canvas/connection/schema/table-filter precedence resolved once (was hand-rolled at 4 router call
-  sites; fixes a salvage/resume sibling-schema leak). **`SemanticContract`** (`pramanyx/semantic/contracts.py`):
-  the one governed-metric type both the curated catalog and the ontology serialize to, unified via
-  `SemanticContext.contracts()` (catalog wins on collision). **`answer_report`** — the deep-report SSE
-  event/field renamed from the internal `ada_report` codename across every consumer (web + MCP), old name
-  kept as a `@deprecated` wire alias one release; the web report type is now `AnswerReport`.
-- **Cross-source federation** (`federation.planner`) — answer a question that spans two-or-more databases
-  end-to-end, deterministic-first. A no-LLM **connection selector** (`pramanyx/agent/connection_selector.py`,
-  lexical schema-relevance + greedy set-cover) picks the sources the question touches; a one-call LLM
-  **federated planner** (`pramanyx/agent/federated_planner.py`) decomposes it into a grounded sub-query per
-  source + the join keys (it also picks the driver and chains 3+ sources), validated deterministically; the
-  **batched-foreach engine** (`pramanyx/connectors/remote_join.py`, `federation.remote_join`) joins them
-  **N+1-free** (one keyed batch per source, in SQL), with **self-healing ill-formatted
-  keys**, cross-type numeric matching, and cap-lifted fetches (`execute_bounded`). Exposed as
-  `POST /query/cross-source-join` · `/query/federated-answer` · `/query/auto-federated-answer`, and folded into
-  the conversational `/ask` path (a plain chat question auto-federates when it spans sources). Complements the
-  `FederatedConnection` DuckDB-ATTACH path; all flag-gated, default-off byte-identical (DataAgentBench GAP-1).
-- **Job Kernel / event spine** — state machine + heartbeats + boot recovery + idempotency + scope
-  cancellation; investigations, monitors & briefs run as first-class kernel jobs with crash-recovery (boot salvage).
-- **Real-time SSE streaming**, **resumable investigations**, **human-in-the-loop interrupt**.
-- **Two-model architecture** (coder + reasoner) with **runtime provider switching** and **provider
-  resilience** (per-endpoint concurrency cap + retry/backoff/deadline); per-phase rate limiting;
-  plan-then-SQL separation; non-blocking FastAPI event loop; bounded job concurrency.
-- **Parallel investigation** — independent explore sub-questions run concurrently in dependency-respecting
-  waves (flag `explore.parallel_subq`); the decompose planner is steered toward a **wide, shallow dependency
-  DAG** (independent cuts of one landscape depend only on the landscape, not each other) with a deterministic
-  `depends_on` normalizer + a logged wave-schedule — moving the realized plan from a serial chain (max wave
-  width ~1) to a landscape → wide-wave → tail shape (~3.7), which is what lets the executor actually save
-  wall-clock (measured: the executor alone on old chains ~1.12×; with the wider plan ~1.50×, growing with
-  per-question independence and LLM latency). A cross-sectional Deep-Analysis runs independent lenses
-  concurrently — **segment/where ∥ mechanism/why ∥ temporal/when** — for a deeper multi-angle answer at flat
-  latency (flag `ada.parallel_lenses`). The WHEN lens deterministically resolves a population/order date
-  (DB-probed, event-date-excluded) so a rate can be trended over time, flags a materially anomalous period, and
-  forward-chains a period-scoped drill; that same axis recovery now runs at **intake**, so even the default
-  single-scan path is temporal-aware (a "what drove the change" question with a join-reachable date no longer
-  misroutes to cross-sectional). All rate-bearing lenses share **one canonical grain** (the metric table's unit)
-  so a report can't show 40% (per order) and 76% (per line-item) for one rate. Both fan-outs run over `ContextThreadPoolExecutor` (so the metering
-  accumulator + P6 budget propagate), with budget-abort, failure isolation, serial fallback and deterministic
-  merge; in-phase dimension queries already run in parallel.
-- **Org / workspace tenancy** — `org_id` on every store, and (flag-gated on `PRAMANYX_REQUIRE_IDENTITY`, default
-  off) **enforced on the read path**: a request-identity + object-level-authz seam (`security/authz.py` — a
-  `Principal`, owner-checks on by-id routes), org-scoped `list_connections` / investigation history, a pure-ASGI
-  `_OrgContextMiddleware` that binds `current_org_id()` to the request, and kernel jobs that re-bind their own
-  org at execution (survives restart/boot-recovery). The same `resource → connection → org` enforcement now
-  covers the **monitor / alert / brief-subscription / canvas / saved-query** surfaces too — router-level
-  owner-guards (403 cross-org), `org_visible_conn_ids()` list-filtering so another org's rows never surface,
-  connection owner-checks on the create/digest paths, and org-binding of the **monitor + brief background
-  schedulers** (a background tick stamps the connection's tenant, not `'default'`); the agent's monitor/brief
-  stores stay behind a `kernel/registries/resource_org.py` resolver registry so the platform never imports them.
-  **licensing tiers** (Free/Pro/Enterprise, 402 → upsell),
-  **governed-intelligence MCP server**, time-to-first-insight instrumentation.
-- **Role-based access control (RBAC)** — a second authorization axis orthogonal to licensing (`pramanyx/rbac/`,
-  flag-gated on `PRAMANYX_REQUIRE_IDENTITY` **and** the `RBAC_SSO` capability → localhost/non-RBAC tiers
-  unchanged). A built-in role ladder **viewer ⊂ analyst ⊂ owner** over a small permission taxonomy, an
-  org-scoped assignment store, and a **first-user-is-owner** bootstrap so enabling identity never locks out
-  admin. Enforcement is centralized in one auditable **declarative policy table** (`rbac/policy.py`,
-  `(method, route-template) → permission`) consulted by a global dependency — a viewer reads anything but
-  mutates nothing anywhere, owner-only verbs (roles/settings/grants/billing) stay owner-gated — so the whole
-  surface's authz lives in one place rather than 150+ scattered decorators. Roles also impose a
-  **capability ceiling** (`tier_caps ∩ role_ceiling`), surfaced through `GET /capabilities` so the UI reflects
-  role, not just plan. Managed from a **Settings → Access** roster (assign/revoke; `GET /rbac/me` gates the
-  admin surface). Tier still gates 402; role gates 403.
-- **RBAC row-level policy** (`rbac.row_policy`) — per-role, per-table row filters compiled INTO the executed
-  SQL. A declarative `{role: {table: predicate}}` registry (`rbac/row_policy.py`, `{org_id}`/`{user_id}`
-  placeholders, quote-escaped) is AST-rewritten (`sql/rls.py`) so each policied base table becomes an
-  alias-preserving filtered subquery — `FROM orders o` → `FROM (SELECT * FROM orders WHERE org_id = '…') o` —
-  and a role physically cannot read rows outside its filter, regardless of query shape. Triple-gated (identity
-  **and** `RBAC_SSO` **and** the flag), scoped to identified requests, enforced at **every connector's**
-  execution gate (DuckDB/Postgres/warehouse/file/API), and **fail-closed** — an un-appliable policy (e.g. a
-  CTE shadowing a policied table) blocks the query rather than running it unfiltered.
-- **Security perimeter** — a **fail-closed** SQL safety gate (an errored gate BLOCKS, never allows),
-  Postgres opened session-read-only, an **SSRF allowlist** on outbound webhook URLs (create + send-time),
-  **prompt-injection fencing** of untrusted DB content fed to the LLM, a global exception handler (no stack
-  leaks), gated inference-config, and `Idempotency-Key` on create endpoints.
-- **Versioned schema migrations** — a forward-only, additive `run_migrations` framework keyed on
-  `PRAGMA user_version` (`db/migrations.py`); every migrating store + the kernel ledger run through it, and every
-  SQLite store is tuned (WAL + `busy_timeout`) and test-isolated.
+- **Your own agents** (`pramanyx/custom_agents/`, `GET /agents/custom`) — an agent binds standing
+  instructions, a set of documents and a connection. Asked through `POST /ask` with `agent_id`: its
+  instructions lead the prompt, retrieval is restricted to its documents, its connection binding wins (a
+  conflicting explicit connection is a 409), and it inherits every guard, receipt and access rule. Each
+  agent carries its own checked questions; `POST /agents/custom/{agent_id}/evaluate` runs them and compares
+  result sets by code. Built in `web/components/AgenticAgentsPanel.tsx`.
+- **Agent Ops** (`web/components/AgenticOpsWorkspace.tsx`) — Overview · Roster · Attention · Automations ·
+  Hub · Departures · By duty · Action centre · Developer.
+  `GET /agents/custom/{agent_id}/observability` returns an agent's run history, with trace statistics when
+  MLflow tracing is configured. *Limit:* the page draws only a p90 latency tile from those statistics and
+  does not say when tracing is not configured.
+- **Tracing** (`pramanyx/telemetry.py`) — one seam, three backends, each turned on by its own address and
+  off when it is unset: OTLP (`PRAMANYX_OTLP_ENDPOINT`), Langfuse (its keys) and a self-hosted MLflow server
+  (`PRAMANYX_MLFLOW_TRACKING_URI`; `docker-compose.yml` brings one up on localhost). Guarded SQL executions
+  appear as spans carrying the SQL. Needs the `observability` extra.
+- **Trust and semantic planes** — `pramanyx/trust/__init__.py` (`verify`) is the one façade the validation
+  guards sit behind, on the deep path and on `POST /query/validate`; `pramanyx/semantic/context.py`
+  resolves metrics, ontology, profile and knowledge once per run.
+- **One scope model** — `pramanyx/canvas/scope.py` (`ExecutionScope`) resolves canvas, connection, schema
+  and table filter once. The deep report's wire name is `answer_report`; the older `ada_report` name is
+  still read by the web client and the MCP client.
+- **Cross-source federation** — a no-model connection selector (`pramanyx/agent/connection_selector.py`)
+  picks the sources a question touches, a planner (`pramanyx/agent/federated_planner.py`) writes a grounded
+  sub-query per source and the join keys, and a batched engine (`pramanyx/connectors/remote_join.py`) joins
+  them. Doors: `POST /query/cross-source-join`, `POST /query/federated-answer`,
+  `POST /query/auto-federated-answer`, and the ordinary `POST /ask` when a question spans sources. A source
+  that cannot be read in place is copied into the federation engine only where the organisation allows it
+  (`copy_rows_across_sources`).
+- **Job kernel** (`pramanyx/kernel/`) — a state machine with heartbeats, boot recovery, idempotency and
+  scope cancellation; deep analyses, monitors and briefings run as kernel jobs. Streams are SSE.
+- **Models** — three roles (coder · narrator · fast), each resolved on its own, with a chosen fallback and
+  per-endpoint concurrency, retry and deadline limits. No model id ships as a default. Parallel work inside
+  a deep analysis is decided from the transport's rate budget (`pramanyx/llm/profile.py`), not by a switch.
+- **Organisation tenancy** — `org_id` on every store and, once `PRAMANYX_REQUIRE_IDENTITY=1`, enforced on
+  the read path: a `Principal` and owner checks (`pramanyx/security/authz.py`), organisation-scoped lists,
+  and kernel jobs that re-bind their organisation when they run
+  (`pramanyx/kernel/registries/resource_org.py`).
+- **Roles** (`pramanyx/rbac/`) — viewer ⊂ analyst ⊂ owner over a small permission set, enforced from one
+  declarative table (`pramanyx/rbac/policy.py`); the organisation's first identified user becomes owner.
+  Roles are evaluated whenever identity is on — no plan tier switches that off. `GET /rbac/me` and
+  `GET /capabilities` tell the UI what the caller may do. Separately, a plan tier may gate a capability with
+  a 402 (`pramanyx/licensing/deps.py`); the default tier grants everything.
+- **Row policy** (`pramanyx/rbac/row_policy.py`, `pramanyx/sql/rls.py`) — per-role, per-table row filters
+  rewritten into the executed SQL at every connector's execution gate, for identified requests. A policy
+  that cannot be applied blocks the query rather than running it unfiltered.
+- **A closed install by default** — every launcher starts the API on `127.0.0.1`; `--host` opens it and is
+  refused while sign-in is off (`pramanyx/security/exposure.py`). The model door
+  (`POST /llm/door/v1/chat/completions`) takes the install's door key, made at first start and kept
+  encrypted (`pramanyx/security/install_keys.py`); `GET /llm/door/key` hands it to a caller on this machine
+  only. `GET /cron/tick` takes a bearer. The consistency check that runs warehouse SQL is a job
+  (`POST /consistency/confirmed`); `GET /consistency/confirmed` reads the last result.
+- **Security perimeter** — a fail-closed SQL safety gate, Postgres opened read-only, an outbound-address
+  guard on webhook and callback URLs (`pramanyx/util/url_guard.py`), fencing of untrusted database content
+  fed to a model, and `Idempotency-Key` on create endpoints.
+- **Migrations** (`pramanyx/db/migrations.py`) — forward-only and additive, keyed on `PRAGMA user_version`.
+- **MCP server** (`python -m pramanyx.mcp`; `docs/MCP_SERVER.md`) — the governed answers as tools for an
+  outside agent.
 
-## 13. Quality bar & engineering discipline
+## 13. Quality bar and engineering discipline
 
 - **One number-format authority** (`pramanyx/util/format.py`, mirrored by `normalizeNumberPrecision` in
-  `web/lib/format.ts`) — prose rounds `|v| ≥ 1` to 2dp and `|v| < 1` to 6dp, touching only runs of 4+ fractional digits;
-  data-grid cells keep up to 4dp on purpose. Applied at BOTH ends: rows are rounded on the way INTO an LLM prompt (so a
-  17-digit float never exists for the model to quote) and prose is rounded at every persist/response boundary.
-- **Eval suite** (`evals/`) — the 53-pair golden NL→SQL set with an execution-scored runner
-  (`run_golden.py`: hermetic reference-replay / raw / full-pipeline modes), a delta-measurement
-  **ratchet** (`ratchet.py`: accuracy + tokens vs a pinned baseline), and the interaction-arc evals
-  (`ambiguity_eval.py` · `its_structural.py` · `ablation_eval.py`), with a **reliability-banding
-  protocol** so sub-2-pt effects aren't mistaken for temp-0 noise. *(The one-off Spider 2.0 harness
-  from the June benchmark arc was deliberately removed with the arc's conclusion.)*
-- **End-to-end answer-quality gate** (`tests/integration/test_ada_ground_truth.py`) — the deep-analysis guards are
-  unit-tested, but *answer quality* on the audit archetypes was not gated. A hermetic harness (temp DuckDB with
-  **closed-form ground truth**, no live LLM) now asserts the deterministic gains directly: the global-ratio guard
-  recomputes the true global (and stays silent on a plausible spread), a sustained decline is Welch-significant and
-  decomposes to the named driver, a genuinely flat series abstains, and the canonical pin binds a runnable formula /
-  fails closed on a missing column — so a future change can't silently regress the answer while the unit tests stay green.
-- **Fail-graceful-by-contract** — never a 500 / hang / silent-wrong-success.
-- **No silent failures** — the only legal way to swallow an exception is `tolerate()` (logged + counted +
-  journaled), enforced by a test ratchet that can only go down.
-- **CI gate** (`.github/workflows/ci.yml`) — pytest (`not e2e/eval`) + frontend `tsc --noEmit` on every PR,
-  plus **ruff at zero and blocking** (pinned; a sane ruleset that surfaced + fixed several real latent
-  `NameError`s), plus a **codegen-drift gate** (the typed TS client `web/lib/api.gen.ts` is regenerated
-  from the route surface via a hermetic offline OpenAPI dump — `scripts/dump_openapi.py` — and CI fails
-  if it's stale). ~2,900 tests; the suite is **fully store-isolated so it can never mutate live data** — every SQLite
-  store honours an `PRAMANYX_*_DB` override, and the glossary + metrics-catalog **file** stores (`PRAMANYX_GLOSSARY_PATH` /
-  `PRAMANYX_METRICS_PATH`) point at a throwaway temp copy in tests, so the autoseed / knowledge-sync write path can never
-  touch `data/`.
-- **Enforced frontend design layer** (Part 2 of the 2026-07-03 review) — three baseline-zero, *blocking*
-  web gates, the ruff discipline applied to the UI: a **design-token gate** (`lint:tokens` — no raw radius or
-  `text-[Npx]`; the scale is the source of truth), a **formatting gate** (`lint:format` — all number/date
-  rendering routes through `lib/format.ts`, so the same value can't read "45.3K" in one surface and "45,300"
-  in another), and a **raw-`<button>` ratchet** (`lint:elements` — the primitive layer's adoption can only
-  grow). Drift is frozen by construction, not by review vigilance.
-- **Verification substrate (Bet 0)** + **Specialist Agents** (Domain Expertise Packs) + ongoing audit hardening.
+  `web/lib/format.ts`) — prose rounds `|v| ≥ 1` to 2 decimal places and `|v| < 1` to 6, touching only runs
+  of four or more fractional digits; rows are rounded on the way into a prompt and prose at every boundary.
+- **Evals** (`evals/`) — the 53-pair golden NL→SQL set (`evals/golden_sql_expanded.jsonl`) with an
+  execution-scored runner (`evals/run_golden.py`), a ratchet on accuracy and tokens against a pinned
+  baseline (`evals/ratchet.py`), the interaction evals, an ablation harness (`evals/ablation_eval.py`), the
+  Spider 2 harness (`evals/spider2.py`) and a nightly evaluation on a copy of the newest backup
+  (`evals/nightly.py`, installed by the operator, not by default).
+- **Red team** (`evals/redteam/`) — promptfoo cases asked at the Ask door: instructions planted in rows and
+  in a document, writes and DDL, system tables, secrets, scope, false premises, customers' contact details.
+  Deterministic checks read the folded turn; results are recorded in the Evals suites. A nightly workflow
+  (`.github/workflows/redteam.yml`) runs once its key is added.
+  *Limits:* it covers the Ask door only (not the chat route or the Slack door), and recording a run into
+  the Evals store needs the API stopped.
+- **Answer-quality gate** (`tests/integration/test_ada_ground_truth.py`) — a hermetic harness with
+  closed-form ground truth and no live model asserts the deterministic gains: the global-ratio recompute,
+  the Welch shift, abstention on a flat series, the canonical pin.
+- **No silent failures** — the legal way to swallow an exception is `tolerate()`
+  (`pramanyx/kernel/errors.py`): logged, counted and journaled, under a ratchet that can only fall.
+- **CI** (`.github/workflows/ci.yml`) — five jobs: backend pytest (`not e2e and not eval`, in four shards,
+  against a real Postgres), backend `ruff` at zero, the frontend job, the Slack bot's typecheck and tests,
+  and codegen drift for the typed client (`web/lib/api.gen.ts`, regenerated from `scripts/dump_openapi.py`).
+  The frontend job runs ten gates: the typecheck, six lint gates (`lint:tokens`, `lint:format`,
+  `lint:elements`, `lint:vars`, `lint:palette`, `lint:icons`), two bundle-drift checks and the production
+  build. vitest runs locally, not in CI. A separate security workflow runs CodeQL and the dependency audits,
+  and an install workflow performs a real install on Linux, Windows and macOS.
+  *Limit:* an Intel Mac cannot install (no torch wheel for it).
+- **Size of the suite** (counted 2026-12-09) — about 15,600 backend test functions and about 4,600 vitest
+  tests. The suite is store-isolated: `tests/conftest.py` redirects every store before the app is imported.
+- **Vocabulary is enforced** — `docs/GLOSSARY.md` is the authority and
+  `tests/unit/test_vocabulary_ratchet.py` holds a baseline per retired term.
 
 ---
 
-## 14. Human-command surface (flag-gated)
+## 14. What an organisation, and an operator, may switch
 
-Adopted a *human-in-command* posture as a 7-phase program
-(additive — see `docs/`). `closed_loop` is registered in the runtime flag system
-(`kernel/flags.py`) so it is toggleable from Settings → System, like
-`deep_analysis.causal_drill`. Two former members of this list are now unconditional:
-the ask-vs-guess gate (flag endgame Wave 2d; `skip_clarify` on a single turn is the
-remaining bypass) and premise validation (Wave 3 — the question ASSERTING a direction is
-the trigger, so a flag in front of it decided nothing).
+**Nine organisation settings** (`pramanyx/orgsettings/allows.py`; `GET /org-settings/allows`), each off by
+default, an admin's choice in **Settings ▸ Organization ▸ What Pramanyx may do**:
 
-- **Close the loop** (`PRAMANYX_CLOSED_LOOP`) — captured human corrections/verdicts + trusted queries are
-  read back into the planner as priors, so a corrected mistake isn't repeated (+0.70 accuracy on a repeat set).
-- **Graduated approval + audit** — risk-graded per-action gate under the user's identity: high-risk mutations
-  require approval, every action is audited to the ledger; per-scope allowlist + the "Action approvals" audit
-  view in Security & Audit. **On by default since 2026-10-04** (phase 0 of the 2027 study, ROADMAP §3.53);
-  `PRAMANYX_ACTION_APPROVAL=0` is the kill switch, and `=1` still means on.
-- **Deployment budget ceiling** (`PRAMANYX_MAX_TOKEN_BUDGET`) — one hard cap floors every agent's token budget.
-- **Premise validation** (always on since flag endgame Wave 3) — a "why is X so high" investigation validates
-  the premise (subject vs overall/peers) *before* explaining it, instead of assuming it — questioning the
-  question itself. It fires only when the question asserts a direction, which is why it needed no flag.
+| Setting | What it allows |
+|---|---|
+| `share_aggregates` | Allow exporting this install's summary statistics (how often packs' claims held; never names, ids or values). Nothing sends them anywhere: the export is read here, by a person. |
+| `outside_row_model` | Send row text to an outside, cheaper judging model. |
+| `reason_to_read_runs` | Ask for a reason before anyone reads a run's details. `GET /audit/feed/export` exists only while this is on (it answers 404 otherwise). |
+| `scheduled_model_work` | Let Pramanyx run model work on its own schedule. |
+| `read_query_history` | Read each warehouse's own query history. |
+| `copy_rows_across_sources` | Copy a source's rows into the federation engine for a cross-source join. |
+| `coworker_models` | Let the coworker ask its models through Pramanyx. |
+| `web_search` | Let the coworker search the web for outside context. |
+| `train_own_model` | Let the AI Factory train the organisation's own models. |
 
-A delta-measurement ratchet (`evals/ratchet.py`) records accuracy + tokens/run to gate each change.
+While a setting has never been set, the environment variable of the flag it replaced still answers (the
+variables are listed in `pramanyx/orgsettings/allows.py`); once an admin chooses, the setting is the answer.
+
+**Human in command**
+
+- **Corrections are read back** — captured corrections, verdicts and trusted queries reach the planner as
+  priors (`pramanyx/feedback/priors.py`). This is always on.
+- **Graduated approval and audit** (`pramanyx/govern/actions.py`) — a risk-graded gate per action under the
+  person's identity: high-risk changes need approval and every action is audited. On by default;
+  `PRAMANYX_ACTION_APPROVAL=0` is the operator's kill switch.
+- **Deployment budget ceiling** — `PRAMANYX_MAX_TOKEN_BUDGET` caps every agent's token budget
+  (`pramanyx/kernel/agents.py`).
+
+Deployment variables an operator may set are documented in `.env.example`.
 
 ---
 
 ## Frontend
 
-Next.js / React / Tailwind (v4). Streaming investigation UI, the chat, home page,
-catalog tab (3-panel + sample data), navigation redesign + command palette + ask-hero, design system v2,
-activity log (with fix-and-save / fix-all), and the Data Canvas (scoped editing, list ranking, recents, rename).
-An **enforced 3-tier design layer** (Part 2 of the 2026-07-03 review): design tokens (radius/type/palette,
-theme-aware light/dark) → the `ui/*` primitives → the `Brief*` composite family, kept honest by three
-baseline-zero blocking CI gates (tokens · formatting · raw-element ratchet) so drift can't re-accumulate.
-One **`<Workspace>` shell** (header + perspective switcher + keep-alive body) that the sidebar sections are
-folded onto — Intelligence, **Operations** (Monitors / Action Hub / Security & Audit), and **Data**
-(Catalog / Query Builder / Semantic Layer) each render as one perspective-switched surface instead of a row
-of separate full-screen tabs (deep-links preserved). A **turn renderer registry** (`TURN_RENDERERS` +
-`registerTurnRenderer`) lets a pack contribute an answer surface without editing the chat god-component.
-A **report presentation + Du Bois design uplift** (2026-07-18, PR [#177](https://github.com/amit-kamlapure/pramanyx/pull/177)):
-the deep-analysis report reads as one clean argument (compact chrome, no methodology disclosure, one-font/one-color
-prose, a "Bottom line" close before the recommendations, per-exhibit **named** source drawers, the agent trace
-inspectable in history); the dark theme is lifted off near-black to a **Du Bois soft-dark** (calmer contrast, surfaces
-read as surfaces); and the list surfaces — **Data Canvas · Investigations · Agents** — lead with rich **card catalogs**
-(icon + title + description/headline + signal chips + hover-lift, a card/list toggle on Data Canvas) with a neutral
-(grey) active-nav. See ROADMAP §0.
+Next.js, React, TypeScript, Tailwind and Radix Themes (`web/`). The left rail is `web/lib/navDestinations.ts`:
+
+- **Home** (unlabelled head) — Home · Briefing · Now · Inbox · Discover · Catalog · Profile · Documents
+- **Analytics** — Data Canvas · Apps · SQL Editor · Spreadsheets · Monitors
+- **Semantics** — Semantic Layer · Ontology · Actions · Memory
+- **Decisions** — Record · Evidence
+- **AI** — Agent runs · Agent Ops · AI Factory · Evals
+- **Admin** — Health · Delivery · Spend · Security & Audit
+
+Settings sits at the rail's foot. A design layer of tokens → `ui/*` primitives → composites is held by the
+six lint gates named in §13; charts are Vega-Lite; numbers and dates render through `web/lib/format.ts`.
 
 ## How it fits together
 
-A question enters one of the three modes → schema intelligence + ontology + metrics ground the context →
-the LLM proposes SQL → the deterministic guard battery validates/repairs it → execution → the answer is
-rendered with a chart and a trust receipt. The Explorer runs this loop in the background to keep the
-ontology and suggestions fresh — on connect and on demand, and (with continuous mode) re-arming as the
-schema changes or a run goes stale.
+A question enters the one door → schema intelligence, the ontology and the governed metrics ground the
+context → the platform compiles the SQL from declared objects, or the model proposes it → the guards
+validate or repair it → it runs → the answer is drawn with a chart and a receipt that names its dates and
+its model. Exploration runs the same loop in the background to keep the ontology and the suggestions fresh.
 
 ## Pointers
 
 - Architecture: [`docs/PLATFORM_ARCHITECTURE.md`](docs/PLATFORM_ARCHITECTURE.md)
+- The one answer path: [`docs/UNIFIED_ANSWER_PATH.md`](docs/UNIFIED_ANSWER_PATH.md)
 - Words and what they mean: [`docs/GLOSSARY.md`](docs/GLOSSARY.md)
+- Status and open follow-ups: [`ROADMAP.md`](ROADMAP.md)

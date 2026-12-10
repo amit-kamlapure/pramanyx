@@ -335,6 +335,12 @@ a:hover { color: var(--blue4); }
   font-variant-numeric: tabular-nums;
 }
 .aug-nav-badge-waiting { background: var(--amb1); color: var(--amb4); }
+/* The rail's "?" (audit R9): what the page is, in one line from the GLOSSARY. Faint at rest so thirty of them do not
+   shout, full on the row's hover or keyboard focus; its line shows on hovering the row (the row's tooltip). */
+.aug-nav-help { margin-left: auto; display: inline-flex; color: var(--t3); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
+.aug-nav-badge + .aug-nav-help { margin-left: 6px; }
+.aug-nav-item:hover .aug-nav-help, .aug-nav-item:focus-visible .aug-nav-help { opacity: 1; }
+:root[data-nav="collapsed"] .aug-sidebar .aug-nav-help { display: none; }
 /* The rail's own toggle, at its head. Left-aligned with every other icon rather than
    pushed to the edge: the rail is a column of icons and the control that governs it
    belongs in that column. (An earlier `justify-content: flex-end` here did nothing —

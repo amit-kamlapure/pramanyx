@@ -1,7 +1,7 @@
 ---
 name: helpers
-description: Starting helpers (the subagent tool) when an investigation is wide (three or more questions that do not depend on each other), long (two or more separate whys) or across sources (a database and a spreadsheet, or more than one system), and writing the one answer when they report. Read before starting any helper.
-user-invocable: false
+description: Work a wide or long question with helpers — three or more questions that do not depend on each other, two or more separate whys, or more than one source (a database and a spreadsheet) — and write the one answer when they report.
+user-invocable: true
 metadata:
   reads-first: subagent subagent_fork
 ---

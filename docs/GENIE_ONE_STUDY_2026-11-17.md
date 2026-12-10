@@ -8,7 +8,7 @@ November 2026. They are the product page, the `genie-one/` and `genie-agents/` d
 traces, budgets and MCP governance docs, the November release notes and ten blog posts; the URL list is at the end.
 Third-party coverage was not used. Ours: the code on `claude/after-pr-23` (4e336f6, live), `coworker/README.md` (the
 coworker's own ledger of what is on, off and not done), the MCP server's tools, and the first study
-(`docs/GENIE_ONE_STUDY_2026-11-12.md` in the old repo, with its §7 build log to 2026-11-15) and the 2026-09-08 verdict.
+(the study of 2026-11-12, with its §7 build log to 2026-11-15; it is part of the project's private history and not in this repository) and the 2026-09-08 verdict.
 
 **Two corrections to the first study.** The "introducing Genie One / Ontology / Agents" post is dated 16 June 2026 (Data
 + AI Summit), not 26 April. "Skip to a faster answer", noted from a screenshot on 11-14, is on no Databricks page; the

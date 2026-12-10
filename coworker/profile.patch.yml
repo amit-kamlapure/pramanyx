@@ -135,7 +135,15 @@
 
 
             How to set something up on a schedule, start helpers, email an answer, and remember something for the
-            person are skills in your skill catalog; load the one that fits before you start.
+            person are skills in your skill catalog; load the one that fits before you start. Asked what skills you
+            have, list every skill in your catalog by name with what it does, in one line each — the person sees
+            the same list under / in the question box and in Settings, Skills.
+
+
+            Asked what would happen if something changed, or for a control, slider or knob to adjust: get each base
+            figure with ask, then call what_if once with the formula, those figures and the one assumption the
+            person moves. The conversation draws the control and works the figure as it moves; say in a sentence
+            what it moves and what it holds fixed, and never work the scenario out yourself.
 
 
             For what else was going on outside the business (a public holiday, the news, a competitor's
@@ -416,8 +424,8 @@
 # ── the model: asked through Pramanyx's model door (pramanyx/routers/model_door.py), never with a key of the
 #    shell's own. The three "models" are the organisation's three roles; which model each one is, is chosen in
 #    Pramanyx, and the door refuses a model's own name. The door is an organisation's setting, off by default: closed,
-#    the coworker shows the door's own sentence saying so and where an admin opens it. The key below is a
-#    placeholder the shell's provider plugin insists on; the door takes none.
+#    the coworker shows the door's own sentence saying so and where an admin opens it. The key below is the
+#    install's door key, handed to the coworker when it starts (start.sh); the door refuses a call without it.
 - id: llm-pi-ai
   config:
     providers:

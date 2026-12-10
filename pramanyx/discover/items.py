@@ -20,10 +20,10 @@ from urllib.parse import urlencode
 
 #: The kinds, in the order Discover shows them.
 KINDS = ("metric", "table", "definition", "dashboard", "canvas", "agent", "schedule", "document", "sheet",
-         "trusted_query")
+         "trusted_query", "saved_query")
 TITLES = {"metric": "Metrics", "table": "Tables", "definition": "Definitions", "dashboard": "Dashboards",
           "canvas": "Data Canvases", "agent": "Agents", "schedule": "Schedules", "document": "Documents",
-          "sheet": "Spreadsheets", "trusted_query": "Trusted queries"}
+          "sheet": "Spreadsheets", "trusted_query": "Trusted queries", "saved_query": "Saved queries"}
 
 #: The Area of what no Area holds (the metric map's generic area).
 OTHER = "other"
@@ -489,8 +489,28 @@ def trusted_queries(scope: Scope) -> Found:
     return found
 
 
+def saved_queries(scope: Scope) -> Found:
+    """The SQL Editor's saved queries on the connections in view, by name — opened in the SQL Editor (audit R9: a query a
+    person saved could not be found again by its exact name in Discover or ⌘K). The same rows `GET /saved-queries`
+    lists: a saved query is the connection's, as the editor's list is."""
+    from pramanyx.savedquery.store import list_saved_queries
+    from pramanyx.security.authz import org_visible_conn_ids
+    found = Found()
+    org = org_visible_conn_ids()
+    placed = _placed_tags("saved_query")
+    for q in list_saved_queries(None):
+        if q.connection_id not in scope.connections or (org is not None and q.connection_id not in org):
+            continue
+        found.items.append(settle(Item(
+            kind="saved_query", id=q.id, name=q.name, line="Saved in the SQL Editor", connection_id=q.connection_id,
+            connection_name=scope.connections[q.connection_id], updated_at=str(q.updated_at or q.created_at or ""),
+            href=_href("/", tab="builder", conn=q.connection_id, query=q.id)), scope, placed=placed.get(q.id)))
+    return found
+
+
 #: kind → its reader. One place, so a new kind is one line and a test can stand any reader in.
 READERS: dict[str, Callable[[Scope], Found]] = {
     "metric": metrics, "table": tables, "definition": definitions, "dashboard": dashboards, "canvas": canvases,
     "agent": agents, "schedule": schedules, "document": documents, "sheet": sheets, "trusted_query": trusted_queries,
+    "saved_query": saved_queries,
 }

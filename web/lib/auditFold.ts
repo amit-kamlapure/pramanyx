@@ -60,7 +60,7 @@ export function callerName(hypothesisId: string): { agent: string; detail?: stri
     case "__fix_save__":          return { agent: "Curator", detail: "fix save" };
     case "__fed_driver__":        return { agent: "Analyst", detail: "federation" };
     case "__remote_join__":       return { agent: "Analyst", detail: "remote join" };
-    case "query_builder":         return { agent: "You", detail: "Query Builder" };
+    case "query_builder":         return { agent: "You", detail: "SQL Editor" };
     case "query_workbench":       return { agent: "You", detail: "SQL Editor" };
     case "cross_source_join":     return { agent: "You", detail: "cross-source" };
     case "federated_planner":     return { agent: "Analyst", detail: "federation" };

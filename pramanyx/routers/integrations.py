@@ -412,11 +412,30 @@ def operations(connection_id: Optional[str] = None):
         grant_problem = (f"{conn.provider} refused this grant's refresh — reconnect it "
                          f"under Integrations")
 
+    # Without a grant named, each operation is still judged by THIS person's grants for its provider (audit R11,
+    # 2026-12-10): the roster said Gmail was "ready" while the only Google grant had expired and needed reconnecting.
+    # A live grant answers by its scopes; when every grant the person holds was refused its refresh, the refusal; with
+    # no grant at all the roster stays the catalog ("what could this platform do"), as before.
+    def _provider_verdict(provider: str) -> tuple[str, str, Optional[str]]:
+        mine = [c for c in store.list_connections(_user()) if c.provider == provider and c.status != "revoked"]
+        live = [c for c in mine if c.status == "active"]
+        if live or not mine:
+            return "ready", "", (" ".join(c.scopes or "" for c in live) if live else None)
+        return "needs_setup", (f"{provider} refused the refresh of {mine[0].account or 'the connected account'}'s "
+                               f"grant — reconnect it under Integrations"), None
+
+    verdicts: dict[str, tuple[str, str, Optional[str]]] = {}
     rows = []
     for op in OPERATIONS:
         if conn is not None and op.provider != conn.provider:
             continue
-        lacking = missing_scopes(op, conn.scopes) if conn is not None else ()
+        if conn is None:
+            if op.provider not in verdicts:
+                verdicts[op.provider] = _provider_verdict(op.provider)
+            grant_state, grant_problem, scopes = verdicts[op.provider]
+            lacking = missing_scopes(op, scopes) if scopes is not None else ()
+        else:
+            lacking = missing_scopes(op, conn.scopes)
         rows.append({
             "id": op.id, "provider": op.provider, "label": op.label,
             "description": op.description, "writes": op.writes,

@@ -25,7 +25,8 @@ import { Brief, BriefBullets, BriefHeadline, BriefProse, BriefSection } from "@/
 import { AnswerLead } from "@/components/chat/AnswerLead";
 import { AnswerProse, readsAsProse } from "@/components/chat/AnswerProse";
 import { Chip, Figure, Figures, Label, ROW, Tally } from "@/components/clarity/kit";
-import { FindingFigures, isOneRecord } from "@/components/FindingFigures";
+import { figureWords, FindingFigures, isOneRecord } from "@/components/FindingFigures";
+import { measureUnits, unitsOf } from "@/lib/columnUnits";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { type AnswerEnvelope, unsaidCaveats } from "@/lib/answerEnvelope";
@@ -111,7 +112,8 @@ function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEd
   const grid = answer.grid;
   if (!grid || !grid.columns.length) return pending ? <FigureSkeleton /> : null;
   if (!pending && isOneRecord(grid.columns, grid.rows)) {
-    return <FindingFigures columns={grid.columns} row={grid.rows[0] ?? []} answer={said} />;
+    return <FindingFigures columns={grid.columns} row={grid.rows[0] ?? []} answer={said}
+                           units={measureUnits(grid.columns, unitsOf(answer.chart?.chart_config))} />;
   }
   const sql = answer.provenance.sql[answer.provenance.sql.length - 1] ?? null;
   return (
@@ -135,7 +137,7 @@ function findingOf(ex: AnswerEnvelope["exhibits"][number], i: number): ExhibitFi
     finding_id: `exhibit-${i + 1}`, title: ex.claim || ex.grid.caption || "Result", sql: "",
     columns: ex.grid.columns, rows: ex.grid.rows as (string | number | null)[][], row_count: ex.grid.rows.length,
     interpretation: "", key_numbers: [], chart_type: ex.chart.chart_type, chart_config: ex.chart.chart_config,
-    is_significant: false,
+    column_units: unitsOf(ex.chart.chart_config) ?? null, is_significant: false,
   };
 }
 
@@ -185,6 +187,13 @@ export function AnswerView({
   const gaps = answer.gaps.trim();
   const figures = answer.figures.filter(f => f.value.trim()).slice(0, 4);
   const FigureRow = layout === "compact" ? Tally : Figures;
+  // the results a figure may be read from, each with its units: a bare "65723.02" is written as its column is
+  const cited = answer.exhibits.map((ex, i) => findings?.[i] ?? findingOf(ex, i));
+  const figureResults = [
+    ...cited.map(f => ({ columns: f.columns, rows: f.rows as unknown[][], units: measureUnits(f.columns, f.column_units) })),
+    ...(answer.grid ? [{ columns: answer.grid.columns, rows: answer.grid.rows,
+                         units: measureUnits(answer.grid.columns, unitsOf(answer.chart?.chart_config)) }] : []),
+  ];
 
   return (
     <Brief>
@@ -205,7 +214,7 @@ export function AnswerView({
             {/* 3 · the figures it rests on, and the period it read */}
             {figures.length > 0 && (
               <FigureRow testId="answer-figures">
-                {figures.map((f, i) => <Figure key={i} label={f.label} value={f.value} sub={f.note || undefined} />)}
+                {figures.map((f, i) => <Figure key={i} label={f.label} value={figureWords(f.value, f.label, figureResults)} sub={f.note || undefined} />)}
               </FigureRow>
             )}
             {meta}
@@ -219,7 +228,7 @@ export function AnswerView({
             {answer.exhibits.length > 0 ? (
               <BriefSection>
                 <Label right={resultsTotal != null ? `${answer.exhibits.length} of ${resultsTotal} results drawn` : undefined}>Exhibits</Label>
-                {withUniqueKeys(answer.exhibits.map((ex, i) => ({ ex, i, f: findings?.[i] ?? findingOf(ex, i) })), x => x.f.finding_id)
+                {withUniqueKeys(answer.exhibits.map((ex, i) => ({ ex, i, f: cited[i] })), x => x.f.finding_id)
                   .map(([key, x]) => (
                     <Exhibit key={key} n={x.i + 1} finding={x.f} claim={x.ex.claim} answer={said} onShowSource={onShowSource} />
                   ))}

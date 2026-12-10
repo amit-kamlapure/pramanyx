@@ -42,7 +42,7 @@ it("finds an object by name, says how many entities it searched, and opens its p
   const calls = serve();
   const onOpenObject = vi.fn();
   const user = userEvent.setup();
-  render(<CommandPalette open onClose={vi.fn()} selectedConn="c1" onNavigate={vi.fn()} onGoToChat={vi.fn()}
+  render(<CommandPalette open onClose={vi.fn()} selectedConn="c1" onNavigate={vi.fn()} onGoToChat={vi.fn()} onOpenRun={vi.fn()}
     onOpenObject={onOpenObject} />);
 
   await user.type(screen.getByPlaceholderText(/search/i), "alice smith");
@@ -64,7 +64,7 @@ it("says what it searched when nothing is named so", async () => {
   serve({ ...ANSWER, q: "zebra", hits: [], withheld: ["Customer"],
                 withheld_said: ["only the Customer objects user:ana may see are shown"] });
   const user = userEvent.setup();
-  render(<CommandPalette open onClose={vi.fn()} selectedConn="c1" onNavigate={vi.fn()} onGoToChat={vi.fn()} />);
+  render(<CommandPalette open onClose={vi.fn()} selectedConn="c1" onNavigate={vi.fn()} onGoToChat={vi.fn()} onOpenRun={vi.fn()} />);
 
   await user.type(screen.getByPlaceholderText(/search/i), "zebra");
   const none = await screen.findByTestId("objects-none");
@@ -78,7 +78,7 @@ it("names an entity with more matches by the name a reader knows it by", async (
   serve({ ...ANSWER, q: "levi", hits: [{ type: "inventory_item", type_id: "InventoryItem", key: "15195",
     title: "Larry Levine Women's Down Jacket", entity_label: "Inventory Item" }], more: ["inventory_item"] });
   const user = userEvent.setup();
-  render(<CommandPalette open onClose={vi.fn()} selectedConn="c1" onNavigate={vi.fn()} onGoToChat={vi.fn()} />);
+  render(<CommandPalette open onClose={vi.fn()} selectedConn="c1" onNavigate={vi.fn()} onGoToChat={vi.fn()} onOpenRun={vi.fn()} />);
   await user.type(screen.getByPlaceholderText(/search/i), "levi");
   await waitFor(() => expect(screen.getByTestId("objects-said").textContent).toBe(
     "searched 2 of 5 entities · more in Inventory Item"));
@@ -90,7 +90,7 @@ it("searches everything in Discover with the words typed, without a reload", asy
   const navigated = vi.fn();
   window.addEventListener("pramanyx:navigate", navigated);
   const user = userEvent.setup();
-  render(<CommandPalette open onClose={vi.fn()} selectedConn="c1" onNavigate={vi.fn()} onGoToChat={vi.fn()} />);
+  render(<CommandPalette open onClose={vi.fn()} selectedConn="c1" onNavigate={vi.fn()} onGoToChat={vi.fn()} onOpenRun={vi.fn()} />);
   await user.type(screen.getByPlaceholderText(/search/i), "who buys again");
   await user.click(await screen.findByText("Search everything"));
   window.removeEventListener("pramanyx:navigate", navigated);

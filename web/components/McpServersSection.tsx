@@ -478,7 +478,11 @@ export function McpServersSection() {
         const pending = !!s?.oauth?.sign_in_pending;
         return row({
           key: card.id, testId: `mcp-card-${card.id}`, name: card.name, first: i === 0 && !adding,
-          chip: signedIn ? { tone: "up", text: "connected" } : byKey ? { tone: "plain", text: "added with a key" }
+          // Loading looks like loading (audit R11): before the list is read nothing is known, and "not connected" was
+          // said over a server that was signed in.
+          chip: !loaded ? { tone: "plain", text: "reading…" }
+            : error && servers.length === 0 ? { tone: "amber", text: "could not be read" }
+            : signedIn ? { tone: "up", text: "connected" } : byKey ? { tone: "plain", text: "added with a key" }
             : pending ? { tone: "plain", text: "waiting for the sign-in" } : { tone: "plain", text: "not connected" },
           reach: card.reach, about: card.blurb, s, manageable: !!s,
           primary: loaded && !signedIn && !byKey ? (

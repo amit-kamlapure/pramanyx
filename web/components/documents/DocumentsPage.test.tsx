@@ -101,11 +101,12 @@ describe("the figures row", () => {
 });
 
 describe("said once, folded into a count", () => {
-  it("names the disagreement once under Needs you, totalled, and leaves the per-document counts to the rows", async () => {
+  it("names the disagreement once under Search and the index, totalled, and leaves the per-document counts to the rows", async () => {
     page();
-    const needs = await screen.findByRole("region", { name: "Needs you" });
+    const needs = await screen.findByRole("region", { name: "Search and the index" });
     await within(needs).findByText("The index and this list disagree on 2 documents");
-    expect(needs).toHaveAttribute("data-waiting", "true");
+    // the page's own words: the one "Needs you" list is the only place that says a person is needed (audit R9)
+    expect(screen.queryByText(/Needs you/)).toBeNull();
     expect(within(needs).getByText(/DuckDB · ecommerce, DuckDB · main — the index holds 0 of their 10 listed chunks/))
       .toBeInTheDocument();
     // one row for the disagreement, however many documents it covers

@@ -28,6 +28,7 @@ import { CARD, Chip, Empty, Fold, Label, MUTED, NUM, ONE_LINE, Page, ROW, RULE }
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { countNoun, formatCount, formatPercent } from "@/lib/format";
+import { deleteEntity, deleteLink, deleteProcess, deleteRule, nameLink, removeBinding } from "@/lib/objectTypes";
 import type {
   ConfirmTarget, DraftProposal, OntologyDraft, ProcessRow, ProposalTier, RuleRow, TypeMap, TypeMapLink, TypeMapRow,
 } from "@/lib/objectTypes";
@@ -46,6 +47,32 @@ export function targetOf(p: DraftProposal): ConfirmTarget {
   if (p.kind === "process") return { kind: "process", process: p.target.process };
   if (p.kind === "rule") return { kind: "rule", rule: p.target.rule };
   return { kind: "binding", entity: p.target.entity, binding: p.target.binding };
+}
+
+/** Where a read of the explorer's draft stands. */
+export type DraftRead = "reading" | "failed" | "read";
+
+/** A proposal a person can refuse here: one whose declaration has a door that withdraws it — every kind the explorer
+ *  proposes, a part by the binding it is read through. */
+export function refusable(p: DraftProposal): boolean {
+  return p.kind === "entity" || p.kind === "link" || p.kind === "process" || p.kind === "rule"
+    || (p.kind === "link_name" && !!p.target.relationship)
+    || (p.kind === "part" && !!p.target.entity && !!p.target.binding);
+}
+
+/** Refuse a proposal: withdraw its declaration through the door that withdraws one of its kind — the entity, the link,
+ *  the process, the rule, or the binding a part is read through. The explorer reads a withdrawal and does not propose
+ *  it again (`ontology/explorer._withdrawn`); the declaration's history keeps it. */
+export async function refuseProposal(connectionId: string, p: DraftProposal, schema?: string): Promise<void> {
+  const t = p.target;
+  if (p.kind === "entity" && t.entity) return deleteEntity(connectionId, t.entity, schema);
+  if (p.kind === "link" && t.relationship) return deleteLink(connectionId, t.relationship, schema);
+  // a link's business name, refused: the name cleared (the link stays, by its mechanical names)
+  if (p.kind === "link_name" && t.relationship) return nameLink(connectionId, t.relationship, "", schema);
+  if (p.kind === "process" && t.process) return deleteProcess(connectionId, t.process, schema);
+  if (p.kind === "rule" && t.rule) return deleteRule(connectionId, t.rule, schema);
+  if (p.kind === "part" && t.entity && t.binding) return removeBinding(connectionId, t.entity, t.binding, schema);
+  throw new Error("This proposal is refused where it lives — open it there.");
 }
 
 /** Links said twice: the same verb between the same two types — once found by the explorer, once by a person, say. */
@@ -276,9 +303,13 @@ function RuleLine({ r, on, onOpen }: { r: RuleRow; on: string; onOpen: () => voi
 
 type Which = "proposed" | "confirmed" | "refused" | "all";
 
-export function OntologyReview({ map, draft, explore, confirm, onOpen }: {
+export function OntologyReview({ map, draft, draftRead = "read", explore, confirm, refuse, onOpen }: {
   map: TypeMap;
   draft: OntologyDraft | null;
+  /** Where the draft's read stands — reading and failed are said, never drawn as "no draft" (audit 2026-12-08, R7a). */
+  draftRead?: DraftRead;
+  /** Refuse one proposal: withdraw its declaration (README: "a Refuse beside every Confirm"). */
+  refuse?: (p: DraftProposal) => Promise<void>;
   /** One model call: the explorer drafts the business again. */
   explore?: () => Promise<void>;
   confirm?: (request: { all?: boolean; targets?: ConfirmTarget[] }) => Promise<void>;
@@ -302,11 +333,13 @@ export function OntologyReview({ map, draft, explore, confirm, onOpen }: {
     <Page testId="ontology-review">
       <div style={{ ...ROW, gap: 10 }}>
         <span className="aug-fs-sm" style={{ color: "var(--t2)" }} data-testid="ontology-review-counts">
-          {counts ? `${formatCount(counts.proposed)} proposed · ${formatCount(counts.confirmed)} confirmed · ${formatCount(counts.refused)} refused` : "No draft yet"}
+          {counts ? `${formatCount(counts.proposed)} proposed · ${formatCount(counts.confirmed)} confirmed · ${formatCount(counts.refused)} refused`
+            : draftRead === "reading" ? "Reading the explorer's draft…"
+            : draftRead === "failed" ? "The draft could not be read just now" : "No draft yet"}
           <span style={MUTED}> · each measured on the data — reviewing calls no model</span>
         </span>
         <span style={{ marginLeft: "auto", ...ROW, gap: 8 }}>
-          {explore && (
+          {explore && (draft || draftRead === "read") && (
             <Button size="xs" variant="outline" disabled={!!busy} onClick={() => act("explore", explore)} data-testid="ontology-draft-again"
               title="One model call: an explorer proposes entities, parts, links, processes and rules, and the data measures each before it lands">
               {busy === "explore" ? "Drafting…" : draft?.runs.length ? "Draft again · 1 model call" : "Draft the business · 1 model call"}
@@ -329,7 +362,9 @@ export function OntologyReview({ map, draft, explore, confirm, onOpen }: {
           { value: "refused", label: `Refused ${formatCount(counts?.refused ?? 0)}` },
           { value: "all", label: "All" },
         ]} />}>The explorer&apos;s proposals</Label>
-        {!draft ? <Empty>No explorer has drafted this business yet — Draft the business reads its tables and proposes.</Empty>
+        {!draft && draftRead === "reading" ? <Empty>Reading the explorer&apos;s draft…</Empty>
+          : !draft && draftRead === "failed" ? <Empty>The draft could not be read just now — open Review again to retry. What the explorer proposed is still on the map, marked proposed.</Empty>
+          : !draft ? <Empty>No explorer has drafted this business yet — Draft the business reads its tables and proposes.</Empty>
           : shown.length === 0 ? <Empty>{which === "proposed" ? "Nothing waits — every proposal is decided." : "None."}</Empty>
           : (
             <table className="aug-fs-chrome" style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
@@ -355,6 +390,13 @@ export function OntologyReview({ map, draft, explore, confirm, onOpen }: {
                         {p.tier === "proposed" && confirm && (
                           <Button size="xs" variant="outline" disabled={!!busy} onClick={() => act(p.key, () => confirm({ targets: [targetOf(p)] }))}>
                             {busy === p.key ? "…" : "Confirm"}
+                          </Button>
+                        )}
+                        {p.tier === "proposed" && refuse && refusable(p) && (
+                          <Button size="xs" variant="outline" disabled={!!busy} data-testid="ontology-proposal-refuse"
+                            title="Not so: withdraw what the explorer proposed — it is not proposed again"
+                            onClick={() => act(`refuse:${p.key}`, () => refuse(p))}>
+                            {busy === `refuse:${p.key}` ? "…" : "Refuse"}
                           </Button>
                         )}
                         {p.object_type && p.tier !== "refused" && p.tier !== "withdrawn" && (

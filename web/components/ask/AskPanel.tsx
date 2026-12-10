@@ -104,6 +104,7 @@ function History({ connectionId }: { connectionId: string }) {
         {(rows ?? []).map(r => (
           <DropdownMenu.Item key={r.session_id} data-testid="ask-panel-history-row" onSelect={() => openAskConversation(r.session_id, r.title, connectionId)}>
             <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.title || "Untitled"}</span>
+            {r.running && <span data-testid="ask-panel-history-running" className="aug-fs-xs" style={{ flex: "none", color: "var(--blue4)" }}>answering now</span>}
             {/* one record for both places (2026-11-20): a conversation held in the coworker app says so */}
             {inTheCoworker(r.session_id) && <span data-testid="ask-panel-history-coworker" className="aug-fs-xs" style={{ flex: "none", color: "var(--t3)" }}>coworker</span>}
           </DropdownMenu.Item>

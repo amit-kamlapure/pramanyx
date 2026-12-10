@@ -155,7 +155,9 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
     lead && lead.rel != null ? `${lead.name} ${formatVariance(lead.rel)} against ${before}.` : "",
     desk.data?.trends ? `${countNoun((desk.data.trends.items.length) + desk.data.trends.more, "answer or finding", "answers and findings")} recorded in the last 30 days.` : "",
     desk.data && (desk.data.gaps || desk.data.decide)
-      ? `${countNoun(waiting.length + waitingMore, "thing waits", "things wait")} on a person${disputes ? `, ${countNoun(disputes, "dispute")} among them` : ""}.` : "",
+      // The desk's own count for this connection, named as such (audit R11): "N things wait on a person" read as a
+      // third number for the one "Needs you" list, which counts every place and every connection.
+      ? `${countNoun(waiting.length + waitingMore, "gap or proposal", "gaps and proposals")} on this connection's desk${disputes ? `, ${countNoun(disputes, "dispute")} among them` : ""}.` : "",
     ranked.length ? `${countNoun(ranked.filter(m => m.rel != null && Math.abs(m.rel) >= 0.1).length, "other metric")} moved 10% or more.` : "",
   ].filter(Boolean).join(" ") : "";
 

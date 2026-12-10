@@ -1,7 +1,7 @@
 ---
 name: emailing
-description: Writing an email of an answer or an analysis for the person to read, change and send — its body, and the analysis attached as PDF, Excel, Word or PowerPoint. Read before draft_email.
-user-invocable: false
+description: Write an email of an answer or an analysis for you to read, change and send — its body, with the analysis attached as PDF, Excel, Word or PowerPoint. Used when someone asks to email or send an answer.
+user-invocable: true
 metadata:
   reads-first: mcp__pramanyx__draft_email
 ---

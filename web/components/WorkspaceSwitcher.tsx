@@ -20,6 +20,7 @@ import { Icon, type IconName } from "@/components/ui/icon";
 import type { Connection, Workspace } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { askConfirm } from "@/components/ui/confirm";
 
 /** One spacing system for the whole popover. Every row — a workspace, the section
  *  header, the divider, the footer — shares this horizontal inset, so the icons, the
@@ -124,8 +125,8 @@ export function WorkspaceSwitcher({
 
   const removeWorkspace = async () => {
     if (!managed) return;
-    if (!window.confirm(
-      `Delete workspace “${managed.name}”? Its connections are not deleted — they stay in the org.`)) return;
+    if (!(await askConfirm({ title: `Delete workspace “${managed.name}”?`,
+      body: "Its connections are not deleted — they stay in the org.", confirm: "Delete", destructive: true }))) return;
     setBusy(true);
     setError(null);
     try {

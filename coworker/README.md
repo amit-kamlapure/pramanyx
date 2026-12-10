@@ -56,18 +56,36 @@ turned back on from the interface.
   `~/.agents/skills`, shared by every agent tool on the computer. A skill names the tools it governs
   (`metadata.reads-first`), and `plugins/home` sends a call to one of them back to the agent, naming the skill, until
   that skill has been loaded in the conversation (or the one that started it) — so a how-to moved out of the prompt
-  cannot quietly be skipped. A new skill is a folder here, reviewed like any other change.
+  cannot quietly be skipped. A new skill is a folder here, reviewed like any other change. A person finds them
+  (audit R10, 2026-12-09): each is offered under "/" in the question box, where picking one loads it into that turn
+  (and counts as read), and Settings ▸ Skills lists every one with what it does (`/pramanyx-skills`). So a
+  description is written for a person as well as the model, and names no tool.
+- **A what-if is a control** (audit R10, 2026-12-09). Asked what would happen if something changed, or for a control
+  to adjust, the agent gets each base figure with `ask` and calls `what_if` once: a formula over those figures and
+  the one assumption a person moves. The platform checks each figure against the answer it cites and works the
+  formula along the whole range (`pramanyx/record/what_if.py`); the card draws a slider and works the figure again as
+  it moves, from the same formula and figures, with no model call. It says the assumption is not data.
+- **An app built here is shown here** (audit R10): `app_build`'s result is a card at the end of the turn — its name,
+  what it does, how its test went — with "Open in Pramanyx" to the app's own page.
+- **One record, both ways** (audit R10): every answer's foot has "Open in Pramanyx", the same conversation in the app
+  (`coworker:<session>`, `src/handoff.js`); every answer in the app has "Continue in coworker", which begins a new
+  conversation here on that connection with what was asked and answered there in the box (`#…chat=`, `continueHere`);
+  and "In the app" lists the app's conversations with Open and Continue here.
 - **Pramanyx's model door** (`pramanyx/routers/model_door.py`). The coworker has no model key of its own: it asks
   Pramanyx, which asks the organisation's provider, checks the usage caps first and records the call. It asks
   as the narrator role; which model that is, is chosen in Pramanyx. The roles — narrator, coder, fast — are how
   Pramanyx routes its own work, so the shell's model picker and its page of models are off: a person asking a
   question is not shown them. The door is an organisation's setting, off by default; closed, the coworker shows the door's own
-  sentence saying so and where an admin opens it.
-- **Two ways to answer, in the app's own words.** Above the question box: **Agent**, the default, works the
-  question through — reads the approved definitions, asks for each figure, checks what looks off, runs a deep
-  analysis for a why. **Quick** puts the question to the governed path once and says what came back. These are
-  the two the app's own chat offers ("How to answer": Quick · Agent). A new conversation starts in Agent. Quick
-  mounts none of Agent's planning, delegation, schedule or to-do tools.
+  sentence saying so and where an admin opens it. The door takes the install's door key: `start.sh` asks the API on
+  this machine for it once, before the shell starts (a coworker the API starts is handed it), and a call without it
+  is refused in a sentence — so restart the coworker after the API's first start on this version.
+- **One way to answer, and nothing to pick.** There is no "How to answer" picker above the question box (removed
+  2026-11-23, as in the app's Ask panel and a Data Canvas: the conversation decides). The shell's seat for it is
+  off (`ui-agent-preset` in `profile.patch.yml`). Every conversation a person starts runs as the shell's
+  `standard` preset: it reads the approved definitions, asks for each figure, checks what looks off, and runs a
+  deep analysis when the question is a why. A second preset, `quick`, stays on the roster only as what a helper
+  runs one question under (below); a person never chooses it. It mounts none of the planning, delegation,
+  schedule or to-do tools.
 - **Pramanyx's MCP server** (`python -m pramanyx.mcp`), a thin client of the running API. The agent reaches
   Pramanyx through it and through nothing else.
 - **An answer is laid out to be read.** It takes over the display of the `ask` tool, and of each custom agent's
@@ -173,8 +191,8 @@ turned back on from the interface.
   unframed: what each run does, the latest run's answer whole and the earlier ones a line each. A Slack post a model drafted waits for a person on each
   run until one says "always allow"; an email from a new schedule is held at departure while it is on probation.
   Its times are read in a zone the person named, else their own saved clock, else their browser's (the shell tells
-  the agent which, on every message), else the organisation's, else UTC — the platform's one clock
-  (`pramanyx/kernel/clock.py`). The coworker's page tells its host the browser's zone when it loads; the host keeps it
+  the agent which, on every message), else the workspace's, else the organisation's, else UTC — the platform's one
+  clock (`pramanyx/kernel/clock.py`, `resolve_clock`; `GET /me/clock` reads the same resolver). The coworker's page tells its host the browser's zone when it loads; the host keeps it
   in `PRAMANYX_CLOCK_FILE` and every call to Pramanyx carries it (`X-Pramanyx-Clock`), so "yesterday" asked here is
   the day before this person's today, counted the same way as in the app — never moved by a source's settling, and
   said to hold no data when it holds none (2026-11-17). Setting one up is an act: the organisation's
@@ -230,10 +248,10 @@ turned back on from the interface.
   that step, where it would otherwise open a run of its own. The words stay here: the system prompt, what the
   agent was given and what it said are in the shell's own log, and each event says where (`shell_session`, `seq`).
   `node --test plugins/home/test/trace.test.mjs` covers what is sent and what is not.
-- **Helpers, started by need.** In Agent mode the agent works alone unless the investigation needs more: when it
+- **Helpers, started by need.** The agent works alone unless the investigation needs more: when it
   is wide (three or more questions that do not depend on each other), long (two or more whys, each a deep
   analysis) or across sources (a database and a spreadsheet, or several systems), it starts helpers — the shell's
-  sub-agents — all at once, one question each, under Quick for a question and Agent for a why. A helper answers its
+  sub-agents — all at once, one question each, under the `quick` preset for a question and `standard` for a why. A helper answers its
   brief on one connection and starts none of its own. **Held:** a helper of a held conversation is held to the same
   connection, whatever folder it is started in, and a held conversation cannot start one in another connection's
   folder. **All sources**, a workspace beside the connections, is held to none: its instructions list each source and
@@ -320,14 +338,19 @@ admin allows "Let the coworker ask its models through Pramanyx" in Settings ▸ 
 - Reading the suggested questions is a cached read in Pramanyx; the first read for a connection costs a model call.
 - The light theme takes only the accent, the corners and the type. The app's light palette was not measured.
 - Source Sans 3 is used when it is installed; it is not bundled.
-- Still the shell's wording: "Workspace Write", "Deep diving", "New Session" on an untitled
-  conversation, and its preview notice on first open.
+- Still the shell's wording: "Workspace Write", "New Session" on an untitled conversation, and its preview notice on
+  first open. A running turn says "Working for …" (it said "Deep diving" over a memory written in a second), and the
+  shell's own "Tools updated · 9 added" rows are not drawn in the conversation (they stay in its Trajectory).
 - Not built from the target layout: sidebar entries for discovery and a person's own things; day headings in the
   conversation list (the shell's list has no place for them, and replacing its list would drop its per-row
   rename, archive and delete); pinned items.
-- Both modes ask as the narrator role. Quick does not use the fast one: a mode has no model of its own here yet.
-  Quick's voice paragraphs are a copy of Agent's in `profile.patch.yml`; a change to one is made in both.
-- Quick mounts no skills: it is the mode a helper answers one question under. Its prompt still carries its own lines on
+- Both presets ask as the narrator role. `quick` does not use the fast one: a preset has no model of its own here yet.
+  Its voice paragraphs are a copy of `standard`'s in `profile.patch.yml`; a change to one is made in both.
+- Inside a conversation the question box says only what works: "/ for commands and skills, @ for conversations" (the
+  shell's said "@ files", which are off here).
+- A provider that is out of its allowance is said in a sentence with "Ask again", not shown as the provider's JSON;
+  an answer's card names the model that answered and says when it was the fallback.
+- The `quick` preset mounts no skills: it is what a helper answers one question under. Its prompt still carries its own lines on
   email, files and definitions. Which skills a conversation has loaded is kept in the running process: after a
   restart, a conversation's next call to a governed tool goes back once, to load its skill again.
 - **A helpers question's one output is the agent's words, checked.** Each helper's answers are the platform's; the
@@ -344,7 +367,8 @@ admin allows "Let the coworker ask its models through Pramanyx" in Settings ▸ 
   leaves the page; a schedule made before 2026-11-18 is not watched. Only the last three runs are shown. A request needing a step the platform has none of — the news from the web — is refused with the reason.
 - **A schedule made here spends model calls unattended.** It is a person's own request, so the organisation's
   setting for model work nobody asked for does not apply to it; nothing else caps it but the usage limits.
-- The Schedules page opens on the connection last chosen on the first screen, and the frame takes the app's own
+- The Schedules page opens on the connection last chosen on the first screen — else the one last asked about, never the
+  workspace's own folder — and the frame takes the app's own
   light or dark, not the coworker's.
 - The door relays to a provider on the chat-completions wire. An organisation whose roles are bound to one that
   is not (Anthropic's own API today) is told so by name, and the coworker cannot answer until a role is bound to
@@ -363,6 +387,7 @@ admin allows "Let the coworker ask its models through Pramanyx" in Settings ▸ 
 - A custom agent's answer has a card, seen live once. It has no Right and Wrong: the agent's answer does not say
   which connection it was for. An agent's turn may run several queries; the card shows the last one's grid and
   SQL, which is what the platform's fold keeps, and that is not always the one the answer is about.
-- No test covers the card's drawing or the tool removal. `node --test plugins/answer-card/test/feedback-route.test.mjs`
-  covers the feedback routes. The card was checked by eye on three real answers, one of them
-  live; the tool removal by asking a fresh session to list its tools.
+- The card's drawing is covered by `plugins/answer-card/test/draws-a-card.test.mjs`, which draws the BUILT bundle; CI
+  builds it first and the test fails, never skips, when it cannot draw (`.github/workflows/ci.yml`, the coworker job).
+  The tool removal is not covered by a test: it was checked by asking a fresh session to list its tools.
+  `node --test plugins/answer-card/test/feedback-route.test.mjs` covers the feedback routes.

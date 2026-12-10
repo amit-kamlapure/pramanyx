@@ -38,12 +38,14 @@ import { StatusChip } from "@/components/brief/StatusChip";
 import { Button } from "@/components/ui/button";
 import {
   createAgentGolden, createUserAgent, createUserAgentFromTemplate, getCatalogTree,
-  getConnections, getPacks, listAgentTemplates, listDocuments, proposeUserAgent,
+  getConnections, getPacks, getWorkspaces, listAgentTemplates, listDocuments, proposeUserAgent,
   type AgentProposal, type AgentTemplate, type CatalogTree, type Connection,
   type DocumentEntry,
   type PackSummary, type UserAgent,
 } from "@/lib/api";
 import { documentName, documentsForConnection } from "@/lib/documents";
+import { connectionsElsewhereSaid } from "@/lib/otherWorkspaces";
+import { getActiveWorkspace } from "@/lib/workspace";
 import { formatCount } from "@/lib/format";
 import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
@@ -116,6 +118,8 @@ export function CreateAgentFlow({ onCreated, onCancel, onSaved, inDialog = false
   const [step, setStep] = useState<Step>("describe");
   const [templates, setTemplates] = useState<AgentTemplate[]>([]);
   const [connections, setConnections] = useState<Connection[]>([]);
+  // What this workspace's picker leaves out, said (audit R11): connections only other workspaces hold.
+  const [elsewhereSaid, setElsewhereSaid] = useState("");
   const [documents, setDocuments] = useState<DocumentEntry[]>([]);
   const [packs, setPacks] = useState<PackSummary[]>([]);
   const [tree, setTree] = useState<CatalogTree | null>(null);
@@ -150,6 +154,7 @@ export function CreateAgentFlow({ onCreated, onCancel, onSaved, inDialog = false
   useEffect(() => {
     listAgentTemplates().then(setTemplates).catch(() => setTemplates([]));
     getConnections().then(setConnections).catch(() => setConnections([]));
+    getWorkspaces().then(ws => setElsewhereSaid(connectionsElsewhereSaid(getActiveWorkspace(), ws))).catch(() => setElsewhereSaid(""));
     listDocuments().then(setDocuments).catch(() => setDocuments([]));
     getPacks().then(r => setPacks((r.packs ?? []).filter(x => x.ok)))
       .catch(() => setPacks([]));
@@ -316,6 +321,11 @@ export function CreateAgentFlow({ onCreated, onCancel, onSaved, inDialog = false
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </SelectField>
+              {elsewhereSaid && (
+                <div data-testid="agent-connections-elsewhere" className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 4 }}>
+                  {elsewhereSaid}
+                </div>
+              )}
             </Field>
             <Field label="What should it answer?"
               hint="Plain words. Name the decisions it should support, not the tables.">
@@ -460,6 +470,9 @@ export function CreateAgentFlow({ onCreated, onCancel, onSaved, inDialog = false
                 <option value="">Any — use the question&rsquo;s connection</option>
                 {connections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </SelectField>
+              {elsewhereSaid && (
+                <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 4 }}>{elsewhereSaid}</div>
+              )}
             </Field>
 
             <Field label="Schema"

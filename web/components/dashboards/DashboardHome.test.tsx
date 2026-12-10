@@ -105,7 +105,8 @@ describe("the home", () => {
     expect(screen.getByTestId("dashboards-count")).toHaveTextContent("1 of 4");
     fireEvent.click(screen.getByTestId("dashboards-filter-mine"));
     expect(screen.getByTestId("dashboards-filter-mine")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("dashboards-none-match")).toBeInTheDocument();
+    // the Apps list holds dashboards and custom apps alike, so what matches none is an app (2026-12-10: "No dashboard matches")
+    expect(screen.getByTestId("dashboards-none-match")).toHaveTextContent("No app matches these filters.");
     fireEvent.click(within(screen.getByTestId("dashboards-none-match")).getByRole("button", { name: "Clear filters" }));
     expect(rows()).toHaveLength(4);
   });

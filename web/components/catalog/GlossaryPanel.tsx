@@ -27,6 +27,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/states";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/toast";
 
 /** Spacing only: the type is the section label's own (.aug-label). */
 const LABEL: React.CSSProperties = { marginBottom: 6 };
@@ -56,7 +57,7 @@ function EditableField({ value, placeholder, multiline = true, onSave }: {
     try { await onSave(draft.trim()); setEditing(false); }
     catch (e) {
       // Editor stays open; without this the failure was invisible.
-      window.alert(e instanceof Error ? e.message : "Save failed");
+      toast.error("Not saved", { description: e instanceof Error ? e.message : undefined });
     }
     finally { setBusy(false); }
   };

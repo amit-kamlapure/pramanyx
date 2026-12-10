@@ -198,6 +198,34 @@ FANOUT_ADVICE = ("Pre-aggregate the many side per key before the join (or query 
                  "before trusting these totals.")
 
 
+#: How a statement refused for reading the engine's own catalogue begins its error (R14b) — `converse_tools.route_error`
+#: reads it and sends the model to the platform's catalog instead.
+CATALOG_PREFIX = "[CATALOG]"
+
+
+def catalog_refusal(sql: str, dialect: Optional[str], query_id: str, doors: Optional[list] = None):
+    """A refused QueryResult when a model's statement reads the warehouse's own catalogue, else None.
+
+    The two doors a model's SQL passes — the guard battery below and the quick path's
+    (`routers.investigations._execute_chat_sql`) — ask this before the statement runs. What schemas and tables a
+    connection holds is the platform's catalog to say (the turn's scope, a person's exclusions, a canvas's tables);
+    the engine's catalogue says what the SERVICE ACCOUNT can see, which is more. The platform's own catalogue reads
+    are `internal=True` statements that never come through here, and a person's own SQL in the SQL Editor goes through
+    the Query door, which keeps it (`docs/SQL_DOORS.json` records each site's author)."""
+    from pramanyx.sql.readonly import system_catalog_reads
+    read = system_catalog_reads(sql, dialect)
+    if not read:
+        return None
+    from pramanyx.control_plane.contracts.execution import QueryResult
+    names = ", ".join(read[:3])
+    return QueryResult(
+        hypothesis_id=query_id, sql=sql, columns=[], rows=[], row_count=0,
+        error=(f"{CATALOG_PREFIX} refused — an answer's SQL does not read the warehouse's own catalogue ({names}): "
+               "it lists what the service account can see, not what this connection may read. The schemas, tables "
+               "and columns come from the platform's catalog (list_tables, describe_table)."),
+        doors=[*(doors or []), "blocked:system-catalog"])
+
+
 def _counted(fn):
     # One use of the tenth door; what runs through the connection beneath it is the same use.
     from pramanyx.db.door_count import GUARDED, counted_door
@@ -253,6 +281,11 @@ def execute_guarded(
     sql = sql_for_engine(conn, sql, sql_dialect)
     _before = [f"translated:duckdb→{getattr(conn, 'dialect', '')}"] if sql != _written else []
     _steps: list[str] = []
+
+    # R14b — the warehouse's own catalogue is not an answer's to read: refused before any guard probes it.
+    _refused = catalog_refusal(sql, getattr(conn, "dialect", None), query_id, _before)
+    if _refused is not None:
+        return _refused
 
     # Pre-execute deterministic hardening (de-fan → preflight-repair), shared with the
     # explore path. Byte-identical to the inline version this replaced — same guards,
@@ -463,6 +496,18 @@ def execute_guarded(
             _partial = None
         if _partial:
             extra = [*extra, _partial]
+        # 2026-12-10 — cohorts whose N-day outcome window has not closed (`sql/periods.open_cohort_windows`): an open
+        # cohort's rate is still rising, and "September best, October eased" was the calendar, not the customers.
+        try:
+            from pramanyx.sql.periods import open_cohort_windows
+            _open = open_cohort_windows(list(getattr(res, "columns", None) or []),
+                                        list(getattr(res, "rows", None) or []), sql)
+        except Exception as _exc:  # noqa: BLE001 — a result that cannot be read for its cohorts carries no caveat
+            from pramanyx.kernel.errors import tolerate
+            tolerate(_exc, "the open-cohort check could not read this result", counter="sql.cohort_windows")
+            _open = None
+        if _open:
+            extra = [*extra, _open]
         if extra:
             res.caveats = list(dict.fromkeys([*res.caveats, *extra]))
         _add_doors(res, _before, first=True)

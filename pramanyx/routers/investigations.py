@@ -130,24 +130,53 @@ def _plural(words: str) -> str:
     words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", words).replace("_", " ").strip().lower()
     if not words or words.endswith("s") and not words.endswith("ss"):
         return words
+    if words.endswith("y") and not words.endswith(("ay", "ey", "oy", "uy")):   # "of 26 categories", never "categorys"
+        return words[:-1] + "ies"
     return words + ("es" if words.endswith(("ss", "x", "ch", "sh")) else "s")
 
 
-def _figure_sentence(caption: str, columns: list, rows: list) -> str:
+#: "How many order items were returned in November 2026?" — what is counted, the verb, and the rest, as the person put it.
+_HOW_MANY_RE = re.compile(r"^\s*how\s+many\s+(?P<things>[^?]{1,80}?)\s+(?P<verb>were|was|are|is|have\s+been|has\s+been)\s+"
+                          r"(?P<rest>(?!there\b)[^?]{1,120}?)\s*\??\s*$", re.I)
+
+
+def _question_sentence(question: str, n: str) -> str:
+    """A count stated in the question's own words: "How many order items were returned in November 2026?" with 916 is
+    "916 order items were returned in November 2026." "" when the question is not asked that way, or the figure is one
+    (the question's plural would not agree with it)."""
+    m = _HOW_MANY_RE.match(" ".join(str(question or "").split()))
+    if not m or n in ("0", "1"):
+        return ""
+    return f"{n} {m.group('things')} {m.group('verb').lower()} {m.group('rest').rstrip('. ')}."
+
+
+def _figure_sentence(caption: str, columns: list, rows: list, question: str = "") -> str:
     """One sentence stating an answer's figure, read off its rows, for when no model's sentence is used (the narrator
-    failed, or its sentence did not hold): "There were 10,089 orders from 2026-11-01 up to 2026-12-01.", "Average sale
+    failed, or its sentence did not hold): "916 order items were returned in November 2026." in the question's own words
+    when it asked "how many … were …", else "There were 10,089 orders from 2026-11-01 up to 2026-12-01.", "Average sale
     price was 59.12.", a breakdown as "<label> has the highest <measure>: <n>, of <k> <things>." "" when the rows carry
-    no figure to state. Never "Count: 10,089" — a caption with its figure is not an answer (the user, 2026-12-02)."""
+    no figure to state. Never "Count: 10,089" — a caption with its figure is not an answer (the user, 2026-12-02).
+
+    ``caption`` names what is counted ("count orders"); a whole sentence is not a name, and "was <n>." is never put on
+    one (2026-12-10: the coder's "November's returned order item count includes provisional figures." became the
+    headline "… includes provisional figures. was 916.")."""
     def num(v):
         try:
             return float(str(v).replace(",", ""))
         except (TypeError, ValueError):
             return None
 
-    def said(f: float) -> str:
+    from pramanyx.answer.written import percent as _percent, rate_columns as _rate_columns
+    _rates = set(_rate_columns(columns or [], rows or []))
+
+    def said(f: float, col: int = -1) -> str:
+        if (col if col >= 0 else len(columns or []) + col) in _rates:
+            return _percent(f)                       # a rate reads 12.85%, never 0.13 (2026-12-08)
         return f"{f:,.0f}" if float(f).is_integer() else f"{f:,.2f}"
 
     what = (caption or "").strip()
+    if re.search(r"[.!?]$", what):
+        what = ""                            # a sentence, not the name of what is counted
     period = ""
     m = _PERIOD_RE.search(what)
     if m:
@@ -158,7 +187,10 @@ def _figure_sentence(caption: str, columns: list, rows: list) -> str:
         figures = [f for v in rows[0] if (f := num(v)) is not None]
         if not figures:
             return ""
-        n = said(figures[-1])
+        _last = max(i for i, v in enumerate(rows[0]) if num(v) is not None)
+        n = said(figures[-1], _last)
+        if len(figures) == 1 and _last not in _rates and (asked := _question_sentence(question, n)):
+            return asked
         agg, _, thing = what.partition(" ")
         if agg.lower() in ("count", "count_distinct", "distinct") and thing:
             distinct = "distinct " if agg.lower() != "count" else ""
@@ -172,6 +204,8 @@ def _figure_sentence(caption: str, columns: list, rows: list) -> str:
         if best[0] is not None:
             measure = str(columns[-1]).replace("_", " ")
             leader = best[1][0]
+            if str(leader) == "[REDACTED]":       # a masked value never heads an answer as if it were a name (R14b)
+                return f"{len(rows):,} {_plural(str(columns[0]).replace('_', ' '))}, masked as a person's identifiers."
             if num(leader) is not None:          # a bare number says nothing without its column: "x 3", not "3"
                 leader = f"{str(columns[0]).replace('_', ' ')} {leader}"
             return (f"{leader} has the highest {measure}{period}: {said(best[0])}, "
@@ -257,11 +291,11 @@ def _declared_for_check(question: str, connection_id: str, governed, eff_schema:
 
 
 def _inspect_settles(question: str, sql: str, result, schema: str, governed, connection_id: str,
-                     eff_schema: Optional[str]) -> bool:
+                     eff_schema: Optional[str], dialect: str = "") -> bool:
     """Whether the semantic check passes the repaired statement: a repair made for its finding is adopted only when
     the check no longer finds it — the rule every check's repair is held to (PENDING item 18)."""
     from pramanyx.sql.inspect import inspect as _inspect_sql
-    again = _inspect_sql(question, sql, result.columns, result.rows, schema=schema,
+    again = _inspect_sql(question, sql, result.columns, result.rows, schema=schema, dialect=dialect,
                          declared=_declared_for_check(question, connection_id, governed, eff_schema))
     return bool(again.valid or not again.issues)
 
@@ -308,6 +342,9 @@ _GUARD_PROSE = {
     "narration_inversion": "this value varies by group and is not uniform across every row",
     "measure_grain": "the measure may be summed at the wrong grain (per-unit vs per-line)",
     "id_arithmetic": "the total multiplies a measure by an id/key column, so its magnitude is unreliable",
+    "unit_premise": "a division of the amount by 100 or 1000 (a 'stored in cents' reading) was tested against the "
+                    "column's own values — say plainly what the caveats say came of it, and never repeat the "
+                    "premise as a fact",
     # Not a guard rewrite — an assumption the user asked us to make. It belongs in the
     # same breath as the rest: everything here is something the reader must account for
     # when reading the number (Wave 3 / 2.3).
@@ -435,6 +472,24 @@ def _given_summary(given: dict) -> dict:
     return summary(given)
 
 
+def receipt_frame(written: dict) -> dict:
+    """The ``receipt_id`` frame an answer's stream carries: the receipt's id, the model that answered and the dates
+    the question's period was read as — one shape from every engine, folded onto the envelope for every door."""
+    return {"receipt_id": written.get("receipt_id"),
+            **({"answered_by": written["answered_by"]} if written.get("answered_by") else {}),
+            **({"period": written["period"]} if written.get("period") else {})}
+
+
+#: What became of a correction in one answer, as its receipt says it. ``applied`` is said only when the statement the
+#: platform compiled was CHANGED by it — never because a correction merely matched the question.
+CORRECTION_STATE_SAID = {
+    "applied": "a correction — APPLIED: it changed the statement this answer ran",
+    "not_applied": "a correction that matches — NOT applied: the statement is unchanged",
+    "given": "a correction — given to the writer of this statement, which differs from the one judged wrong",
+    "shown": "a correction — shown to this answer; whether it changed a statement was not checked",
+}
+
+
 def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                           sqls: list[str], headline: str, schema: str,
                           connection_id: str, canvas_id: str = "",
@@ -556,11 +611,24 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
         _resolved_ambig: list = []
         try:
             from pramanyx.semantic.ambiguity_ledger import retrieve_resolutions
+            # A reading a CORRECTION left says what became of it in this answer (2026-12-09, the audit: the receipt
+            # read "Applied… resolved by verdict" over a statement the correction had not changed). The quick answer
+            # states each matching correction's state (`payload_extra["corrections"]`); an engine that does not
+            # compare statements says only that the correction was given to it.
+            _corr_states = {(c.get("note") or "").strip(): c.get("state") or ""
+                            for c in (payload_extra or {}).get("corrections") or []}
             for _r, _sc in retrieve_resolutions(question, connection_id, top_k=3):
+                _state = ""
+                if _r.resolution_source == "verdict":
+                    _state = _corr_states.get((_r.resolved_reading or "").strip()) or "shown"
                 _resolved_ambig.append({"subject": _r.subject, "reading": _r.resolved_reading,
-                                        "source": _r.resolution_source})
+                                        "source": _r.resolution_source, **({"state": _state} if _state else {})})
                 lineage.append(("resolved_ambiguity", f"reading:{_r.subject[:60]}",
-                                f"{_r.resolved_reading} (resolved by {_r.resolution_source})"))
+                                f"{_r.resolved_reading} (" + (CORRECTION_STATE_SAID.get(_state, CORRECTION_STATE_SAID["shown"])
+                                                               if _state else f"resolved by {_r.resolution_source}") + ")"))
+            for _c in (payload_extra or {}).get("corrections") or []:
+                lineage.append(("corrected_by", f"verdict:{_c.get('id')}",
+                                f"{_c.get('note') or ''} — {CORRECTION_STATE_SAID.get(_c.get('state') or '', '')}"))
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "ambiguity-ledger lineage on the Trust Receipt is best-effort; the receipt still writes without it",
@@ -571,7 +639,8 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
         _learning = None
         try:
             from pramanyx.agent.learning_receipt import build_learning_receipt
-            _learning = build_learning_receipt(_resolved_ambig)
+            _learning = build_learning_receipt(_resolved_ambig,
+                                               corrections=(payload_extra or {}).get("corrections"))
         except Exception as exc:
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "learning receipt is best-effort; the Trust Receipt still writes without it",
@@ -591,14 +660,29 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
         # too; for the synchronous quick-answer path this is the only sink.
         from pramanyx.kernel import metering
         _cost = metering.snapshot()
-        # WP-10: stamp the coder model used, so the public receipt's model{role,id} is honest
-        # (the model at answer time, not the config at read time). Best-effort.
+        # The model that ANSWERED this run's calls (`metering.answered_by`) — a fallback named as one, with the model it
+        # stood in for. Until 2026-12-09 this stamped the CONFIGURED coder, so an answer the fallback wrote carried a
+        # receipt naming the model that had not responded (the 2026-12-08 audit). The configured coder is said only
+        # when no call was answered in this run (a cached or model-free answer), and marked so.
         _model = None
         try:
-            from pramanyx.llm.provider import get_provider
-            _model = {"role": "coder", "id": getattr(get_provider("coder"), "model", None)}
+            _model = metering.answered_by()
+            if not _model:
+                from pramanyx.llm.provider import get_provider
+                _mid = getattr(get_provider("coder"), "model", None)
+                _model = {"role": "coder", "id": _mid, "configured": True} if _mid else None
         except Exception:
             _model = None
+        # The dates the question's relative period was read as, on the person's clock — the one reading every door's
+        # prompt was given (`kernel/clock.period_read`), stated with the answer.
+        _period: dict = {}
+        try:
+            from pramanyx.kernel.clock import period_read
+            _period = period_read(question)
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "the dates an answer used could not be stated; the receipt stands without them",
+                     counter="chat.receipt_period")
         # Wave H2: the persona this answer was produced AS, read from the ambient contextvar
         # rather than threaded through — so a scheduled agent run (H1) and an interactive one
         # stamp identically. This function is the ONE place every user-facing answer is
@@ -620,6 +704,7 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
              **({"columns": _columns} if _columns else {}),
              **({"cost": _cost} if _cost is not None else {}),
              **({"model": _model} if _model else {}),
+             **({"period": _period} if _period else {}),
              **({"agent": _agent} if _agent else {}),
              **({"resolved_ambiguities": _resolved_ambig} if _resolved_ambig else {}),
              **({"learning": _learning} if _learning else {}),
@@ -680,6 +765,7 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
         # `receipt_id` is the stable artifact id → the unified GET /receipt/{id} (WP-10); a
         # streaming caller emits it so the UI's "Why this number" opens the public receipt.
         return {"learning": _learning, "activations": _activations, "receipt_id": _receipt_id,
+                "answered_by": _model, "period": _period or None,
                 "claim_id": _claims.get("observation"), "finding_claims": _claims.get("findings") or []}
     except Exception:
         logger.debug("%s receipt write failed", kind, exc_info=True)
@@ -696,7 +782,7 @@ deep_report_sqls = _ada_sqls
 frame_about_of = _frame_about_of
 
 
-_TABLE_RE = re.compile(r'\b(?:FROM|JOIN)\s+(?:\w+\.)?(\w+)', re.IGNORECASE)
+_TABLE_RE = re.compile(r'\b(?:FROM|JOIN)\s+[`"]?(?:[\w-]+[`"]?\.[`"]?)*(\w+)[`"]?', re.IGNORECASE)
 # Matches CTE definitions: anything of the form `name AS (`  (only valid for CTEs in SQL)
 _CTE_DEF_RE = re.compile(r'\b(\w+)\s+AS\s*\(', re.IGNORECASE)
 
@@ -815,9 +901,13 @@ def _extract_tables(sql: str) -> list[str]:
     to a regex scan for inputs that don't parse as a single statement — some call
     sites pass several queries space-joined into one blob, which the parser rejects."""
     from pramanyx.sql.analyze import analyze
-    facts = analyze(sql)
-    if facts.ok and facts.tables:
-        return sorted(facts.tables)
+    # read in each warehouse's own dialect: a BigQuery statement (`DATE(ts, 'Asia/Calcutta')`, backticked names) does not
+    # parse as DuckDB, and the fallback below read no backticked table — a cohort answer's Sources listed nothing of what
+    # it read (the deep-analysis audit, 2026-12-10)
+    for dialect in ("duckdb", "bigquery", "postgres", "snowflake"):
+        facts = analyze(sql, dialect)
+        if facts.ok and facts.tables:
+            return sorted(facts.tables)
     # Regex fallback: multi-statement blobs (and anything else the parser can't read).
     cte_names = {m.group(1).lower() for m in _CTE_DEF_RE.finditer(sql)}
     seen: dict[str, None] = {}
@@ -1562,6 +1652,35 @@ def _quick_column_units(connection_id: str, schema_name: Optional[str], sql: str
         return {}
 
 
+def _figure_of(v) -> Optional[float]:
+    """A cell as a number, or None when it is not one."""
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _declared_share_unit(connection_id: str, schema_name: Optional[str], metric_name: str, values) -> str:
+    """What a governed metric's column is when its declared unit says it is a share: `ratio` for one declared a ratio
+    whose figures here are fractions (theLook's return rate, 0.094, drew an axis of 0 … 0.12 and labels of 0.09 —
+    2026-12-10), `percent` for one declared in percent. "ratio" alone is also how a multiple is declared (a 3.2x
+    return on ad spend), so a ratio is a share only when every figure here lies between 0 and 1. Else ""."""
+    try:
+        from pramanyx.semantic.metrics import list_metrics
+        unit = next((str(m.unit or "") for m in list_metrics(connection_id=connection_id, schema_name=schema_name)
+                     if m.name == metric_name), "").strip().lower()
+    except Exception as exc:  # noqa: BLE001 — unlabelled is the honest fallback
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a metric's declared unit could not be read; its column is unlabelled", counter="chat.metric_unit")
+        return ""
+    if unit.startswith(("percent", "%")):
+        return "percent"
+    if not unit.startswith("ratio") or "multiple" in unit or unit.startswith("ratio (x"):
+        return ""
+    nums = [n for n in (_figure_of(v) for v in values or []) if n is not None]
+    return "ratio" if nums and all(0 <= n <= 1 for n in nums) else ""
+
+
 _NOTHING_STANDS_OUT = re.compile(
     r"^\s*(?:there\s+(?:are|is|were|was)\s+)?(?:no|none|nothing|not\s+any)\b"
     r"|\bno\s+(?:\w+\s+){0,2}(?:anomal\w*|outliers?|spikes?|surprises?|irregularit\w*|unusual\w*|unexpected\w*)\b"
@@ -1575,6 +1694,28 @@ def stands_out(items) -> list[str]:
     to say, where a reader sees it as one. Measured 2026-11-14: of the live answers whose narrative named anything,
     the commonest item said there was nothing to name, and it was shown under "What stands out"."""
     return [str(x).strip() for x in (items or []) if isinstance(x, str) and x.strip() and not _NOTHING_STANDS_OUT.search(x)]
+
+
+def _not_converted_said(question: str, person_memory: str, figure_codes: set) -> str:
+    """The sentence an answer carries when its money is in one currency and another was asked for — by the question,
+    by the person's remembered preference, or by the organisation's reporting currency, in that order — and nothing
+    converts. '' when the answer's money is in no one known currency, or nothing else was asked for."""
+    if len(figure_codes) != 1:
+        return ""
+    data_code = next(iter(figure_codes))
+    try:
+        from pramanyx.orgsettings.store import currency_asked, effective_settings, not_converted
+        from pramanyx.workspace.context import current_workspace_id
+        if asked := currency_asked(question):
+            return not_converted(data_code, asked, why="you asked for")
+        if remembered := currency_asked(person_memory or ""):
+            return not_converted(data_code, remembered, why="you asked to be shown")
+        return not_converted(data_code, effective_settings(current_workspace_id()).currency_code,
+                             why="the organisation reports in")
+    except Exception as exc:  # noqa: BLE001 — an unread preference leaves the figure as it is, in its own currency
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the currency sentence could not be made", counter="chat.currency_said")
+        return ""
 
 
 def resolve_currency_symbol(connection_id: str, schema_name: Optional[str]) -> str:
@@ -1868,7 +2009,28 @@ def _reads_everything(connection_id: str) -> bool:
 #: the declared ontology, the conversation notes, the Briefing beside the question), the verified queries and
 #: corrections that match, the earlier answers to the same question and the playbook items surfaced beside it.
 _ANSWER_CONTEXT = ("agent_brief", "pack", "instructions", "person_memory", "synonyms", "glossary", "question_frame",
-                   "hub_notes", "briefing", "trusted", "corrections", "prior_answers", "playbook")
+                   "hub_notes", "briefing", "trusted", "corrections", "prior_answers", "playbook",
+                   # the queries of answers a person said were right — read when a model writes the statement, and
+                   # cited on the receipt (2026-12-09; the memory was written by every answer and read by none)
+                   "sql_examples")
+
+
+def _answer_context_for(question: str, connection_id: str) -> tuple[str, ...]:
+    """The quick answer's context keys for this question: :data:`_ANSWER_CONTEXT`, and the uploaded documents
+    (``docs``) when they define a word the question names — "how many premium orders last month?" with a glossary that
+    says what a premium order is (R7b, 2026-12-09: the quick answer was never given the documents, so it wrote its own
+    reading of the word). A question that names no word the documents define carries no passages."""
+    try:
+        from pramanyx.agent.clarify import qualifiers_in
+        from pramanyx.knowledge.asked_of_documents import asked_terms, passages_holding
+        terms = asked_terms(question, extra=tuple(qualifiers_in(question)))
+        if terms and passages_holding(question, connection_id or None, terms=terms, top_k=1):
+            return (*_ANSWER_CONTEXT, "docs")
+    except Exception as exc:  # noqa: BLE001 — unread, the answer carries what it always did
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "whether the documents define a word of the question could not be read",
+                 counter="chat.documents_context")
+    return _ANSWER_CONTEXT
 
 
 class _SqlOnly:
@@ -1990,6 +2152,11 @@ def _execute_chat_sql(db, sql: str, *, label: str = "chat"):
     the one remaining hop, so the row still lands correlated.
     """
     from pramanyx import telemetry
+    from pramanyx.sql.executor import catalog_refusal
+    # R14b — the quick path's statement is the model's: the warehouse's own catalogue is not its to read.
+    refused = catalog_refusal(sql, getattr(db, "dialect", None), label)
+    if refused is not None:
+        return refused
     attrs: dict = {"sql": sql, "query_id": label}
     with telemetry.mlflow_tool_span("sql.execute", attrs):
         result = db.execute(label, sql)
@@ -2130,8 +2297,8 @@ def _note_unanswered(connection_id: str, schema: Optional[str], sql: str, signal
     """A quick answer that could not answer — its query failed, or an analytical question came back empty —
     is counted against the dataset it was asked of; two in a week reopen that dataset's questions (the
     exploration principles §3). A refusal is not a gap: a table turned off, a statement the guard blocked, a
-    table outside the Data Canvas the turn was on."""
-    if signal not in ("error", "no_rows") or str(error or "").lstrip().startswith(("[EXCLUDED]", "[BLOCKED]", "[OUTSIDE]")):
+    table outside the Data Canvas the turn was on, the warehouse's own catalogue asked for."""
+    if signal not in ("error", "no_rows") or str(error or "").lstrip().startswith(("[EXCLUDED]", "[BLOCKED]", "[OUTSIDE]", "[CATALOG]")):
         return
     try:
         from pramanyx.explorer import program
@@ -2386,7 +2553,7 @@ def _answer_core(
                                      eff_schema=canvas_scope_eff_schema, canvas_id=canvas_id or "",
                                      canvas_schema=canvas_scope_schema or "", session_id=session_id,
                                      surface=surface or "", brief_period=brief_period or "",
-                                     keys=_ANSWER_CONTEXT)
+                                     keys=_answer_context_for(question, connection_id))
             schema = _f_schema.result()
             _qctx = _f_ctx.result()
 
@@ -2665,6 +2832,32 @@ def _answer_core(
         if _tblk:
             _trusted_used = list(_qctx.extras.get("trusted_used") or [])
         _cblk = _qctx.text("corrections")
+        # The accepted examples (`tools/prior_analyses.accepted_examples`): shown to a model that writes or completes
+        # the statement, and cited on the receipt only then — a statement the platform compiled followed no example.
+        _xblk = _qctx.text("sql_examples")
+        _examples_used: list = list(_qctx.extras.get("examples_used") or []) if _xblk else []
+        # ── A person's correction is APPLIED, on every path (2026-12-09) ─────────────────────────────────────────
+        # The audit: 👎 "exclude Cancelled items from the denominator", the same question again — and the same SQL and
+        # figure, under a receipt that read "Applied… resolved by verdict". A correction reached a model only on the
+        # last-resort branch; a statement the platform compiled (an approved metric, an object query, a typed query)
+        # never saw it. Now the standing corrections that are ABOUT this question (`feedback.priors`) are applied to
+        # whatever statement answers it: a compiled statement is handed to the writer with the correction, and the
+        # answer says — beside its figure and on its receipt — that it follows a person's correction and not the
+        # approved definition as it stands. "Applied" is said only when the statement changed.
+        _corr: list[dict] = []
+        try:
+            from pramanyx.custom_agents.context import current_agent as _corr_agent
+            from pramanyx.feedback.priors import matched_corrections as _matched_corrections
+            _ca = _corr_agent()
+            for _cq in dict.fromkeys([_persist_q, question]):
+                _corr = _matched_corrections(_cq, connection_id, agent_id=_ca.id if _ca is not None else "")
+                if _corr:
+                    break
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "the corrections about this question could not be read; the answer is written without them",
+                     counter="chat.corrections_matched", conn_id=connection_id)
+            _corr = []
 
         # ── Ground-first resolution (flag `ask.resolve_first`) ────────────────
         # Decide ONCE, deterministically, whether this is answerable as asked —
@@ -2847,7 +3040,7 @@ def _answer_core(
                 _steering,
                 (_resolution.prompt_constraints if _resolution is not None else "") or "",
                 _approved_named(question, connection_id, canvas_scope_eff_schema),
-                (_tblk or "").strip(), (_cblk or "").strip(),
+                (_tblk or "").strip(), (_cblk or "").strip(), (_xblk or "").strip(),
                 ("TABLES (the ones the question is about — nothing else may be read):\n" + _lr_schema) if _lr_schema else "",
                 history_section.strip(),
                 (f"WHY NOT ONE OBJECT QUERY: {_typed.unanswerable or _typed.refused}" if _typed is not None and
@@ -2864,7 +3057,30 @@ def _answer_core(
                 _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
                 _reading.request(question, schema_tables=_tables_schema(_full_schema, _read_tables)
                                  if _read_tables else ""),
+                (_xblk or "").strip(),
                 history_section.strip()) if x)
+        # A correction about this question and a statement the platform compiled: the writer is handed both, and
+        # applies the one to the other (`prompts.correcting_sql_system`). `_statement` is what "applied" is judged
+        # against afterwards — the statement as it stood before the correction.
+        _statement = (_reading.sql if _reading is not None
+                      else _typed.sql if (_typed is not None and _typed.compiled) else "")
+        _correcting = bool(_corr and (_statement or "").strip())
+        if _correcting:
+            from pramanyx.agent.prompts import correcting_sql_system as _correcting_system
+            from pramanyx.feedback.priors import correction_request as _correction_request
+            from pramanyx.tools.schema import table_blocks as _tables_schema_c
+            _c_tables = _reading_tables(_reading if _reading is not None else _SqlOnly(_statement), _full_schema)
+            _c_caption = (_reading.caption if _reading is not None else _typed.caption) or "the question"
+            _c_left = list(getattr(_reading, "leftover", None) or []) if _reading is not None else []
+            _sql_system = _correcting_system()
+            _sql_request = "\n\n".join(x for x in (
+                _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
+                ("THE PLATFORM'S STATEMENT — compiled from this organisation's own definitions. It answers: "
+                 + _c_caption + ".\n" + _statement.strip()),
+                ("THE QUESTION ALSO ASKS (words the statement does not cover yet): " + ", ".join(_c_left)) if _c_left else "",
+                _correction_request(_corr),
+                ("TABLES (the ones the statement reads):\n" + _tables_schema_c(_full_schema, _c_tables)) if _c_tables else "",
+                f"QUESTION: {question}") if x)
         import queue as _hq_mod
         import threading as _hthreading
         import time as _htime
@@ -2875,7 +3091,21 @@ def _answer_core(
             # complete_streaming falls back to blocking complete() on any streaming failure,
             # so "exc" only means BOTH paths failed — re-raised below, exactly as today.
             try:
-                if _reading is not None and _reading.complete:
+                if _correcting and _deadline.skip("a recorded correction was not applied: the platform's statement "
+                                                  "was given as it stands"):
+                    _cr, _ct = _reading, _typed
+                    _hl_result["ans"] = _ChatAnswer(
+                        sql=_statement, headline=(_cr.caption if _cr is not None else _ct.caption),
+                        chart_type=(_cr.chart_type if _cr is not None else _ct.chart_type),
+                        intent=f"You want to see {(_cr.caption if _cr is not None else _ct.caption)}.",
+                        approach=list((_cr.steps if _cr is not None else _ct.steps)))
+                    _hl_result["as_is"] = True
+                elif _correcting:
+                    _hl_result["ans"] = get_provider("coder").complete_streaming(
+                        system=_sql_system, user=_sql_request, response_model=_ChatAnswer,
+                        text_field="headline", on_text=_hl_q.put,
+                    )
+                elif _reading is not None and _reading.complete:
                     # complete: the platform's statement IS the query; no SQL is written. The narrator writes the
                     # sentence once the rows are in.
                     _hl_result["ans"] = _ChatAnswer(sql=_reading.sql, headline=_reading.caption,
@@ -2984,17 +3214,63 @@ def _answer_core(
         # whatever the model wrote; the model only says what it found (2026-11-26, the user: a governed definition was
         # "only a hint" — "the basis of grounding that we claim"). A question that cuts or conditions it stays the model's,
         # started from the definition, and the receipt says whether it kept it.
-        _platform_ran = bool(_reading is not None and (_reading.complete or _hl_result.get("as_is")))
+        _platform_ran = bool(_reading is not None and ((_reading.complete and not _correcting)
+                                                       or _hl_result.get("as_is")))
+        # What became of the corrections about this question — judged on the statement, never on the match:
+        #   applied      the platform's statement was CHANGED by the writer that was handed the correction;
+        #   not_applied  it came back unchanged (or there was no time to hand it over);
+        #   given        no platform statement existed — the writer wrote from scratch with the correction in view,
+        #                and what it wrote is not the statement that was judged wrong.
+        # Read again just before the receipt is written, on the statement that finally ran (`_correction_state`).
+        from pramanyx.tools.prior_analyses import same_query as _same_q
+
+        def _correction_state(statement: str) -> str:
+            if not _corr:
+                return ""
+            if _correcting:
+                return ("applied" if not _hl_result.get("as_is") and _same_q(statement) != _same_q(_statement)
+                        else "not_applied")
+            _judged = {_same_q(c.get("sql_source") or "") for c in _corr if (c.get("sql_source") or "").strip()}
+            return "not_applied" if _same_q(statement) in _judged else "given"
+        _corrected = _correction_state(final_sql) == "applied"
+        if _corrected:
+            emit("sql", {"sql": final_sql})
         if _reading is not None:
             _receipt({"guard": "structured_reading",
-                      "action": "compiled" if _reading.complete else "as_it_stands" if _hl_result.get("as_is")
+                      "action": "corrected_by_a_person" if _corrected
+                      else "compiled" if (_reading.complete and not _correcting) or (_correcting and not _hl_result.get("as_is"))
+                      else "as_it_stands" if _hl_result.get("as_is")
                       else "completed_by_model",
                       "detail": (f"{_reading.caption}: compiled by the platform from its "
                                  f"{'metric engine' if _reading.source == 'metric' else 'objects'}"
                                  + ("" if _reading.complete else
                                     "; the model added: " + ", ".join(_reading.leftover)))})
+        # ── Unit premise (2026-12-08) — a unit the question asserts is tested before it is obeyed ──────────────
+        # "sale_price is stored in cents, so divide it by 100" answered $13,568.30 for $1,356,830.33 under a signed
+        # receipt. A statement that divides a stored amount by 100 or 1000 makes a claim the column's own values decide
+        # (`sql/unit_scale`): disproved, the division is removed and said; not disproved, it is kept and said. On every
+        # statement — the platform's own, a model's completion of it, a model's from scratch.
+        _unit_said: list[str] = []
+        try:
+            from pramanyx.sql.unit_scale import guard as _unit_guard
+            from pramanyx.tools.profile_cache import column_profile as _column_profile
+            _unit = _unit_guard(final_sql, _persist_q or question, db, connection_id, dialect=db.dialect,
+                                profile_of=_column_profile)
+            if _unit is not None and _unit.action:
+                if _unit.action == "removed":
+                    final_sql = _unit.sql
+                    emit("sql", {"sql": final_sql})
+                _receipt(_unit.receipt())
+                _rcpt["unit_premise"] = _unit.action
+                _unit_said.append(_unit.said)
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "the unit-premise guard is fail-open; the statement runs as written",
+                     counter="chat.unit_premise", conn_id=connection_id)
         if _governed is not None:
-            if _governed.plain and not _governed.adopted_by(final_sql):
+            # …unless a person's correction changed it: that is the reading this answer states, and the metric's own
+            # statement put back over it would be the correction cited and not obeyed (2026-12-09)
+            if _governed.plain and not _governed.adopted_by(final_sql) and not _corrected:
                 final_sql, _platform_ran = _governed.sql, True
                 emit("sql", {"sql": final_sql})
             _governed_frame = {**_governed.frame(final_sql), "ran_by": "platform" if _platform_ran else "model"}
@@ -3156,6 +3432,7 @@ def _answer_core(
         # The filter value-domain guard runs AFTER the pre-flight below, on the statement that will run (see there).
         _filter_fix_hint = ""
         _unchecked_caveats: list[str] = []   # GM-4 — what a guard here could not check, said on the result
+        _unchecked_caveats.extend(_unit_said)    # the unit-premise guard's sentence, beside the figure
         _frun = None                         # the filter guard's run over the statement that runs
 
         # ── Breakdown-grain guard — "top product CATEGORIES" grouped by product_id ──
@@ -3350,34 +3627,43 @@ def _answer_core(
         # A metric's "never this" examples (`wrong_usage_examples`) are a check, not only prompt text: a statement that
         # computes a named metric through a form its owners warned against is repaired once, and said when it still
         # does (the grounding audit, 2026-11-26: it was labelled "drift" on the receipt and published).
+        # Said as WHICH warning, in the owners' own words — never "a form its owners warned against" alone (audit
+        # 2026-12-08: that sentence stood on the approved form itself). Judged among every metric the question names,
+        # so the one its words name most specifically is the one judged (`enforcement.targeted_names`), and a statement
+        # a person's correction rewrote is never repaired away from that correction: it is the reading they asked for,
+        # said by its own chip, and only a warning it really reads is said beside it.
         if not _platform_ran:
             try:
-                from pramanyx.semantic.enforcement import check_metric_enforcement
+                from pramanyx.semantic.enforcement import warned_form_said, warned_forms
                 from pramanyx.semantic.metrics import metrics_named_in
-                _warned = [m for m in metrics_named_in(_persist_q or question, connection_id)
-                           if getattr(m, "wrong_usage_examples", None)]
+                _named_m = metrics_named_in(_persist_q or question, connection_id)
+                _warned = [m for m in _named_m if getattr(m, "wrong_usage_examples", None)]
 
                 def _warned_forms(statement: str) -> list:
-                    return [v for v in check_metric_enforcement(_persist_q or question, statement, _warned)
-                            if v["status"] == "drift" and "non-governed form" in str(v.get("detail") or "")]
+                    return warned_forms(_persist_q or question, statement, _named_m)
+
+                def _form_said(verdicts: list) -> str:
+                    return warned_form_said(verdicts, _named_m)
                 _bad = _warned_forms(final_sql) if _warned else []
-                if _bad and _deadline.skip("a repair of a metric written in a form its owners warned against"):
-                    _unchecked_caveats.append("a metric is computed in a form its owners warned against")
+                if _bad and (_corrected or _deadline.skip("a repair of a metric written in a form its owners warned against")):
+                    _receipt({"guard": "warned_form", "action": "flagged", "before": final_sql,
+                              "detail": (_form_said(_bad) + (" (the statement follows a person's correction, so it is "
+                                                             "not repaired away from it)" if _corrected else ""))[:1200]})
+                    _unchecked_caveats.append(_form_said(_bad))
                 elif _bad:
                     _checked.append("warned-form")
                     _why_form = "; ".join(
-                        f"{v['metric']} {v['detail']} — its owners wrote never: "
-                        + " / ".join(next((m.wrong_usage_examples for m in _warned if m.name == v["metric"]), []))[:300]
-                        + f". Its formula: {v['formula'][:300]}" for v in _bad)
+                        f"{v['metric']} {v['detail']} — its owners wrote never: {v['warning']}"
+                        f". Its formula: {v['formula'][:300]}" for v in _bad)
                     _form_fix = SqlWriter(db, schema_str=_repair_schema).fix(final_sql, _why_form, hint=_why_form, max_retries=1)
                     if _form_fix.ok and not _warned_forms(_form_fix.sql):
                         _receipt({"guard": "warned_form", "action": "rewrote_sql", "before": final_sql,
-                                  "after": _form_fix.sql, "detail": _why_form[:400]})
+                                  "after": _form_fix.sql, "detail": _why_form[:1200]})
                         final_sql = _form_fix.sql
                         _checked.append("repaired:warned-form")
                     else:
-                        _receipt({"guard": "warned_form", "action": "flagged", "before": final_sql, "detail": _why_form[:400]})
-                        _unchecked_caveats.append(f"a metric is computed in a form its owners warned against: {_why_form[:300]}")
+                        _receipt({"guard": "warned_form", "action": "flagged", "before": final_sql, "detail": _why_form[:1200]})
+                        _unchecked_caveats.append(_form_said(_warned_forms(final_sql) or _bad))
             except Exception as exc:
                 from pramanyx.kernel.errors import tolerate
                 tolerate(exc, "the warned-form check is fail-open; the statement executes as written",
@@ -3420,17 +3706,28 @@ def _answer_core(
                             or _ratio_fix_hint or _chasm_fix_hint)
         # Not on a statement the platform compiled for every word of the question: it is the organisation's own
         # definitions, and a model second-guessing them is the doubt the user refused ("This may not be right").
-        if final_sql and not _other_fired and (result.rows or []) and not _platform_ran \
+        # …nor on one a person's correction changed: the check reads the approved definition, would find the
+        # correction's change "wrong", and its repair would undo what the person asked for.
+        if final_sql and not _other_fired and (result.rows or []) and not _platform_ran and not _corrected \
                 and not _deadline.skip("the semantic check of the statement against the question"):
             try:
                 from pramanyx.sql.inspect import inspect as _inspect_sql
                 # the schema the writer was given (the question's slice), not the whole warehouse (2026-11-30, lean prompts)
+                # a unit premise the data disproved is settled, and the check is told so: asked without it, it read the
+                # question's "divide by 100", found no division, and its repair put the division back (2026-12-08)
+                _unit_settled = _rcpt.get("unit_premise") == "removed"
                 _ir = _inspect_sql(question, final_sql, result.columns, result.rows, schema=_repair_schema,
-                                   declared=_declared_for_check(question, connection_id, _governed,
-                                                                canvas_scope_eff_schema))
+                                   dialect=db.dialect, declared=(_declared_for_check(question, connection_id, _governed,
+                                                                 canvas_scope_eff_schema)
+                                             + ("\n\nUNIT CHECK — SETTLED BY THE DATA, not open to doubt: "
+                                                + " ".join(_unit_said) + " A statement that does not divide is right."
+                                                if _unit_settled else "")))
                 _checked.append("inspect")
-                if not _ir.valid and _ir.issues:
-                    _inspect_issues = list(_ir.issues)
+                _found = [i for i in (_ir.issues or [])
+                          if not (_unit_settled and re.search(r"\bcents?\b|\bdivi[ds]\w*|/\s*100\b|\bby 100\b|minor unit",
+                                                              str(i), re.I))]
+                if not _ir.valid and _found:
+                    _inspect_issues = list(_found)
                     _inspect_fix_hint = "; ".join(_ir.issues) + (f" — to fix: {_ir.suggested_fix}" if _ir.suggested_fix
                                                                  else "")
             except Exception as exc:
@@ -3444,7 +3741,7 @@ def _answer_core(
         # on a heuristic's word: the word checks are for statements a model wrote. LuxExperience, 2026-11-30: the
         # column check fired on the approved "Gross Profit per Order" statement, and its repair returned one row per order
         # in its place. An execution error still repairs.
-        if (_platform_ran or (_typed is not None and _typed.compiled)) and not result.error:
+        if (_platform_ran or (_typed is not None and _typed.compiled) or _corrected) and not result.error:
             _held = [n for n, h in (("columns", _semantic_fix_hint), ("fan-out", _fanout_fix_hint), ("scope", _scope_fix_hint),
                                     ("filters", _filter_fix_hint), ("grain", _grain_fix_hint), ("id arithmetic", _idmath_fix_hint),
                                     ("ratio", _ratio_fix_hint), ("chasm", _chasm_fix_hint), ("result shape", _shape_fix_hint),
@@ -3511,8 +3808,11 @@ def _answer_core(
                 _receipt({"guard": "time_limit", "action": "kept_original",
                           "detail": "the time for this answer was spent, so the statement that ran was not repaired; "
                                     + "what objected to it: " + ", ".join(_objected)})
+                # each in words that stand alone: the chip shows a caveat's first clause, and "not repaired in time"
+                # alone did not say what was not (2026-12-10)
                 _unchecked_caveats.extend(
-                    [f"not repaired in time — {_n}" for _n in _objected if _n not in ("the query failed", "no rows")])
+                    [f"The {_n if _n.endswith('check') else _n + ' check'}'s objection was not repaired in time"
+                     for _n in _objected if _n not in ("the query failed", "no rows")])
         if (result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint
                 or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint or _chasm_fix_hint
                 or _inspect_fix_hint) and not _repair_cut:
@@ -3568,7 +3868,8 @@ def _answer_core(
                                                                      or not _inspect_settles(question, fix.sql, retry,
                                                                                              schema, _governed,
                                                                                              connection_id,
-                                                                                             canvas_scope_eff_schema)):
+                                                                                             canvas_scope_eff_schema,
+                                                                                             db.dialect)):
                         # the check's finding was not settled by the repair: the original stands, said below as a fact
                         _receipt({"guard": "repair_recheck", "action": "kept_original",
                                   "detail": "the semantic check still found the repair wrong, so the original stands",
@@ -3608,6 +3909,70 @@ def _answer_core(
                             for _c in _checked])
         if _governed is not None and _governed.quality:
             _unchecked_caveats.extend(f"{_governed.label}: {q}" for q in _governed.quality)
+        # The unit premise again, on the statement that ANSWERS: a repair after the first run writes fresh SQL and can
+        # bring the division back (the proof run, 2026-12-08: the guard removed it, the figure read 1.3M, and a repair
+        # then re-ran it divided — 13.4K). Tested once more here; a division the data disproves is removed and the
+        # statement run again, so the rows shown are never the divided ones.
+        if not result.error:
+            try:
+                from pramanyx.sql.unit_scale import guard as _unit_guard
+                from pramanyx.tools.profile_cache import column_profile as _column_profile
+                _unit_again = _unit_guard(final_sql, _persist_q or question, db, connection_id, dialect=db.dialect,
+                                          profile_of=_column_profile)
+                if _unit_again is not None and _unit_again.action == "removed":
+                    _undivided = _execute_chat_sql(db, _unit_again.sql, label="chat-unit")
+                    if not _undivided.error:
+                        _undivided.caveats = list(result.caveats or [])
+                        _add_doors(_undivided, list(getattr(result, "doors", None) or []))
+                        final_sql, result = _unit_again.sql, _undivided
+                        emit("sql", {"sql": final_sql})
+                        _receipt(_unit_again.receipt())
+                        _rcpt["unit_premise"] = "removed"
+                        _unit_said.append(_unit_again.said)
+                        _unchecked_caveats.append(_unit_again.said)
+                elif _unit_again is not None and _unit_again.action and not _unit_said:
+                    _receipt(_unit_again.receipt())
+                    _rcpt["unit_premise"] = _unit_again.action
+                    _unit_said.append(_unit_again.said)
+                    _unchecked_caveats.append(_unit_again.said)
+            except Exception as exc:
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "the unit-premise re-check is fail-open; the result stands as it came back",
+                         counter="chat.unit_premise", conn_id=connection_id)
+        # Text the model wrote into its own statement ('… are provisional.' AS note) is not data (`sql/authored_text`,
+        # 2026-12-08): out of the rows before the headline, the narrator or a reader meets them, and said.
+        if not result.error and not _platform_ran:
+            try:
+                from pramanyx.sql import authored_text as _authored
+                _wrote = _authored.authored_columns(final_sql, db.dialect)
+                _kept_cols, _kept_rows = _authored.without(list(result.columns or []), list(result.rows or []), _wrote)
+                if _wrote and len(_kept_cols) < len(result.columns or []):
+                    result.columns, result.rows = _kept_cols, _kept_rows
+                    _receipt({"guard": "authored_text", "action": "removed_column", "detail": _authored.said(_wrote)})
+                    _unchecked_caveats.append(_authored.said(_wrote))
+            except Exception as exc:
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "the authored-text check is fail-open; the rows stand as they came back",
+                         counter="chat.authored_text", conn_id=connection_id)
+        # An answer with nothing in it says why (`answer/empty_period`, 2026-12-08): "revenue yesterday" read NULL at
+        # every door when the source's latest day was the day before; an approved metric whose filter matches nothing
+        # read NULL under "measured". The sentence is the answer; the empty cell is not shown as one.
+        _empty_said = None
+        if not result.error:
+            try:
+                from pramanyx.answer import empty_period as _empty
+                _empty_said = _empty.explain(
+                    db, final_sql, list(result.columns or []), list(result.rows or []), dialect=db.dialect,
+                    label=(_governed.label if _governed is not None else ""),
+                    filters=(list(_governed.filters) if _governed is not None else None),
+                    figure=lambda col, v: f"{_humanize_col(col)} {_fmt_value(col, v)}")
+                if _empty_said is not None:
+                    result.rows, result.row_count = [], 0
+                    _receipt(_empty_said.receipt())
+            except Exception as exc:
+                from pramanyx.kernel.errors import tolerate
+                tolerate(exc, "the empty-result sentence is best-effort; the result is shown as it came back",
+                         counter="chat.empty_period", conn_id=connection_id)
         # A finding the repair could not settle is said as what the answer counts — a fact beside the figures, never a
         # doubt ("This may not be right") over them.
         if _inspect_issues and not _inspect_settled:
@@ -3626,6 +3991,36 @@ def _answer_core(
             _receipt({"guard": "answer_caveats", "action": "caveated",
                       "detail": "; ".join(dict.fromkeys(_unchecked_caveats))[:1500],
                       "caveats": list(dict.fromkeys(_unchecked_caveats))})
+        # The correction, said beside the figure — on the statement that finally ran (a repair may have rewritten it).
+        _corr_out: list[dict] = []
+        _corr_said: list[str] = []
+        if _corr:
+            _cstate = _correction_state(final_sql)
+            _clabel = _governed.label if _governed is not None else ""
+            for _c in _corr:
+                _cwho = str(_c.get("judged_by") or "").removeprefix("user:") or "a person"
+                _cwhen = str(_c.get("created_at") or "")[:10]
+                _cnote = " ".join(str(_c.get("note") or "").split())[:300] or "a corrected query"
+                _corr_out.append({"id": _c.get("id"), "note": (_c.get("note") or "").strip(), "by": _cwho,
+                                  "at": _cwhen, "state": _cstate})
+                _csaid = (
+                    (f"A correction was applied: “{_cnote}” (recorded by {_cwho} on {_cwhen}). This figure follows it"
+                     + (f", so it is not {_clabel}'s approved definition as it stands — to make it the definition, "
+                        f"change the metric" if _clabel else "")
+                     + ". Whoever recorded it can withdraw it under Memory › Yours.")
+                    if _cstate == "applied" else
+                    (f"A correction matches this question — “{_cnote}” (recorded by {_cwho} on {_cwhen}) — and was "
+                     "NOT applied: the statement is unchanged.")
+                    if _cstate == "not_applied" else
+                    (f"Written with a correction in view: “{_cnote}” (recorded by {_cwho} on {_cwhen}); withdraw it "
+                     "under Memory › Yours."))
+                result.caveats = list(dict.fromkeys([*(getattr(result, "caveats", None) or []), _csaid]))
+                _corr_said.append(_csaid)
+            # the reader sees it with the answer (the envelope's caveats are the receipts' own), not only the receipt
+            _receipt({"guard": "correction", "action": _cstate, "caveats": list(_corr_said),
+                      "detail": "; ".join(f"verdict {c['id']}: {c['note'][:200]}" for c in _corr_out)[:600],
+                      **({"before": _statement[:2000], "after": final_sql[:2000]} if _cstate == "applied" else {})})
+            _rcpt["correction"] = _cstate
         # A filter finding still on the statement that answers — one no repair cleared, or a novel literal, which
         # is never repaired — is said beside the number, as the shared executor says it.
         if _frun is not None and _frun.findings:
@@ -3635,10 +4030,10 @@ def _answer_core(
                       "caveats": _filter_said})   # beside the number on the screen too, not only on the stored receipt
         # Arc ED, ED-1 — what the reader's access policy did to the read that answers (narrowed it, or refused it) is
         # said on the reader's answer, not only to the model in `caveats`: the conversation's `run_sql` receipt.
-        from pramanyx.agent.converse_tools import policy_receipt as _policy_receipt
-        _policy = _policy_receipt(result)
-        if _policy is not None:
-            _receipt(_policy)
+        from pramanyx.agent.converse_tools import masking_receipt as _masking_receipt, policy_receipt as _policy_receipt
+        for _policy in (_policy_receipt(result), _masking_receipt(result)):   # R14b: what was masked, said too
+            if _policy is not None:
+                _receipt(_policy)
 
         if result.error:
             from pramanyx.agent.escalate import assess_escalation
@@ -3673,7 +4068,9 @@ def _answer_core(
             # A headline is a finding, and there is none: the rows are not what was asked for. The answer says that
             # where the finding would be, and why beside it (the `inspect_warning` below).
             _grounded_headline = NOT_AS_ASKED_HEADLINE
-        _rcpt["grounded"] = (_grounded_headline or "") != (answer.headline or "")
+        if _empty_said is not None:
+            _grounded_headline = _empty_said.sentence      # the sentence is the answer; no figure is claimed
+        _rcpt["grounded"] = (_grounded_headline or "") != (answer.headline or "") and _empty_said is None
         if _rcpt["grounded"]:
             _receipt({
                 "guard": "headline_grounding", "action": "rewrote_headline",
@@ -3790,6 +4187,10 @@ def _answer_core(
                 _fmt = format_for(connection_id, f"metric:{_governed.metric}")
                 _fmt_unit = (f"currency:{_fmt.currency}" if _fmt and _fmt.format == "currency" and _fmt.currency
                              else "percent" if _fmt and _fmt.format == "percent" else "")
+                if not _fmt_unit:
+                    _col = (result.columns or []).index(_governed.metric)
+                    _fmt_unit = _declared_share_unit(connection_id, canvas_scope_eff_schema, _governed.metric,
+                                                     [r[_col] for r in (result.rows or []) if _col < len(r)])
                 if _fmt_unit:
                     _units = {**(_units or {}), _governed.metric: _fmt_unit}
             except Exception as _fmt_exc:
@@ -3797,12 +4198,21 @@ def _answer_core(
                 tolerate(_fmt_exc, "the metric's format could not be read; its column is unlabelled",
                          counter="chat.metric_format", conn_id=connection_id)
         _cur_codes = {str(u).split(":", 1)[1] for u in (_units or {}).values() if str(u).startswith("currency:")}
+        _currency_said = _not_converted_said(question, _qctx.text("person_memory"), _cur_codes)
+        if _currency_said:
+            # Audit R11 (2026-12-10): a figure is never relabelled into a currency it is not in. When the question, the
+            # person's own remembered preference ("show revenue in EUR") or the organisation's reporting currency asks
+            # for another, the answer says which currency it is in and that no rate is set — instead of silence.
+            result.caveats = list(dict.fromkeys([*(result.caveats or []), _currency_said]))
+            _receipt({"guard": "currency", "action": "said_not_converted", "detail": _currency_said,
+                      "caveats": [_currency_said]})
         if _units:
             answer.chart_config = {**(answer.chart_config or {}), "column_units": _units}
         # `doors` rides the frame that says the statement ran (GM-3); the web reads `columns` alone from it.
         emit("columns", {"columns": result.columns, "doors": list(result.doors or [])})
         emit("rows", {"rows": result.rows[:10000]})
-        _grounded_headline = sign_money(_apply_currency(written_figures(_grounded_headline), _cur_sym, _cur_codes),
+        _grounded_headline = sign_money(_apply_currency(written_figures(_as_read(
+            _grounded_headline, result.columns or [], result.rows or [])), _cur_sym, _cur_codes),
                                         result.columns or [], result.rows or [], _units)
         emit("headline", {"headline": _grounded_headline})
         if _not_as_asked is not None:
@@ -3878,6 +4288,9 @@ def _answer_core(
                 _guards.append(("flagged", "guard:measure_grain", "a measure may be summed at the wrong grain (per-unit vs per-line); caveated inline"))
             if _rcpt.get("id_arithmetic"):
                 _guards.append(("flagged", "guard:id_arithmetic", "a measure was multiplied by an id/key column; magnitude caveated inline"))
+            if _rcpt.get("unit_premise"):
+                _guards.append(("validated_by" if _rcpt["unit_premise"] == "removed" else "flagged",
+                                "guard:unit_premise", "; ".join(_unit_said)[:600]))
             if _rcpt.get("assumed"):
                 # The user's own "answer anyway" — a DISCLOSED assumption, recorded on
                 # the receipt so the reader can see what the answer rests on.
@@ -3891,6 +4304,16 @@ def _answer_core(
                                 "the question was under-specified (no explicit metric/time window); answered with a default reading — refine for a different cut"))
             for _tq in (_trusted_used or []):
                 _guards.append(("trusted", f"query:{(_tq.get('question') or '')[:60]}", _tq.get('note')))
+            # the accepted examples the writer was shown — only when a model wrote or completed the statement
+            _model_wrote = not _platform_ran and not (_typed is not None and _typed.compiled and not _correcting)
+            for _ex in (_examples_used if _model_wrote and not _correcting else []):
+                _exq = " ".join(str(_ex.get("question") or "").split())
+                _guards.append(("example", "answer:" + (_exq if len(_exq) <= 160 else _exq[:157].rsplit(" ", 1)[0] + "…"),
+                                f"{_ex.get('why') or ''} (answer {_ex.get('inv_id')}, verdict {_ex.get('verdict_id')})"))
+            if _rcpt.get("correction"):
+                _guards.append(("validated_by" if _rcpt["correction"] == "applied" else "flagged", "guard:correction",
+                                CORRECTION_STATE_SAID.get(_rcpt["correction"], "")
+                                + ": " + "; ".join(c["note"][:200] for c in _corr_out)[:500]))
             # A1b — what the answer tried: each statement it replaced (or would not), kept on its receipt
             from pramanyx.trust.answer_tried import tried as _tried_of
             _tried = _tried_of(receipts)
@@ -3902,6 +4325,7 @@ def _answer_core(
                 payload_extra={**answer_chart_payload(
                     answer.chart_type, answer.chart_config, len(result.rows), _cx.tier),
                     **({"tried": _tried} if _tried else {}),
+                    **({"corrections": _corr_out} if _corr_out else {}),
                     # what the result says about itself (a guard that could not check, provisional days, a warned form)
                     # — on the receipt, not only on the screen (the audit, 2026-11-27: caveats empty on 230 of 230)
                     **({"caveats": list(result.caveats)} if getattr(result, "caveats", None) else {})},
@@ -3914,7 +4338,7 @@ def _answer_core(
             # public receipt (GET /receipt/{id}) — one contract across every answer mode.
             if _receipts.get("receipt_id"):
                 _receipt_id = _receipts["receipt_id"]
-                emit("receipt_id", {"receipt_id": _receipt_id})
+                emit("receipt_id", receipt_frame(_receipts))
 
             # Self-improving loop: notice ontology gaps from this real query (e.g. a
             # currency measure aggregated with no canonical metric covering it) and
@@ -4108,7 +4532,8 @@ def _answer_core(
             # state a figure it has not seen. Kept only when every figure in it is in the rows (`_narrated_title`); the
             # cautions the guards wrote onto the headline ride on after it, so nothing they said is lost. Not over a
             # verdict the platform checked (not as asked) or a claim a guard qualified in place.
-            _held_back = _not_as_asked is not None or bool(_rcpt.get("narration_inversion"))
+            _held_back = (_not_as_asked is not None or bool(_rcpt.get("narration_inversion"))
+                          or _empty_said is not None)
             _titled = "" if (_held_back or _pa is None) else \
                 _narrated_title(_pa.headline, result.columns, result.rows, final_sql or "")
             _captions = {c for c in (getattr(_reading, "caption", ""), getattr(_typed, "caption", "")) if c}
@@ -4118,10 +4543,30 @@ def _answer_core(
                 # in its place (LuxExperience, 2026-11-30: "Gross Profit per Order … (from … up to …)"; theLook,
                 # 2026-12-02, the model plan's quota spent: "Count: 10,089")
                 _what = (answer.headline or "") if (_was_caption or not re.search(r"\d", answer.headline or "")) else ""
-                _titled = _figure_sentence(_what, result.columns or [], result.rows or [])
+                _titled = _figure_sentence(_what, result.columns or [], result.rows or [], question=question)
+                if _titled:
+                    # the sentence is the platform's, so what the narrator would have said of a provisional period is
+                    # said here — beside it, as its own caveat, never inside it
+                    try:
+                        from pramanyx.agent.sql_context import learned_settle_days as _settle_days
+                        from pramanyx.answer.empty_period import period_of as _period_of
+                        from datetime import timedelta as _td
+                        from pramanyx.kernel.clock import person_clock as _pclock, provisional_caveat as _prov_caveat
+                        _counted = _period_of(final_sql or "", db.dialect)
+                        _prov = _prov_caveat(_counted.end - _td(days=1) if _counted else None,
+                                             _settle_days(connection_id), _pclock())
+                        if _prov:
+                            _receipt({"guard": "answer_caveats", "action": "caveated", "detail": _prov,
+                                      "caveats": [_prov]})
+                    except Exception as exc:
+                        from pramanyx.kernel.errors import tolerate
+                        tolerate(exc, "the provisional-period caveat is best-effort; the sentence stands",
+                                 counter="chat.provisional_caveat", conn_id=connection_id)
             if _titled:
                 # as each guard appends its caution: the sentence without its full stop, then the tail
                 _tail = _caution_tail(_grounded_headline)
+                # a rate as its percent, a bucket's timestamp as its period (`answer.written.as_read`, 2026-12-08)
+                _titled = _as_read(_titled, result.columns or [], result.rows or [])
                 _titled = written_figures(_titled)    # "2850890.61 EUR" → "2,850,890.61 EUR" (LuxExperience, 2026-11-30)
                 _titled = sign_money(_titled, result.columns or [], result.rows or [], _units)
                 _grounded_headline = _apply_currency(_titled.rstrip(". ") if _tail else _titled, _cur_sym, _cur_codes) + _tail
@@ -4530,6 +4975,9 @@ async def _stream_converse(
                 # one's are kept, and offered under the turn's answer when the turn stood on that tool (below).
                 turn["followups"] = [str(q) for q in (_frame_payload.get("questions") or []) if str(q).strip()]
                 return
+            if (_frame_type == "guard_receipt" and _frame_payload.get("guard") == "unit_premise"
+                    and _frame_payload.get("action") == "rewrote_sql"):
+                turn["unit_premise"] = str(_frame_payload.get("caveat") or _frame_payload.get("detail") or "")
             if _frame_type in _CONVERSE_SUPPRESSED:
                 return
             if _frame_type == "sql":
@@ -4741,6 +5189,17 @@ async def _stream_converse(
                                    "before": answer[:500]})
             answer = ("I didn't reach an answer — I stopped while still working it out. What each step found is "
                       "above; asking again, or more narrowly, usually gets there.")
+        # A unit premise the data disproved this turn is not restated in the answer's own words (`sql/unit_scale`,
+        # 2026-12-08: the figure came back undivided with its caveat, and the prose still said "1,341,238.80 cents …
+        # requires dividing by 100").
+        if turn.get("unit_premise"):
+            from pramanyx.sql.unit_scale import without_the_premise
+            _plain = without_the_premise(answer, turn["unit_premise"])
+            if _plain != answer:
+                emit("guard_receipt", {"guard": "unit_premise", "action": "rewrote_headline",
+                                       "detail": "the answer's own words restated the unit the data disproved; "
+                                                 "those sentences were taken out", "before": answer[:500]})
+                answer = _plain
         # Every other number this turn shows the user came from a result set; until
         # now the sentence above them did not, and nothing compared the two. A model
         # that writes a plausible table the rows do not contain is the one failure the
@@ -5404,10 +5863,14 @@ async def _job_streamed_body(
     drove: list = []                       # `_drive` ran: the run ends its own row, stream and claim
     if session_id and isinstance(payload, dict) and payload.get("question"):
         try:
+            import datetime as _dt
+
             from pramanyx.db.history import person_now
             from pramanyx.org.context import current_org_id
             _RUNNING_TURNS[session_id] = {"question": str(payload.get("question") or ""), "kind": kind,
-                                          "person": person_now(), "org": current_org_id() or ""}
+                                          "person": person_now(), "org": current_org_id() or "",
+                                          "conn": str(conn_id or ""),
+                                          "began": _dt.datetime.now(_dt.timezone.utc).isoformat()}
         except Exception:  # noqa: BLE001 — a convenience for a page that comes back; the run does not need it
             logger.debug("could not note the running turn for %s", session_id, exc_info=True)
 
@@ -5524,6 +5987,7 @@ async def _job_streamed_body(
                 # Filed here, at the run's end, before the drainer is released: a reader still on the stream is handed
                 # the same envelope by the door, and one that left finds it on the run's row.
                 try:
+                    _name_the_model(envelope.folder)
                     env = envelope.folder.finish()
                     if env.has_answer:
                         envelope.filed = env.model_dump()
@@ -5930,8 +6394,14 @@ def _page_prose(focus, conn_id: str) -> str:
         return ""
     if told.get("error"):
         return f"## On screen\nThe reader asked from the Catalog, on the table `{focus.id}`, which this connection does not hold now."
-    return ("## On screen\nThe reader asked from the Catalog, on the table `" + str(told.get("table") or focus.id)
-            + "`. Its columns, as the `describe_table` tool returns them (do not call it again for this table):\n```json\n"
+    name = str(told.get("table") or focus.id)
+    # "This table", "these rows", a question that names no table: the one on screen. Told only its columns, the model
+    # answered "what share of the rows are cancelled?" asked on `orders` from `order_items`, which also has a status
+    # (the Apps audit's B6, 2026-12-10).
+    return ("## On screen\nThe reader asked from the Catalog, on the table `" + name + "`. A question that names no "
+            f"table — \"this table\", \"these rows\", or none at all — is about `{name}`: answer it from `{name}`, and "
+            "if it can only be answered from another table, say which and why. Its columns, as the `describe_table` tool "
+            "returns them (do not call it again for this table):\n```json\n"
             + json.dumps(told, ensure_ascii=False, default=str)[:6000] + "\n```")
 
 
@@ -6200,6 +6670,93 @@ def _already_running(under_way: dict) -> str:
                                     "already_running": one_run.said(under_way)})
 
 
+class _FromDocuments(BaseModel):
+    """What the documents answer of a question, as the model reads the passages it is given."""
+    held: bool = Field(description="true when the passages answer at least part of the question")
+    answer: str = Field(default="", description="the answer, from the passages only, naming the document each part "
+                                                 "comes from; a part they do not answer is said to be unanswered")
+    used: list[int] = Field(default_factory=list, description="the numbers of the passages the answer rests on")
+
+
+#: How the model is asked to answer from the documents. It reads nothing else, and says what they do not answer.
+DOCUMENTS_ANSWER_SYSTEM = (
+    "You answer a person's question from their organisation's own documents, quoted below as numbered passages. Use "
+    "only what the passages say — no outside knowledge and no guess. Answer each thing asked in a plain sentence or two, "
+    "and name the document it comes from by its title — never by the passage's number. Where the passages do not "
+    "answer a part of the question, say that the "
+    "documents do not say. Set held to false only when they answer none of it. List the passages you used.")
+
+
+def _documents_answer(question: str, conn_id: str) -> Optional[dict]:
+    """``{"answer", "cited": [passage…]}`` when the uploaded documents answer the question in so many words, else None
+    — no passage holds a word it asks about, or the model read the passages as not answering it (the question then goes
+    on as before). One model call, made only when a passage holds a word the question asks about."""
+    from pramanyx.knowledge.asked_of_documents import passages_holding
+    from pramanyx.llm.provider import get_provider
+
+    passages = passages_holding(question, conn_id or None)
+    if not passages:
+        return None
+    numbered = "\n\n".join(
+        f"[{i}] {p.get('title') or p.get('filename') or 'a document'} ({p.get('filename') or ''})\n{p.get('text') or ''}"
+        for i, p in enumerate(passages, 1))
+    try:
+        got = get_provider("narrator").complete(
+            system=DOCUMENTS_ANSWER_SYSTEM, user=f"QUESTION: {question}\n\nPASSAGES:\n\n{numbered}",
+            response_model=_FromDocuments)
+    except Exception as exc:  # noqa: BLE001 — unread, the question is answered as before, from the data
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the documents' answer could not be written; the question goes on to the data",
+                 counter="ask.documents_answer")
+        return None
+    answer = (got.answer or "").strip()
+    if not got.held or not answer:
+        return None
+    cited = [passages[i - 1] for i in dict.fromkeys(got.used or []) if 1 <= i <= len(passages)] or passages[:1]
+    return {"answer": answer, "cited": cited, "given": passages}
+
+
+async def _stream_documents_answer(req: "AskRequest", conn_id: str, found: dict) -> AsyncGenerator[str, None]:
+    """The answer the documents gave, as a turn of the conversation: said, saved, and its receipt names each document it
+    rests on (``document_cited``), which the answer's Sources open (`trust.lineage_edges.sources_from_lineage`)."""
+    from pramanyx.trust.answer_inputs import note_given, set_path, start_recording
+    start_recording()
+    for p in found["given"]:
+        note_given("document", str(p.get("doc_id") or ""), str(p.get("title") or p.get("filename") or ""))
+    set_path({"kind": "meaning", "depth": "quick", "engine": "documents",
+              "why": "the question asks what words mean, and the uploaded documents say", "door": req.surface or ""})
+    answer = found["answer"]
+    cited = {str(p.get("doc_id") or ""): str(p.get("title") or p.get("filename") or "") for p in found["cited"]}
+    yield _sse("mode", {"query_mode": "final_text"})
+    yield _sse("route", {"depth": "quick", "mode": "final_text", "tier": "simple", "body": "documents",
+                         "question_shape": "describe", "confidence": 1.0, "score": 0.0,
+                         "why": f"answered from {'the document' if len(cited) == 1 else 'the documents'}: "
+                                + ", ".join(n for n in cited.values() if n),
+                         "alternatives": [], "ambiguous": False, "forced": None, "downgraded_from": None})
+    yield _sse("headline", {"headline": answer})
+    inv = ""
+    try:
+        inv = await asyncio.to_thread(
+            lambda: save_chat_turn(question=req.question, connection_id=conn_id, headline=answer[:2000], sql="",
+                                   session_id=req.session_id or "", columns=[], rows=[], chart_type="none",
+                                   tables_used=[], intent="documents", approach=[], canvas_id=req.canvas_id,
+                                   purpose=req.purpose or ""))
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "ask: a documents answer's save is best-effort; the answer was already streamed",
+                 counter="ask.documents_save", conn_id=conn_id)
+    if inv:
+        written = await asyncio.to_thread(
+            lambda: _write_answer_receipt(
+                kind="chat_answer", natural_key=f"chat:{conn_id}:{inv}", question=req.question, sqls=[],
+                headline=answer, schema="", connection_id=conn_id, canvas_id=req.canvas_id or "",
+                guard_edges=[("document_cited", f"document:{d}", n or None) for d, n in cited.items() if d],
+                payload_extra={"answered_from": "documents"}))
+        if written.get("receipt_id"):
+            yield _sse("receipt_id", receipt_frame(written))
+    yield _sse("done", {"inv_id": inv, "has_receipt": False})
+
+
 async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> AsyncGenerator[str, None]:
     """The unified door: decide depth, emit the `route` receipt, then delegate to a body.
 
@@ -6222,6 +6779,34 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
     _part = await _briefing_part_for(req, conn_id)
     if _part is not None and _part.refused:
         yield _sse("error", _error_event(message=_part.refused, reason="not_held"))
+        return
+
+    # A source the question names that an answer here cannot read is said (`agent/source_scope`, 2026-12-08): "theLook
+    # vs LuxExperience", asked on theLook, was a chart of theLook alone under a two-source title. Before any model is
+    # asked, at every depth: the sentence says which source, why, and that nothing was compared.
+    try:
+        from pramanyx.agent.source_scope import said as _unreachable_said
+        _out_of_reach = await asyncio.to_thread(_unreachable_said, req.question, conn_id)
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "ask: the source-scope check is fail-open; the question is answered on its connection",
+                 counter="ask.source_scope", conn_id=conn_id)
+        _out_of_reach = ""
+    if _out_of_reach:
+        yield _sse("mode", {"query_mode": "final_text"})
+        yield _sse("guard_receipt", {"guard": "source_scope", "action": "not_answered", "detail": _out_of_reach})
+        yield _sse("headline", {"headline": _out_of_reach})
+        try:
+            _scope_inv = await asyncio.to_thread(
+                lambda: save_chat_turn(question=req.question, connection_id=conn_id, headline=_out_of_reach[:2000],
+                                       sql="", session_id=req.session_id or "", columns=[], rows=[], chart_type="none",
+                                       tables_used=[], intent="", approach=[], canvas_id=req.canvas_id))
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "ask: an out-of-reach turn's save is best-effort; the sentence was already streamed",
+                     counter="ask.source_scope_save", conn_id=conn_id)
+            _scope_inv = ""
+        yield _sse("done", {"inv_id": _scope_inv, "has_receipt": False})
         return
 
     # I4 — if this turn is the user ANSWERING a clarify (a reading chosen from the chips),
@@ -6255,6 +6840,20 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
             yield _sse("headline", {"headline": where_dashboards_are_made()})
             yield _sse("done", {})
             return
+
+    # A question about what a word means or what a rule says, that the uploaded documents answer in so many words, is
+    # answered from them — before the clarify gate asks what the word means and before any statement is written, at
+    # every depth and every door (R7b, 2026-12-09: a glossary in Documents defined "premium order"; Home and the Ask
+    # panel asked "What counts as premium?" and then said "the source documents are needed"). Its sources are the
+    # documents. A question for a figure goes on below, the documents handed to the answer.
+    if not req.insight_id and not req.seed_sql and not (req.seed_context or "").strip():
+        from pramanyx.knowledge.asked_of_documents import asks_a_meaning
+        if asks_a_meaning(req.question):
+            _from_docs = await asyncio.to_thread(_documents_answer, req.question, conn_id)
+            if _from_docs is not None:
+                async for _ev in _stream_documents_answer(req, conn_id, _from_docs):
+                    yield _ev
+                return
 
     # A door that cannot answer a question back (the coworker's tools, an agent's doors: `allow_clarify` false) is never
     # asked one — it answers, and says what it took a word to mean.
@@ -6508,16 +7107,35 @@ async def stream_with_envelope(
             yield event
     finally:
         _TURN_ENVELOPE.reset(token)
+    # The run's own duration rides with its envelope: the reader's "Completed in" is the run's, not how long a page
+    # happened to watch it (2026-12-10: "Completed in 177ms" over "Answered at the time limit (170 s of 120 s)").
     if turn.carried and turn.filed is not None:
-        yield _sse("envelope", {"envelope": turn.filed})      # what its job filed on the row, as filed
+        # what its job filed on the row, as filed
+        yield _sse("envelope", {"envelope": turn.filed, "took_ms": turn.took()})
         return
+    _name_the_model(folder)
     env = folder.finish()
     if not env.has_answer:
         return
     payload = env.model_dump()
-    yield _sse("envelope", {"envelope": payload})
+    yield _sse("envelope", {"envelope": payload, "took_ms": turn.took()})
     if not turn.carried:                  # a carried run's envelope is filed by its job, when the run ends
         await _file_envelope(turn, payload, env.provenance.investigation_id)
+
+
+def _name_the_model(folder: Any) -> None:
+    """Give the turn's envelope the model that answered, read at the turn's END. The receipt names it too, but a
+    receipt is written when the statement has run — before the words under it are written — so an answer whose
+    statement no model wrote (a governed reading) carried no model though one had written its sentence. No-op outside
+    a metered run, or when no call was answered."""
+    try:
+        from pramanyx.kernel import metering
+        who = metering.answered_by()
+        if who:
+            folder.feed("receipt_id", {"answered_by": who})
+    except Exception as exc:  # noqa: BLE001 — the envelope stands without it
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the model that answered could not be read for the envelope", counter="ask.envelope_model")
 
 
 @dataclass
@@ -6537,6 +7155,15 @@ class _TurnEnvelope:
     #: The envelope the job filed on the run's row — handed, as filed, to a reader still on the stream (a second fold
     #: would differ from it, by its time at least).
     filed: Optional[dict] = None
+    #: How long the run took, read once at its end: what the row keeps and what the stream says are one number.
+    took_ms: int = 0
+
+    def took(self) -> int:
+        """The run's duration in milliseconds, measured the first time it is asked — at the run's end."""
+        if not self.took_ms:
+            import time as _time
+            self.took_ms = max(1, int((_time.monotonic() - self.began) * 1000))
+        return self.took_ms
 
 
 _TURN_ENVELOPE: contextvars.ContextVar[Optional[_TurnEnvelope]] = contextvars.ContextVar(
@@ -6559,10 +7186,9 @@ async def _file_envelope(turn: _TurnEnvelope, payload: dict, inv_id: str) -> Non
     """File the folded envelope on the run's row (`attach_envelope`) and let the answer teach the few-shot memory."""
     if not inv_id:
         return
-    import time as _time
     try:
         from pramanyx.db.history import attach_envelope
-        took_ms = int((_time.monotonic() - turn.began) * 1000)
+        took_ms = turn.took()
         if await asyncio.to_thread(attach_envelope, inv_id, payload, said=turn.folder.said, asked=turn.question,
                                    took_ms=took_ms, steps=turn.folder.steps):
             _remember_answer(inv_id)
@@ -7130,31 +7756,82 @@ def answer_now_route(inv_id: str, request: Request):
 
 
 @router.get("/investigations")
-def get_investigations(limit: int = 50, workspace_id: str | None = None, mine: bool = False):
+def get_investigations(limit: int = 50, workspace_id: str | None = None, mine: bool = False, offset: int = 0,
+                       kind: str = "", q: str = "", status: str = ""):
     """Recent investigations/chats. When `workspace_id` is given, only those whose
     connection belongs to that workspace are returned (data-path tenancy). ``mine`` keeps the caller's own questions
     (2026-11-17: a person's own coworker lists theirs, not everyone's); on an install without sign-in there is one
-    person, and it changes nothing."""
+    person, and it changes nothing.
+
+    Pages over every run (R7b, 2026-12-09): ``offset`` with ``limit``, and ``kind`` / ``q`` / ``status`` narrow in the
+    store before the page is cut — a search reaches a run of any age, not the newest page. `GET /investigations/counts`
+    says how many there are under the same filters."""
+    from pramanyx.db.history import RUN_KINDS
+    if kind not in RUN_KINDS or status not in ("", "unfinished"):
+        raise HTTPException(status_code=422, detail="kind is investigation or chat; status is unfinished")
+    rows = list_investigations(limit=max(0, min(int(limit), 1000)), offset=max(0, int(offset)), kind=kind, q=q,
+                               status=status, **_list_scope(workspace_id, mine))
+    return _as_asked(rows)
+
+
+@router.get("/investigations/counts")
+def get_investigation_counts(workspace_id: str | None = None, mine: bool = False, q: str = ""):
+    """How many runs there are — every one, under the list's own filters (``q`` searches as the list does): runs, deep
+    analyses, conversations, the questions they fold into, how many did not finish, run or wait now, and the oldest
+    run's start. The run list's figures are these, so a page of 50 never reads as the whole (R7b)."""
+    from pramanyx.db.history import count_investigations
+    return count_investigations(q=q, **_list_scope(workspace_id, mine))
+
+
+def _list_scope(workspace_id: str | None, mine: bool) -> dict:
+    """The run list's scope as the store's filters: the caller's own questions (``mine``, with sign-in on) and the
+    workspace's connections (``connection_ids``; absent when the workspace names none — every connection)."""
     from pramanyx.db.history import person_now
     from pramanyx.metastore import accessible_catalog_ids
     asked_by = person_now() if mine and not _single_person() else ""
     allowed = accessible_catalog_ids(workspace_id)
-    if allowed is None:
-        return _as_asked(list_investigations(limit=limit, asked_by=asked_by))
-    # Fetch wider when scoping so a workspace's items aren't truncated by the global
-    # newest-first limit before filtering, then trim back to `limit`.
-    rows = list_investigations(limit=max(limit, 200), asked_by=asked_by)
-    scoped = [r for r in rows if r.get("connection_id") in allowed]
-    return _as_asked(scoped[:limit])
+    return {"asked_by": asked_by, **({"connection_ids": set(allowed)} if allowed is not None else {})}
+
+
+@router.get("/investigations/recommendations")
+def get_recommendations(workspace_id: str | None = None, limit: int = 100):
+    """The deep analyses that recommended something, newest first, each with its recommendations as its report keeps
+    them and what became of each (`playbook.outcomes`) — read in the store, over every deep analysis, not the newest
+    page of runs of any kind (R7b, 2026-12-09: the Inbox read the newest 20 runs, kept the deep ones — none that day —
+    and said "No recommendation in the newest 20 deep analyses" while 254 carried one). ``with_recommendations`` is how
+    many deep analyses carry one; ``deep_analyses`` how many finished deep analyses were read; ``runs`` holds the newest
+    ``limit`` of them, so a capped page says so."""
+    from pramanyx.db.history import deep_runs_with_recommendations
+    from pramanyx.playbook.outcomes import load_all_outcomes
+    scope = _list_scope(workspace_id, False)
+    found, read = deep_runs_with_recommendations(connection_ids=scope.get("connection_ids"))
+    cap = max(1, min(int(limit), 1000))
+    page = _as_asked(found[:cap])
+    ids = {r["id"] for r in page}
+    outcomes: dict[str, list] = {}
+    for o in load_all_outcomes():
+        if o.inv_id in ids:
+            outcomes.setdefault(o.inv_id, []).append(o.model_dump())
+    return {"runs": [{**r, "outcomes": outcomes.get(r["id"], [])} for r in page],
+            "with_recommendations": len(found), "deep_analyses": read, "limit": cap}
 
 
 def _as_asked(rows: list[dict]) -> list[dict]:
     """Each row's question as it was ASKED (`automations.temporal.ask_of`): a scheduled run's question carries the
     code-written context it was answered under, and a list of recent questions read "[Scheduled-run context — written
     by code, not inferred] …" for every one of them (the coworker's "Asked lately", 2026-11-15). The stored question
-    is untouched; only the list shows the ask."""
-    from pramanyx.automations.temporal import ask_of
-    return [{**r, "question": ask_of(str(r.get("question") or ""))} if r.get("question") else r for r in rows]
+    is untouched; only the list shows the ask.
+
+    ``scheduled`` says which rows a schedule ran, read here from the stored question before it is stripped — the one
+    place that still sees the code-written context. Home's lead and its standing questions tested the stripped text for
+    that context and so never found a scheduled run (R7b, 2026-12-09); a reader tests this field, never the words."""
+    from pramanyx.automations.temporal import ask_of, is_scheduled_question
+    out = []
+    for r in rows:
+        raw = str(r.get("question") or "")
+        out.append({**r, "question": ask_of(raw) if raw else r.get("question"),
+                    "scheduled": is_scheduled_question(raw)})
+    return out
 
 
 @router.get("/investigations/indexed-ids")
@@ -7205,6 +7882,13 @@ def _progress_of(inv: dict) -> dict:
     out["steps"] = len(steps)
     if steps:
         out["last_step"] = str((steps[-1].get("payload") or {}).get("tool") or steps[-1].get("name") or "")
+        # each step in words, so a reader of the running run sees its stages, not a count (2026-12-10: the coworker drew
+        # "Asking: <question>" and nothing else for the whole of a deep run)
+        from pramanyx.agent.progress import step_said
+        out["stages"] = [step_said(str((e.get("payload") or {}).get("tool") or e.get("name") or ""),
+                                   e.get("ok") is not False and (e.get("payload") or {}).get("ok") is not False,
+                                   e.get("row_count") if isinstance(e.get("row_count"), int) else None)
+                         for e in steps[-40:]]
     elif _queued(str(inv.get("id") or "")):                 # a run that has taken no step may still wait
         out["queued"] = True
     return out
@@ -7480,7 +8164,32 @@ def list_chat_sessions_route(conn_id: Optional[str] = None, limit: int = 30):
     """The caller's threads for the threads rail (CI-6a): the ones they began and the ones they were added to — id,
     title, turns, last activity, and who is in it. Org-scoped in the store, like the turns read."""
     from pramanyx.db.history import list_chat_sessions, person_now
-    return list_chat_sessions(conn_id, limit=limit, person=person_now(), single_person=_single_person())
+    listed = list_chat_sessions(conn_id, limit=limit, person=person_now(), single_person=_single_person())
+    return _with_running(listed, conn_id=conn_id or "", person=person_now(), single_person=_single_person())
+
+
+def _with_running(listed: list[dict], *, conn_id: str, person: str, single_person: bool) -> list[dict]:
+    """The list of conversations with the ones that have a turn UNDER WAY: marked ``running`` where listed, and added
+    at the top where not — a conversation whose first turn has not been filed yet has no row to list, so the one a
+    person most wants to get back to was the one missing (the 2026-12-08 audit). Read from the turns the door is
+    carrying (`_RUNNING_TURNS`): the caller's own, in this organisation, on this connection."""
+    from pramanyx.org.context import current_org_id
+    org = current_org_id() or ""
+    at = {str(t.get("session_id")): t for t in listed}
+    first: list[dict] = []
+    for session_id, turn in list(_RUNNING_TURNS.items()):
+        if (turn.get("org") or "") != org or (conn_id and (turn.get("conn") or "") != conn_id):
+            continue
+        if not single_person and (turn.get("person") or "") != person:
+            continue
+        if session_id in at:
+            at[session_id]["running"] = True
+            continue
+        first.append({"session_id": session_id, "title": str(turn.get("question") or "")[:200] or "(untitled)",
+                      "renamed": False, "turns": 0, "last_at": turn.get("began") or "", "running": True,
+                      "owner": turn.get("person") or "", "members": [], "shared": False})
+    first.sort(key=lambda t: str(t["last_at"]), reverse=True)
+    return first + listed
 
 
 class ThreadMembersRequest(BaseModel):
@@ -7588,7 +8297,7 @@ def _staged_proposal_parts(trace_id: str) -> list[dict]:
             for p in proposals_for_trace(trace_id)]
 
 
-from pramanyx.answer.written import written_figures  # noqa: E402 — re-exported: the routers' answers use it
+from pramanyx.answer.written import as_read as _as_read, written_figures  # noqa: E402 — re-exported: the routers' answers use it
 _FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
@@ -7651,7 +8360,36 @@ def figures_as_written(text: str, columns: list, rows: list, units: Optional[dic
     a bare cell of a money column with that column's sign, the dataset's confirmed currency. The narrative and each
     "What stands out" line go through it (theLook's canvas, 2026-11-30: the title said "$48,281.45" and the line beneath
     "Swim ranks fifth at 24397.24"); the coworker draws the same lines from the same event."""
-    return sign_money(_apply_currency(written_figures(text), sym, codes), columns, rows, units)   # the headline's order
+    return sign_money(_apply_currency(written_figures(_as_read(text, columns, rows)), sym, codes),
+                      columns, rows, units)   # the headline's order
+
+
+_ATTEMPTS_DUMP = re.compile(r"(?:<failed_attempts>.*?</failed_attempts>\s*)?<last_exception>.*?</last_exception>"
+                            r"|<failed_attempts>.*?</failed_attempts>", re.S | re.I)
+
+
+def _stop_words(error: object) -> str:
+    """Why a run stopped, in one line: a provider library's retry transcript stored before 2026-12-10 is read down to its
+    cause (`kernel.errors.legible`) where it stands in the sentence, the words around it kept."""
+    from pramanyx.kernel.errors import legible
+    text = str(error or "")
+    text = _ATTEMPTS_DUMP.sub(lambda m: legible(m.group(0)), text)
+    return " ".join(text.split())
+
+
+def _stopped_report_of(t: dict) -> Optional[dict]:
+    """The report a stopped run's kept stages make (`analyst.stopped_report`), or None when they returned no rows."""
+    try:
+        from pramanyx.agent.analyst import stopped_report
+        why = _stop_words(t.get("error"))
+        why = why.split(": ", 1)[1] if why.startswith("Stopped before answering") and ": " in why else why
+        why = re.split(r"\s+It had finished \d+ stage", why)[0].strip() or "it stopped"
+        return stopped_report({"question": t.get("question") or "", "investigation_phases": t.get("stopped_stages")},
+                              why, str(t.get("connection_id") or ""))
+    except Exception as exc:  # noqa: BLE001 — the run still reopens on why it stopped
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a stopped run's kept stages could not be drawn as a report", counter="investigations.stopped_report")
+        return None
 
 
 def _turn_to_ui_messages(t: dict) -> list[dict]:
@@ -7689,6 +8427,12 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
 
     if (t.get("kind") or "chat") == "investigation":
         parts = []
+        status = t.get("status") or "complete"
+        # a run that stopped and kept only the stages it finished: the report those stages make, opening on why it
+        # stopped — as a run that stops now publishes it (`analyst.stopped_report`). Until 2026-12-10 such a run reopened
+        # as its error alone ("no report was written" over six statements that had returned rows).
+        if not t.get("deep_report") and status in ("failed", "cancelled", "timed_out") and t.get("stopped_stages"):
+            t = {**t, "deep_report": _stopped_report_of(t)}
         if t.get("deep_report"):
             parts.append({"type": "data-answer_report", "data": {
                 "answer_report": t["deep_report"],
@@ -7697,7 +8441,6 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
             }})
         parts.extend(receipt)
         parts.extend(work)
-        status = t.get("status") or "complete"
         if status == "handed_back":
             # An agent's repeat, handed the run of its question already under way (`agent/one_run.py`): nothing of its
             # own to replay, and nothing uncertain — the run it names answers the question.
@@ -7706,8 +8449,11 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
                 f"This question was already being analysed{f' (run {rid})' if rid else ''}, so it was handed that run "
                 "rather than analysed twice.")})
         elif status != "complete":
+            # why it stopped and what it had finished, in its own record's words (2026-12-08) — else that nothing said
+            why = _stop_words(t.get("error"))
             parts.append({"type": "data-error", "data": {
-                "message": f"This deep analysis ended as {status} — {UNCERTAIN_RESULT}.",
+                "message": (f"This deep analysis ended as {status}: {why}" if why
+                            else f"This deep analysis ended as {status} — {UNCERTAIN_RESULT}."),
             }})
         parts.extend(envelope)
         return [
@@ -7799,6 +8545,16 @@ def get_chat_session_running(session_id: str):
     return {"question": running["question"], "kind": running.get("kind", "")}
 
 
+def _running_session_of(inv_id: str) -> str:
+    """The conversation a run that is still under way belongs to, or "" — for a run that is not running, has no
+    conversation, or does not exist."""
+    from pramanyx.db.history import get_investigation
+    row = get_investigation(inv_id) or {}
+    if str(row.get("status") or "") not in ("running", "paused"):
+        return ""
+    return str(row.get("session_id") or "")
+
+
 @router.get("/investigations/{inv_id}/messages")
 def get_run_messages(inv_id: str):
     """One run as the conversation draws it, ``{session_id, messages}`` — the conversation it was part of, or the run
@@ -7806,6 +8562,13 @@ def get_run_messages(inv_id: str):
     from pramanyx.db.history import get_run_turns
     session, turns = get_run_turns(inv_id)
     if not turns:
+        # A run still under way has no turn to draw yet — but the conversation it is in can be opened, and the page
+        # reattaches to its stream there (`GET /ask/stream/{session}`). Until 2026-12-09 this said "No finished run by
+        # that id", so a running run could be reached from nowhere (the 2026-12-08 audit) and ⌘K re-asked it instead.
+        under_way = _running_session_of(inv_id)
+        if under_way:
+            _seen_or_404(under_way)
+            return {"session_id": under_way, "messages": [], "running": True}
         raise HTTPException(status_code=404, detail="No finished run by that id")
     if session:
         _seen_or_404(session)

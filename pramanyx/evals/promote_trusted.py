@@ -72,12 +72,17 @@ def promotable(suite_id: str, *, min_runs: int = 2) -> list[dict]:
 
 
 def promote(suite_id: str, connection_id: str, *, min_runs: int = 2,
-            limit: int = 25, dry_run: bool = False) -> dict:
+            limit: int = 25, dry_run: bool = False, status: str = "approved") -> dict:
     """Mint trusted queries from a suite's unanimously-passing cases.
 
     Returns ``{"promoted": n, "skipped_existing": n, "candidates": n}``. Idempotent by
     question text: re-running after another grid adds what is newly verified and leaves
     the rest alone.
+
+    ``status`` is what a minted query lands as. Its one production caller — a person pressing "Propose passing
+    cases as trusted queries" on a suite (`POST /evals/suites/{id}/promote-trusted`, 2026-12-09; until then this had
+    no caller at all and an eval result fed nothing) — passes ``proposed``: the query waits under Memory ▸ Needs you
+    and reaches a prompt only when a person approves it there. A consistency suite's pass is not a person's word.
     """
     from pramanyx.semantic.trusted_queries import TrustedQuery, list_trusted, save_trusted
 
@@ -127,7 +132,7 @@ def promote(suite_id: str, connection_id: str, *, min_runs: int = 2,
             # KI-0: minted entries were injected before statuses existed and their
             # warrant (unanimous passes, ≥min_runs) is the promotion bar itself —
             # they land approved, with the suite as the verifier of record.
-            status="approved", version=1, source="eval_promotion",
+            status=status, version=1, source="eval_promotion",
             verified_by=f"eval-suite:{suite_id}", verified_at=now,
         ))
         existing.add(question.lower())

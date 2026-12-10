@@ -116,33 +116,149 @@ def learning_trusted(connection_id: Optional[str] = None):
 
 
 @router.get("/learning/resolutions")
-def get_resolutions(connection_id: str = ""):
+def get_resolutions(connection_id: str = "", history: bool = False):
     """S5 cited memory — the remembered readings, listed with their citations:
     who settled each (probe/user/reviewer), when, and how many times it has been
-    served as a prior. The revoke route below is what makes showing them honest."""
+    served as a prior. The revoke route below is what makes showing them honest. With ``history``, the revoked and
+    replaced ones follow — each kept with when and why, and served to nothing."""
     from pramanyx.db.history import person_now
     from pramanyx.org.context import current_org_id
     from pramanyx.semantic.ambiguity_ledger import list_resolutions
     me = person_now()
     # A person's own rows — their pick of a meaning, what they asked to be remembered — are theirs to see alone.
-    return [r.model_dump() for r in list_resolutions(connection_id, org_id=current_org_id() or "")
+    return [r.model_dump() for r in list_resolutions(connection_id, org_id=current_org_id() or "",
+                                                     include_superseded=history)
             if not r.person or r.person == me]
 
 
 @router.delete("/learning/resolutions/{res_id}", status_code=204)
 def delete_resolution(res_id: str):
     """S5 cited memory — revoke one remembered reading. The next matching question
-    re-ambiguates instead of inheriting a reading the user no longer stands behind. A person's own row is revoked
-    by its person alone; to anyone else it does not exist."""
+    re-ambiguates instead of inheriting a reading the user no longer stands behind. A reading the connection shares is
+    SUPERSEDED — kept with when and why, never served again (until 2026-12-09 it was deleted at one click). A
+    person's own row is erased by its person alone (their right to be forgotten); to anyone else it does not exist."""
     from fastapi import HTTPException
 
     from pramanyx.db.history import person_now
-    from pramanyx.semantic.ambiguity_ledger import owner_of, revoke_resolution
+    from pramanyx.semantic.ambiguity_ledger import forget_own, owner_of, revoke_resolution
     owner = owner_of(res_id)
-    if owner and owner != person_now():
+    if owner is None or (owner and owner != person_now()):
         raise HTTPException(status_code=404, detail="No such resolution")
-    if not revoke_resolution(res_id):
+    if not (forget_own(res_id, owner) if owner else revoke_resolution(res_id)):
         raise HTTPException(status_code=404, detail="No such resolution")
+
+
+# ── what a person told the platform, and taking it back (2026-12-09) ──────────────────────────────────────────────
+#
+# The audit, 2026-12-08: a person could record a correction and never see it again — not under Memory, not under the
+# Semantic Layer — so they could not withdraw one that was wrong. These doors list what the person asking has told the
+# platform (the answers they judged, what they asked to be remembered, the meanings they picked) and let them
+# withdraw each. A withdrawal supersedes: the row is kept with when and why, and is read by nothing.
+
+
+def _me_user() -> str:
+    """The person this request acts for, as a verdict names its person."""
+    from pramanyx.security.authz import acting_person
+    return acting_person(None)
+
+
+@router.get("/me/feedback")
+def my_feedback():
+    """Everything the person asking has told the platform that changes later answers, newest first:
+
+    * ``corrections`` — answers they said were wrong or partly wrong (each is given to later matching questions);
+    * ``accepted`` — answers they said were right (each one's query is an example later similar questions are shown);
+    * ``memories`` — what they asked to be remembered about how they ask;
+    * ``readings`` — the meanings they picked for a word that has more than one here.
+
+    Each row says ``withdrawn_at`` when it was taken back; a withdrawn row is read by nothing."""
+    from pramanyx.db.history import person_now
+    from pramanyx.feedback.verdicts import verdicts_of
+    from pramanyx.semantic.ambiguity_ledger import MEMORY, READ_INTO_EACH_QUESTION, list_resolutions
+    who, org = person_now(), current_org_id() or ""
+    mine = verdicts_of(_me_user())
+
+    def _v(r: dict) -> dict:
+        return {"id": r["id"], "verdict": r["verdict"], "note": r.get("note") or "", "headline": r.get("headline") or "",
+                "connection_id": r.get("connection_id") or "", "investigation_id": r.get("investigation_id") or "",
+                "corrected_sql": r.get("corrected_sql") or "", "at": r.get("created_at") or "",
+                "withdrawn_at": r.get("withdrawn_at") or "", "withdrawn_why": r.get("withdrawn_why") or ""}
+
+    own = [r for r in list_resolutions("", org_id=org, include_superseded=True) if who and r.person == who]
+    live_memories = [r for r in own if r.dim_facet == MEMORY and not r.superseded_at]
+    from pramanyx.memory.person import LedgerMemory, backend
+    kept_by = backend()
+
+    def _r(r, read_in=None) -> dict:
+        return {"id": r.id, "kind": r.dim_facet, "subject": r.subject, "text": r.resolved_reading,
+                "connection_id": r.connection_id, "at": r.created_at, "use_count": r.use_count,
+                "withdrawn_at": r.superseded_at or "", "withdrawn_why": r.superseded_why or "",
+                **({"read_in": read_in} if read_in is not None else {})}
+
+    return {
+        "person": who,
+        "corrections": [_v(r) for r in mine if r["verdict"] in ("reject", "correct")],
+        "accepted": [_v(r) for r in mine if r["verdict"] == "accept"],
+        "memories": (_memories_kept_by(kept_by, who, org) if not isinstance(kept_by, LedgerMemory) else
+                     [_r(r, (live_memories.index(r) < READ_INTO_EACH_QUESTION) if not r.superseded_at else False)
+                      for r in own if r.dim_facet == MEMORY]),
+        "readings": [_r(r) for r in own if r.dim_facet != MEMORY],
+        "read_into_each_question": READ_INTO_EACH_QUESTION,
+        "memories_kept_by": kept_by.name,
+    }
+
+
+def _memories_kept_by(kept_by, who: str, org: str) -> list[dict]:
+    """The person's memories as the memory service holds them (audit R10b) — the shape `/me/feedback` gives the
+    ledger's, so the Memory page lists them alike. A service that does not answer is said, not shown as none."""
+    from pramanyx.memory.person import MemoryUnavailable
+    try:
+        rows = kept_by.list(who, org)
+    except MemoryUnavailable as exc:
+        raise HTTPException(status_code=503, detail=f"Your memories could not be read: {exc}") from None
+    return [{"id": m.id, "kind": "memory", "subject": m.text, "text": m.text, "connection_id": "", "at": m.at,
+             "use_count": 0, "withdrawn_at": "", "withdrawn_why": "", "read_in": True} for m in rows]
+
+
+class WithdrawIn(BaseModel):
+    #: Why it is taken back, in the person's words; kept with the row.
+    why: str = ""
+
+
+@router.post("/me/verdicts/{verdict_id}/withdraw")
+def withdraw_my_verdict(verdict_id: int, body: WithdrawIn | None = None):
+    """Take back a verdict the person asking gave — a correction, or a 👍. Superseded: kept with when and why, and
+    from here on given to no answer. Someone else's verdict does not exist to them."""
+    from pramanyx.feedback.verdicts import VerdictNotTheirs, withdraw_verdict
+    try:
+        out = withdraw_verdict(verdict_id, by=_me_user(), why=(body.why if body else "") or "withdrawn by its person")
+    except VerdictNotTheirs:
+        raise HTTPException(status_code=404, detail="No such verdict of yours (someone else's, or already "
+                                                    "withdrawn). Read them again.") from None
+    return {"id": out["id"], "verdict": out["verdict"], "withdrawn_at": out["withdrawn_at"],
+            "reading_superseded": bool(out.get("reading_superseded")),
+            "not_undone": "what the verdict did to the Record's claims stays as it is"}
+
+
+@router.post("/me/memories/{res_id}/withdraw")
+def withdraw_my_memory(res_id: str, body: WithdrawIn | None = None):
+    """Withdraw one row of the person's own — a memory, or a meaning they picked: superseded, kept as their history,
+    and read into no question again. (``DELETE /me/memories/{id}`` erases it instead.)"""
+    from pramanyx.db.history import person_now
+    from pramanyx.memory.person import LedgerMemory, backend
+    from pramanyx.semantic.ambiguity_ledger import owner_of, supersede_resolution
+    kept_by = backend()
+    if not isinstance(kept_by, LedgerMemory) and res_id.startswith("mem-"):
+        if not _call(lambda: kept_by.forget(person_now(), res_id, current_org_id() or "")):
+            raise HTTPException(status_code=404, detail="No such memory of yours")
+        return {"id": res_id, "withdrawn": True, "erased": True,
+                "said": "Erased: the memory service keeps no withdrawn memory as history."}
+    owner = owner_of(res_id)
+    if not owner or owner != person_now():
+        raise HTTPException(status_code=404, detail="No such memory of yours")
+    if not supersede_resolution(res_id, (body.why if body else "") or "withdrawn by its person"):
+        raise HTTPException(status_code=404, detail="No such memory of yours (already withdrawn)")
+    return {"id": res_id, "withdrawn": True}
 
 
 # ── a person's own memory (punch list 90) ─────────────────────────────────────────────────────────────────────────
@@ -154,23 +270,43 @@ class RememberIn(BaseModel):
     replaces: str = ""
 
 
+def _call(fn, said: str = "Nothing was done"):
+    """One call to the person's memory backend; a memory service that did not answer is a 503 that says so."""
+    from pramanyx.memory.person import MemoryUnavailable
+    try:
+        return fn()
+    except MemoryUnavailable as exc:
+        raise HTTPException(status_code=503, detail=f"{said}: {exc}") from None
+
+
 @router.get("/me/memories")
-def my_memories(history: bool = False):
+def my_memories(history: bool = False, about: str = ""):
     """What the person asking asked to be remembered about how they ask — theirs alone, newest first. ``read_in`` says
     whether a memory is read into their questions: only the newest ``read_into_each_question`` are. With ``history``,
-    the memories they replaced follow, each with when and why."""
+    the memories they replaced follow, each with when and why. With ``about``, the ones about that, best first — the
+    memory service's own recall when it keeps them, every memory when the platform does (it has no ranked recall).
+    ``kept_by`` says which keeps them (audit R10b: an organisation's choice)."""
     from pramanyx.db.history import person_now
+    from pramanyx.memory.person import LedgerMemory, backend
     from pramanyx.org.context import current_org_id
     from pramanyx.semantic.ambiguity_ledger import READ_INTO_EACH_QUESTION, memories_of
     who, org = person_now(), current_org_id() or ""
-    body: dict = {"memories": [{"id": m.id, "text": m.resolved_reading, "at": m.created_at,
-                                "read_in": i < READ_INTO_EACH_QUESTION}
-                               for i, m in enumerate(memories_of(who, org_id=org))],
-                  "read_into_each_question": READ_INTO_EACH_QUESTION}
+    kept_by = backend()
+    rows = _call(lambda: kept_by.recall(who, about, org) if about.strip() else kept_by.list(who, org),
+                 "Your memories could not be read")
+    body: dict = {"memories": [{"id": m.id, "text": m.text, "at": m.at, "read_in": i < READ_INTO_EACH_QUESTION}
+                               for i, m in enumerate(rows)],
+                  "read_into_each_question": READ_INTO_EACH_QUESTION, "kept_by": kept_by.name}
+    if not isinstance(kept_by, LedgerMemory):
+        left = len(memories_of(who, org_id=org))
+        if left:
+            body["not_read"] = (f"{left} memor{'y' if left == 1 else 'ies'} the platform kept before the memory "
+                                "service was chosen — not read while the service keeps your memory.")
     if history:
-        body["replaced"] = [{"id": m.id, "text": m.resolved_reading, "at": m.created_at,
-                             "replaced_at": m.superseded_at, "why": m.superseded_why}
-                            for m in memories_of(who, org_id=org, include_replaced=True) if m.superseded_at]
+        body["replaced"] = [{"id": m.id, "text": m.text, "at": m.at, "replaced_at": m.replaced_at, "why": m.why}
+                            for m in kept_by.list(who, org, include_replaced=True) if m.replaced_at]
+        if not isinstance(kept_by, LedgerMemory):
+            body["replaced_note"] = "The memory service keeps no replaced memory: a replaced one was erased there."
     return body
 
 
@@ -178,32 +314,74 @@ def my_memories(history: bool = False):
 def remember(body: RememberIn):
     """Remember something about how the person asking asks, for them alone. Through the coworker it is asked first: the
     person allows it in the conversation. With ``replaces``, the memory it changes is kept as history and no longer
-    read into their questions; ``replaced`` says which one it was."""
+    read into their questions; ``replaced`` says which one it was. Kept where the organisation chose (``kept_by``)."""
     from fastapi import HTTPException
 
     from pramanyx.db.history import person_now
+    from pramanyx.memory.person import MemoryNotTheirs, backend
     from pramanyx.org.context import current_org_id
-    from pramanyx.semantic.ambiguity_ledger import MemoryNotTheirs, memories_of, remember_for
     who, org = person_now(), current_org_id() or ""
-    old = next((m for m in memories_of(who, org_id=org) if m.id == body.replaces), None) if body.replaces else None
+    kept_by = backend()
+    if not (who and " ".join((body.text or "").split())):
+        raise HTTPException(status_code=422, detail="Say what to remember, as a person signed in or this install's own.")
     try:
-        kept = remember_for(who, body.text, org_id=org, replaces=body.replaces)
+        kept, old = _call(lambda: kept_by.remember(who, body.text, org, replaces=body.replaces))
     except MemoryNotTheirs:
         raise HTTPException(status_code=404, detail="Nothing was remembered: the memory it replaces is not one of "
                                                     "yours now (replaced, forgotten, or someone else's). Read them again.") from None
-    if kept is None:
-        raise HTTPException(status_code=422, detail="Say what to remember, as a person signed in or this install's own.")
-    out: dict = {"id": kept.id, "text": kept.resolved_reading}
-    if old is not None and old.id != kept.id:
-        out["replaced"] = {"id": old.id, "text": old.resolved_reading}
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Say what to remember, as a person signed in or this install's own.") from None
+    out: dict = {"id": kept.id, "text": kept.text, "kept_by": kept_by.name}
+    if old is not None:
+        out["replaced"] = {"id": old.id, "text": old.text, **({"why": old.why} if old.why else {})}
     return out
 
 
+#: How long a forget-everything confirmation stands, in seconds: long enough to read the dialog, not to be replayed.
+_FORGET_CONFIRM_S = 300
+
+
+def _forget_token(who: str, org: str, expires: int) -> str:
+    from pramanyx.trust.receipt import sign_text
+    return f"{expires}.{sign_text(f'forget-everything|{org}|{who}|{expires}')[:32]}"
+
+
+@router.post("/me/memories/forget-everything/confirm")
+def forget_everything_confirm():
+    """The first of two steps: what "forget everything" would erase for the person asking, and a confirmation that
+    names them and lapses in a few minutes. Nothing is erased here. The dialog (or the coworker's Allow) shows the
+    counts, and ``DELETE /me/memories`` takes the confirmation back."""
+    import time
+
+    from pramanyx.db.history import person_now
+    from pramanyx.semantic.ambiguity_ledger import MEANING, MEMORY, list_resolutions
+    who, org = person_now(), current_org_id() or ""
+    if not who:
+        raise HTTPException(status_code=422, detail="Nothing to forget: no person is asking.")
+    from pramanyx.memory.person import LedgerMemory, backend
+    own = [r for r in list_resolutions("", org_id=org, include_superseded=True) if r.person == who]
+    kept_by = backend()
+    in_service = 0 if isinstance(kept_by, LedgerMemory) else len(_call(lambda: kept_by.list(who, org),
+                                                                        "Nothing can be forgotten yet"))
+    expires = int(time.time()) + _FORGET_CONFIRM_S
+    return {"confirm": _forget_token(who, org, expires), "expires_in_s": _FORGET_CONFIRM_S,
+            "will_forget": {"memories": sum(1 for r in own if r.dim_facet == MEMORY) + in_service,
+                            "meanings": sum(1 for r in own if r.dim_facet == MEANING),
+                            "other": sum(1 for r in own if r.dim_facet not in (MEMORY, MEANING))},
+            "not_touched": "what the connection shares, your corrections, your conversations and your schedules"}
+
+
 @router.delete("/me/memories")
-def forget_everything():
+def forget_everything(confirm: str = ""):
     """Forget everything held about the person asking: every memory (and the ones they replaced) and every meaning
     they picked for a word — theirs alone, deleted, and read again to be sure none is left. Through the coworker it is
-    asked first. What the connection shares, their conversations and their schedules are not touched."""
+    asked first. What the connection shares, their conversations and their schedules are not touched.
+
+    It takes the confirmation ``POST /me/memories/forget-everything/confirm`` gave this person within the last few
+    minutes (2026-12-09): a bare DELETE — a stray call, a replayed link — erases nothing and says why."""
+    import hmac
+    import time
+
     from fastapi import HTTPException
 
     from pramanyx.db.history import person_now
@@ -212,17 +390,62 @@ def forget_everything():
     who = person_now()
     if not who:
         raise HTTPException(status_code=422, detail="Nothing was forgotten: no person is asking.")
-    gone = forget_everything_of(who, org_id=current_org_id() or "")
-    if gone["left"]:
-        raise HTTPException(status_code=500, detail=f"Not everything was forgotten: {gone['left']} of yours remain. "
+    org = current_org_id() or ""
+    expires_s, _, _mac = (confirm or "").partition(".")
+    if not (expires_s.isdigit() and hmac.compare_digest(confirm, _forget_token(who, org, int(expires_s)))):
+        raise HTTPException(status_code=428, detail="Nothing was forgotten: this erases everything remembered about "
+                                                    "you and cannot be undone, so it needs your confirmation first "
+                                                    "(POST /me/memories/forget-everything/confirm).")
+    if int(expires_s) < time.time():
+        raise HTTPException(status_code=428, detail="Nothing was forgotten: the confirmation lapsed. Confirm again.")
+    bank = _forget_the_bank(who, org)
+    gone = forget_everything_of(who, org_id=org)
+    if gone["left"] or (bank and bank["left"]):
+        left = gone["left"] + (bank["left"] if bank else 0)
+        raise HTTPException(status_code=500, detail=f"Not everything was forgotten: {left} of yours remain. "
                                                     "Nothing else was done; try again.")
-    return {"forgot": {k: gone[k] for k in ("memories", "meanings", "other")}, "left": 0,
-            "not_touched": "what the connection shares, your conversations and your schedules"}
+    out = {"forgot": {k: gone[k] + (bank["memories"] if bank and k == "memories" else 0)
+                      for k in ("memories", "meanings", "other")}, "left": 0,
+           "not_touched": "what the connection shares, your conversations and your schedules"}
+    if bank:
+        out["memory_service"] = {"bank": bank["bank"], "deleted": bank["deleted"], "memories": bank["memories"]}
+    return out
+
+
+def _forget_the_bank(who: str, org: str) -> Optional[dict]:
+    """The person's bank in the memory service, deleted with everything else (audit R10b). Asked whenever the
+    organisation has ever chosen the service — a person forgetting after an admin switched it off is forgotten there
+    too. A service that does not answer while it keeps the memory stops the forget, said; once switched off, a
+    service that is gone is said in the answer instead."""
+    from pramanyx.memory.person import SETTING, HindsightMemory, LedgerMemory, MemoryUnavailable, backend
+    from pramanyx.orgsettings.store import load_org_settings
+    kept_by = backend()
+    if isinstance(kept_by, LedgerMemory):
+        stored = load_org_settings()
+        if getattr(stored, SETTING, None) is None:
+            return None
+        kept_by = HindsightMemory(getattr(stored, "hindsight_url", "") or "http://127.0.0.1:8888", timeout_s=10)
+        try:
+            return kept_by.forget_everything(who, org)
+        except MemoryUnavailable as exc:
+            return {"bank": "", "deleted": False, "memories": 0, "left": 0, "note": str(exc)}
+    try:
+        return kept_by.forget_everything(who, org)
+    except MemoryUnavailable as exc:
+        raise HTTPException(status_code=503, detail=f"Nothing was forgotten: {exc}.") from None
 
 
 @router.delete("/me/memories/{res_id}", status_code=204)
 def forget(res_id: str):
-    """Forget one of the person's own memories; anyone else's does not exist to them."""
+    """Forget one of the person's own memories; anyone else's does not exist to them. One the memory service keeps
+    (audit R10b) is erased there."""
+    from pramanyx.db.history import person_now
+    from pramanyx.memory.person import LedgerMemory, backend
+    kept_by = backend()
+    if not isinstance(kept_by, LedgerMemory) and res_id.startswith("mem-"):
+        if not _call(lambda: kept_by.forget(person_now(), res_id, current_org_id() or "")):
+            raise HTTPException(status_code=404, detail="No such memory of yours")
+        return None
     delete_resolution(res_id)
 
 

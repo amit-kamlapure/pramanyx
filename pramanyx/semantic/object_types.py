@@ -494,3 +494,7 @@ def link_name_problem(graph: OntologyGraph, relationship_id: str, name: str) -> 
         if any(k.lower() == wanted for k in names):
             return f"{entity.id} has a property named {wanted!r} — a path could not tell the two apart"
     return ""
+
+# Promoted for the one "Needs you" list's page readers (`pramanyx/waiting_pages/`, audit R9): the same rule the page uses, read
+# by its public name rather than reached into.
+proposals_of = _proposals

@@ -91,7 +91,11 @@ describe("SpendPanel", () => {
     render(<SpendPanel />);
     await waitFor(() => expect(screen.getByTestId("spend-cap").textContent).toMatch(/None/));
     expect(screen.getByTestId("spend-cap").textContent).toMatch(/nothing stops a runaway run/);
-    expect(within(screen.getByTestId("spend-needs")).getByRole("button", { name: "Set a cap" })).toBeTruthy();
+    // under the page's own head, never a second "Needs you" (the one list says what waits; audit R9)
+    const toSet = screen.getByTestId("spend-to-set");
+    expect(within(toSet).getByText("Prices and caps")).toBeTruthy();
+    expect(within(screen.getByTestId("spend-no-cap")).getByRole("button", { name: "Set a cap" })).toBeTruthy();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
   });
 
   it("declaring a cap hands the endpoint a typed body", async () => {
@@ -113,7 +117,7 @@ describe("SpendPanel", () => {
     // Both halves matter: "at least" on the figure, and the share priced beside it.
     expect(spent.textContent).toMatch(/at least/);
     expect(spent.textContent).toMatch(/60% of calls priced/);
-    expect(screen.getByTestId("spend-needs").textContent).toMatch(/4 calls have no price, so the real spend is unknown/);
+    expect(screen.getByTestId("spend-unpriced").textContent).toMatch(/4 calls have no price, so the real spend is unknown/);
   });
 
   it("an unpriced model is drawn unknown — hatched, and the legend says 'no price'", async () => {
@@ -168,25 +172,15 @@ describe("SpendPanel", () => {
     expect(within(gov).getAllByTestId("governance-feed-row")).toHaveLength(4);
   });
 
-  // Arc TC, TC-5 — the full feed's dates and its export exist only while the organisation asks for a reason.
-  it("off, the full feed has no dates and no export", async () => {
-    render(<SpendPanel />);
-    const gov = await screen.findByTestId("spend-governance");
-    await waitFor(() => expect(getOrgAllows).toHaveBeenCalled());
-    fireEvent.click(within(gov).getByRole("button", { name: "Full feed" }));
-    expect(within(gov).queryByTestId("feed-since")).toBeNull();
-    expect(within(gov).queryByTestId("feed-export")).toBeNull();
-  });
-
-  it("on, the dates are read by the server, a To day inclusive, and the export takes the same filters", async () => {
-    getOrgAllows.mockResolvedValue({ reason_to_read_runs: { allowed: true, set: true } });
+  // R7b (2026-12-09) — the full feed's dates and its export are always there: they waited on the reason-to-read switch,
+  // which gates reading a run's payload and never said it unlocked these.
+  it("the dates are read by the server, a To day inclusive, and the export takes the same filters — whatever the switch", async () => {
     getAuditFeed.mockImplementation(async (_c: string, _l: number, w?: { since?: string }) => ({
       categories: ["data_access"], category: null, count: 0, events: [],
       ...(w?.since ? { next_cursor: "abc" } : {}),
     }));
     render(<SpendPanel />);
     const gov = await screen.findByTestId("spend-governance");
-    await waitFor(() => expect(getOrgAllows).toHaveBeenCalled());
     fireEvent.click(within(gov).getByRole("button", { name: "Full feed" }));
     change(await within(gov).findByTestId("feed-since"), { target: { value: "2026-10-01" } });
     change(within(gov).getByTestId("feed-until"), { target: { value: "2026-10-20" } });

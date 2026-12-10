@@ -258,6 +258,13 @@ def column_head_samples(run_query, table_fqn: str, columns: list[str]) -> dict[s
         rows = run_query(f'SELECT {quoted} FROM {table_fqn} LIMIT 5')
     except Exception:
         return {}
+    try:
+        # A person's identifiers are not sample values (R14b): the model reads this text, and an address it was shown
+        # here is one it can repeat. Masked as every door masks them, so the sample says `[REDACTED]`, not the data.
+        from pramanyx.security.pii import mask_rows
+        rows, _ = mask_rows(list(columns), [list(r) for r in rows])
+    except Exception:
+        return {}
     out: dict[str, str] = {}
     for i, col in enumerate(columns):
         try:

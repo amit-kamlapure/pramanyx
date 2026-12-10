@@ -68,7 +68,8 @@ def test_a_descriptive_report_carries_no_comparison_basis():
     assert _comparison_basis({"descriptive_only": True,
                               "comparison_label": "No prior period exists in the data"}) == ""
     # …and a run that DID compare still says what against.
-    assert _comparison_basis({"comparison_label": "October 2024 (MoM)"}) == "October 2024 (MoM)"
+    # …by the period's name, without the analyst's abbreviation (the deep-analysis audit, 2026-12-10)
+    assert _comparison_basis({"comparison_label": "October 2024 (MoM)"}) == "October 2024"
     # The cross-sectional case it shares the rule with is unchanged.
     assert _comparison_basis({"cross_sectional": True, "comparison_label": "x"}) == ""
     # A comparison inside the window measured is no baseline: Q3's line read "… vs Month-over-Month (MoM)"

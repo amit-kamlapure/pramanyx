@@ -498,24 +498,60 @@ def supersede_resolution(res_id: str, why: str, org_id: Optional[str] = None) ->
 def revoke_resolution(res_id: str, org_id: Optional[str] = None) -> bool:
     """S5 cited memory — the REVOCABLE half of "remembered, cited, revocable".
 
-    A remembered reading is a standing prior injected into every matching plan;
-    a user who can see it must be able to retract it, one row at a time — the
-    only delete before this was the wholesale connection purge. Org-scoped so a
-    tenant can only revoke its own memory. Returns whether a row was removed."""
+    A remembered reading is a standing prior injected into every matching plan; a person who can see it must be able
+    to retract it, one row at a time. Revoking SUPERSEDES (`supersede_resolution`): the row is kept with when and
+    why, and is never served again. Until 2026-12-09 this deleted the row at one click — a reading the whole
+    connection shared, gone with no history (the audit). The one deliberate delete left is a person erasing what is
+    held about THEM (`forget_everything_of`). Org-scoped so a tenant can only revoke its own memory. Returns whether
+    a row was retired."""
+    return supersede_resolution(res_id, "revoked by a person", org_id=org_id)
+
+
+def forget_own(res_id: str, person: str, org_id: Optional[str] = None) -> bool:
+    """A person erases ONE row that is their own — what they asked to be remembered, a meaning they picked. Deleted,
+    not superseded: a person erasing what is held about them is the deliberate exception to supersede-don't-delete
+    (as `forget_everything_of` is for all of it). Never a row the connection shares: those are revoked, and kept
+    (`revoke_resolution`). Returns whether a row went."""
     from pramanyx.org.context import current_org_id
-    org = org_id or current_org_id()
+    who = (person or "").strip().lower()
+    if not who:
+        return False
+    org = org_id if org_id is not None else current_org_id()
     with _LOCK:
         c = _conn()
         try:
-            cur = c.execute("DELETE FROM ambiguity_resolutions WHERE id = ? AND org_id = ?",
-                            (res_id, org))
+            cur = c.execute("DELETE FROM ambiguity_resolutions WHERE id = ? AND org_id = ? AND person = ?",
+                            (res_id, org, who))
             c.commit()
-            removed = cur.rowcount > 0
+            gone = cur.rowcount > 0
         finally:
             c.close()
-    if removed:
+    if gone:
         _bump("ledger.revoked")
-    return removed
+    return gone
+
+
+def supersede_verdict_reading(connection_id: str, subject: str, *, note: str = "", org_id: str = "",
+                              why: str = "") -> bool:
+    """Retire the reading `crystallize_verdict` kept for a correction that has been withdrawn — only while it is still
+    that correction's: a later verdict on the same subject overwrote the row with its own words, and that one stands."""
+    probe = AmbiguityResolution(connection_id=connection_id, org_id=org_id, dim_kind="AmbiIntent", dim_facet="grain",
+                                subject=subject, resolved_reading="", resolution_source="verdict")
+    probe.subject_fingerprint = _fingerprint(subject)
+    res_id = probe.natural_key()
+    with _LOCK:
+        c = _conn()
+        try:
+            row = c.execute("SELECT resolved_reading, resolution_source FROM ambiguity_resolutions WHERE id = ? "
+                            "AND superseded_at IS NULL", (res_id,)).fetchone()
+        finally:
+            c.close()
+    if row is None or row["resolution_source"] != "verdict":
+        return False
+    said = (note or "").strip() or "reviewer-corrected reading"
+    if (row["resolved_reading"] or "").strip() != said:
+        return False
+    return supersede_resolution(res_id, why or "its correction was withdrawn", org_id=org_id)
 
 
 def purge_connections(connection_ids: list[str], org_id: Optional[str] = None) -> int:

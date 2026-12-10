@@ -16,12 +16,19 @@ export interface Analysis {
   headline: string | null;
   kind?: string;
   connection_id?: string;
+  /** A schedule ran it — the run list's own field (`_as_asked`, the run list's route on the server). */
+  scheduled?: boolean;
 }
 
-/** `OBSERVATION_HEADER` in `pramanyx/automations/temporal.py`: a scheduled run's question opens with it. */
+/** `OBSERVATION_HEADER` in `pramanyx/automations/temporal.py`: a scheduled run's STORED question opens with it (a run's
+ *  own record, read whole; the run list strips it and says ``scheduled`` instead). */
 export const SCHEDULED_HEADER = "[Scheduled-run context — written by code, not inferred]";
 
-export const isScheduled = (a: Analysis) => (a.question || "").startsWith(SCHEDULED_HEADER);
+/** A run a schedule started. Read from the list's ``scheduled`` field, never the question's words: the list hands the
+ *  question back as it was asked, the schedule's code-written context stripped, so a test of those words never matched
+ *  and Home's lead never showed while the daily run went on being read as a person's standing question (R7b,
+ *  2026-12-09). */
+export const isScheduled = (a: Analysis) => a.scheduled === true;
 
 /** `_normalize_question` in `pramanyx/db/history.py` — the same question, however it was spaced. */
 export function normalizeQuestion(q: string): string {

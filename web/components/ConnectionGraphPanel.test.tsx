@@ -205,7 +205,9 @@ describe("the Graph tab", () => {
     const ask = vi.fn();
     renderWithAsk(ask);
     const needs = await screen.findByTestId("graph-needs");
-    await waitFor(() => expect(needs).toHaveAttribute("data-waiting", "true"));
+    // in the page's words, not a "Needs you" box (audit R9): the one list says the queue waits
+    expect(needs).toHaveAccessibleName("To check");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     // Two unprobed joins are one row with a count, not two rows saying the same thing.
     expect(within(needs).getByText((_, el) => el?.textContent === "2 unprobed joins")).toBeInTheDocument();
     // The chip above the picture says "Rebuild owed"; the side panel does not say it again.

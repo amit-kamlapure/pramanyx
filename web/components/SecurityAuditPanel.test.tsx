@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Security & Audit, redone to CLARITY.md: a row of figures, then Needs you, then who ran the queries, then the checks
+ * Security & Audit, redone to CLARITY.md: a row of figures, then the queries to review, then who ran the queries, then the checks
  * folded — 477 near-identical rows become two, and the platform's own flagged reads are named as noise. Nothing true
  * is lost: the probes the log does not list still say so, and every row is one Show away with its SQL.
  */
@@ -78,8 +78,10 @@ describe("SecurityAuditPanel · queries", () => {
     expect(screen.getByTestId("fig-flagged")).toHaveTextContent("112 recent, all the platform's own");
     expect(screen.getByTestId("fig-masked")).toHaveTextContent("17.6K");
     expect(figures.children).toHaveLength(4);
-    // a refusal a month old needs nobody; nor does the platform talking to itself
-    expect(screen.getByTestId("audit-needs")).toHaveTextContent("Nothing needs you");
+    // a refusal a month old needs nobody; nor does the platform talking to itself — and nothing to review draws nothing
+    // (the one "Needs you" list says what waits; audit R9)
+    expect(screen.queryByTestId("audit-to-review")).toBeNull();
+    expect(screen.queryByText(/Needs you/)).toBeNull();
   });
 
   it("folds 477 checks into two rows with their counts, each row's statements one Show away", async () => {
@@ -112,13 +114,14 @@ describe("SecurityAuditPanel · queries", () => {
     expect(screen.getByTestId("audit-checks")).toHaveTextContent("latest 477 checks of 147.8K");
   });
 
-  it("puts a person's flagged query and a refusal this week under Needs you, with Review on the row", async () => {
+  it("puts a person's flagged query and a refusal this week under Queries to review, with Review on the row", async () => {
     const mine = rec({ hypothesis_id: "query_workbench", verdict: "suspicious", sql_digest: "SELECT * FROM users UNION SELECT" });
     const refused = rec({ hypothesis_id: "query_builder", verdict: "blocked", error: "DROP statements are not permitted",
       ts: new Date(Date.now() - 86_400_000).toISOString() });
     serve([mine, ...NOISE], [refused]);
     panel();
     const asked = await screen.findByTestId("needs-asked");
+    expect(within(screen.getByTestId("audit-to-review")).getByText("Queries to review")).toBeInTheDocument();
     expect(asked).toHaveTextContent("1 flagged query from people or agents");
     expect(asked).toHaveTextContent("You · SQL Editor 1");
     expect(screen.getByTestId("needs-blocked")).toHaveTextContent("1 query blocked this week");

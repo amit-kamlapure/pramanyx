@@ -79,6 +79,13 @@ class Provenance(BaseModel):
     #: The path the answer took (the plan of record, 2026-11-27): the question's kind, the depth, the engine that answered and
     #: why — from the turn's ``route`` frame. Every door can say how an answer was reached; {} when no route was streamed.
     path: dict[str, Any] = Field(default_factory=dict)
+    #: The model that actually answered (`kernel/metering.answered_by`): ``{"id", "backend", "role", "fallback",
+    #: "primary"?, "said"}`` — a fallback named as one, with the model that did not respond. From the turn's
+    #: ``receipt_id`` frame, so every door names the same model the receipt does; {} when none was recorded.
+    answered_by: dict[str, Any] = Field(default_factory=dict)
+    #: The dates the question's relative period was read as, on the person's clock (`kernel/clock.period_read`):
+    #: ``{"start", "end", "clock", "said"}``; {} when the question names no relative period.
+    period: dict[str, Any] = Field(default_factory=dict)
     folded_at: str = ""
 
 
@@ -275,6 +282,8 @@ class EnvelopeFolder:
         self._handed_said = ""
         self._steps: list[dict[str, Any]] = []
         self._path: dict[str, Any] = {}
+        self._answered_by: dict[str, Any] = {}
+        self._period: dict[str, Any] = {}
 
     #: The most steps a turn keeps for a reload; a deep loop can run fifty.
     MOST_STEPS = 60
@@ -309,6 +318,10 @@ class EnvelopeFolder:
             self._mode = self._mode or str(p.get("body") or "")
         elif kind == "receipt_id":
             self._receipt_id = str(p.get("receipt_id") or self._receipt_id)
+            if isinstance(p.get("answered_by"), dict):
+                self._answered_by = dict(p["answered_by"])
+            if isinstance(p.get("period"), dict):
+                self._period = dict(p["period"])
         elif kind == "converse_step":
             if len(self._steps) < self.MOST_STEPS:
                 self._steps.append({"index": int(p.get("index") or len(self._steps) + 1), "tool": str(p.get("tool") or ""),
@@ -495,6 +508,7 @@ class EnvelopeFolder:
                 doors=list(self._doors),
                 handed_to=self._handed_to if self._handed_said and self._headline == self._handed_said else "",
                 path=dict(self._path),
+                answered_by=dict(self._answered_by), period=dict(self._period),
                 folded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             ),
             error=self._error,
@@ -508,8 +522,14 @@ EXHIBIT_ROWS = 50
 
 def _named_config(finding: dict, columns: list[str], connection_id: str) -> dict:
     """The names a result's cryptic columns read as (`answer/series_names.py`): the finding's own
-    when the analyst recorded them, else read now from its SQL — a run from before 2026-11-06."""
+    when the analyst recorded them, else read now from its SQL — a run from before 2026-11-06.
+    And what each column is (`column_units`, "currency:USD"), as a quick answer's chart carries it:
+    an exhibit on a door that draws the envelope (the coworker) wrote a run's dollars as bare
+    numbers the canvas, reading the finding, wrote with their sign (run 66d1a99a, 2026-12-10)."""
     config = dict(finding.get("chart_config") or {}) if isinstance(finding.get("chart_config"), dict) else {}
+    units = finding.get("column_units")
+    if isinstance(units, dict) and units and "column_units" not in config:
+        config["column_units"] = {str(k): str(v) for k, v in units.items() if k in columns and v}
     if "names" not in config:
         from pramanyx.answer.series_names import connection_metrics, cryptic, names_for
         if any(cryptic(c) for c in columns) and finding.get("sql"):
@@ -566,8 +586,10 @@ def envelope_of_report(rep: Any, *, question: str = "") -> dict:
     and no structure to fold one from."""
     rep = rep if isinstance(rep, dict) else {}
     stored = rep.get("envelope") if isinstance(rep.get("envelope"), dict) else {}
-    if not rep.get("exhibits") or stored.get("exhibits"):
+    if not rep.get("exhibits"):
         return dict(stored)
+    if stored.get("exhibits"):
+        return _with_exhibit_units(stored, rep)
     folded = fold_frames([{"type": "answer_report", "answer_report": rep}],
                          question=question or str(stored.get("question") or "")).model_dump()
     if not stored:
@@ -578,6 +600,35 @@ def envelope_of_report(rep: Any, *, question: str = "") -> dict:
         out[key] = folded[key]
     if not out.get("grid"):
         out["grid"], out["chart"] = folded["grid"], folded["chart"]
+    return out
+
+
+def _with_exhibit_units(stored: dict, rep: dict) -> dict:
+    """A stored envelope's exhibits, each with what its columns are (`column_units`) read from the
+    report's finding of the same columns, when the fold predates carrying them. Nothing is
+    written; an exhibit that already says, or has no finding to read, is left as stored."""
+    units_of: dict[tuple, dict] = {}
+    for phase in rep.get("phases") or []:
+        for f in (phase.get("findings") or []) if isinstance(phase, dict) else []:
+            if isinstance(f, dict) and isinstance(f.get("column_units"), dict) and f["column_units"]:
+                units_of.setdefault(tuple(str(c) for c in f.get("columns") or []), f["column_units"])
+    if not units_of:
+        return dict(stored)
+    out = dict(stored)
+    exhibits = []
+    for ex in stored.get("exhibits") or []:
+        if not isinstance(ex, dict):
+            exhibits.append(ex)
+            continue
+        chart = dict(ex.get("chart") or {}) if isinstance(ex.get("chart"), dict) else {}
+        config = dict(chart.get("chart_config") or {}) if isinstance(chart.get("chart_config"), dict) else {}
+        cols = tuple(str(c) for c in ((ex.get("grid") or {}).get("columns") or []))
+        if "column_units" not in config and cols in units_of:
+            config["column_units"] = dict(units_of[cols])
+            chart["chart_config"] = config
+            ex = {**ex, "chart": chart}
+        exhibits.append(ex)
+    out["exhibits"] = exhibits
     return out
 
 

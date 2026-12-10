@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
 
+from pramanyx.kernel.kept_reading import KeptReading
 from pramanyx.semantic.glossary import load_glossary, update_column, update_table
 from pramanyx.security.authz import connection_owner_guard
 
@@ -1042,15 +1043,25 @@ def read_learned(connection_id: str, about: str = "", area: str = "", limit: int
                             key=lambda a: (-a["count"], a["name"]))}
 
 
+#: How long a connection's review queue is kept between visits (R8; `kernel.kept_reading`).
+REVIEW_KEPT_S = 120.0
+_REVIEW_KEPT = KeptReading("knowledge.review", REVIEW_KEPT_S)
+
+
 @router.get("/knowledge/{connection_id}/review")
 def read_review(connection_id: str, area: str = "", limit: int = Query(200, ge=1, le=500)):
     """What waits on a person for this connection's knowledge, in one list (Phase 3, 2026-11-17): gaps (questions that
     framed on no definition, questions no run answered), candidates (unconfirmed findings and usage, Definition drafts
     and suggested edits, proposed synonyms, an import's candidates, answers marked wrong or unhelpful) and conflicts (a
     word meaning two things across areas, a question answered two ways). Busiest first; each row names its area's
-    owners and the page it is decided on. A view over the stores that hold them — a source not read is named."""
+    owners and the page it is decided on. A view over the stores that hold them — a source not read is named.
+
+    Kept for `REVIEW_KEPT_S` (R8): it reads a dozen stores — four seconds on theLook — and the Now page reads every
+    connection's on each visit. Never across a write this API served; a kept reading says when it was read
+    (``kept_said``)."""
     from pramanyx.knowledge.review import review
-    return review(connection_id, area=area, limit=limit)
+    out, said = _REVIEW_KEPT.read((connection_id, area, limit), lambda: review(connection_id, area=area, limit=limit))
+    return {**out, "kept_said": said}
 
 
 @router.get("/knowledge/{connection_id}/graph/search")

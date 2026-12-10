@@ -86,19 +86,75 @@ def pin_answer(body: PinIn, request: Request):
     return {"pinned": tq.model_dump()}
 
 
-@router.get("/consistency/confirmed")
-def confirmed_divergences(connection_id: str, max_questions: int = 25,
-                          limit: int = 2000):
-    """Detection plus execution in one call, ranked by the gap between the answers.
+#: The last confirmed run per connection, kept in the ledger's key-value store: what `GET` reads.
+CONFIRMED_STORE = "consistency_confirmed"
 
-    The expensive-but-honest view: only divergences whose variants genuinely return
-    different data, ordered by how much separates them.
-    """
+
+class ConfirmIn(BaseModel):
+    connection_id: str
+    max_questions: int = Field(default=25, ge=1, le=100)
+    limit: int = Field(default=2000, ge=1, le=20000)
+
+
+def _confirmed_key(connection_id: str) -> str:
+    from pramanyx.org.context import current_org_id
+    return f"{current_org_id() or ''}:{connection_id}"
+
+
+def _run_confirmed(connection_id: str, max_questions: int, limit: int, key: str) -> None:
+    """Run every variant of the contested questions on the warehouse and keep the result. A failure is kept too,
+    as a failure: the read then says the last run did not finish, and why."""
+    from pramanyx.kernel.ledger import Ledger
     from pramanyx.semantic.answer_divergence import confirmed
-    pairs = confirmed(connection_id, limit=limit, max_questions=max_questions)
-    return {"connection_id": connection_id, "count": len(pairs),
-            "confirmed": [{"divergence": d.to_dict(), "impact": i.to_dict()}
-                          for d, i in pairs]}
+    from pramanyx.util.time import now_iso_z
+    try:
+        pairs = confirmed(connection_id, limit=limit, max_questions=max_questions)
+        kept = {"connection_id": connection_id, "ran_at": now_iso_z(), "ok": True, "count": len(pairs),
+                "max_questions": max_questions,
+                "confirmed": [{"divergence": d.to_dict(), "impact": i.to_dict()} for d, i in pairs]}
+    except Exception as exc:  # noqa: BLE001 — said on the read, and the job is marked failed by the re-raise
+        Ledger.default().kv_put(CONFIRMED_STORE, key, {
+            "connection_id": connection_id, "ran_at": now_iso_z(), "ok": False, "count": 0,
+            "max_questions": max_questions, "confirmed": [], "error": f"{type(exc).__name__}: {exc}"[:500]})
+        raise
+    Ledger.default().kv_put(CONFIRMED_STORE, key, kept, max_entries=500)
+
+
+@router.post("/consistency/confirmed", status_code=202)
+async def run_confirmed_divergences(body: ConfirmIn):
+    """Start the expensive-but-honest check as a job: detection plus execution, every variant of up to
+    ``max_questions`` contested questions run on the warehouse. It answers at once with the job; the result is
+    read with ``GET /consistency/confirmed`` when the job has finished. One run per connection at a time.
+
+    A POST because it runs warehouse queries — it was a GET that ran up to 25 questions' variants (142 s on
+    BigQuery, audit 2026-12-08), which a prefetch, a crawler or a retry could start by reading a link."""
+    import asyncio
+
+    from pramanyx.kernel.jobs import kernel
+    key = _confirmed_key(body.connection_id)
+
+    async def _job():
+        return await asyncio.get_running_loop().run_in_executor(
+            None, lambda: _run_confirmed(body.connection_id, body.max_questions, body.limit, key))
+
+    job_id = await kernel().submit(
+        "consistency_confirm", _job, conn_id=body.connection_id,
+        idempotency_key=f"consistency_confirm:{key}",
+        payload={"max_questions": body.max_questions})
+    return {"submitted": True, "job_id": job_id, "connection_id": body.connection_id}
+
+
+@router.get("/consistency/confirmed")
+def confirmed_divergences(connection_id: str):
+    """The last confirmed run on this connection — only divergences whose variants genuinely returned different
+    data, ranked by the gap between the answers. A read: it runs nothing. Before any run, ``ran_at`` is null and
+    it says so rather than answering an empty list that would read as "nothing disagrees"."""
+    from pramanyx.kernel.ledger import Ledger
+    kept = Ledger.default().kv_get(CONFIRMED_STORE, _confirmed_key(connection_id), None)
+    if not kept:
+        return {"connection_id": connection_id, "ran_at": None, "ok": None, "count": 0, "confirmed": [],
+                "note": "Not checked yet on this connection. Start a check with POST /consistency/confirmed."}
+    return kept
 
 
 __all__ = ["router"]

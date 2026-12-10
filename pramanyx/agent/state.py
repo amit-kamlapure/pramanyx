@@ -443,6 +443,7 @@ class AgentState(TypedDict):
     answer_report: Optional[AnswerReport]
     _ada_intake: Optional[dict]      # intake spec passed between deep-analysis phase nodes
     _intake_failed: Optional[str]    # why intake produced no spec; set ⇒ the run ends at intake
+    _time_short: Optional[bool]      # the run's time budget ran short and it went to its write-up (`analyst._time_short`)
     declared_rules: Optional[list]   # Arc OC-3 — rules the intake declared for every statement (a keyed metric taken)
     #: The findings synthesis extracted from the phases (`evidence/linker`, each an EvidenceClaim's dict), handed to
     #: the deep report's receipt, which books them into the Record — never staged in a store of their own.

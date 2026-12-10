@@ -207,7 +207,8 @@ def test_the_trigger_payload_is_capped_and_the_cap_said():
 
 def test_a_gated_run_keeps_its_gate_and_its_replay_is_refused_by_name():
     a = upsert_automation(_auto(enabled=False))
-    run = run_automation(a, now=NOW, probe=_probe(), dispatch=_stub())
+    # a person's Run now — a heartbeat's gated tick is no run (audit R6) and keeps no stamp
+    run = run_automation(a, now=NOW, probe=_probe(), dispatch=_stub(), manual=True)
     assert run.outcome == "gated"
     assert get_run_stamp(run.id)["trigger"]["gated"] == "disabled"
     with pytest.raises(V.NotReplayable, match=r"stopped before its trigger was read \(disabled\)"):

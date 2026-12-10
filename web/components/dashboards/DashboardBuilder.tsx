@@ -24,7 +24,7 @@ import { CanvasScale } from "@/components/dashboards/cellBox";
 import type { DashboardHandle, ReadState } from "@/components/dashboards/ComposedDashboard";
 import { PlacementShown, type PlacementView } from "@/components/dashboards/placementView";
 import {
-  CARRIED_TYPE, PLACE_SIZE, PLACE_WORDS, carriedNow, carry, cellOf, freeSpot, measureSection, type Carried, type PlaceKind, type PlacedBox,
+  CARRIED_TYPE, PLACE_SIZE, PLACE_WORDS, carriedNow, carry, cellOf, measureSection, type Carried, type PlaceKind, type PlacedBox,
 } from "@/lib/dashboards/placing";
 import { PiecePalette } from "@/components/dashboards/PiecePalette";
 import { DataView, OpenDatasetContext } from "@/components/dashboards/Datasets";
@@ -135,8 +135,13 @@ function Steps({ label, value, least, most, onStep }: { label: string; value: nu
 const Rule = () => <span aria-hidden="true" style={{ width: 1, height: 16, background: "var(--b2)", margin: "0 6px" }} />;
 
 export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words, aside, above, connectionId, schema,
-  onAddPiece, checks, cardSetup, cardChart, cardSql, cardReads, queryCards, onUndo, onRedo, cardDates, cardHolds, release, placing, onFollow, children }: {
+  onAddPiece, checks, cardSetup, cardChart, cardSql, cardReads, queryCards, onUndo, onRedo, cardDates, cardHolds, release, placing, onFollow,
+  copyCard, children }: {
   spec: DashboardSpec;
+  /** A copy of a card, as a new card; its id. A duplicated chart is given its own card through this, so changing the
+   *  copy's chart never changes the original's — before, both pieces read one card and a viz changed on either changed
+   *  both (audit 2026-12-08, R7a). Without it, the copy reads the original's card. */
+  copyCard?: (cardId: string) => Promise<string>;
   /** A box being placed (the user, 2026-11-19): the kind the strip picked up, the box set down and waiting for what it is,
    *  and where a box set down, let go, or clicked goes. */
   placing?: { kind: PlaceKind | null; box: PlacedBox | null; onPlaced: (box: PlacedBox) => void; onCancel: () => void; onBox: () => void;
@@ -236,6 +241,27 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   }, [spec]);
 
   /** Hand a change on — or say why the rules refuse it, and draw nothing of it. */
+  /** Duplicate the chosen element: the copy flows in beside it, and every card it places is copied too. */
+  const duplicateChosen = async (from: DashboardSpec, key: string) => {
+    const d = duplicate(from, key);
+    if (!d.key) return;
+    const next = d.spec;
+    if (copyCard) {
+      const under = (k: string): string[] => [k, ...(next.elements[k]?.children ?? []).flatMap(under)];
+      try {
+        for (const k of under(d.key)) {
+          const el = next.elements[k];
+          const card = el?.type === "Card" ? el.props?.card : undefined;
+          if (typeof card === "string" && card) el.props = { ...el.props, card: await copyCard(card) };
+        }
+      } catch (e) {
+        toast.error("Not duplicated: its card could not be copied", { description: (e as Error).message.slice(0, 160) });
+        return;
+      }
+    }
+    apply(next, "duplicated by hand");
+    setSelected(d.key);
+  };
   const apply = (next: DashboardSpec, note: string) => {
     const check = checkDashboardSpec(next);
     if (!check.valid) {
@@ -278,9 +304,9 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
       const first = sectionsOf(spec).find(sec => (spec.elements[sec.key]?.children ?? []).every(k => spec.elements[k]?.type !== "Section"));
       return first ? { el: null, ghost: { section: first.key, x: 1, y: 1, ...size, kind } } : null;
     }
-    const cell = cellOf(best.getBoundingClientRect(), best.offsetWidth, cx, cy, size);
-    // over a piece already there, the box shows — and goes — in the first free rows below it: nothing placed moves
-    const { x, y } = freeSpot({ ...cell, ...size }, Object.values(measureSection(best)));
+    // the box shows — and goes — in the cell under the pointer; what stands there moves down below it once a piece is made
+    // in it (`placing.intoBox`), as a piece moved there by hand pushes (the 2026-12-10 audit: column 4, row 2 went to row 10)
+    const { x, y } = cellOf(best.getBoundingClientRect(), best.offsetWidth, cx, cy, size);
     return { el: best, ghost: { section, x, y, ...size, kind } };
   };
   // a piece dragged in from the palette or the toolbar: its box follows the pointer over the canvas and is set down where it
@@ -295,8 +321,9 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   };
   const pickUp = (c: Carried) => { carry(c); placing?.onArm?.(c.kind); };
   // the keyboard's way to the same place (the unslop audit, 2026-12-04: a box could be set down only by a pointer): the
-  // layer takes focus while a box is carried, the box starts at the first free spot of the first section, the arrows move
-  // it a grid cell at a time — past a placed piece as the pointer's box does, never onto it — and Enter sets it down
+  // layer takes focus while a box is carried, the box starts at the first cell of the first section, the arrows move it a
+  // grid cell at a time — onto a placed piece as the pointer's box goes, which then moves down below it — and Enter sets
+  // it down
   const sectionGrid = (key: string) => page.current?.querySelector<HTMLElement>(`section[data-key="${CSS.escape(key)}"] > [data-columns]`) ?? null;
   const keyGhost = (): NonNullable<PlacementView["ghost"]> | null => {
     if (ghost) return ghost;
@@ -313,10 +340,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
       const [dx, dy] = step[e.key];
       const x = Math.min(Math.max(1, at.x + dx), GRID.columns - Math.min(at.w, GRID.columns) + 1);
       const y = Math.max(1, at.y + dy);
-      const el = sectionGrid(at.section);
-      // moving up into a piece goes above it no further than the rows above it allow; down, past it
-      const spot = el ? freeSpot({ x, y, w: at.w, h: at.h }, Object.values(measureSection(el))) : { x, y };
-      setGhost({ ...at, x: spot.x, y: dy < 0 && spot.y > at.y ? at.y : spot.y });
+      setGhost({ ...at, x, y });
       return;
     }
     if (e.key === "Enter" || e.key === " ") {
@@ -385,8 +409,8 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   // The editing keys (the dashboards study, R3, 2026-11-18), each a door the builder already has: Cmd/Ctrl-Z and
   // Shift-Cmd/Ctrl-Z (or Ctrl-Y) undo and redo; Delete or Backspace takes the chosen element off, as Take off does, and
   // an undo puts it back; Cmd/Ctrl-D duplicates it; Escape lets it go. Never while a person types in a field.
-  const keys = useRef({ spec, selected, el, onUndo, onRedo, apply, setSelected, setWire, tools });
-  keys.current = { spec, selected, el, onUndo, onRedo, apply, setSelected, setWire, tools };
+  const keys = useRef({ spec, selected, el, onUndo, onRedo, apply, setSelected, setWire, tools, duplicateChosen });
+  keys.current = { spec, selected, el, onUndo, onRedo, apply, setSelected, setWire, tools, duplicateChosen };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const at = e.target as HTMLElement | null;
@@ -401,8 +425,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
       } else if (mod && !e.altKey && !e.shiftKey && key === "d") {
         if (!k.selected || k.el?.type === "ObjectFilters" || k.el?.type === "Drawer") return;
         e.preventDefault();
-        const d = duplicate(k.spec, k.selected);
-        if (d.key) { k.apply(d.spec, "duplicated by hand"); k.setSelected(d.key); }
+        void k.duplicateChosen(k.spec, k.selected);
       } else if (!mod && !e.altKey && (e.key === "Delete" || e.key === "Backspace")) {
         if (!k.selected) return;
         e.preventDefault();
@@ -519,7 +542,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
                     )}
                     {el?.type !== "ObjectFilters" && el?.type !== "Drawer" && (
                       <Button size="xs" variant="ghost" data-testid="builder-duplicate" title="Duplicate it · ⌘D"
-                        onClick={() => { const d = duplicate(spec, selected!); if (d.key) { apply(d.spec, "duplicated by hand"); setSelected(d.key); } }}>
+                        onClick={() => void duplicateChosen(spec, selected!)}>
                         <Icon name="copy" size={13} /> Duplicate
                       </Button>
                     )}

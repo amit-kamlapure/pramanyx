@@ -32,13 +32,44 @@ async function built() {
   return build(files);
 }
 
+/** The selectors of a leading `:is(…)` list, split at its top-level commas — or null when `sel` does not open with one.
+ *  The minifier folds two rules that differ only in their selector into one `:is(a,b)` (2026-12-10: the rail's
+ *  `.aug-nav-item:hover .aug-nav-help, .aug-nav-item:focus-visible .aug-nav-help`), so a scoped pair reads as one
+ *  selector that opens with `:is(`: each selector inside it is what has to be scoped. */
+export function leadingIs(sel) {
+  if (!sel.startsWith(":is(")) return null;
+  const parts = [];
+  let depth = 0, from = 4;
+  for (let i = 4; i < sel.length; i++) {
+    const c = sel[i];
+    if (c === "(" || c === "[") depth++;
+    else if ((c === ")" || c === "]") && depth > 0) depth--;
+    else if (c === "," && depth === 0) { parts.push(sel.slice(from, i)); from = i + 1; }
+    else if (c === ")" && depth === 0) { parts.push(sel.slice(from, i)); return parts.map((p) => p.trim()); }
+  }
+  return null;
+}
+
+/** Whether a built selector can only match inside the card's element. */
+export function scoped(sel) {
+  const inner = leadingIs(sel);
+  return inner ? inner.every((s) => s.startsWith(".pmx-web")) : sel.startsWith(".pmx-web");
+}
+
+test("a folded :is() list is scoped only when every selector in it is", () => {
+  assert.equal(scoped(":is(.pmx-web .a:hover .b,.pmx-web .a:focus-visible .b)"), true);
+  assert.equal(scoped(":is(.pmx-web .a:hover .b,.a:focus-visible .b)"), false);
+  assert.equal(scoped(":is(.a,.b) .pmx-web"), false);
+  assert.equal(scoped(".pmx-web :is(.a,.b)"), true);
+});
+
 test("every rule of the card's copy of the app's stylesheet is scoped to the card", { skip: whyNot() || false }, async () => {
   const css = await built();
   const postcss = createRequire(join(web, "package.json"))("postcss");
   const loose = [];
   postcss.parse(css).walkRules((rule) => {
     for (let p = rule.parent; p; p = p.parent) if (p.type === "atrule" && /keyframes$/i.test(p.name)) return;
-    for (const sel of rule.selectors) if (!sel.startsWith(".pmx-web")) loose.push(sel);
+    for (const sel of rule.selectors) if (!scoped(sel)) loose.push(sel);
   });
   assert.deepEqual(loose.slice(0, 10), [], `${loose.length} rules would reach the coworker's own page`);
   // what the app declares on its root (`:root`, `html`, `body`) is declared on the card's element

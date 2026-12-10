@@ -1,7 +1,7 @@
 "use client";
 /**
  * Delivery (Notifications until 2026-11-25: where messages go, not a list of them) — redone to `pramanyx-v2/CLARITY.md` (2026-10-13): three figures (triggers, delivered, failed among the
- * latest sends), then what needs a person — a live trigger whose last send failed — then the triggers as rows, and the
+ * latest sends), then the triggers as rows — a live one whose last sends failed says how many on its row — and the
  * delivery log folded to one row per trigger and outcome. A trigger's form opens only on New trigger or Edit; the
  * whole error of a folded row is behind its Details, with any webhook path cut (`lib/notificationLog.ts`).
  */
@@ -14,7 +14,7 @@ import { SelectField } from "@/components/ui/select";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { Switch } from "@/components/ui/switch";
 import {
-  CARD, Chip, Dot, Empty, Figure, Tally, Label, MUTED, NeedsRow, NeedsYou, NUM, ONE_LINE, Page, ROW, RULE, type Tone,
+  CARD, Chip, Dot, Empty, Figure, Tally, Label, MUTED, NUM, ONE_LINE, Page, ROW, RULE, type Tone,
 } from "@/components/clarity/kit";
 import { getApiBase } from "@/lib/config";
 import { formatCount, formatDateTime, relTime } from "@/lib/format";
@@ -23,6 +23,7 @@ import {
   failingStreak, foldDeliveries, hostOf, latestByTrigger, OUTCOME_WORD, redactError, shortError, sourceWords,
   type DeliveryGroup, type DeliveryLog, type DeliveryStatus,
 } from "@/lib/notificationLog";
+import { askConfirm } from "@/components/ui/confirm";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -210,7 +211,7 @@ export function ActionHubPanel() {
   };
 
   const handleDelete = async (t: Trigger) => {
-    if (!window.confirm(`Delete the trigger “${t.name}”? This cannot be undone.`)) return;
+    if (!(await askConfirm({ title: `Delete the trigger “${t.name}”?`, body: "This cannot be undone.", confirm: "Delete", destructive: true }))) return;
     try {
       const resp = await fetch(`${getApiBase()}/actions/triggers/${t.id}`, { method: "DELETE" });
       if (!resp.ok) throw new Error(`delete failed (${resp.status})`);
@@ -268,8 +269,6 @@ export function ActionHubPanel() {
   const on = triggers.filter(t => t.enabled).length;
   const windowFull = logs.length >= LOG_LIMIT;
 
-  /** A trigger that is on and whose newest send failed: the one thing on this screen a person must act on. */
-  const failing = triggers.filter(t => t.enabled && ["failed", "timeout"].includes(latest.get(t.id)?.status ?? ""));
 
   const failedSub = failedLogs.length === 0 ? (logs.length ? "none failed" : "nothing sent yet")
     : !triggersKnown ? `from ${plural(new Set(failedLogs.map(l => l.trigger_id)).size, "trigger")}`
@@ -293,24 +292,8 @@ export function ActionHubPanel() {
               tone={failedLive.length ? "red" : undefined} sub={readFailed.logs ? "could not be read" : failedSub} />
           </Tally>
 
-          <NeedsYou testId="notification-needs"
-            empty={triggers.length === 0 ? "Nothing needs you" : "Nothing needs you · no live trigger is failing"}>
-            {failing.map(t => {
-              const last = latest.get(t.id)!;
-              const streak = failingStreak(logs, t.id);
-              return (
-                <NeedsRow key={t.id} testId="needs-failing"
-                  title={`${t.name} · ${streak > 1 ? `its last ${streak} sends failed` : "its last send failed"}`}
-                  detail={[shortError(last), when(last.fired_at), `sent by ${sourceWords(last)}`].filter(Boolean).join(" · ")}
-                  actions={<>
-                    <Button size="xs" variant="secondary" disabled={testing === t.id} onClick={() => void handleTest(t.id)}>
-                      {testing === t.id ? "Testing…" : "Test"}
-                    </Button>
-                    <Button size="xs" variant="ghost" onClick={() => setFormFor(t.id)}>Edit</Button>
-                  </>} />
-              );
-            })}
-          </NeedsYou>
+          {/* A live trigger whose latest send failed is in the one "Needs you" list (`waiting_pages/install.py`,
+              the same rule), which opens this page: its row below carries the last outcome, Test and Edit (audit R9). */}
 
           <section aria-label="Triggers" data-testid="trigger-list" style={CARD}>
             <Label right={
@@ -328,6 +311,7 @@ export function ActionHubPanel() {
                 )
               ) : triggers.map((t, i) => (
                 <TriggerRow key={t.id} t={t} first={i === 0 && formFor !== "new"} last={latest.get(t.id)}
+                  streak={failingStreak(logs, t.id)}
                   sources={[...new Set(logs.filter(l => l.trigger_id === t.id).map(sourceWords))]}
                   windowFull={windowFull} note={notes[t.id]} testing={testing === t.id} editing={formFor === t.id}
                   onTest={() => void handleTest(t.id)} onToggle={() => void handleToggle(t)}
@@ -356,10 +340,12 @@ export function ActionHubPanel() {
 
 // ── A trigger, one row ────────────────────────────────────────────────────────
 
-function TriggerRow({ t, first, last, sources, windowFull, note, testing, editing, onTest, onToggle, onEdit, onDelete, form }: {
+function TriggerRow({ t, first, last, streak = 0, sources, windowFull, note, testing, editing, onTest, onToggle, onEdit, onDelete, form }: {
   t: Trigger;
   first: boolean;
   last?: DeliveryLog;
+  /** How many of its newest sends failed in a row. */
+  streak?: number;
   sources: string[];
   windowFull: boolean;
   note?: RowNote;
@@ -386,7 +372,7 @@ function TriggerRow({ t, first, last, sources, windowFull, note, testing, editin
             <Chip>{TYPE_LABELS[t.type] ?? t.type}</Chip>
             {last && (
               <Chip tone={OUTCOME_TONE[last.status]} title={last.error ? redactError(last.error) : undefined}>
-                {`${OUTCOME_WORD[last.status]} ${when(last.fired_at)}`}
+                {`${OUTCOME_WORD[last.status]} ${when(last.fired_at)}${streak > 1 ? ` · ${streak} in a row` : ""}`}
               </Chip>
             )}
             {!t.enabled && <Chip>off</Chip>}

@@ -33,8 +33,10 @@ def _norm(sql: str) -> str:
     """Whitespace-collapsed, lowercased, quotes and table qualifiers taken off — so `SUM( total_amount )` matches
     `sum(total_amount)`, and `COUNT(t0.id)` (the metric engine's own statement, 2026-11-26) matches `count(id)`. Not a
     parser; a robust signature match."""
-    s = _WS.sub("", (sql or "").lower()).replace("`", "").replace('"', "")
-    return _QUALIFIER.sub("", s)
+    # qualifiers off BEFORE the spaces: run together first, `NOT t0.returned_at` read as one name `nott0.` and the NOT
+    # went with the qualifier — the metric engine's own statement then never held its formula (2026-12-10)
+    s = (sql or "").lower().replace("`", "").replace('"', "")
+    return _WS.sub("", _QUALIFIER.sub("", s))
 
 
 _STATEMENT = re.compile(r"^\s*select\s+(?P<what>.+?)\s+from\s", re.I | re.S)
@@ -66,6 +68,100 @@ def _formula_of(metric_sql: str) -> str:
     if re.search(r"\bselect\b", what, re.I):
         return _norm(text)
     return _norm(_ALIAS.sub("", what))
+
+
+#: The as-of bound the platform puts on a cohort metric's outcome (`metric_engine.outcome_counted_by`,
+#: `metric_time.bound_outcome`), as `_norm` writes it: ``X IS NOT NULL`` became ``(X IS NOT NULL AND CAST(X AS DATE) <
+#: CAST('2026-12-10' AS DATE))``, and ``COUNT(X)`` became ``COUNT(CASE WHEN CAST(X AS DATE) < … THEN X END)``.
+_DAY = r"(?:cast\('\d{4}-\d{2}-\d{2}'asdate\)|date'\d{4}-\d{2}-\d{2}'|'\d{4}-\d{2}-\d{2}')"
+_OUTCOME_BOUND = re.compile(r"\(not([a-z_][a-z0-9_]*)isnulland(?:cast\(\1asdate\)|date\(\1\)|\1)<" + _DAY + r"\)")
+_OUTCOME_COUNT_BOUND = re.compile(r"count\(casewhen(?:cast\(([a-z_][a-z0-9_]*)asdate\)|date\(([a-z_][a-z0-9_]*)\))<"
+                                  + _DAY + r"then(?:\1|\2)end\)")
+
+
+def _collapse_nullif(sig: str) -> str:
+    """``nullif(nullif(x,0),0)`` is ``nullif(x,0)``: a divisor already kept from zero, kept again by a translation."""
+    head = "nullif(nullif("
+    while (i := sig.find(head)) >= 0:
+        j = i + len("nullif(")                     # the inner nullif( … ), to its closing bracket
+        depth, k = 0, j + len("nullif")
+        for k in range(j + len("nullif"), len(sig)):
+            depth += sig[k] == "("
+            depth -= sig[k] == ")"
+            if depth == 0:
+                break
+        else:
+            return sig
+        inner = sig[j:k + 1]                       # nullif(x,0)
+        if not (inner.endswith(",0)") and sig.startswith(",0)", k + 1)):
+            return sig
+        sig = sig[:i] + inner + sig[k + 4:]
+    return sig
+
+
+def _call_args(sig: str, open_at: int) -> Optional[tuple[list[str], int]]:
+    """The top-level arguments of the call whose ``(`` is at ``open_at``, and the index of its ``)`` — or None. A
+    string literal is read past whole: a bracket or a comma inside one is not the call's."""
+    depth, start, args, k = 0, open_at + 1, [], open_at
+    while k < len(sig):
+        ch = sig[k]
+        if ch == "'":
+            k = sig.find("'", k + 1)
+            if k < 0:
+                return None
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                args.append(sig[start:k])
+                return args, k
+        elif ch == "," and depth == 1:
+            args.append(sig[start:k])
+            start = k + 1
+        k += 1
+    return None
+
+
+_NOTHING = ("0", "0.0", "null")
+_CASE_SUM = re.compile(r"casewhen(?P<cond>.+?)then(?P<x>[a-z_][a-z0-9_]*?)(?:else(?:0|0\.0|null))?end")
+
+
+def _conditional_sums(sig: str) -> str:
+    """``sum(if(cond,x,0))``, ``sum(if(cond,0,x))`` and ``sum(case when cond then x [else 0] end)`` written as
+    ``sum(x)``: the governed sum over the rows a condition keeps — one period of two, side by side — is the formula
+    over fewer rows, as a WHERE makes it. Run 2a0e1d72 (2026-12-10) split revenue into Q2 and Q3 with
+    ``SUM(IF(is_q2, sale_price, 0))``, kept the metric's filter, and read "revenue · not used as approved"."""
+    out, i = sig, 0
+    while (i := out.find("sum(", i)) >= 0:
+        call = _call_args(out, i + 3)
+        if not call or len(call[0]) != 1:
+            i += 4
+            continue
+        (inner,), close = call
+        x = None
+        if inner.startswith("if("):
+            got = _call_args(inner, 2)
+            if got and got[1] == len(inner) - 1 and len(got[0]) == 3:
+                _cond, a, b = got[0]
+                x = a if b in _NOTHING else b if a in _NOTHING else None
+        elif (m := _CASE_SUM.fullmatch(inner)) and "casewhen" not in m.group("cond") and "else" not in m.group("x"):
+            x = m.group("x")
+        if x and x not in _NOTHING:
+            out = out[:i] + f"sum({x})" + out[close + 1:]
+        i += 4
+    return out
+
+
+def as_governed(normal_sql: str) -> str:
+    """A statement as its governed formulas would be found in it: the as-of bound the platform itself puts on a cohort
+    metric's outcome taken off, and a doubled divide-by-zero guard written once. The metric engine's own statement for
+    theLook's return rate counts a return only before today and its translation guards the divisor twice, and every
+    answer that ran it read "return_rate · not used as approved" — the platform judging its own statement (2026-12-10).
+    Only those two exact shapes are rewritten; anything else a statement does to a formula still reads as it did."""
+    out = _OUTCOME_BOUND.sub(lambda m: f"not{m.group(1)}isnull", normal_sql)
+    out = _OUTCOME_COUNT_BOUND.sub(lambda m: f"count({m.group(1) or m.group(2)})", out)
+    return _collapse_nullif(out)
 
 
 def bare_signature(sig: str) -> str:
@@ -107,14 +203,93 @@ def _targets(question: str, metric) -> bool:
     return bool(words) and all(w in q for w in words)
 
 
-def _wrong_columns(metric) -> list[str]:
-    """Column names the metric's wrong_usage_examples warn against (e.g.
-    line_total for order-grain revenue) — a positive drift signal."""
-    cols: list[str] = []
+def _filters_dropped(metric, normal_sql: str) -> list[str]:
+    """The filters ``metric`` always applies that the statement does not hold. A filter is held when it is there as
+    written, as a parser writes it (``NOT status IN (…)`` for ``status NOT IN (…)``), or — a statement may say a
+    stricter thing in other words — when every column and every value it names is there. Only a metric written as
+    parts declares filters; a statement's own are part of its one formula."""
+    out: list[str] = []
+    for f in (getattr(metric, "filters", None) or []):
+        text = str(f or "").strip()
+        if not text:
+            continue
+        if bare_signature(_norm(text)) in normal_sql:
+            continue
+        try:
+            import sqlglot
+            if bare_signature(_norm(sqlglot.parse_one(text).sql())) in normal_sql:
+                continue
+        except Exception:  # noqa: BLE001 — the words below still decide
+            pass
+        literals = [x.lower() for x in re.findall(r"'([^']*)'", text)]
+        columns = [c.lower().split(".")[-1] for c in re.findall(r"[A-Za-z_][\w.]*", re.sub(r"'[^']*'", " ", text))
+                   if c.lower() not in _SQL_WORDS]
+        if (literals or columns) and all(f"'{x}'" in normal_sql for x in literals) and all(c in normal_sql for c in columns):
+            continue
+        out.append(text)
+    return out
+
+
+_SQL_WORDS = frozenset("""and or not in is null like between true false as case when then else end coalesce lower upper
+date timestamp current_date interval cast""".split())
+
+
+def targeted_names(question: str, metrics: list) -> set[str]:
+    """The names of the metrics ``question`` targets, the most specific reading of its words: a metric whose name lies
+    inside the words that name another approved metric is not targeted (`semantic.metrics.most_specific`). One reading
+    for the receipt's verdict and for the declared-filter rules — the two disagreed on 2026-12-08, and the rule of the
+    metric NOT asked for was put on the statement of the one that was, in place of its own stricter filter."""
+    aimed = [m for m in metrics or [] if _targets(question, m)]
+    try:
+        from pramanyx.semantic.metrics import most_specific
+        aimed = most_specific(question, aimed, list(metrics or []))
+    except Exception as exc:  # noqa: BLE001 — the plain reading still stands
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "the most specific metric a question names could not be read", counter="metric.targeted")
+    return {getattr(m, "name", "") for m in aimed}
+
+
+#: An identifier a warning names — a column or a table, which in a warning's prose is the word that has an underscore
+#: (`line_total`, `order_items`). A plain English word is never one: "cancelled", "rate" or "lines" in a sentence the
+#: owners wrote is advice, not a column, and matched as one it made every statement a "form its owners warned against"
+#: (theLook, audit 2026-12-08: the warning "filter cancellations out … cancelled lines" was matched by the `'Cancelled'`
+#: of the very filter it asks for, and "rate" by the column's own alias).
+_WARNED_IDENT = re.compile(r"[a-z][a-z0-9]*_[a-z0-9_]+")
+_SQL_IDENT = re.compile(r"[a-z_][a-z0-9_]*")
+
+
+def warned_identifiers(metric) -> list[tuple[str, str]]:
+    """``(identifier, the warning that names it)`` for each column or table a metric's ``wrong_usage_examples`` warn
+    against, in order and once each — the positive drift signal (``line_total`` for order-grain revenue). The one
+    reading of a warning's identifiers: the explorer's drift check reads it too (`explorer.metric_coherence`)."""
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
     for ex in (getattr(metric, "wrong_usage_examples", []) or []):
-        cols.extend(c.lower() for c in re.findall(r"\b([a-z_][a-z0-9_]{2,})\b", ex)
-                    if c.lower() not in ("the", "and", "use", "for", "not", "sum", "avg"))
-    return cols
+        for ident in _WARNED_IDENT.findall(str(ex or "").lower()):
+            if ident not in seen:
+                seen.add(ident)
+                out.append((ident, str(ex)))
+    return out
+
+
+def _identifiers(sql: str) -> set[str]:
+    """Every identifier a statement holds, whole — ``oi.line_total`` holds ``oi`` and ``line_total`` — with its string
+    literals left out (a value is not a column)."""
+    text = re.sub(r"'(?:[^']|'')*'", " ", (sql or "").lower())
+    return set(_SQL_IDENT.findall(text.replace("`", " ").replace('"', " ")))
+
+
+def _warned_form(metric, sql: str) -> Optional[tuple[str, str]]:
+    """The first identifier the metric's owners warned against that the statement reads as an identifier, and not one
+    the governed formula itself reads; with the warning that names it."""
+    held = _identifiers(sql)
+    # the definition's own words, whole: its measure, its statement and its filters. A warning names the right table
+    # beside the wrong one ("Summing from orders instead of order_items") — the table the metric is read from is never
+    # a form its owners warned against (run 2a0e1d72, 2026-12-10: theLook's revenue read "used a non-governed form
+    # (references order_items)" because only its measure, SUM(sale_price), was counted as its own).
+    own = _identifiers(" ".join([str(getattr(metric, "measure", "") or ""), str(getattr(metric, "sql", "") or ""),
+                                 *[str(f or "") for f in (getattr(metric, "filters", None) or [])]]))
+    return next(((c, w) for c, w in warned_identifiers(metric) if c in held and c not in own), None)
 
 
 def _collapse_by_metric(verdicts: list[dict]) -> list[dict]:
@@ -155,22 +330,64 @@ def check_metric_enforcement(question: str, sql: str, metrics: list) -> list[dic
     s = _norm(sql)
     if not s:
         return []
+    s = as_governed(s)
     out: list[dict] = []
+    # the metric the question's own words name (2026-12-08): "net revenue" asks for an approved net-revenue metric,
+    # and `revenue` — whose name is inside those words — is not the one being judged
+    names = targeted_names(question, metrics)
+    from pramanyx.sql.unit_scale import rescaled
     for m in metrics or []:
-        if not _targets(question, m):
+        if getattr(m, "name", "") not in names:
             continue
         formula = formula_signature(m)
-        if formula and formula in s:
-            out.append({"metric": m.name, "status": "used",
-                        "formula": m.sql, "detail": "answer used the governed formula"})
+        # a sum split by a condition is the formula over the rows the condition keeps — looked for only when the
+        # formula as written is not there, so a metric that is itself a conditional sum is still found as written
+        if formula and (formula in s or formula in _conditional_sums(s)):
+            # the formula alone is not the definition: a figure divided by a hundred, or one that dropped a filter the
+            # metric always applies, is not the metric's figure and is never recorded as "used"
+            dropped = _filters_dropped(m, s)
+            if rescaled(sql or ""):
+                out.append({"metric": m.name, "status": "drift", "formula": m.sql,
+                            "detail": "rescaled the governed figure (divides it by a constant) — not the metric as defined"})
+            elif dropped:
+                out.append({"metric": m.name, "status": "drift", "formula": m.sql,
+                            "detail": "did not keep the metric's filter: " + "; ".join(dropped)[:300]})
+            else:
+                out.append({"metric": m.name, "status": "used",
+                            "formula": m.sql, "detail": "answer used the governed formula"})
             continue
         # Targeted but the governed formula isn't present → drift. Enrich with a
-        # named wrong-form if one is visible in the SQL (e.g. line_total grain).
-        wrong = next((c for c in _wrong_columns(m) if c and c in s and c not in formula), None)
-        detail = (f"used a non-governed form (references {wrong})" if wrong
-                  else "did not use the governed formula")
-        out.append({"metric": m.name, "status": "drift", "formula": m.sql, "detail": detail})
+        # named wrong-form if one is visible in the SQL (e.g. line_total grain), and the warning that names it.
+        wrong = _warned_form(m, sql)
+        if wrong:
+            out.append({"metric": m.name, "status": "drift", "formula": m.sql,
+                        "detail": f"used a non-governed form (references {wrong[0]})", "warning": wrong[1]})
+        else:
+            out.append({"metric": m.name, "status": "drift", "formula": m.sql,
+                        "detail": "did not use the governed formula"})
     return _collapse_by_metric(out)
+
+
+def warned_forms(question: str, sql: str, metrics: list) -> list[dict]:
+    """The drift verdicts of ``sql`` that are a form a metric's owners WARNED against — each naming the identifier and
+    carrying the warning (``warning``) that names it. ``metrics`` are every metric the question names, warned or not,
+    so the one its words name most specifically is the one judged (theLook/Lux, audit 2026-12-08: "item return rate"
+    judged against the warnings of `return_rate`, whose label lies inside those words). A statement that merely is not
+    the governed formula is not a warned form: that is the receipt's "not used as approved", not this sentence."""
+    warned = {getattr(m, "name", "") for m in metrics or [] if getattr(m, "wrong_usage_examples", None)}
+    if not warned:
+        return []
+    return [v for v in check_metric_enforcement(question, sql, metrics)
+            if v["metric"] in warned and v["status"] == "drift" and v.get("warning")]
+
+
+def warned_form_said(verdicts: list[dict], metrics: list) -> str:
+    """What the reader is told of a warned form: which metric, and the owners' warning in their own words, whole — never
+    "a form its owners warned against" alone, which names nothing a reader can check (and was cut mid-sentence)."""
+    label = {getattr(m, "name", ""): (getattr(m, "label", "") or getattr(m, "name", "")) for m in metrics or []}
+    return "; ".join(
+        f"{label.get(v['metric']) or v['metric']} is computed in a form its owners warned against — they wrote: "
+        f"\u201c{' '.join(str(v.get('warning') or '').split())}\u201d" for v in verdicts if v.get("warning"))
 
 
 # Well-known KPI concepts → a canonical metric slug. High-precision (only
@@ -335,8 +552,9 @@ def declared_filter_rules(question: str, metrics: list, dialect: str = "duckdb")
     from pramanyx.sql.metric_filter_guard import measure_of, same_condition, same_formula
 
     found: list[tuple[int, dict]] = []
+    aimed = targeted_names(question, metrics)
     for m in metrics or []:
-        if (getattr(m, "status", "") or "") != "approved" or not _targets(question, m):
+        if (getattr(m, "status", "") or "") != "approved" or getattr(m, "name", "") not in aimed:
             continue
         measure = measure_of(getattr(m, "sql", "") or "", dialect)
         if measure is None:

@@ -37,17 +37,11 @@ def dialect_for_connection(connection_id: str | None) -> Optional[str]:
     try:
         from pramanyx.db import registry
         from pramanyx.db.connection import connection_traits
-        row = None
-        for c in registry.list_connections():
-            if str(c.get("id")) == str(connection_id):
-                row = c
-                break
-        if not row:
-            return None
-        # The registry's column is `conn_type`. This read `type`, which no row carries, so every connection parsed
-        # generically: a BigQuery statement's backticks failed, and the SQL editor's recent runs got no words
-        # (2026-10-13, all seven of theLook's).
-        return connection_traits(str(row.get("conn_type") or row.get("type") or ""))["dialect"]
+        # The type alone, one row read (`registry.get_conn_type`). This listed EVERY connection to find one — the
+        # registry, the settings file and the builtins, per metric per read: Discover's metric reader spent most of
+        # its time here (R8, 2026-12-09). It once read `type`, which no row carries, so every connection parsed
+        # generically: a BigQuery statement's backticks failed (2026-10-13); the type is the registry's `conn_type`.
+        return connection_traits(registry.get_conn_type(str(connection_id)))["dialect"]
     except Exception:
         return None
 
@@ -174,9 +168,12 @@ def _same_thing(a: str, b: str) -> bool:
 
 def sources_from_lineage(lineage: Iterable[dict]) -> dict[str, Any]:
     """What an answer stood on, for a person to open: the approved metrics it was held to (and any it departed from), the
-    Definitions it was given, and the ontology's objects and tables it read, each once. A link between two objects names
-    two things and opens as neither, so it is left out."""
+    Definitions it was given, the documents it cites (``document_cited`` — an answer the uploaded documents gave, R7b),
+    and the ontology's objects and tables it read, each once. A link between two objects names two things and opens as
+    neither, so it is left out. A document merely GIVEN to a model (the documents block) is not a source: only one the
+    answer says it rests on."""
     metrics: dict[str, bool] = {}
+    documents: dict[str, str] = {}
     definitions: list[str] = []
     objects: list[str] = []
     tables: list[str] = []
@@ -189,6 +186,8 @@ def sources_from_lineage(lineage: Iterable[dict]) -> dict[str, Any]:
             metrics.setdefault(name, False)
         elif relation == "metric_drift":
             metrics[name] = True
+        elif relation == "document_cited" and ref.startswith("document:"):
+            documents.setdefault(name, str(edge.get("detail") or "").strip() or name)
         elif relation == "input" and ref.startswith("table:") and name not in tables:
             tables.append(name)
         elif relation == "grounded_in_graph" and "-->" not in ref:
@@ -199,4 +198,5 @@ def sources_from_lineage(lineage: Iterable[dict]) -> dict[str, Any]:
             elif ref.startswith("table:") and name not in objects:
                 objects.append(name)
     read = objects + [t for t in tables if not any(_same_thing(t, o) for o in objects)]
-    return {"metrics": [{"name": n, "departed": d} for n, d in metrics.items()], "definitions": definitions, "objects": read}
+    return {"metrics": [{"name": n, "departed": d} for n, d in metrics.items()], "definitions": definitions,
+            "documents": [{"id": i, "name": n} for i, n in documents.items()], "objects": read}

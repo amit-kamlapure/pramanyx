@@ -46,7 +46,10 @@ def test_canvas_update_records_a_revision(_on, monkeypatch, tmp_path):
     cv.update_canvas(c.id, name="v2", scopes=[CanvasScope(connection_id="c1", tables=["t2"])])
 
     revs = history("canvas", f"canvas:{c.id}")
-    assert len(revs) == 1, "the UPDATE is what creates the first revision"
+    # The first change keeps what the canvas was made as first (audit 2026-12-08, R7a): the as-created state is the
+    # version a person reverts to when that change was the mistake.
+    assert len(revs) == 2, "the first UPDATE keeps the state before it, then the state after it"
+    assert revs[1].body["name"] == "v1" and revs[1].body["scopes"][0]["tables"] == ["t1"]
     assert revs[0].body["name"] == "v2"
     assert revs[0].body["scopes"][0]["tables"] == ["t2"], \
         "the revision must carry the scope — a scope edit is the destructive change"

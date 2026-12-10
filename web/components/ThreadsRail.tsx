@@ -37,6 +37,8 @@ export interface ChatSessionSummary {
   owner?: string;
   members?: string[];
   shared?: boolean;
+  /** A turn of it is under way right now — one whose first turn is not filed yet is listed by this alone. */
+  running?: boolean;
 }
 
 /** Threads past this count get a filter box — below it, the eye is faster. */
@@ -47,11 +49,15 @@ export function ThreadsRail({
   activeSessionId,
   onSelect,
   onNew,
+  page = false,
 }: {
   connectionId: string;
   activeSessionId: string | null;
   onSelect: (sessionId: string) => void;
   onNew: () => void;
+  /** The rail's Conversations page (audit R9): the same list across the page's width, its running ones said
+   *  ("Answering now"), and an empty list says so rather than drawing nothing. */
+  page?: boolean;
 }) {
   const [threads, setThreads] = useState<ChatSessionSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -113,21 +119,29 @@ export function ThreadsRail({
 
   // An empty store renders nothing rather than an empty shell: the rail earns its
   // pixels only once there is a second conversation worth returning to.
-  if (loaded && threads.length === 0) return null;
+  if (loaded && threads.length === 0 && !page) return null;
 
   return (
     <div
-      style={{
-        width: 208, flexShrink: 0, display: "flex", flexDirection: "column",
-        borderRight: "1px solid var(--divide)", background: "var(--bg-1)",
-        overflow: "hidden",
-      }}
+      data-testid={page ? "conversations-page" : undefined}
+      style={page
+        ? { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden", padding: "8px 14px" }
+        : {
+          width: 208, flexShrink: 0, display: "flex", flexDirection: "column",
+          borderRight: "1px solid var(--divide)", background: "var(--bg-1)",
+          overflow: "hidden",
+        }}
     >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
                     padding: "10px 10px 6px" }}>
-        <span className="aug-label">Conversations</span>
-        <Button variant="ghost" size="xs" onClick={onNew}>New</Button>
+        <span className="aug-label">
+          {page ? `Conversations on this connection${threads.some(t => t.running) ? ` · ${threads.filter(t => t.running).length} answering now` : ""}` : "Conversations"}
+        </span>
+        <Button variant={page ? "outline" : "ghost"} size="xs" onClick={onNew}>{page ? "New conversation" : "New"}</Button>
       </div>
+      {page && loaded && threads.length === 0 && (
+        <p className="aug-fs-sm" style={{ color: "var(--t3)", padding: "0 10px" }}>No conversation on this connection yet — ask on Home or in the Ask panel.</p>
+      )}
 
       {threads.length > FILTER_THRESHOLD && (
         <div style={{ padding: "0 8px 6px" }}>
@@ -200,7 +214,9 @@ export function ThreadsRail({
                   {t.title}
                 </span>
                 <span className="aug-fs-xs block" style={{ color: "var(--t3)", marginTop: 2 }}>
-                  {t.turns} {t.turns === 1 ? "turn" : "turns"} · {relTime(t.last_at)} ago
+                  {t.running
+                    ? <span data-testid="thread-running" style={{ color: "var(--blue4)" }}>Answering now</span>
+                    : <>{t.turns} {t.turns === 1 ? "turn" : "turns"} · {relTime(t.last_at)} ago</>}
                   {t.shared && (
                     <span data-testid="thread-shared" title={[t.owner, ...(t.members ?? [])].filter(Boolean).join(", ")}>
                       {" · "}with {(t.members ?? []).length + 1} people

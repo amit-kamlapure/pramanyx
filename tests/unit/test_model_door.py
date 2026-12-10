@@ -19,6 +19,9 @@ from pramanyx.routers import model_door
 
 KEY = "sk-test-not-a-real-key-000"
 URL = "https://provider.test/v1/chat/completions"
+#: The install's door key, as the coworker is handed it at start and sends it on every call.
+DOOR_KEY = "door-key-for-tests"
+KEYED = {"authorization": f"Bearer {DOOR_KEY}"}
 
 
 @pytest.fixture
@@ -26,6 +29,7 @@ def door(monkeypatch):
     """The door open, bound to a fake provider. Returns what the provider was sent and what was recorded."""
     before = load_org_settings()
     save_org_settings(before.model_copy(update={"coworker_models": True}))
+    monkeypatch.setenv("PRAMANYX_DOOR_KEY", DOOR_KEY)
     seen = {"requests": [], "records": [], "reply": None}
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -39,7 +43,8 @@ def door(monkeypatch):
     monkeypatch.setattr(provider, "record_door_call", lambda **kw: seen["records"].append(kw))
     app = FastAPI()
     app.include_router(model_door.router)
-    seen["client"] = TestClient(app)
+    seen["client"] = TestClient(app, headers=KEYED)
+    seen["app"] = app
     yield seen
     save_org_settings(before)
 
@@ -47,7 +52,7 @@ def door(monkeypatch):
 def _ask(door, **body):
     payload = {"model": "narrator", "messages": [{"role": "user", "content": "hi"}], **body}
     return door["client"].post("/llm/door/v1/chat/completions", json=payload,
-                               headers={model_door.CALLER_HEADER: "coworker"})
+                               headers={model_door.CALLER_HEADER: "coworker", **KEYED})
 
 
 def test_closed_until_an_admin_opens_it_and_it_says_where(door):
@@ -116,10 +121,50 @@ def test_a_streamed_reply_passes_as_it_came_and_is_counted(door):
 
     door["reply"] = lambda request: httpx.Response(200, content=pieces(), headers={"content-type": "text/event-stream"})
     r = _ask(door, stream=True)
-    assert r.status_code == 200 and r.content == stream
+    assert r.status_code == 200
+    came, went = stream.split(b"\n"), r.content.split(b"\n")
+    assert len(came) == len(went)
+    for a, b in zip(came, went):                # every line as it came — the usage chunk with the door's note added
+        if b'"usage"' in a:
+            assert json.loads(b[5:]) == {**json.loads(a[5:]), "pramanyx": {"model": "vendor/narrator-model",
+                                                                           "backend": "fakeprov"}}
+        else:
+            assert a == b
     assert json.loads(door["requests"][0].content)["stream_options"] == {"include_usage": True}
     (record,) = door["records"]
     assert (record["prompt_tokens"], record["completion_tokens"], record["streamed"]) == (20, 5, True)
+    assert r.headers[model_door.SERVED_MODEL_HEADER] == "vendor/narrator-model"
+
+
+# ── the reply names the model that answered, not the role (deep-analysis audit 2026-12-10) ──────────────────────────
+
+def test_a_whole_reply_names_the_model_that_answered_it(door):
+    """A caller names a role; "Answered by narrator." named nothing. The door says what answered, in the reply."""
+    r = _ask(door)
+    assert r.json()["pramanyx"] == {"model": "vendor/narrator-model", "backend": "fakeprov"}
+    assert r.json()["model"] == "vendor/narrator-model"
+    assert r.headers[model_door.SERVED_MODEL_HEADER] == "vendor/narrator-model"
+    assert model_door.SERVED_FALLBACK_HEADER not in r.headers
+
+
+def test_a_reply_the_doors_fallback_wrote_says_so(door, monkeypatch):
+    monkeypatch.setattr(provider, "door_fallback_bindings",
+                        lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b, m="": False)
+    monkeypatch.setattr(provider, "_mark_quota_exhausted", lambda b, m="", s="": None)
+
+    def reply(request):
+        if str(request.url) == URL:
+            return httpx.Response(429, json={"error": {"code": "subscription_sharing_usage_limit_exceeded",
+                                                       "message": "Your ChatGPT plan's usage limit is reached"}})
+        return httpx.Response(200, json={"model": "fb/narrator-model", "choices": [
+            {"message": {"role": "assistant", "content": "from the fallback"}}]})
+    door["reply"] = reply
+    r = _ask(door)
+    assert r.json()["pramanyx"] == {"model": "fb/narrator-model", "backend": "fallbackprov",
+                                    "fallback_of": {"backend": "fakeprov", "model": "vendor/narrator-model",
+                                                    "why": "quota_exhausted"}}
+    assert r.headers[model_door.SERVED_FALLBACK_HEADER] == "vendor/narrator-model; quota_exhausted"
 
 
 def test_usage_split_across_chunks_is_still_read():
@@ -320,3 +365,108 @@ def test_a_429_that_is_a_throttle_is_passed_through_not_failed_over(door, monkey
     door["reply"] = lambda request: httpx.Response(429, json={"error": {"message": "slow down: too many requests"}})
     r = _ask(door)
     assert r.status_code == 429 and [str(q.url) for q in door["requests"]] == [URL]
+
+
+# ── the door takes the install's key (audit 2026-12-08, R1) ──────────────────────────────────────────────────────
+
+def _body():
+    return {"model": "narrator", "messages": [{"role": "user", "content": "hi"}]}
+
+
+@pytest.mark.parametrize("headers", [{}, {"authorization": "Bearer wrong"}, {"authorization": DOOR_KEY},
+                                     {"authorization": "Bearer no-key-the-door-takes-none"}])
+def test_a_call_without_the_installs_key_is_refused_in_a_sentence_and_nothing_is_sent(door, headers):
+    r = TestClient(door["app"]).post("/llm/door/v1/chat/completions", json=_body(), headers=headers)
+    assert r.status_code == 401
+    said = r.json()["error"]
+    assert said["code"] == "door_key" and "door key" in said["message"] and "Nothing was sent" in said["message"]
+    assert door["requests"] == [] and door["records"] == []
+
+
+def test_the_key_is_asked_before_the_setting_so_a_stranger_learns_nothing_about_the_install(door):
+    save_org_settings(load_org_settings().model_copy(update={"coworker_models": None}))
+    assert TestClient(door["app"]).post("/llm/door/v1/chat/completions", json=_body()).status_code == 401
+
+
+def test_an_install_with_no_key_set_makes_one_and_keeps_it(door, monkeypatch):
+    """Nobody sets a variable on a laptop: the install makes its key on first ask, keeps it with its other
+    generated secrets, and gives the same one afterwards. The placeholder older start scripts exported is no key."""
+    from pramanyx.kernel.ledger import Ledger
+    from pramanyx.secretvault import is_encrypted
+    from pramanyx.security import install_keys
+    for value in (None, "no-key-the-door-takes-none"):
+        if value is None:
+            monkeypatch.delenv("PRAMANYX_DOOR_KEY", raising=False)
+        else:
+            monkeypatch.setenv("PRAMANYX_DOOR_KEY", value)
+        made = install_keys.get("door")
+        assert len(made) >= 32 and made != value and install_keys.get("door") == made
+    assert is_encrypted(Ledger.default().kv_get(install_keys.STORE, "door"))      # never kept in the clear
+    r = TestClient(door["app"]).post("/llm/door/v1/chat/completions", json=_body(),
+                                     headers={"authorization": f"Bearer {made}"})
+    assert r.status_code == 200
+
+
+def test_the_key_is_handed_only_to_a_caller_on_this_machine_that_asked_this_machine(door):
+    here = TestClient(door["app"], base_url="http://127.0.0.1:8000", client=("127.0.0.1", 1))
+    assert here.get("/llm/door/key").json() == {"key": DOOR_KEY}
+    away = TestClient(door["app"], base_url="http://127.0.0.1:8000", client=("192.168.1.20", 1))
+    assert away.get("/llm/door/key").status_code == 403 and DOOR_KEY not in away.get("/llm/door/key").text
+    # a name pointed at this machine (a page elsewhere, rebound): the caller is local, the name asked is not ours
+    rebound = TestClient(door["app"], base_url="http://evil.example:8000", client=("127.0.0.1", 1))
+    assert rebound.get("/llm/door/key").status_code == 403 and DOOR_KEY not in rebound.get("/llm/door/key").text
+
+
+def test_a_coworker_the_api_starts_is_handed_the_key(door, monkeypatch, tmp_path):
+    from pramanyx import coworkers
+    started = {}
+    monkeypatch.setenv("PRAMANYX_COWORKER_HOME_ROOT", str(tmp_path / "home"))
+    shell = tmp_path / "shell" / "node_modules" / ".bin"
+    shell.mkdir(parents=True)
+    (shell / "dsh").write_text("")
+    monkeypatch.setenv("PRAMANYX_COWORKER_SHELL", str(tmp_path / "shell"))
+    monkeypatch.setattr(coworkers, "_start", lambda argv, *, cwd, env, log: started.update(env=env) or 4242)
+    from pramanyx.security import install_keys
+    monkeypatch.delenv("PRAMANYX_DOOR_KEY", raising=False)      # nobody set one: the install's own is what is handed
+    assert coworkers.ensure("ana@example.com")["state"] == "starting"
+    assert started["env"]["PRAMANYX_DOOR_KEY"] == install_keys.get("door") != DOOR_KEY
+
+
+# ── a spent allowance nothing else answers is said in a sentence (audit 2026-12-08, R4) ──────────────────────────
+
+_PLAN_429 = {"error": {"code": "subscription_sharing_usage_limit_exceeded", "type": "chatgpt_plan",
+                       "message": "Your ChatGPT plan's usage limit is reached (subscription_sharing_usage_limit_"
+                                  "exceeded). See https://chatgpt.com/settings/usage; calls go to the fallback until "
+                                  "it resets."}}
+
+
+def test_a_spent_allowance_with_no_fallback_is_said_in_a_sentence_not_the_providers_json(door, monkeypatch):
+    """The coworker showed `429: {"message":"…calls go to the fallback until it resets"…}` over a turn no fallback
+    had answered (the 2026-12-08 audit): the provider's refusal was relayed as it came whenever no fallback was usable."""
+    monkeypatch.setattr(provider, "door_fallback_bindings", lambda role: [])
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b, m="": False)
+    monkeypatch.setattr(provider, "_mark_quota_exhausted", lambda b, m="", s="": None)
+    door["reply"] = lambda request: httpx.Response(429, json=_PLAN_429)
+    r = _ask(door)
+    said = r.json()["error"]
+    assert r.status_code == 429 and said["type"] == "allowance_spent"
+    assert "is out of its allowance, and no fallback model can answer right now" in said["message"]
+    assert "Ask again once the allowance resets" in said["message"]
+    assert "calls go to the fallback" not in r.text and "subscription_sharing" not in r.text
+    assert [rec["ok"] for rec in door["records"]] == [False]
+
+
+def test_a_fallback_that_refuses_too_is_said_in_a_sentence_naming_both(door, monkeypatch):
+    monkeypatch.setattr(provider, "door_fallback_bindings",
+                        lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b, m="": False)
+    monkeypatch.setattr(provider, "_mark_quota_exhausted", lambda b, m="", s="": None)
+    door["reply"] = lambda request: (httpx.Response(429, json=_PLAN_429) if str(request.url) == URL
+                                     else httpx.Response(429, json={"status": 429, "title": "Too Many Requests"}))
+    r = _ask(door)
+    said = r.json()["error"]
+    assert r.status_code == 429 and said["type"] == "fallback_refused"
+    assert "vendor/narrator-model" in said["message"] and "fb/narrator-model" in said["message"]
+    assert "did not answer either (HTTP 429)" in said["message"] and "Too Many Requests" not in r.text
+    assert [str(q.url) for q in door["requests"]] == [URL, FALLBACK_URL]
+    assert [rec["ok"] for rec in door["records"]] == [False, False]

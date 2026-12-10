@@ -9,7 +9,7 @@ progress, its chart and its table — back out.
 @pramanyx why did revenue dip?
         │
         ├─ POST /ask (depth "auto", session_id = the Slack thread id)
-        │     └─ SSE frames ──► prose (suffix-folded) + task cards
+        │     └─ SSE frames ──► task cards as they happen + the answer's text, once, at the end
         ├─ POST /charts/svg ──► SVG ──► PNG (resvg, in-process)
         └─ the thread gets: the answer · the chart · the table or its CSV · a link back
 ```
@@ -75,7 +75,7 @@ Copy `.env.local.example` to `.env.local` and fill it in.
 | `PRAMANYX_RUNTIME_KEY` | **required for the multi-bot supervisor.** `GET /slack-bots/runtime` is the one route that returns raw `xoxb-`/`xapp-` tokens, so it refuses an unauthenticated caller. Generate the key in the app — **Integrations → Slack → Supervisor key** — and paste the line it gives you here. Single-bot mode (the three `SLACK_*` vars above) does not read that route and needs no key. |
 | `PRAMANYX_API_KEY` | when the API requires one org-wide. It also satisfies the runtime route, so a deployment that already sets it needs no separate runtime key. |
 | `PRAMANYX_CONNECTION_ID` | which connection to answer from; defaults to `workspace` |
-| `PRAMANYX_WEB_URL` | where "Open in Pramanyx →" points. Unset, answers simply carry no link — a wrong host is worse than none. |
+| `PRAMANYX_WEB_URL` | not read by this process: an answer in a thread carries no link back (the user, 2026-09-23). It is the **API's** setting — where "Open in Pramanyx" under a scheduled report, an alert or an export points — and `scripts/restart_api.py` and `pramanyx up` set it for a local install. The API's host passes it on to this process unchanged. |
 | `LOG_LEVEL` | `debug` shows every incoming envelope, and the adapter's own streaming decisions ("using fallback stream — …"). The difference between "Slack never sent the event" and "it arrived and nothing matched" is invisible at `info`. |
 
 ## Running
@@ -123,10 +123,21 @@ exactly as healthy as one that draws nothing.
 
 ## Two things worth knowing before changing it
 
-**Pramanyx partials are REPLACE-semantic** — every `*_delta` frame carries the
-full text so far — while a posted stream **appends** each yield. `src/pramanyx.ts`
-tracks what it has already emitted per channel and yields suffixes only. Undo
-that and every answer stutters its own prefix.
+**Pramanyx text frames are REPLACE-semantic, and a later one may say a different text.**
+Every `headline` / `*_delta` / `narrative` frame carries the whole text, and the quick
+path opens with the TITLE of what it compiled ("Order count (from 2026-11-01 up to
+2026-12-01)"), streams a draft body, and only then settles the sentence that answers
+("We had 7,581 orders last month."). A Slack message only grows, so `src/pramanyx.ts`
+keeps the text as it settles (last one wins) and says it ONCE, at the turn's end, from
+the folded answer (the `envelope` frame) — while the task cards stream as the work
+happens. Until 2026-12-08 text was appended as it arrived and the title was the reply:
+for a one-figure answer, the whole of it. `src/captured.test.ts` replays the real
+streams that showed it; append text as it arrives again and those tests fail.
+
+**A reply that cannot be posted says so.** When the streamed post fails, the answer is
+posted again as an ordinary message; when that fails too, the thread is told it could
+not be posted and why; a turn that ends with nothing to post, or whose connection was
+cut, says that. Each is logged as an error (`[slack-bot] …`).
 
 **A stopped run must be cancelled, not just dropped.** Since FL-1 detached
 producers from their viewers, closing the SSE connection no longer stops the

@@ -61,8 +61,11 @@ def test_there_are_skills_and_each_is_one_the_shell_loads():
         head, body = _skill(name)
         assert head["name"] == name and SKILL_NAME.match(name), name
         assert isinstance(head["description"], str) and 40 <= len(head["description"]) <= 500, name
-        # The coworker's own how-tos: a person's slash menu does not offer them.
-        assert head.get("user-invocable") is False, name
+        # A person finds every skill (audit R10, 2026-12-09: "no list of skills anywhere a person can reach"): the "/" menu
+        # offers each, by its description, and Settings ▸ Skills lists them — so a description is written to be read by
+        # a person as well as the model, and never names a tool.
+        assert head.get("user-invocable") is True, name
+        assert not re.search(r"\b(Read before|mcp__|app_build|draft_email|remember_for_me|subagent)\b", head["description"]), name
         assert body.strip(), name
 
 

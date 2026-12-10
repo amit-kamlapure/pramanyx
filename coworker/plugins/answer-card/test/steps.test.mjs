@@ -62,3 +62,12 @@ test("a call the hold turned away, or the stop cut off, is not an answer that is
   // A real failure stays one, even one that names a cancelled order.
   assert.equal(turnedDown("Binder Error: column \"cancelled_at\" not found; status 'cancelled' has no rows"), null);
 });
+
+test("a deep analysis still going is said as going, and an analysis is never named by its id (the 2026-12-10 audit)", () => {
+  assert.equal(saidOf(`${PREFIX}deep_analysis`, { question: "Why did revenue change?" }, false),
+    "Running a deep analysis: Why did revenue change?");
+  assert.equal(saidOf(`${PREFIX}deep_analysis`, { question: "Why did revenue change?" }, true),
+    "Ran a deep analysis: Why did revenue change?");
+  assert.equal(saidOf(`${PREFIX}get_investigation`, { investigation_id: "73eef705" }, true), "Read the deep analysis");
+  assert.equal(saidOf(`${PREFIX}get_investigation`, { investigation_id: "73eef705" }, false), "Waiting on the deep analysis");
+});

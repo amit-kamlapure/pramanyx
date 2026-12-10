@@ -472,10 +472,9 @@ def test_each_thread_ensures_its_own_connection() -> None:
     assert len(ran) == 2
 
 
-def test_sqlite_still_runs_the_ddl_every_time() -> None:
-    """SQLite is not pooled, so each operation opens a fresh connection that really
-    does need its tables — and a raw sqlite3.Connection has no __dict__ to memoize
-    on anyway. Both reasons point the same way: unchanged behaviour."""
+def test_an_in_memory_sqlite_store_still_runs_the_ddl_every_time() -> None:
+    """A database with no file has nothing to remember the DDL by: each `:memory:`
+    connection is a new, empty database that really does need its tables."""
     import sqlite3
 
     ran: list = []
@@ -587,3 +586,107 @@ def test_the_pool_default_knows_where_it_is_running(monkeypatch, raw, vercel, ex
         monkeypatch.delenv("VERCEL", raising=False)
 
     assert store_pool._resolve_disabled() is expected, why
+
+
+# ── SQLite: once per process per FILE (R8, the 2026-12-08 audit's 44,835 runs) ──────────────
+
+def _sqlite_ddl(counter: list):
+    """A store's `_ensure_schema` over real SQL, counting its own runs."""
+    def _ensure_schema(conn):
+        counter.append(1)
+        conn.execute("CREATE TABLE IF NOT EXISTS t (k TEXT PRIMARY KEY, v TEXT)")
+        conn.commit()
+    return _ensure_schema
+
+
+def _open(path):
+    import sqlite3
+    return sqlite3.connect(str(path))
+
+
+def test_a_sqlite_store_runs_its_ddl_once_per_file_not_per_operation(tmp_path) -> None:
+    """Every SQLite operation opens a fresh connection; the file, not the connection, is what
+    already has the tables. Three operations, one DDL run — and the other two counted skipped."""
+    from pramanyx.stats import stats
+
+    def count(k: str) -> int:
+        return stats.snapshot()["counters"].get(f"store.schema_ddl.{k}", 0)
+
+    ran: list = []
+    ensure = _sqlite_ddl(ran)
+    ran0, skipped0 = count("ran"), count("skipped")
+    for _ in range(3):
+        c = _open(tmp_path / "s.db")
+        store_pool.ensure_once(c, ensure)
+        c.execute("INSERT OR REPLACE INTO t VALUES ('a', 'b')")
+        c.commit()
+        c.close()
+    assert len(ran) == 1
+    assert count("ran") - ran0 == 1 and count("skipped") - skipped0 == 2
+
+
+def test_a_dropped_table_makes_the_ddl_run_again(tmp_path) -> None:
+    """Another connection (or process) dropping the table changes the file's schema_version:
+    the memo no longer holds, and the next operation gets its table back."""
+    ran: list = []
+    ensure = _sqlite_ddl(ran)
+    c = _open(tmp_path / "s.db")
+    store_pool.ensure_once(c, ensure)
+    c.close()
+    other = _open(tmp_path / "s.db")
+    other.execute("DROP TABLE t")
+    other.commit()
+    other.close()
+    c = _open(tmp_path / "s.db")
+    assert store_pool.ensure_once(c, ensure) is True
+    c.execute("SELECT * FROM t").fetchall()     # the table is there again
+    assert len(ran) == 2
+
+
+def test_a_file_made_again_makes_the_ddl_run_again(tmp_path) -> None:
+    """A store deleted and made again at the same path is another file: its DDL runs on it."""
+    ran: list = []
+    ensure = _sqlite_ddl(ran)
+    path = tmp_path / "s.db"
+    c = _open(path)
+    store_pool.ensure_once(c, ensure)
+    c.close()
+    path.unlink()
+    c = _open(path)
+    assert store_pool.ensure_once(c, ensure) is True
+    c.execute("SELECT * FROM t").fetchall()
+    assert len(ran) == 2
+
+
+def test_a_migration_stamped_elsewhere_makes_the_ddl_run_again(tmp_path) -> None:
+    ran: list = []
+    ensure = _sqlite_ddl(ran)
+    c = _open(tmp_path / "s.db")
+    store_pool.ensure_once(c, ensure)
+    c.close()
+    other = _open(tmp_path / "s.db")
+    other.execute("PRAGMA user_version = 4242")
+    other.close()
+    c = _open(tmp_path / "s.db")
+    assert store_pool.ensure_once(c, ensure) is True
+    assert len(ran) == 2
+
+
+def test_a_real_sqlite_store_opens_without_replaying_its_ddl(tmp_path, monkeypatch) -> None:
+    """Through a shipped store's own wiring (the saved-query store, `connect_store` → `ensure_once`):
+    many operations, one DDL run."""
+    from pramanyx.savedquery import store as sq
+
+    monkeypatch.setattr(sq, "_DB_PATH", tmp_path / "saved.db")
+    ran: list = []
+    real = sq._ensure_schema
+
+    def counting(conn):
+        ran.append(1)
+        real(conn)
+
+    counting.__module__, counting.__qualname__ = real.__module__, real.__qualname__
+    monkeypatch.setattr(sq, "_ensure_schema", counting)
+    for _ in range(4):
+        sq.list_saved_queries()
+    assert len(ran) == 1

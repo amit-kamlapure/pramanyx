@@ -200,8 +200,14 @@ export function PageHeader({ place, fallbackTitle }: {
   }
   // No breadcrumb row (the user, 2026-11-10: "I think we should not have breadcrumbs at all"): the rail says where the
   // reader is, the title what is open. A page inside its section (an open canvas, an agent, a record, a catalog's
-  // schema) keeps its way back as one control before the title, named by where it goes: "‹ Data Canvas".
-  const parent = back && !spec.noBack && crumbs.length >= 2 ? crumbs[crumbs.length - 2].label : null;
+  // schema) keeps its way back as one control before the title, named by where it goes: "‹ Data Canvas". A page that names
+  // no trail is still inside its section, and goes back to the section's start: it is named by the section, never by the
+  // destination above it (audit 2026-12-08, A14: New app read "‹ Analytics" and went back to Apps). The section is the
+  // last place a person can go to (one with an id): a place ending in the page's own name — an open canvas's
+  // [Ask, Data Canvas, Returns] — goes back to "‹ Data Canvas", never to "‹ Returns", the page it is on.
+  const parent = !back || spec.noBack ? null
+    : spec.trail?.length ? crumbs[crumbs.length - 2]?.label ?? null
+    : [...place].reverse().find(p => p.id)?.label ?? null;
   // A title row that would only repeat the section's name says nothing the rail does not (the user, 2026-11-10: "the
   // Semantic Layer has header banner.. let remove such where there is no purpose or interactity or info statements").
   // It is marked plain, and drawn only once something arrives in it — a fact, an action (`globals.css`, :has).
@@ -258,23 +264,27 @@ function ModelInUse() {
 }
 
 /**
- * The status strip at the foot of the app: where the reader's data is (connection · engine), the agent runs in flight,
+ * The status strip at the foot of the app: where the reader's data is (connection · engine), what is running now,
  * then whatever the page on screen adds — its run, its rows, its freshness, its save state.
  */
-export function StatusStrip({ connection, running }: {
+export function StatusStrip({ connection, running, resolving = false }: {
   connection: { name: string; engine?: string } | null;
   running: number;
+  /** The connections and the workspace have not answered yet: no connection is not KNOWN to be chosen, so it is not
+   *  said (R8 — every cold load of any page read "No connection chosen" for half a second on an install with six). */
+  resolving?: boolean;
 }) {
   return (
     <footer className="aug-status-strip" aria-label="Status">
       <span className="aug-status-item">
         {connection
           ? <><span className="aug-status-dot" aria-hidden />{connection.name}{connection.engine ? ` · ${connection.engine}` : ""}</>
-          : <span className="aug-status-quiet">No connection chosen</span>}
+          : <span className="aug-status-quiet">{resolving ? "Finding your connections…" : "No connection chosen"}</span>}
       </span>
       <span className="aug-status-item"><span className="aug-status-sep" aria-hidden>│</span>
-        {/* Agent runs in flight — named as such: the LIVE strip in the top bar counts the warehouse's activity. */}
-        {running > 0 ? `${running} agent ${running === 1 ? "run" : "runs"} in flight` : "No agent runs in flight"}
+        {/* Running — the one meaning (GLOSSARY "Running", audit R11): the kernel's jobs on this workspace's connections,
+            what Now's "Running now" lists. It counted running deep runs, and said "No agent runs in flight" beside five. */}
+        {running > 0 ? `${running} running now` : "Nothing running now"}
       </span>
       <ModelInUse />
       <span className="aug-status-page" ref={useSlotRef("status")} />

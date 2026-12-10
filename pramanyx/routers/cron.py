@@ -11,11 +11,14 @@ finer), and a GitHub Actions schedule (.github/workflows/cron-tick.yml) drives
 schedulers are gated OFF under ``VERCEL`` (api.py lifespan), because a warm
 instance running both would double-tick.
 
-Auth: Vercel sends ``Authorization: Bearer $CRON_SECRET`` when that env var exists
-on the project. A deployment without the secret refuses to serve the endpoint at
-all rather than running unauthenticated — a public URL that triggers LLM-spending
-deliveries is not a degradation, it is an open faucet. Locally (no VERCEL, no
-secret) the endpoint stays callable for tests and manual ticks.
+Auth: the route is never open (audit 2026-12-08, R1). It takes ``Authorization: Bearer <secret>``, where the
+secret is ``CRON_SECRET`` when the operator set one (Vercel sends exactly that header when the variable exists on
+the project) and otherwise the install's own, made at first start and kept with its other generated secrets
+(`security/install_keys.py`). It used to answer anyone on an install without the variable — and a GET that runs
+an engine tick is one any web page can fire with an image tag. The in-process scheduler never used this route
+(it calls `tick_once` itself), so a local install loses nothing. A serverless deployment without the variable
+still refuses outright: it has no lasting store to keep a made secret in, and a public URL that triggers
+LLM-spending deliveries is not a degradation, it is an open faucet.
 
 Due-ness lives in the engine (`_schedule_fired`: did the cron match since the
 object's LAST RUN), so a missed external tick is caught up on the next one and
@@ -49,12 +52,13 @@ def cron_tick(request: Request, window_s: int = 60) -> dict:
 
     ``window_s`` is the caller's own tick interval; due-ness is the engine's
     since-last-run check, so the window only gates the hourly housekeeping."""
-    secret = os.environ.get("CRON_SECRET", "")
-    if secret:
-        if request.headers.get("authorization", "") != f"Bearer {secret}":
-            raise HTTPException(status_code=401, detail="bad cron credential")
-    elif os.environ.get("VERCEL"):
+    if os.environ.get("VERCEL") and not os.environ.get("CRON_SECRET", ""):
         raise HTTPException(status_code=403, detail="CRON_SECRET is not configured")
+    from pramanyx.security import install_keys
+    if not install_keys.presented("cron", request.headers.get("authorization")):
+        raise HTTPException(status_code=401, detail=(
+            "The clock's tick takes a bearer: send `Authorization: Bearer <CRON_SECRET>`. Set CRON_SECRET in the "
+            "API's environment to choose the secret; an always-on install ticks by itself and needs no caller."))
 
     now = datetime.now(timezone.utc)
     counts: dict[str, int] = {}

@@ -70,7 +70,7 @@ const SCALE = new Set([11, 12, 13, 14, 15, 18, 22, 28]);
  *  one size (13), the literals swapped for the scale's classes as they were touched. 290 → 282 (2026-11-20): section
  *  labels made 12px semibold sentence case, never tracked caps. 282 → 279 (2026-11-27): the retired graph engine's
  *  stream-only views (the dossier trace in the chat, the context ribbon, the plan and clarify gates) went with it. */
-const FONT_SIZE_BASELINE = 279;
+const FONT_SIZE_BASELINE = 261;  // 279 → 261 (2026-12-09, measured, audit R9): the pages' own "Needs you" boxes went into the one list.
 
 const RADIUS_RULES = [
   {

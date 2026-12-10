@@ -13,8 +13,8 @@ import { WebTable } from "./web.js";
 
 export const line = "color-mix(in srgb, currentColor 18%, transparent)";
 export const faint = "color-mix(in srgb, currentColor 6%, transparent)";
-/* Borders are the exception (the platform's rule, 2026-11-20): an action is a soft fill, a block of code or a chart sits
-   on a surface, and a line is kept where it carries the reading — a table's rows, a rule between sections. */
+/* One surface (the platform's rule since 2026-12-04, which retired 2026-11-20's soft fills): a card or a chart is the page's own
+   ground, parted by a hairline where it must be; an action is outlined; a fill marks only a chosen state. */
 export const soft = "color-mix(in srgb, currentColor 9%, transparent)";
 export const surface = `var(--dsw-alias-bg-layer-1, ${faint})`;
 /** The one action a card waits on (Send, Allow): the platform's accent, as the box's own send button is. */
@@ -28,9 +28,11 @@ export const inlineCode = `var(--dsw-alias-markdown-inline-code, ${faint})`;
 /** The hairline that parts a card or a block from the workspace it shares (2026-12-04: one surface, no grey slab). */
 export const edge = "1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 12%, transparent))";
 export const quiet = { opacity: 0.68 };
+/** An action at rest is OUTLINED (the platform's rule since 2026-12-04; the 11-20 soft fill is retired): a fill is kept for
+ *  a chosen state only. */
 export const button = (on) => ({
-  font: "inherit", fontSize: 12, padding: "3px 10px", borderRadius: 4, cursor: "pointer", color: "inherit",
-  border: 0, background: on ? "color-mix(in srgb, currentColor 18%, transparent)" : soft,
+  font: "inherit", fontSize: 12, padding: "2px 10px", borderRadius: 4, cursor: "pointer", color: "inherit",
+  border: `1px solid ${line}`, background: on ? "color-mix(in srgb, currentColor 14%, transparent)" : "transparent",
 });
 
 // ── what this page has seen, and what was chosen for it ──────────────────────────────────────────────────────
@@ -244,7 +246,7 @@ export function groundingOf(answer) {
 const BACK = "pramanyx.coworker.back";
 
 /** Where the app is: the address this page was reached from, else where the app is served on a machine of its own. */
-function appOrigin() {
+export function appOrigin() {
   try {
     const kept = localStorage.getItem(BACK);
     if (kept) { const at = new URL(kept); if (["localhost", "127.0.0.1", "[::1]"].includes(at.hostname)) return at.origin; }

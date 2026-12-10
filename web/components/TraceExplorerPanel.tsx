@@ -28,7 +28,7 @@ import { TraceFlow } from "@/components/agentops/TraceFlow";
 import { originOf } from "@/components/agentops/RunNodes";
 import { TraceWaterfall } from "@/components/agentops/TraceWaterfall";
 import {
-  getTrace, getTraceLogs, getTraces, getTraceFeedback, getVerdicts, recordTraceFeedback,
+  ReasonRequired, getTrace, getTraceLogs, getTraces, getTraceFeedback, getVerdicts, recordTraceFeedback,
   recordVerdict,
   type FindingVerdict, type SessionEvent, type TraceDetail, type TraceFeedback,
   type TraceLogs, type TraceSpan, type TraceSummary,
@@ -39,6 +39,7 @@ import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ReadFailed } from "@/components/ui/states";
+import { ReasonToRead, rememberedReason } from "@/components/govern/ReasonToRead";
 
 /** Depth of every span id, walked from the tree the API assembled. */
 function spanDepths(spans: TraceSpan[], depth = 1, out: Map<string, number> = new Map()) {
@@ -342,13 +343,20 @@ export function TraceView({ traceId, answer = "" }: {
   // "select a trace".
   const [readError, setReadError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
-  const loadDetail = useCallback(() => {
+  // The organisation asks for a reason before a run's details are read: the read is refused until one is given here.
+  const [needsReason, setNeedsReason] = useState(false);
+  const loadDetail = useCallback((reason?: string) => {
     setReadError(null);
     setMissing(false);
+    setNeedsReason(false);
     if (!selected) { setDetail(null); return; }
-    getTrace(selected)
+    getTrace(selected, reason ?? (rememberedReason(`trace:${selected}`) || undefined))
       .then(d => { setDetail(d); setMissing(d === null); })
-      .catch(e => { setDetail(null); setReadError(String(e?.message || e)); });
+      .catch(e => {
+        setDetail(null);
+        if (e instanceof ReasonRequired) setNeedsReason(true);
+        else setReadError(String(e?.message || e));
+      });
   }, [selected]);
   useEffect(() => { loadDetail(); }, [loadDetail]);
 
@@ -453,8 +461,10 @@ export function TraceView({ traceId, answer = "" }: {
 
   return (
       <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-        {readError ? (
-          <ReadFailed what="this trace" error={readError} onRetry={loadDetail} style={{ padding: 32 }} />
+        {needsReason && selected ? (
+          <ReasonToRead subject={`trace:${selected}`} what="a run's details" onReason={r => loadDetail(r)} />
+        ) : readError ? (
+          <ReadFailed what="this trace" error={readError} onRetry={() => loadDetail()} style={{ padding: 32 }} />
         ) : !detail || !detail.measured ? (
           <div className="aug-fs-sm" style={{ padding: 32, color: "var(--t3)" }}>
             {detail && !detail.measured
@@ -697,7 +707,11 @@ export function TraceView({ traceId, answer = "" }: {
                     below judges a FINDING and needs a deep-analysis id, which 256 of 263
                     runs on this store do not have; it used to be the only control here,
                     so on a quick turn the buttons did nothing at all. */}
-                <div className="aug-fs-sm" style={{ marginBottom: 8 }}>Was this run helpful?</div>
+                <div className="aug-fs-sm" style={{ marginBottom: 2 }}>Was this run helpful?</div>
+                <div className="aug-fs-xs" style={{ color: "var(--t3)", marginBottom: 8 }}>
+                  A note for people reviewing runs: it is kept with this run and changes no later answer. To correct
+                  an answer, use 👎 on the answer itself.
+                </div>
                 <Textarea aria-label="Note on this run (optional)" value={note} rows={2}
                   placeholder="Optional note (what was right or wrong)"
                   onChange={e => setNote(e.target.value)}

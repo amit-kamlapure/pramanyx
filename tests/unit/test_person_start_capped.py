@@ -67,7 +67,7 @@ def test_the_doors_answer_409_with_the_reason_and_pass_the_cap_through(monkeypat
 def test_a_start_fanned_out_over_datasets_shares_the_cap(monkeypatch):
     from pramanyx.routers import _shared
     monkeypatch.setattr(_shared, "explorer_refusal", lambda c: "")
-    monkeypatch.setattr(_shared, "schemas_of_connection", lambda c: ["a", "b"])
+    monkeypatch.setattr(_shared, "schemas_of_connection", lambda c, **_: ["a", "b"])
     monkeypatch.setattr("pramanyx.kernel.agents.is_enabled", lambda agent, ws: False)   # no birth rite
     monkeypatch.setattr("pramanyx.workspace.store.workspace_for_connection", lambda c: None)
     caps = []

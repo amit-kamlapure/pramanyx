@@ -18,7 +18,7 @@ describe("the rail's groups", () => {
   it("are an unlabelled head and a group per kind of work, as a peer product's rail (2026-12-04)", () => {
     expect(NAV_DESTINATIONS.map(d => d.label)).toEqual(["Home", "Analytics", "Semantics", "Decisions", "AI", "Admin"]);
     // the head holds the places everyone opens, whatever their work
-    expect(NAV_DESTINATIONS[0].sections.map(s => s.label)).toEqual(["Home", "Briefing", "Now", "Inbox", "Discover", "Catalog", "Profile", "Documents"]);
+    expect(NAV_DESTINATIONS[0].sections.map(s => s.label)).toEqual(["Home", "Briefing", "Now", "Inbox", "Discover", "Catalog", "Business profile", "Documents"]);
   });
 
   it("name each screen once", () => {
@@ -75,5 +75,23 @@ describe("the rail's groups", () => {
     expect(entryFor(semantics, undefined)).toBe("semantic");
     expect(entryFor(semantics, "memory")).toBe("memory");
     expect(entryFor(semantics, "catalog")).toBe("semantic");   // a section of another destination is not an entry here
+  });
+});
+
+describe("the rail's ? (audit R9)", () => {
+  it("says what each page is in one plain line — word for word GLOSSARY's 'What each rail row is'", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const { SETTINGS_HELP } = await import("./navDestinations");
+    const glossary = readFileSync(resolve(__dirname, "../../docs/GLOSSARY.md"), "utf8");
+    const table = glossary.split("### What each rail row is")[1].split("\n## ")[0];
+    const said = Object.fromEntries([...table.matchAll(/^\| \*\*(.+?)\*\* \| (.+?) \|/gm)].map(m => [m[1], m[2]]));
+    const rows = [...NAV_DESTINATIONS.flatMap(d => d.sections.map(s => [s.label, s.help])), ["Settings", SETTINGS_HELP]];
+    for (const [label, help] of rows) {
+      expect(help, label).toBeTruthy();
+      expect(help.length, `${label}: one line`).toBeLessThanOrEqual(130);
+      expect(said[label], `GLOSSARY has no line for ${label}`).toBe(help);
+    }
+    expect(Object.keys(said).sort()).toEqual(rows.map(([l]) => l).sort());
   });
 });

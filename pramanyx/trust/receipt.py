@@ -90,6 +90,12 @@ def _canonical(receipt: dict) -> bytes:
     return json.dumps(body, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
 
 
+def sign_text(text: str) -> str:
+    """HMAC-SHA256 (hex) over a short text, under this install's own secret — for a confirmation a door hands out and
+    takes back (`routers/learning`: forget-everything), where the receipt's canonical body is not the thing signed."""
+    return hmac.new(_server_secret(), text.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def sign(receipt: dict) -> str:
     """HMAC-SHA256 (hex) over the canonical receipt body."""
     return hmac.new(_server_secret(), _canonical(receipt), hashlib.sha256).hexdigest()
@@ -106,7 +112,8 @@ def verify(receipt: dict) -> bool:
 #: Lineage relations that belong on the receipt even though their ref is not a `guard:`.
 #: `trusted` names the QUERY it reused, so it is written as `query:<question>` — matching on
 #: the ref prefix alone silently dropped every one of them (see below).
-_NON_GUARD_RELATIONS = ("trusted",)
+#: `example` names the ANSWER whose query the writer was shown — one a person said was right — as `answer:<id>`.
+_NON_GUARD_RELATIONS = ("trusted", "example")
 
 
 def _guards_from_lineage(lineage: list) -> list[dict]:
@@ -239,7 +246,13 @@ def build_public_receipt(raw: dict, *, connection: Optional[dict] = None,
                   "capped_by": payload.get("confidence_capped_by")}
     data_trust = {"window": payload.get("data_window"),
                   "coverage_notes": payload.get("coverage_notes")}
-    model = payload.get("model") or {"role": "coder", "id": None}
+    model = dict(payload.get("model") or {"role": "coder", "id": None})
+    # the one sentence that names it, for a receipt written before the sentence rode the payload too — and for one
+    # that recorded only the CONFIGURED model, said as that and never as the model that answered
+    if model.get("id") and not model.get("said"):
+        from pramanyx.kernel.metering import answered_by_said
+        model["said"] = (f"Model set for this install: {model['id']} — the receipt did not record which model answered."
+                         if model.get("configured") or "backend" not in model else answered_by_said(model))
 
     receipt = {
         "receipt_version": PUBLIC_RECEIPT_VERSION,
@@ -261,6 +274,8 @@ def build_public_receipt(raw: dict, *, connection: Optional[dict] = None,
         "confidence": confidence,
         "data_trust": data_trust,
         "model": model,
+        # the dates the question's relative period was read as, on the person's clock; null when it named none
+        "period": payload.get("period") or None,
         # Wave H2: the user-defined persona this answer ran as, or null when it ran unbound.
         # Null is the honest answer for an anonymous ask — the alternative, an empty agent
         # object, would render as a nameless agent on every receipt ever issued.

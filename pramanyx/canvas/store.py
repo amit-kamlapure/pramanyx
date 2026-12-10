@@ -145,6 +145,7 @@ def update_canvas(
         return None
     if scopes is not None and len(scopes) > 1:
         raise ValueError("Multi-scope Canvases not supported until Sprint 28.")
+    _keep_first_state(existing)
     now = _now()
     new_name = name if name is not None else existing.name
     new_desc = description if description is not None else existing.description
@@ -201,8 +202,8 @@ def _record_revision(cv: Optional[Canvas]) -> None:
 
     ``UPDATE ... WHERE id=?`` overwrites the only copy — before this a renamed or re-scoped
     canvas had no history and no way back, and a scope change silently redefines what every
-    investigation on that canvas can see. The row remains the live record (reads unchanged);
-    this adds a versioned draft alongside it, the same wiring `savedquery` proved.
+    investigation on that canvas can see. The row remains the live record; this adds a version
+    alongside it, the same wiring `savedquery` proved, and `revert_canvas` writes one back to the row.
     No-op when ``lifecycle.publish`` is off.
     """
     if cv is None:
@@ -211,17 +212,61 @@ def _record_revision(cv: Optional[Canvas]) -> None:
     from pramanyx.kernel.lifecycle import save_draft
 
     try:
-        save_draft("canvas", f"canvas:{cv.id}",
-                   {"name": cv.name, "description": cv.description,
-                    "scopes": [s.model_dump() for s in cv.scopes],
-                    # Part of what a canvas IS. Omitted, a restore would quietly
-                    # unbind every document the workspace was grounded in.
-                    "doc_ids": list(cv.doc_ids)},
+        save_draft("canvas", f"canvas:{cv.id}", _revision_body(cv),
                    conn_id=(cv.scopes[0].connection_id if cv.scopes else None))
     except Exception as exc:
         tolerate(exc, "recording a canvas revision is best-effort; the canvas itself is "
                       "already saved, only its history entry is lost",
                  counter="canvas.revision")
+
+
+def _revision_body(cv: Canvas) -> dict:
+    return {"name": cv.name, "description": cv.description,
+            "scopes": [s.model_dump() for s in cv.scopes],
+            # Part of what a canvas IS. Omitted, a restore would quietly
+            # unbind every document the workspace was grounded in.
+            "doc_ids": list(cv.doc_ids)}
+
+
+def _keep_first_state(cv: Canvas) -> None:
+    """Before a canvas's first change, keep what it was made as — the version a person reverts to when the change
+    was the mistake. Without it the first version was the first EDIT, and the canvas as created could not be had back
+    (audit 2026-12-08, R7a: a Clear that widened a 2-table canvas had no earlier version holding the 2 tables)."""
+    from pramanyx.kernel.errors import tolerate
+    from pramanyx.kernel.lifecycle import history, save_draft
+    key = f"canvas:{cv.id}"
+    try:
+        if not history("canvas", key, limit=1):
+            save_draft("canvas", key, _revision_body(cv),
+                       conn_id=(cv.scopes[0].connection_id if cv.scopes else None))
+    except Exception as exc:
+        tolerate(exc, "keeping a canvas's first state is best-effort; the change itself still saves",
+                 counter="canvas.revision")
+
+
+class RevertRefused(ValueError):
+    """A revert that cannot be applied, with the reason a person reads."""
+
+
+def revert_canvas(canvas_id: str, to_version: int) -> Optional[Canvas]:
+    """Make an earlier version the canvas again: its name, description, tables and pinned documents are written to the
+    live row, and that is kept as a NEW version — history is never rewound. A canvas has no draft: every change takes
+    effect when it is made, so a revert does too. Before this the Versions panel's "Revert to" wrote a revision only,
+    and the canvas a person asked in was unchanged (audit 2026-12-08, R7a). None when the canvas is gone."""
+    from pramanyx.kernel.lifecycle import revision
+    existing = get_canvas(canvas_id)
+    if existing is None:
+        return None
+    rev = revision("canvas", f"canvas:{canvas_id}", version=to_version)
+    if rev is None:
+        raise RevertRefused(f"This canvas has no version {to_version}.")
+    body = rev.body
+    scopes = [CanvasScope(**s) for s in (body.get("scopes") or [])] or None
+    if scopes and existing.scopes and scopes[0].connection_id != existing.scopes[0].connection_id:
+        raise RevertRefused(f"Version {to_version} reads another connection; a canvas keeps the connection it was "
+                            "made on.")
+    return update_canvas(canvas_id, name=body.get("name"), description=body.get("description"),
+                         scopes=scopes, doc_ids=body.get("doc_ids"))
 
 
 def delete_canvas(canvas_id: str) -> bool:

@@ -16,3 +16,21 @@ export async function readPastRun(runId: string): Promise<PastRun> {
   const got = (await res.json()) as { session_id?: string; messages?: PramanyxUIMessage[] };
   return { session: String(got.session_id || ""), messages: Array.isArray(got.messages) ? got.messages : [] };
 }
+
+/** The past run on screen, named in the address as `?run=` — or no run named (`null`). A run asked outside any
+ *  conversation opens as a conversation of its one turn that no store holds, so the `?chat=` a conversation writes would
+ *  name nothing a reload can read (the 2026-12-10 audit: a failed deep run opened from Agent runs reloaded as an empty
+ *  conversation). `replaceState`: opening it was the navigation; this only lets a reload find it again. */
+export function runInAddress(runId: string | null): void {
+  if (typeof window === "undefined") return;
+  const params = new URLSearchParams(window.location.search);
+  if ((params.get("run") ?? null) === runId && (!runId || !params.has("chat"))) return;
+  if (runId) {
+    params.set("run", runId);
+    params.delete("chat");                       // the run is what is open: no conversation of it is stored
+  } else {
+    params.delete("run");
+  }
+  const qs = params.toString();
+  window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+}

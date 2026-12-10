@@ -50,6 +50,10 @@ class _SubscriptionBody(BaseModel):
     dashboard_owner: str = ""
     file_format: str = ""
     email_to:   str = ""
+    #: Audit R9 (2026-12-09) — send a first copy at once, or wait for the first scheduled time (the default: SP-7's rule
+    #: for a schedule made by a person). A new subscription had no previous run, so the heartbeat sent it on its next
+    #: tick while the app's dialog said "the first send goes at its next time". Read on create only.
+    first_copy_now: bool = False
 
 
 def _validate_destination(body: "_SubscriptionBody") -> None:
@@ -189,7 +193,25 @@ def create_briefing_subscription(body: _SubscriptionBody, request: Request):
     saved = save_subscription(sub)
     # No scheduler sync: the automation heartbeat reads the subscription store live
     # each tick (virtual adoption), so a saved row is already scheduled.
-    return saved.to_dict()
+    return {**saved.to_dict(), **_first_send(saved, body.first_copy_now)}
+
+
+def _first_send(sub, now_too: bool) -> dict:
+    """When the first copy goes, and make it so (audit R9). Waiting for the first scheduled time is the heartbeat's own
+    "it was checked and did nothing" mark, written as the subscription is made: the engine counts a check as a previous
+    run (`engine._schedule_fired`), so the cron is next due at its first time — no new state. ``now_too``: no mark, so
+    the next tick (within a minute, when the schedulers run) sends a first copy."""
+    from datetime import datetime, timezone
+
+    from pramanyx.automations.adopt import BRIEF_PREFIX
+    from pramanyx.automations.engine import next_fire_utc
+    from pramanyx.automations.store import record_check
+    now = datetime.now(timezone.utc)
+    if not now_too:
+        record_check(f"{BRIEF_PREFIX}{sub.id}", now.isoformat(), "not_fired", "made — it waits for its first scheduled time")
+    first = next_fire_utc(sub.resolved_cron(), now, "")
+    return {"first_copy_now": now_too,
+            "first_send_at": "" if now_too else (first.strftime("%Y-%m-%dT%H:%M:%SZ") if first else "")}
 
 
 @router.post(

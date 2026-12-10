@@ -72,11 +72,11 @@ def get_audit_feed(
                                                 "action_decision | model_call | "
                                                 "human_verdict | enforcement"),
     limit: int = Query(default=100, ge=1, le=1000),
-    since: Optional[str] = Query(default=None, description="govern.justifications: from this "
+    since: Optional[str] = Query(default=None, description="from this "
                                  "date or moment (ISO-8601), inclusive"),
-    until: Optional[str] = Query(default=None, description="govern.justifications: before this "
+    until: Optional[str] = Query(default=None, description="before this "
                                  "date or moment, exclusive"),
-    cursor: Optional[str] = Query(default=None, description="govern.justifications: the "
+    cursor: Optional[str] = Query(default=None, description="the "
                                   "`next_cursor` of the page before"),
 ):
     """Governance events across every audit sink, newest first.
@@ -85,31 +85,31 @@ def get_audit_feed(
     reads them under one category vocabulary. An unknown category is a 400 rather than an
     empty list — "no events" and "that category does not exist" are different answers.
 
-    Arc TC, TC-5 (`govern.justifications`, off by default): `since`/`until` bound the window
-    and `cursor` pages past the newest thousand — a position in the feed's own order, so a
-    page never shifts as events arrive. Off, those three are read by nothing.
+    `since`/`until` bound the window and `cursor` pages past the newest thousand — a position in the feed's own
+    order, so a page never shifts as events arrive. Always: they came with Arc TC-5 and were read only while the
+    organisation asked for a reason to read runs, a switch that says nothing about the feed (R7b, 2026-12-09: turning
+    it on silently unlocked the dates and the export, and off the export answered 404 "Not Found").
     """
     from pramanyx.govern.audit_categories import CATEGORIES, BadWindow, feed, feed_page
-    from pramanyx.govern.justifications import required
 
-    if required():
+    if not (since or until or cursor):
+        # The newest events, as ever — `feed` degrades past a sink it cannot read rather than refusing the page.
         try:
-            page = feed_page(category=category, limit=limit, since=since, until=until,
-                             cursor=cursor)
-        except BadWindow as exc:
-            raise HTTPException(status_code=422, detail=str(exc))
+            events = feed(category=category, limit=limit)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         return {"categories": list(CATEGORIES), "category": category,
-                "count": len(page["events"]), "events": [e.to_dict() for e in page["events"]],
-                "since": page["since"], "until": page["until"],
-                "next_cursor": page["next_cursor"]}
+                "count": len(events), "events": [e.to_dict() for e in events]}
     try:
-        events = feed(category=category, limit=limit)
+        page = feed_page(category=category, limit=limit, since=since, until=until, cursor=cursor)
+    except BadWindow as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"categories": list(CATEGORIES), "category": category,
-            "count": len(events), "events": [e.to_dict() for e in events]}
+            "count": len(page["events"]), "events": [e.to_dict() for e in page["events"]],
+            "since": page["since"], "until": page["until"],
+            "next_cursor": page["next_cursor"]}
 
 
 @router.get("/audit/feed/export")
@@ -119,16 +119,13 @@ def export_audit_feed(
     since: Optional[str] = None,
     until: Optional[str] = None,
 ):
-    """Arc TC, TC-5 (`govern.justifications`) — the feed's whole window as a file, streamed
-    page by page through the same cursor, with the same filters as the feed. Off: the answer
-    of a route that does not exist."""
+    """The feed's whole window as a file, streamed page by page through the same cursor, with the same filters as the
+    feed. Served whatever the organisation's settings: the reason-to-read switch gates reading a run's payload and
+    exporting the ledger, never the audit feed (R7b)."""
     from fastapi.responses import StreamingResponse
 
     from pramanyx.govern.audit_categories import BadWindow, export_rows
-    from pramanyx.govern.justifications import required
 
-    if not required():
-        raise HTTPException(status_code=404, detail="Not Found")
     try:
         rows = export_rows(fmt=format, category=category, since=since, until=until)
     except BadWindow as exc:

@@ -16,20 +16,23 @@ import { NAME_BAR_STOPS } from "../../../../web/components/ui/brandArt";
 import { Logo } from "../../brand/src/logo.js";
 import { watchTheme } from "../../../../web/components/charts/vega/themeWatch";
 import { askedAbout, discoverAddress } from "./discover.js";
+import { watchFailedTurns } from "./failed.js";
 import { nextOpen } from "./opens.js";
 import { unstick, workspaceOf } from "./stuck.js";
-import { inTheApp, withOthers } from "./threads.js";
+import { continuedFrom, inTheApp, scheduleConnectionOf, withOthers } from "./threads.js";
 
 const CHOSEN = "pramanyx.coworker.connection";
 const QUESTIONS_SHOWN = 4;
 
 /* One surface (2026-12-04, the platform's rule since that day): a card is the workspace's own ground with a hairline round
-   it, never a grey slab; an action a soft fill. */
+   it, never a grey slab; an action is OUTLINED at rest, a fill only on hover (audit R10, 2026-12-09). */
 const soft = "color-mix(in srgb, currentColor 9%, transparent)";
 const faint = "color-mix(in srgb, currentColor 5%, transparent)";
 const quiet = { opacity: 0.66 };
 const surface = `var(--dsw-alias-bg-layer-1, ${faint})`;
 const edge = "1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 12%, transparent))";
+/** An action at rest: its outline, on the page's own ground. */
+const outlined = { background: "transparent", border: "1px solid color-mix(in srgb, currentColor 22%, transparent)" };
 
 async function read(path) {
   const answer = await fetch(`/pramanyx${path}`, { headers: { accept: "application/json" } });
@@ -86,6 +89,8 @@ const HOME_LOOK = `
 .pramanyx-home-row:hover, .pramanyx-home-row:focus-visible { background: color-mix(in srgb, currentColor 7%, transparent); }
 .pramanyx-home-row:focus-visible { outline: 1px solid color-mix(in srgb, currentColor 40%, transparent); }
 .pramanyx-home-row svg { flex: none; opacity: 0.62; }
+.pramanyx-ask-again { display: inline-flex; align-items: center; height: 24px; margin-top: 6px; padding: 0 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; align-self: flex-start; }
+.pramanyx-ask-again:hover, .pramanyx-ask-again:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
 .pramanyx-home-soft:hover, .pramanyx-home-soft:focus-visible { background: color-mix(in srgb, currentColor 15%, transparent) !important; }
 /*
  * The bar across the top (\`TopBar\`), at the platform's measures. While it is drawn, the shell's frame starts 48 lower
@@ -157,7 +162,7 @@ function Item({ icon, text, note, onPick }) {
 
 function Card({ title, empty, children }) {
   const rows = Array.isArray(children) ? children.filter(Boolean) : children;
-  return h("section", { style: { flex: "1 1 300px", minWidth: 0, background: surface, border: edge, borderRadius: 10, padding: "16px 12px 10px", minHeight: 150, display: "flex", flexDirection: "column" } },
+  return h("section", { style: { flex: "1 1 300px", minWidth: 0, background: "transparent", border: edge, borderRadius: 10, padding: "16px 12px 10px", minHeight: 150, display: "flex", flexDirection: "column" } },
     h("div", { style: { ...quiet, fontSize: 13, padding: "0 10px 8px" } }, title),
     rows && rows.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } }, rows)
       : h("div", { style: { ...quiet, flex: "1 1 auto", display: "grid", placeItems: "center", fontSize: 13, padding: "18px 10px" } }, empty));
@@ -252,7 +257,16 @@ function Block({ inputActions, here }) {
     return h("div", { style: { ...quiet, fontSize: 12, paddingTop: 14 } },
       "Suggestions could not be read just now. You can still ask.");
   }
-  if (!connections) return null;
+  if (!connections) {
+    // The block keeps its place while it reads: drawn only once read, it pushed the box and the rows around as they
+    // loaded, and a click meant for the box landed on a row of "Asked lately" — whose question then replaced what the
+    // person had typed (the deep-analysis audit, 2026-12-10).
+    const inset = "var(--dsh-composer-side-clearance, 14px)";
+    return h("div", { "data-pramanyx-home-reading": "", "aria-busy": "true",
+                      style: { display: "flex", flexWrap: "wrap", gap: 16, padding: `24px ${inset} 0`, fontSize: 13 } },
+      h(Card, { title: "Asked lately", empty: "Reading…" }, []),
+      h(Card, { title: "Your agents", empty: "Reading…" }, []));
+  }
 
   const named = (id) => connections.find((c) => c.id === id)?.name || id;
   // The connection this conversation is filed under, when it is one of the workspaces the host half makes for
@@ -375,14 +389,14 @@ function AgentsPage({ ask }) {
           : h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 12 } },
               agents.map((agent) => h("section", {
                 key: agent.id,
-                style: { display: "flex", flexDirection: "column", gap: 8, borderRadius: 10, padding: 14, background: surface, border: edge },
+                style: { display: "flex", flexDirection: "column", gap: 8, borderRadius: 10, padding: 14, background: "transparent", border: edge },
               },
                 h("div", { style: { fontSize: 15, fontWeight: 600 } }, agent.name),
                 agent.connection_id ? h("div", { style: { ...quiet, fontSize: 12 } }, `Answers on ${named(agent.connection_id)}`) : null,
                 h("div", { style: { flex: "1 1 auto", lineHeight: 1.5 } }, purpose(agent) || "No description."),
                 h("div", null, h("button", {
                   type: "button", onClick: () => ask(agent), className: "pramanyx-home-soft",
-                  style: { font: "inherit", fontSize: 12, color: "inherit", cursor: "pointer", padding: "5px 12px", background: soft, border: 0, borderRadius: 4 },
+                  style: { font: "inherit", fontSize: 12, color: "inherit", cursor: "pointer", padding: "4px 12px", ...outlined, borderRadius: 4 },
                 }, "Ask this agent"))))));
 }
 
@@ -404,7 +418,18 @@ function SchedulesIcon({ size = 16 }) {
  * chosen on the first screen; the page itself changes connection.
  */
 function SchedulesPage() {
-  const connection = remembered();
+  const [connection, setConnection] = useState(() => remembered() || null);
+  // With no connection chosen on the first screen yet: the one the person last asked about, as the first screen
+  // chooses, and never the workspace's own folder (audit R10, 2026-12-09: the page opened on the dead "Workspace").
+  useEffect(() => {
+    if (connection !== null) return undefined;
+    let live = true;
+    Promise.all([read("/connections"), read("/investigations?limit=6&mine=1")])
+      .then(([all, asked]) => { if (live) setConnection(scheduleConnectionOf(all, asked)); })
+      .catch(() => { if (live) setConnection(""); });
+    return () => { live = false; };
+  }, [connection]);
+  if (connection === null) return h("div", { style: { ...quiet, padding: "22px 26px", fontSize: 13 } }, "Reading your schedules…");
   const asked = /^[A-Za-z0-9_-]{1,64}$/.test(connection) ? `?conn=${encodeURIComponent(connection)}` : "";
   return h("iframe", {
     src: `${appOrigin()}/automations${asked}`, title: "Schedules", referrerPolicy: "no-referrer",
@@ -479,7 +504,7 @@ function WithOthersIcon({ size = 16 }) {
  *
  * Each opens as the app's own page, in a frame — the same thread, the same answers.
  */
-function AppThreadsPage({ pick, heading, note, empty, back, rowOf }) {
+function AppThreadsPage({ pick, heading, note, empty, back, rowOf, onContinue = null }) {
   const [threads, setThreads] = useState(null);
   const [open, setOpen] = useState(null);
   useEffect(() => {
@@ -492,7 +517,7 @@ function AppThreadsPage({ pick, heading, note, empty, back, rowOf }) {
     return h("div", { style: { display: "flex", flexDirection: "column", height: "100%" } },
       h("div", { style: { padding: "8px 14px", fontSize: 12, display: "flex", gap: 10, alignItems: "center" } },
         h("button", { type: "button", onClick: () => setOpen(null), className: "pramanyx-home-soft",
-                      style: { font: "inherit", color: "inherit", background: soft, border: 0, borderRadius: 4, padding: "2px 10px", cursor: "pointer" } },
+                      style: { font: "inherit", color: "inherit", ...outlined, borderRadius: 4, padding: "1px 10px", cursor: "pointer" } },
           back),
         h("span", { style: quiet }, open.title)),
       h("iframe", {
@@ -500,12 +525,20 @@ function AppThreadsPage({ pick, heading, note, empty, back, rowOf }) {
         referrerPolicy: "no-referrer", style: { flex: "1 1 auto", width: "100%", border: 0, display: "block", background: "var(--dsw-alias-bg-base)" },
       }));
   }
-  return h("div", { style: { padding: "22px 26px", fontSize: 13, maxWidth: 760 } },
+  // the full width it is given, as every page (the owner's rule): a long title is cut, never a capped column
+  return h("div", { style: { padding: "22px 26px", fontSize: 13 } },
     h("div", { style: { fontSize: 15, fontWeight: 600, paddingBottom: 4 } }, heading),
     h("div", { style: { ...quiet, paddingBottom: 14 } }, note),
     threads === null ? h("div", { style: quiet }, "Reading your conversations…")
       : !threads.length ? h("div", { style: quiet }, empty)
-        : threads.map((t) => h(Row, { key: t.session_id, text: rowOf(t), onPick: () => setOpen(t) })));
+        : threads.map((t) => onContinue
+          ? h("div", { key: t.session_id, "data-pramanyx-app-thread": t.session_id, style: { display: "flex", alignItems: "center", gap: 8 } },
+              h("div", { style: { flex: "1 1 auto", minWidth: 0 } }, h(Row, { text: rowOf(t), onPick: () => setOpen(t) })),
+              h("button", { type: "button", className: "pramanyx-home-soft", title: "Open it here, as the app shows it", onClick: () => setOpen(t),
+                            style: { font: "inherit", fontSize: 12, color: "inherit", cursor: "pointer", padding: "1px 10px", ...outlined, borderRadius: 4, flex: "none" } }, "Open"),
+              h("button", { type: "button", className: "pramanyx-home-soft", title: "A new conversation here that carries this one on", onClick: () => onContinue(t),
+                            style: { font: "inherit", fontSize: 12, color: "inherit", cursor: "pointer", padding: "1px 10px", ...outlined, borderRadius: 4, flex: "none" } }, "Continue here"))
+          : h(Row, { key: t.session_id, text: rowOf(t), onPick: () => setOpen(t) })));
 }
 
 function WithOthersPage() {
@@ -517,8 +550,9 @@ function WithOthersPage() {
   });
 }
 
-function InTheAppPage() {
+function InTheAppPage({ carryOn }) {
   return h(AppThreadsPage, {
+    onContinue: carryOn,
     pick: inTheApp, heading: "Your conversations in the app", back: "All your conversations in the app",
     note: "What you asked in the app, beside your work in the Ask panel or on a Data Canvas. It is one record with this coworker's: each of your conversations here is listed in the app too.",
     empty: "You have no conversations in the app yet.",
@@ -530,6 +564,36 @@ function InTheAppPage() {
 function InTheAppIcon({ size = 16 }) {
   return h("svg", { width: size, height: size, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
     h("rect", { x: 2, y: 2.5, width: 12, height: 11, rx: 1.5 }), h("path", { d: "M2 5.5h12M5 8.5h6M5 11h4" }));
+}
+
+const SKILLS_SECTION = "pramanyx-skills";
+
+/**
+ * SETTINGS ▸ SKILLS (audit R10, 2026-12-09). What the coworker knows how to do in a situation — set something on a
+ * schedule, build an app, email an answer, remember something about the person, work a wide question with helpers —
+ * each with what it does, read from the skills themselves (`/pramanyx-skills`). The same skills are under "/" in the
+ * question box, where picking one uses it.
+ */
+function SkillsSection() {
+  const [skills, setSkills] = useState(null);
+  useEffect(() => {
+    let live = true;
+    fetch("/pramanyx-skills", { headers: { accept: "application/json" } })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((got) => { if (live) setSkills(Array.isArray(got.skills) ? got.skills : []); })
+      .catch(() => { if (live) setSkills([]); });
+    return () => { live = false; };
+  }, []);
+  return h("div", { "data-pramanyx-skills": "", style: { display: "flex", flexDirection: "column", gap: 4, fontSize: 13 } },
+    h("div", { style: { fontSize: 15, fontWeight: 600 } }, "Skills"),
+    h("p", { style: { ...quiet, margin: "0 0 10px" } },
+      "What the coworker knows how to do. It reads a skill when a request fits it; type / in the question box to use one yourself."),
+    skills === null ? h("div", { style: quiet }, "Reading the skills…")
+      : !skills.length ? h("div", { style: quiet }, "The skills could not be read just now.")
+        : skills.map((skill) => h("div", { key: skill.name, "data-pramanyx-skill": skill.name,
+                                            style: { padding: "10px 0", borderTop: edge, display: "flex", flexDirection: "column", gap: 3 } },
+            h("div", { style: { fontWeight: 600 } }, `/${skill.name}`),
+            h("div", { style: { lineHeight: 1.5 } }, skill.description))));
 }
 
 const BACK = "pramanyx.coworker.back";
@@ -571,7 +635,25 @@ function arrive(ctx) {
     ctx.inject(["theme"], (at) => { try { at.theme.setTheme(theme); } catch { /* the shell's own theme stands */ } });
   }
   const connection = said.get("conn") || "";
+  // "Continue in coworker" from an answer in the app (audit R10): a new conversation that carries that one on
+  const chat = said.get("chat") || "";
+  if (/^[A-Za-z0-9:_-]{1,90}$/.test(chat)) { continueHere(ctx, chat, connection); return; }
   if (/^[A-Za-z0-9_-]{1,64}$/.test(connection)) openOn(ctx, connection);
+}
+
+/**
+ * CONTINUE HERE (audit R10, 2026-12-09: "Continue in coworker" on every answer in the app, and the coworker's list of the
+ * app's conversations "plain text that can't be opened or continued"). The conversation is read from the platform — its
+ * questions and what each was answered — and a new conversation is begun on its connection with that in the box, for
+ * the person to finish and send. Nothing is asked until they do; read or not, the conversation begins.
+ */
+function continueHere(ctx, sessionId, connection = "") {
+  read(`/chat-sessions/${encodeURIComponent(sessionId)}/turns`)
+    .then((turns) => {
+      const begun = continuedFrom(turns, sessionId);
+      beginOn(ctx, begun.connection || connection, begun.prompt);
+    })
+    .catch(() => beginOn(ctx, connection, continuedFrom([], sessionId).prompt));
 }
 
 /** A new conversation on a connection's workspace, once the shell has read its workspaces. Gives up quietly. */
@@ -799,6 +881,8 @@ export function apply(ctx) {
   wearHomeLook();
   arrive(ctx);
   tellTheClock();
+  // A turn that failed is said in a sentence, with "Ask again" (2026-12-09, `./failed.js`): never the provider's JSON.
+  watchFailedTurns();
   ctx.slots.inject("shell.overlay", () =>
     ctx.slots.register({ name: "shell.overlay", id: "pramanyx-bar" }, TopBar));
   ctx.slots.inject("conversation.hero.options", () =>
@@ -838,7 +922,15 @@ export function apply(ctx) {
   // Your conversations in the app (2026-11-20): one record for both places, opened as the app's own threads.
   ctx.slots.inject("sidebar.panellist", () =>
     ctx.slots.register({ name: "sidebar.panellist", id: IN_THE_APP, order: 8, label: () => "In the app" }, InTheAppIcon));
-  ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: IN_THE_APP }, InTheAppPage));
+  ctx.slots.inject("main", () => ctx.slots.register({
+    name: "main", key: IN_THE_APP,
+    // "Continue here" (audit R10): a new conversation on that conversation's connection, its context begun in the box
+    inject: () => ({ carryOn: (thread) => continueHere(ctx, thread.session_id) }),
+  }, InTheAppPage));
+
+  // Settings ▸ Skills (audit R10, 2026-12-09): what the coworker knows how to do, each with what it does.
+  ctx.slots.inject("settings.section", () =>
+    ctx.slots.register({ name: "settings.section", id: SKILLS_SECTION, order: 12, label: () => "Skills" }, SkillsSection));
 
   // A scheduled run that landed while the person was away (punch list 85): marked on its conversation's row until it
   // is opened.

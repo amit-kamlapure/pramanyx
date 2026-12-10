@@ -224,3 +224,15 @@ def test_a_failed_step_ends_on_its_advice(monkeypatch):
 
     outcome = _dispatch_investigate(effect, automation)
     assert outcome.status == "failed" and outcome.message == reason
+
+
+def test_a_library_attempt_dump_is_said_as_its_cause():
+    """2026-12-10, through the UI: a deep run the free model throttled ended on its whole retry transcript —
+    "Stopped before answering (4 model calls, 0 queries): <failed_attempts> <generation number="1"> <exception> Error code:
+    429 …" — four times over. The stop sentence unwraps it as the answer path does (`kernel.errors.legible`)."""
+    dump = ('<failed_attempts>\n<generation number="1">\n<exception>\n    Error code: 429 - Too Many Requests\n</exception>\n'
+            '<completion>\nNone\n</completion>\n</generation>\n<generation number="2">\n<exception>\n'
+            '    Error code: 429 - Too Many Requests\n</exception>\n</generation>\n</failed_attempts>\n'
+            '<last_exception>\nError code: 429 - Too Many Requests\n</last_exception>')
+    said = stop_sentence(reason="", in_job=True, cancelled=False, error=dump, llm_calls=4, queries=0)
+    assert said == "Stopped before answering (4 model calls, 0 queries): Error code: 429 - Too Many Requests"

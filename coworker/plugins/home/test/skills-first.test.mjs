@@ -127,3 +127,36 @@ test("forgetting everything is asked about, saying it cannot be undone and what 
   assert.equal(asked.displayReason.en, "Forget everything I hold about you — every memory, the ones you replaced, and " +
     "every meaning you picked for a word? It cannot be undone. Your conversations and schedules stay.");
 });
+
+// ── audit R10 (2026-12-09): the skills are a person's to find, and a skill they pick from "/" counts as read ──
+import { fileURLToPath } from "node:url";
+import { skillOf, skillsListed, skillsNamedIn } from "../lib/index.js";
+
+test("Settings ▸ Skills lists every skill of this checkout, each with what it does", () => {
+  const listed = skillsListed(fileURLToPath(new URL("../../../skills/", import.meta.url)));
+  assert.deepEqual(listed.map((s) => s.name), ["building-apps", "emailing", "helpers", "remembering", "scheduling"]);
+  for (const s of listed) {
+    assert.ok(s.invocable, `${s.name} is offered under /`);
+    assert.ok(s.description.length > 40 && !/mcp__|Read before/.test(s.description), `${s.name} is said for a person`);
+  }
+  assert.equal(skillOf("no frontmatter"), null);
+});
+
+test("a skill the person names at the start of their message is read for that conversation", () => {
+  const known = new Set(["scheduling", "building-apps"]);
+  assert.deepEqual(skillsNamedIn("/scheduling every Monday at 9, revenue by category", known), ["scheduling"]);
+  assert.deepEqual(skillsNamedIn("  /building-apps", known), ["building-apps"]);
+  assert.deepEqual(skillsNamedIn("use /scheduling please", known), [], "only at the start, as the shell loads it");
+  assert.deepEqual(skillsNamedIn("/compact", known), [], "a command is not a skill");
+});
+
+test("a skill picked from the / menu is read: the governed call goes on to the person's Allow without a second load", async () => {
+  const { event, call } = aShell();
+  const said = "/scheduling every Monday at 9, top categories last week";
+  event("s9", "user/message", { source: { kind: "user" }, content: [{ type: "text", text: said }] });
+  const asked = await call({ id: "s9" }, "mcp__pramanyx__schedule", { request: said.replace("/scheduling ", ""), connection: "thelook" });
+  assert.equal(asked.kind, "ask");
+  // another conversation has read nothing
+  event("s10", "user/message", { source: { kind: "user" }, content: [{ type: "text", text: "every Monday at 9, top categories" }] });
+  assert.equal((await call({ id: "s10" }, "mcp__pramanyx__schedule", { request: "every Monday at 9, top categories" })).kind, "deny");
+});

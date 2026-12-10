@@ -380,12 +380,15 @@ describe("EntityTypePanel — ON-7b: what an explorer proposed, and a person's c
     render(
       <EntityTypePanel connectionId="c1" schema="s" objectType="product" types={rows} version={0}
         onOpen={() => {}} onChanged={changed} />);
-    // The type waits on a person on the Overview, under Needs you, with who proposed it; its binding and its link wait
+    // The type waits on a person on the Overview, under "To confirm or check" (no "Needs you", audit R9), with who
+    // proposed it; its binding and its link wait
     // under their own tabs, and the Overview says how many do — a proposal behind a tab still reads as one.
     const [type] = await screen.findAllByTestId("proposal-confirm");
     expect(screen.getAllByTestId("proposal-confirm")).toHaveLength(1);
     expect(screen.getByText("model:m@1")).toBeInTheDocument();
     expect(screen.getByTestId("entity-needs-proposals")).toHaveTextContent("2 proposals here wait for a person");
+    expect(screen.getByTestId("entity-needs")).toHaveTextContent("To confirm or check");
+    expect(screen.queryByText("Needs you")).toBeNull();
     await user.click(type);
     await openTab("Sources");
     expect(screen.getAllByTestId("proposal-confirm")).toHaveLength(1);

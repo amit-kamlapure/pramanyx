@@ -8,11 +8,11 @@
  * path — and the Slack thread id rides as `session_id`, so the turn files under
  * a conversation (FL-6) exactly as a web turn does.
  *
- * Frame → text mapping is REPLACE-aware: Pramanyx's `*_delta` partials carry the
- * FULL text-so-far per frame (the resume hub's snapshot contract), while a
- * `thread.post` iterable APPENDS every yield. So this tracks what it already
- * yielded per channel and emits only suffixes — the one non-obvious piece of
- * the whole file.
+ * Frame → text mapping follows the platform's REPLACE semantics: every text frame says the whole
+ * text again, and a later one may say a different text (the quick path opens with a title and
+ * settles the answering sentence last). A Slack message only grows, so the text is kept as it
+ * settles and said ONCE, at the turn's end, from the folded answer — while the progress cards
+ * stream live. Until 2026-12-08 text was appended as it arrived, and the title was the reply.
  *
  * RC-2 adds three things that do not change that shape:
  *   - progress frames become `task_update` chunks (see `progress.ts`), yielded
@@ -106,11 +106,36 @@ interface Env {
 
 const asText = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** Yield only what `full` adds beyond `seen` (REPLACE partial → APPEND stream). */
-function suffix(seen: string, full: string): string {
-  if (!full || full.length <= seen.length) return "";
-  return full.startsWith(seen) ? full.slice(seen.length) : "";
+/** Letters and digits only, lower-cased: what two renderings of one sentence share, whatever their marks and spacing. */
+const plain = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** The answer's text as a thread reads it — each part once, in the order the canvas shows them: the sentence that
+ *  answers, the figures it rests on, the body, what it could not answer. A part that only repeats the one before it
+ *  (a body that opens with the headline) is not said twice. */
+export function answerText(parts: { headline?: unknown; figures?: unknown; body?: unknown; gaps?: unknown }): string {
+  const out: string[] = [];
+  for (const part of [asText(parts.headline), figuresLine(parts.figures), asText(parts.body), asText(parts.gaps)]) {
+    const text = part.trim();
+    if (text && !out.some((said) => plain(said) === plain(text))) out.push(text);
+  }
+  return out.join("\n\n");
 }
+
+/** A clarifying question as a thread reads it: the question, then each reading on its own line. */
+export function clarifyText(frame: Record<string, unknown>): string {
+  const question = asText(frame.question).trim() || "Which of these do you mean?";
+  const options = Array.isArray(frame.options) ? frame.options.filter((o): o is string => typeof o === "string" && o.trim() !== "") : [];
+  if (!options.length) return `${question}\n\nAsk again with that detail and I'll answer.`;
+  return `${question}\n${options.map((o) => `• ${o}`).join("\n")}\n\nAsk again, saying which one you mean.`;
+}
+
+/** What the thread is told when a turn ended with nothing to post. Said, never left as silence. */
+export const NO_ANSWER_TEXT =
+  "⚠️ Pramanyx finished this question without an answer I can post here. Ask it again, or open Pramanyx to see the run.";
+
+/** What the thread is told when the stream ended before the platform said the turn was done, with nothing to show. */
+export const CUT_OFF_TEXT =
+  "⚠️ I lost the connection to Pramanyx before it finished answering. The run may still be going there — ask again in a moment, or open Pramanyx to see it.";
 
 export function createAskStream(
   env: Env = process.env,
@@ -169,9 +194,19 @@ export function createAskStream(
       return;
     }
 
+    // REPLACE, not append. The platform's text frames each say the whole text again, and a later one may say a
+    // DIFFERENT text: the quick path opens with the TITLE of what it compiled ("Order count (from 2026-11-01 up to
+    // 2026-12-01)"), streams a draft of the body, and only then settles the sentence that answers ("We had 7,581
+    // orders last month.") and the body's final wording. A Slack message can only grow, so a transport that posted
+    // text as it arrived posted the title and could never take it back — for every quick answer the title was the
+    // reply, and for a one-figure answer the whole of it (seen live 2026-12-08). So the text is KEPT as it settles,
+    // last one wins, and said once, at the turn's end — from the folded answer (the envelope) when the platform
+    // sent one, which is what every other door reads. The progress cards still stream as the work happens.
     let headline = "";
     let narrative = "";
-    let sawText = false;
+    let report = "";
+    let clarify = "";
+    let failure = "";
     let settled = false;
     const cards = createProgressCards();
     const artifacts: TurnArtifacts = {
@@ -183,7 +218,7 @@ export function createAskStream(
     let buffer = "";
 
     try {
-      for (;;) {
+      read: for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
@@ -218,6 +253,12 @@ export function createAskStream(
               if (!artifacts.investigationId) {
                 artifacts.investigationId = asText(frame.inv_id ?? frame.investigation_id);
               }
+              // Not the last frame: the quick path streams its narrative, its follow-ups and
+              // the envelope AFTER `done`. The stream's end is the turn's end; `settled` only
+              // records that the platform said so. (Until 2026-12-08 this lived in a SECOND
+              // `case "done"` below the first, which a switch never reaches: no turn was ever
+              // marked settled, so a stopped run that had already finished was cancelled anyway.)
+              settled = true;
               break;
 
             // The grid and its chart, kept for the artifacts post. Last-wins: a
@@ -236,36 +277,17 @@ export function createAskStream(
               artifacts.chartConfig = (frame.chart_config as Record<string, unknown>) ?? {};
               break;
 
-            case "headline_delta": {
-              const add = suffix(headline, asText(frame.headline));
-              if (add) {
-                headline += add;
-                sawText = true;
-                yield add;
-              }
-              break;
-            }
-            case "narrative_delta": {
-              const full = asText(frame.narrative);
-              const add = suffix(narrative, full);
-              if (add) {
-                if (!narrative && sawText) yield "\n\n";
-                narrative += add;
-                sawText = true;
-                yield add;
-              }
-              break;
-            }
+            case "headline_delta":
             case "headline":
             case "answer": {
-              // Settled text wins over its stream — yield whatever the partial missed.
               const full = asText(frame.headline) || asText(frame.text) || asText(frame.answer);
-              const add = suffix(headline, full);
-              if (add) {
-                headline = full;
-                sawText = true;
-                yield add;
-              }
+              if (full) headline = full;
+              break;
+            }
+            case "narrative_delta":
+            case "narrative": {
+              const full = asText(frame.narrative);
+              if (full) narrative = full;
               break;
             }
             case "answer_report":
@@ -276,14 +298,16 @@ export function createAskStream(
               // this transport invented.
               const rep = (frame.answer_report ?? frame.report ?? frame.explore_report ?? {}) as Record<string, unknown>;
               const head = asText(rep.headline) || asText(rep.answer) || asText(rep.summary);
-              const body = asText(rep.summary) !== head ? asText(rep.summary) : "";
               // P6 — the figures the answer rests on and what it could not answer, as the canvas shows them.
-              const text = [head, figuresLine(rep.figures), body, asText(rep.gaps)].filter(Boolean).join("\n\n")
+              report = answerText({ headline: head, figures: rep.figures, body: rep.summary, gaps: rep.gaps })
                 || "Deep analysis complete — open Pramanyx for the full report.";
-              yield (sawText ? "\n\n" : "") + text;
-              sawText = true;
               break;
             }
+            case "clarify":
+              // The platform asked back instead of answering. Before 2026-12-08 this frame was not read here at
+              // all, so the thread got nothing. A question asked back is an answer of its own kind: it is posted.
+              clarify = clarifyText(frame);
+              break;
             case "error": {
               // The error frame carries R4's typed tail (reason/hint) AND the raw
               // provider text — which for a rate-limited chain is a wall of repeated
@@ -295,30 +319,54 @@ export function createAskStream(
                 .split(" · ")[0]
                 .trim();
               const short = first.length > 240 ? `${first.slice(0, 240)}…` : first;
-              yield (sawText ? "\n\n" : "") + `⚠️ ${hint || short}`;
-              // No artifacts: a failed turn has no result to exhibit, and half a
+              failure = hint || short;
+              console.error(`[slack-bot] the run failed: ${short} (run ${artifacts.investigationId || "unknown"})`);
+              // No more is read: a failed turn has no result to exhibit, and half a
               // grid posted under a failure reads as a partial answer.
-              return;
+              break read;
             }
             case "envelope":
-              // CP-4 — the answer folded whole, emitted last. What `postExhibits`
-              // selects from: the grid once, the chart decision, the top caveats.
+              // CP-4 — the answer folded whole, emitted last. What the text below and
+              // `postExhibits` select from: the sentence, the body, the grid once, the top caveats.
               artifacts.envelope = (frame.envelope as AnswerEnvelope) ?? null;
-              break;
-            case "done":
-              // Not the last frame: the quick path streams its narrative, its
-              // follow-ups and the envelope AFTER `done`. The stream's end is the
-              // turn's end; `settled` only records that the platform said so.
-              settled = true;
               break;
             default:
               break; // receipt/telemetry frames are web-surface concerns, not Slack text
           }
         }
       }
-      // The turn ends when the stream does. A settled answer that never got its
-      // terminal frame still earned its exhibits.
-      if (settled || sawText) onTurn?.(artifacts);
+
+      // The turn ends when the stream does, and the thread is told ONE thing, whole.
+      if (failure) {
+        yield `⚠️ ${failure}`;
+        return;
+      }
+      if (clarify) {
+        yield clarify;       // a question asked back is not an answer: no exhibits follow it, nothing to ✅
+        return;
+      }
+      const env = artifacts.envelope;
+      const text = (env ? answerText(env) : "")
+        // No envelope (an older platform, a stream cut short): what the frames themselves settled on.
+        || report || answerText({ headline, body: narrative });
+      if (text) {
+        yield text;
+        if (!settled && !env && !signal?.aborted) {
+          console.error(`[slack-bot] a turn's stream ended before it finished (run ${artifacts.investigationId || "unknown"}, session ${sessionId})`);
+          yield "\n\n⚠️ The run stopped before it finished, so this may be incomplete.";
+        }
+      } else if (env && asText(env.error)) {
+        console.error(`[slack-bot] the run failed: ${asText(env.error).slice(0, 240)} (run ${artifacts.investigationId || "unknown"})`);
+        yield `⚠️ ${asText(env.error).slice(0, 240)}`;
+        return;
+      } else if (!signal?.aborted) {
+        // Nothing to post is itself said, and logged: silence in a thread reads as a bot that is down.
+        console.error(`[slack-bot] a turn ended with no text to post (run ${artifacts.investigationId || "unknown"}, `
+          + `session ${sessionId}, settled ${settled})`);
+        yield settled ? NO_ANSWER_TEXT : CUT_OFF_TEXT;
+      }
+      // A settled answer that never got its terminal frame still earned its exhibits.
+      if (settled || text) onTurn?.(artifacts);
     } finally {
       reader.releaseLock();
       // Abandoned, not finished: the platform's stop button (or any abort)

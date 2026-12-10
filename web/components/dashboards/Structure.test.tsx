@@ -137,6 +137,31 @@ describe("a structure, built", () => {
     expect(onChange.mock.calls[1][0].elements.body.children).toEqual(["left", "right", "right-2"]);
   });
 
+  // Audit 2026-12-08, R7a: a duplicated chart read the original's card, so changing the copy's viz changed both pieces.
+  it("gives a duplicated chart a card of its own, the original keeping its card", async () => {
+    const spec = split();
+    spec.elements.left.children = ["chart"];
+    delete spec.elements.note;
+    spec.elements.chart = { type: "Card", props: { card: "abc123def456", w: 6, h: 4 }, children: [] };
+    const onChange = vi.fn();
+    const copyCard = vi.fn(async () => "fff000aaa111");
+    render(
+      <DashboardBuilder spec={spec} onChange={onChange} connectionId="thelook" bar={null} copyCard={copyCard}>
+        {() => <div data-testid="dashboard-stub" />}
+      </DashboardBuilder>,
+    );
+    fireEvent.click(screen.getByTestId("builder-open-layout"));
+    fireEvent.click(screen.getAllByTestId("builder-line").find(b => b.dataset.key === "chart")!);
+    fireEvent.click(screen.getByTestId("builder-duplicate"));
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    const [next, note] = onChange.mock.calls[0];
+    expect(note).toBe("duplicated by hand");
+    expect(copyCard).toHaveBeenCalledWith("abc123def456");
+    const copy = next.elements.left.children.find((k: string) => k !== "chart");
+    expect(next.elements.chart.props.card).toBe("abc123def456");
+    expect(next.elements[copy].props.card).toBe("fff000aaa111");
+  });
+
   it("opens the piece picker for the section chosen, or the one a chosen piece sits in", () => {
     const { onAddPiece, line } = build(split());
     fireEvent.click(line("note"));

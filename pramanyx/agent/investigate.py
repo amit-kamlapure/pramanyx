@@ -1160,7 +1160,10 @@ def _comparison_basis(intake_data: dict) -> str:
     os_, oe = (intake_data.get("observation_start") or "")[:10], (intake_data.get("observation_end") or "")[:10]
     if cs and ce and os_ and oe and os_ <= cs and ce <= oe:
         return ""
-    return intake_data.get("comparison_label", "")
+    # the period by its own name: "Q2 2026", never "Q2 2026 (PoP)" — an analyst's abbreviation the reader is left to
+    # decode (the deep-analysis audit, 2026-12-10)
+    return re.sub(r"\s*\((?:QoQ|MoM|YoY|WoW|PoP|DoD)\)\s*$", "", str(intake_data.get("comparison_label", "") or ""),
+                  flags=re.I)
 
 
 def _stamp_claim_type(intake, question: str) -> str:
@@ -2626,10 +2629,23 @@ def _apply_no_usable_data_floor(synth, phases: list, intake_data: dict,
     synth.recommendations = []
     _ml = (intake_data or {}).get("metric_label") or "the requested metric"
     synth.headline = f"{NO_DATA_HEADLINE_PREFIX}{_ml} could not be analyzed"
+    # The honest verdict ALONE (2026-12-08): the model's own summary used to be appended and cut at 600 characters, and
+    # its bottom line left standing — so a run whose every query failed read "Data unavailable …" and then "Bottom
+    # line: the shift is consistent with routine variation", its summary ending mid-sentence. Nothing was measured, so
+    # nothing a model wrote about the measure is kept: not its summary, not its bottom line, not its size of change.
+    tried = [f for f in all_f if f.get("sql")]
+    failed = [f for f in tried if f.get("error")]
     synth.executive_summary = (
         "Every diagnostic query failed or returned zero rows, so no cause can be "
-        "attributed and no recommendation can be made. " + (synth.executive_summary or "")
-    ).strip()[:600]
+        "attributed and no recommendation can be made."
+        + (f" {len(tried)} statement{'s' if len(tried) != 1 else ''} ran: {len(failed)} failed and "
+           f"{len(tried) - len(failed)} returned no rows." if tried else " No statement ran."))
+    for _field, _said in (("closing_summary", "Nothing was measured, so nothing is concluded — not a cause, and not "
+                                              "that nothing changed."), ("total_change_label", "")):
+        try:
+            setattr(synth, _field, _said)
+        except (AttributeError, ValueError):          # a report shape without the field has nothing to take back
+            pass
     return True
 
 
@@ -3708,6 +3724,30 @@ def _chart_type_for_finding(finding: dict, intent: str) -> str:
 # embedded there is the DATA's currency, which no display preference may overwrite.
 _SRC_CURRENCY_RE = re.compile(r"_(chf|usd|eur|gbp|jpy|cny|inr|aud|cad|sgd|brl|zar)\b", re.I)
 _MONEYISH_COL_RE = re.compile(r"(revenue|fare|amount|cost|price|spend|gmv|sales|value|profit|total)", re.I)
+#: The words that name money by themselves. `total` and `sales` do not: a `total_orders`, a `sales_count` or a
+#: `total_units` is a count of things, and a count printed as "$4,826" is a count passed off as money (theLook's deep
+#: report, 2026-12-10: its count columns carried the dataset's dollar sign because their names began `total_`).
+_MONEY_WORD_RE = re.compile(r"(revenue|fare|amount|cost|price|spend|gmv|value|profit)", re.I)
+#: The words that say a column counts things — orders, items, units, customers, rows — whatever else it says.
+_COUNTED_RE = re.compile(r"(^|[_\s-])(n|num|number|count|counts|cnt|qty|quantity|orders?|items?|units?|lines?|rows?|"
+                         r"customers?|users?|buyers?|people|sessions?|visits?|events?|returns?|returned|"
+                         r"transactions?|records?)([_\s-]|$)", re.I)
+
+
+#: A part of a whole by its name — `contribution_to_total_change`, `pct_of_total` — a share, whatever it is a share of
+#: (the same report printed its contributions to the change as "$0.15").
+_PART_OF_WHOLE_RE = re.compile(r"(^|[_\s-])(of|to)[_\s-]total([_\s-]|$)", re.I)
+
+
+def _is_money_name(name: str) -> bool:
+    """Is a column NAMED as money? A word that is money on its own (revenue, price, value…) says so; `total` or `sales`
+    says so only when nothing in the name says the column counts things (`total_revenue` is money, `total_orders` is a
+    count). A share is never money."""
+    if _SHARE_COL_RE.search(name) or _PART_OF_WHOLE_RE.search(name):
+        return False
+    if _MONEY_WORD_RE.search(name):
+        return True
+    return bool(_MONEYISH_COL_RE.search(name)) and not _COUNTED_RE.search(name)
 
 
 def _tag_currency_columns(finding: dict, metric_sql: str) -> None:
@@ -3723,7 +3763,7 @@ def _tag_currency_columns(finding: dict, metric_sql: str) -> None:
     changed = False
     for c in finding.get("columns") or []:
         name = str(c)
-        if name not in units and _MONEYISH_COL_RE.search(name) and not _SHARE_COL_RE.search(name):
+        if name not in units and _is_money_name(name):
             units[name] = f"currency:{code}"
             changed = True
     if changed:
@@ -3740,7 +3780,7 @@ def money_column_units(columns, sql: str, confirmed_code: str = "") -> dict[str,
     units = dict(tagged.get("column_units") or {})
     if confirmed_code:
         for name in tagged["columns"]:
-            if name not in units and _MONEYISH_COL_RE.search(name) and not _SHARE_COL_RE.search(name):
+            if name not in units and _is_money_name(name):
                 units[name] = f"currency:{confirmed_code}"
     return units
 
@@ -3754,6 +3794,14 @@ def _tag_percent_columns(findings: list, match) -> None:
             f["column_units"] = {**(f.get("column_units") or {}), **u}
 
 
+#: `rate` or `ratio` as a word of a column's name. `\brate\b` above never matches `return_rate` or `obs_return_rate`:
+#: an underscore is a word character, so the deep report's return-rate columns went out without their percent and drew
+#: an axis of 0.05 … 0.2 (2026-12-10).
+_RATE_WORD_RE = re.compile(r"(^|[_\s])(rate|ratio)([_\s]|$)", re.I)
+#: …and a gap between two rates, in percentage points (`rate_diff_pp`), which is not itself a rate.
+_POINTS_WORD_RE = re.compile(r"(^|[_\s])(pp|points?|diff)([_\s]|$)", re.I)
+
+
 def _apply_percent_formatting(finding: dict, is_pct: bool) -> None:
     """Make a percent-metric finding read consistently everywhere: tag its metric / share columns as
     `percent` (so the chart axis + data labels format via the one scale-aware formatter) and rebuild
@@ -3762,7 +3810,8 @@ def _apply_percent_formatting(finding: dict, is_pct: bool) -> None:
     if not is_pct:
         return
     units = {c: "percent" for c in (finding.get("columns") or [])
-             if _RATIO_METRIC_COL_RE.search(c) or _SHARE_COL_RE.search(c)}
+             if _RATIO_METRIC_COL_RE.search(c) or _SHARE_COL_RE.search(c)
+             or (_RATE_WORD_RE.search(c) and not _POINTS_WORD_RE.search(c))}
     if units:
         finding["column_units"] = {**(finding.get("column_units") or {}), **units}
     _normalize_pct_key_numbers(finding)
@@ -3858,6 +3907,12 @@ def _fast_synthesis_rescue(system: str, user: str, response_model):
                       "report ships (visibly degraded)",
                  counter="deep_analysis.synthesis_fast_rescue_failed")
         return None
+
+
+def report_from_stages(question: str, phases: list, intake_data: dict) -> "AnswerReport":
+    """The report its finished stages make without a model — the public door on `_degraded_report`, for a run that
+    stopped before its write-up (`agent/analyst.stopped_report`)."""
+    return _degraded_report(question, phases, intake_data)
 
 
 def _degraded_report(question: str, phases: list, intake_data: dict, *,
@@ -5824,7 +5879,10 @@ def _detect_unit_conversion(sql: str) -> Optional[str]:
         return None
     m = _UNIT_CONVERSION_RE.search(sql)
     if not m:
-        return None
+        # SAFE_DIVIDE(SUM(x), 100) · DIV(x, 100): the same claim in a function's clothes (`sql/unit_scale`)
+        from pramanyx.sql.unit_scale import rescales_by_words
+        found = rescales_by_words(sql)
+        return (found[0].column or None) if found else None
     col = (m.group(1) or m.group(3) or "").split(".")[-1].strip()
     return col or None
 
@@ -5876,7 +5934,12 @@ def _unit_conversion_disproved(conn, connection_id: str, metric_table: str, col:
         vals = [float(v) for v in row
                 if isinstance(v, (int, float)) or (isinstance(v, str) and v.replace(".", "", 1).isdigit())]
         # col == a*b for (nearly) every row — same unit as its factors
-        return any(v >= 0.999 for v in vals)
+        if any(v >= 0.999 for v in vals):
+            return True
+        # …or its own values carry fractions, which a whole number of cents never does (`sql/unit_scale`)
+        from pramanyx.sql.unit_scale import stored_in_base_units
+        from pramanyx.tools.profile_cache import column_profile
+        return bool(stored_in_base_units(conn, connection_id, ref, col, column_profile)[0])
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "unit-conversion probe is best-effort (unproven conversion is "
@@ -5884,7 +5947,17 @@ def _unit_conversion_disproved(conn, connection_id: str, metric_table: str, col:
         return False
 
 
-_STRIP_CONVERSION_RE = re.compile(r"\s*(?:/\s*(?:100|1000)(?:\.0+)?|\*\s*0?\.0*1)\b")
+class _StripConversion:
+    """The deep path's strip, by the one reading every path shares (`sql/unit_scale`): ``/ 100`` and ``* 0.01`` as
+    before, and now the function forms a planner writes on BigQuery — ``SAFE_DIVIDE(SUM(x), 100)`` (2026-12-08)."""
+
+    @staticmethod
+    def sub(_repl: str, sql: str) -> str:
+        from pramanyx.sql.unit_scale import strip_words
+        return strip_words(sql)
+
+
+_STRIP_CONVERSION_RE = _StripConversion()
 
 
 def _is_substitutable_metric_sql(sql: str) -> bool:
@@ -6559,11 +6632,14 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
             # was spending attention and output tokens on values that were discarded;
             # `widen_intake` restores them at their defaults, which is exactly what the
             # overwrite assumes.
-            intake: IntakeOutput = _intake_from(_provider("coder").complete(
+            # waited out when the provider limits requests — a run that died here on a 429 had done nothing yet
+            # (the deep-analysis audit, run 4: "Stopped after 49.8s", one model call)
+            from pramanyx.llm.provider import patiently
+            intake: IntakeOutput = _intake_from(patiently(lambda: _provider("coder").complete(
                 system="You are a precise data analyst parsing a business question. Return a structured investigation specification.",
                 user=prompt,
                 response_model=IntakeAsk,
-            ))
+            )))
             break
         except Exception as e:
             intake = None
@@ -10438,6 +10514,18 @@ def ada_synthesize(state: AgentState) -> dict:
     # hand-listing keys, and `phases` were already stripped above.
     answer_report = _strip_emphasis_deep(answer_report)
     _hedges_to_caveats(answer_report)
+
+    # The prose read against the report's own tables (the 2026-12-10 audit: "Search +$100.1K" over rows that add up to
+    # $111,988): a figure the named rows contradict is rewritten to what they give, and the correction is said there.
+    try:
+        from pramanyx.agent.report_checks import reconcile_with_tables
+        if reconcile_with_tables(answer_report):
+            from pramanyx.stats import stats as _st_rt
+            _st_rt.inc("deep_analysis.prose_corrected_against_tables")
+    except Exception as _exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(_exc, "the prose-against-tables pass is a check; the report stands without it",
+                 counter="deep_analysis.prose_against_tables")
 
     # K4b — the agent may propose declared actions from the finished answer (flag-gated, staged).
     _attach_kinetic_proposals(answer_report, state.get("connection_id", ""))

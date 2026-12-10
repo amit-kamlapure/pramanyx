@@ -33,7 +33,7 @@ export async function GET(
 
   const upstream = await fetch(
     `${backendBase()}/ask/stream/${encodeURIComponent(id)}`,
-    { headers: backendHeaders(), signal: req.signal },
+    { headers: backendHeaders(req), signal: req.signal },
   ).catch(() => null);
 
   const ctype = upstream?.headers.get("content-type") ?? "";

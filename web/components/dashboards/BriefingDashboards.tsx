@@ -37,7 +37,8 @@ import type { CardState } from "@/components/brief/PinnedCardBody";
 import { DashboardArrange, type CardLine } from "@/components/dashboards/DashboardArrange";
 import { DashboardBuilder, EditBar, type CanvasTools } from "@/components/dashboards/DashboardBuilder";
 import { cardHolds as holdsOf } from "@/lib/dashboards/cardHolds";
-import type { QueryShown } from "@/lib/api";
+import { updateCard, type QueryShown, type QueryShownAs, type StoredCard } from "@/lib/api";
+import { copyStoredCard } from "@/lib/dashboards/copyCard";
 import { ComposedDashboard, type DashboardDoors, type PeriodDoor, type ReadState } from "@/components/dashboards/ComposedDashboard";
 import { CustomAppView } from "@/components/apps/CustomAppView";
 import { NewCustomApp } from "@/components/apps/NewCustomApp";
@@ -52,7 +53,7 @@ import { QuerySetup } from "@/components/dashboards/QuerySetup";
 import { PinStrip, numberOf } from "@/components/dashboards/PinStrip";
 import { DashboardHome, useAppStars } from "@/components/dashboards/DashboardHome";
 import { homeItems, modifiedWords } from "@/lib/dashboards/homeList";
-import { askToOpenDashboard, dashboardToOpenKey } from "@/lib/dashboards/start";
+import { APPS_LIST_EVENT, appOpenInThisTab, askToOpenDashboard, dashboardToOpenKey, keepAppOpenInThisTab } from "@/lib/dashboards/start";
 import { METRICS_DASHBOARD, MetricsDashboard } from "@/components/dashboards/MetricsDashboard";
 import { QuestionComposer } from "@/components/dashboards/QuestionComposer";
 import { FromFile } from "@/components/dashboards/FromFile";
@@ -72,7 +73,7 @@ import { finishedWatch, heardFrame, startWatch, type DraftWatch } from "@/lib/da
 import { askAbout, dashboardSubject, useOnPage } from "@/lib/askSubject";
 import { ImportDashboard } from "@/components/dashboards/ImportDashboard";
 import { SubscribeDashboard } from "@/components/dashboards/SubscribeDashboard";
-import { BuiltOnDataset, ChartFromData, DatasetLine, followDataset, moveToDataset, withFollowed } from "@/components/dashboards/Datasets";
+import { BuiltOnDataset, ChartFromData, DatasetLine, SET_IN_PANEL, followDataset, moveToDataset, withFollowed } from "@/components/dashboards/Datasets";
 import { FromSql, FromTables } from "@/components/dashboards/StartFromData";
 import { downloadText } from "@/lib/query/csv";
 import { Chip } from "@/components/clarity/kit";
@@ -139,6 +140,11 @@ const titleOfSpec = (spec: unknown): string => {
   return String(s?.elements?.[String(s?.root ?? "")]?.props?.title ?? "");
 };
 
+/** What an open app is called: a dashboard by its spec's title, a custom app by its own — never its id, unless it has no
+ *  title at all (2026-12-10: the Ask panel and the browser tab said a custom app's id, "…-what-if-50b4d0"). */
+export const appTitle = (kept: { spec?: unknown; app?: { title?: string } | null } | null | undefined, fallback: string): string =>
+  titleOfSpec(kept?.spec) || kept?.app?.title || fallback;
+
 function person(name: string): string {
   return name.replace(/^user:/, "") || "someone";
 }
@@ -167,18 +173,6 @@ function askedToOpen(connectionId: string): string {
   } catch { return ""; }
 }
 
-/** The dashboard open in this browser tab, so a reload stays on it. Dashboards otherwise opens on its home. */
-function openInThisTab(connectionId: string): string {
-  try { return sessionStorage.getItem(`pramanyx:dashboard-open:${connectionId}`) ?? ""; } catch { return ""; }
-}
-
-function keepOpenInThisTab(connectionId: string, dashboardId: string) {
-  try {
-    if (dashboardId) sessionStorage.setItem(`pramanyx:dashboard-open:${connectionId}`, dashboardId);
-    else sessionStorage.removeItem(`pramanyx:dashboard-open:${connectionId}`);
-  } catch { /* private mode: a reload opens the home */ }
-}
-
 function Refused({ outcome }: { outcome: DashboardKept }) {
   return (
     <div style={{ marginBottom: 12 }}>
@@ -202,7 +196,7 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
   onPlace: (next: DashboardSpec, note: string) => void; onNote: (text: string) => void; onImage: (objectId: string, caption: string) => void;
   onHandOff: (kind: HandOff, section: string | null) => void;
   /** A chart built on one of the dashboard's datasets, its card kept: placed in the box, built on that dataset. */
-  onChart: (cardId: string, title: string, dataset: string) => void;
+  onChart: (cardId: string, title: string, dataset: string, as: QueryShownAs) => void;
 }) {
   // a chart is built on the dashboard's data (the user, 2026-11-19); every other piece a chart box may be is one click away
   // a piece dragged in from the palette opens on that piece; only a chart of the dashboard's data opens on its data
@@ -387,7 +381,7 @@ function DraftReview({ connectionId, dashboardId, result, proposal, held, onKept
       )}
       {publish ? (
         <div className="aug-fs-sm" data-testid="dashboard-publish-proposal" style={{ color: "var(--t1)" }}>
-          Publish this dashboard as an App, as it stands, to {(detail.to ?? []).join(", ")} — read-only for its readers, under your name.
+          Publish this app, as it stands, to {(detail.to ?? []).join(", ")} — read-only for its readers, under your name.
           Your notes and images travel marked as yours.
         </div>
       ) : spec ? (
@@ -417,6 +411,11 @@ const ASK_BOX: CSSProperties = { ...brandEdge("var(--bg-2)"), position: "relativ
 /** The most a new dashboard is described in: the server reads no more (`dashboards.ask.MAX_AREA`). */
 const MAX_DESCRIBED = 1500;
 
+/** One step Undo takes back: the dashboard's spec as it was, or a chart's own card as it was and as it became. */
+type Step = DashboardSpec | { card: { before: StoredCard; after: StoredCard } };
+const isCardStep = (st: Step): st is { card: { before: StoredCard; after: StoredCard } } =>
+  !!st && typeof st === "object" && "card" in st && !("elements" in st);
+
 type NewWay = "draft" | "tables" | "sql" | "file" | "object" | "pack" | "process" | "empty";
 /** The ways to start other than describing it, along the foot of the new dashboard's page. */
 const WAYS: { way: Exclude<NewWay, "draft">; label: string; icon: IconName }[] = [
@@ -426,8 +425,10 @@ const WAYS: { way: Exclude<NewWay, "draft">; label: string; icon: IconName }[] =
 ];
 
 /** A new dashboard opens as a blank page of its own (the user, 2026-11-18): describe it, or start another way. */
-function NewDashboard({ connectionId, schema, sym, onKept, onClose, onBusy }: {
+function NewDashboard({ connectionId, schema, sym, onKept, onClose, onBusy, onWritePage }: {
   connectionId: string; schema?: string; onClose: () => void;
+  /** Start a page written from a description instead (a custom app) — one of the ways to start, under the one door. */
+  onWritePage?: () => void;
   /** The dashboard made, opened; in the editor when it starts with nothing on it but its data. */
   onKept: (dashboardId: string, edit?: boolean) => void;
   sym: string;
@@ -531,7 +532,7 @@ function NewDashboard({ connectionId, schema, sym, onKept, onClose, onBusy }: {
       <div style={{ flex: 1, width: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: 14, justifyContent: way === "draft" ? "center" : "flex-start" }}>
       {way === "draft" ? (
         <div data-testid="dashboard-new-ask" style={{ width: "min(720px, 100%)", display: "flex", flexDirection: "column", alignItems: "center", gap: 8, textAlign: "center" }}>
-          <div className="aug-fs-display" style={{ color: "var(--t1)", fontWeight: 600 }}>Create a dashboard</div>
+          <div className="aug-fs-display" style={{ color: "var(--t1)", fontWeight: 600 }}>New app</div>
           <div className="aug-fs-ui" style={{ color: "var(--t2)", marginBottom: 12 }}>Describe what you want to see, and a model drafts it for you to review.</div>
           <div className="aug-ring-frame" style={ASK_BOX}>
             <textarea autoFocus rows={3} maxLength={MAX_DESCRIBED} aria-label="What this dashboard is for" placeholder="Returns by category, what they cost, and which products drive them" className="aug-focus-frame aug-fs-ui"
@@ -674,6 +675,12 @@ function NewDashboard({ connectionId, schema, sym, onKept, onClose, onBusy }: {
               <Icon name={w.icon} size={14} /> {w.label}
             </Button>
           ))}
+          {onWritePage && (
+            <Button size="sm" variant="ghost" data-testid="custom-app-new-open" disabled={starting || !!proposal} onClick={onWritePage}
+              title="Describe it; a page is written from the platform's own components, each editable afterwards">
+              <Icon name="wand" size={14} /> A page written for you
+            </Button>
+          )}
         </div>
       </div>
     </div>
@@ -892,7 +899,7 @@ function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, 
         <CertificationMark compact target={{ kind: "dashboard", ref: dashboardRef(connectionId, owner, dashboardId), connectionId }} />
         <Button size="xs" variant="ghost" data-testid="ask-about-dashboard" style={{ marginLeft: "auto" }} onClick={() => {
           if (subject) askAbout(subject);
-        }}>Ask about this dashboard</Button>
+        }}>Ask about this app</Button>
         {onDraft ? (
           <Button size="xs" variant="secondary" data-testid="dashboard-back-to-draft" onClick={onDraft}>Back to your draft</Button>
         ) : (
@@ -1048,14 +1055,15 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const [pending, setPending] = useState(false);
   // the dashboard open now, by its id and its title
   const openId = data?.cockpit_id ?? "";
-  const heldTitle = titleOfSpec(data?.cockpit.spec) || openId;
+  const heldTitle = appTitle(data?.cockpit, openId);
   // the Ask panel asks about the dashboard open here, for the period on screen
   useOnPage(data && chosen && chosen !== METRICS_DASHBOARD && !chosen.startsWith("shared:") && !editing
     ? dashboardSubject(connectionId, `${connectionId}:${openId}`, heldTitle, data.range.status === "standing" ? null : data.range)
     : null);
   // the builder's undo and redo: the specs before and after, in this sitting — each step back is kept as a version too
-  const NO_STEPS = { past: [] as DashboardSpec[], future: [] as DashboardSpec[] };
+  const NO_STEPS = { past: [] as Step[], future: [] as Step[] };
   const [stacks, setStacks] = useState(NO_STEPS);
+  const readAfterKeep = useRef(false);
   const burst = useRef<{ spec: DashboardSpec | null; cockpit: string; note: string; timer: ReturnType<typeof setTimeout> | null;
     chain: Promise<void>; since: boolean }>({ spec: null, cockpit: "", note: "", timer: null, chain: Promise.resolve(), since: false });
 
@@ -1081,7 +1089,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
       // Dashboards opens on its home (the user, 2026-11-18), unless another page asked for one or this tab has one open.
       const asked = askedToOpen(connectionId) || dashboardInAddress();
       setChosen(prev => {
-        const want = asked || prev || openInThisTab(connectionId);
+        const want = asked || prev || appOpenInThisTab(connectionId);
         return want === METRICS_DASHBOARD || live.some(c => c.cockpit_id === want) || want.startsWith("shared:") ? want : "";
       });
     }).catch(e => { if (!cancelled) setProblem((e as Error).message); });
@@ -1166,10 +1174,19 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const choose = (id: string, keepEditing = false) => {
     if (burst.current.timer) sendBurst();
     setDraft(null);
-    setChosen(id); if (connectionId) keepOpenInThisTab(connectionId, id); setShowHistory(false); setRefusal(null); setProblem("");
+    setChosen(id); if (connectionId) keepAppOpenInThisTab(connectionId, id); setShowHistory(false); setRefusal(null); setProblem("");
     setPicking(false); setPublishing(false); setNoting(false); setImaging(false); setComposing(false); setQuestioning(false);
     setEditing(keepEditing); setStacks(NO_STEPS); previewAsGroup("");
   };
+
+  // The rail's Apps chosen from another page opens the list (audit 2026-12-08, A15) — an app being built stays in its builder
+  const toList = useRef(() => {});
+  useEffect(() => { toList.current = () => { if (!editing) choose(""); }; });
+  useEffect(() => {
+    const go = () => toList.current();
+    window.addEventListener(APPS_LIST_EVENT, go);
+    return () => window.removeEventListener(APPS_LIST_EVENT, go);
+  }, []);
 
   // A link that names a dashboard while this page is open (Discover's, `lib/addressOnce.ts`) opens it here; on arrival the
   // list's own read takes the word (`dashboardInAddress`), so a cold load opens it exactly as before.
@@ -1212,6 +1229,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
         setData(d => (d && d.cockpit_id === cockpit ? { ...d, cockpit: { ...d.cockpit, spec: sent, version: k.version ?? d.cockpit.version } } : d));
         burst.current.since = true;
         setSavedAt(Date.now());
+        // a duplicate placed a card made for it: read the cards again, now the dashboard places it
+        if (readAfterKeep.current) { readAfterKeep.current = false; reload(); }
         // what a refused keep said is no longer so once a later one is kept
         setRefusal(null);
       } catch (e) {
@@ -1249,15 +1268,34 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     setStacks(st => ({ past: [...st.past.slice(-49), current], future: [] }));
     keepSoon(() => next, note);
   }, [current, keepSoon]);
+  // A chart's own settings live on its card, not in the spec: each kept change of one is a step of its own, so Undo takes
+  // a viz back as it takes a move back (audit 2026-12-08, R7a: Undo reverted the duplicate and the title, never the viz).
+  const cardChanged = useCallback((before: StoredCard, after: StoredCard) => {
+    setStacks(st => ({ past: [...st.past.slice(-49), { card: { before, after } }], future: [] }));
+  }, []);
+  const putCard = (c: StoredCard) => {
+    updateCard(c.id, c).then(reload).catch(e =>
+      toast.error("That did not go through", { description: (e as Error).message.slice(0, 160) }));
+  };
   const undo = () => {
     const prev = stacks.past.at(-1);
     if (!prev || !current) return;
+    if (isCardStep(prev)) {
+      setStacks({ past: stacks.past.slice(0, -1), future: [...stacks.future, prev] });
+      putCard(prev.card.before);
+      return;
+    }
     setStacks({ past: stacks.past.slice(0, -1), future: [...stacks.future, current] });
     keepSoon(() => prev, "undone by hand");
   };
   const redo = () => {
     const next = stacks.future.at(-1);
     if (!next || !current) return;
+    if (isCardStep(next)) {
+      setStacks({ past: [...stacks.past, next], future: stacks.future.slice(0, -1) });
+      putCard(next.card.after);
+      return;
+    }
     setStacks({ past: [...stacks.past, current], future: stacks.future.slice(0, -1) });
     keepSoon(() => next, "redone by hand");
   };
@@ -1333,13 +1371,13 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // An open dashboard's way back to the home, named by where it goes: "‹ Dashboards" before its title.
   useChromeBack(newOpen ? () => { if (!newBusy) setNewOpen(false); } : chosen && !editing ? () => choose("") : null);
   usePageChrome(editing && inShell ? { bare: true, noScope: true } : {
-    title: newOpen ? "New dashboard" : newAppOpen ? "New app" : chosen ? openTitle : "Apps",
+    title: newOpen || newAppOpen ? "New app" : chosen ? openTitle : "Apps",
     // an open dashboard takes the row under its title; the Metrics page keeps its period there
     ...(chosen && chosen !== METRICS_DASHBOARD ? { noScope: true } : {}),
+    // an open app's title row is "‹ Apps", its name, when it was kept, Edit, Publish and ⋯ (the user, 2026-11-19, with the
+    // way back added by the 2026-12-08 audit, A15: a person can always get back — the rail's row alone was not seen as one);
+    // its draft or published state said by Publish and the status strip
     ...(chosen ? { trail: [openTitle ?? chosen] } : {}),
-    // an open dashboard's title row is its name, when it was kept, Edit, Publish and ⋯ (the user, 2026-11-19): no way back
-    // drawn (the rail's Dashboards row goes back), and its draft or published state said by Publish and the status strip
-    ...(chosen && chosen !== METRICS_DASHBOARD ? { noBack: true } : {}),
     status: editing ? { label: "Editing", tone: "info" }
       : sharedNow ? { label: `Shared by ${person(sharedNow.published_by || sharedNow.owner)}` }
       : ownOpen && keptNow?.published_to?.length && appNow.draft
@@ -1350,7 +1388,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // a favourite, as the Apps list keeps it (`useAppStars`)
   const { stars: starredApps, toggleStar } = useAppStars(connectionId);
   const kept = data?.cockpit;
-  const appName = titleOfSpec(kept?.spec) || (kept as { app?: { title?: string } } | undefined)?.app?.title || chosen;
+  const appName = appTitle(kept, chosen);
   const starred = !!chosen && starredApps.includes(chosen);
   // a favourite, as in the Apps list — the reference's star beside the name, on a canvas and on a written page alike
   const starDoor = (
@@ -1479,10 +1517,10 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const retireConfirm = retiring && data && (
     <Callout tone="amber" style={{ margin: "0 0 10px" }} data-testid="dashboard-retire-confirm">
     <span className="aug-fs-sm" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-      Retire this dashboard? It leaves your dashboards for good and cannot be brought back; its history stays in the record.
+      Retire this app? It leaves your apps for good and cannot be brought back; its history stays in the record.
       <Button size="xs" disabled={busy} onClick={() => {
         setRetiring(false); setEditing(false); previewAsGroup("");
-        void write(() => retireDashboard(connectionId, data.cockpit_id), () => "Dashboard retired. Its history stays.");
+        void write(() => retireDashboard(connectionId, data.cockpit_id), () => "App retired. Its history stays.");
       }}>Retire it</Button>
       <Button size="xs" variant="ghost" onClick={() => setRetiring(false)}>Keep it</Button>
     </span>
@@ -1519,6 +1557,16 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     return (
       <div data-testid="briefing-dashboards" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <DashboardBuilder spec={current} onChange={change} cardTitle={id => lines.get(id)?.title} connectionId={connectionId} schema={schema}
+          copyCard={async id => {
+            const made = await copyStoredCard(id);
+            if (made.shared) {
+              toast.info("The copy reads the same governed metric's card", {
+                description: "A dashboard shows a governed metric once, so a change to this chart changes both pieces." });
+              return id;
+            }
+            readAfterKeep.current = true;
+            return made.id;
+          }}
           onFollow={async (name, def) => {
             // a dataset's statement changed (the user, 2026-11-19: "link them"): every chart built on it follows, or none does
             const out = await followDataset(connectionId, current, name, def, id => data.cards.find(c => c.id === id));
@@ -1576,12 +1624,12 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
                     setShowHistory(h => !h);
                   }}><Icon name="history" /> History</Button>
                   <Button size="xs" variant={kept.published_to?.length ? "secondary" : "ghost"} disabled={busy} data-testid="dashboard-publish-open"
-                    aria-expanded={publishing} title={app.title || "Share this dashboard, as it stands, with a group you belong to or a role you hold."}
+                    aria-expanded={publishing} title={app.title || "Share this app, as it stands, with a group you belong to or a role you hold."}
                     onClick={() => setPublishing(p => !p)}>
                     <Icon name="send" /> {app.label}
                   </Button>
                   <Button size="xs" variant="ghost" disabled={busy} data-testid="dashboard-retire-open" aria-expanded={retiring}
-                    title="Take this dashboard off your dashboards for good. Its history stays in the record."
+                    title="Take this app off your apps for good. Its history stays in the record."
                     onClick={() => setRetiring(r => !r)}><Icon name="close" /> Retire</Button>
                 </>
               )} />
@@ -1616,7 +1664,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
                   return [];
                 }} />
               );
-              return <QueryChartEditor key={cardId} cs={cs} onKept={reload} colors={colors} dataset={dataset} />;
+              return <QueryChartEditor key={cardId} cs={cs} onKept={reload} onChanged={cardChanged} colors={colors} dataset={dataset} />;
             }
             return <ChartDock key={cardId} cardKey={cardId} charted={!!cs && tileShape(cs) === "rows"} />;
           }}
@@ -1660,8 +1708,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
             <BoxSetup box={box} spec={current} connectionId={connectionId} schema={schema} busy={busy}
               onCancel={() => setBox(null)}
               onPlace={change}
-              onChart={(cardId, title, dataset) => edit(s => builtOn(placeCard(s, cardId, box.section), cardId, dataset), "a chart built on a dataset by hand",
-                `Placed “${title}”. Set its X axis, Y axis and colour in the panel.`)}
+              onChart={(cardId, title, dataset, as) => edit(s => builtOn(placeCard(s, cardId, box.section), cardId, dataset), "a chart built on a dataset by hand",
+                `Placed “${title}”. ${SET_IN_PANEL[as === "figure" || as === "table" ? as : "chart"]}`)}
               onNote={text => edit(s => placeNote(s, text, box.section), "a note written by hand", "Placed. Its author and date are stamped as it is kept.")}
               onImage={(objectId, caption) => edit(s => placeImage(s, objectId, caption, box.section), "an image uploaded by hand",
                 "Placed. The upload is stamped with your name and the date.")}
@@ -1726,11 +1774,10 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     <span style={{ display: "inline-flex", gap: 6 }}>
       <ImportDashboard connectionId={connectionId} onRefused={setImportSaid}
         onImported={(id, title) => { setImportSaid([]); toast.success(`“${title}” read in.`); choose(id); reload(); }} />
-      <Button size="sm" variant="secondary" data-testid="custom-app-new-open" onClick={() => setNewAppOpen(true)}
-        title="Describe an app; it is composed from the platform's own components, each editable afterwards">
-        <Icon name="wand" size={14} /> New app
-      </Button>
-      <Button size="sm" variant="default" data-testid="dashboard-new-open" onClick={openNew}><Icon name="plus" size={14} /> Create dashboard</Button>
+      {/* ONE door, one word (audit 2026-12-08, R7a): "New app" and a primary "Create dashboard" sat side by side. Every
+          way to start is inside it — described, from tables, SQL, a file, an object, a pack, a process, empty — and a page
+          written from a description is one of them. */}
+      <Button size="sm" variant="outline" data-testid="dashboard-new-open" onClick={openNew}><Icon name="plus" size={14} /> New app</Button>
     </span>
   );
   const periodPicker = data && chosen === METRICS_DASHBOARD && !periodPlaced && !cards.every(c => (c.card.render as { standing?: boolean } | undefined)?.standing === true) ? (
@@ -1756,18 +1803,18 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const viewDoors = (
     <>
       <Button size="xs" variant="ghost" data-testid="dashboard-edit" disabled={busy || reading}
-        title="Build this dashboard in place: its layout, each module's setup, and sizes one grade at a time."
+        title="Build this app in place: its layout, each module's setup, and sizes one grade at a time."
         onClick={() => { setShowHistory(false); setRefusal(null); setEditing(true); }}>
         <Icon name="edit" /> Edit
       </Button>
       <Button size="xs" variant="default" disabled={busy} data-testid="dashboard-publish-view" aria-expanded={publishing}
-        title={app.title || "Share this dashboard, as it stands, with a group you belong to or a role you hold."}
+        title={app.title || "Share this app, as it stands, with a group you belong to or a role you hold."}
         onClick={() => setPublishing(p => !p)}>
         <Icon name="send" /> {(kept?.published_to?.length ?? 0) > 0 ? "Published…" : "Publish…"}
       </Button>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
-          <Button size="icon-xs" variant="ghost" aria-label="More for this dashboard" data-testid="dashboard-more">
+          <Button size="icon-xs" variant="ghost" aria-label="More for this app" data-testid="dashboard-more">
             <Icon name="morev" size={14} />
           </Button>
         </DropdownMenu.Trigger>
@@ -1780,11 +1827,12 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           {certMark && <DropdownMenu.Item data-testid="dashboard-certify" onSelect={() => setCertifying(n => n + 1)}>Certify or deprecate…</DropdownMenu.Item>}
           <DropdownMenu.Item data-testid="dashboard-read-again" disabled={busy || reading} onSelect={reload}>Read again</DropdownMenu.Item>
           <DropdownMenu.Item data-testid="dashboard-subscribe-open" disabled={!(kept?.published_to?.length)} onSelect={() => setSubscribing(true)}>
-            {(kept?.published_to?.length ?? 0) > 0 ? "Subscribe…" : "Subscribe… (publish it first)"}
+            {/* Said plainly (audit R9): a subscription sends what its readers read — the published version. */}
+            {(kept?.published_to?.length ?? 0) > 0 ? "Subscribe…" : "Subscribe… — publish it first: a subscription sends the published version"}
           </DropdownMenu.Item>
           <DropdownMenu.Item data-testid="dashboard-export" onSelect={() => { if (data) void exportToFile(connectionId, openId); }}>Export as JSON</DropdownMenu.Item>
           <DropdownMenu.Separator />
-          <DropdownMenu.Item onSelect={() => setRetiring(true)} data-testid="dashboard-retire-open-view">Retire this dashboard…</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => setRetiring(true)} data-testid="dashboard-retire-open-view">Retire this app…</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Root>
     </>
@@ -1842,6 +1890,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           </Button>
         )}
         <NewDashboard connectionId={connectionId} schema={schema} onClose={() => setNewOpen(false)} onBusy={setNewBusy}
+          onWritePage={() => { setNewOpen(false); setNewAppOpen(true); }}
           sym={data?.currency_symbol || "$"}
           onKept={(id, edit) => { setNewOpen(false); choose(id, !!edit); reload(); }} />
       </div>
@@ -1960,7 +2009,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
               </ChromeFacts>
               <ChromeActions>{viewDoors}</ChromeActions>
               <ChromeStatus>
-                <span>Dashboard {(kept.published_to?.length ?? 0) > 0 ? (app.draft ? "draft" : "published") : "draft"} · version {kept.version} · saved</span>
+                <span>App {(kept.published_to?.length ?? 0) > 0 ? (app.draft ? "draft" : "published") : "draft"} · version {kept.version} · saved</span>
                 {data.ontology?.current && (
                   <span>Ontology release {numberOf(data.ontology.current)}{data.ontology.pinned ? ` (pinned ${numberOf(data.ontology.pinned)})` : ""}</span>
                 )}
@@ -2019,7 +2068,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           </div>
         </>
       ) : !problem ? (
-        <div className="aug-fs-sm" data-testid="dashboard-loading" style={{ color: "var(--t3)" }}>Reading the dashboard…</div>
+        <div className="aug-fs-sm" data-testid="dashboard-loading" style={{ color: "var(--t3)" }}>Reading the app…</div>
       ) : null}
     </div>
   );

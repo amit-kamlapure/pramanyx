@@ -87,6 +87,9 @@ from pramanyx.db.migrations import Migration, add_column_if_missing, run_migrati
 _MIGRATIONS = [
     Migration(2, "alert caveat (guarded monitor evaluations, WP-1b)",
               lambda c: add_column_if_missing(c, "monitor_alerts", "caveat", "TEXT")),
+    # Numbered by construction: 2 is the highest this file has listed, so 3 runs on every live value.
+    Migration(3, "alert period (a repeat is judged within one period, audit R6)",
+              lambda c: add_column_if_missing(c, "monitor_alerts", "period", "TEXT NOT NULL DEFAULT ''")),
 ]
 
 
@@ -168,7 +171,9 @@ def upsert_monitor(monitor: Monitor) -> Monitor:
     # Persist post-schema fields in the `extra` JSON blob (no column migration). A field left out of it is never
     # saved: `grace_period_hours` was, and every monitor read back the 4-hour default whatever a person set.
     params["extra"] = json.dumps({"reanchor_window": monitor.reanchor_window,
-                                  "grace_period_hours": monitor.grace_period_hours})
+                                  "grace_period_hours": monitor.grace_period_hours,
+                                  "paused_reason": monitor.paused_reason,
+                                  "source_stopped_at": monitor.source_stopped_at})
 
     with _LOCK:
         conn = _connect()
@@ -262,15 +267,24 @@ def purge_schema(conn_id: str, schema: str) -> int:
             conn.close()
 
 
-def set_monitor_enabled(monitor_id: str, enabled: bool) -> Optional[Monitor]:
+def set_monitor_enabled(monitor_id: str, enabled: bool, reason: str = "",
+                        source_stopped_at: Optional[str] = None) -> Optional[Monitor]:
+    """Turn a monitor on or off. ``reason`` is said when the PLATFORM turns it off (its source stopped); a person's
+    off carries none, and turning it on clears it (audit R6). ``source_stopped_at`` is kept when given."""
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).isoformat()
+    m = get_monitor(monitor_id)
+    if m is None:
+        return None
+    extra = {"reanchor_window": m.reanchor_window, "grace_period_hours": m.grace_period_hours,
+             "paused_reason": "" if enabled else (reason or ""),
+             "source_stopped_at": m.source_stopped_at if source_stopped_at is None else source_stopped_at}
     with _LOCK:
         conn = _connect()
         try:
             conn.execute(
-                "UPDATE monitors SET enabled = ?, updated_at = ? WHERE id = ?",
-                (int(enabled), now, monitor_id),
+                "UPDATE monitors SET enabled = ?, updated_at = ?, extra = ? WHERE id = ?",
+                (int(enabled), now, json.dumps(extra), monitor_id),
             )
             conn.commit()
         finally:
@@ -302,11 +316,11 @@ def append_alert(alert: MonitorAlert) -> MonitorAlert:
                 INSERT OR IGNORE INTO monitor_alerts (
                     id, monitor_id, monitor_name, conn_id, metric_name,
                     triggered_at, alert_on, severity, current_value, previous_value,
-                    threshold, message, caveat, acknowledged, acknowledged_at
+                    threshold, message, period, caveat, acknowledged, acknowledged_at
                 ) VALUES (
                     :id, :monitor_id, :monitor_name, :conn_id, :metric_name,
                     :triggered_at, :alert_on, :severity, :current_value, :previous_value,
-                    :threshold, :message, :caveat, :acknowledged, :acknowledged_at
+                    :threshold, :message, :period, :caveat, :acknowledged, :acknowledged_at
                 )
             """, alert.model_dump())
             # OR IGNORE makes a duplicate id a no-op ROW-wise, but the fan-out below
@@ -400,15 +414,17 @@ def get_alert(alert_id: str) -> Optional[MonitorAlert]:
             conn.close()
 
 
-def acknowledge_alert(alert_id: str) -> Optional[MonitorAlert]:
+def acknowledge_alert(alert_id: str, acknowledged: bool = True) -> Optional[MonitorAlert]:
+    """Acknowledge one alert — or, with ``acknowledged=False``, take an acknowledgement back (audit R6: it could not be
+    undone). The flag is the only mutable field of an alert; taking it back clears its time too."""
     from datetime import datetime, timezone
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(timezone.utc).isoformat() if acknowledged else None
     with _LOCK:
         conn = _connect()
         try:
             conn.execute(
-                "UPDATE monitor_alerts SET acknowledged = 1, acknowledged_at = ? WHERE id = ?",
-                (now, alert_id),
+                "UPDATE monitor_alerts SET acknowledged = ?, acknowledged_at = ? WHERE id = ?",
+                (int(acknowledged), now, alert_id),
             )
             conn.commit()
             row = conn.execute(

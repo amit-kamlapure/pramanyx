@@ -8,10 +8,14 @@
  * (the server kept it, with the finished report) while the screen showed the second, empty one.
  */
 import { act, render, screen } from "@testing-library/react";
-import { useReducer } from "react";
+import { StrictMode, useEffect, useReducer, useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const sent: { session: string; text: string }[] = [];
+const sent: { session: string; text: string; mount: number }[] = [];
+// React's dev double-run mounts the panel, unmounts it and mounts it again: a send made on a mount that was then torn down
+// is a send whose stream is cut. Each mount of the chat is numbered; one torn down is noted.
+const tornDown = new Set<number>();
+let mounts = 0;
 const stores = new Map<string, unknown[]>();
 const rendered = new Set<string>();     // every session the panel has drawn
 
@@ -20,17 +24,23 @@ vi.mock("@/lib/usePramanyxChat", () => ({
   // so a send bound to an earlier session lands where the screen no longer looks. This double keeps that binding.
   usePramanyxChat: ({ sessionId }: { sessionId: string }) => {
     const [, bump] = useReducer((n: number) => n + 1, 0);
+    const mount = useRef(0);
+    useEffect(() => { const m = ++mounts; mount.current = m; return () => { tornDown.add(m); }; }, []);
     rendered.add(sessionId);
     return {
       messages: stores.get(sessionId) ?? [],
       sendMessage: (m: { text: string }) => {
-        sent.push({ session: sessionId, text: m.text });
+        sent.push({ session: sessionId, text: m.text, mount: mount.current });
         stores.set(sessionId, [...(stores.get(sessionId) ?? []),
           { id: `u${sent.length}`, role: "user", parts: [{ type: "text", text: m.text }] }]);
         bump();
         return Promise.resolve();
       },
-      setMessages: vi.fn(), regenerate: vi.fn(), stop: vi.fn(), status: "ready", error: undefined, clearError: vi.fn(),
+      setMessages: (next: unknown[] | ((prev: unknown[]) => unknown[])) => {
+        stores.set(sessionId, typeof next === "function" ? next(stores.get(sessionId) ?? []) : next);
+        bump();
+      },
+      regenerate: vi.fn(), stop: vi.fn(), status: "ready", error: undefined, clearError: vi.fn(),
     };
   },
 }));
@@ -45,6 +55,8 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   cancelActiveDeepRun: vi.fn(),
 }));
 
+import { queueAsk, resetAskPanel, useQueuedAsk } from "@/lib/askPanel";
+
 import { ChatPanel } from "./ChatPanel";
 
 // the Briefing hands over its claim as the question (its own prefix aside)
@@ -52,6 +64,7 @@ const QUESTION = "Web Session Conversion Rate has fallen from 100% to 31% (-69%)
 
 beforeEach(() => {
   sent.length = 0;
+  tornDown.clear();
   stores.clear();
   rendered.clear();
   vi.useFakeTimers();
@@ -106,5 +119,60 @@ describe("a question injected from outside", () => {
     await settle();
     expect(screen.queryAllByText(QUESTION)).toEqual([]);         // a new connection, a new conversation
     expect(sent).toHaveLength(1);                                // and the question is not asked again
+  });
+});
+
+// A chart's own prompt (and the command palette's "Ask in the Ask panel") queues its question for the conversation in front.
+// 2026-12-10, through the UI: one chart question opened the hidden panel, and the conversation it mounted asked it TWICE —
+// two runs, two turns kept, the second shown as "(resumed conversation)" and holding a second pending change. The effect that
+// sends a queued question ran twice on mount (React's dev double-run) and sent from its stale copy the second time.
+describe("a question queued from outside the panel", () => {
+  beforeEach(() => { resetAskPanel(); });
+
+  function Queued() {
+    const q = useQueuedAsk();
+    return <span data-testid="queued">{q ? q.text : ""}</span>;
+  }
+
+  it("is sent once by a conversation that mounts to take it, and leaves the queue", async () => {
+    queueAsk("c1", "Make it a bar chart", "");
+    render(<StrictMode><ChatPanel connectionId="c1" beside takesQueued /><Queued /></StrictMode>);
+    await settle();
+    expect(sent.map(s => s.text)).toEqual(["Make it a bar chart"]);
+    expect(tornDown.has(sent[0].mount)).toBe(false);                    // sent on the mount that stays, so its answer is drawn
+    expect(screen.getByTestId("queued")).toBeEmptyDOMElement();
+  });
+
+  it("waits for the conversation's earlier turns to be read back, so they land under it rather than wiping it", async () => {
+    // 2026-12-10: the panel opened on an earlier conversation; the chart's question was sent at once, and that conversation's
+    // turns, read back a beat later, replaced the screen — the question and its answer were gone from it.
+    const releases: (() => void)[] = [];
+    const EARLIER = [{ id: "u0", role: "user", parts: [{ type: "text", text: "An earlier question" }] }];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("/chat-sessions/s1/messages")) {
+        await new Promise<void>(r => { releases.push(r); });
+        return new Response(JSON.stringify(EARLIER), { status: 200 });
+      }
+      return new Response(JSON.stringify({ suggestions: [], starters: [] }), { status: 200 });
+    }));
+    queueAsk("c1", "Make it a bar chart", "");
+    render(<StrictMode><ChatPanel connectionId="c1" beside takesQueued restoreSessionId="s1" /></StrictMode>);
+    await settle();
+    expect(sent).toEqual([]);                                             // its earlier turns are not on screen yet
+    releases.forEach(r => r());
+    await settle();                                                       // the thread is read back and drawn…
+    await settle();                                                       // …and then the question goes
+    expect(sent.map(s => s.text)).toEqual(["Make it a bar chart"]);
+    expect(sent[0].session).toBe("s1");
+    expect(screen.getAllByText("An earlier question").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Make it a bar chart").length).toBeGreaterThan(0);
+  });
+
+  it("is not taken by a conversation that does not take questions", async () => {
+    queueAsk("c1", "Make it a bar chart", "");
+    render(<StrictMode><ChatPanel connectionId="c1" beside /><Queued /></StrictMode>);
+    await settle();
+    expect(sent).toEqual([]);
+    expect(screen.getByTestId("queued")).toHaveTextContent("Make it a bar chart");
   });
 });

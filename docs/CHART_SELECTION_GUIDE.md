@@ -1,12 +1,18 @@
 # Chart selection guide — the right chart for the data + the narrative
 
+> **Read this first (2026-12).** The decision framework below — shape, intent, honest numbers — is current. The
+> engine is not the one this guide was written against: charts are drawn with **Vega-Lite**
+> (`web/components/charts/vega/VegaChart.tsx`, specs resolved in `web/components/charts/vega/resolveSpec.ts`),
+> not ECharts. Where a section names an ECharts option (`barMaxWidth`, `labelLayout`) or the `optionFor` builders,
+> read it as the rule it enforced — fixed bar thickness, overlapping labels dropped — which the Vega-Lite specs keep.
+
 **Why this exists.** A chart is a *sentence*, not decoration: its type must match the **data shape**,
 the **analytical intent** (the narrative the finding is making), and format its numbers **honestly**.
 Two live misses motivated this guide: a **rate** rendered as a raw fraction ("0.4" for 40.5%), and a
 **composition** (count + share) rendered as a redundant **dual-axis combo** where the line just mirrored
-the bars. This is the decision framework + the ECharts levers, grounded in our engine
-(`web/components/Chart.tsx` dispatch, `web/components/charts/echarts/builders.ts`,
-`web/components/charts/chartTypeInference.ts`).
+the bars. This is the decision framework and the rendering rules, grounded in our engine
+(`web/components/Chart.tsx` dispatch, `web/components/charts/vega/`,
+`web/components/charts/chartTypeInference.ts`, `web/components/charts/columnRoles.ts`).
 
 ## 1. The three questions (in order)
 
@@ -104,5 +110,5 @@ bar is chosen. Same idea as excluding `numerator_total` / `denominator_total` / 
 - Retire the remaining third dispatch: `Chart.tsx`'s 15-case switch and `optionFor` both render from the
   builders — a single `optionFor`-style table would finish the convergence started in `columnRoles`.
 
-**References.** ECharts handbook (`get-started`, API `series-bar.barMaxWidth`, `series.labelLayout`); classic
+**References.** The ECharts handbook, for the option names the earlier engine used (`series-bar.barMaxWidth`, `series.labelLayout`); classic
 data-viz chart-selection (magnitude→bar, trend→line, parts→bar/pie, relationship→scatter).

@@ -25,7 +25,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 /** What a live read of the table answers. `source` names the table. DE-5d: `error` is the route's typed
  *  refusal, in the engine's words — the table was asked and could not be read, which is not "no values". */
-export interface LiveDistinct { values: (string | null)[]; truncated: boolean; source: string; error?: string }
+export interface LiveDistinct {
+  values: (string | null)[]; truncated: boolean; source: string; error?: string;
+  /** R14b — the column holds a person's identifiers, so the table lists none of them, and says why. */
+  withheld?: string;
+}
 
 /** How many values the list shows before it says "and N more". */
 const SHOWN = 200;
@@ -61,7 +65,7 @@ export function ColumnValuePicker({
     let stale = false;
     setLive("loading");
     fetchDistinct(column)
-      .then(r => { if (!stale) setLive(r && (r.values.length || r.error) ? r : null); })
+      .then(r => { if (!stale) setLive(r && (r.values.length || r.error || r.withheld) ? r : null); })
       .catch(() => { if (!stale) setLive(null); });
     return () => { stale = true; };
   }, [column, truncated, fetchDistinct]);
@@ -71,7 +75,8 @@ export function ColumnValuePicker({
   // values then come from the rows.
   const answer: LiveDistinct | null = live && live !== "loading" ? live : null;
   const refused = !!answer?.error;
-  const liveRead = !!answer && !answer.error;
+  const withheld = !!answer?.withheld;
+  const liveRead = !!answer && !answer.error && !answer.withheld;
   const values: DistinctValue[] = useMemo(() => {
     if (liveRead && answer) return answer.values.map(v => ({ value: v, count: 0 }));
     return fromRows;
@@ -83,6 +88,8 @@ export function ColumnValuePicker({
       // The live read is the route's `SELECT DISTINCT … WHERE … IS NOT NULL`: NULL is never in the
       // list, so the line says so rather than letting its absence read as "the column has none".
       ? `From the table ${answer.source}, read live${answer.truncated ? ` — the first ${formatCount(answer.values.length)},` : " —"} NULL not listed`
+      : withheld && answer
+        ? `The table ${answer.source} lists none of this column's values: ${answer.withheld}`
       : refused && answer
         ? `The table ${answer.source} could not be read live (${answer.error}) — from the ${formatCount(rows.length)} rows shown; the result was cut, so more values may exist`
         : truncated

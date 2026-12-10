@@ -60,6 +60,11 @@ export interface DataCurrency {
   profile_confidence?: number | null;
   confirmed_by: string;
   confirmed_at: string;
+  /** The organisation's reporting currency (audit R11) — it describes the organisation and labels no figure. */
+  reporting?: string;
+  /** The one sentence, said the same on Settings, the Business profile and an answer, when the data's currency is not
+   *  the reporting one and no rate is set — "" otherwise. */
+  said?: string;
 }
 
 const _currencies = new Map<string, DataCurrency>();

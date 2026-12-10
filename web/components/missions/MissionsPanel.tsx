@@ -26,7 +26,7 @@ import {
   type ListColumn,
 } from "@/components/record/kit";
 import {
-  CARD, Chip, Dot, Empty, Figure, Tally, NeedsRow, NeedsYou, Page as ClarityPage, ROW,
+  CARD, Chip, Dot, Empty, Figure, Tally, Page as ClarityPage, ROW,
 } from "@/components/clarity/kit";
 import { countBy, dateWords, distanceWords } from "@/components/record/words";
 import { StatusChip, type ChipHue } from "@/components/brief/StatusChip";
@@ -95,7 +95,8 @@ function MissionLedger({ connections, selectedConn, onOpen }: {
 
 const MISSION_DOT: Record<string, "green" | "blue" | "grey"> = { active: "green", proposed: "blue", paused: "grey", met: "green", retired: "grey" };
 
-/** Figures → Needs you → the list. With no mission written, the page is one muted line and its way to act — four
+/** Figures → the list (what waits — a mission without an owner, one proposed — is in the one list, audit R9, and said
+ *  on its row). With no mission written, the page is one muted line and its way to act — four
  *  figures of zero would say nothing four times. */
 function MissionOverview({ all, onOpen, write }: {
   all: Mission[]; onOpen: (id: string) => void; write: React.ReactNode;
@@ -103,7 +104,6 @@ function MissionOverview({ all, onOpen, write }: {
   const live = all.filter(m => m.state !== "retired" && m.state !== "met");
   const running = all.filter(m => m.runs);
   const ownerless = live.filter(m => !m.owner);
-  const proposed = live.filter(m => m.state === "proposed" && m.owner);
   const used = running.reduce((s, m) => s + m.interruptions_this_week, 0);
   const budget = running.reduce((s, m) => s + m.budget.interruptions_per_week, 0);
   const nextOf = running.filter(m => m.review.next_report_on).sort((a, b) => a.review.next_report_on.localeCompare(b.review.next_report_on))[0];
@@ -146,21 +146,8 @@ function MissionOverview({ all, onOpen, write }: {
           sub={nextOf ? `${nextOf.name} · ${distanceWords(nextOf.review.next_report_on)}` : "none is due to report"} />
       </Tally>
 
-      <NeedsYou testId="mission-needs" empty="Nothing needs you · every live mission is owned and running">
-        {[
-          ...ownerless.map(m => (
-            <NeedsRow key={`owner-${m.id}`} testId="needs-mis-owner" title={`${m.name} has no owner`}
-              detail="A mission without an owner is kept and does not run"
-              actions={<Button size="xs" variant="secondary" onClick={() => onOpen(m.id)}>Open</Button>} />
-          )),
-          ...proposed.map(m => (
-            <NeedsRow key={`proposed-${m.id}`} testId="needs-mis-proposed" title={`${m.name} is proposed`}
-              detail={`${objectiveLine(m.objective)} · activating it is a separate step`}
-              actions={<Button size="xs" variant="secondary" onClick={() => onOpen(m.id)}>Open</Button>} />
-          )),
-        ]}
-      </NeedsYou>
-
+      {/* A live mission with no owner, or a proposed one, is in the one list (audit R9); each is a row below that says
+          so ("no owner", "proposed") and opens on its row. */}
       <ListCard<Mission> label="Missions" name="missions" testId="mission-list" rows={all} rowKey={m => m.id}
         columns={columns} tools={write} empty="No mission is written yet."
         renderRow={(m, first) => (

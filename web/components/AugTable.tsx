@@ -17,11 +17,12 @@ import { pressKeys } from "@/lib/pressable";
 import React, { useEffect, useMemo, useState } from "react";
 import { Table, ConfigProvider, theme, type ThemeConfig } from "antd";
 import type { TableProps, TableColumnsType } from "antd";
-import { cleanLabel, formatMoney, formatTableNumber, formatPercent, formatPoints, pct, displayCellValue, formatNumberAs,
+import { cleanLabel, formatMoney, formatTableNumber, formatPercent, displayCellValue, formatNumberAs,
   type NumberFormat } from "@/lib/format";
-import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn, currencySymbol, effectiveCurrencySymbol,
+import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn, effectiveCurrencySymbol,
   unconfirmedCurrencyNote } from "@/lib/orgSettings";
 import { sqlColKey, sqlRowObjects } from "@/lib/sqlTable";
+import { PERCENT_POINTS, percentScales, unitWords } from "@/lib/columnUnits";
 import { useOrgSettings } from "@/lib/useOrgSettings";
 import { rawCells, TableActions } from "@/components/TableActions";
 import { useRowHeight } from "@/lib/look";
@@ -119,7 +120,8 @@ function buildAntTheme(mode: "dark" | "light", grid = false, rowHeight = 36): Th
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 const ORDINAL_COL = /\bid\b|_id$|^id$|id$|Id$|ID$/i;
-const SHARE_COL   = /pct|percent|share|rate|ratio|proportion/i;
+// …and a part of a whole, `contribution_to_total_change` (theLook's deep report, 2026-12-10: it read "$0.15")
+const SHARE_COL   = /pct|percent|share|rate|ratio|proportion|(?:of|to)_total/i;
 // Temporal/grouping KEY columns (departure_month=6, departure_quarter=2, year=2024). These are
 // labels, not measures: summing them is meaningless and metric-formatting turns a year into
 // "2.02K" (and a `yr` column read "2,019", theLook's deep answer, 2026-11-30). Treat as identifiers — render the raw value and exclude from the Σ totals.
@@ -129,24 +131,9 @@ const DIMENSION_KEY_COL = /(?<![a-z])(?:year|yr|yyyy|fy|quarter|qtr|month|week|w
  *  and the checklist of a column's values in its ▾ menu read the same words. */
 function cellText(col: string, v: unknown, unit?: string): { text: string; figure: boolean } {
   const s = String(v);
-  // What the answer SAYS a column is comes before any guess from its name (theLook's deep answer, 2026-11-30: a
-  // `sale_total` column read "264,747.2" beside "44,948.15", with no sign — the name was not on the money list, and
-  // the answer knew it was dollars). `currency:XXX` and `percent`, as the coworker and the charts read them, and `pp` — percentage points.
-  if (unit && s.trim() !== "" && !isNaN(Number(v))) {
-    if (unit.toLowerCase().startsWith("currency:")) {
-      return { text: formatMoney(Number(v), currencySymbol(unit.slice("currency:".length).trim())), figure: true };
-    }
-    // a fraction said to be one (`ratio`): always ×100 — a change of 1.7 is +170%, never "1.7%" (2026-12-03: a category's
-    // revenue up 170% read "1.7%" beside "36.7%" in the same column, its scale guessed cell by cell)
-    if (unit === "ratio") return { text: pct(Number(v), 1), figure: true };
-    if (unit === "percent") return { text: formatPercent(Number(v), 1), figure: true };
-    // a gap between two percentages, in percentage points (`pp`): signed, never summed (2026-12-02, the user)
-    // the value is the points themselves (2.2), written as the platform writes a rate's move: "+2.2 pts"
-    if (unit === "pp") return { text: formatPoints(0, Number(v) / 100, 1), figure: true };
-    // a plain number, said to be one: never taken for money by its name (2026-12-03: a scenario's "List price change (%)"
-    // of 10 read "$10.00")
-    if (unit === "number") return { text: formatTableNumber(Number(v)), figure: true };
-  }
+  // What the answer SAYS a column is comes before any guess from its name (`unitWords`, the one rule a figure reads too).
+  const said = unitWords(v, unit);
+  if (said !== null) return { text: said, figure: true };
   // Percentage columns: stored ratio (|v|≤1) ×100, else already a percentage.
   if (SHARE_COL.test(col)) {
     const n = Number(v);
@@ -239,13 +226,16 @@ export function SqlResultTable({
   totals = true,
   maxColWidth = 320,
   name = "table",
-  columnUnits,
+  columnUnits: givenUnits,
   signals = null,
   onRowPick,
 }: SqlResultTableProps) {
   const signed = useMemo(() => withSignals(givenColumns, givenRows as unknown[][], signals), [givenColumns, givenRows, signals]);
   const columns = signed.columns;
   const rows = signed.rows as SqlResultTableProps["rows"];
+  // what each column is, with every share column read at ONE scale for the whole column (`percentScales`)
+  const columnUnits = useMemo(() => percentScales(columns, rows as unknown[][], givenUnits, SHARE_COL),
+    [columns, rows, givenUnits]);
   // Re-render when org settings change (currency/date) so the inline cell formatting
   // below re-reads them — tables previously read at render but never subscribed.
   useOrgSettings();
@@ -287,7 +277,7 @@ export function SqlResultTable({
     () =>
       columns.map((col, idx) => {
         if (ORDINAL_COL.test(col) || SHARE_COL.test(col) || DIMENSION_KEY_COL.test(col)) return false;
-        if (columnUnits?.[col] === "percent" || columnUnits?.[col] === "ratio" || columnUnits?.[col] === "pp") return false;   // a share, or a gap between two, adds up to nothing
+        if (["percent", "ratio", "pp", PERCENT_POINTS].includes(columnUnits?.[col] ?? "")) return false;   // a share, or a gap between two, adds up to nothing
         let saw = false;
         for (const r of rows) {
           const v = (r as unknown[])[idx];

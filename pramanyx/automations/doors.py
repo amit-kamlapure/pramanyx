@@ -184,6 +184,32 @@ _SLACK_ALT_DOOR = ("Add one under Slack bots — the app manifest path needs no 
                    "(Socket Mode connects outward).")
 
 
+def broken_slack_steps(a: Automation) -> list[dict]:
+    """The Post to Slack steps of this chain that name a bot the registry does not hold — each
+    ``{step, alias, bot_id, why}``, ``step`` counted from 1 as the canvas counts (0 for the fallback step).
+
+    Measured 2026-12-08: three chains posted as bots that did not exist (one deleted, one typed as "1234"), one of them
+    failing every morning, and no list said so — the step's own picker did, once somebody opened it. A bot id bound
+    from an earlier step (``{"$from": …}``) is not an id and is left alone; a paused bot exists and is not this.
+    Read against the WHOLE registry, never one workspace's list: a bot another workspace owns still exists."""
+    from pramanyx.slackbots import store as _bots
+    out: list[dict] = []
+    steps = [(i + 1, e) for i, e in enumerate(a.effects or [])]
+    if a.fallback_effect is not None:
+        steps.append((0, a.fallback_effect))
+    for n, e in steps:
+        if e.kind != "slack_post":
+            continue
+        bot_id = (e.config or {}).get("bot_id")
+        if not isinstance(bot_id, str) or not bot_id.strip():
+            continue
+        if _bots.get_bot(bot_id) is None:
+            out.append({"step": n, "alias": e.alias or "", "bot_id": bot_id,
+                        "why": (f"{'The fallback step' if n == 0 else f'Step {n}'} posts as a Slack bot that does not "
+                                f"exist ({bot_id}), so its post fails. Open the step and choose a bot.")})
+    return out
+
+
 def _slack_door(a: Automation) -> Door:
     base = dict(kind="slack", label="Slack", icon="chat", priority=30,
                 description="Posts into Slack as a bot people can reply to.")

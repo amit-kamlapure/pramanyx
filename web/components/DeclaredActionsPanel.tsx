@@ -4,7 +4,8 @@
  * Actions — what Pramanyx may do on a connection (the Intelligence workspace's Actions tab), laid out to CLARITY
  * (`pramanyx-v2/CLARITY.md`) as the ledger it is. The declared actions come first, read like a document: each one's name
  * and what it does in a line, what it changes as one muted line of facts, and its gate as a chip whose title is the rule.
- * Beside them, in amber, what waits for a person: the approvals, and an outbox call no retry will deliver. Then the edit
+ * Beside them, what waits for a person, in the page's words: the approvals, and an outbox call no retry will deliver
+ * (both in the one list too, audit R9). Then the edit
  * layer — the values actions and people set over the data, by the object they sit on, each withdrawable — and the calls
  * the actions made to other systems.
  *
@@ -29,7 +30,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 
-import { CARD, Chip, Empty, Figure, Label, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE, Tally } from "@/components/clarity/kit";
+import { CARD, Chip, Empty, Figure, Label, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, Tally, ToActOn } from "@/components/clarity/kit";
 import { ActionDesigner } from "@/components/ontology/ActionDesigner";
 import { ChromeActions, useInShell } from "@/components/shell/PageChrome";
 import { InspectorFacts, useInspector } from "@/components/shell/Inspector";
@@ -462,7 +463,7 @@ function ProposeForm({ connectionId, nameOf, onClose, onStaged }: {
     try {
       const r = await post(`/kinetic-actions/propose?${on(connectionId)}`, { context });
       setProposals(r.proposals || []);
-      onStaged();   // every valid proposal is now in the approvals: Needs you shows it
+      onStaged();   // every valid proposal is now in the approvals, above the declared actions
     } catch (e) { setErr(said(e)); }
     finally { setBusy(false); }
   };
@@ -528,8 +529,9 @@ function Waiting({ connectionId, pending, outbox, onResolved }: {
     } finally { setBusy(""); }
   };
 
+  // In the one list too (audit R9): an approval under "To decide", a call no retry will deliver under "To look after".
   return (
-    <NeedsYou testId="actions-needs" waiting={count > 0} right={count > 0 ? [
+    <ToActOn title="Approvals, and calls no retry will deliver" testId="actions-needs" right={count > 0 ? [
       approvals.length ? countNoun(approvals.length, "approval") : "",
       calls.length ? countNoun(calls.length, "call") : "",
     ].filter(Boolean).join(" · ") : undefined}>
@@ -567,13 +569,8 @@ function Waiting({ connectionId, pending, outbox, onResolved }: {
             {approvals.map(p => <ProposalCard key={p.id} proposal={p} actor={actorName()} onResolved={onResolved} />)}
           </div>
         )}
-      {pending.data !== null && pending.error && <RefreshFailed error={pending.error} onRetry={pending.reload} />}
-      {pending.data !== null && count === 0 && (
-        <Empty title="A proposal lands here when the agent or an automation stages one, and approving it runs it once; an outbox call no retry will deliver waits here too">
-          Nothing waits for you.
-        </Empty>
-      )}
-    </NeedsYou>
+      {pending.data !== null && !!pending.error && <RefreshFailed error={pending.error} onRetry={pending.reload} />}
+    </ToActOn>
   );
 }
 
@@ -712,7 +709,7 @@ function AnnotateForm({ connectionId, onClose, onSaved }: { connectionId: string
 // ── Calls to other systems ───────────────────────────────────────────────────────
 
 /** Arc OC-6 — the outbox of this connection's declared actions: what was delivered or is being sent again, and why.
- *  The calls that wait for a person are under Needs you, with Retry and Dismiss. */
+ *  The calls that wait for a person are above, with the approvals, with Retry and Dismiss. */
 function Calls({ read }: { read: Read<{ sends: ActionSend[] }> }) {
   const all = read.data?.sends ?? [];
   const rest = all.filter(s => !waits(s));
@@ -728,7 +725,7 @@ function Calls({ read }: { read: Read<{ sends: ActionSend[] }> }) {
         : <>
           {read.error && <RefreshFailed error={read.error} onRetry={read.reload} />}
           {rest.length === 0 ? (
-            <Empty>{all.length ? "Every call is under Needs you." : "No call has been sent yet."}</Empty>
+            <Empty>{all.length ? "Every call waits above, with the approvals." : "No call has been sent yet."}</Empty>
           ) : (
             <div style={{ overflowX: "auto" }}>
               <div role="table" aria-label="Calls to other systems" style={{ minWidth: 860 }}>

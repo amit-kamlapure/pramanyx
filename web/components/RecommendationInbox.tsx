@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ExecuteRecommendation as ExecuteButton } from "@/components/actions/ExecuteRecommendation";
 import {
-  Bar, CARD, Card, Chip, Dot, Empty, Figure, Tally, MUTED, NUM, NeedsYou, ONE_LINE, ROW, RULE, type Tone,
+  Bar, CARD, Card, Chip, Dot, Empty, Figure, Tally, MUTED, NUM, ONE_LINE, ROW, RULE, ToActOn, type Tone,
 } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -31,14 +31,16 @@ import { SelectField } from "@/components/ui/select";
 import { ChromeToolbar, useInShell } from "@/components/shell/PageChrome";
 import { InspectorFacts, useInspector } from "@/components/shell/Inspector";
 import { Loading, ReadFailed } from "@/components/ui/states";
-import { getInvestigationOutcomes as readOutcomes, logOutcome, type RecOutcome, type RecStatus } from "@/lib/api";
-import { getApiBase } from "@/lib/config";
+import { getRecommendingRuns, logOutcome, type RecOutcome, type RecStatus } from "@/lib/api";
 import { countNoun, formatCount } from "@/lib/format";
 import { dayWords } from "@/lib/home";
 import { runDisplayTitle } from "@/lib/runTitle";
 
-/** How many of the newest deep analyses the page reads — said on the page, never implied. */
-const READ = 20;
+/** How many of the deep analyses that recommended something the page lists, newest first — said with the total when
+ *  there are more. The store finds them over every deep analysis (`getRecommendingRuns`); until
+ *  R7b (2026-12-09) the page read the newest 20 runs of ANY kind and kept the deep ones — none that day — then said "No
+ *  recommendation in the newest 20 deep analyses" while hundreds carried one. */
+export const READ = 100;
 
 const TERMINAL: RecStatus[] = ["verified", "rejected", "dismissed"];
 const STATUSES: RecStatus[] = ["accepted", "implemented", "verified", "rejected", "dismissed"];
@@ -104,7 +106,8 @@ interface Props {
 export function RecommendationInbox({ onOpenInvestigation: openRun, workspaceId }: Props) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [unread, setUnread] = useState<string[]>([]);
+  // How many deep analyses carry a recommendation, and how many finished ones were read to find them — every one.
+  const [found, setFound] = useState<{ with: number; read: number } | null>(null);
   const [outcomes, setOutcomes] = useState<Map<string, RecOutcome>>(new Map());
   const [filter, setFilter] = useState<"pending" | "all">("pending");
   const [query, setQuery] = useState("");
@@ -120,32 +123,15 @@ export function RecommendationInbox({ onOpenInvestigation: openRun, workspaceId 
     async function load() {
       setFailed(null);
       try {
-        const res = await fetch(`${getApiBase()}/investigations?limit=${READ}${workspaceId ? `&workspace_id=${encodeURIComponent(workspaceId)}` : ""}`);
-        if (!res.ok) throw new Error(`the list was refused (${res.status})`);
-        const runs: Analysis[] = await res.json();
-        const done = runs.filter(r => r.status === "complete" && r.kind === "investigation");
-        const missed: string[] = [];
-        const read = await Promise.all(done.map(async run => {
-          try {
-            const [detail, outs] = await Promise.all([
-              fetch(`${getApiBase()}/investigations/${encodeURIComponent(run.id)}`)
-                .then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))),
-              readOutcomes(run.id),
-            ]);
-            return { run, recs: readRecs(detail?.report), outs };
-          } catch {
-            // Not skipped in silence: the page says how many analyses it could not read.
-            missed.push(titleOf(run));
-            return null;
-          }
-        }));
+        const d = await getRecommendingRuns(workspaceId, READ);
         if (cancelled) return;
-        const got = read.filter((x): x is { run: Analysis; recs: Rec[]; outs: RecOutcome[] } => x !== null && x.recs.length > 0);
+        const got = d.runs.map(r => ({ run: r as Analysis, recs: readRecs(r), outs: r.outcomes ?? [] }))
+          .filter(x => x.recs.length > 0);
         const map = new Map<string, RecOutcome>();
         for (const x of got) for (const o of x.outs) map.set(keyOf(x.run.id, o.rec_index), o);
         setOutcomes(map);
         setItems(got.map(({ run, recs }) => ({ run, recs })));
-        setUnread(missed);
+        setFound({ with: d.with_recommendations, read: d.deep_analyses });
       } catch (e) {
         if (!cancelled) { setFailed(e instanceof Error ? e.message : String(e)); setItems(null); }
       }
@@ -186,6 +172,7 @@ export function RecommendationInbox({ onOpenInvestigation: openRun, workspaceId 
   if (items === null) return <Loading what="the recommendations" />;
 
   const count = (pred: (o: RecOutcome | undefined) => boolean) => rows.filter(r => pred(r.outcome)).length;
+  const capped = !!found && found.with > READ;
   const open = count(isOpen);
   const inProgress = count(o => o?.status === "accepted" || o?.status === "implemented");
   const verified = count(o => o?.status === "verified");
@@ -219,10 +206,16 @@ export function RecommendationInbox({ onOpenInvestigation: openRun, workspaceId 
     <div data-testid="inbox" style={{ display: "flex", flexDirection: "column", gap: 14, width: "100%" }}>
       <Tally testId="inbox-figures">
         <Figure testId="inbox-fig-open" label="Open" value={formatCount(open)}
-          title={`Recommendations nobody has verified, rejected or dismissed, from the newest ${READ} deep analyses`}
+          title={capped
+            ? `Recommendations nobody has verified, rejected or dismissed, from the newest ${READ} of the ${formatCount(found?.with ?? 0)} deep analyses that recommended something`
+            : "Recommendations nobody has verified, rejected or dismissed, from every deep analysis that recommended something"}
           sub={<>
             <span>{open ? `from ${countNoun(runsWithOpen, "deep analysis", "deep analyses")}` : "nothing open"}</span>
-            <Chip title={`Only the newest ${READ} deep analyses are read here`}>newest {READ} read</Chip>
+            {found && (
+              <Chip testId="inbox-read" title={`${formatCount(found.read)} finished deep analyses were read; ${formatCount(found.with)} recommended something`}>
+                {capped ? `newest ${formatCount(READ)} of ${formatCount(found.with)} that recommend` : `all ${formatCount(found.with)} that recommend`}
+              </Chip>
+            )}
           </>} />
         <Figure testId="inbox-fig-progress" label="In progress" value={formatCount(inProgress)} sub="accepted or implemented" />
         <Figure testId="inbox-fig-verified" label="Verified" value={formatCount(verified)} sub="checked again and held" />
@@ -230,19 +223,13 @@ export function RecommendationInbox({ onOpenInvestigation: openRun, workspaceId 
           sub={`${rejected} rejected · ${dismissed} dismissed`} />
       </Tally>
 
-      {unread.length > 0 && (
-        <div className="aug-fs-xs" style={ROW}>
-          <Chip tone="amber" title={unread.join("\n")}>{countNoun(unread.length, "deep analysis", "deep analyses")} could not be read</Chip>
-          <Button variant="link" size="xs" onClick={reload}>Retry</Button>
-        </div>
-      )}
 
-      <NeedsYou testId="inbox-needs" right={due.length ? `${countNoun(due.length, "review")} due` : undefined} empty={<span title="When a recommendation is accepted, a review date is set; on that day its question is asked here">No review has come due.</span>}>
+      <ToActOn title="Reviews that came due" testId="inbox-needs" right={due.length ? `${countNoun(due.length, "review")} due` : undefined}>
         {due.map((r, i) => (
           <DueRow key={keyOf(r.run.id, r.index)} first={i === 0} runId={r.run.id} index={r.index} rec={r.rec}
             outcome={r.outcome!} onOutcome={onOutcome} />
         ))}
-      </NeedsYou>
+      </ToActOn>
 
       {/* the queue's search and filters: inside the app, the page's toolbar row; on its own, the card's head */}
       {inShell && <ChromeToolbar>{tools}</ChromeToolbar>}
@@ -256,9 +243,9 @@ export function RecommendationInbox({ onOpenInvestigation: openRun, workspaceId 
         </div>
         {visible.length === 0 ? (
           <Empty title="Recommendations arrive from deep analyses; one needing your decision lands here">
-            {narrowed ? "No recommendation matches." : filter === "pending"
-              ? (rows.length ? "Every recommendation here has been decided." : `No recommendation in the newest ${READ} deep analyses.`)
-              : `No recommendation in the newest ${READ} deep analyses.`}
+            {narrowed ? "No recommendation matches." : filter === "pending" && rows.length
+              ? "Every recommendation here has been decided."
+              : `No deep analysis has recommended anything yet — ${countNoun(found?.read ?? 0, "finished deep analysis", "finished deep analyses")} read.`}
           </Empty>
         ) : (
           <div style={{ overflowX: "auto" }}>

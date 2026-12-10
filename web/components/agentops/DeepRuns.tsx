@@ -23,38 +23,42 @@ import { Card, Chip, Empty, Label, MUTED, NUM, ONE_LINE, ROW, RULE } from "@/com
 import { StatusMark, ago, foldRuns, isChat, shortQuestion, type Run, type RunGroup } from "@/components/runs/AgentRuns";
 import { Button } from "@/components/ui/button";
 import { Loading, ReadFailed } from "@/components/ui/states";
-import { getInvestigationsList, getTraces } from "@/lib/api";
+import { DEEP_RUN_KIND, getRunCounts, getRunsPage, getTraces } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 import { useVisiblePoll } from "@/lib/useVisiblePoll";
 
-/** How many of the newest runs the card reads — the read the Phases view made. Said on the card when it is reached. */
+/** How many of the newest deep runs the card reads — asked of the store as deep runs (R7b, 2026-12-09: it read the
+ *  newest 30 runs of any kind and kept the deep ones, 2 of 580 that day). Said on the card, with the total, when there
+ *  are more; Agent runs pages through every one. */
 export const DEEP_READ = 30;
 /** How many questions show before "all". */
 const SHOWN = 5;
 
 export function DeepRuns() {
   const [runs, setRuns] = useState<Run[] | null>(null);
-  const [capped, setCapped] = useState(false);
+  const [total, setTotal] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<{ group: string; run: string } | null>(null);
   const [all, setAll] = useState(false);
 
   const load = useCallback(() => {
-    getInvestigationsList(DEEP_READ)
-      .then(rows => { setRuns(rows.filter(r => !isChat(r))); setCapped(rows.length >= DEEP_READ); setError(null); })
+    getRunsPage(DEEP_READ, { kind: DEEP_RUN_KIND })
+      .then(rows => { setRuns(rows.filter(r => !isChat(r))); setError(null); })
       .catch(e => setError(String(e?.message || e)));
+    getRunCounts().then(c => setTotal(c.deep)).catch(() => setTotal(null));
   }, []);
   useEffect(() => { load(); }, [load]);
   // Only while the Overview is on screen, as the Phases view polled.
   useVisiblePoll(load, 20_000);
 
   const groups = useMemo(() => foldRuns(runs ?? []), [runs]);
+  const capped = runs !== null && total !== null && runs.length < total;
   const shown = all ? groups : groups.slice(0, SHOWN);
 
   return (
     <Card label="Deep runs · by their question" testId="ao-deep-runs" ariaLabel="Deep runs"
       right={<>
-        {capped && <span>in the newest {DEEP_READ} runs</span>}
+        {capped && <span data-testid="ao-deep-runs-window">the newest {formatCount(runs?.length ?? 0)} of {formatCount(total ?? 0)} deep runs · every one is in Agent runs</span>}
         <span>a row opens its phases and its trace beside it</span>
       </>}>
       {error !== null && runs === null ? (
@@ -62,7 +66,7 @@ export function DeepRuns() {
       ) : runs === null ? (
         <Loading what="the deep runs" />
       ) : groups.length === 0 ? (
-        <Empty>{capped ? `No deep runs in the newest ${DEEP_READ} runs.` : "No deep runs yet — ask a “why” question to start one."}</Empty>
+        <Empty>No deep runs yet — ask a “why” question to start one.</Empty>
       ) : (
         <>
           {error !== null && <ReadFailed what="the deep runs again — these are from the last read" error={error} onRetry={load} />}

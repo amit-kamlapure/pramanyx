@@ -84,6 +84,9 @@ describe("Define ▸ AI Factory", () => {
     mount();
     expect((await screen.findByTestId("needs-findings")).textContent).toContain("772 findings wait for a person");
     expect(screen.getByTestId("needs-sql").textContent).toContain("0 of 1,000");
+    // in the page's own words, not a "Needs you" box (audit R9)
+    expect(screen.getByTestId("ai-factory-needs")).toHaveAccessibleName("Before the next training set");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     expect(screen.getByTestId("ai-factory-figures").textContent).toContain("96%");
   });
 

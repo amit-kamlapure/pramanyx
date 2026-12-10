@@ -17,7 +17,7 @@
 import { DropdownMenu } from "@radix-ui/themes";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { Bar, CARD, Chip, Empty, Figure, Figures, Label, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page, ROW, RULE }
+import { Bar, CARD, Chip, Empty, Figure, Figures, Label, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, ToActOn }
   from "@/components/clarity/kit";
 import { BROWSER_RENDERABLE, DocumentUploader } from "@/components/DocumentUploader";
 import { FactCheckPanel } from "@/components/FactCheckPanel";
@@ -246,9 +246,14 @@ export function DocumentsPage({ connectionId, connections = [] }: {
           sub={f.newest ? documentName(f.newest, connections) : docs ? "nothing added yet" : "—"} />
       </Figures>
 
-      <NeedsYou testId="documents-needs"
-        empty={status ? "Nothing needs you · search is up and the index matches the list"
-          : statusRead ? "Nothing needs you that could be checked · the search status was not read" : "Reading the search status…"}>
+      {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
+          here they are with the buttons that settle them (audit R9). What was not read yet is still said. */}
+      {!status && (
+        <div className="aug-fs-sm" data-testid="documents-status-unread" style={MUTED}>
+          {statusRead ? "Search and the index were not checked · the search status was not read" : "Reading the search status…"}
+        </div>
+      )}
+      <ToActOn testId="documents-to-set-right" title="Search and the index">
         {[
           status && !status.ready && (
             <NeedsRow key="search" testId="needs-search"
@@ -297,7 +302,7 @@ export function DocumentsPage({ connectionId, connections = [] }: {
               detail={consistencyError} actions={<Button size="xs" variant="ghost" onClick={refresh}>Check again</Button>} />
           ),
         ]}
-      </NeedsYou>
+      </ToActOn>
 
       {opened.check && (
         <div hidden={tool !== "check"} ref={tool === "check" ? toolRef : undefined}>

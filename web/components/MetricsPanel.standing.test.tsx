@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The Metrics tab opens on where its metrics stand (CLARITY, 2026-10-12): four figures, then "Needs you" with a button
- * for each metric it is about, each button opening that metric's row on the view that fixes it.
+ * The Metrics tab opens on where its metrics stand (CLARITY, 2026-10-12): four figures, then what to review, fix or
+ * bind (a "Needs you" box until audit R9; the one list says they wait) with a button for each metric it is about, each button opening that metric's row on the view that fixes it.
  *
  * The user asked why LuxExperience's metrics "had not popped up": four of its eight approved metrics had no date
  * column, so none of them could be measured for a period, and nothing on the screen said so. These pin that it is said,
@@ -69,6 +69,7 @@ import { MetricsPanel } from "@/components/MetricsPanel";
 import * as api from "@/lib/api";
 import { choose, optionsOf } from "@/lib/testing";
 import { forgetMe } from "@/lib/useMe";
+import { setPageSubject, usePageSubject } from "@/lib/askSubject";
 
 /** The app draws every screen inside a Radix Theme; the detail's tabs and Tools menu need one. */
 const view = (ui: ReactElement) => render(<Theme>{ui}</Theme>);
@@ -171,10 +172,12 @@ describe("the register (the Evidence → Action study's metric register, 2026-11
   });
 });
 
-describe("Needs you", () => {
+describe("To review, fix or bind", () => {
   it("lists a proposal first, then the approved metrics with no date, then the unbound industry metric", async () => {
     view(<MetricsPanel connId="c1" />);
     const needs = await screen.findByTestId("metrics-needs");
+    expect(needs).toHaveAccessibleName("To review, fix or bind");
+    expect(screen.queryByLabelText("Needs you")).toBeNull();
     const kinds = within(needs).getAllByTestId(/^needs-/).map(el => el.getAttribute("data-testid"));
     expect(kinds).toEqual(["needs-review", "needs-no_date", "needs-not_bound"]);
     expect(within(needs).getByText("2 approved metrics can't be measured for a period")).toBeInTheDocument();
@@ -234,13 +237,12 @@ describe("Needs you", () => {
     expect(await within(dialog).findByTestId("bind-result")).toHaveTextContent("Bound and checked");
   });
 
-  it("is one muted line when nothing needs a person", async () => {
+  it("draws nothing when nothing needs a person", async () => {
     getMetrics.mockResolvedValue([metric({ name: "aov", label: "Average Order Value", ...dated })]);
     getMetricCatalogue.mockResolvedValue({ connection_id: "c1", metrics: [row({ name: "aov", label: "Average Order Value" })], counts: { total: 1 } });
     view(<MetricsPanel connId="c1" />);
-    const needs = await screen.findByTestId("metrics-needs");
-    expect(needs).toHaveAttribute("data-waiting", "false");
-    expect(needs).toHaveTextContent("Nothing needs you");
+    await screen.findByTestId("metrics-figures");
+    expect(screen.queryByTestId("metrics-needs")).toBeNull();
   });
 });
 
@@ -279,11 +281,12 @@ describe("a read that failed says so", () => {
     expect(screen.queryByTestId("needs-no_date")).not.toBeInTheDocument();
   });
 
-  it("the definitions, with nothing else waiting: Needs you says why it is quiet", async () => {
+  it("the definitions, with nothing else waiting: the figure says why nothing is listed", async () => {
     getMetrics.mockRejectedValue(new Error("down"));
     getMetricCatalogue.mockResolvedValue({ connection_id: "c1", metrics: [row({ name: "aov", label: "Average Order Value" })], counts: { total: 1 } });
     view(<MetricsPanel connId="c1" />);
-    expect(await screen.findByTestId("metrics-needs")).toHaveTextContent("the definitions could not be read");
+    expect(await screen.findByTestId("fig-unmeasured")).toHaveTextContent("the definitions could not be read");
+    expect(screen.queryByTestId("metrics-needs")).toBeNull();
   });
 });
 
@@ -390,3 +393,26 @@ describe("a new metric", () => {
     expect(screen.getByRole("button", { name: "Add metric" })).toBeEnabled();
   });
 });
+
+// 2026-12-10, through the UI: with a metric open, the Ask panel said nothing of it, and "what drives this metric?" was asked of
+// nothing in particular. The metric open here is the panel's subject, as a table open in the Catalog is.
+describe("the Ask panel beside an open metric", () => {
+  function OnPage() {
+    const s = usePageSubject();
+    return <span data-testid="on-page">{s && s.kind === "focus" ? `${s.label}|${s.focus.kind}:${s.focus.id}|${s.connectionId}` : ""}</span>;
+  }
+
+  it("asks about that metric, and about none once it is closed", async () => {
+    setPageSubject(null);
+    const user = userEvent.setup();
+    view(<><MetricsPanel connId="c1" /><OnPage /></>);
+    const roas = (await screen.findAllByTestId("metric-row")).find(r => r.textContent?.includes("Marketing ROAS"))!;
+    expect(screen.getByTestId("on-page")).toBeEmptyDOMElement();
+    await user.click(within(roas).getAllByRole("button")[0]);
+    await screen.findByTestId("metric-facts");
+    expect(screen.getByTestId("on-page")).toHaveTextContent("the metric Marketing ROAS|metric:roas|c1");
+    await user.click(within(roas).getAllByRole("button")[0]);
+    await waitFor(() => expect(screen.getByTestId("on-page")).toBeEmptyDOMElement());
+  });
+});
+

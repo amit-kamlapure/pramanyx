@@ -23,6 +23,7 @@ import { toCsv, csvFilename, downloadCsv, type CsvCell } from "@/lib/query/csv";
 import { type SavedQueryBinding } from "@/components/query/SavedQueryBar";
 import { PivotTable } from "@/components/PivotTable";
 import { ChartWrapper }       from "@/components/charts/ChartWrapper";
+import { nativeSqlFor }       from "@/lib/nativeSql";
 import { inferChartType, availableChartTypes, CHART_TYPE_LABEL, type ChartType } from "@/components/charts/chartTypeInference";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -413,7 +414,7 @@ function timePredicate(preset: TimePreset, col: string, from: string, to: string
 
 // ── SQL builder ───────────────────────────────────────────────────────────────
 
-function buildSql(
+export function buildSql(
   primary: string, joined: string[], schemaJoins: SchemaJoin[],
   dims: DimItem[], measures: MeasureItem[], filters: FilterItem[],
   orderBy: string, limit: number,
@@ -451,7 +452,9 @@ function buildSql(
     ...(timeGrainExpr ? [timeGrainExpr] : []),
     ...dims.map(d => dimExpr(d)),
   ];
-  const groupBy   = groupCols.length && hasAgg ? `GROUP BY ${groupCols.join(", ")}` : "";
+  // A dimension with no measure is a list of its distinct values, so it is grouped too — without GROUP BY it returned
+  // every raw row, one per order (audit 2026-12-08, R7a).
+  const groupBy   = groupCols.length && (hasAgg || measures.length === 0) ? `GROUP BY ${groupCols.join(", ")}` : "";
   const whereItems = filters.flatMap(f => {
     const qc = qualify(f.col,f.table,multi);
     if (NO_VAL_OPS.includes(f.op as FilterOp)) return [`${qc} ${f.op}`];
@@ -812,7 +815,8 @@ function ResultsPane({
 
   if (result.error) {
     return (
-      <ChartWrapper error={result.error} empty={false}>
+      <ChartWrapper error={result.error} empty={false}
+        errorKind="Query failed" errorMeans="The engine refused the statement, so no rows ran and nothing was drawn.">
         <></>
       </ChartWrapper>
     );
@@ -871,7 +875,7 @@ function ResultsPane({
         .then(s => updateCanvas(canvas.id, { name: s.name, description: s.description }))
         .catch(() => { /* keep the default name */ });
     } catch (e) {
-      alert((e as Error).message || "Failed to create canvas");
+      toast.error("The canvas was not made", { description: (e as Error).message || undefined });
     } finally {
       setCreatingCanvas(false);
     }
@@ -1046,6 +1050,8 @@ export function QueryBuilder({
   const [tableSchemas, setTableSchemas] = useState<Record<string, string>>({});
 
   const [metrics,         setMetrics]         = useState<Metric[]>([]);
+  const [translating,     setTranslating]     = useState(false);   // the built SQL is being put in the engine's dialect
+  const [sqlNote,         setSqlNote]         = useState("");
   // Measure grains (additivity) for this connection — drives the metric-chip warnings.
   const [measureGrains, setMeasureGrains] = useState<Record<string, "per_unit"|"per_line">>({});
   const [grainQtyCols,  setGrainQtyCols]  = useState<string[]>([]);
@@ -1115,7 +1121,15 @@ export function QueryBuilder({
   const [pinState,    setPinState]    = useState<"idle"|"pinning"|"pinned">("idle");
   const [pinError,    setPinError]    = useState<string|null>(null);
 
-  useEffect(() => { getMetrics().then(setMetrics).catch(()=>{}); }, []);
+  // This connection's governed metrics only — unscoped, every connection's metrics were offered (72, with duplicate
+  // names), and another connection's could be dropped into this one's query (audit 2026-12-08, R7a).
+  useEffect(() => {
+    if (!connId) { setMetrics([]); return; }
+    let live = true;
+    setMetrics([]);
+    getMetrics(connId).then(m => { if (live) setMetrics(m); }).catch(() => { if (live) setMetrics([]); });
+    return () => { live = false; };
+  }, [connId]);
 
   useEffect(() => {
     if (!connId) return;
@@ -1162,8 +1176,17 @@ export function QueryBuilder({
     const t: TimeSpec | undefined = timeCol
       ? { col: timeCol, table: timeColTable || primaryTable, preset: timePreset, from: timeFrom, to: timeTo, grain: timeGrain }
       : undefined;
-    setSql(buildSql(primaryTable, joinedTables, schemaJoins, dims, measures, filters, orderBy, limit, tableSchemas, t, having));
-  }, [autoSql, primaryTable, joinedTables, schemaJoins, dims, measures, filters, orderBy, limit, tableSchemas,
+    // The builder writes DuckDB's dialect, the platform's own; the connection's door hands it back as that engine
+    // runs it (`POST /connections/{id}/native-sql`). Run waits for it — a statement in the wrong dialect never runs.
+    const written = buildSql(primaryTable, joinedTables, schemaJoins, dims, measures, filters, orderBy, limit, tableSchemas, t, having);
+    let live = true;
+    setTranslating(true);
+    nativeSqlFor(connId, written)
+      .then(r => { if (live) { setSql(r.sql); setSqlNote(r.note); } })
+      .catch(() => { if (live) { setSql(written); setSqlNote(""); } })
+      .finally(() => { if (live) setTranslating(false); });
+    return () => { live = false; };
+  }, [autoSql, connId, primaryTable, joinedTables, schemaJoins, dims, measures, filters, orderBy, limit, tableSchemas,
       timeCol, timeColTable, timePreset, timeFrom, timeTo, timeGrain, having]);
 
   // Fetch measure grains (additivity) for the connection — async/non-blocking; warnings appear
@@ -1429,9 +1452,11 @@ export function QueryBuilder({
       if (e.key==="Tab"||e.key==="Enter") { e.preventDefault(); insertSuggestion(acItems[acActive]); return; }
       if (e.key==="Escape")     { setAcItems([]); return; }
     }
-    if ((e.metaKey||e.ctrlKey)&&e.key==="Enter") { e.preventDefault(); triggerRun(); }
+    if ((e.metaKey||e.ctrlKey)&&e.key==="Enter") { e.preventDefault(); if (!translatingRef.current) triggerRun(); }
   };
 
+  const translatingRef = useRef(false);
+  useEffect(() => { translatingRef.current = translating; }, [translating]);
   const runRef = useRef({sql,connId,limit,useCache});
   useEffect(()=>{ runRef.current={sql,connId,limit,useCache}; },[sql,connId,limit,useCache]);
 
@@ -1751,11 +1776,12 @@ export function QueryBuilder({
             <Button
               variant="ghost"
               size="xs"
-              onClick={() => { setAutoSql(true); if (primaryTable) setSql(buildSql(primaryTable,joinedTables,schemaJoins,dims,measures,filters,orderBy,limit,tableSchemas,timeSpec,having)); }}
+              onClick={() => { setAutoSql(true); }}
               className="h-auto font-normal aug-fs-xs text-zinc-500 hover:text-zinc-300 hover:bg-transparent dark:hover:bg-transparent rounded-[var(--r3)] px-2.5 py-1 transition">
               ↺ Regenerate SQL
             </Button>
           )}
+          {autoSql && sqlNote && <span className="aug-fs-xs text-[var(--t3)]">{sqlNote}</span>}
           {!running && (runError || result) && (() => {
             const ok = !runError && !result?.error;
             return (
@@ -1774,7 +1800,7 @@ export function QueryBuilder({
             <Checkbox checked={useCache} onChange={e=>setUseCache(e.target.checked)} />
             <span className="aug-fs-xs text-zinc-500">Cache</span>
           </label>
-          <Button variant="ghost" onClick={triggerRun} disabled={running||!sql.trim()}
+          <Button variant="ghost" onClick={triggerRun} disabled={running||translating||!sql.trim()}
             className={`h-auto gap-2 px-4 py-1.5 rounded-[var(--r1)] aug-fs-sm font-semibold transition ${
               running ? "bg-[var(--bg-4)] text-[var(--t3)] cursor-not-allowed opacity-80"
                       : "bg-[var(--blue-solid)] hover:bg-[var(--blue-solid-hover)] dark:hover:bg-[var(--blue-solid-hover)] text-white hover:text-white"

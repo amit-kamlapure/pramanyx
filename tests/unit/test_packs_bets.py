@@ -1,44 +1,11 @@
-"""Bets 1/3/5/6/7 logic — flywheel, org, standing agents, marketplace, instruments (2026-06-27).
+"""Bets 3/5/6/7 logic — org, standing agents, marketplace, instruments (2026-06-27).
 
 Pure cores; the engine/connection-dependent wiring is layered on later. See pramanyx/packs/.
 """
 from pramanyx.packs import (
-    distill_deltas, resolve_metric_definition, MetricClaim, route_escalation,
+    resolve_metric_definition, MetricClaim, route_escalation,
     Mandate, evaluate_mandate, import_readiness, Instrument, can_invoke,
 )
-from pramanyx.agent.state import VerificationManifest, DataQualityNote
-
-
-def _verified_manifest():
-    return VerificationManifest(checks=[], coverage=1.0, earned_confidence=0.9,
-                                confidence_band="high", data_trust=1.0, signals=[])
-
-
-def _unverified_manifest():
-    return VerificationManifest(checks=[], coverage=0.5, earned_confidence=0.3,
-                                confidence_band="low", data_trust=0.5, signals=[])
-
-
-# ── Bet 1: flywheel only compounds verified runs ──────────────────────────────
-
-def test_flywheel_compounds_verified_run_into_caveats():
-    dq = [DataQualityNote(table="tickets", column="days_to_departure",
-                          issue="negative values present", impact="x", recommended_fix="profile it")]
-    res = distill_deltas("p", _verified_manifest(), data_quality_notes=dq, source_run="run1")
-    assert res.compounded
-    assert any(d.kind == "caveat" and d.target == "tickets.days_to_departure" for d in res.deltas)
-
-
-def test_flywheel_quarantines_unverified_run():
-    dq = [DataQualityNote(table="t", column="c", issue="x", impact="y", recommended_fix="z")]
-    res = distill_deltas("p", _unverified_manifest(), data_quality_notes=dq)
-    assert not res.compounded and res.deltas == [] and res.skipped_reason
-
-
-def test_flywheel_turns_reject_verdict_into_diagnostic():
-    res = distill_deltas("p", _verified_manifest(), human_verdict="reject",
-                         verdict_note="this is a billing artifact, not churn")
-    assert any(d.kind == "diagnostic" for d in res.deltas)
 
 
 # ── Bet 3: governed canonical wins; conflicts surfaced ────────────────────────

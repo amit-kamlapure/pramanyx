@@ -25,8 +25,8 @@ import {
   type ListColumn, type Load,
 } from "@/components/record/kit";
 import {
-  CARD, Card, Chip, Dot, Empty, Figure, Tally, Label, MUTED, NUM, NeedsRow, NeedsYou, ONE_LINE, Page as ClarityPage,
-  RULE, type Tone,
+  CARD, Card, Chip, Dot, Empty, Figure, Tally, Label, MUTED, NUM, NeedsRow, ONE_LINE, Page as ClarityPage,
+  RULE, ToActOn, type Tone,
 } from "@/components/clarity/kit";
 import {
   VERDICT_SHORT, breakdown, countBy, dateWords, figure, firstSentence, modeOf, predictionView, type PredictionVerdict,
@@ -102,7 +102,7 @@ function ClaimLedger({ connections, selectedConn, onOpen, onOpenDefinitions, onO
 /** The newest this many claims are read; a page that holds exactly this many says it may hold more. */
 const LIMIT = 500;
 
-/** Figures → Needs you → filters beside the list → coverage. The marks every row would repeat (Provisional, measured,
+/** Figures → what is held for a definition → filters beside the list → coverage. The marks every row would repeat (Provisional, measured,
  *  not counted, no owner) are said once, in the figures; a row carries a chip only where it differs from its kind. */
 function ClaimOverview({ all, asOf, onAsOf, connections, selectedConn, coverage, onOpen, onOpenDefinitions, onOpenMap }: {
   all: Claim[]; asOf: string; onAsOf: (d: string) => void; connections: Connection[]; selectedConn: string;
@@ -210,14 +210,15 @@ function ClaimOverview({ all, asOf, onAsOf, connections, selectedConn, coverage,
             : <Chip title={notes.join("\n") || undefined} testId="claims-not-counted">{`${formatCount(all.length - counted.length)} not counted yet`}</Chip>} />
       </Tally>
 
-      <NeedsYou testId="claim-needs" empty="Nothing needs you · predictions are scored by code on their day">
+      {/* Held messages are in the one list too (audit R9); here, in the page's words, with the door that clears them. */}
+      <ToActOn title="Held for a definition" testId="claim-needs">
         {blocker?.definition && (blocker.holds ?? 0) > 0 ? [
           <NeedsRow key="blocker" testId="needs-claims-definition"
             title={`${countNoun(blocker.holds ?? 0, "message")} ${blocker.holds === 1 ? "waits" : "wait"} for you to approve “${blocker.definition}”`}
             detail={`held at the gate on ${connectionLabel(selectedConn, connections)} until the definition is approved`}
             actions={<Button size="xs" variant="secondary" onClick={onOpenDefinitions}>Open definitions</Button>} />,
         ] : []}
-      </NeedsYou>
+      </ToActOn>
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(200px, 250px) minmax(0, 1fr)", gap: 14, alignItems: "start" }}>
         <section aria-label="Filter claims" data-testid="claim-facets" style={CARD}>
@@ -331,7 +332,7 @@ function ClaimOverview({ all, asOf, onAsOf, connections, selectedConn, coverage,
 }
 
 /** What a connection's data answers, in its one line, and what is listed as missing with what each would unlock. The
- *  held messages the line ends on are said once, under Needs you, so the line here stops before them. */
+ *  held messages the line ends on are said once, under "Held for a definition", so the line here stops before them. */
 function Coverage({ view }: { view: Onboarding }) {
   const cov = view.coverage as {
     line?: string; note?: string; top_blocker?: unknown; tables?: { mapped?: number; total?: number; share?: number };

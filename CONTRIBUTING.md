@@ -54,54 +54,69 @@ fixture (`data/pramanyx.duckdb`) when you want something to query without connec
 real data — it takes a couple of seconds and then shows up as a connection. The test
 suite seeds its own copy in a temp dir, so it never needs this.
 
-> **Most of `data/` is gitignored, but four paths are deliberately not:**
-> `data/context_graph/` (the Wave-C connection knowledge graph),
-> `data/ontology_overrides/` (the human override overlay),
-> `data/ontology_docs/` (the R8 Merkle doc tree) and
-> `data/ontology_column_config/` (the R11 per-column config). Each store's own
-> docstring declares it a *version-controllable artifact* — reviewable in a diff and
-> shippable to a teammate — so a new file appearing there after you run the app is
-> the artifact asking to be reviewed, not stray runtime state. Commit it if it
-> describes a connection worth sharing; otherwise leave it untracked. Don't add them
-> to `.gitignore`: `data/*.json` is non-recursive on purpose so these nested files
-> stay trackable, and ignoring them once silently negated a whole wave's
-> distribution mechanic.
+> **`data/` is an install's state, and one part of it is tracked on purpose:**
+> `data/shipped/` is the governed content the repository ships — a reviewer should
+> see it in a diff. A declaration the repo ships goes in
+> `data/shipped/ontology_overrides/`, a column config in
+> `data/shipped/ontology_column_config/`. Everything else under `data/` is generated
+> or is the install's own: the connection knowledge graph (rebuilt on demand from
+> the ledger), the ontology doc tree, and a person's ontology declarations and
+> per-column settings, which `pramanyx migrate-state` moves into the state home.
+> Nothing new is tracked in those trees. Verify with `git ls-files data/` after any
+> migration.
 >
-> **This repo is public.** These artifacts carry table and column names, so if you
-> connect a private dataset, keep its artifacts out of the tree by pointing the
-> stores somewhere else rather than ignoring them — `PRAMANYX_ONTOLOGY_DOCS_DIR` and
-> `PRAMANYX_COLUMN_CONFIG_ROOT` are read at call time:
+> **This repo is public.** Generated trees carry table and column names. They are
+> untracked, and `PRAMANYX_ONTOLOGY_DOCS_DIR` and `PRAMANYX_COLUMN_CONFIG_ROOT` move
+> two of them elsewhere if you would rather they never sit in the checkout:
 >
 > ```bash
 > export PRAMANYX_ONTOLOGY_DOCS_DIR=~/.pramanyx/ontology_docs
 > export PRAMANYX_COLUMN_CONFIG_ROOT=~/.pramanyx/ontology_column_config
 > ```
->
-> Both are rebuilt on demand (the doc tree is Merkle-checksummed and incremental),
-> so deleting a generated tree costs a rebuild, not data — unless an entry carries
-> `source: human`, which a defaults refresh never overwrites.
 
 ## Running the checks
 
-CI runs exactly these four jobs. Run them locally before opening a PR:
+The CI workflow (`.github/workflows/ci.yml`) has five jobs: backend tests, backend lint,
+the frontend job, the Slack bot, and codegen drift. Run what your change touches before
+opening a PR:
 
 ```bash
-# 1. Backend tests — hermetic, no LLM. 10-12 min (serial; xdist is not configured).
-uv run pytest -q -m "not e2e and not eval"
+# 1. Backend tests — hermetic, no LLM. CI runs them in four shards against a real Postgres;
+#    locally the whole suite is serial and long, so run the files for your area plus the ratchets.
+uv run --all-extras pytest -q -m "not e2e and not eval" tests/unit/test_<your_area>.py
+uv run --all-extras pytest -q -m "not e2e and not eval" -k "ratchet or contract"
 
 # 2. Backend lint — the baseline is zero.
 uvx ruff@0.15.20 check .
 
-# 3. Frontend typecheck + the three UI gates
+# 3. The frontend job — ten gates: the typecheck, six lint gates, two bundle-drift checks, the build
 cd web
+rm -rf .next/dev/types  # a running dev server leaves a generated file there that makes tsc abort
 npx tsc --noEmit
 npm run lint:tokens     # no raw border-radius / pixel font-size
 npm run lint:format     # numbers and dates go through lib/format.ts
 npm run lint:elements   # one-way ratchet: raw <button> count may only shrink
+npm run lint:vars       # every CSS variable used is defined
+npm run lint:palette    # chart colours come from the palette
+npm run lint:icons      # icons come from the one set
+npm run build:chart-ssr && git diff --exit-code          # the committed chart bundle is current
+npm run build:dashboard-validate && git diff --exit-code # …and the dashboard validator's
+npm run build
 
-# 4. Generated API client must not drift
-npm run gen:api && git diff --exit-code -- lib/api.gen.ts
+# 4. The Slack bot
+cd ../bots/slack && npm run typecheck && npm test
+
+# 5. Generated API client must not drift
+cd ../../web && npm run gen:api && git diff --exit-code -- lib/api.gen.ts
 ```
+
+vitest (`cd web && npx vitest run <files>`) is not a CI job; run the tests beside what you
+changed. A separate Security workflow runs CodeQL and the dependency audits, and an Install
+workflow performs a real install on Linux, Windows and macOS when the installer changes.
+
+`tests/unit/test_docs_name_real_things.py` fails when FEATURES.md, README.md, AGENTS.md or
+ROADMAP.md names a file, a `docs/` document or a route that does not exist — so a change
+that moves a file or removes a route updates the document in the same PR.
 
 Two tests are not offline: `test_xlsx_reads` and `test_listed_and_queryable_when_flag_on`
 need DuckDB's `excel` and `sqlite_scanner` extensions, which DuckDB downloads from
@@ -145,8 +160,10 @@ These are load-bearing; a PR that ignores them will get review comments.
 - **Never raise a ratchet baseline.** `ruff` is at zero, and the frontend
   raw-element count only shrinks. If a change needs a new suppression, say why
   in the PR.
-- **New behaviour lands behind a flag, default-off.** See `pramanyx/kernel/flags.py`.
-  The default install should be byte-identical before and after your change.
+- **No feature flags.** A feature merges on, as part of the platform; work that is
+  not ready stays on its branch and is shown working on live data before its PR. The
+  only switches are an organisation's settings (`pramanyx/orgsettings/allows.py`).
+  `pramanyx/kernel/flags.py` keeps the machinery; nothing is registered in it.
 - **Don't swallow exceptions silently.** Use `pramanyx.kernel.errors.tolerate` so
   a degraded path is counted rather than invisible.
 
@@ -157,7 +174,7 @@ These are load-bearing; a PR that ignores them will get review comments.
    is two PRs.
 3. Write a description that states what changed and how you verified it. If you
    ran it against a live warehouse, say so and say what you saw.
-4. All four CI jobs must be green.
+4. All five CI jobs must be green.
 
 ## Reporting bugs
 

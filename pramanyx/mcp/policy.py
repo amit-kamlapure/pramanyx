@@ -52,6 +52,8 @@ TOOL_LEVELS: dict[str, Level] = {
     "deck_of_answers": "read",
     # 2026-11-18 (punch list 91) — the person's own Drive, by file names, through their own Google grant: a read.
     "search_my_drive": "read",
+    # 2026-12-09 (audit R10) — a what-if a person moves: figures answers gave, checked, under a formula; stores nothing.
+    "what_if": "read",
     "list_findings": "read",
     "get_briefing": "run",          # POST /exploration/{c}/briefing may spend a model call to synthesise
     "explore": "run",
@@ -172,6 +174,8 @@ TOOL_AREAS: dict[str, str] = {
     "deck_of_answers": "catalog:read",
     # The person's own Drive through their own grant, as their memory is theirs: no one else's catalog.
     "search_my_drive": "analysis:run",
+    # A what-if reads the person's own answers back, as a deck does.
+    "what_if": "catalog:read",
     "list_findings": "catalog:read", "list_jobs": "catalog:read", "get_job": "catalog:read", "more_tools": "catalog:read",
     "app_build": "analysis:run",
     "search_graph": "catalog:read", "describe_entity": "catalog:read", "get_table_health": "catalog:read",

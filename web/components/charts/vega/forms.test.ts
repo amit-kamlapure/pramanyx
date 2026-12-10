@@ -174,6 +174,19 @@ describe("the exhibit grammar reaches the Vega path", () => {
     expect(enc.color?.scale?.range).toBe("heatmap");
   });
 
+  it("labels a rate's SEVERITY legend as the axis is labelled, in percent (2026-12-10: '0.09 0.10 0.11')", () => {
+    const rates = { columns: ["category", "return_rate"], rows: [["Clothing Sets", 0.116], ["Jeans", 0.094], ["Skirts", 0.091]] };
+    const legendOf = (columnUnits?: Record<string, string>) => {
+      const out = resolveVegaSpec({ ...rates, chartType: "bar", columnUnits, exhibit: { color: { mode: "severity" } } })!;
+      return (out.spec as { encoding: { color?: { legend?: Record<string, unknown> } } }).encoding.color?.legend;
+    };
+    expect(legendOf({ return_rate: "ratio" })?.format).toBe(".1%");
+    const scaled = resolveVegaSpec({ columns: ["category", "return_pct"], rows: [["A", 11.6], ["B", 9.4]], chartType: "bar",
+      columnUnits: { return_pct: "percent" }, exhibit: { color: { mode: "severity" } } })!;
+    expect(JSON.stringify((scaled.spec as { encoding: { color?: unknown } }).encoding.color)).toContain("datum.value / 100");
+    expect(legendOf()?.format).toBeUndefined();                                  // no unit said: a plain legend, as before
+  });
+
   it("draws reference lines as their own layer", () => {
     const out = resolveVegaSpec({ ...ranking, chartType: "bar",
       exhibit: { ref_lines: [{ value: 100, label: "peer median" }] } })!;
@@ -398,5 +411,31 @@ describe("a grid's labels and its axes", () => {
   });
   it.each(["heatmap", "cohort"])("%s keeps room inside its box for axes a real font draws larger than estimated", (kind) => {
     expect(spec(kind, false).padding).toMatchObject({ bottom: 10 });
+  });
+});
+
+describe("one quantity per axis (the deep-analysis audit, 2026-12-10)", () => {
+  const spec = (columns: string[], rows: unknown[][], chartType: string) =>
+    resolveVegaSpec({ columns, rows, chartType }) as { resolved: string; spec: Record<string, unknown> } | null;
+
+  it("stands a rate side by side across categories, never stacked into one bar past 100%", () => {
+    const rows = ["Jeans", "Sweaters", "Dresses"].flatMap((c) => [["2025", c, 0.101], ["2026", c, 0.094]]);
+    const out = spec(["year", "category", "return_rate"], rows, "stacked-bar")!;
+    expect(out.resolved).toBe("grouped-bar");
+    expect(JSON.stringify(out.spec)).not.toContain('"stack":"zero"');
+  });
+
+  it("still stacks an amount that adds up", () => {
+    const rows = ["Jeans", "Sweaters"].flatMap((c) => [["2025", c, 100], ["2026", c, 140]]);
+    expect(spec(["year", "category", "revenue"], rows, "stacked-bar")!.resolved).toBe("stacked-bar");
+  });
+
+  it("folds only measures of one kind onto one axis: orders and items, not dollars beside them", () => {
+    const rows = [["Search", 8656, 12396, 621020.4], ["Organic", 2101, 3002, 143400.1], ["Email", 600, 870, 41000.2]];
+    const out = spec(["traffic_source", "total_orders", "total_items", "total_revenue"], rows, "grouped-bar")!;
+    const fold = JSON.stringify(out.spec.transform);
+    expect(fold).toContain("total_orders");
+    expect(fold).toContain("total_items");
+    expect(fold).not.toContain("total_revenue");
   });
 });

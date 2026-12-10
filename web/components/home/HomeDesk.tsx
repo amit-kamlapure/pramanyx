@@ -19,7 +19,6 @@ import { ActorField, useActor } from "@/components/record/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
-import { NEEDS_EDGE } from "@/components/clarity/kit";
 import { LeadChart } from "@/components/home/LeadChart";
 import { getMetrics, readMetricTrend, type Metric } from "@/lib/api";
 import { readableFigures } from "@/lib/format";
@@ -91,10 +90,12 @@ export function HomeDesk({ connectionId, analyses, onOpenAnalysis, onDraft }: {
   }, []);
 
   const [said, setSaid] = useState<Claim[]>([]);
-  const [decisions, setDecisions] = useState<Decision[]>([]);
-  const [predictions, setPredictions] = useState<Claim[]>([]);
+  // null until read — a list still reading is not an empty one (audit 2026-12-08, R7a: "Nothing lands" and "0 / 0 / —"
+  // were drawn while the reads were in flight)
+  const [decisions, setDecisions] = useState<Decision[] | null>(null);
+  const [predictions, setPredictions] = useState<Claim[] | null>(null);
   const [findings, setFindings] = useState<Finding[] | null>(null);
-  const [you, setYou] = useState<YourRecord | null>(null);
+  const [you, setYou] = useState<YourRecord | null | undefined>(undefined);
 
   const reloadRecord = useCallback(() => {
     if (!connectionId) return;
@@ -125,7 +126,7 @@ export function HomeDesk({ connectionId, analyses, onOpenAnalysis, onDraft }: {
   const lead = pickLead(analyses, since, connectionId);
   const question = pickQuestion(analyses, connectionId, answered);
   const standing = standingQuestions(analyses, connectionId);
-  const due = weekAhead(decisions, predictions, today());
+  const due = decisions && predictions ? weekAhead(decisions, predictions, today()) : null;
 
   return (
     <div data-testid="home-desk" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -303,8 +304,8 @@ function QuestionCard({ question, connectionId, actor, onBooked }: {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   return (
-    <section aria-label="A question for you" data-testid="home-question" style={{ ...card, boxShadow: NEEDS_EDGE }}>
-      <Label amber>Needs you · a question</Label>
+    <section aria-label="A question for you" data-testid="home-question" style={card}>
+      <Label>A question for you</Label>
       <div className="aug-fs-chrome" style={{ color: "var(--t1)", fontWeight: 500 }}>{ASKED}</div>
       <div className="aug-fs-sm" title={question.subject}
         style={{ ...muted, margin: "2px 0 10px", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
@@ -347,11 +348,11 @@ function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
     return () => { alive = false; };
   }, [mode, connectionId]);
   const finding = findings ? pickWorthALook(findings, acted, skip) : null;
-  if (findings === null) return <section aria-label="Worth another look" style={card}><Label>Needs you · a finding to act on</Label></section>;
+  if (findings === null) return <section aria-label="Worth another look" style={card}><Label>A finding to act on</Label></section>;
   if (!finding) {
     return (
       <section aria-label="Worth another look" style={card}>
-        <Label>Needs you · a finding to act on</Label>
+        <Label>A finding to act on</Label>
         <div className="aug-fs-sm" style={muted}>{said || "Every finding here has been acted on."}</div>
         {noQuestion && <div className="aug-fs-sm" style={{ ...muted, marginTop: 8 }}>Nothing to ask you today.</div>}
       </section>
@@ -392,8 +393,8 @@ function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
     } catch (e) { setSaidLine(e instanceof Error ? e.message : String(e)); }
   };
   return (
-    <section aria-label="Worth another look" data-testid="home-look" style={{ ...card, flex: 1, display: "flex", flexDirection: "column", boxShadow: NEEDS_EDGE }}>
-      <Label amber right={<span className="aug-fs-xs" style={muted}>{dayWords(finding.generated_at)}</span>}>Needs you · a finding to act on</Label>
+    <section aria-label="Worth another look" data-testid="home-look" style={{ ...card, flex: 1, display: "flex", flexDirection: "column" }}>
+      <Label right={<span className="aug-fs-xs" style={muted}>{dayWords(finding.generated_at)}</span>}>A finding to act on</Label>
       <div className="aug-fs-chrome" title={finding.text} style={{ color: "var(--t1)", fontWeight: 500, marginBottom: 10,
         display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{readableFigures(finding.text)}</div>
       {mode === "" ? (
@@ -421,8 +422,8 @@ function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
 
 /** The forecasts and reviews that land in the next seven days, a day at a time: the first day's ranges written out,
  *  the later days' metrics as chips. */
-function WeekCard({ due }: { due: Due[] }) {
-  const days = byDay(due);
+function WeekCard({ due }: { due: Due[] | null }) {
+  const days = byDay(due ?? []);
   const span = (ds: Due[]) => {
     const f = ds[0];
     if (!f?.from || ds.some(d => d.from !== f.from || d.to !== f.to)) return "";
@@ -433,7 +434,9 @@ function WeekCard({ due }: { due: Due[] }) {
   return (
     <section aria-label="The week ahead" data-testid="home-week" style={card}>
       <Label right={days.length ? <span className="aug-fs-xs" style={muted}>{dayWords(days[0].on)}{span(days[0].forecasts) ? ` · ${span(days[0].forecasts)}` : ""}</span> : null}>The week ahead</Label>
-      {days.length === 0 ? (
+      {due === null ? (
+        <div className="aug-fs-sm" style={muted} data-testid="home-week-reading">Reading what lands this week…</div>
+      ) : days.length === 0 ? (
         <div className="aug-fs-sm" style={muted}>Nothing lands in the next seven days.</div>
       ) : days.map((d, i) => (
         <div key={d.on} style={{ padding: i ? "8px 0 0" : 0, borderTop: i ? "1px solid var(--b0)" : undefined, marginTop: i ? 8 : 0 }}>
@@ -463,7 +466,7 @@ function WeekCard({ due }: { due: Due[] }) {
   );
 }
 
-function YouCard({ you }: { you: YourRecord | null }) {
+function YouCard({ you }: { you: YourRecord | null | undefined }) {
   const told = you?.by_kind?.said ?? 0;
   const forecasts = you?.by_kind?.prediction ?? 0;
   const scored = you?.predictions?.scored ?? 0;
@@ -477,11 +480,14 @@ function YouCard({ you }: { you: YourRecord | null }) {
   return (
     <section aria-label="Between you and Pramanyx" data-testid="home-you" style={card}>
       <Label>Between you and Pramanyx</Label>
+      {you === undefined ? <div className="aug-fs-sm" style={muted} data-testid="home-you-reading">Reading your record…</div>
+        : you === null ? <div className="aug-fs-sm" style={muted}>Your record could not be read just now.</div> : (
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
         {stat("you told it", String(told))}
         {stat("your forecasts", String(forecasts))}
         {stat("landed in range", scored ? `${inside} of ${scored}` : "—")}
       </div>
+      )}
     </section>
   );
 }

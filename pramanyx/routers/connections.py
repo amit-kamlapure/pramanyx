@@ -242,6 +242,47 @@ async def test_connection(conn_id: str):
         return {"ok": False, "message": str(e)}
 
 
+class NativeSqlRequest(BaseModel):
+    #: A statement written in DuckDB's dialect — the platform's own (`db/dialects.py`), which the Query Builder's
+    #: Visual mode writes.
+    sql: str
+
+
+@router.post("/connections/{conn_id}/native-sql")
+def native_sql_for_connection(conn_id: str, body: NativeSqlRequest):
+    """``sql``, written in DuckDB's dialect, as this connection runs it — the one translation every platform read uses
+    (`db.dialects.native_sql`), here for a statement a person builds by hand in the Query Builder's Visual mode. A
+    connection that runs SQL as written (BigQuery, Snowflake, MySQL, Exasol) is handed it translated: on BigQuery a
+    double-quoted table is a string literal, and Postgres's ``DATE_TRUNC('month', x)`` is not its spelling (audit
+    2026-12-08, R7a). One that translates from DuckDB itself is handed it as written. Nothing is run and no connection
+    is opened: the dialect is the connector class's own. ``translated`` says whether it changed; a statement sqlglot
+    cannot read comes back as written, with ``note`` saying so, and the engine's refusal names what it could not run."""
+    from pramanyx.db.connection import connection_traits
+    from pramanyx.db.dialects import PLATFORM_DIALECT, sql_for_engine
+    row = next((c for c in list_connections() if str(c.get("id")) == conn_id), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    traits = connection_traits(str(row.get("conn_type") or row.get("type") or ""))
+
+    class _Traits:                       # the dialect step reads these two from a connection; none is opened here
+        dialect = traits.get("dialect") or ""
+        writes_native_sql = bool(traits.get("writes_native_sql"))
+
+    # The door's own dialect step (GM-1), declared as the platform's dialect — the same translation `execute` applies,
+    # never a second one of the route's own.
+    out = sql_for_engine(_Traits(), body.sql, PLATFORM_DIALECT)
+    if out != body.sql:
+        try:                             # laid out as the builder lays it out, one clause a line, for the person reading it
+            import sqlglot
+            out = sqlglot.parse_one(out, read=_Traits.dialect).sql(dialect=_Traits.dialect, pretty=True)
+        except Exception:                # noqa: BLE001 — the one-line rendering is the same statement
+            pass
+    note = ""
+    if _Traits.writes_native_sql and _Traits.dialect not in ("", "duckdb") and out == body.sql:
+        note = f"Not translated to {_Traits.dialect}: the statement is handed to the engine as written."
+    return {"sql": out, "dialect": _Traits.dialect or None, "translated": out != body.sql, "note": note}
+
+
 @router.get("/connections/{conn_id}/prerequisites")
 async def connection_prerequisites(conn_id: str):
     """Arc NV-5 — what a feature needs from this engine and whether it is there now: today the query history's
@@ -723,8 +764,14 @@ async def table_sample(conn_id: str, table: str, limit: int = 100, schema: str =
                 # surface the real cause instead of a bare binder error.
                 error = f"{error} (sample seed problem: {db._seed_failed})"
             columns = result.columns
-            rows = [[str(v) if v is not None else None for v in row] for row in result.rows]
-            return {"columns": columns, "rows": rows, "row_count": len(rows), "error": error}
+            # A sample is read as platform plumbing (no audit row for every catalog click), but its rows go to a
+            # reader: a person's identifiers are masked here as on every other door, and said (R14b).
+            from pramanyx.security.pii import mask_rows
+            rows, masked_said = mask_rows(columns, result.rows or [])
+            out = {"columns": columns, "rows": rows, "row_count": len(rows), "error": error}
+            if masked_said:
+                out["caveats"] = [masked_said]
+            return out
         finally:
             if db:
                 try:

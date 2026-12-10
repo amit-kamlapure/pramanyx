@@ -379,11 +379,14 @@ def test_the_heartbeat_sweep_resolves_a_whole_nested_tower():
     # What matters is that every level of the tower came unstuck on one sweep.
     assert resume_parked_runs() >= 1
     mid_run_id = parked.effects[0].data["child_run_id"]
-    assert get_run(leaf_run_id).outcome == "fired"
-    assert get_run(mid_run_id).outcome == "fired"
+    # Every level finished. The leaf and the top each end on a Slack post the real dispatcher cannot make (no such
+    # bot), so each is recorded `failed` — its delivery did not arrive (2026-12-08) — never `paused`.
+    assert get_run(leaf_run_id).outcome == "failed"
+    # A chain whose child failed failed too (audit R6, 2026-12-09) — it read `fired` while the child read `failed`.
+    assert get_run(mid_run_id).outcome == "failed"
     top_run = get_run(parked.id)
-    assert top_run.outcome == "fired"
-    assert top_run.effects[0].status == "executed"
+    assert top_run.outcome == "failed"
+    assert top_run.effects[0].status == "failed"
     # …and the step after the subchain was reached at last, whatever the real dispatcher
     # then made of it (there is no Slack bot in a unit test).
     assert len(top_run.effects) == 2

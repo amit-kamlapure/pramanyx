@@ -88,6 +88,58 @@ export interface Heartbeat {
   failed: { id: string; error: string }[];
   /** How often this process reconciles, so the API can judge a silence. */
   reconcile_ms: number;
+  /** What Slack says each bot's app was granted (bot id → scopes), for the ones read so far. */
+  scopes?: Record<string, string[]>;
+}
+
+export type ScopeReader = (bots: Pick<BotRecord, "id" | "bot_token">[]) => Promise<Record<string, string[]>>;
+
+/**
+ * What each bot's Slack app was GRANTED, as Slack says it: `auth.test` names the token's scopes in its
+ * `x-oauth-scopes` header. This process holds the tokens, so it is the one that can ask; the answer rides the
+ * heartbeat and the platform compares it with the manifest it renders (the bot card's "missing permissions").
+ *
+ * Measured 2026-12-08: an app created from an older manifest ran for weeks 4 scopes short — no asker names, channel
+ * reading refused — and nothing said so but a `missing_scope` line per message in this process's log.
+ *
+ * Read once per bot and again every `everyMs` (a reinstall changes the grant without changing the token). A bot that
+ * cannot be read is simply absent from the answer: an unread grant is never reported as an empty one.
+ */
+export function createScopeReader(
+  fetchImpl: typeof fetch = fetch,
+  everyMs: number = 10 * 60_000,
+  now: () => number = Date.now,
+): ScopeReader {
+  const known = new Map<string, { token: string; at: number; scopes: string[] }>();
+  return async (bots) => {
+    const out: Record<string, string[]> = {};
+    for (const bot of bots) {
+      if (!bot.id || !bot.bot_token) continue;
+      const had = known.get(bot.id);
+      if (had && had.token === bot.bot_token && now() - had.at < everyMs) {
+        out[bot.id] = had.scopes;
+        continue;
+      }
+      try {
+        const res = await fetchImpl("https://slack.com/api/auth.test", {
+          method: "POST",
+          headers: { authorization: `Bearer ${bot.bot_token}`, "content-type": "application/x-www-form-urlencoded" },
+        });
+        const header = res.headers.get("x-oauth-scopes");
+        const body = (await res.json().catch(() => ({}))) as { ok?: boolean };
+        if (!res.ok || !body.ok || header === null) {
+          if (had && had.token === bot.bot_token) out[bot.id] = had.scopes;   // the last reading stands
+          continue;
+        }
+        const scopes = [...new Set(header.split(",").map((s) => s.trim()).filter(Boolean))].sort();
+        known.set(bot.id, { token: bot.bot_token, at: now(), scopes });
+        out[bot.id] = scopes;
+      } catch {
+        if (had && had.token === bot.bot_token) out[bot.id] = had.scopes;
+      }
+    }
+    return out;
+  };
 }
 
 export type PostHeartbeat = (beat: Heartbeat) => Promise<boolean>;

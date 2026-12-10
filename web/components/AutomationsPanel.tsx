@@ -13,6 +13,7 @@ import {
   proposeAutomation,
   StagedProposal,
   StandingGrant,
+  getAutomationList,
   getAutomations,
   getConnections,
   deleteAutomation,
@@ -34,6 +35,7 @@ import { ghostBtn, useIntegrationGrants } from "@/components/automations/Automat
 import { ProposalCard } from "@/components/ProposalCard";
 import { bindingRefs } from "@/lib/automationFlow";
 import { sentenceCase } from "@/lib/format";
+import { NOTHING_SENT, type AutomationState } from "@/lib/monitorActions";
 import { approverName } from "@/lib/auth";
 import { MiniStat, MiniStatRow } from "@/components/ui/MiniStat";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +44,7 @@ import { Switch } from "@/components/ui/switch";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { EmptyState as SharedEmptyState } from "@/components/ui/empty-state";
 import { Textarea } from "@/components/ui/textarea";
+import { askConfirm } from "@/components/ui/confirm";
 
 // ── Vocabulary (mirrors the backend Literals) ────────────────────────────────────
 
@@ -52,10 +55,11 @@ const OUTCOME_COLOR: Record<string, string> = {
   not_fired: "var(--t3)",
   gated:     "var(--amb3)",
   error:     "var(--red3)",
+  failed:    "var(--red3)",
 };
 /** The same outcomes as a badge: the hue names the state (INSTRUMENT.md §2). */
 const OUTCOME_BADGE: Record<string, "green" | "secondary" | "amber" | "destructive"> = {
-  fired: "green", not_fired: "secondary", gated: "amber", error: "destructive",
+  fired: "green", not_fired: "secondary", gated: "amber", error: "destructive", failed: "destructive",
 };
 
 const STATUS_COLOR: Record<string, string> = {
@@ -141,8 +145,10 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
       // DS-8 — `paused` is neither "ran" nor "did not run": the chain ran, did real work,
       // and stopped in the middle for a person. Flashing it red as "Did not run" would tell
       // the author their automation is broken at the exact moment it behaved correctly.
-      flash(run.outcome === "error" ? "err" : "ok",
+      flash(run.outcome === "error" || run.outcome === "failed" ? "err" : "ok",
             run.outcome === "fired" ? "Ran"
+              // the chain ran and what it was meant to deliver did not arrive: said, never "Ran"
+              : run.outcome === "failed" ? `Ran, but not delivered — ${run.reason}`
               : run.outcome === "paused" ? `Waiting on approval — ${run.reason}`
               : `Did not run — ${run.reason || run.outcome}`);
     } catch (e) {
@@ -164,9 +170,10 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
    *  message for *nothing exists* — while three sat on another connection. This panel is
    *  connection-scoped (`getAutomations(conn)`) and the scope is chosen on a different
    *  screen, so "yet" was the one word a reader could not check. Found by a user losing
-   *  time to it. Asked only when the scoped list comes back empty: a second request on
-   *  every load, to answer a question nobody asked, is the wrong trade. */
-  const [elsewhere, setElsewhere] = useState<{ count: number; where: string[] } | null>(null);
+   *  time to it. Since audit R11 (2026-12-10) asked on every load, not only when the list is empty: a list of 2 of 20
+   *  read as all there were. `otherWorkspaces` counts those on connections of other workspaces, which this one
+   *  cannot list (the server says how many). */
+  const [elsewhere, setElsewhere] = useState<{ count: number; where: string[]; otherWorkspaces: number } | null>(null);
 
   // AO-3 — a list whose read REJECTED is said with a Retry; it used to become `[]` and
   // render "No automations yet" over automations that exist.
@@ -197,24 +204,25 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
   }, [conn]);
 
   useEffect(() => {
-    if (loading || automations.length > 0 || !conn) { setElsewhere(null); return; }
+    if (loading || !conn) { setElsewhere(null); return; }
     let live = true;
     void (async () => {
       try {
-        const [all, conns] = await Promise.all([getAutomations(), getConnections()]);
+        const [all, conns] = await Promise.all([getAutomationList(), getConnections()]);
         if (!live) return;
-        const others = all.filter(a => a.conn_id !== conn);
+        const others = all.automations.filter(a => a.conn_id !== conn);
         const name = new Map(conns.map(c => [c.id, c.name]));
         setElsewhere({
           count: others.length,
           // Named, deduped, in the words the connection picker uses — an id like
           // `8233e4fd` tells a reader nothing about where to go next.
           where: [...new Set(others.map(a => name.get(a.conn_id) ?? a.conn_id))],
+          otherWorkspaces: all.elsewhere,
         });
       } catch { /* the empty state degrades to its plain form; it must never fail a panel */ }
     })();
     return () => { live = false; };
-  }, [loading, automations.length, conn]);
+  }, [loading, conn]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -316,14 +324,15 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
   const onRun = async (a: Automation) => {
     try {
       const run = await runAutomation(a.id);
-      flash(run.outcome === "error" ? "err" : "ok",
+      flash(run.outcome === "error" || run.outcome === "failed" ? "err" : "ok",
         `${a.name}: ${run.outcome}${run.reason ? ` — ${run.reason}` : ""}`);
       await load();
       if (runsFor?.id === a.id) setRuns(await getAutomationRuns(a.id));
     } catch { flash("err", "Run failed"); }
   };
   const onDelete = async (a: Automation) => {
-    if (!confirm(`Delete automation "${a.name}"?`)) return;
+    if (!(await askConfirm({ title: `Delete automation “${a.name}”?`, body: "It stops running. Its run history stays in the record.",
+      confirm: "Delete", destructive: true }))) return;
     try { await deleteAutomation(a.id); await load(); }
     catch { flash("err", "Could not delete"); }
   };
@@ -490,6 +499,11 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
                       onCanvas={() => { setCanvasFor(a); setView("canvas"); }} />
                   ))}
                 </div>
+                {elsewhere && (elsewhere.count > 0 || elsewhere.otherWorkspaces > 0) && (
+                  <div data-testid="automations-elsewhere" className="aug-fs-sm" style={{ color: "var(--t3)", marginTop: 10 }}>
+                    {elsewhereSaid(automations.length, elsewhere)}
+                  </div>
+                )}
               </>
         )}
 
@@ -585,7 +599,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
 
 // ── List card ─────────────────────────────────────────────────────────────────
 
-function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, onRuns, onCanvas }: {
+export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, onRuns, onCanvas }: {
   a: Automation;
   onToggle: () => void; onPause: () => void; onRun: () => void;
   onEdit: () => void; onDelete: () => void; onRuns: () => void;
@@ -593,6 +607,11 @@ function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, onRuns,
   onCanvas: () => void;
 }) {
   const muted = isFuture(a.paused_until);
+  // 2026-12-08 — a Post to Slack step naming a bot that does not exist: the chain looks live and its post fails.
+  const broken = (a.problems ?? []).length > 0;
+  // Audit R6 — a monitor it waits on is off, so it cannot fire: paused, and the card says which monitor.
+  const st = a as AutomationState;
+  const pausedBy = a.enabled ? st.paused_by ?? "" : "";
   // VA-4b — collapsed by default. The one-line summary is the right density for a list;
   // the graph is what you open when you want to see what feeds what. Mounted only when
   // open, so a page of automations does not fetch a graph per row.
@@ -607,13 +626,31 @@ function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, onRuns,
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span className="aug-fs-chrome" style={{ fontWeight: 600 }}>{a.name}</span>
             {muted && <Badge variant="amber">muted</Badge>}
-            {a.last_status && <span className="aug-fs-xs" style={{ color: OUTCOME_COLOR[a.last_status] || "var(--t3)" }}>● {a.last_status}</span>}
+            {broken && <Badge variant="destructive">broken</Badge>}
+            {pausedBy && <Badge variant="amber">paused</Badge>}
+            {a.last_status && <span className="aug-fs-xs" title="How its last run ended"
+              style={{ color: st.last_said ? "var(--t3)" : OUTCOME_COLOR[a.last_status] || "var(--t3)" }}>
+              ● {st.last_said || a.last_status.replace("_", " ")}</span>}
+            {st.last_check && <span className="aug-fs-xs" style={{ color: "var(--t3)" }} title={st.last_check.reason}>
+              {`checked ${relTime(st.last_check.checked_at)}`}</span>}
           </div>
           <div className="aug-fs-sm" style={{ color: "var(--t3)", marginTop: 2 }}>
             {a.conditions.map(c => describeCondition(c, a.timezone)).join(a.condition_logic === "all" ? " AND " : " OR ")}
             {" → "}
             {a.effects.map(describeEffect).join(", ")}
           </div>
+          {pausedBy && (
+            <div data-testid="automation-paused-by" className="aug-fs-sm" style={{ marginTop: 4, color: "var(--amb4)" }}>
+              {sentenceCase(pausedBy)}
+            </div>
+          )}
+          {(a.problems ?? []).map(p => (
+            <div key={`${p.step}:${p.bot_id}`} data-testid="automation-problem" className="aug-fs-sm"
+              style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, color: "var(--red3)" }}>
+              <span style={{ minWidth: 0 }}>{p.why}</span>
+              <Button variant="outline" size="xs" onClick={onEdit}>Choose a bot</Button>
+            </div>
+          ))}
         </div>
         <div style={{ display: "flex", gap: 6 }}>
           <Button variant="ghost" onClick={onCanvas} className="font-normal"
@@ -736,7 +773,7 @@ function RunsView({ automations, runsFor, runs, versions, onPick }: {
       </div>
       {!runsFor && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>Pick an automation to see its tick history.</div>}
       {runsFor && <VersionsList versions={versions} />}
-      {runsFor && runs.length === 0 && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>No ticks yet — hit “Run now”.</div>}
+      {runsFor && runs.length === 0 && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>No runs yet — hit “Run now”. A check that found nothing to do is not a run.</div>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {collapseQuietTicks(runs).map(row => row.kind === "quiet" ? (
           // A run of ticks that did nothing, as ONE row. The count and the span are exact:
@@ -761,7 +798,10 @@ function RunsView({ automations, runsFor, runs, versions, onPick }: {
         ) : (() => { const r = row.run; return (
           <div key={r.id} style={{ background: "var(--bg-2)", borderRadius: 6, padding: "10px 14px" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Badge variant={OUTCOME_BADGE[r.outcome] ?? "secondary"}>{sentenceCase(r.outcome.replace("_", " "))}</Badge>
+              {/* Audit R6 — a run that fired and sent nothing says so as its outcome */}
+              {r.outcome === "fired" && (r.reason ?? "").startsWith(NOTHING_SENT)
+                ? <Badge variant="secondary">Nothing to post</Badge>
+                : <Badge variant={OUTCOME_BADGE[r.outcome] ?? "secondary"}>{sentenceCase(r.outcome.replace("_", " "))}</Badge>}
               <span className="aug-fs-chrome" style={{ color: "var(--t2)" }}>{r.reason}</span>
               <div style={{ flex: 1 }} />
               <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
@@ -908,13 +948,26 @@ function relTime(iso: string): string {
   } catch { return iso; }
 }
 
+/** What the scoped list leaves out, said (audit R11): "Showing the 2 on this connection. 10 more on other connections of
+ *  this workspace (theLook, Sheets) — choose one to see them. 8 more in other workspaces." */
+export function elsewhereSaid(shown: number, e: { count: number; where: string[]; otherWorkspaces: number }): string {
+  const parts = [`Showing the ${shown} on this connection.`];
+  if (e.count > 0) {
+    parts.push(`${e.count} more on other connections of this workspace (${e.where.join(", ")}) — choose one to see them.`);
+  }
+  if (e.otherWorkspaces > 0) {
+    parts.push(`${e.otherWorkspaces} more in other workspaces — switch workspace to see ${e.otherWorkspaces === 1 ? "it" : "them"}.`);
+  }
+  return parts.join(" ");
+}
+
 function EmptyState({ onAdd, elsewhere }: {
   onAdd: () => void;
   /** Automations on OTHER connections, when this one has none. `null` while unknown or
    *  when there genuinely are none anywhere — the two read differently on purpose. */
-  elsewhere?: { count: number; where: string[] } | null;
+  elsewhere?: { count: number; where: string[]; otherWorkspaces: number } | null;
 }) {
-  const hidden = elsewhere && elsewhere.count > 0;
+  const hidden = elsewhere && (elsewhere.count > 0 || elsewhere.otherWorkspaces > 0);
   return (
     <SharedEmptyState icon="flow"
       title={hidden ? "No automations on this connection" : "No automations yet"}
@@ -927,9 +980,12 @@ function EmptyState({ onAdd, elsewhere }: {
         /* The scope, named, and where the rest of them are. "Yet" would be a lie a
            reader has no way to check from this screen. */
         <>
-          {elsewhere.count} automation{elsewhere.count === 1 ? "" : "s"} exist on{" "}
-          {elsewhere.where.join(", ")}. This list shows only the connection you have
-          selected — switch to it to see them.
+          {elsewhere.count > 0 && <>
+            {elsewhere.count} automation{elsewhere.count === 1 ? "" : "s"} exist on{" "}
+            {elsewhere.where.join(", ")}. This list shows only the connection you have
+            selected — switch to it to see them.{" "}
+          </>}
+          {elsewhere.otherWorkspaces > 0 && `${elsewhere.otherWorkspaces} more in other workspaces — switch workspace to see ${elsewhere.otherWorkspaces === 1 ? "it" : "them"}.`}
         </>
       ) : (
         <>

@@ -71,12 +71,14 @@ export function gateLine(gates: Record<string, CoverageGate>): string {
     .filter(Boolean).join(" — ");
 }
 
-export function CoverageCard({ connId, schema, rows, onAdopted }: {
+export function CoverageCard({ connId, schema, rows, onAdopted, onFiguresRead }: {
   connId: string;
   schema?: string;
   /** The catalogue's rows — what each area's adopt door adopts. */
   rows: CatalogueMetric[];
   onAdopted: () => void;
+  /** The approved metrics' figures were just read: the list beside this card can now say which have none. */
+  onFiguresRead?: () => void;
 }) {
   const [coverage, setCoverage] = useState<MetricCoverage | undefined>(undefined);
   const [error, setError] = useState("");
@@ -98,7 +100,7 @@ export function CoverageCard({ connId, schema, rows, onAdopted }: {
       setError("");
       if (!figures && got.areas.some(a => a.state === "unchecked")) {
         setReading(true);
-        try { setCoverage(await getMetricCoverage(connId, schema, true)); } finally { setReading(false); }
+        try { setCoverage(await getMetricCoverage(connId, schema, true)); onFiguresRead?.(); } finally { setReading(false); }
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -161,10 +163,13 @@ export function CoverageCard({ connId, schema, rows, onAdopted }: {
   return (
     <Card label="Coverage" testId="metric-coverage" right={actions}>
       <div data-testid="coverage-reading" style={{ display: "flex", flexDirection: "column", gap: 8, margin: "-4px 0 14px" }}>
-        <span className="aug-fs-ui" style={{ color: "var(--t2)", ...NUM }}>
-          {`${formatCount(c.covered)} of ${formatCount(c.with_data)} areas with data covered`}
+        <span className="aug-fs-ui" style={{ color: "var(--t2)", ...NUM }} data-testid="coverage-headline">
+          {/* a figure still being read is not a zero (audit 2026-12-08, R7a: "0 of 8 areas covered" for 30–50 s) */}
+          {reading
+            ? `Checking which of the ${formatCount(c.with_data)} areas with data are covered — reading the approved metrics' figures…`
+            : `${formatCount(c.covered)} of ${formatCount(c.with_data)} areas with data covered`}
         </span>
-        <Bar value={c.covered} max={Math.max(1, c.with_data)} color="var(--grn3)" />
+        {!reading && <Bar value={c.covered} max={Math.max(1, c.with_data)} color="var(--grn3)" />}
       </div>
       <DeclareArea connId={connId} schema={schema} areas={declared} onSaved={savedAreas} open={declaring} onOpenChange={setDeclaring} />
       <p className="aug-fs-sm" style={{ ...MUTED, margin: "0 0 10px" }}>

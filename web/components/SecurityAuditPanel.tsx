@@ -42,7 +42,7 @@ import { InspectorFacts, useInspector } from "@/components/shell/Inspector";
 import { useOpenInQuery } from "@/lib/openInQuery";
 import { Icon } from "@/components/ui/icon";
 import {
-  CARD, Chip, Dot, Figure, Tally, HBars, Label, MUTED, NeedsRow, NeedsYou, ONE_LINE, Page, ROW,
+  CARD, Chip, Dot, Figure, Tally, HBars, Label, MUTED, NeedsRow, ONE_LINE, Page, ROW, ToActOn,
 } from "@/components/clarity/kit";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -595,9 +595,9 @@ function QueriesLens({ connId, connections, reloadKey, onLoading }: {
         <Figure label="Values masked" value={compactNumber(stats.pii_redacted)} sub="sensitive values hidden in results" testId="fig-masked" />
       </Tally>
 
-      <NeedsYou testId="audit-needs" empty={flagsRead
-        ? "Nothing needs you · no recent flag from a person or an agent, nothing blocked this week"
-        : "Nothing needs you · nothing blocked this week"}>
+      {/* What the one "Needs you" list counts for this page (`waiting_pages/install.py`, the same rule) — here
+          with the buttons that review it (audit R9). Nothing to review, it draws nothing: the figures say the rest. */}
+      <ToActOn testId="audit-to-review" title="Queries to review">
         {[
           flagsRead && split.asked.length > 0 && (
             <NeedsRow key="asked" testId="needs-asked"
@@ -613,7 +613,7 @@ function QueriesLens({ connId, connections, reloadKey, onLoading }: {
               actions={<Button size="xs" variant="secondary" onClick={() => setVerdict("blocked")}>Review</Button>} />
           ),
         ]}
-      </NeedsYou>
+      </ToActOn>
 
       <section ref={listRef} aria-label="Query checks" data-testid="audit-checks" style={CARD}>
         <Label right={<>

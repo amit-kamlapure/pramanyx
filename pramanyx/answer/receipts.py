@@ -42,9 +42,16 @@ GUARD_LABEL: dict[str, str] = {
     "warned_form": "A form people were warned off, checked",
     "metric_quality": "The governed metric's own quality checks said",
     "object_policy": "Read as your access policy allows",
+    "identifiers": "A person's identifiers masked, each column said",
     "structured_reading": "Compiled from your definitions: the metric or the object the question names",
     "time_limit": "The answer's time was spent: what it did not do, said",
     "answer_caveats": "What qualifies this figure, said with it",
+    "unit_premise": "A unit the question or the statement assumed, tested against the column's own values",
+    "correction": "A correction a person recorded on an earlier answer to this question",
+    "authored_text": "Text the statement wrote itself kept out of the data",
+    "empty_result": "An empty result said in words: why there is no figure",
+    "source_scope": "A source the question names that cannot be read from here, said",
+    "currency": "A figure in a currency other than the one asked for, said: nothing converts without a rate",
 }
 
 #: The action as a verb phrase — the sub-line under the label.
@@ -65,6 +72,14 @@ ACTION_VERB: dict[str, str] = {
     "refused": "refused it — it reads what you may not see",
     "answered_at_the_limit": "answered at the time limit, and said what it left undone",
     "as_it_stands": "gave the platform's statement as it stands",
+    "corrected_by_a_person": "changed the platform's statement as a person's correction says",
+    "applied": "applied — the statement changed",
+    "not_applied": "matched, NOT applied — the statement is unchanged",
+    "given": "given to the writer of the statement",
+    "removed_column": "left the column out of the result",
+    "not_answered": "did not answer it, and said why",
+    "said_empty": "said so in place of an empty figure",
+    "said_not_converted": "said which currency the figure is in, and that it was not converted",
 }
 
 #: How much of a receipt's detail a page line carries.

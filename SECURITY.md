@@ -64,6 +64,15 @@ inherent risk. The following are **in scope** and worth reporting:
 Pramanyx's defaults assume a trusted, single-user, local environment. Before
 exposing it to a network:
 
+- **The API listens on this machine only, and opening it needs sign-in.** `pramanyx up`, `./start.sh` and
+  `scripts/restart_api.py` start it on `127.0.0.1`. `--host <address>` opens it to the network, and is refused —
+  by the launcher before it stops anything, and by the API itself however it was started — while sign-in is off
+  (`PRAMANYX_REQUIRE_IDENTITY=1` turns it on): with sign-in off every route answers anyone who can reach the port.
+- **Two doors take the install's own keys even on this machine**, because a web page in your browser can reach a
+  local port. The model door (`POST /llm/door/v1/chat/completions`) takes the door key as a bearer; the coworker is
+  handed it when it starts. `GET /cron/tick` takes `Authorization: Bearer <CRON_SECRET>`; set `CRON_SECRET` to
+  choose the secret, otherwise the install makes one at first start and only the in-process clock ticks. Both are
+  kept encrypted with the install's other generated secrets.
 - Set `PRAMANYX_API_KEY` to a strong random value. Every request must then carry
   it as `X-Api-Key` (`/health`, `/docs`, `/redoc`, and `/openapi.json` stay open).
 - **`GET /slack-bots/runtime` opens only to the deployment's own credentials.** It is the

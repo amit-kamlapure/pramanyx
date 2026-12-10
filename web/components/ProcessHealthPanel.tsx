@@ -2,8 +2,8 @@
 
 /**
  * Health — every metric that has a target, scored against it, laid out to CLARITY (`pramanyx-v2/CLARITY.md`): four
- * figures (on target, warning, off target, not computed), the metrics off target or at a warning in amber with a way
- * to ask why on the row, then the rest. Each metric is said once.
+ * figures (on target, warning, off target, not computed), the metrics off target or at a warning with a way to ask
+ * why on the row, then the rest. Each metric is said once.
  *
  * The scorecard runs each targeted metric's governed query on the warehouse, so it is read once per visit (and on
  * Retry) — never polled. With no metric targeted it says so in one line and opens the place a target is set: a
@@ -11,7 +11,7 @@
  */
 import { useEffect, useState, type ReactNode } from "react";
 
-import { CARD, Chip, Dot, Empty, Figure, Figures, Label, MUTED, NUM, NeedsYou, ONE_LINE, Page, ROW, RULE, type Tone }
+import { CARD, Chip, Dot, Empty, Figure, Figures, Label, MUTED, NUM, ONE_LINE, Page, ROW, RULE, ToActOn, type Tone }
   from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Loading, ReadFailed } from "@/components/ui/states";
@@ -133,14 +133,14 @@ export function ProcessHealthPanel({ connectionId, onAsk, onOpenMetrics }: {
           sub={count("unknown") ? "its query failed or returned nothing" : "every one computed"} />
       </Figures>
 
-      {attention.length > 0 && (
-        <NeedsYou testId="health-needs" right={countNoun(attention.length, "metric")}>
-          {withUniqueKeys(attention, m => m.name).map(([key, m], i) => (
-            <MetricRow key={key} m={m} first={i === 0}
-              action={<Button size="xs" variant="secondary" title="Asks it in a chat" onClick={() => ask(m.label)}>Ask why</Button>} />
-          ))}
-        </NeedsYou>
-      )}
+      {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
+          here they are with Ask why (audit R9). */}
+      <ToActOn testId="health-attention" title="Off target or at a warning" right={countNoun(attention.length, "metric")}>
+        {withUniqueKeys(attention, m => m.name).map(([key, m], i) => (
+          <MetricRow key={key} m={m} first={i === 0}
+            action={<Button size="xs" variant="secondary" title="Asks it in a chat" onClick={() => ask(m.label)}>Ask why</Button>} />
+        ))}
+      </ToActOn>
 
       {rest.length > 0 && (
         <section aria-label="Scorecard" data-testid="health-list" style={CARD}>

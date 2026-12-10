@@ -685,7 +685,8 @@ class EffectOutcome(BaseModel):
 
 
 class AutomationRun(BaseModel):
-    """One tick, always persisted — including the ticks that deliberately did nothing.
+    """One run. Persisted when it did something or a person asked for it; a heartbeat tick that did nothing
+    (``not_fired`` / ``gated``) is the automation's last check instead (`store.record_check`, audit R6).
 
     ``outcome`` distinguishes the five cases the monitor store collapses into "no row":
     ``fired`` (conditions held, effects ran), ``not_fired`` (conditions evaluated, none held),
@@ -718,7 +719,9 @@ class AutomationRun(BaseModel):
     finished_at: Optional[str] = None
     duration_ms: int = 0
 
-    outcome: Literal["fired", "not_fired", "gated", "error", "paused"]
+    #: ``failed`` (2026-12-08): the chain ran and a step meant to reach people — a Slack post, an email, a notify —
+    #: did not arrive. Not ``error`` (the engine itself broke) and never ``fired`` (which reads as "it worked").
+    outcome: Literal["fired", "not_fired", "gated", "error", "paused", "failed"]
     reason: str = ""
     conditions_fired: list[str] = Field(default_factory=list)
     effects: list[EffectOutcome] = Field(default_factory=list)

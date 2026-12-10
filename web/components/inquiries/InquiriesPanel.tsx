@@ -24,11 +24,11 @@ import {
   type ListColumn,
 } from "@/components/record/kit";
 import {
-  countBy, dateWords, daysFrom, inquiryLabel, inquiryStateShort, whenWords,
+  countBy, dateWords, daysFrom, inquiryLabel, inquiryStateShort,
 } from "@/components/record/words";
 import {
   MUTED,
-  Chip, Dot, Figure, Tally, NUM, NeedsRow, NeedsYou, Page as ClarityPage,
+  Chip, Dot, Figure, Tally, NUM, NeedsRow, Page as ClarityPage, ToActOn,
 } from "@/components/clarity/kit";
 import { StatusChip, type ChipHue } from "@/components/brief/StatusChip";
 import { Button } from "@/components/ui/button";
@@ -91,7 +91,7 @@ function InquiryLedger({ connections, onOpen, onAsk }: {
 const STATE_DOT: Record<string, "blue" | "grey" | "green"> = { open: "blue", waiting: "grey", closed: "grey" };
 const UNSTATED = /^unstated\b/;
 
-/** Figures → Needs you → the list: what is open, what waits and on what, what is due for a person, and every inquiry
+/** Figures → what is due or has no run → the list: what is open, what waits and on what, what is due for a person, and every inquiry
  *  as one row — its label, how much is still open, one muted line. */
 function InquiryOverview({ all, connections, onOpen, onAsk }: {
   all: Inquiry[]; connections: Connection[]; onOpen: (id: string) => void; onAsk: () => void;
@@ -106,13 +106,12 @@ function InquiryOverview({ all, connections, onOpen, onAsk }: {
   const withItems = all.filter(q => q.state !== "closed" && q.open.length > 0).length;
   const unstated = items.length > 0 && items.every(o => !o.settled_by || UNSTATED.test(o.settled_by));
   const due = waiting.filter(q => q.next_check && (daysFrom(q.next_check) ?? 1) <= 0);
-  const next = waiting.map(q => q.next_check).filter(d => d && (daysFrom(d) ?? 0) > 0).sort()[0] ?? "";
   const conns = [...new Set(all.map(q => q.connection_id).filter(Boolean))];
   const many = conns.length > 1;
   const scope = many ? `${conns.length} connections` : conns[0] ? connectionLabel(conns[0], connections) : "";
   const ownerOf = (q: Inquiry) => (typeof q.extra.owner === "string" ? q.extra.owner : "");
 
-  // Say a thing once (CLARITY §2): repeats of one question fold into a count, and what sits under Needs you is not
+  // Say a thing once (CLARITY §2): repeats of one question fold into a count, and what sits under "Due for a check, or with no run yet" is not
   // printed again below it unless a filter asks for it. Copy and CSV still take every row.
   const textOf = (q: Inquiry) => inquiryLabel(q.question, q.extra?.scheduled === true).text;
   const needing = new Set([...due, ...noRun].map(q => q.id));
@@ -156,7 +155,8 @@ function InquiryOverview({ all, connections, onOpen, onAsk }: {
           </>} />
       </Tally>
 
-      <NeedsYou testId="inquiry-needs" empty={next ? `Nothing needs you · the next check is ${whenWords(next)}` : "Nothing needs you"}>
+      {/* In the one list too (audit R9): due checks under "To decide", the ones with no run under "To look after". */}
+      <ToActOn title="Due for a check, or with no run yet" testId="inquiry-needs">
         {[
           ...due.map(q => (
             <NeedsRow key={`due-${q.id}`} testId="needs-inq-due"
@@ -174,7 +174,7 @@ function InquiryOverview({ all, connections, onOpen, onAsk }: {
             );
           }),
         ]}
-      </NeedsYou>
+      </ToActOn>
 
       <ListCard<Inquiry> label={filter === "all" && needing.size > 0 ? "Everything else" : "Inquiries"} name="inquiries"
         testId="inquiry-list" rows={listed.map(g => g.head)} exportRows={rows} rowKey={q => q.id} columns={columns}

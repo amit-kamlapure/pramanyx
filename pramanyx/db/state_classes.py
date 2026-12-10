@@ -205,7 +205,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("samples.duckdb", EPHEMERAL, "pramanyx/demo/setup.py", "the sample warehouse, seeded again on demand"),
     Entry("beautycommerce*.duckdb", EPHEMERAL, "pramanyx/demo/beautycommerce.py",
           "a demo warehouse, seeded again on demand"),
-    Entry("supervisor.log", EPHEMERAL, "pramanyx/slackbots/managed.py", "the Slack bot supervisor's log"),
+    Entry("supervisor.log*", EPHEMERAL, "pramanyx/slackbots/managed.py", "the Slack bot supervisor's log, and the older pieces it was cut into"),
     Entry(".serving.pid", EPHEMERAL, "pramanyx/db/serving.py", "which process serves this folder"),
     Entry(".restart.lock", EPHEMERAL, "scripts/restart_api.py", "a restart in progress"),
     # ── left behind ───────────────────────────────────────────────────────────────────────────────────────────────

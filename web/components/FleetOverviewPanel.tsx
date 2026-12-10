@@ -2,7 +2,8 @@
 
 /**
  * Agent Ops · Overview — the operating picture, laid out to CLARITY (`pramanyx-v2/CLARITY.md`): four figures (runs,
- * failed, running now, model spend), then what needs a person in amber with its buttons on the row, then one chart —
+ * failed, running now, model spend), then one chart — (what needs a person is in the one list and on the Attention
+ * layer since audit R9, 2026-12-09) —
  * runs by agent, or tokens by model — then the agents, where their tokens went, their runs, and the deep runs by
  * question, as lists; the live events and every trace are folded shut at the foot.
  *
@@ -36,7 +37,7 @@ import { UsageLists, type EventsFilter } from "@/components/agentops/UsageLists"
 import { RANGE_LABELS, rangeParams, type TimeRange } from "@/components/agentops/useTimeRange";
 import { Sparkline } from "@/components/brief/Sparkline";
 import {
-  CARD, Card, Chip, Dot, Empty, Figure, Figures, Fold, MUTED, NUM, NeedsYou, ONE_LINE, ROW, RULE,
+  CARD, Card, Chip, Dot, Empty, Figure, Figures, Fold, MUTED, NUM, ONE_LINE, ROW, RULE,
 } from "@/components/clarity/kit";
 import { TraceExplorerPanel } from "@/components/TraceExplorerPanel";
 import { Button } from "@/components/ui/button";
@@ -45,15 +46,14 @@ import { Icon } from "@/components/ui/icon";
 import { Segmented } from "@/components/ui/segmented";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import {
-  BUILT_IN_AGENT_KIND, acceptProposal, cancelJob, getActivityEvents, getFleetOverview, getJobs, getNeedsHuman,
-  getObsTimeseries, getTraces, getUsageSummary, patchAgent, patchUserAgent, rejectProposal,
-  type Connection, type FleetJob, type FleetOverview, type FleetRow, type FleetRunnerRow, type NeedsHumanRow,
+  BUILT_IN_AGENT_KIND, cancelJob, getActivityEvents, getFleetOverview, getJobs,
+  getObsTimeseries, getTraces, getUsageSummary, patchAgent, patchUserAgent,
+  type Connection, type FleetJob, type FleetOverview, type FleetRow, type FleetRunnerRow,
   type TimeSeriesResponse, type UsageSummary,
 } from "@/lib/api";
 import { subscribeKernelEvents } from "@/lib/events";
 import { compactNumber, countNoun, formatCost, formatCount, pct, relTime } from "@/lib/format";
 import { jobKindLabel, jobTitle } from "@/lib/jobKinds";
-import { needsYouTitle } from "@/lib/names";
 import { useVisiblePoll } from "@/lib/useVisiblePoll";
 
 /** A connection as a run list names it. */
@@ -82,30 +82,6 @@ const ACTIVE = ["RUNNING", "PENDING", "PAUSED"];
 /** A restart-killed run is terminal; without INTERRUPTED here it would show under no filter but "All". */
 const STOPPED = ["FAILED", "CANCELLED", "INTERRUPTED"];
 
-/** The needs-a-person source a proposed action arrives from — the API's own name for it. */
-const PROPOSAL_SOURCE = "kinetic_inbox";
-const SOURCE_LABEL: Record<NeedsHumanRow["source"], string> = {
-  [PROPOSAL_SOURCE]: "proposal", paused_run: "paused run", automation_approval: "automation",
-  agent_alert: "alert", automation_broken: "broken automation",
-};
-
-/** The proposal a row decides, by the id the inbox's accept and reject take: a proposal row IS one; an automation's
- *  approval names its own in `resolve.proposal_id` — its row id is the row's, which the API composes from the run
- *  when there is no proposal. "" when the row decides nothing. */
-/** What a waiting row's button says, by what it opens. A paused run opens itself (its row id IS the deep analysis's —
- *  the "Open & resume" that read `resolve.investigation_id`, which the API never sends, only ever opened Attention);
- *  a broken automation opens that automation; an alert is acknowledged where alerts are, in Attention. */
-const ROW_ACTION: Record<NeedsHumanRow["source"], string> = {
-  [PROPOSAL_SOURCE]: "Open in Attention", paused_run: "Open & resume", automation_approval: "Open automation",
-  agent_alert: "Open in Attention", automation_broken: "Open automation",
-};
-
-function proposalOf(row: NeedsHumanRow): string {
-  if (row.source === PROPOSAL_SOURCE) return row.id;
-  if (row.source === "automation_approval") return row.resolve?.proposal_id ?? "";
-  return "";
-}
-
 /** How a run's state reads as a mark, and its colour. */
 const STATE_MARK: Record<string, { word: string; color: string }> = {
   RUNNING: { word: "running", color: "var(--blue4)" }, PENDING: { word: "waiting to start", color: "var(--t3)" },
@@ -116,16 +92,6 @@ const STATE_MARK: Record<string, { word: string; color: string }> = {
   // Not an error: the process died holding the run, and nobody observed a failure.
   INTERRUPTED: { word: "cut off by a restart", color: "var(--amb4)" },
 };
-
-/** A live age, counted up from the moment the item started waiting. */
-function waitedFor(ms: number | null, tick: number): string {
-  if (ms == null) return "—";
-  const s = Math.floor((ms + tick) / 1000);
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-  if (h) return `${h}h ${String(m).padStart(2, "0")}m`;
-  if (m) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
-  return `${s}s`;
-}
 
 /** A run's length as a person reads it: "820 ms", "3.2 s", "10 min", "1 h 5 min". */
 export function duration(ms: number | null | undefined): string {
@@ -162,17 +128,12 @@ export function foldRuns(runs: FleetJob[], connections: ReadonlyArray<Connection
   return [...groups.values()];
 }
 
-export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvestigation, onOpenAutomation, range,
-  onBrush, onClearBrush, connections = [], traceFocus = null }: {
+export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, connections = [], traceFocus = null }: {
   /** The workspace's connections, so a run on one is named by its name rather than its id. */
   connections?: ReadonlyArray<ConnectionName>;
   /** A trace opened from another layer: the "Every trace" fold opens on it and scrolls into view. */
   traceFocus?: TraceFocus | null;
   onOpenAgent?: (id: string, kind: "charter" | "persona") => void;
-  onOpenAttention?: () => void;
-  onOpenInvestigation?: (id: string) => void;
-  /** Opens one automation on the Automations layer (a broken automation's row). */
-  onOpenAutomation?: (automationId?: string) => void;
   range: TimeRange;
   onBrush: (since: string, until: string) => void;
   onClearBrush: () => void;
@@ -180,7 +141,6 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
   const [data, setData] = useState<FleetOverview | null>(null);
   const [active, setActive] = useState<FleetJob[]>([]);
   const [chart, setChart] = useState<TimeSeriesResponse | null>(null);
-  const [attention, setAttention] = useState<NeedsHumanRow[]>([]);
   const [runFilter, setRunFilter] = useState<RunFilter>("active");
   const [showRunners, setShowRunners] = useState(false);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -190,7 +150,6 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
   // A pause, an accept or a reject the server refused — said on the page, never swallowed.
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
   const runsRef = useRef<HTMLElement | null>(null);
 
   // What the model calls in the range came to, by model, role and call site — one read for the spend figure's calls
@@ -226,11 +185,10 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
 
   const params = useMemo(() => rangeParams(range), [range]);
 
-  // A chart, a list or "needs you" whose read REJECTED says so with a Retry; each used to fall through to its
+  // A chart or a list whose read REJECTED says so with a Retry; each used to fall through to its
   // empty state, which is the one thing a failed read must never say.
   const [chartError, setChartError] = useState<string | null>(null);
   const [activeError, setActiveError] = useState<string | null>(null);
-  const [attentionError, setAttentionError] = useState<string | null>(null);
   const load = useCallback(() => {
     getFleetOverview({ ...params, include_runners: showRunners })
       .then(d => { setData(d); setError(null); })
@@ -244,9 +202,6 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
     getObsTimeseries({ source: "jobs", ...params })
       .then(c => { setChart(c); setChartError(null); })
       .catch(e => { setChart(null); setChartError(String(e?.message || e)); });
-    getNeedsHuman(100)
-      .then(d => { setAttention(d.rows); setAttentionError(null); })
-      .catch(e => setAttentionError(String(e?.message || e)));
     getUsageSummary(params)
       .then(u => { setUsage(u); setUsageError(null); })
       .catch(e => setUsageError(String(e?.message || e)));
@@ -294,9 +249,6 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
     return () => { unsub(); };
   }, [load]);
 
-  // The waiting timers count up on their own — an age frozen at fetch time reads as a stale page.
-  useVisiblePoll(useCallback(() => setTick(t => t + 1000), []), 1000);
-
   // The kinds of work each built-in agent owns: the runs list reads THOSE, in the range, one kind at a time —
   // a single read of the newest runs is all background checks and would hold none of the runs the figures count.
   const agentKinds = useMemo(() => [...new Set((data?.rows ?? [])
@@ -332,26 +284,6 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
     try {
       if (row.kind === BUILT_IN_AGENT_KIND) await patchAgent(row.id, { enabled: !row.enabled });
       else await patchUserAgent(row.id, { enabled: !row.enabled });
-      load();
-    } catch (e) {
-      setActionError(String((e as Error)?.message || e));
-    } finally { setBusy(null); }
-  };
-
-  const openRow = (row: NeedsHumanRow) => {
-    if (row.source === "paused_run" && onOpenInvestigation) return onOpenInvestigation(row.id);
-    if ((row.source === "automation_broken" || row.source === "automation_approval") && onOpenAutomation) {
-      return onOpenAutomation(row.resolve?.automation_id);
-    }
-    onOpenAttention?.();
-  };
-
-  const resolveProposal = async (row: NeedsHumanRow, action: "accept" | "reject") => {
-    setBusy(row.id);
-    setActionError(null);
-    try {
-      if (action === "accept") await acceptProposal(proposalOf(row), "agent-ops");
-      else await rejectProposal(proposalOf(row), "agent-ops");
       load();
     } catch (e) {
       setActionError(String((e as Error)?.message || e));
@@ -494,7 +426,11 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
                     {pct(pricedShare)} of calls priced
                   </Chip>
                 )}
-                <span>{compactNumber(tiles.tokens.total)} tokens</span>
+                {/* One number per word (audit R11): the calls' own tokens beside the calls — the reading the lists below
+                    are drawn from. Run-reported tokens (a different total) sat here beside the call count. */}
+                {usage
+                  ? <span data-testid="ao-spend-tokens">{compactNumber(usage.tokens)} tokens</span>
+                  : <span data-testid="ao-spend-tokens">{compactNumber(tiles.tokens.total)} tokens reported by runs</span>}
                 {usage && <span data-testid="ao-spend-calls" style={NUM}>· {countNoun(usage.calls, "call")}</span>}
                 {usage && usage.fallback.rate != null && (
                   <span data-testid="ao-fallback" style={{ ...NUM, color: usage.fallback.fell_back > 0 ? "var(--amb4)" : undefined }}
@@ -520,7 +456,8 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
                 denominator: `${formatCount(calls)} model calls`,
                 coverage: calls ? `${pct(pricedShare)} priced` : "no calls in this range",
                 facts: [
-                  ["Tokens", `${compactNumber(tiles.tokens.total)} from ${countNoun(tiles.tokens.metered_runs, "run")} that reported usage`],
+                  ...(usage ? [["Tokens", `${compactNumber(usage.tokens)} across ${countNoun(usage.calls, "model call")} — the figure above`]] as Array<[string, string]> : []),
+                  ["Tokens reported by runs", `${compactNumber(tiles.tokens.total)} from ${countNoun(tiles.tokens.metered_runs, "run")} that reported usage — a run's own count, so it differs from the calls'`],
                   ["Runs that reported no usage", `${formatCount(unmetered)} — unknown, not zero`],
                   ...(usage ? [
                     ["Calls that reported no usage", `${formatCount(usage.calls_without_usage)} of ${formatCount(usage.calls)}`
@@ -538,65 +475,9 @@ export function FleetOverviewPanel({ onOpenAgent, onOpenAttention, onOpenInvesti
           {error && <ReadFailed what="the overview again — the figures below are from the last read" error={error} onRetry={load} />}
           {actionError && <div role="alert" className="aug-fs-sm" style={{ color: "var(--red4)" }}>Not done — {actionError}</div>}
 
-          {/* ── what needs a person, oldest first ─────────────────────────────────── */}
-          <NeedsYou testId="ao-needs" waiting={attention.length > 0 || attentionError !== null} right={attention.length > 0 && (
-            <>
-              <span style={NUM}>{countNoun(attention.length, "item")} waiting</span>
-              {onOpenAttention && <Button variant="link" size="xs" onClick={onOpenAttention}>Open Attention</Button>}
-            </>
-          )}>
-            {attentionError ? (
-              <ReadFailed what="what needs a person" error={attentionError} onRetry={load} />
-            ) : attention.length === 0 ? (
-              <Empty title="Proposals, paused runs, automation approvals, agent alerts and broken automations — every source was read">
-                Nothing waits on a person.
-              </Empty>
-            ) : (
-              <div>
-                {attention.slice(0, 3).map((row, i) => {
-                  const t = needsYouTitle(row.title);
-                  const decides = proposalOf(row) !== "";
-                  return (
-                    <div key={`${row.source}:${row.id}`} style={{ display: "grid", alignItems: "center", gap: 12,
-                      gridTemplateColumns: "minmax(0, 1fr) auto auto", padding: "8px 0", ...(i ? RULE : {}) }}>
-                      <div style={{ minWidth: 0 }} title={row.title}>
-                        <div className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t1)", fontWeight: 500 }}>
-                          {t.subject ?? t.body}
-                        </div>
-                        <div className="aug-fs-sm" style={{ ...ONE_LINE, color: "var(--t2)" }}>
-                          {SOURCE_LABEL[row.source]}{t.subject && t.body ? ` · ${t.body}` : ""}
-                        </div>
-                      </div>
-                      <span className="aug-fs-chrome" style={{ ...NUM, color: row.source === "paused_run" ? "var(--red4)" : "var(--amb4)" }}
-                        title={row.since_basis === "started_at"
-                          ? "waiting since the run started — the pause itself aged out of the journal" : "waiting for"}>
-                        {waitedFor(row.waiting_ms, tick)}{row.since_basis === "started_at" && " *"}
-                      </span>
-                      <span style={{ display: "inline-flex", gap: 6 }}>
-                        {decides ? (
-                          <>
-                            <Button size="xs" variant="secondary" disabled={busy === row.id}
-                              onClick={() => resolveProposal(row, "accept")}>Accept</Button>
-                            <Button size="xs" variant="ghost" disabled={busy === row.id}
-                              onClick={() => resolveProposal(row, "reject")}>Reject</Button>
-                          </>
-                        ) : (
-                          <Button size="xs" variant="secondary" onClick={() => openRow(row)}>
-                            {ROW_ACTION[row.source]}
-                          </Button>
-                        )}
-                      </span>
-                    </div>
-                  );
-                })}
-                {attention.length > 3 && (
-                  <div className="aug-fs-xs" style={{ ...MUTED, paddingTop: 6, ...RULE }}>
-                    +{attention.length - 3} more in Attention
-                  </div>
-                )}
-              </div>
-            )}
-          </NeedsYou>
+          {/* What waits on a person — proposals, paused runs, automation approvals, agent alerts, broken automations —
+              is in the one list (audit R9) and in this workspace's Attention layer, where each is accepted, rejected or
+              opened; the Overview no longer keeps a box of its own. */}
 
           {/* ── the picture: runs by agent, or tokens by model, on the shared axis ─────────────────── */}
           <Card testId="ao-chart" ariaLabel={tokens ? "Tokens by model" : "Runs by agent"}

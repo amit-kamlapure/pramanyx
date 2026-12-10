@@ -288,7 +288,7 @@ deleted only after the new path passes its invariant tests.
 **Migration status (2026-06-10):** K0–K4 ✅ shipped + drilled. **K5 is the next architectural stage** —
 its first brick (the UNIFY metric registry + schema-scoped injection) is already in; the remaining
 bricks are the governance workflow, the AI-use-only-registered contract, default-visible receipts, and
-the deterministic benchmark (see the 5-step plan below / `WORLD_CLASS_HARDENING_PLAN.md` Phase 5).
+the deterministic benchmark (see the 5-step plan below; the hardening plan it came from is not in this repository).
 
 **Update (2026-06-13, code-verified):** K5 is **in progress, not done**. Shipped: the UNIFY eval bridge
 (`accept_sql` covers gross/net × AOV/ratio + zero-LLM `runs_detail` re-score) and **B-9 default-visible
@@ -297,13 +297,13 @@ use-only-registered *hard gate* (detection + enforcement-rate endpoint exist; th
 **B-8** the propose→review→approve→version→audit governance workflow (only static `owner`/`approved_by`
 fields exist today), and **B-10** the harder deterministic benchmark *run*. K4 follow-ups still open:
 generated typed TS client (`api.gen.ts`), domain interface modules, god-file splits (`_phase8` ≈855 LOC),
-and WCH-8 `.duckdb` write coordination. See `ROADMAP.md` → "VERIFIED PENDING STATUS — 2026-06-13".
+and WCH-8 `.duckdb` write coordination. (The roadmap section that tracked these in June 2026 is not in this repository; the root `ROADMAP.md` holds today's status.)
 
 **What we explicitly do NOT do:** no microservices, no message broker, no Postgres requirement (SQLite
 WAL until #12 multi-node), no framework swap, no big-bang rewrite. The kernel is ~4 focused modules;
 everything else migrates onto it incrementally.
 
-### Reconciliation with `WORLD_CLASS_HARDENING_PLAN.md`
+### Reconciliation with the world-class hardening plan (a June 2026 plan, not in this repository)
 
 - **Do now, pre-kernel (user-visible, tiny):** WCH-1 (blank canvas — 15 lines), WCH-2a–2c (sample-data
   honesty: instrument seed, error field, three-state UI).

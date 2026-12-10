@@ -201,7 +201,12 @@ describe("quick-path parity (the reducer's ask-mode fields)", () => {
     const t = projectTurn("q", msg);
     expect(t.elapsedMs).toBe(12400);
     expect(t.converseSteps.map(s => s.tool)).toEqual(["run_sql"]);
-    expect(projectTurn("q", msg, { timing: { startedAt: 1, elapsedMs: 900 } }).elapsedMs).toBe(900);   // a live turn's own clock wins
+    // the run's own time, as the server measured it, wins over a page's clock: a page that joined the run timed the
+    // replay it watched ("Completed in 177ms" over "Answered at the time limit (170 s of 120 s)", 2026-12-10)
+    expect(projectTurn("q", msg, { timing: { startedAt: 1, elapsedMs: 177 } }).elapsedMs).toBe(12400);
+    const live = { ...msg, metadata: {} } as unknown as PramanyxUIMessage;
+    expect(projectTurn("q", live, { timing: { startedAt: 1, elapsedMs: 900 } }).elapsedMs).toBe(900);   // until it says
+    expect(projectTurn("q", live).elapsedMs).toBeNull();
   });
 
   it("answers as a deep analysis when asked as one, or when a conversation's report came back in the turn", () => {
