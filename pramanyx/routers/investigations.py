@@ -7823,6 +7823,13 @@ def _progress_of(inv: dict) -> dict:
     out["steps"] = len(steps)
     if steps:
         out["last_step"] = str((steps[-1].get("payload") or {}).get("tool") or steps[-1].get("name") or "")
+        # each step in words, so a reader of the running run sees its stages, not a count (2026-12-10: the coworker drew
+        # "Asking: <question>" and nothing else for the whole of a deep run)
+        from pramanyx.agent.progress import step_said
+        out["stages"] = [step_said(str((e.get("payload") or {}).get("tool") or e.get("name") or ""),
+                                   e.get("ok") is not False and (e.get("payload") or {}).get("ok") is not False,
+                                   e.get("row_count") if isinstance(e.get("row_count"), int) else None)
+                         for e in steps[-40:]]
     elif _queued(str(inv.get("id") or "")):                 # a run that has taken no step may still wait
         out["queued"] = True
     return out
@@ -8298,6 +8305,34 @@ def figures_as_written(text: str, columns: list, rows: list, units: Optional[dic
                       columns, rows, units)   # the headline's order
 
 
+_ATTEMPTS_DUMP = re.compile(r"(?:<failed_attempts>.*?</failed_attempts>\s*)?<last_exception>.*?</last_exception>"
+                            r"|<failed_attempts>.*?</failed_attempts>", re.S | re.I)
+
+
+def _stop_words(error: object) -> str:
+    """Why a run stopped, in one line: a provider library's retry transcript stored before 2026-12-10 is read down to its
+    cause (`kernel.errors.legible`) where it stands in the sentence, the words around it kept."""
+    from pramanyx.kernel.errors import legible
+    text = str(error or "")
+    text = _ATTEMPTS_DUMP.sub(lambda m: legible(m.group(0)), text)
+    return " ".join(text.split())
+
+
+def _stopped_report_of(t: dict) -> Optional[dict]:
+    """The report a stopped run's kept stages make (`analyst.stopped_report`), or None when they returned no rows."""
+    try:
+        from pramanyx.agent.analyst import stopped_report
+        why = _stop_words(t.get("error"))
+        why = why.split(": ", 1)[1] if why.startswith("Stopped before answering") and ": " in why else why
+        why = re.split(r"\s+It had finished \d+ stage", why)[0].strip() or "it stopped"
+        return stopped_report({"question": t.get("question") or "", "investigation_phases": t.get("stopped_stages")},
+                              why, str(t.get("connection_id") or ""))
+    except Exception as exc:  # noqa: BLE001 — the run still reopens on why it stopped
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a stopped run's kept stages could not be drawn as a report", counter="investigations.stopped_report")
+        return None
+
+
 def _turn_to_ui_messages(t: dict) -> list[dict]:
     """One stored chat turn as an AI-SDK `UIMessage` pair (CA-1).
 
@@ -8333,6 +8368,12 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
 
     if (t.get("kind") or "chat") == "investigation":
         parts = []
+        status = t.get("status") or "complete"
+        # a run that stopped and kept only the stages it finished: the report those stages make, opening on why it
+        # stopped — as a run that stops now publishes it (`analyst.stopped_report`). Until 2026-12-10 such a run reopened
+        # as its error alone ("no report was written" over six statements that had returned rows).
+        if not t.get("deep_report") and status in ("failed", "cancelled", "timed_out") and t.get("stopped_stages"):
+            t = {**t, "deep_report": _stopped_report_of(t)}
         if t.get("deep_report"):
             parts.append({"type": "data-answer_report", "data": {
                 "answer_report": t["deep_report"],
@@ -8341,7 +8382,6 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
             }})
         parts.extend(receipt)
         parts.extend(work)
-        status = t.get("status") or "complete"
         if status == "handed_back":
             # An agent's repeat, handed the run of its question already under way (`agent/one_run.py`): nothing of its
             # own to replay, and nothing uncertain — the run it names answers the question.
@@ -8351,7 +8391,7 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
                 "rather than analysed twice.")})
         elif status != "complete":
             # why it stopped and what it had finished, in its own record's words (2026-12-08) — else that nothing said
-            why = " ".join(str(t.get("error") or "").split())
+            why = _stop_words(t.get("error"))
             parts.append({"type": "data-error", "data": {
                 "message": (f"This deep analysis ended as {status}: {why}" if why
                             else f"This deep analysis ended as {status} — {UNCERTAIN_RESULT}."),

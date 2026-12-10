@@ -57,5 +57,18 @@ test("a run handed on to the platform can still be wrapped up from its card", ()
   const client = read("client.js");
   assert.match(client, /running && id \? h\(AnswerNow, \{ question, investigation: id \}\)/, "the still-running card offers it");
   assert.match(client, /let id = String\(investigation \|\| ""\)/, "and asks for that run, not one found by its words");
-  assert.match(client, /stillGoing\(props\.block\) \? h\(AnswerNow,/, "and so does its row, while the coworker waits on it");
+  assert.match(client, /stillGoing\(props\.block\) \? h\(LiveDeep,/, "and so does its row, while the coworker waits on it");
+});
+
+test("a deep run shows its stages and its wrap-up in the conversation while it runs, not in the folded work", () => {
+  // 2026-12-10: the coworker drew "Asking: <question>" for a whole deep run, and its wrap-up sat under "Show the work"
+  const client = read("client.js");
+  assert.match(client, /props\.phase !== "result" \? h\(LiveDeep, \{ question: argsOf\(props\.block\)\.question \}\) : null\), \(props\) => h\(Card, props\)\)/,
+    "an ask the platform takes deep shows the run while it runs");
+  assert.match(client, /props\.phase !== "result" \? h\(LiveDeep, \{ question: argsOf\(props\.block\)\.question \}\)\n/,
+    "and so does a deep analysis call");
+  assert.doesNotMatch(client, /props\.phase !== "result" \? h\(AnswerNow/, "the wrap-up is never a row of the work");
+  assert.match(client, /h\(AnswerNow, \{ question, investigation: run\.id \}\)\);\n[^]*?createPortal\(panel, place\) : null/,
+    "the live panel holds the wrap-up, drawn under the running line and nowhere else");
+  assert.match(client, /running\.insertAdjacentElement\("afterend", host\)/, "its place is after the shell's running line");
 });

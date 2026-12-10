@@ -202,10 +202,12 @@ export function PageHeader({ place, fallbackTitle }: {
   // reader is, the title what is open. A page inside its section (an open canvas, an agent, a record, a catalog's
   // schema) keeps its way back as one control before the title, named by where it goes: "‹ Data Canvas". A page that names
   // no trail is still inside its section, and goes back to the section's start: it is named by the section, never by the
-  // destination above it (audit 2026-12-08, A14: New app read "‹ Analytics" and went back to Apps).
+  // destination above it (audit 2026-12-08, A14: New app read "‹ Analytics" and went back to Apps). The section is the
+  // last place a person can go to (one with an id): a place ending in the page's own name — an open canvas's
+  // [Ask, Data Canvas, Returns] — goes back to "‹ Data Canvas", never to "‹ Returns", the page it is on.
   const parent = !back || spec.noBack ? null
     : spec.trail?.length ? crumbs[crumbs.length - 2]?.label ?? null
-    : place[place.length - 1]?.label ?? null;
+    : [...place].reverse().find(p => p.id)?.label ?? null;
   // A title row that would only repeat the section's name says nothing the rail does not (the user, 2026-11-10: "the
   // Semantic Layer has header banner.. let remove such where there is no purpose or interactity or info statements").
   // It is marked plain, and drawn only once something arrives in it — a fact, an action (`globals.css`, :has).

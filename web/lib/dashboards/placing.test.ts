@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { placeGlobalFilterIn, placeNote, type DashboardSpec } from "@/lib/dashboards/edit";
 import { checkDashboardSpec } from "@/lib/dashboards/rules";
 import { cardsDashboardSpec } from "@/lib/dashboards/start";
-import { PLACE_SIZE, cellOf, freeSpot, intoBox, type PlacedBox } from "@/lib/dashboards/placing";
+import { PLACE_SIZE, cellOf, intoBox, type PlacedBox } from "@/lib/dashboards/placing";
 
 // a dashboard of one empty section, "sec", as a dashboard made from a sheet starts
 const spec = (): DashboardSpec => cardsDashboardSpec("Ops", []);
@@ -49,21 +49,32 @@ describe("the piece made, in its box", () => {
   });
 });
 
-describe("a box set down over a piece already there", () => {
-  it("goes to the first free rows below what it would cover, in its own columns; nothing placed moves", () => {
-    const chart = { x: 1, y: 1, w: 8, h: 10 };
-    expect(freeSpot({ x: 1, y: 9, w: 4, h: 2 }, [chart])).toEqual({ x: 1, y: 11 });
-    expect(freeSpot({ x: 9, y: 3, w: 4, h: 2 }, [chart])).toEqual({ x: 9, y: 3 });           // beside it, it stays
-    expect(freeSpot({ x: 5, y: 2, w: 6, h: 8 }, [chart, { x: 9, y: 11, w: 4, h: 3 }])).toEqual({ x: 5, y: 14 });
-  });
-
-  it("draws the piece made there, and keeps every other piece where it was", () => {
+describe("a box set down over a piece already there (the 2026-12-10 audit)", () => {
+  it("is drawn where it was set down, and what it covers moves down below it — never to the canvas's end", () => {
+    // the audit's canvas: a note at columns 1–4, rows 1–3, and a chart at columns 7–12, rows 2–9; a chart's box set down
+    // at column 4, row 2 went to row 10, below both
     const before = cardsDashboardSpec("Ops", [{ card: "c1", size: "small" }]);
     const card = before.elements.sec.children[0];
-    const box: PlacedBox = { kind: "filter", section: "sec", x: 1, y: 9, w: 4, h: 2, measured: { [card]: { x: 1, y: 1, w: 8, h: 10 } } };
+    const withNote = placeNote(before, "Test of where a placed chart lands.", "sec");
+    const note = withNote.elements.sec.children.find(k => withNote.elements[k].type === "Note")!;
+    const measured = { [note]: { x: 1, y: 1, w: 4, h: 3 }, [card]: { x: 7, y: 2, w: 6, h: 8 } };
+    const box: PlacedBox = { kind: "filter", section: "sec", x: 4, y: 2, w: 6, h: 8, measured };
+    const placed = intoBox(withNote, placeGlobalFilterIn(withNote, "sec", { kind: "single" }).spec, box)!;
+    const made = placed.elements.sec.children.find(k => placed.elements[k].type === "GlobalFilter")!;
+    expect(placed.elements[made].props).toMatchObject({ x: 4, y: 2 });
+    // what it covers sits just below it; nothing shares a cell
+    expect(placed.elements[note].props).toMatchObject({ x: 1, y: 10, w: 4, h: 3 });
+    expect(placed.elements[card].props).toMatchObject({ x: 7, y: 10, w: 6, h: 8 });
+    expect(checkDashboardSpec(placed).issues).toEqual([]);
+  });
+
+  it("keeps every piece it does not cover where it was", () => {
+    const before = cardsDashboardSpec("Ops", [{ card: "c1", size: "small" }]);
+    const card = before.elements.sec.children[0];
+    const box: PlacedBox = { kind: "filter", section: "sec", x: 9, y: 3, w: 4, h: 2, measured: { [card]: { x: 1, y: 1, w: 8, h: 10 } } };
     const placed = intoBox(before, placeGlobalFilterIn(before, "sec", { kind: "single" }).spec, box)!;
     const filter = placed.elements.sec.children.find(k => placed.elements[k].type === "GlobalFilter")!;
-    expect(placed.elements[filter].props).toMatchObject({ x: 1, y: 11, w: 4, h: 2 });
+    expect(placed.elements[filter].props).toMatchObject({ x: 9, y: 3, w: 4, h: 2 });
     expect(placed.elements[card].props).toMatchObject({ x: 1, y: 1, w: 8, h: 10 });
   });
 });

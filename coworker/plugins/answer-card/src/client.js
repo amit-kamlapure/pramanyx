@@ -22,7 +22,7 @@ import { driveFilesOf } from "./drive.js";
 import { ABOUT_TO, DOES, PREFIX, STAGED, saidOf, stagedOf, turnedDown } from "./steps.js";
 import { labelOf, numericColumns } from "./chart";
 import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebButton, WebFigure, readEnvelope } from "./web.js";
-import { follow, isDeepRecord, reportFacts, reportOf } from "./report.js";
+import { follow, isDeepRecord, reportFacts, reportOf, runningStages } from "./report.js";
 import { envelopeOf, partsOf, sectionsOf } from "./envelope.js";
 import { connectionOf } from "./connection.js";
 import { assumptionWords, figureWords, resultWords, whatIfOf, workedAt } from "./whatif.js";
@@ -357,6 +357,84 @@ function AnswerNow({ question, investigation = "" }) {
     state && state !== "asking" ? h("span", { style: { color: "#c2410c" } }, state) : null);
 }
 
+/**
+ * A DEEP RUN, WHILE IT RUNS (the deep-analysis audit, 2026-12-10). The coworker drew "Asking: <question>" for the whole of
+ * a ten-minute run, and its "Wrap up and answer" sat with the work, folded under "Show the work". This is the run as the
+ * Data Canvas shows one: how long it has run, each stage it has done in the platform's words, and the wrap-up — in the
+ * conversation itself, under the running line, not in the work. The run is the person's own running analysis of this
+ * question (or the one named), read every few seconds through this coworker's door until it lands; a question that was
+ * not taken to a deep analysis finds none, and shows nothing.
+ */
+export function LiveDeep({ question, investigation = "" }) {
+  const [run, setRun] = useState(null);
+  useEffect(() => {
+    let live = true;
+    let timer = null;
+    let id = String(investigation || "");
+    const asked = String(question || "").trim();
+    const tick = async () => {
+      try {
+        if (!id && asked) {
+          const listed = await fetch("/pramanyx/investigations?mine=1&limit=20", { headers: { accept: "application/json" } });
+          const rows = listed.ok ? await listed.json() : [];
+          const found = (Array.isArray(rows) ? rows : []).find((r) => ["running", "pending", "started"].includes(String(r.status))
+            && String(r.kind || "investigation") === "investigation" && String(r.question || "").trim() === asked);
+          id = found ? String(found.id) : "";
+        }
+        if (id) {
+          const read = await fetch(`/pramanyx/investigations/${encodeURIComponent(id)}`, { headers: { accept: "application/json" } });
+          const got = read.ok ? runningStages(await read.json()) : null;
+          if (!live) return;
+          setRun(got);
+          if (read.ok && !got) return;                 // it landed: its report is the card at the end of the turn
+        }
+      } catch { /* read again */ }
+      if (live) timer = setTimeout(() => { void tick(); }, 4000);
+    };
+    void tick();
+    return () => { live = false; if (timer !== null) clearTimeout(timer); };
+  }, [question, investigation]);
+  const place = useRunningPlace();
+  if (!run) return null;
+  const panel = h("div", { "data-pramanyx-live-deep": "", style: { display: "flex", flexDirection: "column", gap: 6, padding: "8px 0 10px", fontSize: 13 } },
+    h("div", { style: { fontWeight: 600 } }, run.queued ? "A deep analysis, waiting for a free slot" : "Running a deep analysis",
+      run.ran ? h("span", { style: { ...quiet, fontWeight: 400 } }, ` · ${run.ran}`) : null),
+    run.stages.length ? h("ol", { "aria-label": "Its stages so far", style: { margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 2 } },
+      run.stages.map((stage, i) => h("li", { key: i, style: quiet }, stage))) : null,
+    h("div", { style: { display: "flex", alignItems: "center", gap: 8, ...quiet } },
+      h("span", { className: "pramanyx-step-busy", "aria-hidden": "true" }),
+      run.queued ? "It starts by itself as a slot frees." : run.stages.length ? "Working on the next stage…" : "Reading the question…"),
+    h(AnswerNow, { question, investigation: run.id }));
+  // only there: with no running line the turn has ended, and the run's card at the end of the turn says it
+  return place ? createPortal(panel, place) : null;
+}
+
+/** The place in the conversation under the shell's running line — outside the turn's work, which stays folded — kept
+ *  for as long as the run is: put back if the shell draws the line again, taken away when it goes. */
+function useRunningPlace() {
+  const [place, setPlace] = useState(null);
+  useEffect(() => {
+    let host = null;
+    const tend = () => {
+      const running = document.querySelector("[data-chat-running]:not([data-holding])");
+      if (!running) {
+        if (host) { host.remove(); host = null; setPlace(null); }
+        return;
+      }
+      if (host && host.isConnected && host.previousElementSibling === running) return;
+      host = host || document.createElement("div");
+      host.setAttribute("data-pramanyx-live-place", "");
+      running.insertAdjacentElement("afterend", host);
+      setPlace(host);
+    };
+    const watch = new MutationObserver(tend);
+    watch.observe(document.body, { childList: true, subtree: true });
+    tend();
+    return () => { watch.disconnect(); host?.remove(); };
+  }, []);
+  return place;
+}
+
 /** What an analysis answered early says, under it. */
 function AnsweredEarly({ text }) {
   let got = null;
@@ -374,11 +452,12 @@ function stillGoing(block) {
 }
 
 const DeepAnalysisCard = inTail(
-  // offered while the call runs, and after it while the run it handed on goes on in the platform (2026-12-10: past five
-  // minutes the row said "Read an earlier analysis" and nothing in the conversation could wrap the run up)
+  // while the call runs, the run's stages and its wrap-up, in the conversation under the running line (`LiveDeep`); after
+  // it, while the run it handed on goes on in the platform, its card at the end of the turn offers the wrap-up (2026-12-10:
+  // past five minutes the row said "Read an earlier analysis" and nothing in the conversation could wrap the run up)
   (props) => h("div", null, h(ToolStep, props),
-    props.phase !== "result" ? h(AnswerNow, { question: argsOf(props.block).question })
-      : stillGoing(props.block) ? h(AnswerNow, { question: argsOf(props.block).question, investigation: stillGoing(props.block) })
+    props.phase !== "result" ? h(LiveDeep, { question: argsOf(props.block).question })
+      : stillGoing(props.block) ? h(LiveDeep, { question: argsOf(props.block).question, investigation: stillGoing(props.block) })
       : null),
   (props) => (props.phase === "result" && !props.block?.isError
     ? h(DeepReport, { text: resultText(props.block), asked: argsOf(props.block).question })
@@ -387,7 +466,10 @@ const DeepAnalysisCard = inTail(
 /** An earlier analysis read back (`get_investigation`) — the run a deep analysis handed over while it went on — drawn
  *  as its report once it is one, so a run that outlasted the call ends where every deep analysis ends. */
 const EarlierAnalysisCard = inTail(
-  (props) => h(ToolStep, props),
+  // reading a run that goes on waits for it: its stages and wrap-up show while the read waits, as the run's own call's do
+  (props) => h("div", null, h(ToolStep, props),
+    props.phase !== "result" && argsOf(props.block).investigation_id
+      ? h(LiveDeep, { question: "", investigation: argsOf(props.block).investigation_id }) : null),
   (props) => (props.phase === "result" && !props.block?.isError && isDeepRecord(reportOf(resultText(props.block)))
     ? h(DeepReport, { text: resultText(props.block), asked: "" })
     : null));
@@ -604,7 +686,10 @@ function inTail(Step, Whole) {
   };
 }
 
-const AnswerCard = inTail((props) => h(AnswerStep, props), (props) => h(Card, props));
+// an `ask` the platform takes to a deep analysis runs as one: its stages and wrap-up show while it runs (`LiveDeep`; a
+// question answered directly finds no deep run, and shows nothing more than its row)
+const AnswerCard = inTail((props) => h("div", null, h(AnswerStep, props),
+  props.phase !== "result" ? h(LiveDeep, { question: argsOf(props.block).question }) : null), (props) => h(Card, props));
 
 /**
  * AN EMAIL, DRAFTED HERE AND SENT BY THE PERSON (2026-11-15). The agent's `draft_email` hands back words; this is

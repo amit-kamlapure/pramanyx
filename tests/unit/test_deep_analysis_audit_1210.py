@@ -262,6 +262,32 @@ def test_a_stopped_runs_report_is_its_record_and_is_drawn_on_reopening():
     assert turn["deep_report"]["answered_early"].startswith("Stopped before it finished: It ran out of time")
 
 
+def test_a_run_that_stopped_before_its_report_was_written_reopens_on_the_stages_it_kept():
+    """Run 73eef705 (2026-12-10) stopped on a provider's 429 before stopped reports were written: it kept its eight stages
+    as a partial record, and reopened — from Agent runs, and after a reload — as the library's retry transcript alone."""
+    from pramanyx.db import history
+    from pramanyx.routers.investigations import _turn_to_ui_messages
+    dump = ("Stopped before answering (9 model calls, 7 queries): <failed_attempts> <generation number=\"1\"> <exception> "
+            "Error code: 429 - {'status': 429, 'title': 'Too Many Requests'} </exception> <completion> None </completion> "
+            "</generation> </failed_attempts> <last_exception> Error code: 429 - {'status': 429, 'title': 'Too Many "
+            "Requests'} </last_exception> It had finished 2 stages (Question Intake, Return rate by category): 1 "
+            "statement ran, 1 returned rows. They are kept on this run's Activity; no report was written.")
+    inv = history.create_investigation("Our return rate in Jeans looks high.", "conn-stop", session_id="sess-kept-1210")
+    history.fail_investigation(inv, "failed", dump, partial={"_report_type": "investigate", "phases": _stages()})
+    (turn,) = [t for t in history.get_session_turns("sess-kept-1210") if t["id"] == inv]
+    assert turn["deep_report"] is None and turn["stopped_stages"], "the stages are its record, kept as they were"
+    _q, answer = _turn_to_ui_messages(turn)
+    (report,) = [p["data"]["answer_report"] for p in answer["parts"] if p["type"] == "data-answer_report"]
+    assert report["answered_early"] == ("Stopped before it finished: Error code: 429 - {'status': 429, 'title': 'Too "
+                                        "Many Requests'}. This report is what its 1 finished stage found; no conclusion "
+                                        "was written.")
+    assert [p["phase_id"] for p in report["phases"]] == ["intake", "adhoc_1"]
+    (error,) = [p["data"]["message"] for p in answer["parts"] if p["type"] == "data-error"]
+    assert "<failed_attempts>" not in error and error.startswith(
+        "This deep analysis ended as failed: Stopped before answering (9 model calls, 7 queries): Error code: 429")
+    assert error.endswith("no report was written.")
+
+
 # ── what an answer read, said by its tables ───────────────────────────────────────────────────────────────────────
 
 def test_a_warehouse_statement_names_the_tables_it_read_never_its_steps():
@@ -325,3 +351,92 @@ def test_the_whole_said_as_the_whole_stands_beside_a_named_row():
                  ["Rest", "725383.37", "590556.71", "134826.66", "22.83", "76.80"]]}]}]}
     assert reconcile_with_tables(r) == []
     assert r["phases"][0]["findings"][0]["interpretation"] == text
+
+
+# ── a claim that something is absent, read against the report's own tables (run 2a0e1d72) ──────────────────────────
+
+def test_a_breakdown_said_to_be_absent_that_a_table_holds_is_dropped_and_said():
+    """Run 2a0e1d72, word for word: "Traffic source breakdown not available in evidence" over a table of the traffic
+    sources' revenue in both quarters; "other categories not reported in evidence" after a semicolon; and a data gap
+    the same table fills."""
+    r = _report(summary="By age band, 45-54 grew most. By product category, Jeans grew 32.4%; other age bands not "
+                        "reported in evidence. Traffic source breakdown not available in evidence.")
+    r["data_gaps"] = ["Traffic source revenue breakdown by quarter not provided in evidence.",
+                      "New versus returning customer split is not available."]
+    fixes = reconcile_with_tables(r)
+    summary = r["executive_summary"]
+    assert summary.startswith("By age band, 45-54 grew most. By product category, Jeans grew 32.4%. Dropped as untrue "
+                              "against its own tables: ")
+    assert "“Traffic source breakdown not available in evidence” — its table by traffic source holds 35 rows" in summary
+    assert "“other age bands not reported in evidence” — its table by age band holds 35 rows" in summary
+    assert r["data_gaps"] == ["New versus returning customer split is not available."], "a gap no table fills stays"
+    assert sorted(x["where"] for x in fixes) == ["data_gaps[0]", "executive_summary", "executive_summary"]
+    assert all(x["now"] == "" for x in fixes)
+
+
+def test_an_absence_no_table_fills_stays_said():
+    """What the tables do not hold is still said: a new-versus-returning split, transaction counts, a channel the
+    table does not break down by."""
+    words = ("New versus returning customer split is not available. The data does not contain transaction counts or "
+             "average order values. Campaign breakdown not available in evidence.")
+    r = _report(interpretation=words)
+    assert reconcile_with_tables(r) == []
+    assert r["phases"][0]["findings"][1]["interpretation"] == words
+
+
+def test_a_finding_that_says_its_own_breakdown_is_missing_loses_the_clause_and_says_so():
+    r = _report(interpretation="Search led every band; the evidence does not include a traffic source split.")
+    reconcile_with_tables(r)
+    f = r["phases"][0]["findings"][1]
+    assert f["interpretation"] == "Search led every band."
+    assert "Dropped as untrue against its own tables: “the evidence does not include a traffic source split”" \
+        in f["trust_caveat"]
+
+
+# ── "Dates used" on an answer that sets two periods against each other ──────────────────────────────────────────────
+
+def test_an_answer_comparing_two_periods_states_both():
+    """The coworker's "Our return rate in Jeans looks high — vs other categories and last year" compared 2026 with 2025
+    and every card read "Dates used: 1 January 2025 to 31 December 2025" (2026-12-10)."""
+    from datetime import datetime, timezone
+    from pramanyx.kernel import clock as C
+    now = datetime(2026, 12, 10, 6, 0, tzinfo=timezone.utc)
+    jeans = C.period_read("Our return rate in Jeans looks high — vs other categories and last year; why?",
+                          "Asia/Calcutta", now)
+    assert jeans["said"] == ("Dates used: 1 January 2026 to 10 December 2026, compared with 1 January 2025 to "
+                             "31 December 2025 — counted from today, 10 December 2026, on the Asia/Calcutta clock.")
+    assert (jeans["start"], jeans["compared_start"], jeans["compared_end"]) == ("2026-01-01", "2025-01-01", "2025-12-31")
+    both = C.period_read("How did revenue this year compare with last year?", "Asia/Calcutta", now)
+    assert both["said"].startswith("Dates used: 1 January 2026 to 10 December 2026, compared with 1 January 2025")
+    before = C.period_read("orders last month compared with the month before", "Asia/Calcutta", now)
+    assert before["said"].startswith("Dates used: 1 November 2026 to 30 November 2026, compared with 1 October 2026 to "
+                                     "31 October 2026 —")
+    # one period, nothing set against it: one period said, as before
+    for q, said in (("orders by status last month", "Dates used: 1 November 2026 to 30 November 2026 —"),
+                    ("sales over last year", "Dates used: 1 January 2025 to 31 December 2025 —"),
+                    ("Why did revenue change last quarter?", "Dates used: 1 July 2026 to 30 September 2026 —")):
+        got = C.period_read(q, "Asia/Calcutta", now)
+        assert got["said"].startswith(said) and "compared" not in got["said"] and "compared_start" not in got, q
+
+
+# ── a running deep run's stages, for the coworker to draw ───────────────────────────────────────────────────────────
+
+def test_a_running_runs_progress_lists_its_stages_in_words(monkeypatch):
+    """The coworker drew "Asking: <question>" for the whole of a deep run (2026-12-10): a running run's progress now
+    carries each step it has taken, in words."""
+    from types import SimpleNamespace
+    from pramanyx.kernel import ledger
+    from pramanyx.routers import investigations as inv
+
+    events = [
+        {"name": "baseline", "ok": True, "row_count": None, "payload": {"tool": "baseline", "ok": True}},
+        {"name": "run_sql", "ok": True, "row_count": 26, "payload": {"tool": "run_sql", "ok": True}},
+        {"name": "run_sql", "ok": False, "row_count": None, "payload": {"tool": "run_sql", "ok": False}},
+        {"name": "decompose", "ok": True, "row_count": 5, "payload": {"tool": "decompose", "ok": True}},
+    ]
+    monkeypatch.setattr(ledger.Ledger, "default", classmethod(lambda cls: SimpleNamespace(
+        session_events=lambda **kw: events)))
+    got = inv._progress_of({"id": "r1", "trace_id": "t1", "started_at": ""})
+    assert got["steps"] == 4 and got["last_step"] == "decompose"
+    assert got["stages"] == ["Set the baseline and looked for anomalies", "Ran a query · 26 rows",
+                             "Ran a query — it did not work", "Broke the metric into its drivers"]

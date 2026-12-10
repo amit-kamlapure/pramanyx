@@ -1090,6 +1090,10 @@ def _shaped_turns(rows) -> list[dict]:
             # present-and-empty so every existing consumer is type-stable.
             # the stages a stopped run kept (`fail_investigation`'s ``partial``) are its record, not a report
             d["deep_report"] = report if isinstance(report, dict) and report and not report.get("partial") else None
+            # …and they are what the run can still show: a run that stopped before its stopped report was written
+            # (`analyst.stopped_report`, 2026-12-10) reopens on them (`routers/investigations._turn_to_ui_messages`)
+            if isinstance(report, dict) and report.get("partial") and report.get("phases"):
+                d["stopped_stages"] = report["phases"]
             d["sql"] = ""
             d["columns"], d["rows"] = [], []
             d["chart_type"] = "auto"

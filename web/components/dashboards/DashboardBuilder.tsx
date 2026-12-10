@@ -24,7 +24,7 @@ import { CanvasScale } from "@/components/dashboards/cellBox";
 import type { DashboardHandle, ReadState } from "@/components/dashboards/ComposedDashboard";
 import { PlacementShown, type PlacementView } from "@/components/dashboards/placementView";
 import {
-  CARRIED_TYPE, PLACE_SIZE, PLACE_WORDS, carriedNow, carry, cellOf, freeSpot, measureSection, type Carried, type PlaceKind, type PlacedBox,
+  CARRIED_TYPE, PLACE_SIZE, PLACE_WORDS, carriedNow, carry, cellOf, measureSection, type Carried, type PlaceKind, type PlacedBox,
 } from "@/lib/dashboards/placing";
 import { PiecePalette } from "@/components/dashboards/PiecePalette";
 import { DataView, OpenDatasetContext } from "@/components/dashboards/Datasets";
@@ -304,9 +304,9 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
       const first = sectionsOf(spec).find(sec => (spec.elements[sec.key]?.children ?? []).every(k => spec.elements[k]?.type !== "Section"));
       return first ? { el: null, ghost: { section: first.key, x: 1, y: 1, ...size, kind } } : null;
     }
-    const cell = cellOf(best.getBoundingClientRect(), best.offsetWidth, cx, cy, size);
-    // over a piece already there, the box shows — and goes — in the first free rows below it: nothing placed moves
-    const { x, y } = freeSpot({ ...cell, ...size }, Object.values(measureSection(best)));
+    // the box shows — and goes — in the cell under the pointer; what stands there moves down below it once a piece is made
+    // in it (`placing.intoBox`), as a piece moved there by hand pushes (the 2026-12-10 audit: column 4, row 2 went to row 10)
+    const { x, y } = cellOf(best.getBoundingClientRect(), best.offsetWidth, cx, cy, size);
     return { el: best, ghost: { section, x, y, ...size, kind } };
   };
   // a piece dragged in from the palette or the toolbar: its box follows the pointer over the canvas and is set down where it
@@ -321,8 +321,9 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
   };
   const pickUp = (c: Carried) => { carry(c); placing?.onArm?.(c.kind); };
   // the keyboard's way to the same place (the unslop audit, 2026-12-04: a box could be set down only by a pointer): the
-  // layer takes focus while a box is carried, the box starts at the first free spot of the first section, the arrows move
-  // it a grid cell at a time — past a placed piece as the pointer's box does, never onto it — and Enter sets it down
+  // layer takes focus while a box is carried, the box starts at the first cell of the first section, the arrows move it a
+  // grid cell at a time — onto a placed piece as the pointer's box goes, which then moves down below it — and Enter sets
+  // it down
   const sectionGrid = (key: string) => page.current?.querySelector<HTMLElement>(`section[data-key="${CSS.escape(key)}"] > [data-columns]`) ?? null;
   const keyGhost = (): NonNullable<PlacementView["ghost"]> | null => {
     if (ghost) return ghost;
@@ -339,10 +340,7 @@ export function DashboardBuilder({ spec, onChange, cardTitle, bar, tools, words,
       const [dx, dy] = step[e.key];
       const x = Math.min(Math.max(1, at.x + dx), GRID.columns - Math.min(at.w, GRID.columns) + 1);
       const y = Math.max(1, at.y + dy);
-      const el = sectionGrid(at.section);
-      // moving up into a piece goes above it no further than the rows above it allow; down, past it
-      const spot = el ? freeSpot({ x, y, w: at.w, h: at.h }, Object.values(measureSection(el))) : { x, y };
-      setGhost({ ...at, x: spot.x, y: dy < 0 && spot.y > at.y ? at.y : spot.y });
+      setGhost({ ...at, x, y });
       return;
     }
     if (e.key === "Enter" || e.key === " ") {

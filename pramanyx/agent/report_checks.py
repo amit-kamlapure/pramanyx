@@ -1151,11 +1151,111 @@ def _said_fixes(fixes: list[dict]) -> str:
     return "Corrected against its own table: " + "; ".join(parts) + more + "."
 
 
+# ── a claim that something is absent, read against the report's own tables ─────────────────────────────────────────
+#: Words that say a thing is not there: "not available in evidence", "not reported", "incomplete", "missing".
+_ABSENT_AFTER = re.compile(
+    r"\s*(?:\b(?:is|are|was|were)\s+)?(?:\b(?:not|n't)\s+(?:available|reported|provided|included|present|shown|given|"
+    r"visible|broken\s+down|in\s+(?:the\s+)?evidence)\b|\bunavailable\b|\bincomplete\b|\bmissing\b|\babsent\b)", re.I)
+#: The same said the other way round: "the evidence does not include a traffic-source split", "no channel breakdown".
+_ABSENT_BEFORE = re.compile(r"\b(?:(?:does|do|did)\s+not|doesn't|don't|didn't)\s+(?:contain|include|have|show|report|"
+                            r"break\s+down)\s+(?P<subj>[^.;,]+)|\bno\s+(?P<subj2>[\w\s&-]+?)\s+(?:is|are|was|were)?\s*"
+                            r"(?:available|reported|provided|given)\b", re.I)
+#: Words that name the KIND of thing said to be absent, not the thing: "breakdown", "split", the periods every deep
+#: run's tables compare.
+_GENERIC = frozenset("""a an the and or of by for per in on to its their this that these those other any all each
+    breakdown breakdowns split splits data detail details figure figures number numbers information info evidence
+    result results segment segments level levels view views table tables dimension dimensions revenue-level
+    quarter quarters quarterly month months monthly year years yearly week weeks weekly day days daily period periods
+    q1 q2 q3 q4 visible only also further""".split())
+
+
+def _stem(word: str) -> str:
+    w = word.lower()
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
+def _words(text: str) -> set[str]:
+    return {_stem(w) for w in re.findall(r"[A-Za-z][A-Za-z0-9]*", str(text).replace("_", " "))}
+
+
+def _holder(subject: str, tables: list[_Table]) -> Optional[str]:
+    """The report's own table that holds what ``subject`` names, said as the reader would — or None. A table holds it
+    when every word of the subject is a word of its columns or labels, at least one of them a column it breaks down by
+    (a text column) or one of its labels, over two or more rows. A thing no single table names stays said."""
+    want = {w for w in _words(subject) if w not in _GENERIC and len(w) > 1}
+    if not want:
+        return None
+    for t in tables:
+        if len(t.rows) < 2:
+            continue
+        cols = set().union(*(_words(c) for c in t.columns))
+        dims = set().union(*(_words(t.columns[i]) for i in t.text)) if t.text else set()
+        # a label is a short name ("Search", "35-44"), never a sentence a table of notes holds
+        labels = set().union(*(_words(x) for i in t.text for x in t.text[i] if len(x.split()) <= 5)) if t.text else set()
+        if want <= (cols | labels) and want & (dims | labels):
+            by = next((t.columns[i] for i in t.text if want & _words(t.columns[i])), None) or next(iter(t.text.values()), None)
+            name = str(by).replace("_", " ") if isinstance(by, str) else "its labels"
+            return f"its table by {name} holds {len(t.rows)} rows"
+    return None
+
+
+def _absence_claims(text: str, tables: list[_Table]) -> tuple[str, list[dict]]:
+    """``text`` without each clause that says a thing is absent which the report's own tables hold, and what was
+    dropped. A sentence goes whole; a clause after a semicolon goes alone, its sentence kept."""
+    if not text or not tables:
+        return text, []
+    dropped: list[dict] = []
+    out: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])(\s+)", text):
+        if not sentence.strip():
+            out.append(sentence)
+            continue
+        clauses = re.split(r"(;\s*)", sentence)
+        kept: list[str] = []
+        for c in clauses:
+            if re.fullmatch(r";\s*", c):
+                kept.append(c)
+                continue
+            subject = None
+            m = _ABSENT_AFTER.search(c)
+            if m:
+                subject = c[:m.start()].rsplit(",", 1)[-1]          # "By channel, Search grew" — the words after it
+            b = _ABSENT_BEFORE.search(c)
+            holds = (_holder(subject, tables) if subject else None) or \
+                (_holder(b.group("subj") or b.group("subj2") or "", tables) if b else None)
+            if holds:
+                dropped.append({"was": c.strip().rstrip(".;"), "now": "", "rows": holds})
+                if kept and re.fullmatch(r";\s*", kept[-1]):
+                    kept.pop()                     # "…share; other categories not reported" keeps "…share"
+                continue
+            kept.append(c)
+        body = "".join(kept).strip()
+        if body and not re.search(r"[.!?]$", body) and re.search(r"[.!?]\s*$", sentence):
+            body += sentence.rstrip()[-1]
+        if body:
+            out.append(body if not sentence[:1].isspace() else sentence[: len(sentence) - len(sentence.lstrip())] + body)
+        elif out and not out[-1].strip():
+            out.pop()                              # the space before a sentence that went
+    return "".join(out).strip(), dropped
+
+
+def _said_dropped(dropped: list[dict]) -> str:
+    parts = [f"“{d['was']}” — {d['rows']}" for d in dropped[:4]]
+    more = f" (and {len(dropped) - 4} more)" if len(dropped) > 4 else ""
+    return "Dropped as untrue against its own tables: " + "; ".join(parts) + more + "."
+
+
 def reconcile_with_tables(report: dict) -> list[dict]:
     """Read every figure a deep report states in prose against the report's OWN result tables, and rewrite each one
     the named rows contradict — the finding's claim, interpretation and key figures, each stage's summary, the headline
     and both summaries. A correction is said where it was made (the finding's caveat, or a line under the summary),
-    never silent. Returns the corrections, ``{"where", "was", "now", "rows"}``."""
+    never silent. A clause that says a thing is absent — "Traffic source breakdown not available in evidence" — which
+    one of those tables holds is dropped, and said the same way (``now`` empty). Returns the corrections,
+    ``{"where", "was", "now", "rows"}``."""
     tables = _tables_of(report)
     if not tables:
         return []
@@ -1182,25 +1282,51 @@ def reconcile_with_tables(report: dict) -> list[dict]:
                         if fixed:
                             k[field] = new.split(": ", 1)[1] if ": " in new else k[field]
                             own += [{**x, "where": f"phases[{p_i}].findings[{f_i}].key_numbers.{field}"} for x in fixed]
-            if own:
-                note = _said_fixes(own)
+            gone: list[dict] = []
+            for field in ("claim", "interpretation"):
+                if isinstance(f.get(field), str):
+                    f[field], dropped = _absence_claims(f[field], tables)
+                    gone += [{**x, "where": f"phases[{p_i}].findings[{f_i}].{field}"} for x in dropped]
+            if own or gone:
+                note = " ".join(n for n in (_said_fixes(own) if own else "", _said_dropped(gone) if gone else "") if n)
                 f["trust_caveat"] = (str(f.get("trust_caveat") or "").rstrip() + " " + note).strip()
-                done += own
+                done += own + gone
         if isinstance(phase.get("summary"), str):
             phase["summary"], fixed = _check_text(phase["summary"], tables)
             phase_fixes += [{**x, "where": f"phases[{p_i}].summary"} for x in fixed]
             if fixed:
                 phase["summary"] = phase["summary"].rstrip() + " " + _said_fixes(fixed)
+            phase["summary"], dropped = _absence_claims(phase["summary"], tables)
+            phase_fixes += [{**x, "where": f"phases[{p_i}].summary"} for x in dropped]
+            if dropped:
+                phase["summary"] = (phase["summary"].rstrip() + " " + _said_dropped(dropped)).strip()
         done += phase_fixes
     head: list[dict] = []
+    head_gone: list[dict] = []
     for field in ("headline", "executive_summary", "closing_summary"):
         if isinstance(report.get(field), str):
             report[field], fixed = _check_text(report[field], tables)
             head += [{**x, "where": field} for x in fixed]
-    if head:
+            report[field], dropped = _absence_claims(report[field], tables)
+            head_gone += [{**x, "where": field} for x in dropped]
+    # a gap the report lists that its own tables fill is no gap (run 2a0e1d72: "Traffic source revenue breakdown by
+    # quarter not provided in evidence" over a table of the five traffic sources' revenue in both quarters)
+    for key in ("data_gaps", "gaps"):
+        if isinstance(report.get(key), list):
+            kept = []
+            for g_i, gap in enumerate(report[key]):
+                if isinstance(gap, str):
+                    left, dropped = _absence_claims(gap, tables)
+                    if dropped and not left.strip():
+                        head_gone += [{**x, "where": f"{key}[{g_i}]"} for x in dropped]
+                        continue
+                kept.append(gap)
+            report[key] = kept
+    if head or head_gone:
         summary = str(report.get("executive_summary") or "").rstrip()
-        report["executive_summary"] = (summary + ("\n\n" if "\n" in summary else " ") + _said_fixes(head)).strip()
-        done += head
+        note = " ".join(n for n in (_said_fixes(head) if head else "", _said_dropped(head_gone) if head_gone else "") if n)
+        report["executive_summary"] = (summary + ("\n\n" if "\n" in summary else " ") + note).strip()
+        done += head + head_gone
     if done:
         report["corrected_against_tables"] = done
     return done

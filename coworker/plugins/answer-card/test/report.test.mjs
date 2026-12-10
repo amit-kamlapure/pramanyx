@@ -180,3 +180,14 @@ test("a run handed the analysis already under way reads on as that run; one nami
   assert.equal(facts.stopped, false, "never drawn as stopped");
   assert.match(facts.why, /already being analysed/);
 });
+
+test("a running deep run's card lists the stages it has done, in the platform's words", async () => {
+  const { runningStages } = await import("../src/report.js");
+  const got = runningStages({ id: "r1", status: "running", progress: { steps: 2, running_for_s: 185,
+    stages: ["Set the baseline and looked for anomalies", "Ran a query · 26 rows", ""] } });
+  assert.deepEqual(got, { id: "r1", stages: ["Set the baseline and looked for anomalies", "Ran a query · 26 rows"],
+                          ran: "3m 05s", queued: false });
+  assert.equal(runningStages({ id: "r1", status: "complete", progress: {} }), null, "a run that landed is its report");
+  assert.deepEqual(runningStages({ id: "r2", status: "running", progress: { queued: true } }),
+                   { id: "r2", stages: [], ran: "", queued: true });
+});

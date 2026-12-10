@@ -291,45 +291,117 @@ def names_a_relative_period(question: str) -> bool:
 _LAST_N = re.compile(r"\b(?:last|past|previous|prior|trailing)\s+(\d{1,3})\s+(day|week|month)s?\b", re.I)
 
 
-def period_named(question: str, clock: str = "", now: Optional[datetime] = None) -> Optional[tuple[date, date]]:
-    """The period a question names, as days ``[start, end)`` on the person's clock — the same reading the answer's prompt
-    is given (`clock_line`) — or None when it names none this can read. The last N days, weeks or months end yesterday;
-    yesterday, today, this and last week, month and year are `periods`'."""
+def _spans_named(question: str, clock: str = "", now: Optional[datetime] = None) -> list[tuple[int, str, tuple[date, date],
+                                                                                         tuple[date, date] | None, tuple[date, date] | None]]:
+    """Every relative period the question names, in the order it names them: ``(where, what, span, the same period
+    before it, the same period running now)`` — each span days ``[start, end)``. The last N days, weeks or months end
+    yesterday; yesterday, today, this and last week, month, quarter and year are `periods`'."""
     q = (question or "").lower()
     p = periods(clock, now)
     day = timedelta(days=1)
-    m = _LAST_N.search(q)
-    if m:
+    out: list = []
+    taken: list[tuple[int, int]] = []
+
+    def add(m: "re.Match", what: str, span, before, running) -> None:
+        if any(a < m.end() and m.start() < b for a, b in taken):
+            return                                   # "last month" inside "the last 3 months" is not a second period
+        taken.append((m.start(), m.end()))
+        out.append((m.start(), what, span, before, running))
+
+    for m in _LAST_N.finditer(q):
         n, unit = int(m.group(1)), m.group(2).lower()
-        days = n * {"day": 1, "week": 7, "month": 30}[unit] if unit != "month" else None
-        if days is not None:
-            return p.yesterday - timedelta(days=days - 1), p.today
+        if unit != "month":
+            days = n * {"day": 1, "week": 7}[unit]
+            span = (p.yesterday - timedelta(days=days - 1), p.today)
+            add(m, "last_n", span, (span[0] - timedelta(days=days), span[0]), None)
+            continue
         y, mo = p.today.year, p.today.month - n                 # the last N whole calendar months, this one unfinished
         while mo <= 0:
             mo += 12
             y -= 1
-        return date(y, mo, 1), p.this_month_start
+        first = date(y, mo, 1)
+        add(m, "last_n", (first, p.this_month_start), (_months_back(first, n), first), None)
     # "over the last year", "in the past year": the year to yesterday, as the last N days are — not the calendar year
     # before this one, which "last year" alone names (theLook, 2026-11-27: "What stands out in our sales over the last
     # year?" was read as 2025 at every door, and the plain model beside them read the twelve months to date)
-    if re.search(r"\b(?:over|in|during|across|for|within|through)\s+the\s+(?:last|past)\s+year\b|\bthe\s+past\s+year\b", q):
-        return p.yesterday - timedelta(days=364), p.today
-    fy = re.search(r"\b(this|current|last|previous|prior)\s+fiscal\s+year\b|\bfiscal\s+year\s+to\s+date\b|\bfytd\b", q)
-    if fy:
+    for m in re.finditer(r"\b(?:over|in|during|across|for|within|through)\s+the\s+(?:last|past)\s+year\b|\bthe\s+past\s+year\b", q):
+        span = (p.yesterday - timedelta(days=364), p.today)
+        add(m, "past_year", span, (span[0] - timedelta(days=365), span[0]), None)
+    for m in re.finditer(r"\b(this|current|last|previous|prior)\s+fiscal\s+year\b|\bfiscal\s+year\s+to\s+date\b|\bfytd\b", q):
         this, last = fiscal_years(p.today, fiscal_start())
-        if fy.group(1) in ("last", "previous", "prior"):
-            return last
-        return this[0], p.today + day
-    for words, span in (("yesterday", (p.yesterday, p.today)), ("today", (p.today, p.today + day)),
-                        ("last week", (p.last_week[0], p.last_week[1] + day)), ("this week", (p.this_week_start, p.today + day)),
-                        ("last month", (p.last_month[0], p.last_month[1] + day)),
-                        ("this month", (p.this_month_start, p.today + day)),
-                        ("last quarter", (p.last_quarter[0], p.last_quarter[1] + day)),
-                        ("previous quarter", (p.last_quarter[0], p.last_quarter[1] + day)),
-                        ("this quarter", (p.this_quarter_start, p.today + day)),
-                        ("last year", (p.last_year[0], p.last_year[1] + day)), ("this year", (p.this_year_start, p.today + day))):
-        if re.search(rf"\b{words}\b", q):
-            return span
+        if m.group(1) in ("last", "previous", "prior"):
+            before = (date(last[0].year - 1, last[0].month, 1), last[0])
+            add(m, "fiscal_last", last, before, (this[0], p.today + day))
+        else:
+            add(m, "fiscal_this", (this[0], p.today + day), last, None)
+    last_q, before_q = (p.last_quarter[0], p.last_quarter[1] + day), (p.quarter_before_last[0], p.quarter_before_last[1] + day)
+    week_before = (p.last_week[0] - timedelta(days=7), p.last_week[0])
+    month_before = (_months_back(p.last_month[0], 1), p.last_month[0])
+    year_before = (date(p.today.year - 2, 1, 1), date(p.today.year - 1, 1, 1))
+    for words, span, before, running in (
+            ("yesterday", (p.yesterday, p.today), (p.yesterday - day, p.yesterday), (p.today, p.today + day)),
+            ("today", (p.today, p.today + day), (p.yesterday, p.today), None),
+            ("last week", (p.last_week[0], p.last_week[1] + day), week_before, (p.this_week_start, p.today + day)),
+            ("this week", (p.this_week_start, p.today + day), (p.last_week[0], p.last_week[1] + day), None),
+            ("last month", (p.last_month[0], p.last_month[1] + day), month_before, (p.this_month_start, p.today + day)),
+            ("this month", (p.this_month_start, p.today + day), (p.last_month[0], p.last_month[1] + day), None),
+            ("last quarter", last_q, before_q, (p.this_quarter_start, p.today + day)),
+            ("previous quarter", last_q, before_q, (p.this_quarter_start, p.today + day)),
+            ("this quarter", (p.this_quarter_start, p.today + day), last_q, None),
+            ("last year", (p.last_year[0], p.last_year[1] + day), year_before, (p.this_year_start, p.today + day)),
+            ("this year", (p.this_year_start, p.today + day), (p.last_year[0], p.last_year[1] + day), None)):
+        for m in re.finditer(rf"\b{words}\b", q):
+            add(m, words, span, before, running)
+    return sorted(out, key=lambda x: x[0])
+
+
+def period_named(question: str, clock: str = "", now: Optional[datetime] = None) -> Optional[tuple[date, date]]:
+    """The period a question names, as days ``[start, end)`` on the person's clock — the same reading the answer's prompt
+    is given (`clock_line`) — or None when it names none this can read. The last N days, weeks or months end yesterday;
+    yesterday, today, this and last week, month and year are `periods`'."""
+    named = _spans_named(question, clock, now)
+    if not named:
+        return None
+    # the first the question names, in the order this always read them: the last N first, then the year to date, the
+    # fiscal year, then the calendar words
+    first_kinds = ("last_n", "past_year", "fiscal_last", "fiscal_this")
+    for what in first_kinds:
+        hit = next((x for x in named if x[1] == what), None)
+        if hit:
+            return hit[2]
+    calendar = ("yesterday", "today", "last week", "this week", "last month", "this month", "last quarter",
+                "previous quarter", "this quarter", "last year", "this year")
+    return min((x for x in named), key=lambda x: calendar.index(x[1]) if x[1] in calendar else 99)[2]
+
+
+#: Words that set one period against another: "vs last year", "compared with last month", "higher than last week".
+_COMPARED = re.compile(r"\b(?:vs|versus|compared?\s+(?:to|with)|comparing|against|than|relative\s+to)(?=[\s.])", re.I)
+_BEFORE_IT = re.compile(r"\bthe\s+(?:day|week|month|quarter|year)\s+before\b|\bthe\s+(?:previous|prior|preceding)\s+"
+                        r"(?:day|week|month|quarter|year|period)\b|\bthe\s+period\s+before\b", re.I)
+
+
+def periods_compared(question: str, clock: str = "", now: Optional[datetime] = None
+                     ) -> Optional[tuple[tuple[date, date], tuple[date, date]]]:
+    """The two periods a question sets against each other, ``(the one asked about, the one it is compared with)``, each
+    days ``[start, end)`` — or None when it compares none. Two named ("this year vs last year") are read as named; one
+    named after the words that compare ("vs last year") is the base, and the same period running now is the one asked
+    about — the coworker's "Our return rate in Jeans looks high — vs other categories and last year" compared 2026 with
+    2025 and was stamped 2025 alone (2026-12-10); one named before them ("last month compared with the month before") is
+    the one asked about, against the same period before it."""
+    named = _spans_named(question, clock, now)
+    q = question or ""
+    if len(named) >= 2 and named[0][2] != named[1][2]:
+        return named[0][2], named[1][2]
+    if len(named) != 1:
+        return None
+    where, _what, span, before, running = named[0]
+    word = _COMPARED.search(q.lower())
+    if not word:
+        return None
+    if word.start() < where and running and not _BEFORE_IT.search(q):
+        return running, span
+    if word.start() > where and before and _BEFORE_IT.search(q):
+        return span, before
     return None
 
 
@@ -343,13 +415,23 @@ def period_read(question: str, clock: Optional[str] = None, now: Optional[dateti
     prompt was given, on the same clock (``clock`` None: the person's), so what an answer says it used is what every
     door was told to use."""
     zone = person_clock() if clock is None else readable_zone(clock)
-    span = period_named(question, zone, now)
+    pair = periods_compared(question, zone, now)
+    span = pair[0] if pair else period_named(question, zone, now)
     if not span:
         return {}
+
+    def days_of(sp: tuple[date, date]) -> str:
+        first, last_day = sp[0], sp[1] - timedelta(days=1)
+        return _day_words(first) if first == last_day else f"{_day_words(first)} to {_day_words(last_day)}"
+
     start, last = span[0], span[1] - timedelta(days=1)
-    days = _day_words(start) if start == last else f"{_day_words(start)} to {_day_words(last)}"
+    days = days_of(span)
     today = today_for(zone, now)
+    out = {"start": start.isoformat(), "end": last.isoformat(), "clock": zone or "UTC", "today": today.isoformat()}
+    if pair:
+        # an answer that sets two periods against each other used both: stating one says it read one year of two
+        out.update({"compared_start": pair[1][0].isoformat(), "compared_end": (pair[1][1] - timedelta(days=1)).isoformat()})
+        days = f"{days}, compared with {days_of(pair[1])}"
     # which DATES the period is — the clock decides that, by deciding what today is. It does not say where a day
     # starts inside a source that stores instants: the statement under the answer shows the bounds it compared.
-    return {"start": start.isoformat(), "end": last.isoformat(), "clock": zone or "UTC", "today": today.isoformat(),
-            "said": f"Dates used: {days} — counted from today, {_day_words(today)}, on the {zone or 'UTC'} clock."}
+    return {**out, "said": f"Dates used: {days} — counted from today, {_day_words(today)}, on the {zone or 'UTC'} clock."}

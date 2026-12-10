@@ -99,6 +99,60 @@ def _collapse_nullif(sig: str) -> str:
     return sig
 
 
+def _call_args(sig: str, open_at: int) -> Optional[tuple[list[str], int]]:
+    """The top-level arguments of the call whose ``(`` is at ``open_at``, and the index of its ``)`` — or None. A
+    string literal is read past whole: a bracket or a comma inside one is not the call's."""
+    depth, start, args, k = 0, open_at + 1, [], open_at
+    while k < len(sig):
+        ch = sig[k]
+        if ch == "'":
+            k = sig.find("'", k + 1)
+            if k < 0:
+                return None
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                args.append(sig[start:k])
+                return args, k
+        elif ch == "," and depth == 1:
+            args.append(sig[start:k])
+            start = k + 1
+        k += 1
+    return None
+
+
+_NOTHING = ("0", "0.0", "null")
+_CASE_SUM = re.compile(r"casewhen(?P<cond>.+?)then(?P<x>[a-z_][a-z0-9_]*?)(?:else(?:0|0\.0|null))?end")
+
+
+def _conditional_sums(sig: str) -> str:
+    """``sum(if(cond,x,0))``, ``sum(if(cond,0,x))`` and ``sum(case when cond then x [else 0] end)`` written as
+    ``sum(x)``: the governed sum over the rows a condition keeps — one period of two, side by side — is the formula
+    over fewer rows, as a WHERE makes it. Run 2a0e1d72 (2026-12-10) split revenue into Q2 and Q3 with
+    ``SUM(IF(is_q2, sale_price, 0))``, kept the metric's filter, and read "revenue · not used as approved"."""
+    out, i = sig, 0
+    while (i := out.find("sum(", i)) >= 0:
+        call = _call_args(out, i + 3)
+        if not call or len(call[0]) != 1:
+            i += 4
+            continue
+        (inner,), close = call
+        x = None
+        if inner.startswith("if("):
+            got = _call_args(inner, 2)
+            if got and got[1] == len(inner) - 1 and len(got[0]) == 3:
+                _cond, a, b = got[0]
+                x = a if b in _NOTHING else b if a in _NOTHING else None
+        elif (m := _CASE_SUM.fullmatch(inner)) and "casewhen" not in m.group("cond") and "else" not in m.group("x"):
+            x = m.group("x")
+        if x and x not in _NOTHING:
+            out = out[:i] + f"sum({x})" + out[close + 1:]
+        i += 4
+    return out
+
+
 def as_governed(normal_sql: str) -> str:
     """A statement as its governed formulas would be found in it: the as-of bound the platform itself puts on a cohort
     metric's outcome taken off, and a doubled divide-by-zero guard written once. The metric engine's own statement for
@@ -229,7 +283,12 @@ def _warned_form(metric, sql: str) -> Optional[tuple[str, str]]:
     """The first identifier the metric's owners warned against that the statement reads as an identifier, and not one
     the governed formula itself reads; with the warning that names it."""
     held = _identifiers(sql)
-    own = _identifiers(getattr(metric, "measure", "") or getattr(metric, "sql", "") or "")
+    # the definition's own words, whole: its measure, its statement and its filters. A warning names the right table
+    # beside the wrong one ("Summing from orders instead of order_items") — the table the metric is read from is never
+    # a form its owners warned against (run 2a0e1d72, 2026-12-10: theLook's revenue read "used a non-governed form
+    # (references order_items)" because only its measure, SUM(sale_price), was counted as its own).
+    own = _identifiers(" ".join([str(getattr(metric, "measure", "") or ""), str(getattr(metric, "sql", "") or ""),
+                                 *[str(f or "") for f in (getattr(metric, "filters", None) or [])]]))
     return next(((c, w) for c, w in warned_identifiers(metric) if c in held and c not in own), None)
 
 
@@ -281,7 +340,9 @@ def check_metric_enforcement(question: str, sql: str, metrics: list) -> list[dic
         if getattr(m, "name", "") not in names:
             continue
         formula = formula_signature(m)
-        if formula and formula in s:
+        # a sum split by a condition is the formula over the rows the condition keeps — looked for only when the
+        # formula as written is not there, so a metric that is itself a conditional sum is still found as written
+        if formula and (formula in s or formula in _conditional_sums(s)):
             # the formula alone is not the definition: a figure divided by a hundred, or one that dropped a filter the
             # metric always applies, is not the metric's figure and is never recorded as "used"
             dropped = _filters_dropped(m, s)

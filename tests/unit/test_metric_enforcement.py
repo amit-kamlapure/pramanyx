@@ -323,3 +323,61 @@ class TestThePlatformsOwnStatement:
                "ON t0.product_id = j1.id GROUP BY 1 ORDER BY 2 DESC LIMIT 1000) AS governed")
         v = check_metric_enforcement("What is the return rate by product category?", sql, [self._return_rate()])
         assert [x["status"] for x in v] == ["used"]
+
+
+class TestARunsOwnPeriodSplit:
+    """Run 2a0e1d72 (2026-12-10): the deep run's decomposition statement split theLook's revenue into Q2 and Q3 with
+    ``SUM(IF(is_q2, sale_price, 0))``, kept the metric's ``status <> 'Cancelled'``, and read "revenue · not used as
+    approved" — "used a non-governed form (references order_items)": the formula was not found as written, and the
+    warning that names order_items as the RIGHT table was read as naming a wrong form."""
+
+    REV = SimpleNamespace(
+        name="revenue", label="Revenue", status="approved", measure="SUM(sale_price)", filters=["status <> 'Cancelled'"],
+        sql="SELECT SUM(sale_price) AS revenue FROM order_items WHERE (status <> 'Cancelled')",
+        wrong_usage_examples=[
+            "SUM(sale_price) with no status filter — includes Cancelled items that never shipped, overstating revenue.",
+            "Summing from orders instead of order_items — theLook carries the money on the ITEM, so an order-grain sum "
+            "has no amount column to read."])
+    Q = "Why did revenue change between Q2 and Q3 2026? Break it down by product category, traffic source and age band"
+    # the statement as the run executed it (its CTEs shortened to the parts the check reads)
+    RUN = ("WITH base AS (SELECT oi.created_at < '2026-07-01' AS is_q2, oi.sale_price, COALESCE(u.traffic_source,"
+           "'Unknown') AS source FROM order_items oi LEFT JOIN users u ON oi.user_id=u.id WHERE oi.created_at >= "
+           "'2026-04-01' AND oi.created_at < '2026-10-01' AND oi.status <> 'Cancelled'), segments AS (SELECT source, "
+           "SUM(IF(is_q2,sale_price,0)) AS q2_revenue, SUM(IF(is_q2,0,sale_price)) AS q3_revenue FROM base GROUP BY 1) "
+           "SELECT *, 100*SAFE_DIVIDE(q3_revenue-q2_revenue,q2_revenue) AS change_pct FROM segments")
+
+    def test_the_runs_period_split_reads_used(self):
+        assert [v["status"] for v in check_metric_enforcement(self.Q, self.RUN, [self.REV])] == ["used"]
+
+    def test_a_case_when_split_reads_used(self):
+        sql = ("SELECT SUM(CASE WHEN created_at < '2026-07-01' THEN sale_price ELSE 0 END) AS q2, "
+               "SUM(CASE WHEN created_at >= '2026-07-01' THEN sale_price END) AS q3 FROM order_items "
+               "WHERE status <> 'Cancelled'")
+        assert check_metric_enforcement(self.Q, sql, [self.REV])[0]["status"] == "used"
+
+    def test_the_split_without_the_metrics_filter_still_departs(self):
+        sql = self.RUN.replace(" AND oi.status <> 'Cancelled'", "")
+        v = check_metric_enforcement(self.Q, sql, [self.REV])
+        assert v[0]["status"] == "drift" and "status <> 'Cancelled'" in v[0]["detail"]
+
+    def test_a_split_of_something_else_still_departs(self):
+        for sql in ("SELECT SUM(IF(is_q2, retail_price, 0)) FROM order_items WHERE status <> 'Cancelled'",
+                    "SELECT SUM(IF(is_q2, sale_price, 1)) FROM order_items WHERE status <> 'Cancelled'",
+                    "SELECT SUM(CASE WHEN is_q2 THEN sale_price ELSE cost END) FROM order_items WHERE status <> 'Cancelled'"):
+            assert check_metric_enforcement(self.Q, sql, [self.REV])[0]["status"] == "drift", sql
+
+    def test_the_table_the_metric_is_read_from_is_never_a_warned_form(self):
+        sql = "SELECT SUM(retail_price) FROM order_items WHERE status <> 'Cancelled'"
+        v = check_metric_enforcement(self.Q, sql, [self.REV])
+        assert v[0]["status"] == "drift" and "warning" not in v[0], v
+        assert v[0]["detail"] == "did not use the governed formula"
+        # a warned identifier the definition does not read is still named
+        warned = SimpleNamespace(**{**vars(self.REV), "wrong_usage_examples": ["Never sum line_total: it double counts."]})
+        v = check_metric_enforcement(self.Q, "SELECT SUM(line_total) FROM order_items", [warned])
+        assert v[0]["detail"] == "used a non-governed form (references line_total)"
+
+    def test_a_metric_that_is_itself_a_conditional_sum_is_found_as_written(self):
+        m = SimpleNamespace(**{**vars(self.REV), "name": "shipped_revenue", "label": "Shipped revenue", "filters": [],
+                               "measure": "SUM(CASE WHEN status = 'Shipped' THEN sale_price ELSE 0 END)"})
+        sql = "SELECT SUM(CASE WHEN status = 'Shipped' THEN sale_price ELSE 0 END) FROM order_items"
+        assert check_metric_enforcement("shipped revenue", sql, [m])[0]["status"] == "used"

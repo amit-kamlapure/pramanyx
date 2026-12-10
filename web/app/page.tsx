@@ -5,7 +5,7 @@ import { ErrorState, Loading, ReadFailed } from "@/components/ui/states";
 import { homeFirstRun } from "@/lib/homeFirstRun";
 import { toast } from "@/components/ui/toast";
 import type { PramanyxUIMessage } from "@/lib/chatTurn";
-import { readPastRun } from "@/lib/pastRun";
+import { readPastRun, runInAddress } from "@/lib/pastRun";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -1138,13 +1138,24 @@ export default function Home() {
   // The past run chosen (`selectedHistoryInvId`) opens in the one conversation (2026-11-30, `lib/pastRun`): as the
   // conversation it was asked in, or — asked outside one — as its own messages. It used to open a panel of its own.
   const [chatRunMessages, setChatRunMessages] = useState<PramanyxUIMessage[] | null>(null);
+  const runWasOpen = useRef(false);
   useEffect(() => {
-    if (!selectedHistoryInvId) { setChatRunMessages(null); return; }
+    if (!selectedHistoryInvId) {
+      setChatRunMessages(null);
+      // a run put away leaves the address; the first render's "none yet" must not erase a `?run=` the page is to open
+      if (runWasOpen.current) runInAddress(null);
+      runWasOpen.current = false;
+      return;
+    }
+    runWasOpen.current = true;
     let live = true;
     readPastRun(selectedHistoryInvId).then(({ session, messages }) => {
       if (!live) return;
       setSelectedChatSessionId(session || null);
       setChatRunMessages(session ? null : messages);
+      // a run asked outside any conversation has no `?chat=` to come back to: the address names the run, so a reload
+      // opens it again (the 2026-12-10 audit: a failed run opened from Agent runs was an empty conversation on reload)
+      runInAddress(session ? null : selectedHistoryInvId);
       setChatInitialQuestion(undefined);
       setChatInitialInsightId(undefined);
       setChatKey(k => k + 1);
@@ -1233,6 +1244,10 @@ export default function Home() {
     if (table && resolved?.tab === "intelligence") setInitialGraphTable(table);
     const linkedId = params.get("id");
     if (linkedId) setOpenId(linkedId);
+    // a past run asked outside any conversation, open when the page was left: it opens again (`runInAddress`) — unless
+    // a conversation continued from it, which `?chat=` names
+    const linkedRun = params.get("run");
+    if (linkedRun && resolved?.tab === "chat" && !params.get("chat")) setSelectedHistoryInvId(linkedRun);
     if (t || rawLayer || canvasId) {
       pendingDeepLink.current = {
         tab: resolved?.tab ?? t,

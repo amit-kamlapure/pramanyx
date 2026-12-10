@@ -105,6 +105,25 @@ describe("the page's chrome", () => {
     expect(back).toHaveBeenCalledTimes(1);
   });
 
+  it("never names the way back by the page it is on: an open canvas goes back to \"‹ Data Canvas\"", () => {
+    const back = vi.fn();
+    function OpenCanvas() {
+      useChromeBack(back);
+      return null;
+    }
+    render(
+      <PageChromeProvider pageKey="canvas-workspace">
+        <PageHeader place={[{ label: "Ask", id: "canvases" }, { label: "Data Canvas", id: "canvases" }, { label: "Returns" }]}
+          fallbackTitle="Returns" />
+        <OpenCanvas />
+      </PageChromeProvider>,
+    );
+    expect(screen.getByTestId("page-back")).toHaveTextContent("Data Canvas");
+    expect(screen.queryByRole("button", { name: "Back to Returns" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Data Canvas" }));
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
   it("takes a reader opened from a list back to the list from the crumb before its title", async () => {
     const { BackHeader } = await import("@/components/record/kit");
     const back = vi.fn();

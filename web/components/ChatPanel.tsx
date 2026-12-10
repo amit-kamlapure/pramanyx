@@ -1237,12 +1237,16 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   useEffect(() => {
     if (typeof window === "undefined" || beside) return;
     if (!messages.length) return;   // see below: emptiness is not a reason to forget
+    // a past run drawn as its own turn is no stored conversation: the address names the run (`pastRun.runInAddress`)
+    // until a question is asked after it — then this conversation is the one to come back to
+    if (initialMessages?.length && messages.length <= initialMessages.length) return;
     const params = new URLSearchParams(window.location.search);
     // a panel behind another screen keeps its conversation out of that screen's address
     if (params.get("chat") === sessionId || !addressIsMine(params, address)) return;
     params.set("chat", sessionId);
+    params.delete("run");
     window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
-  }, [messages.length, sessionId, beside, address]);
+  }, [messages.length, sessionId, beside, address, initialMessages]);
 
   // The Ask panel names its tab after the conversation's first question, and keeps the conversation's id to open it again.
   const onSessionRef = useRef(onSession);

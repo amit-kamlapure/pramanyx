@@ -140,3 +140,16 @@ export function follow(id, { read, onLanded, every = FOLLOW_EVERY_MS, forMs = FO
   timer = later(tick, every);
   return () => { live = false; cancel(timer); abort?.abort(); };
 }
+
+/** A deep run still going, as its card shows it while it runs (2026-12-10: the coworker drew "Asking: <question>" and
+ *  nothing else for the whole of a ten-minute run): the stages it has done, in the platform's words
+ *  (`agent/progress.step_said`), how long it has run, and whether it waits for a slot — or null for a run not running. */
+export function runningStages(record) {
+  if (!record || !["running", "pending", "started", "queued"].includes(String(record.status || ""))) return null;
+  const p = record.progress && typeof record.progress === "object" ? record.progress : {};
+  const stages = (Array.isArray(p.stages) ? p.stages : []).map((s) => String(s || "").trim()).filter(Boolean);
+  const secs = Number(p.running_for_s);
+  const ran = Number.isFinite(secs) && secs > 0
+    ? (secs < 60 ? `${Math.round(secs)}s` : `${Math.floor(secs / 60)}m ${String(Math.round(secs % 60)).padStart(2, "0")}s`) : "";
+  return { id: String(record.id || ""), stages, ran, queued: Boolean(p.queued) };
+}
