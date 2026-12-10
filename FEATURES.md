@@ -72,8 +72,9 @@ On top of the depths:
     `web/lib/chatProxy.ts`), the workspace's, the organisation's, then UTC. `GET /me/clock` reads it.
     "Last month" is the calendar month before this one and "last quarter" the whole quarter before this one,
     counted from today in that clock. Every answer states the dates its relative period was read as.
-    *Limit:* the period's days are named in the person's clock, but the day boundaries applied to the rows
-    are the source's own timestamps as stored — they are not shifted into the person's zone.
+    A governed metric's period is bounded in that clock too (Q3 2026 read from India runs from
+    `TIMESTAMP(DATE '2026-07-01', 'Asia/Calcutta')`). *Limit:* a statement the model writes itself is not checked
+    for this; its day boundaries may be the source's own timestamps as stored.
   - *The model.* Each answer and receipt names the model that actually answered, and says so when it was the
     fallback (`pramanyx/kernel/metering.py`).
   - *An empty period* is answered in a sentence: no data for that day yet, with the latest day that has data.

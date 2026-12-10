@@ -32,24 +32,25 @@ green tests alone.
 | R2 | Slack answers arrive | The reply carries the sentence that answers; a bot's card says what its Slack app is missing; a report that did not post is not recorded as sent | Done in code, proven on captured real streams (`650cf747`). A live Slack DM proof waits on deploy |
 | R3 | An answer honours definitions | The metric the question names is the one read; an asserted unit is tested; an empty period and an unreadable source are said | Done (`65812413`), proven in the UI on the fallback model. To be re-verified on the main model |
 | R4 | One answer in every place | The person's clock reaches every door; each answer states its dates and the model that answered; a run opens where it was asked | Done (`75a7fb71`) |
-| R5 | Close the feedback loops | Corrections reach the SQL writer on every path; stored examples are read or removed | In progress |
-| R6 | Monitors and automations that mean it | No re-alert on an unchanged value; a failed delivery marks the run failed | Open |
-| R7 | Buttons that do what they say | Canvas, SQL Editor, Sheets and App-editor controls whose effect did not match their label | Open |
-| R8 | Performance | One shared event stream; slow reads behind visible pages cached or precomputed | Open |
-| R9 | Navigation for a newcomer | One "Needs you" list; one "Schedules & alerts" page; help on every rail label | Open (the owner has decided the shape) |
-| R10 | Coworker and web app as one product | What the coworker builds appears in the chat with a link; the same card look | Open |
-| R10b | Trial: an outside memory server for the coworker | Time-boxed, after R5, on a scratch copy | Open |
-| R11 | Honest settings | Settings says when an environment variable decides; one number per word | Open |
-| R12 | Docs match the code | FEATURES.md rewritten from the code; README, `.env.example` and the other guides corrected; citations of missing documents removed; `tests/unit/test_docs_name_real_things.py` | Done (this change) |
+| R5 | Close the feedback loops | Corrections reach the SQL writer on every path; stored examples are read or removed | Done (`eb5cdc2a`). A correction changes the SQL, proven in the UI (9.84% → 11.56%); the coworker's thumbs proven by test only |
+| R6 | Monitors and automations that mean it | No re-alert on an unchanged value; a failed delivery marks the run failed | Done (`eed7c502`). The heartbeat that stops writing and the zero-row outcome are proven by test only |
+| R7 | Buttons that do what they say | Canvas, SQL Editor, Sheets and App-editor controls whose effect did not match their label | Done (`d3bc7b9f`, `e55d0c73`). The Query Builder's relative times on a BigQuery TIMESTAMP and shared query tabs are left |
+| R8 | Performance | One shared event stream; slow reads behind visible pages cached or precomputed | Done (`d64fa86c`). About half the rail's pages still take 2–5 s under load on one API process |
+| R9 | Navigation for a newcomer | One "Needs you" list; one "Schedules & alerts" page; help on every rail label | Done (`732deb20`). The invite flow is proven by test only (sign-in was off on the test copy) |
+| R10 | Coworker and web app as one product | What the coworker builds appears in the chat with a link; the same card look | Done (`15e8a9e3`). Skills in "/" reverses an earlier choice: the owner confirms |
+| R10b | Trial: an outside memory server for the coworker | Time-boxed, after R5, on a scratch copy | Platform side done (`7ce89a44`): an off-by-default organisation setting. Hindsight's own numbers were not taken (its install did not finish on this network); the recommendation is to borrow two of its ideas natively and not adopt it now |
+| R11 | Honest settings | Settings says when an environment variable decides; one number per word | Done (`241d5824`) |
+| R12 | Docs match the code | FEATURES.md rewritten from the code; README, `.env.example` and the other guides corrected; citations of missing documents removed; `tests/unit/test_docs_name_real_things.py` | Done (`e9c9f84e`) |
 | R13 | CI and hygiene | One macOS runner; unused dependencies removed; the banking package validates | Done (`b318ca61`). The macOS fix can only be confirmed on GitHub |
-| R14 | Red team | promptfoo cases at the Ask door, recorded in the Evals suites, nightly once a key is added | Done (`e4573c6e`) |
+| R14 | Red team | promptfoo cases at the Ask door, recorded in the Evals suites, nightly once a key is added | Done (`e4573c6e`, `0ec88ab0`). 12 of 13 cases held after a person's identifiers were masked on every door |
 
 ### Open follow-ups
 
 These are known limits of work already landed. Each is also stated beside its feature in FEATURES.md.
 
-- **Period day boundaries are the source's clock, not the person's (R4).** A relative period's days are
-  named in the person's clock, but the boundaries applied to the rows are the source's timestamps as stored.
+- **A model-written statement's period boundaries are not checked against the person's clock (R4).** A
+  governed metric's period is bounded in the person's clock (seen on 2026-12-10: `'Asia/Calcutta'` boundaries);
+  a statement the model writes itself may still bound on the source's timestamps as stored.
 - **A Slack clarifying question does not carry the chosen reading back (R2).** The question and its
   readings are posted; the person asks again with the reading in their own words.
 - **Live Slack DM proof of the reply fix is pending deploy (R2).** It was proven by replaying captured real
@@ -66,6 +67,6 @@ These are known limits of work already landed. Each is also stated beside its fe
 - **Documented limits that are defects to fix.** FEATURES.md states these beside their features: a
   receipt may list fewer guards than its stream reported; a stored chat turn's receipt cannot be found from
   the turn; the Briefing's Ask control is not pinned to the Briefing's schema or edition; Agent Ops does not
-  say when tracing is not configured; "share summary statistics" has no transport; the governance feed's
-  export answers 404 while the reason setting is off; the coworker's in-conversation placeholder still
-  offers "@ files".
+  say when tracing is not configured. (Three listed here before are settled: the summary-statistics export
+  now says it is read here and sent nowhere; the governance feed's export says it exists only while the reason
+  setting is on; the coworker's placeholder no longer offers "@ files".)

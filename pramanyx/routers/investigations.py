@@ -130,6 +130,8 @@ def _plural(words: str) -> str:
     words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", words).replace("_", " ").strip().lower()
     if not words or words.endswith("s") and not words.endswith("ss"):
         return words
+    if words.endswith("y") and not words.endswith(("ay", "ey", "oy", "uy")):   # "of 26 categories", never "categorys"
+        return words[:-1] + "ies"
     return words + ("es" if words.endswith(("ss", "x", "ch", "sh")) else "s")
 
 

@@ -194,3 +194,12 @@ def test_the_stream_says_the_runs_own_time_with_its_envelope_and_files_the_same(
     [env] = [json.loads(e[6:]) for e in out if e.startswith("data: ") and '"envelope"' in e and '"took_ms"' in e]
     [kept] = filed
     assert env["took_ms"] >= 50 and env["took_ms"] == kept["took_ms"], "the screen and the row say one number"
+
+
+def test_a_ranking_sentence_counts_its_rows_in_plain_english():
+    # theLook, "What was net revenue by category in Q3 2026?" on the scratch copy (2026-12-10): "… of 26 categorys."
+    from pramanyx.routers.investigations import _figure_sentence, _plural
+    said = _figure_sentence("", ["category", "net_revenue"], [["Jeans", "94715.2"], ["Swim", "100.0"]])
+    assert said.endswith("of 2 categories."), said
+    assert [_plural(w) for w in ("category", "day", "box", "status", "order_item")] == \
+        ["categories", "days", "boxes", "status", "order items"]
