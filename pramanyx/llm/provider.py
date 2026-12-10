@@ -47,7 +47,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Literal, Optional, Type, TypeVar
+from typing import Any, Callable, Literal, Optional, Type, TypeVar, get_args
 
 import instructor
 from openai import OpenAI
@@ -56,6 +56,7 @@ from pydantic import BaseModel
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
+_R = TypeVar("_R")
 
 Role = Literal["coder", "narrator", "fast"]
 ROLES: tuple[Role, ...] = ("coder", "narrator", "fast")
@@ -1936,9 +1937,40 @@ _RETRY_AFTER_RE = re.compile(
 _RETRY_AFTER_MAX_S = 120.0
 
 
+def _retry_after_header(exc: BaseException) -> Optional[float]:
+    """Seconds a refusal's own ``Retry-After`` header asks for (``retry-after-ms`` too), or None. The provider's
+    header is its number; until 2026-12-10 only a number in the error's TEXT was read, so a 429 that said when to come
+    back in its header was retried on our guess and the deep run died on it (the deep-analysis audit, runs 3 and 4)."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        headers = getattr(getattr(exc, "response", None), "headers", None)
+        if headers is not None:
+            try:
+                ms = headers.get("retry-after-ms")
+                if ms:
+                    return float(ms) / 1000.0
+                after = headers.get("retry-after")
+                if after:
+                    after = str(after).strip()
+                    if re.fullmatch(r"\d+(?:\.\d+)?", after):
+                        return float(after)
+                    from email.utils import parsedate_to_datetime
+                    import datetime as _dt
+                    when = parsedate_to_datetime(after)
+                    return max(0.0, (when - _dt.datetime.now(when.tzinfo or _dt.timezone.utc)).total_seconds())
+            except (TypeError, ValueError, AttributeError):
+                return None
+        exc = exc.__cause__ or exc.__context__          # type: ignore[assignment]
+    return None
+
+
 def _retry_after_seconds(exc: BaseException) -> Optional[float]:
-    """Seconds the provider asked us to wait, or None. Capped so a pathological value
-    cannot park a request for minutes; the overall deadline still bounds everything."""
+    """Seconds the provider asked us to wait — its header first, then a number in its words — or None. Capped so a
+    pathological value cannot park a request for minutes; the overall deadline still bounds everything."""
+    header = _retry_after_header(exc)
+    if header is not None:
+        return min(_RETRY_AFTER_MAX_S, max(0.0, header))
     m = _RETRY_AFTER_RE.search(_error_text(exc))
     if not m:
         return None
@@ -1962,6 +1994,41 @@ _RATE_LIMIT_MSGS = ("rate limit", "too many requests", "quota", "resource_exhaus
 #: empty Claude answer was said as "the request never reached the model (rate limited)" and never asked again — a
 #: flake in `test_anthropic_json_reask` whenever an address happened to hold those three digits (2026-10-13).
 _STATUS_429 = re.compile(r"\b429\b")
+
+
+#: How long a run waits out a provider's rate limit, wait by wait, when the provider names no longer time of its own:
+#: a deep run is minutes of paid work, and the one quick retry inside a call let a throttle end it (the deep-analysis
+#: audit, 2026-12-10: runs 3 and 4 died on a 429, the second at its first model call).
+RATE_LIMIT_WAITS_S = (20.0, 60.0, 120.0)
+
+
+def patiently(call: Callable[[], _R], *, waits: tuple = RATE_LIMIT_WAITS_S,
+              on_wait: Optional[Callable[[float, int, int], None]] = None,
+              finish_now: Optional[Callable[[], bool]] = None, sleep: Callable[[float], None] = time.sleep
+              ) -> Optional[_R]:
+    """``call()``, asked again after a provider's rate limit — waiting what the provider asked (its Retry-After) or the
+    next of ``waits``, whichever is longer — up to ``len(waits)`` times. ``on_wait(seconds, n, of)`` is told of each
+    wait; a run stopped meanwhile stops (`kernel.cancellation`), and ``finish_now`` turning true during a wait returns
+    None. Anything that is not a rate limit, an allowance spent for the day, and the last refusal raise."""
+    from pramanyx.kernel import cancellation
+    for n in range(len(waits) + 1):
+        try:
+            return call()
+        except Exception as exc:
+            if n >= len(waits) or not _is_rate_limited(exc) or _is_quota_exhausted(exc):
+                raise
+            wait = max(_retry_after_seconds(exc) or 0.0, waits[n])
+            logger.warning("llm: rate limited (%s); waiting %.0fs before asking again (%d of %d)",
+                           type(exc).__name__, wait, n + 1, len(waits))
+            if on_wait is not None:
+                on_wait(wait, n + 1, len(waits))
+            until = time.monotonic() + wait
+            while time.monotonic() < until:
+                cancellation.checkpoint()
+                if finish_now is not None and finish_now():
+                    return None
+                sleep(min(2.0, max(0.0, until - time.monotonic())))
+    return None
 
 
 def _is_rate_limited(exc: BaseException) -> bool:
@@ -2099,6 +2166,36 @@ def _record_failed_attempt(exc: BaseException, *, backend: str, model: str, role
                      system=system, user=user, failure=failure, extra=extra)
 
 
+#: The names a model door serves (`routers/model_door.py`): the roles. A binding whose model is one of them is a relay
+#: to another install's models, and the model that answered is the one its reply names — never the role.
+DOOR_ROLES: tuple[str, ...] = get_args(Role)
+
+
+def served_by(raw: Any, model: str) -> tuple[str, Optional[dict]]:
+    """The model that answered one call, and — when the far side of a model door stood a fallback in for its own
+    configured model — which one and why (``{"backend", "model", "why"}``).
+
+    The reply is believed in two cases only. A model door says what answered in a ``pramanyx`` block it adds to the
+    reply (`routers/model_door._served_note`). And a binding whose model is a door ROLE (``narrator``) takes the
+    reply's own ``model``: the role is not a model, and an answer foot that read "Answered by narrator." named
+    nothing (the 2026-12-10 audit). Every other binding keeps its configured name — a provider's dated alias for the
+    same model is not a different model."""
+    if isinstance(raw, dict):
+        note, named = raw.get("pramanyx"), raw.get("model")
+    else:
+        extra = getattr(raw, "model_extra", None)
+        note = extra.get("pramanyx") if isinstance(extra, dict) else None
+        named = getattr(raw, "model", None)
+    if isinstance(note, dict) and str(note.get("model") or "").strip():
+        stood = note.get("fallback_of")
+        fallback_of = ({k: str(stood.get(k) or "") for k in ("backend", "model", "why")}
+                       if isinstance(stood, dict) and stood.get("model") else None)
+        return str(note["model"]).strip(), fallback_of
+    if model in DOOR_ROLES and isinstance(named, str) and named.strip() and named.strip() != model:
+        return named.strip(), None
+    return model, None
+
+
 def _record_llm_call(*, backend: str, model: str, role: str,
                      prompt_tokens: Optional[int], completion_tokens: Optional[int],
                      ms: float, ok: bool = True, error_class: Optional[str] = None,
@@ -2106,7 +2203,7 @@ def _record_llm_call(*, backend: str, model: str, role: str,
                      fallback: bool = False, streamed: bool = False,
                      system: Optional[str] = None, user: Optional[str] = None,
                      output: Any = None, extra: Optional[dict] = None,
-                     failure: Optional[dict] = None) -> None:
+                     failure: Optional[dict] = None, raw: Any = None) -> None:
     """Mirror one model call into the session log (flag ``obs.session_log``).
 
     ``metering.record_llm`` sums the same numbers into a per-run aggregate, which
@@ -2146,11 +2243,17 @@ def _record_llm_call(*, backend: str, model: str, role: str,
         extra = {**(extra or {}), "refused": bool(failure.get("refused")),
                  **{k: failure[k] for k in ("exception", "provider_said") if failure.get(k)}}
     hop = _hop.get() if fallback else None
+    # The model the reply says answered (`served_by`): through a model door the binding names a role, and the record,
+    # the receipt and the answer foot name the model behind it — and the door's own fallback, when it took one.
+    served, door_stood_in = served_by(raw, model) if raw is not None else (model, None)
+    if served != model:
+        extra = {**(extra or {}), "bound_model": model, **({"door_fallback_of": door_stood_in} if door_stood_in else {})}
+        model = served
     if ok:
         # the model that ANSWERED, for the answer's receipt (`metering.answered_by`): this is the one place every
         # binding's reply passes, a stand-in's included
         from pramanyx.kernel import metering as _metering
-        _metering.record_model(backend, model, role, (hop or {}).get("fallback_of"))
+        _metering.record_model(backend, model, role, (hop or {}).get("fallback_of") or door_stood_in)
     # Captured ONCE and reused below. `capture_prompt` spends the operator's
     # window budget when it stores content, so calling it again for the export
     # path would charge two captures for one model call — and the number the
@@ -2839,7 +2942,7 @@ class LLMProvider:
         _record_llm_call(backend=backend, model=model, role=self.role,
                          prompt_tokens=_pt, completion_tokens=_ct, ms=_ms, retries=0,
                          temperature=temperature, fallback=fallback, system=system,
-                         user=user, output=_out,
+                         user=user, output=_out, raw=raw,
                          extra=({"cached_tokens": _cached} if _cached is not None else None))
         metering.check_budget()
         turn = (_parse_anthropic_tool_turn(raw) if backend == "anthropic"
@@ -3204,7 +3307,7 @@ class LLMProvider:
                          # the ladder's re-sends belong to the first request's row when a sub-attempt answered
                          retries=0 if _answered_by else _stats.get("retries", 0),
                          temperature=temperature, fallback=fallback,
-                         system=system, user=user, output=out,
+                         system=system, user=user, output=out, raw=raw,
                          # A call that only succeeded because the normalizer repaired it
                          # must not read as clean in the log — "which binding needs
                          # salvaging how often" is the signal that retires a bad model.
@@ -3221,7 +3324,8 @@ class LLMProvider:
                              **({"cached_tokens": _cached}
                                 if (_cached := _extract_cached_tokens(raw)) is not None else {}),
                          } or None)
-        _answered.set((backend, model, bool(fallback)))
+        _served, _door_stood_in = served_by(raw, model)
+        _answered.set((backend, _served, bool(fallback or _door_stood_in)))
         metering.check_budget()   # in-context budget — the ask stream's, or the job's own (JobKernel._run)
         return out
 
@@ -3372,12 +3476,17 @@ class LLMProvider:
                                            streamed=True, system=system, user=user,
                                            extra={"attempt": "with_streaming_extras"})
 
+        answered: dict = {}
+
         def _do():
             # Semaphore held for the stream's whole life (drained fully in here).
             stream = _open_stream()
             buf, seen, usage = "", "", None
             for chunk in stream:
                 usage = getattr(chunk, "usage", None) or usage
+                said = served_by(chunk, model)       # the model each chunk names — a door's note rides the last
+                if said != (model, None):
+                    answered["by"] = chunk
                 if not (chunk.choices and chunk.choices[0].delta):
                     continue
                 piece = chunk.choices[0].delta.content
@@ -3416,7 +3525,7 @@ class LLMProvider:
         _record_llm_call(backend=backend, model=model, role=role, prompt_tokens=_pt,
                          completion_tokens=_ct, ms=_ms, retries=_stats.get("retries", 0),
                          temperature=temperature, streamed=True,
-                         system=system, user=user, output=final_dict)
+                         system=system, user=user, output=final_dict, raw=answered.get("by"))
         metering.check_budget()   # in-context budget — the ask stream's, or the job's own (JobKernel._run)
         # Terminal validation is the contract; a mismatch heals via complete() fallback.
         return response_model.model_validate(final_dict)

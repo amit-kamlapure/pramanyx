@@ -462,7 +462,8 @@ def test_a_change_is_split_into_volume_value_and_segment_by_code():
               "observation_start": "2026-10-01", "observation_end": "2026-10-31", "comparison_start": "2026-09-01",
               "comparison_end": "2026-09-30", "metric_filters": ["status NOT IN ('Cancelled')"]}
     total, by_dim = _change_sqls(intake, ["category"])
-    assert "COUNT(*) AS rows_counted" in total and "SUM(sale_price) / NULLIF(COUNT(*), 0) AS value_per_row" in total
+    # the rows and the value per row by what they are (the deep-analysis audit, 2026-12-10: "Value Per Row 59.3933")
+    assert "COUNT(*) AS order_items" in total and "SUM(sale_price) / NULLIF(COUNT(*), 0) AS total_per_order_item" in total
     assert "created_at < '2026-11-01'" in total and "created_at < '2026-10-01'" in total, "the end days are whole"
     assert "status NOT IN ('Cancelled')" in total and by_dim.startswith("SELECT category AS segment")
     assert _change_sqls(dict(intake, metric_is_ratio=True), ["category"]) == []

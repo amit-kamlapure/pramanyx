@@ -118,6 +118,21 @@ def _budget(provider: LLMProvider) -> int:
     return profile_for(provider.role).tool_loop_steps
 
 
+def _complete_patiently(provider: "LLMProvider", system: str, asked: str, wire: list, history: list, *,
+                        finish_now: Optional[Callable[[], bool]], record: Callable[..., None],
+                        sleep: Callable[[float], None] = time.sleep) -> Optional[ToolTurn]:
+    """One model turn, asked again after a rate limit (`llm.provider.patiently`); each wait is a step the person sees.
+    None when they press Wrap up during a wait — the loop then writes up what it has."""
+    from pramanyx.llm.provider import patiently
+
+    def waiting(wait: float, n: int, of: int) -> None:
+        record(LoopStep(tool="(waiting)", arguments={}, ok=False,
+                        detail=f"The model provider is limiting requests; asking again in {wait:.0f}s "
+                               f"(wait {n} of {of})."))
+    return patiently(lambda: provider.complete_with_tools(system, asked, wire, history=history or None),
+                     on_wait=waiting, finish_now=finish_now, sleep=sleep)
+
+
 def run_tool_loop(provider: "LLMProvider", system: str, question: str, tools: "list[ToolSpec]", **kw) -> "LoopResult":
     """One agent turn — the loop below — always under a run: the caller's, or one of its own when it opened none (a
     sheet's chat, a dashboard draft). An agent's model calls are never filed under no run (`obs/own_run.py`)."""
@@ -232,8 +247,10 @@ def _run_tool_loop(
             by_name = {t.name: t for t in tools}
             wire = [t.as_wire() for t in tools]
             menu = sorted(by_name)
-        turn: ToolTurn = provider.complete_with_tools(
-            system, asked, wire, history=history or None)
+        turn = _complete_patiently(provider, system, asked, wire, history, finish_now=finish_now,
+                                   record=_record)
+        if turn is None:
+            break                 # the person asked for the answer while the provider was making us wait
 
         if turn.malformed:
             # The model DID choose — it just wrote the arguments badly. Telling it so is

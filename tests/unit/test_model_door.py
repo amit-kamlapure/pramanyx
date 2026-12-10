@@ -121,10 +121,50 @@ def test_a_streamed_reply_passes_as_it_came_and_is_counted(door):
 
     door["reply"] = lambda request: httpx.Response(200, content=pieces(), headers={"content-type": "text/event-stream"})
     r = _ask(door, stream=True)
-    assert r.status_code == 200 and r.content == stream
+    assert r.status_code == 200
+    came, went = stream.split(b"\n"), r.content.split(b"\n")
+    assert len(came) == len(went)
+    for a, b in zip(came, went):                # every line as it came — the usage chunk with the door's note added
+        if b'"usage"' in a:
+            assert json.loads(b[5:]) == {**json.loads(a[5:]), "pramanyx": {"model": "vendor/narrator-model",
+                                                                           "backend": "fakeprov"}}
+        else:
+            assert a == b
     assert json.loads(door["requests"][0].content)["stream_options"] == {"include_usage": True}
     (record,) = door["records"]
     assert (record["prompt_tokens"], record["completion_tokens"], record["streamed"]) == (20, 5, True)
+    assert r.headers[model_door.SERVED_MODEL_HEADER] == "vendor/narrator-model"
+
+
+# ── the reply names the model that answered, not the role (deep-analysis audit 2026-12-10) ──────────────────────────
+
+def test_a_whole_reply_names_the_model_that_answered_it(door):
+    """A caller names a role; "Answered by narrator." named nothing. The door says what answered, in the reply."""
+    r = _ask(door)
+    assert r.json()["pramanyx"] == {"model": "vendor/narrator-model", "backend": "fakeprov"}
+    assert r.json()["model"] == "vendor/narrator-model"
+    assert r.headers[model_door.SERVED_MODEL_HEADER] == "vendor/narrator-model"
+    assert model_door.SERVED_FALLBACK_HEADER not in r.headers
+
+
+def test_a_reply_the_doors_fallback_wrote_says_so(door, monkeypatch):
+    monkeypatch.setattr(provider, "door_fallback_bindings",
+                        lambda role: [("fallbackprov", f"fb/{role}-model", FALLBACK_URL, "sk-fallback-test-000")])
+    monkeypatch.setattr(provider, "_in_quota_cooldown", lambda b, m="": False)
+    monkeypatch.setattr(provider, "_mark_quota_exhausted", lambda b, m="", s="": None)
+
+    def reply(request):
+        if str(request.url) == URL:
+            return httpx.Response(429, json={"error": {"code": "subscription_sharing_usage_limit_exceeded",
+                                                       "message": "Your ChatGPT plan's usage limit is reached"}})
+        return httpx.Response(200, json={"model": "fb/narrator-model", "choices": [
+            {"message": {"role": "assistant", "content": "from the fallback"}}]})
+    door["reply"] = reply
+    r = _ask(door)
+    assert r.json()["pramanyx"] == {"model": "fb/narrator-model", "backend": "fallbackprov",
+                                    "fallback_of": {"backend": "fakeprov", "model": "vendor/narrator-model",
+                                                    "why": "quota_exhausted"}}
+    assert r.headers[model_door.SERVED_FALLBACK_HEADER] == "vendor/narrator-model; quota_exhausted"
 
 
 def test_usage_split_across_chunks_is_still_read():

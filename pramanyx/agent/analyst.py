@@ -1869,17 +1869,101 @@ def _change_sqls(intake: dict, dims: list[str]) -> list[str]:
         c2x = (date.fromisoformat(c2) + timedelta(days=1)).isoformat()
     except ValueError:
         return []
-    period = (f"CASE WHEN {day} >= '{o1}' AND {day} < '{o2x}' THEN 'current' "
-              f"WHEN {day} >= '{c1}' AND {day} < '{c2x}' THEN 'before' END")
+    names = change_names(intake)
+    period = (f"CASE WHEN {day} >= '{o1}' AND {day} < '{o2x}' THEN '{names['current']}' "
+              f"WHEN {day} >= '{c1}' AND {day} < '{c2x}' THEN '{names['before']}' END")
     conds = [f"(({day} >= '{o1}' AND {day} < '{o2x}') OR ({day} >= '{c1}' AND {day} < '{c2x}'))",
              *[str(f).strip() for f in intake.get("metric_filters") or [] if str(f).strip()]]
     where = " AND ".join(conds)
-    out = [f"SELECT {period} AS period, {formula} AS total, COUNT(*) AS rows_counted, "
-           f"{formula} / NULLIF(COUNT(*), 0) AS value_per_row FROM {table} WHERE {where} GROUP BY 1 ORDER BY 1"]
+    # the rows' spread, so the change can be TESTED (`_attach_change_test`): a sum's value per row is a mean of its
+    # argument, and a mean's change is a Welch test of the two periods
+    summed = re.fullmatch(r"\s*SUM\s*\((.+)\)\s*", formula, re.I | re.S)
+    spread = f", STDDEV_SAMP({summed.group(1)}) AS {SPREAD_COLUMN}" if summed else ""
+    out = [f"SELECT {period} AS period, {formula} AS {names['total']}, COUNT(*) AS {names['rows']}, "
+           f"{formula} / NULLIF(COUNT(*), 0) AS {names['per_row']}{spread} FROM {table} WHERE {where} "
+           f"GROUP BY 1 ORDER BY 1"]
     for dim in dims[:CHANGE_DIMENSIONS]:
         out.append(f"SELECT {dim} AS segment, {period} AS period, {formula} AS total FROM {table} WHERE {where} "
                    f"GROUP BY 1, 2 ORDER BY 1, 2")
     return out
+
+
+#: The column the volume × value split reads the rows' spread from — taken off the finding once the change is tested.
+SPREAD_COLUMN = "spread_per_row"
+
+
+def _name_part(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")
+
+
+def change_names(intake: dict) -> dict:
+    """What the volume × value split calls its periods and columns: the periods by their own names ("Q2 2026", never
+    "before"/"current"), the total by its measure, the rows by what they are and the value per row as that measure per
+    one of them ("revenue_per_order_item", never "value_per_row 59.3933" — the deep-analysis audit, 2026-12-10)."""
+    def period(key: str, fallback: str) -> str:
+        said = re.sub(r"\s*\((?:QoQ|MoM|YoY|WoW|PoP|DoD)\)\s*$", "", str(intake.get(key) or "").strip(), flags=re.I)
+        said = re.sub(r"[^\w\s–\-/.,]", "", said).strip()[:40]
+        return said or fallback
+    measure = _name_part(intake.get("metric_label") or "") or "total"
+    base = _name_part(str(intake.get("metric_table") or "").split(".")[-1]) or "row"
+    rows = base if base.endswith("s") else f"{base}s"
+    one = rows[:-1] if rows.endswith("s") else rows
+    current, before = period("observation_label", "current"), period("comparison_label", "before")
+    if current == before:
+        current, before = "current", "before"
+    return {"current": current, "before": before, "total": measure if measure != rows else "total",
+            "rows": rows, "per_row": f"{measure}_per_{one}"}
+
+
+def _attach_change_test(finding: dict, intake: dict) -> str:
+    """Test the change the volume × value split measured (`tools.stats.change_significance`) and put it on the
+    finding — its sentence on ``stat_note``, the figures on ``change_test`` — then take the spread column off the
+    table the reader sees. Returns the sentence, "" when it could not be tested."""
+    from pramanyx.tools.stats import change_sentence, change_significance
+    names = change_names(intake)
+    cols = [str(c) for c in finding.get("columns") or []]
+    rows = finding.get("rows") or []
+    try:
+        at = {c: cols.index(c) for c in ("period", names["rows"], names["per_row"])}
+    except ValueError:
+        return ""
+    sd_at = cols.index(SPREAD_COLUMN) if SPREAD_COLUMN in cols else None
+    by_period = {str(r[at["period"]]): r for r in rows if isinstance(r, (list, tuple))}
+    old, new = by_period.get(names["before"]), by_period.get(names["current"])
+    if old is None or new is None:
+        return ""
+
+    def num(row, i):
+        try:
+            return float(row[i]) if i is not None and row[i] is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def days(a: str, b: str) -> float:
+        try:
+            return float((date.fromisoformat(str(intake.get(b))[:10]) - date.fromisoformat(str(intake.get(a))[:10])).days + 1)
+        except (TypeError, ValueError):
+            return 1.0
+    d_before, d_after = days("comparison_start", "comparison_end"), days("observation_start", "observation_end")
+    tests = change_significance(
+        n_before=int(num(old, at[names["rows"]]) or 0), n_after=int(num(new, at[names["rows"]]) or 0),
+        mean_before=num(old, at[names["per_row"]]) or 0.0, mean_after=num(new, at[names["per_row"]]) or 0.0,
+        sd_before=num(old, sd_at), sd_after=num(new, sd_at), days_before=d_before, days_after=d_after)
+    if not tests:
+        return ""
+    unit = str((finding.get("column_units") or {}).get(names["per_row"]) or "")
+    money = {"USD": "$", "EUR": "€", "GBP": "£"}.get(unit.split(":")[-1], "") if unit.startswith("currency") else ""
+    measure = str(intake.get("metric_label") or names["total"]).replace("_", " ")
+    sentence = change_sentence(tests, measure=measure, rows=names["rows"].replace("_", " "),
+                               per_day=d_before != d_after, money=money)
+    finding["change_test"] = [t.as_dict() for t in tests]
+    finding["stat_note"] = sentence
+    head = next((t for t in tests if t.part == "total"), tests[0])
+    finding["is_significant"] = bool(head.significant)
+    if sd_at is not None:                    # the spread was read for the test, not for the reader
+        finding["columns"] = [c for i, c in enumerate(cols) if i != sd_at]
+        finding["rows"] = [[v for i, v in enumerate(r) if i != sd_at] for r in rows]
+    return sentence
 
 
 def _measure_change(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], shape: str, conn_id: str) -> None:
@@ -1898,13 +1982,20 @@ def _measure_change(turn: "AnalystTurn", run_sql_tool: Callable[[dict], Any], sh
     have = breakdown_columns(conn_id, table) if conn_id and table else []
     dims = [d for d in [*named, *have] if is_business(d) and _re.match(r"^[A-Za-z_][A-Za-z0-9_.]*$", d)]
     dims = list(dict.fromkeys(d for d in dims if not have or d in have or d in named))
-    for sql in _change_sqls(intake, dims):
+    for k, sql in enumerate(_change_sqls(intake, dims)):
         before = len(turn.state.get("investigation_phases") or [])
         result = run_sql_tool({"sql": sql})
         _by_code(turn, before)
         rows = result.get("rows") if isinstance(result, dict) else None
         if rows and len(turn.state.get("investigation_phases") or []) > before:
-            turn.measured_by_code.append((sql, json.dumps(result, default=str)))
+            payload = json.dumps(result, default=str)
+            if k == 0:                         # the volume × value split: the change itself, tested
+                findings = (turn.state["investigation_phases"][-1].get("findings") or [])
+                tested = _attach_change_test(findings[0], intake) if findings else ""
+                if tested:
+                    payload += ("\nThe test of this change (state it as the change's significance; a z-score of one "
+                                "period against older ones is not a test of the change): " + tested)
+            turn.measured_by_code.append((sql, payload))
 
 
 def _by_code(turn: "AnalystTurn", before: int) -> None:
@@ -2319,7 +2410,7 @@ def run_analyst(
             ask=ask, run_id=run_id)
     except BaseException as exc:
         if made.get("inv_id"):
-            _say_how_it_stopped(made["inv_id"], exc, made.get("state"))
+            _say_how_it_stopped(made["inv_id"], exc, made.get("state"), emit)
         raise
 
 
@@ -2372,15 +2463,64 @@ def _stopped_record(state: Optional[dict]) -> Optional[dict]:
     return {"_report_type": "investigate", "phases": phases} if phases else None
 
 
-def _say_how_it_stopped(inv_id: str, exc: BaseException, state: Optional[dict] = None) -> None:
-    """Mark a turn that stopped on the way failed, with why and with what it had finished (its stages are kept on its
-    row — 2026-12-08: a run stopped at its time budget after 16 queries read "Its record holds no stages"). The answer
+def stopped_report(state: Optional[dict], why: str, connection_id: str = "") -> Optional[dict]:
+    """The report a run that stopped on the way publishes: what its finished stages found, assembled without a model
+    (the model may be what stopped it), opening on why it stopped and that no conclusion was written. None when no
+    stage it finished returned rows — there is nothing to report then, and the reason stands alone.
+
+    The owner's rule (2026-12-10): a run that stops — its time, a provider's 429, an error — publishes the stages it
+    finished as a partial report and says why it stopped. Until then it read "no report was written" over six
+    statements that had returned rows (the deep-analysis audit, run 3)."""
+    phases = stages_done(state)
+    if not any((f.get("rows") or (f.get("row_count") or 0) > 0) and not f.get("error")
+               for p in phases for f in (p.get("findings") or [])):
+        return None
+    from pramanyx.agent.investigate import report_from_stages
+    from pramanyx.agent.report_checks import reconcile_with_tables
+    built = report_from_stages(str((state or {}).get("question") or ""), phases, (state or {}).get("_ada_intake") or {})
+    report = built.model_dump() if hasattr(built, "model_dump") else dict(built)
+    n = len([p for p in phases if p.get("phase_id") != "intake"]) or len(phases)
+    report["answered_early"] = (f"Stopped before it finished: {why.strip().rstrip('.')}. This report is what its {n} "
+                                f"finished stage{'s' if n != 1 else ''} found; no conclusion was written.")
+    report["stopped"] = why.strip()
+    report["_report_type"] = "investigate"
+    reconcile_with_tables(report)
+    try:
+        from pramanyx.kernel import metering
+        who = metering.answered_by()
+        if who:
+            report["answered_by"] = who
+        from pramanyx.answer.written import written_report
+        written_report(report)
+        if connection_id:
+            _money_units(report, connection_id, None)
+    except Exception as exc:  # noqa: BLE001 — the stages stand as they were measured
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a stopped run's report could not be finished in the platform's words",
+                 counter="analyst.stopped_report_words")
+    return report
+
+
+def _say_how_it_stopped(inv_id: str, exc: BaseException, state: Optional[dict] = None,
+                        emit: Optional[Emit] = None) -> None:
+    """Mark a turn that stopped on the way failed, with why — and publish what it had finished as a partial report
+    (`stopped_report`), on its row and in its stream; with nothing finished, its stages are kept on its row
+    (2026-12-08: a run stopped at its time budget after 16 queries read "Its record holds no stages"). The answer
     path's own cancel (``cancels``: its reader leaving, or its job cancelled) is said as a cancel — with the kernel's
-    reason, inside a job."""
+    reason, inside a job — and publishes nothing."""
     try:
         from pramanyx.db.history import fail_if_running
         from pramanyx.kernel.jobs import describe_stop
-        why = describe_stop(None if getattr(exc, "cancels", False) else exc)
+        cancelled = bool(getattr(exc, "cancels", False))
+        why = describe_stop(None if cancelled else exc)
+        report = None if cancelled else stopped_report(state, why, str((state or {}).get("connection_id") or ""))
+        if report is not None:
+            from pramanyx.db.history import stop_with_report
+            if stop_with_report(inv_id, why, report) and emit is not None:
+                emit("answer_report", {"answer_report": report, "investigation_id": inv_id or None,
+                                       "query_mode": "investigate", "mode": "investigate",
+                                       "answered_early": report["answered_early"]})
+            return
         fail_if_running(inv_id, f"{why} {what_was_done(state)}".strip(), _stopped_record(state))
     except Exception as e:  # noqa: BLE001 — the stop itself is re-raised; recording it is best-effort
         from pramanyx.kernel.errors import tolerate

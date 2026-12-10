@@ -1160,7 +1160,10 @@ def _comparison_basis(intake_data: dict) -> str:
     os_, oe = (intake_data.get("observation_start") or "")[:10], (intake_data.get("observation_end") or "")[:10]
     if cs and ce and os_ and oe and os_ <= cs and ce <= oe:
         return ""
-    return intake_data.get("comparison_label", "")
+    # the period by its own name: "Q2 2026", never "Q2 2026 (PoP)" — an analyst's abbreviation the reader is left to
+    # decode (the deep-analysis audit, 2026-12-10)
+    return re.sub(r"\s*\((?:QoQ|MoM|YoY|WoW|PoP|DoD)\)\s*$", "", str(intake_data.get("comparison_label", "") or ""),
+                  flags=re.I)
 
 
 def _stamp_claim_type(intake, question: str) -> str:
@@ -3906,6 +3909,12 @@ def _fast_synthesis_rescue(system: str, user: str, response_model):
         return None
 
 
+def report_from_stages(question: str, phases: list, intake_data: dict) -> "AnswerReport":
+    """The report its finished stages make without a model — the public door on `_degraded_report`, for a run that
+    stopped before its write-up (`agent/analyst.stopped_report`)."""
+    return _degraded_report(question, phases, intake_data)
+
+
 def _degraded_report(question: str, phases: list, intake_data: dict, *,
                      contradiction_report: Optional[dict] = None,
                      orchestration_plan: Optional[dict] = None,
@@ -6623,11 +6632,14 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
             # was spending attention and output tokens on values that were discarded;
             # `widen_intake` restores them at their defaults, which is exactly what the
             # overwrite assumes.
-            intake: IntakeOutput = _intake_from(_provider("coder").complete(
+            # waited out when the provider limits requests — a run that died here on a 429 had done nothing yet
+            # (the deep-analysis audit, run 4: "Stopped after 49.8s", one model call)
+            from pramanyx.llm.provider import patiently
+            intake: IntakeOutput = _intake_from(patiently(lambda: _provider("coder").complete(
                 system="You are a precise data analyst parsing a business question. Return a structured investigation specification.",
                 user=prompt,
                 response_model=IntakeAsk,
-            ))
+            )))
             break
         except Exception as e:
             intake = None
@@ -10502,6 +10514,18 @@ def ada_synthesize(state: AgentState) -> dict:
     # hand-listing keys, and `phases` were already stripped above.
     answer_report = _strip_emphasis_deep(answer_report)
     _hedges_to_caveats(answer_report)
+
+    # The prose read against the report's own tables (the 2026-12-10 audit: "Search +$100.1K" over rows that add up to
+    # $111,988): a figure the named rows contradict is rewritten to what they give, and the correction is said there.
+    try:
+        from pramanyx.agent.report_checks import reconcile_with_tables
+        if reconcile_with_tables(answer_report):
+            from pramanyx.stats import stats as _st_rt
+            _st_rt.inc("deep_analysis.prose_corrected_against_tables")
+    except Exception as _exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(_exc, "the prose-against-tables pass is a check; the report stands without it",
+                 counter="deep_analysis.prose_against_tables")
 
     # K4b — the agent may propose declared actions from the finished answer (flag-gated, staged).
     _attach_kinetic_proposals(answer_report, state.get("connection_id", ""))

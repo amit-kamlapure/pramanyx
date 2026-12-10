@@ -1610,6 +1610,37 @@ def fail_if_running(inv_id: str, reason: str, partial: Optional[dict] = None) ->
                                                partial=partial)
 
 
+def stop_with_report(inv_id: str, reason: str, report: dict) -> bool:
+    """A run that stopped on the way and published what it had finished (`agent/analyst.stopped_report`): 'failed',
+    with why, and the partial report as its report — said as one by its own first line, so a reopened conversation
+    draws it (a stopped run's bare stages, `partial`, are never drawn as an answer). Written only while the run is
+    still 'running'; True when this call ended it. Not indexed: a stopped run is not an answer to replay."""
+    if not inv_id:
+        return False
+    c = _conn()
+    ensure_once(c, _ensure_schema)
+    cur = c.execute(
+        "UPDATE investigations SET completed_at = ?, status = 'failed', error = ?, report_json = ?, headline = ? "
+        "WHERE id = ? AND status = 'running'",
+        (_now(), str(reason or "")[:2000], json.dumps({k: v for k, v in report.items() if k != "partial"}, default=str),
+         str(report.get("headline") or "")[:500], inv_id),
+    )
+    c.commit()
+    wrote = bool(cur.rowcount)
+    _conn_scope, _canvas_scope = _inv_scope(c, inv_id) if wrote else (None, None)
+    c.close()
+    if wrote:
+        _emit_lifecycle(inv_id, "investigation.failed", conn_id=_conn_scope, canvas_id=_canvas_scope, status="failed")
+        try:                                  # the typed verdict every stopped run books (`fail_investigation`)
+            from pramanyx.record.inquiry import attach_run_failure
+            attach_run_failure(run_id=inv_id, connection_id=_conn_scope or "", status="failed", reason=str(reason or ""))
+        except Exception as exc:  # noqa: BLE001
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "the run stopped and was recorded; its typed verdict could not be booked",
+                     counter="inquiry.verdict", conn_id=_conn_scope or None)
+    return wrote
+
+
 def hand_back_investigation(inv_id: str, reason: str, handed_to: str = "") -> bool:
     """A run that stopped because the same analysis was already under way (`agent/one_run.py`), or already done (the
     phase script's cache): 'handed_back', naming the run it was handed (``handed_to``) and what it was told, written

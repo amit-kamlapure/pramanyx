@@ -1188,11 +1188,12 @@ const STEPS_LOOK = `
   background: transparent;
 }
 /*
- * When a turn has an answer to show, the answer is the output: the headline and the words are the platform's, and
- * the agent's closing remark is not shown beside them. A turn with no answer drawn (a question declined, a reply in
- * words) keeps its reply, which is then all there is. The remark stays in the conversation's record.
+ * The agent's own closing reply is always shown, an answer card or not (the owner, 2026-12-10). Until then a turn
+ * with an answer drawn hid the reply as a "closing remark" — and a follow-up whose reply WAS the answer ("Sep, Oct and
+ * Nov are not complete … the best complete cohort is August, 20.9%") showed only the card of the one figure it had
+ * asked along the way (the deep-analysis audit, 2b). A question worked by helpers keeps its own rule: its output is
+ * the close their reports end on (below), and the turn that started them says only that it did.
  */
-[data-chat-flow-kind="assistant-step"]:not([data-pramanyx-close]):has(+ [data-chat-flow-kind="turn-tail"] [data-pramanyx-answers] > *),
 [data-chat-flow-kind="assistant-step"]:not([data-pramanyx-close]):has(+ [data-chat-flow-kind="turn-tail"] [data-pramanyx-helpers] > *) { display: none; }
 /*
  * A QUESTION WORKED BY HELPERS HAS ONE OUTPUT (2026-11-16). Its helpers are rows of the work under the question; the

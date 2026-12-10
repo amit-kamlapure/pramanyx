@@ -39,14 +39,19 @@ export function inferSourceTitle(columns: string[], rows: unknown[][]): string {
   const measure = numColNames[0] ? cleanLabel(numColNames[0]) : "";
   const dim     = catColNames[0] ? cleanLabel(catColNames[0]) : "";
   const hasDate = dateColIdx >= 0;
-  // Use the actual time grain ("Weekly"/"Daily"/…) instead of assuming monthly.
-  const grainWord = hasDate
-    ? GRAN_WORD[detectGranularity(columns[dateColIdx], rows.map(r => (r as unknown[])[dateColIdx]))]
+  // Use the actual time grain ("Weekly"/"Daily"/…) instead of assuming monthly — when there is one. Two periods compared
+  // (a 90-day window and the one before it) are no series: their two dates titled the chart "Daily Total by Segment"
+  // (the deep-analysis audit, 2026-12-10), the grain read from one gap, or none. A grain is named by the column, or
+  // read from three dates at least.
+  const dateCells = hasDate ? rows.map(r => (r as unknown[])[dateColIdx]) : [];
+  const distinctDates = new Set(dateCells.map(v => String(v ?? "")).filter(Boolean)).size;
+  const grainWord = hasDate && (granFromName(columns[dateColIdx]) || distinctDates >= 3)
+    ? GRAN_WORD[detectGranularity(columns[dateColIdx], dateCells)]
     : "";
 
-  if (measure && dim && hasDate) return `${grainWord} ${measure} by ${dim}`;
+  if (measure && dim && grainWord) return `${grainWord} ${measure} by ${dim}`;
   if (measure && dim)            return `${measure} by ${dim}`;
-  if (measure && hasDate)        return `${grainWord} ${measure}`;
+  if (measure && grainWord)      return `${grainWord} ${measure}`;
   if (measure)                   return measure;
   if (dim)                       return dim;
   return "Query result";

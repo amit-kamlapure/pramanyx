@@ -756,7 +756,7 @@ deep_report_sqls = _ada_sqls
 frame_about_of = _frame_about_of
 
 
-_TABLE_RE = re.compile(r'\b(?:FROM|JOIN)\s+(?:\w+\.)?(\w+)', re.IGNORECASE)
+_TABLE_RE = re.compile(r'\b(?:FROM|JOIN)\s+[`"]?(?:[\w-]+[`"]?\.[`"]?)*(\w+)[`"]?', re.IGNORECASE)
 # Matches CTE definitions: anything of the form `name AS (`  (only valid for CTEs in SQL)
 _CTE_DEF_RE = re.compile(r'\b(\w+)\s+AS\s*\(', re.IGNORECASE)
 
@@ -875,9 +875,13 @@ def _extract_tables(sql: str) -> list[str]:
     to a regex scan for inputs that don't parse as a single statement — some call
     sites pass several queries space-joined into one blob, which the parser rejects."""
     from pramanyx.sql.analyze import analyze
-    facts = analyze(sql)
-    if facts.ok and facts.tables:
-        return sorted(facts.tables)
+    # read in each warehouse's own dialect: a BigQuery statement (`DATE(ts, 'Asia/Calcutta')`, backticked names) does not
+    # parse as DuckDB, and the fallback below read no backticked table — a cohort answer's Sources listed nothing of what
+    # it read (the deep-analysis audit, 2026-12-10)
+    for dialect in ("duckdb", "bigquery", "postgres", "snowflake"):
+        facts = analyze(sql, dialect)
+        if facts.ok and facts.tables:
+            return sorted(facts.tables)
     # Regex fallback: multi-statement blobs (and anything else the parser can't read).
     cte_names = {m.group(1).lower() for m in _CTE_DEF_RE.finditer(sql)}
     seen: dict[str, None] = {}
@@ -6342,8 +6346,14 @@ def _page_prose(focus, conn_id: str) -> str:
         return ""
     if told.get("error"):
         return f"## On screen\nThe reader asked from the Catalog, on the table `{focus.id}`, which this connection does not hold now."
-    return ("## On screen\nThe reader asked from the Catalog, on the table `" + str(told.get("table") or focus.id)
-            + "`. Its columns, as the `describe_table` tool returns them (do not call it again for this table):\n```json\n"
+    name = str(told.get("table") or focus.id)
+    # "This table", "these rows", a question that names no table: the one on screen. Told only its columns, the model
+    # answered "what share of the rows are cancelled?" asked on `orders` from `order_items`, which also has a status
+    # (the Apps audit's B6, 2026-12-10).
+    return ("## On screen\nThe reader asked from the Catalog, on the table `" + name + "`. A question that names no "
+            f"table — \"this table\", \"these rows\", or none at all — is about `{name}`: answer it from `{name}`, and "
+            "if it can only be answered from another table, say which and why. Its columns, as the `describe_table` tool "
+            "returns them (do not call it again for this table):\n```json\n"
             + json.dumps(told, ensure_ascii=False, default=str)[:6000] + "\n```")
 
 

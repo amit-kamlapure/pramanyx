@@ -35,7 +35,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["llm"])
 
 SETTING = "coworker_models"
-ROLES = ("coder", "narrator", "fast")
+#: The roles — the provider's own (`llm.provider.DOOR_ROLES`), so a binding to a door knows a role when it sees one.
+from pramanyx.llm.provider import DOOR_ROLES as ROLES  # noqa: E402
 CALLER_HEADER = "x-pramanyx-door-caller"
 #: The run a call was made for, and the caller's own id for the conversation — see `routers/coworker.py`.
 TRACE_HEADER = "x-pramanyx-trace"
@@ -171,6 +172,59 @@ def _usage_on(line: bytes) -> Optional[dict]:
     return usage if isinstance(usage, dict) else None
 
 
+#: Response headers that say what answered a call, for a caller that reads headers rather than the body.
+SERVED_MODEL_HEADER = "x-pramanyx-model"
+SERVED_FALLBACK_HEADER = "x-pramanyx-fallback-of"
+
+
+def _served_note(backend: str, model: str, stood_in: Optional[dict]) -> dict:
+    """What the door adds to a reply: the model that answered it, and — when the door's own fallback answered because
+    the role's model was out of allowance — the model it stood in for and why. The caller named a ROLE; without this
+    its answer foot read "Answered by narrator." (the 2026-12-10 audit), and a fallback the door took was invisible."""
+    note: dict = {"model": model, "backend": backend}
+    if stood_in:
+        note["fallback_of"] = dict(stood_in)
+    return note
+
+
+def _served_headers(note: dict) -> dict:
+    heads = {SERVED_MODEL_HEADER: str(note.get("model") or "")}
+    stood = note.get("fallback_of") or {}
+    if stood.get("model"):
+        heads[SERVED_FALLBACK_HEADER] = f"{stood.get('model')}; {stood.get('why') or 'did not answer'}"
+    return heads
+
+
+def _noted(raw: bytes, note: dict) -> bytes:
+    """A whole (not streamed) reply with the door's note added, and its `model` the model that answered. A reply
+    that is not a JSON object goes through untouched — the note rides the headers too."""
+    try:
+        reply = json.loads(raw)
+    except ValueError:
+        return raw
+    if not isinstance(reply, dict):
+        return raw
+    reply["model"] = reply.get("model") or note["model"]
+    reply["pramanyx"] = note
+    return json.dumps(reply).encode()
+
+
+def _noted_line(line: bytes, note: dict) -> bytes:
+    """One line of a server-sent stream, with the door's note added when it is the chunk that carries the usage
+    block — the last, which the door asks for (`stream_options.include_usage`). Every other line goes through as it
+    came."""
+    if not line.startswith(b"data:") or b'"usage"' not in line:
+        return line
+    try:
+        event = json.loads(line[5:].strip())
+    except ValueError:
+        return line
+    if not isinstance(event, dict):
+        return line
+    event["pramanyx"] = note
+    return b"data: " + json.dumps(event).encode() + (b"\r" if line.endswith(b"\r") else b"")
+
+
 class _StreamedUsage:
     """Reads the usage block out of a server-sent stream as it passes, without holding the stream.
 
@@ -187,6 +241,22 @@ class _StreamedUsage:
             usage = _usage_on(line)
             if usage is not None:
                 self.found = usage
+
+    def relay(self, chunk: bytes, note: dict) -> bytes:
+        """`feed`, and the bytes to hand on: every whole line so far, the usage chunk with the door's note added
+        (`_noted_line`). A part line waits for the rest of itself; `rest` hands on what is left at the end."""
+        *lines, self._tail = (self._tail + chunk).split(b"\n")
+        out = []
+        for line in lines:
+            usage = _usage_on(line)
+            if usage is not None:
+                self.found = usage
+            out.append(_noted_line(line, note))
+        return b"".join(part + b"\n" for part in out)
+
+    def rest(self) -> bytes:
+        tail, self._tail = self._tail, b""
+        return tail
 
 
 @router.post("/llm/door/v1/chat/completions")
@@ -221,7 +291,9 @@ async def door_chat(request: Request):
     # the platform's own answers went on.
     from pramanyx.llm.provider import door_fallback_bindings, door_quota_spent
     fallbacks = door_fallback_bindings(role)
+    stood_in: Optional[dict] = None          # the role's own model, when a fallback answers in its place
     if fallbacks and door_quota_spent(bound[0], model=bound[1]):
+        stood_in = {"backend": bound[0], "model": bound[1], "why": "quota_exhausted"}
         bound = fallbacks.pop(0)
     backend, model, url, key = bound
 
@@ -337,6 +409,7 @@ async def door_chat(request: Request):
         spent_model = model
         if not fallbacks:
             return _said(429, _spent_said(spent_model), "allowance_spent")
+        stood_in = {"backend": backend, "model": spent_model, "why": "quota_exhausted"}
         backend, model, url, key = fallbacks.pop(0)
         logger.info("model door: %s is out of allowance; the fallback %s answers", role, backend)
         gate = external_call("model_door", "chat.completions",
@@ -377,17 +450,24 @@ async def door_chat(request: Request):
             except (ValueError, AttributeError):
                 usage = None
         settle(ok=ok, usage=usage)
-        return StreamingResponse(iter([raw]), status_code=answer.status_code,
-                                 media_type=answer.headers.get("content-type", "application/json"))
+        note = _served_note(backend, model, stood_in)
+        return StreamingResponse(iter([_noted(raw, note) if ok else raw]), status_code=answer.status_code,
+                                 media_type=answer.headers.get("content-type", "application/json"),
+                                 headers=_served_headers(note) if ok else None)
 
     reader = _StreamedUsage()
+    note = _served_note(backend, model, stood_in)
 
     async def relay() -> AsyncIterator[bytes]:
         failed: Optional[BaseException] = None
         try:
             async for chunk in answer.aiter_raw():
-                reader.feed(chunk)
-                yield chunk
+                handed = reader.relay(chunk, note)
+                if handed:
+                    yield handed
+            rest = reader.rest()
+            if rest:
+                yield rest
         except BaseException as exc:                 # the caller hanging up counts: the call was made, in part
             failed = exc
             raise
@@ -400,4 +480,5 @@ async def door_chat(request: Request):
                 settle(ok=failed is None, usage=reader.found)
 
     return StreamingResponse(relay(), status_code=answer.status_code,
-                             media_type=answer.headers.get("content-type", "text/event-stream"))
+                             media_type=answer.headers.get("content-type", "text/event-stream"),
+                             headers=_served_headers(note))

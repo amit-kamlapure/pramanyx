@@ -32,7 +32,8 @@ export const DOES = {
   list_connections: ["Listed the connections", []],
   list_platform_connections: ["Listed the connections", []],
   get_briefing: ["Read the Briefing", []],
-  get_investigation: ["Read an earlier analysis", ["investigation_id", "id"]],
+  // named by what it reads, never by the run's id ("Read an earlier analysis: 73eef705", the 2026-12-10 audit)
+  get_investigation: ["Read the deep analysis", []],
   list_runs: ["Listed recent runs", []],
   inspect_run: ["Looked into a run", ["trace_id"]],
   read_run_span: ["Read one step of a run", ["span_id"]],
@@ -90,6 +91,9 @@ export const STAGED = new Set([
 
 /** What a tool that changes something is about to do: its words until it has done it. */
 export const ABOUT_TO = {
+  // a deep analysis still going is said as going: "Ran a deep analysis" sat over a run for minutes (the 2026-12-10 audit)
+  deep_analysis: "Running a deep analysis",
+  get_investigation: "Waiting on the deep analysis",
   schedule: "Set up a schedule",
   app_build: "Build the app",
   schedule_question: "Set a question on a schedule",

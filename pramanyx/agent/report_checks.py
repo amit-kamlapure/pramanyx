@@ -776,3 +776,431 @@ def run_report_checks(synth: Any, question: str, evidence: str, phases: Any = No
     violations += check_significance_claims(phases, prose)
     violations += check_claim_type(claim_type, prose)
     return violations
+
+
+# ── Prose against the report's own tables (deep-analysis audit, 2026-12-10) ────────────────────────────────────────────
+#
+# The figure check above reads the headline and the two summaries, and skips any sentence with a compact figure in it
+# ("$100.1K") — which in a deep report is nearly every sentence. A finding's own text was never read against its own
+# rows. Run 1 of the audit said "Search traffic contributed $100.1K (57.0% of total change)" over a table whose Search
+# rows add up to $111,988 (63.8%), and gave "Search 35–64" three different figures in one report — none of them the
+# rows' $60,983.
+#
+# What is judged is narrow on purpose: a figure is CONTRADICTED only when the words before it NAME rows of a table (a
+# label in a cell — "Search", "Q2 2026" — or a band range, "35–64") and the figure is near, but not equal to, what those
+# rows give. A figure that is any cell of any table, or a total or share of one, stands. A figure no named rows explain
+# is left to the summary check above: this pass corrects what it can compute, and says so, and guesses at nothing.
+
+_FIG_RE = re.compile(
+    r"(?P<sign>[+\-−–]?)\s?(?P<cur>[$€£¥₹])?\s?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+    r"(?P<scale>\s?[KkMmBb](?![A-Za-z]))?"
+    r"(?P<pct>\s?%)?")
+_BAND_RE = re.compile(r"^(?:(\d{1,3})\s*-\s*(\d{1,3})|(\d{1,3})\s*\+|under\s?(\d{1,3}))$")
+_RANGE_IN_TEXT = re.compile(r"(?<![\d$€£.])(\d{1,3})\s*[-–]\s*(\d{1,3})(?![\d%KkMm.])")
+_SCALE = {"k": 1e3, "m": 1e6, "b": 1e9}
+#: A column whose rows add up (a money amount, a count, a change, a share of a total). A rate, an average or a
+#: percent change of each row does not: its sum means nothing.
+_NOT_ADDITIVE = re.compile(r"pct_change|percent_change|growth|rate|avg|average|mean|aov|ratio|per_|_per|median|z_?score"
+                           r"|stddev|sigma", re.I)
+_SHARE_COL = re.compile(r"share|contribution|of_total|to_total|pct|percent", re.I)
+_TOTAL_WORDS = re.compile(r"\b(total|overall|whole|combined|all)\b", re.I)
+_CHANGE_WORDS = re.compile(r"\b(change|increase|growth|gain|rise|decline|drop|added|contributed|delta)\b|Δ", re.I)
+
+
+def _norm_label(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text).replace("_", " ").replace("–", "-").replace("—", "-")).strip().lower()
+
+
+def _cell_float(cell: Any) -> Optional[float]:
+    if isinstance(cell, bool) or cell is None:
+        return None
+    if isinstance(cell, (int, float)):
+        return float(cell)
+    text = str(cell).strip().replace(",", "")
+    if not re.fullmatch(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", text):
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+class _Table:
+    """One result table of the report, read once: its labels, its numbers, and which columns add up."""
+
+    def __init__(self, columns: list, rows: list):
+        self.columns = [str(c) for c in columns]
+        self.rows = [list(r) for r in rows if isinstance(r, (list, tuple)) and len(r) == len(columns)]
+        self.num: dict[int, list[Optional[float]]] = {}
+        self.text: dict[int, list[str]] = {}
+        for i, _ in enumerate(self.columns):
+            vals = [_cell_float(r[i]) for r in self.rows]
+            if self.rows and sum(v is not None for v in vals) >= max(1, len(self.rows) * 0.8):
+                self.num[i] = vals
+            else:
+                self.text[i] = [_norm_label(r[i]) for r in self.rows]
+        # a share stored as a fraction (0.1489) is written as a percent (14.9%)
+        self.fraction = {i for i, vals in self.num.items()
+                         if _SHARE_COL.search(self.columns[i]) or _NOT_ADDITIVE.search(self.columns[i])
+                         if all(v is None or abs(v) <= 1.5 for v in vals)}
+
+    def additive(self, i: int) -> bool:
+        return not _NOT_ADDITIVE.search(self.columns[i])
+
+    def percentish(self, i: int) -> bool:
+        return bool(_SHARE_COL.search(self.columns[i]) or re.search(r"pct|percent|rate|growth", self.columns[i], re.I))
+
+    def scaled(self, i: int, v: float) -> float:
+        return v * 100.0 if i in self.fraction else v
+
+    def total(self, i: int, rows: Optional[list[int]] = None) -> float:
+        vals = self.num[i]
+        return sum(vals[r] or 0.0 for r in (range(len(vals)) if rows is None else rows))
+
+    def bands(self) -> dict[int, list[Optional[tuple[int, int]]]]:
+        out = {}
+        for i, labels in self.text.items():
+            spans = []
+            for lab in labels:
+                m = _BAND_RE.match(lab)
+                if not m:
+                    spans.append(None)
+                elif m.group(1):
+                    spans.append((int(m.group(1)), int(m.group(2))))
+                elif m.group(3):
+                    spans.append((int(m.group(3)), 200))
+                else:
+                    spans.append((0, int(m.group(4)) - 1))
+            if labels and sum(s is not None for s in spans) >= len(labels) * 0.6:
+                out[i] = spans
+        return out
+
+    def selections(self, clause: str) -> list[tuple[list[int], str, int]]:
+        """The sets of rows the words NAME — each label named alone, and all of one column's named labels together —
+        with what named them and how far before the figure the nearest of those words ends. A band range ("35–64")
+        names the bands inside it."""
+        filters: list[list[tuple[set[int], str, int]]] = []
+        bands = self.bands()
+        end = len(clause)
+        for i, labels in self.text.items():
+            options: list[tuple[set[int], str, int]] = []
+            named: dict[str, int] = {}
+            for lab in dict.fromkeys(labels):
+                if len(lab) < 2 or _cell_float(lab) is not None:
+                    continue
+                pat = r"(?<![\w-])" + r"[\s_]+".join(
+                    re.escape(w).replace(r"\-", "[-–]") for w in lab.split(" ")) + r"(?![\w-])"
+                hits = [h.end() for h in re.finditer(pat, clause, re.I)]
+                if hits:
+                    named[lab] = end - hits[-1]
+            shown = {lab: str(self.rows[labels.index(lab)][i]).strip() for lab in named}     # as the table writes it
+            for lab, dist in named.items():
+                options.append(({r for r, x in enumerate(labels) if x == lab}, shown[lab], dist))
+            if len(named) > 1:
+                options.append(({r for r, x in enumerate(labels) if x in named}, " + ".join(shown.values()),
+                                min(named.values())))
+            if i in bands:
+                for m in _RANGE_IN_TEXT.finditer(clause):
+                    a, b = int(m.group(1)), int(m.group(2))
+                    if f"{a}-{b}" in labels:
+                        continue                     # a band named as itself is a label, above
+                    inside = {r for r, sp in enumerate(bands[i]) if sp is not None and a <= sp[0] and sp[1] <= b}
+                    if inside:
+                        options.append((inside, f"{a}–{b}", end - m.end()))
+            if options:
+                filters.append(options)
+        if not filters:
+            return []
+        out: list[tuple[list[int], str, int]] = [(list(range(len(self.rows))), "", 10 ** 6)]
+        for options in filters[:3]:
+            out = [(sorted(set(rows) & sel), (why + ", " + lab).strip(", "), min(dist, d))
+                   for rows, why, dist in out for sel, lab, d in options]
+        return sorted([x for x in out if x[0]], key=lambda x: x[2])
+
+    def cells(self, rows: list[int]) -> list[float]:
+        out: list[float] = []
+        for i, vals in self.num.items():
+            for r in rows:
+                v = vals[r]
+                if v is not None:
+                    out += [self.scaled(i, v), v] if i in self.fraction else [v]
+        return out
+
+
+def _figure_value(m: "re.Match") -> tuple[float, float, bool]:
+    """A written figure as (value, half a unit in its last written place, is a percent)."""
+    num = m.group("num").replace(",", "")
+    scale = _SCALE.get((m.group("scale") or "").strip().lower(), 1.0)
+    decimals = len(num.split(".", 1)[1]) if "." in num else 0
+    value = float(num) * scale
+    if m.group("sign") in ("-", "−", "–") and m.group("cur") or m.group("sign") == "-":
+        value = -value
+    return value, 0.5 * 10 ** -decimals * scale + 1e-9, bool(m.group("pct"))
+
+
+def _judged(m: "re.Match", text: str) -> bool:
+    """Whether a figure is one this pass reads: money, a compact figure, a percent or a grouped count — never a year,
+    a band's bound, a statistic (z=3.05, 2.6σ) or a small bare number."""
+    if not (m.group("cur") or m.group("scale") or m.group("pct") or "," in m.group("num")):
+        return False
+    before, after = text[max(0, m.start() - 3):m.start()], text[m.end():m.end() + 2]
+    if re.search(r"[=<>≈]\s*$", before) or after.startswith(("σ", "pp", " pp", "x ", "×")):
+        return False
+    if _RANGE_IN_TEXT.match(text, m.start()):
+        return False
+    return True
+
+
+def _written_like(m: "re.Match", value: float) -> str:
+    """`value` written as the figure `m` was: its currency, scale, decimals and percent sign."""
+    num = m.group("num").replace(",", "")
+    decimals = len(num.split(".", 1)[1]) if "." in num else 0
+    scale_txt = m.group("scale") or ""
+    scale = _SCALE.get(scale_txt.strip().lower(), 1.0)
+    body = f"{abs(value) / scale:,.{decimals}f}" if "," in m.group("num") or scale == 1.0 and abs(value) >= 1000 \
+        else f"{abs(value) / scale:.{decimals}f}"
+    sign = m.group("sign") or ""
+    if value < 0:
+        sign = "−" if sign == "−" else "-"
+    elif sign in ("-", "−", "–"):
+        sign = "+"
+    sep = " " if m.group(0)[len(sign):].startswith(" ") else ""
+    return f"{sign}{sep}{m.group('cur') or ''}{body}{scale_txt}{m.group('pct') or ''}"
+
+
+def _tables_of(report: dict) -> list[_Table]:
+    out = []
+    for phase in report.get("phases") or []:
+        for f in (phase or {}).get("findings") or []:
+            if isinstance(f, dict) and f.get("columns") and f.get("rows") and not f.get("error"):
+                out.append(_Table(f["columns"], f["rows"]))
+    return out
+
+
+#: A column that counts things: never what a money figure is read against (run 1 of 2026-12-10's re-run: "+$11.2K" for
+#: Facebook was "corrected" to the sum of three sources' Q2 item counts, 11,068).
+_COUNT_COL = re.compile(r"(count|items|orders|units|users|customers|sessions|visits|rows|events|^n_|_n$|num_|number)",
+                        re.I)
+
+
+_PERIOD_WORD = re.compile(r"(?:^|_)(?:q[1-4]|h[12]|obs|observed|comp|comparison|current|curr|prior|prev|previous|before|"
+                          r"after|this|last|now|then|base|baseline|\d{4})(?=_|$)", re.I)
+
+
+def _period_pairs(t: _Table, columns) -> list[tuple[int, int]]:
+    """The pairs of a table's columns that are one measure in two periods — `q3_revenue` and `q2_revenue`,
+    `obs_revenue` and `comp_revenue`, `revenue_2026` and `revenue_2025` — each pair both ways round."""
+    stem = {i: _PERIOD_WORD.sub("", t.columns[i]).strip("_").lower() for i in columns}
+    return [(i, j) for i in columns for j in columns
+            if i != j and stem[i] and stem[i] == stem[j] and t.columns[i].lower() != t.columns[j].lower()]
+
+
+def _expected(t: _Table, rows: list[int], value: float, percent: bool, near_change: bool,
+              gate: float = 0.35, money: bool = False, derived: bool = True) -> Optional[float]:
+    """What the named rows give for a figure of this kind — the candidate nearest the figure within ``gate`` of it
+    (a share of the figure), or None. A figure of money is read against no column that counts things. The candidates
+    are the rows' cells (one row named), their columns' sums and shares of the whole, and — for a table that holds two
+    periods side by side — the change between two such columns, and its share of the whole change."""
+    whole = len(rows) == len(t.rows)
+    cands: list[tuple[float, int]] = []          # (value, preference: 0 = the kind of column the words point at)
+    sums: dict[int, float] = {}
+    for i in t.num:
+        is_pct = t.percentish(i)
+        if money and _COUNT_COL.search(t.columns[i]):
+            continue
+        if len(rows) == 1:
+            v = t.num[i][rows[0]]
+            if v is not None and is_pct == percent:
+                cands.append((t.scaled(i, v), 0))
+        if not t.additive(i):
+            continue
+        s = t.total(i, rows)
+        if not is_pct:
+            sums[i] = s
+        changey = bool(re.search(r"change|delta|diff|contribution|increase", t.columns[i], re.I))
+        pref = 0 if (changey == near_change) else 1
+        if is_pct == percent:
+            cands.append((t.scaled(i, s), pref))
+        if percent and not is_pct and not whole:
+            all_ = t.total(i)
+            if all_:
+                cands.append((s / all_ * 100.0, pref))
+    # a change the table does not hold as a column — two periods' columns side by side — weighed last, only when no
+    # column of its own comes near
+    for i, j in (_period_pairs(t, sums) if derived else []):
+        diff = sums[i] - sums[j]
+        if not percent:
+            cands.append((diff, 2))
+        else:
+            if sums[j]:
+                cands.append(((sums[i] / sums[j] - 1) * 100.0, 2))
+            whole_diff = t.total(i) - t.total(j)
+            if not whole and whole_diff:
+                cands.append((diff / whole_diff * 100.0, 2))
+    if not cands:
+        return None
+    best = min(cands, key=lambda c: (c[1], abs(c[0] - value) / (abs(value) or 1.0)))
+    near = [c for c in cands if abs(c[0] - value) <= gate * abs(value)]
+    if not near:
+        return None
+    return min(near, key=lambda c: (c[1], abs(c[0] - value)))[0] if best not in near else best[0]
+
+
+#: Words that make the next figure a statistic of the rows (a mean, a deviation), not a sum of them.
+_STATISTIC_BEFORE = re.compile(r"\b(mean|average|avg|median|typical|σ|sd|std)\b[^.$€£\d]{0,12}$", re.I)
+
+
+def _matches(value: float, tol: float, candidates: list[float]) -> bool:
+    return any(abs(abs(c) - abs(value)) <= tol for c in candidates)
+
+
+def _all_given(t: _Table, rows: list[int], percent: bool, money: bool) -> list[float]:
+    """Every figure of this kind the named rows give — each candidate `_expected` weighs, not only the nearest."""
+    out: list[float] = []
+    saved: list[float] = []
+    sums = {i: t.total(i, rows) for i in t.num if t.additive(i) and not t.percentish(i)
+            and not (money and _COUNT_COL.search(t.columns[i]))}
+    for i in t.num:
+        if money and _COUNT_COL.search(t.columns[i]):
+            continue
+        is_pct = t.percentish(i)
+        if len(rows) == 1 and t.num[i][rows[0]] is not None and is_pct == percent:
+            saved.append(t.scaled(i, t.num[i][rows[0]]))
+        if t.additive(i) and is_pct == percent:
+            saved.append(t.scaled(i, t.total(i, rows)))
+        if percent and t.additive(i) and not is_pct and len(rows) < len(t.rows) and t.total(i):
+            saved.append(t.total(i, rows) / t.total(i) * 100.0)
+    for i, j in _period_pairs(t, sums):
+        if not percent:
+            saved.append(sums[i] - sums[j])
+        elif sums[j]:
+            saved.append((sums[i] / sums[j] - 1) * 100.0)
+            whole_diff = t.total(i) - t.total(j)
+            if len(rows) < len(t.rows) and whole_diff:
+                saved.append((sums[i] - sums[j]) / whole_diff * 100.0)
+    out.extend(saved)
+    return out
+
+
+def _check_text(text: str, tables: list[_Table]) -> tuple[str, list[dict]]:
+    """One field's text with each contradicted figure rewritten to what its named rows give, and the corrections."""
+    if not text or not tables:
+        return text, []
+    fixes: list[dict] = []
+    out, last = [], 0
+    starts = [0] + [m.end() for m in _SENTENCE_RE.finditer(text)]
+    for m in _FIG_RE.finditer(text):
+        if not _judged(m, text):
+            continue
+        sentence_start = max(s for s in starts if s <= m.start())
+        clause = text[sentence_start:m.start()]
+        if _STATISTIC_BEFORE.search(clause):
+            continue
+        # the table whose named rows sit nearest before the figure is the one it speaks of
+        anchored = [(t, picks) for t in tables if (picks := t.selections(clause))]
+        if not anchored:
+            continue
+        t, picks = min(anchored, key=lambda tp: tp[1][0][2])
+        value, tol, percent = _figure_value(m)
+        money = bool(m.group("cur"))
+        after = text[m.end():m.end() + 30]
+        near_change = bool(_CHANGE_WORDS.search(clause[-60:] + " " + after))
+        # the whole said as the whole: "of the $175.6K", "the total $175.6K increase", "$175.6K in total"
+        says_whole = bool(re.search(r"(?:\bof the|\bout of|\b(?:total|overall|whole|combined|entire|all))\s*[+$€£]?\s*$",
+                                    clause, re.I) or _TOTAL_WORDS.search(after[:16]))
+        totals = [t.scaled(i, t.total(i)) for i in t.num if t.additive(i)]
+        # what the named rows give, of any candidate kind: a figure that is one of them stands
+        if any(_matches(value, tol, [c for c in _all_given(t, rows, percent, money)]) for rows, _why, _d in picks):
+            continue                                   # what the named rows give
+        if _matches(value, tol, [c for rows, _w, _d in picks if len(rows) == 1 for c in t.cells(rows)]):
+            continue                                   # a cell of the one row named (in a group, a cell is chance)
+        whole_total = _matches(value, tol, totals)
+        if whole_total and says_whole:
+            continue                                   # the table's total, said as one
+        strict = [p for p in picks if len(p[0]) < len(t.rows)]
+        verdict = None
+        # the table's own columns first, across every set of rows named; a change between two of its periods' columns
+        # only when none of those comes near
+        for derived in (False, True):
+            for rows, why, _d in (strict if whole_total else picks):
+                # the whole table's total said of some of its rows: what those rows give, however far from it
+                exp = _expected(t, rows, value, percent, near_change, gate=float("inf") if whole_total else 0.35,
+                                money=money, derived=derived)
+                if exp is not None and abs(exp - value) > tol:
+                    verdict = (exp, why)
+                    break
+            if verdict:
+                break
+        if verdict is None:
+            continue
+        exp, why = verdict
+        written = _written_like(m, exp)
+        fixes.append({"was": m.group(0).strip(), "now": written.strip(), "rows": why})
+        out.append(text[last:m.start()])
+        out.append(written)
+        last = m.end()
+    if not fixes:
+        return text, []
+    out.append(text[last:])
+    return "".join(out), fixes
+
+
+def _said_fixes(fixes: list[dict]) -> str:
+    parts = [f"“{f['was']}” read {f['now']} in the rows for {f['rows']}" for f in fixes[:4]]
+    more = f" (and {len(fixes) - 4} more)" if len(fixes) > 4 else ""
+    return "Corrected against its own table: " + "; ".join(parts) + more + "."
+
+
+def reconcile_with_tables(report: dict) -> list[dict]:
+    """Read every figure a deep report states in prose against the report's OWN result tables, and rewrite each one
+    the named rows contradict — the finding's claim, interpretation and key figures, each stage's summary, the headline
+    and both summaries. A correction is said where it was made (the finding's caveat, or a line under the summary),
+    never silent. Returns the corrections, ``{"where", "was", "now", "rows"}``."""
+    tables = _tables_of(report)
+    if not tables:
+        return []
+    done: list[dict] = []
+    for p_i, phase in enumerate(report.get("phases") or []):
+        if not isinstance(phase, dict):
+            continue
+        phase_fixes: list[dict] = []
+        for f_i, f in enumerate(phase.get("findings") or []):
+            if not isinstance(f, dict):
+                continue
+            own: list[dict] = []
+            for field in ("claim", "interpretation"):
+                if isinstance(f.get(field), str):
+                    f[field], fixed = _check_text(f[field], tables)
+                    own += [{**x, "where": f"phases[{p_i}].findings[{f_i}].{field}"} for x in fixed]
+            for k in f.get("key_numbers") or []:
+                if not isinstance(k, dict):
+                    continue
+                for field in ("value", "delta"):
+                    if isinstance(k.get(field), str) and k[field].strip():
+                        # a key figure's own words are its label
+                        new, fixed = _check_text(f"{k.get('label') or ''}: {k[field]}", tables)
+                        if fixed:
+                            k[field] = new.split(": ", 1)[1] if ": " in new else k[field]
+                            own += [{**x, "where": f"phases[{p_i}].findings[{f_i}].key_numbers.{field}"} for x in fixed]
+            if own:
+                note = _said_fixes(own)
+                f["trust_caveat"] = (str(f.get("trust_caveat") or "").rstrip() + " " + note).strip()
+                done += own
+        if isinstance(phase.get("summary"), str):
+            phase["summary"], fixed = _check_text(phase["summary"], tables)
+            phase_fixes += [{**x, "where": f"phases[{p_i}].summary"} for x in fixed]
+            if fixed:
+                phase["summary"] = phase["summary"].rstrip() + " " + _said_fixes(fixed)
+        done += phase_fixes
+    head: list[dict] = []
+    for field in ("headline", "executive_summary", "closing_summary"):
+        if isinstance(report.get(field), str):
+            report[field], fixed = _check_text(report[field], tables)
+            head += [{**x, "where": field} for x in fixed]
+    if head:
+        summary = str(report.get("executive_summary") or "").rstrip()
+        report["executive_summary"] = (summary + ("\n\n" if "\n" in summary else " ") + _said_fixes(head)).strip()
+        done += head
+    if done:
+        report["corrected_against_tables"] = done
+    return done

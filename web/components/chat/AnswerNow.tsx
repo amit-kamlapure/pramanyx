@@ -19,10 +19,37 @@ import { WRAP_UP, WRAP_UP_TITLE, WRAPPING_UP } from "@/lib/wrapUp";
 
 export { WRAP_UP, WRAPPING_UP };
 
+/** When each run was asked to wrap up, for this tab — the button's state outlives the button. The turn's row is drawn
+ *  again as the run streams (a new stage, a remount), and a state kept only in the button went with it: "Wrapping up…"
+ *  vanished about a minute after the press and the button came back while the run was still finishing (the
+ *  deep-analysis audit, 2026-12-10). Kept in the tab's session store too, so a reload mid-wrap-up says it still. */
+const ASKED_KEY = "pramanyx.wrapUpAsked";
+const askedRuns = new Map<string, number>();
+
+function readAsked(runId: string): number | null {
+  if (askedRuns.has(runId)) return askedRuns.get(runId) ?? null;
+  try {
+    const kept = JSON.parse(globalThis.sessionStorage?.getItem(ASKED_KEY) ?? "{}") as Record<string, number>;
+    return typeof kept[runId] === "number" ? kept[runId] : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepAsked(runId: string, at: number): void {
+  askedRuns.set(runId, at);
+  try {
+    const kept = JSON.parse(globalThis.sessionStorage?.getItem(ASKED_KEY) ?? "{}") as Record<string, number>;
+    globalThis.sessionStorage?.setItem(ASKED_KEY, JSON.stringify({ ...kept, [runId]: at }));
+  } catch {
+    /* a tab without a session store keeps it for as long as the page lives */
+  }
+}
+
 export function AnswerNow({ runId }: { runId: string }) {
-  const [state, setState] = useState<"idle" | "asking" | "asked">("idle");
+  const [askedAt, setAskedAt] = useState<number | null>(() => readAsked(runId));
+  const [state, setState] = useState<"idle" | "asking" | "asked">(() => (askedAt === null ? "idle" : "asked"));
   const [problem, setProblem] = useState("");
-  const [askedAt, setAskedAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (askedAt === null) return;
@@ -34,6 +61,7 @@ export function AnswerNow({ runId }: { runId: string }) {
     setProblem("");
     try {
       await answerRunNow(runId);
+      keepAsked(runId, Date.now());
       setAskedAt(Date.now());
       setNow(Date.now());
       setState("asked");

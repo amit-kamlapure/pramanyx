@@ -413,3 +413,29 @@ describe("a grid's labels and its axes", () => {
     expect(spec(kind, false).padding).toMatchObject({ bottom: 10 });
   });
 });
+
+describe("one quantity per axis (the deep-analysis audit, 2026-12-10)", () => {
+  const spec = (columns: string[], rows: unknown[][], chartType: string) =>
+    resolveVegaSpec({ columns, rows, chartType }) as { resolved: string; spec: Record<string, unknown> } | null;
+
+  it("stands a rate side by side across categories, never stacked into one bar past 100%", () => {
+    const rows = ["Jeans", "Sweaters", "Dresses"].flatMap((c) => [["2025", c, 0.101], ["2026", c, 0.094]]);
+    const out = spec(["year", "category", "return_rate"], rows, "stacked-bar")!;
+    expect(out.resolved).toBe("grouped-bar");
+    expect(JSON.stringify(out.spec)).not.toContain('"stack":"zero"');
+  });
+
+  it("still stacks an amount that adds up", () => {
+    const rows = ["Jeans", "Sweaters"].flatMap((c) => [["2025", c, 100], ["2026", c, 140]]);
+    expect(spec(["year", "category", "revenue"], rows, "stacked-bar")!.resolved).toBe("stacked-bar");
+  });
+
+  it("folds only measures of one kind onto one axis: orders and items, not dollars beside them", () => {
+    const rows = [["Search", 8656, 12396, 621020.4], ["Organic", 2101, 3002, 143400.1], ["Email", 600, 870, 41000.2]];
+    const out = spec(["traffic_source", "total_orders", "total_items", "total_revenue"], rows, "grouped-bar")!;
+    const fold = JSON.stringify(out.spec.transform);
+    expect(fold).toContain("total_orders");
+    expect(fold).toContain("total_items");
+    expect(fold).not.toContain("total_revenue");
+  });
+});

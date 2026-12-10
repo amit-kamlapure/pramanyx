@@ -496,6 +496,18 @@ def execute_guarded(
             _partial = None
         if _partial:
             extra = [*extra, _partial]
+        # 2026-12-10 — cohorts whose N-day outcome window has not closed (`sql/periods.open_cohort_windows`): an open
+        # cohort's rate is still rising, and "September best, October eased" was the calendar, not the customers.
+        try:
+            from pramanyx.sql.periods import open_cohort_windows
+            _open = open_cohort_windows(list(getattr(res, "columns", None) or []),
+                                        list(getattr(res, "rows", None) or []), sql)
+        except Exception as _exc:  # noqa: BLE001 — a result that cannot be read for its cohorts carries no caveat
+            from pramanyx.kernel.errors import tolerate
+            tolerate(_exc, "the open-cohort check could not read this result", counter="sql.cohort_windows")
+            _open = None
+        if _open:
+            extra = [*extra, _open]
         if extra:
             res.caveats = list(dict.fromkeys([*res.caveats, *extra]))
         _add_doors(res, _before, first=True)

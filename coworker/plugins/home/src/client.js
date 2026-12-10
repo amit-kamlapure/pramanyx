@@ -257,7 +257,16 @@ function Block({ inputActions, here }) {
     return h("div", { style: { ...quiet, fontSize: 12, paddingTop: 14 } },
       "Suggestions could not be read just now. You can still ask.");
   }
-  if (!connections) return null;
+  if (!connections) {
+    // The block keeps its place while it reads: drawn only once read, it pushed the box and the rows around as they
+    // loaded, and a click meant for the box landed on a row of "Asked lately" — whose question then replaced what the
+    // person had typed (the deep-analysis audit, 2026-12-10).
+    const inset = "var(--dsh-composer-side-clearance, 14px)";
+    return h("div", { "data-pramanyx-home-reading": "", "aria-busy": "true",
+                      style: { display: "flex", flexWrap: "wrap", gap: 16, padding: `24px ${inset} 0`, fontSize: 13 } },
+      h(Card, { title: "Asked lately", empty: "Reading…" }, []),
+      h(Card, { title: "Your agents", empty: "Reading…" }, []));
+  }
 
   const named = (id) => connections.find((c) => c.id === id)?.name || id;
   // The connection this conversation is filed under, when it is one of the workspaces the host half makes for
