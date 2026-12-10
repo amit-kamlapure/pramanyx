@@ -48,7 +48,19 @@ export function createSupervisor({ fetchBots, makeBot, log = () => {} }: Supervi
     }
   }
 
-  async function reconcile(): Promise<ReconcileResult> {
+  // One reconcile at a time. The timer fires every RECONCILE_MS whether or not the last tick has finished, and a bot
+  // only enters `running` once `makeBot` resolves — so two overlapping ticks each built a socket for the same bot,
+  // the later write won, and the earlier socket was never shut down (audit 2026-12-08: 20 live connections after 22
+  // opens and 3 closes; a paused bot kept answering). A tick that arrives while one is in flight shares its result.
+  let inFlight: Promise<ReconcileResult> | null = null;
+
+  function reconcile(): Promise<ReconcileResult> {
+    if (inFlight) return inFlight;
+    inFlight = reconcileOnce().finally(() => { inFlight = null; });
+    return inFlight;
+  }
+
+  async function reconcileOnce(): Promise<ReconcileResult> {
     const result: ReconcileResult = {
       started: [], stopped: [], restarted: [], failed: [], running: 0,
     };
@@ -99,6 +111,8 @@ export function createSupervisor({ fetchBots, makeBot, log = () => {} }: Supervi
   }
 
   async function shutdown(): Promise<void> {
+    // A reconcile still opening a socket would add it after this closed the rest: let it land first.
+    if (inFlight) await inFlight.catch(() => undefined);
     await Promise.all([...running.keys()].map(stop));
   }
 

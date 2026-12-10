@@ -57,6 +57,30 @@ describe("supervisor", () => {
     expect(second.restarted).toEqual([]);
   });
 
+  it("overlapping reconciles open one socket, never a second that nothing closes", async () => {
+    // Audit 2026-12-08: the live supervisor held 20 Slack connections after 22 opens and 3 closes. The reconcile timer
+    // fires again while a slow `makeBot` (an API restarting, a socket handshake) is still pending; the bot is only in
+    // the running set once it resolves, so the second tick built another — the last write won and the first socket
+    // was never shut down. A paused bot then kept answering, and Slack split every message across the leaked sockets.
+    const made: ReturnType<typeof fakeBot>[] = [];
+    let release: () => void = () => {};
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    const s = createSupervisor({
+      fetchBots: async () => [rec({ id: "a" })],
+      makeBot: async () => { const b = fakeBot(); made.push(b); await slow; return b; },
+    });
+    const first = s.reconcile();
+    const second = s.reconcile();          // the timer's next tick, while the first socket is still opening
+    release();
+    await Promise.all([first, second]);
+    expect(made).toHaveLength(1);
+    expect(s.runningIds()).toEqual(["a"]);
+
+    // and a shutdown closes every socket ever opened
+    await s.shutdown();
+    expect(made.every((b) => b.down)).toBe(true);
+  });
+
   it("restarts a bot whose credentials changed", async () => {
     let current = rec({ id: "a", bot_token: "xoxb-old" });
     const first = fakeBot();
