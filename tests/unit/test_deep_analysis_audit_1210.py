@@ -433,10 +433,12 @@ def test_a_running_runs_progress_lists_its_stages_in_words(monkeypatch):
         {"name": "run_sql", "ok": True, "row_count": 26, "payload": {"tool": "run_sql", "ok": True}},
         {"name": "run_sql", "ok": False, "row_count": None, "payload": {"tool": "run_sql", "ok": False}},
         {"name": "decompose", "ok": True, "row_count": 5, "payload": {"tool": "decompose", "ok": True}},
+        {"name": "(answer held)", "ok": False, "row_count": None, "payload": {"tool": "(answer held)", "ok": False}},
     ]
     monkeypatch.setattr(ledger.Ledger, "default", classmethod(lambda cls: SimpleNamespace(
         session_events=lambda **kw: events)))
     got = inv._progress_of({"id": "r1", "trace_id": "t1", "started_at": ""})
-    assert got["steps"] == 4 and got["last_step"] == "decompose"
+    assert got["steps"] == 5 and got["last_step"] == "(answer held)"
     assert got["stages"] == ["Set the baseline and looked for anomalies", "Ran a query · 26 rows",
-                             "Ran a query — it did not work", "Broke the metric into its drivers"]
+                             "Ran a query — it did not work", "Broke the metric into its drivers",
+                             "Held its draft answer back, to measure again"]

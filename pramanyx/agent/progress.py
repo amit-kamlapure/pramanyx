@@ -138,12 +138,14 @@ STEP_WORDS: dict[str, str] = {
     "list_tables": "Listed the tables",
     "describe_table": "Read a table's columns",
     "conclude": "Wrote the conclusion",
+    # the loop's own step: a draft answer a check handed back to be measured again (`tool_loop`), not a failure
+    "(answer held)": "Held its draft answer back, to measure again",
 }
 
 
 def step_said(tool: str, ok: bool = True, rows: Optional[int] = None) -> str:
     """One step of a deep run in words: what it did, how many rows it returned, or that it did not work."""
     words = STEP_WORDS.get(tool) or (tool.replace("_", " ").strip().capitalize() or "A step")
-    if not ok:
+    if not ok and tool != "(answer held)":
         return f"{words} — it did not work"
     return f"{words} · {rows:,} row{'' if rows == 1 else 's'}" if isinstance(rows, int) and tool == "run_sql" else words
