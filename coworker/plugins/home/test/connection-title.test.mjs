@@ -25,6 +25,13 @@ test("a workspace that says the connection's own name is not said twice", () => 
 test("with no workspace of its own, the dataset it reads is said beside the engine", () => {
   assert.equal(connectionTitle({ id: "x1", name: "PostgreSQL", schema_name: "luxexperience" }, []),
     "PostgreSQL · luxexperience");
-  assert.equal(connectionTitle({ id: "04465387", name: "BigQuery" }, WORKSPACES), "BigQuery",
-    "the install's default workspace names nothing");
+});
+
+test("one kept only in the install's default workspace, reading no one dataset, is named by that workspace", () => {
+  // 2026-12-10: the picker read a bare "BigQuery" among entries each named by its workspace
+  assert.equal(connectionTitle({ id: "04465387", name: "BigQuery" }, WORKSPACES), "Default · BigQuery");
+  // a workspace of its own, or a dataset, still says it first; a connection no workspace keeps is named as it names itself
+  assert.equal(connectionTitle({ id: "8233e4fd", name: "BigQuery" }, WORKSPACES), "TheLook · BigQuery");
+  assert.equal(connectionTitle({ id: "04465387", name: "BigQuery", schema_name: "sales" }, WORKSPACES), "BigQuery · sales");
+  assert.equal(connectionTitle({ id: "nowhere", name: "BigQuery" }, WORKSPACES), "BigQuery");
 });

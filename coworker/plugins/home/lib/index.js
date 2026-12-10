@@ -83,18 +83,24 @@ export async function agentsWords(api, connection, { send = fetch } = {}) {
  * A connection as a person names it. A connection is often named for its engine ("PostgreSQL", "BigQuery"), and the
  * coworker's list of conversations-per-connection read "PostgreSQL" where the person knew the data as LuxExperience
  * (the deep-analysis audit, 2026-12-10). The workspace a person keeps it in names the data — its one workspace that is
- * not the install's default — and the dataset it reads is said beside an engine's name when no workspace says it.
+ * not the install's default — and the dataset it reads is said beside an engine's name when no workspace says it. One
+ * kept nowhere else and reading no one dataset is named by the install's default workspace, as every other entry is
+ * named by its workspace: the picker read a bare "BigQuery" among "Luxeperience GmbH · PostgreSQL" and "Superstore ·
+ * DuckDB" (2026-12-10).
  */
 export function connectionTitle(connection, workspaces = []) {
   const id = String(connection?.id || "");
   const name = String(connection?.name || id);
   const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
-  const homes = (Array.isArray(workspaces) ? workspaces : [])
-    .filter((w) => w && w.id !== "default" && Array.isArray(w.connection_ids) && w.connection_ids.includes(id));
+  const all = Array.isArray(workspaces) ? workspaces : [];
+  const keeps = (w) => w && Array.isArray(w.connection_ids) && w.connection_ids.includes(id);
+  const homes = all.filter((w) => keeps(w) && w.id !== "default");
   const home = homes.length === 1 ? String(homes[0].name || "").trim() : "";
   if (home && !same(home, name)) return `${home} · ${name}`;
   const dataset = String(connection?.schema_name || connection?.meta?.schema_name || "").trim();
-  return dataset && !same(dataset, name) && !home ? `${name} · ${dataset}` : name;
+  if (dataset && !same(dataset, name) && !home) return `${name} · ${dataset}`;
+  const fallback = !home && !homes.length ? String(all.find((w) => keeps(w) && w.id === "default")?.name || "").trim() : "";
+  return fallback && !same(fallback, name) ? `${fallback} · ${name}` : name;
 }
 
 async function workspacePerConnection(ctx, api) {
