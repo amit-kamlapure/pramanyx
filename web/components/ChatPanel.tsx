@@ -829,7 +829,7 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   const [timings, setTimings] = useState<Map<string, { startedAt: number; elapsedMs: number | null }>>(new Map());
 
   const {
-    messages, sendMessage, setMessages, regenerate, stop: sdkStop, status, error, clearError,
+    messages, sendMessage: sdkSend, setMessages, regenerate: sdkRegenerate, stop: sdkStop, status, error, clearError,
   } = usePramanyxChat({
     connectionId,
     sessionId,
@@ -844,6 +844,18 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
       }];
     },
   });
+
+  // When this panel last sent a turn (0: none since that turn's clock started) — the clock below starts only for a turn
+  // the panel sent, never for a stream it joined.
+  const sentAtRef = useRef(0);
+  const sendMessage = useCallback((...args: Parameters<typeof sdkSend>) => {
+    sentAtRef.current = Date.now();
+    return sdkSend(...args);
+  }, [sdkSend]);
+  const regenerate = useCallback((...args: Parameters<typeof sdkRegenerate>) => {
+    sentAtRef.current = Date.now();
+    return sdkRegenerate(...args);
+  }, [sdkRegenerate]);
 
   const busy = status === "submitted" || status === "streaming";
   // read by the reload's restore (below), which runs in timers: whether a reattached stream is still delivering
@@ -895,14 +907,18 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
     cancelActiveDeepRun(activeTurnRef.current);
   }, []);
 
-  // Wall-clock bookkeeping: stamp a turn when its stream opens, freeze it when
-  // the stream settles. Mirrors the reducer's ASK / finish() pair.
+  // Wall-clock bookkeeping: stamp a turn this panel SENT when its stream opens, freeze it when the stream settles.
+  // Mirrors the reducer's ASK / finish() pair. A stream the panel joined (a reload, a page that reattached to a run under
+  // way) gets no clock of its own: it would time the replay, not the run (2026-12-10: "Completed in 177ms" over
+  // "Answered at the time limit (170 s of 120 s)"); the run's own time arrives with its answer (`took_ms`).
   useEffect(() => {
     const last = turns[turns.length - 1];
     if (!last) return;
     const t = timings.get(last.userMsg.id);
-    if (busy && !t) {
-      setTimings((prev) => new Map(prev).set(last.userMsg.id, { startedAt: Date.now(), elapsedMs: null }));
+    if (busy && !t && sentAtRef.current) {
+      const startedAt = sentAtRef.current;
+      sentAtRef.current = 0;
+      setTimings((prev) => new Map(prev).set(last.userMsg.id, { startedAt, elapsedMs: null }));
     } else if (!busy && t && t.elapsedMs == null) {
       setTimings((prev) => new Map(prev).set(last.userMsg.id, { ...t, elapsedMs: Date.now() - t.startedAt }));
     }

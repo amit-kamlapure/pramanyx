@@ -213,6 +213,14 @@ export function synthesizeResumedUserMessage(assistant: {
   };
 }
 
+/** How long the run took, as the server measured it, from the frame that carries it (the answer `envelope`): the turn's
+ *  "Completed in" is the run's own time, not how long a page happened to watch the stream (2026-12-10: a page that
+ *  joined a finished run said "Completed in 177ms" over "Answered at the time limit (170 s of 120 s)"). */
+function tookOf(data: Record<string, unknown>): PramanyxChunk[] {
+  const took = data["took_ms"];
+  return typeof took === "number" && took > 0 ? [{ type: "message-metadata", messageMetadata: { took_ms: took } }] : [];
+}
+
 export class PramanyxToUIMessage {
   private channels = new Map<string, Channel>();
   private seq = 0;
@@ -333,6 +341,11 @@ export class PramanyxToUIMessage {
 
     if (event === "route" && data["body"] === "converse") this.conversing = true;
 
+    if (event === "envelope") {
+      chunks.push(this.data("envelope", data), ...tookOf(data));
+      return { chunks, investigationId: this.invId, terminal: false };
+    }
+
     if (REPORT_FRAMES.has(event as never)) {
       // A terminal report REPLACES the partial stream (delta frames are
       // advisory) — close every open text block, hand the whole payload over as
@@ -395,7 +408,7 @@ export class PramanyxToUIMessage {
    */
   trailing(frame: PramanyxFrame): PramanyxChunk[] {
     if (frame.event !== "envelope") return [];
-    return [this.data("envelope", frame.data)];
+    return [this.data("envelope", frame.data), ...tookOf(frame.data)];
   }
 
   /**

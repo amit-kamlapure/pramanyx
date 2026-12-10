@@ -133,11 +133,31 @@ def _plural(words: str) -> str:
     return words + ("es" if words.endswith(("ss", "x", "ch", "sh")) else "s")
 
 
-def _figure_sentence(caption: str, columns: list, rows: list) -> str:
+#: "How many order items were returned in November 2026?" — what is counted, the verb, and the rest, as the person put it.
+_HOW_MANY_RE = re.compile(r"^\s*how\s+many\s+(?P<things>[^?]{1,80}?)\s+(?P<verb>were|was|are|is|have\s+been|has\s+been)\s+"
+                          r"(?P<rest>(?!there\b)[^?]{1,120}?)\s*\??\s*$", re.I)
+
+
+def _question_sentence(question: str, n: str) -> str:
+    """A count stated in the question's own words: "How many order items were returned in November 2026?" with 916 is
+    "916 order items were returned in November 2026." "" when the question is not asked that way, or the figure is one
+    (the question's plural would not agree with it)."""
+    m = _HOW_MANY_RE.match(" ".join(str(question or "").split()))
+    if not m or n in ("0", "1"):
+        return ""
+    return f"{n} {m.group('things')} {m.group('verb').lower()} {m.group('rest').rstrip('. ')}."
+
+
+def _figure_sentence(caption: str, columns: list, rows: list, question: str = "") -> str:
     """One sentence stating an answer's figure, read off its rows, for when no model's sentence is used (the narrator
-    failed, or its sentence did not hold): "There were 10,089 orders from 2026-11-01 up to 2026-12-01.", "Average sale
+    failed, or its sentence did not hold): "916 order items were returned in November 2026." in the question's own words
+    when it asked "how many … were …", else "There were 10,089 orders from 2026-11-01 up to 2026-12-01.", "Average sale
     price was 59.12.", a breakdown as "<label> has the highest <measure>: <n>, of <k> <things>." "" when the rows carry
-    no figure to state. Never "Count: 10,089" — a caption with its figure is not an answer (the user, 2026-12-02)."""
+    no figure to state. Never "Count: 10,089" — a caption with its figure is not an answer (the user, 2026-12-02).
+
+    ``caption`` names what is counted ("count orders"); a whole sentence is not a name, and "was <n>." is never put on
+    one (2026-12-10: the coder's "November's returned order item count includes provisional figures." became the
+    headline "… includes provisional figures. was 916.")."""
     def num(v):
         try:
             return float(str(v).replace(",", ""))
@@ -153,6 +173,8 @@ def _figure_sentence(caption: str, columns: list, rows: list) -> str:
         return f"{f:,.0f}" if float(f).is_integer() else f"{f:,.2f}"
 
     what = (caption or "").strip()
+    if re.search(r"[.!?]$", what):
+        what = ""                            # a sentence, not the name of what is counted
     period = ""
     m = _PERIOD_RE.search(what)
     if m:
@@ -165,6 +187,8 @@ def _figure_sentence(caption: str, columns: list, rows: list) -> str:
             return ""
         _last = max(i for i, v in enumerate(rows[0]) if num(v) is not None)
         n = said(figures[-1], _last)
+        if len(figures) == 1 and _last not in _rates and (asked := _question_sentence(question, n)):
+            return asked
         agg, _, thing = what.partition(" ")
         if agg.lower() in ("count", "count_distinct", "distinct") and thing:
             distinct = "distinct " if agg.lower() != "count" else ""
@@ -265,11 +289,11 @@ def _declared_for_check(question: str, connection_id: str, governed, eff_schema:
 
 
 def _inspect_settles(question: str, sql: str, result, schema: str, governed, connection_id: str,
-                     eff_schema: Optional[str]) -> bool:
+                     eff_schema: Optional[str], dialect: str = "") -> bool:
     """Whether the semantic check passes the repaired statement: a repair made for its finding is adopted only when
     the check no longer finds it — the rule every check's repair is held to (PENDING item 18)."""
     from pramanyx.sql.inspect import inspect as _inspect_sql
-    again = _inspect_sql(question, sql, result.columns, result.rows, schema=schema,
+    again = _inspect_sql(question, sql, result.columns, result.rows, schema=schema, dialect=dialect,
                          declared=_declared_for_check(question, connection_id, governed, eff_schema))
     return bool(again.valid or not again.issues)
 
@@ -3691,7 +3715,7 @@ def _answer_core(
                 # question's "divide by 100", found no division, and its repair put the division back (2026-12-08)
                 _unit_settled = _rcpt.get("unit_premise") == "removed"
                 _ir = _inspect_sql(question, final_sql, result.columns, result.rows, schema=_repair_schema,
-                                   declared=(_declared_for_check(question, connection_id, _governed,
+                                   dialect=db.dialect, declared=(_declared_for_check(question, connection_id, _governed,
                                                                  canvas_scope_eff_schema)
                                              + ("\n\nUNIT CHECK — SETTLED BY THE DATA, not open to doubt: "
                                                 + " ".join(_unit_said) + " A statement that does not divide is right."
@@ -3782,8 +3806,11 @@ def _answer_core(
                 _receipt({"guard": "time_limit", "action": "kept_original",
                           "detail": "the time for this answer was spent, so the statement that ran was not repaired; "
                                     + "what objected to it: " + ", ".join(_objected)})
+                # each in words that stand alone: the chip shows a caveat's first clause, and "not repaired in time"
+                # alone did not say what was not (2026-12-10)
                 _unchecked_caveats.extend(
-                    [f"not repaired in time — {_n}" for _n in _objected if _n not in ("the query failed", "no rows")])
+                    [f"The {_n if _n.endswith('check') else _n + ' check'}'s objection was not repaired in time"
+                     for _n in _objected if _n not in ("the query failed", "no rows")])
         if (result.error or _chat_zero_diag or _shape_fix_hint or _semantic_fix_hint or _fanout_fix_hint or _scope_fix_hint
                 or _filter_fix_hint or _grain_fix_hint or _idmath_fix_hint or _ratio_fix_hint or _chasm_fix_hint
                 or _inspect_fix_hint) and not _repair_cut:
@@ -3839,7 +3866,8 @@ def _answer_core(
                                                                      or not _inspect_settles(question, fix.sql, retry,
                                                                                              schema, _governed,
                                                                                              connection_id,
-                                                                                             canvas_scope_eff_schema)):
+                                                                                             canvas_scope_eff_schema,
+                                                                                             db.dialect)):
                         # the check's finding was not settled by the repair: the original stands, said below as a fact
                         _receipt({"guard": "repair_recheck", "action": "kept_original",
                                   "detail": "the semantic check still found the repair wrong, so the original stands",
@@ -4513,7 +4541,25 @@ def _answer_core(
                 # in its place (LuxExperience, 2026-11-30: "Gross Profit per Order … (from … up to …)"; theLook,
                 # 2026-12-02, the model plan's quota spent: "Count: 10,089")
                 _what = (answer.headline or "") if (_was_caption or not re.search(r"\d", answer.headline or "")) else ""
-                _titled = _figure_sentence(_what, result.columns or [], result.rows or [])
+                _titled = _figure_sentence(_what, result.columns or [], result.rows or [], question=question)
+                if _titled:
+                    # the sentence is the platform's, so what the narrator would have said of a provisional period is
+                    # said here — beside it, as its own caveat, never inside it
+                    try:
+                        from pramanyx.agent.sql_context import learned_settle_days as _settle_days
+                        from pramanyx.answer.empty_period import period_of as _period_of
+                        from datetime import timedelta as _td
+                        from pramanyx.kernel.clock import person_clock as _pclock, provisional_caveat as _prov_caveat
+                        _counted = _period_of(final_sql or "", db.dialect)
+                        _prov = _prov_caveat(_counted.end - _td(days=1) if _counted else None,
+                                             _settle_days(connection_id), _pclock())
+                        if _prov:
+                            _receipt({"guard": "answer_caveats", "action": "caveated", "detail": _prov,
+                                      "caveats": [_prov]})
+                    except Exception as exc:
+                        from pramanyx.kernel.errors import tolerate
+                        tolerate(exc, "the provisional-period caveat is best-effort; the sentence stands",
+                                 counter="chat.provisional_caveat", conn_id=connection_id)
             if _titled:
                 # as each guard appends its caution: the sentence without its full stop, then the tail
                 _tail = _caution_tail(_grounded_headline)
@@ -7059,15 +7105,18 @@ async def stream_with_envelope(
             yield event
     finally:
         _TURN_ENVELOPE.reset(token)
+    # The run's own duration rides with its envelope: the reader's "Completed in" is the run's, not how long a page
+    # happened to watch it (2026-12-10: "Completed in 177ms" over "Answered at the time limit (170 s of 120 s)").
     if turn.carried and turn.filed is not None:
-        yield _sse("envelope", {"envelope": turn.filed})      # what its job filed on the row, as filed
+        # what its job filed on the row, as filed
+        yield _sse("envelope", {"envelope": turn.filed, "took_ms": turn.took()})
         return
     _name_the_model(folder)
     env = folder.finish()
     if not env.has_answer:
         return
     payload = env.model_dump()
-    yield _sse("envelope", {"envelope": payload})
+    yield _sse("envelope", {"envelope": payload, "took_ms": turn.took()})
     if not turn.carried:                  # a carried run's envelope is filed by its job, when the run ends
         await _file_envelope(turn, payload, env.provenance.investigation_id)
 
@@ -7104,6 +7153,15 @@ class _TurnEnvelope:
     #: The envelope the job filed on the run's row — handed, as filed, to a reader still on the stream (a second fold
     #: would differ from it, by its time at least).
     filed: Optional[dict] = None
+    #: How long the run took, read once at its end: what the row keeps and what the stream says are one number.
+    took_ms: int = 0
+
+    def took(self) -> int:
+        """The run's duration in milliseconds, measured the first time it is asked — at the run's end."""
+        if not self.took_ms:
+            import time as _time
+            self.took_ms = max(1, int((_time.monotonic() - self.began) * 1000))
+        return self.took_ms
 
 
 _TURN_ENVELOPE: contextvars.ContextVar[Optional[_TurnEnvelope]] = contextvars.ContextVar(
@@ -7126,10 +7184,9 @@ async def _file_envelope(turn: _TurnEnvelope, payload: dict, inv_id: str) -> Non
     """File the folded envelope on the run's row (`attach_envelope`) and let the answer teach the few-shot memory."""
     if not inv_id:
         return
-    import time as _time
     try:
         from pramanyx.db.history import attach_envelope
-        took_ms = int((_time.monotonic() - turn.began) * 1000)
+        took_ms = turn.took()
         if await asyncio.to_thread(attach_envelope, inv_id, payload, said=turn.folder.said, asked=turn.question,
                                    took_ms=took_ms, steps=turn.folder.steps):
             _remember_answer(inv_id)

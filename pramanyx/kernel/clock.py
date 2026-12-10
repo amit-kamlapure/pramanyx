@@ -258,13 +258,33 @@ def _fiscal_words(today: date) -> str:
             "a fiscal quarter is three months from that start. ")
 
 
+def provisional_since(settle_days: int, clock: str = "", now: Optional[datetime] = None) -> Optional[date]:
+    """The last settled day of a source that keeps revising its most recent ``settle_days`` days: figures for any day
+    after it are provisional. None for a source whose days settle the day after."""
+    n = int(settle_days or 0)
+    return today_for(clock, now) - timedelta(days=n) if n > 1 else None
+
+
+def provisional_caveat(last_day: Optional[date], settle_days: int, clock: str = "",
+                       now: Optional[datetime] = None) -> str:
+    """The caveat an answer carries, as its own line, when the period it counts runs past the last settled day
+    (`provisional_since`) — said by the platform, never spliced into the answer's sentence (2026-12-10: a count read
+    "… includes provisional figures. was 916."). "" when the period ended on or before it, or the source's days settle
+    the day after."""
+    since = provisional_since(settle_days, clock, now)
+    if since is None or last_day is None or last_day <= since:
+        return ""
+    return (f"Figures for days after {since.isoformat()} are provisional: this source keeps revising its most recent "
+            f"{int(settle_days)} days.")
+
+
 def provisional_line(settle_days: int, clock: str = "", now: Optional[datetime] = None) -> str:
     """What a source that keeps revising its recent days changes about an answer: its figures for those days are
     provisional. Never the day asked about. "" for a source whose days settle the day after."""
     n = int(settle_days or 0)
-    if n <= 1:
+    since = provisional_since(n, clock, now)
+    if since is None:
         return ""
-    since = today_for(clock, now) - timedelta(days=n)
     # "say so" was unconditional: an answer about October asked on 2026-11-30 carried "(provisional — the source revises
     # its most recent 29 days at each refresh)" though October ended before the first provisional day (theLook's canvas)
     return (f"This source keeps revising its most recent {n} days: figures for days after {since.isoformat()} are "
