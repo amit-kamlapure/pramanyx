@@ -39,3 +39,23 @@ test("no card source draws a table or a chart of its own", () => {
   assert.doesNotMatch(read("client.js"), /\bdrawChart\b/, "the card draws no chart of its own");
   assert.doesNotMatch(read("exhibit.js"), /\bdrawChart\b/, "the card draws no chart of its own");
 });
+
+test("a running analysis is wrapped up in the app's words, not words of the card's own", () => {
+  // 2026-12-10: under the same run the app said "Wrap up and answer" and the card "Answer now", then "Answering now"
+  const client = read("client.js");
+  assert.match(client, /import \{[^}]*\bWRAP_UP\b[^}]*\} from "\.\.\/\.\.\/\.\.\/\.\.\/web\/lib\/wrapUp"/,
+    "the card reads the app's wrap-up words");
+  assert.doesNotMatch(client, /:\s*"Answer now"|"Answering now,/, "no word of its own for the same act");
+  const words = readFileSync(join(src, "..", "..", "..", "..", "web", "lib", "wrapUp.ts"), "utf8");
+  assert.match(words, /export const WRAP_UP = "Wrap up and answer"/);
+  assert.doesNotMatch(words, /^import /m, "the words import nothing, so the card's bundle carries only them");
+});
+
+test("a run handed on to the platform can still be wrapped up from its card", () => {
+  // 2026-12-10: past five minutes the deep row (and its button) gave way to "Read an earlier analysis", and the card that
+  // said "still running" offered no way to wrap it up
+  const client = read("client.js");
+  assert.match(client, /running && id \? h\(AnswerNow, \{ question, investigation: id \}\)/, "the still-running card offers it");
+  assert.match(client, /let id = String\(investigation \|\| ""\)/, "and asks for that run, not one found by its words");
+  assert.match(client, /stillGoing\(props\.block\) \? h\(AnswerNow,/, "and so does its row, while the coworker waits on it");
+});

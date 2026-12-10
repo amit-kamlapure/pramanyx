@@ -271,3 +271,55 @@ def test_a_real_warned_form_is_said_with_the_warning_whole():
     off_formula = "SELECT SUM(amount) FROM orders WHERE note <> 'line_total'"
     assert check_metric_enforcement("total revenue", off_formula, [rev])[0]["status"] == "drift"
     assert warned_forms("total revenue", off_formula, [rev]) == []
+
+
+class TestThePlatformsOwnStatement:
+    """2026-12-10, the deep-analysis audit: every answer that ran the metric engine's own statement for theLook's return
+    rate carried "return_rate · not used as approved". The engine counts a cohort's outcome only before today
+    (`metric_engine.outcome_counted_by`) and a translation can guard the divisor twice; the detector looked for the
+    formula as written and found neither."""
+
+    @staticmethod
+    def _return_rate():
+        measure = "SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0)"
+        return SimpleNamespace(name="return_rate", label="Return rate", measure=measure, filters=[],
+                               sql=f"SELECT {measure} AS return_rate FROM order_items", time_kind="cohort",
+                               outcome_column="order_items.returned_at", wrong_usage_examples=[])
+
+    def test_the_engines_as_of_bound_reads_used(self):
+        from pramanyx.semantic.metric_engine import outcome_counted_by
+        from pramanyx.sql.engine_fit import from_duckdb
+        m = self._return_rate()
+        bounded = outcome_counted_by(m, m.measure, "2026-12-10")
+        assert bounded != m.measure                                   # the premise: the engine does bound it
+        for dialect in ("duckdb", "bigquery", "snowflake"):
+            sql = from_duckdb(f"SELECT p.category, {bounded} AS return_rate FROM order_items oi JOIN products p "
+                              "ON p.id = oi.product_id WHERE oi.created_at < '2026-12-10' GROUP BY 1", dialect)
+            v = check_metric_enforcement("what is the return rate by category", sql, [m])
+            assert [x["status"] for x in v] == ["used"], (dialect, sql)
+
+    def test_a_divisor_guarded_twice_reads_used(self):
+        sql = ("SELECT SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(NULLIF(COUNT(*), 0), 0) "
+               "FROM order_items")
+        assert check_metric_enforcement("return rate", sql, [self._return_rate()])[0]["status"] == "used"
+
+    def test_a_different_formula_still_reads_drift(self):
+        m = self._return_rate()
+        for sql in ("SELECT COUNT(returned_at) / COUNT(*) FROM order_items",
+                    # a bound on another column, or a guard against something other than zero, is not the engine's
+                    "SELECT SUM(CASE WHEN (NOT returned_at IS NULL AND CAST(shipped_at AS DATE) < CAST('2026-12-10' "
+                    "AS DATE)) THEN 1.0 ELSE 0.0 END) / NULLIF(COUNT(*), 0) FROM order_items",
+                    "SELECT SUM(CASE WHEN NOT returned_at IS NULL THEN 1.0 ELSE 0.0 END) / NULLIF(NULLIF(COUNT(*), 1), 0) "
+                    "FROM order_items"):
+            assert check_metric_enforcement("return rate", sql, [m])[0]["status"] == "drift", sql
+
+    def test_the_statement_as_the_canvas_ran_it_reads_used(self):
+        """The statement the canvas showed under "return_rate · not used as approved", as it ran: qualified columns
+        (`NOT t0.returned_at`), the engine's as-of bound, the divisor guarded twice. Whitespace collapsed before the
+        qualifiers came off made `NOT t0.` one name, and the NOT went with it."""
+        sql = ("SELECT * FROM (SELECT j1.category AS category, SUM(CASE WHEN (NOT t0.returned_at IS NULL AND "
+               "CAST(t0.returned_at AS DATE) < CAST('2026-12-10' AS DATE)) THEN 1.0 ELSE 0.0 END) / "
+               "NULLIF(NULLIF(COUNT(*), 0), 0) AS __metric__return_rate FROM order_items AS t0 LEFT JOIN products AS j1 "
+               "ON t0.product_id = j1.id GROUP BY 1 ORDER BY 2 DESC LIMIT 1000) AS governed")
+        v = check_metric_enforcement("What is the return rate by product category?", sql, [self._return_rate()])
+        assert [x["status"] for x in v] == ["used"]

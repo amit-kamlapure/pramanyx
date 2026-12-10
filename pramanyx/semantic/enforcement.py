@@ -33,8 +33,10 @@ def _norm(sql: str) -> str:
     """Whitespace-collapsed, lowercased, quotes and table qualifiers taken off — so `SUM( total_amount )` matches
     `sum(total_amount)`, and `COUNT(t0.id)` (the metric engine's own statement, 2026-11-26) matches `count(id)`. Not a
     parser; a robust signature match."""
-    s = _WS.sub("", (sql or "").lower()).replace("`", "").replace('"', "")
-    return _QUALIFIER.sub("", s)
+    # qualifiers off BEFORE the spaces: run together first, `NOT t0.returned_at` read as one name `nott0.` and the NOT
+    # went with the qualifier — the metric engine's own statement then never held its formula (2026-12-10)
+    s = (sql or "").lower().replace("`", "").replace('"', "")
+    return _WS.sub("", _QUALIFIER.sub("", s))
 
 
 _STATEMENT = re.compile(r"^\s*select\s+(?P<what>.+?)\s+from\s", re.I | re.S)
@@ -66,6 +68,46 @@ def _formula_of(metric_sql: str) -> str:
     if re.search(r"\bselect\b", what, re.I):
         return _norm(text)
     return _norm(_ALIAS.sub("", what))
+
+
+#: The as-of bound the platform puts on a cohort metric's outcome (`metric_engine.outcome_counted_by`,
+#: `metric_time.bound_outcome`), as `_norm` writes it: ``X IS NOT NULL`` became ``(X IS NOT NULL AND CAST(X AS DATE) <
+#: CAST('2026-12-10' AS DATE))``, and ``COUNT(X)`` became ``COUNT(CASE WHEN CAST(X AS DATE) < … THEN X END)``.
+_DAY = r"(?:cast\('\d{4}-\d{2}-\d{2}'asdate\)|date'\d{4}-\d{2}-\d{2}'|'\d{4}-\d{2}-\d{2}')"
+_OUTCOME_BOUND = re.compile(r"\(not([a-z_][a-z0-9_]*)isnulland(?:cast\(\1asdate\)|date\(\1\)|\1)<" + _DAY + r"\)")
+_OUTCOME_COUNT_BOUND = re.compile(r"count\(casewhen(?:cast\(([a-z_][a-z0-9_]*)asdate\)|date\(([a-z_][a-z0-9_]*)\))<"
+                                  + _DAY + r"then(?:\1|\2)end\)")
+
+
+def _collapse_nullif(sig: str) -> str:
+    """``nullif(nullif(x,0),0)`` is ``nullif(x,0)``: a divisor already kept from zero, kept again by a translation."""
+    head = "nullif(nullif("
+    while (i := sig.find(head)) >= 0:
+        j = i + len("nullif(")                     # the inner nullif( … ), to its closing bracket
+        depth, k = 0, j + len("nullif")
+        for k in range(j + len("nullif"), len(sig)):
+            depth += sig[k] == "("
+            depth -= sig[k] == ")"
+            if depth == 0:
+                break
+        else:
+            return sig
+        inner = sig[j:k + 1]                       # nullif(x,0)
+        if not (inner.endswith(",0)") and sig.startswith(",0)", k + 1)):
+            return sig
+        sig = sig[:i] + inner + sig[k + 4:]
+    return sig
+
+
+def as_governed(normal_sql: str) -> str:
+    """A statement as its governed formulas would be found in it: the as-of bound the platform itself puts on a cohort
+    metric's outcome taken off, and a doubled divide-by-zero guard written once. The metric engine's own statement for
+    theLook's return rate counts a return only before today and its translation guards the divisor twice, and every
+    answer that ran it read "return_rate · not used as approved" — the platform judging its own statement (2026-12-10).
+    Only those two exact shapes are rewritten; anything else a statement does to a formula still reads as it did."""
+    out = _OUTCOME_BOUND.sub(lambda m: f"not{m.group(1)}isnull", normal_sql)
+    out = _OUTCOME_COUNT_BOUND.sub(lambda m: f"count({m.group(1) or m.group(2)})", out)
+    return _collapse_nullif(out)
 
 
 def bare_signature(sig: str) -> str:
@@ -229,6 +271,7 @@ def check_metric_enforcement(question: str, sql: str, metrics: list) -> list[dic
     s = _norm(sql)
     if not s:
         return []
+    s = as_governed(s)
     out: list[dict] = []
     # the metric the question's own words name (2026-12-08): "net revenue" asks for an approved net-revenue metric,
     # and `revenue` — whose name is inside those words — is not the one being judged

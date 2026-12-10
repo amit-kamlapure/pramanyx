@@ -22,6 +22,7 @@ import { cleanLabel, formatMoney, formatTableNumber, formatPercent, formatPoints
 import { isMoneyColumn, columnCurrencySymbol, currencyFromColumn, currencySymbol, effectiveCurrencySymbol,
   unconfirmedCurrencyNote } from "@/lib/orgSettings";
 import { sqlColKey, sqlRowObjects } from "@/lib/sqlTable";
+import { PERCENT_POINTS, percentScales } from "@/lib/columnUnits";
 import { useOrgSettings } from "@/lib/useOrgSettings";
 import { rawCells, TableActions } from "@/components/TableActions";
 import { useRowHeight } from "@/lib/look";
@@ -119,7 +120,8 @@ function buildAntTheme(mode: "dark" | "light", grid = false, rowHeight = 36): Th
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 const ORDINAL_COL = /\bid\b|_id$|^id$|id$|Id$|ID$/i;
-const SHARE_COL   = /pct|percent|share|rate|ratio|proportion/i;
+// …and a part of a whole, `contribution_to_total_change` (theLook's deep report, 2026-12-10: it read "$0.15")
+const SHARE_COL   = /pct|percent|share|rate|ratio|proportion|(?:of|to)_total/i;
 // Temporal/grouping KEY columns (departure_month=6, departure_quarter=2, year=2024). These are
 // labels, not measures: summing them is meaningless and metric-formatting turns a year into
 // "2.02K" (and a `yr` column read "2,019", theLook's deep answer, 2026-11-30). Treat as identifiers — render the raw value and exclude from the Σ totals.
@@ -139,6 +141,8 @@ function cellText(col: string, v: unknown, unit?: string): { text: string; figur
     // a fraction said to be one (`ratio`): always ×100 — a change of 1.7 is +170%, never "1.7%" (2026-12-03: a category's
     // revenue up 170% read "1.7%" beside "36.7%" in the same column, its scale guessed cell by cell)
     if (unit === "ratio") return { text: pct(Number(v), 1), figure: true };
+    // …and one already in points, as its column was read (`percentScales`): 0.957 is "1.0%", never "95.7%"
+    if (unit === PERCENT_POINTS) return { text: `${Number(v).toFixed(1)}%`, figure: true };
     if (unit === "percent") return { text: formatPercent(Number(v), 1), figure: true };
     // a gap between two percentages, in percentage points (`pp`): signed, never summed (2026-12-02, the user)
     // the value is the points themselves (2.2), written as the platform writes a rate's move: "+2.2 pts"
@@ -239,13 +243,16 @@ export function SqlResultTable({
   totals = true,
   maxColWidth = 320,
   name = "table",
-  columnUnits,
+  columnUnits: givenUnits,
   signals = null,
   onRowPick,
 }: SqlResultTableProps) {
   const signed = useMemo(() => withSignals(givenColumns, givenRows as unknown[][], signals), [givenColumns, givenRows, signals]);
   const columns = signed.columns;
   const rows = signed.rows as SqlResultTableProps["rows"];
+  // what each column is, with every share column read at ONE scale for the whole column (`percentScales`)
+  const columnUnits = useMemo(() => percentScales(columns, rows as unknown[][], givenUnits, SHARE_COL),
+    [columns, rows, givenUnits]);
   // Re-render when org settings change (currency/date) so the inline cell formatting
   // below re-reads them — tables previously read at render but never subscribed.
   useOrgSettings();
@@ -287,7 +294,7 @@ export function SqlResultTable({
     () =>
       columns.map((col, idx) => {
         if (ORDINAL_COL.test(col) || SHARE_COL.test(col) || DIMENSION_KEY_COL.test(col)) return false;
-        if (columnUnits?.[col] === "percent" || columnUnits?.[col] === "ratio" || columnUnits?.[col] === "pp") return false;   // a share, or a gap between two, adds up to nothing
+        if (["percent", "ratio", "pp", PERCENT_POINTS].includes(columnUnits?.[col] ?? "")) return false;   // a share, or a gap between two, adds up to nothing
         let saw = false;
         for (const r of rows) {
           const v = (r as unknown[])[idx];

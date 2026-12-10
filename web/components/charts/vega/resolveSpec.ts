@@ -812,8 +812,14 @@ function resolveUnnamed(args: ResolveSpecArgs): ResolvedSpec | null {
                scale: { type: "threshold", domain: [0], range: "diverging" }, legend: null };
     }
     if (mode === "severity") {
+      // the legend reads the measure as its axis does: a rate's legend read "0.09 0.10 0.11" beside an axis of
+      // "2.0% … 12.0%" (theLook's return rate by category, 2026-12-10)
+      const legend = legendOf();
+      const share = measureIsPercent(measure);
       return { field: measure, type: "quantitative", scale: { range: "heatmap" },
-               legend: legendOf() };
+               legend: legend && share
+                 ? { ...legend, ...(percentAlreadyScaled(measure) ? { labelExpr: "format(datum.value / 100, '.1%')" } : { format: ".1%" }) }
+                 : legend };
     }
     const field = exhibit?.color?.field;
     if (!field || !columns.includes(field)) return null;

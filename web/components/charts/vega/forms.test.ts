@@ -174,6 +174,19 @@ describe("the exhibit grammar reaches the Vega path", () => {
     expect(enc.color?.scale?.range).toBe("heatmap");
   });
 
+  it("labels a rate's SEVERITY legend as the axis is labelled, in percent (2026-12-10: '0.09 0.10 0.11')", () => {
+    const rates = { columns: ["category", "return_rate"], rows: [["Clothing Sets", 0.116], ["Jeans", 0.094], ["Skirts", 0.091]] };
+    const legendOf = (columnUnits?: Record<string, string>) => {
+      const out = resolveVegaSpec({ ...rates, chartType: "bar", columnUnits, exhibit: { color: { mode: "severity" } } })!;
+      return (out.spec as { encoding: { color?: { legend?: Record<string, unknown> } } }).encoding.color?.legend;
+    };
+    expect(legendOf({ return_rate: "ratio" })?.format).toBe(".1%");
+    const scaled = resolveVegaSpec({ columns: ["category", "return_pct"], rows: [["A", 11.6], ["B", 9.4]], chartType: "bar",
+      columnUnits: { return_pct: "percent" }, exhibit: { color: { mode: "severity" } } })!;
+    expect(JSON.stringify((scaled.spec as { encoding: { color?: unknown } }).encoding.color)).toContain("datum.value / 100");
+    expect(legendOf()?.format).toBeUndefined();                                  // no unit said: a plain legend, as before
+  });
+
   it("draws reference lines as their own layer", () => {
     const out = resolveVegaSpec({ ...ranking, chartType: "bar",
       exhibit: { ref_lines: [{ value: 100, label: "peer median" }] } })!;

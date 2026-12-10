@@ -15,10 +15,9 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { answerRunNow } from "@/lib/api";
+import { WRAP_UP, WRAP_UP_TITLE, WRAPPING_UP } from "@/lib/wrapUp";
 
-export const WRAP_UP = "Wrap up and answer";
-export const WRAPPING_UP = "Wrapping up: no further step will start. The step under way finishes first, then the answer is "
-  + "written from what it has found.";
+export { WRAP_UP, WRAPPING_UP };
 
 export function AnswerNow({ runId }: { runId: string }) {
   const [state, setState] = useState<"idle" | "asking" | "asked">("idle");
@@ -54,7 +53,7 @@ export function AnswerNow({ runId }: { runId: string }) {
   return (
     <div data-testid="answer-now" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
       <Button size="xs" variant="outline" disabled={state === "asking"} onClick={() => void ask()} aria-label={WRAP_UP}
-        title="Takes no further step and answers from what it has found. The step under way finishes first; some planned steps will not run.">
+        title={WRAP_UP_TITLE}>
         {state === "asking" ? "Asking…" : WRAP_UP}
       </Button>
       {problem && <span role="alert" className="aug-fs-sm" style={{ color: "var(--t2)" }}>{problem}</span>}

@@ -173,3 +173,37 @@ def test_export_dedups_stitched_phase_summary():
     doc2 = build_export_doc(inv)
     texts2 = [b.text or "" for b in doc2.blocks if b.kind == "prose"]
     assert any("Something the head does not say." in t for t in texts2)
+
+
+def test_a_count_named_total_is_never_money():
+    """theLook's deep report, 2026-12-10: a dataset with a confirmed currency printed its count columns — named
+    `total_orders`, `total_items`, `sales_count` — with the dollar sign, because `total` and `sales` read as money. A
+    name that says it counts things is a count; a name with a money word of its own is money whatever else it says."""
+    from pramanyx.agent.investigate import money_column_units
+    counts = ["total_orders", "total_items", "sales_count", "total_returned", "total_units", "total_customers",
+              "sales_units", "total_return_count", "Total Orders", "total-items",
+              "contribution_to_total_change", "pct_contribution_to_total_change", "share_of_total"]
+    money = ["total_revenue", "gross_sales", "total", "sale_total", "avg_order_value", "value_per_row",
+             "total_sale_price", "ticket fare revenue per record", "items_revenue"]
+    units = money_column_units(counts + money + ["category", "return_share"], "SELECT 1", "USD")
+    assert [c for c in counts if c in units] == []
+    assert {c: units.get(c) for c in money} == {c: "currency:USD" for c in money}
+    assert "return_share" not in units and "category" not in units
+    # the source-currency door reads the same rule
+    f = {"columns": ["total_orders", "fare_total"]}
+    _tag_currency_columns(f, "SUM(tickets.fare_chf)")
+    assert f["column_units"] == {"fare_total": "currency:CHF"}
+
+
+def test_a_rate_metrics_rate_columns_read_as_percent():
+    """A deep finding over a rate metric tags its rate columns percent — `return_rate`, `obs_return_rate`, not only a
+    column named `rate`. `\\brate\\b` never matched them (an underscore is a word character): their axis read 0.05 … 0.2."""
+    from pramanyx.agent.investigate import _apply_percent_formatting
+    f = {"columns": ["category", "obs_return_rate", "return_rate", "orders", "rate_diff_pp"], "rows": [["Jeans", 0.094, 0.1, 10, 1]]}
+    _apply_percent_formatting(f, True)
+    units = f.get("column_units") or {}
+    assert units.get("obs_return_rate") == "percent" and units.get("return_rate") == "percent"
+    assert "orders" not in units and "category" not in units and "rate_diff_pp" not in units   # a gap in points
+    g = {"columns": ["category", "return_rate"], "rows": [["Jeans", 0.094]]}
+    _apply_percent_formatting(g, False)
+    assert "column_units" not in g                      # not a rate metric: nothing changes

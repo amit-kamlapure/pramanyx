@@ -1622,6 +1622,35 @@ def _quick_column_units(connection_id: str, schema_name: Optional[str], sql: str
         return {}
 
 
+def _figure_of(v) -> Optional[float]:
+    """A cell as a number, or None when it is not one."""
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _declared_share_unit(connection_id: str, schema_name: Optional[str], metric_name: str, values) -> str:
+    """What a governed metric's column is when its declared unit says it is a share: `ratio` for one declared a ratio
+    whose figures here are fractions (theLook's return rate, 0.094, drew an axis of 0 … 0.12 and labels of 0.09 —
+    2026-12-10), `percent` for one declared in percent. "ratio" alone is also how a multiple is declared (a 3.2x
+    return on ad spend), so a ratio is a share only when every figure here lies between 0 and 1. Else ""."""
+    try:
+        from pramanyx.semantic.metrics import list_metrics
+        unit = next((str(m.unit or "") for m in list_metrics(connection_id=connection_id, schema_name=schema_name)
+                     if m.name == metric_name), "").strip().lower()
+    except Exception as exc:  # noqa: BLE001 — unlabelled is the honest fallback
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "a metric's declared unit could not be read; its column is unlabelled", counter="chat.metric_unit")
+        return ""
+    if unit.startswith(("percent", "%")):
+        return "percent"
+    if not unit.startswith("ratio") or "multiple" in unit or unit.startswith("ratio (x"):
+        return ""
+    nums = [n for n in (_figure_of(v) for v in values or []) if n is not None]
+    return "ratio" if nums and all(0 <= n <= 1 for n in nums) else ""
+
+
 _NOTHING_STANDS_OUT = re.compile(
     r"^\s*(?:there\s+(?:are|is|were|was)\s+)?(?:no|none|nothing|not\s+any)\b"
     r"|\bno\s+(?:\w+\s+){0,2}(?:anomal\w*|outliers?|spikes?|surprises?|irregularit\w*|unusual\w*|unexpected\w*)\b"
@@ -4124,6 +4153,10 @@ def _answer_core(
                 _fmt = format_for(connection_id, f"metric:{_governed.metric}")
                 _fmt_unit = (f"currency:{_fmt.currency}" if _fmt and _fmt.format == "currency" and _fmt.currency
                              else "percent" if _fmt and _fmt.format == "percent" else "")
+                if not _fmt_unit:
+                    _col = (result.columns or []).index(_governed.metric)
+                    _fmt_unit = _declared_share_unit(connection_id, canvas_scope_eff_schema, _governed.metric,
+                                                     [r[_col] for r in (result.rows or []) if _col < len(r)])
                 if _fmt_unit:
                     _units = {**(_units or {}), _governed.metric: _fmt_unit}
             except Exception as _fmt_exc:

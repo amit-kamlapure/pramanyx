@@ -30,6 +30,7 @@ import { builtOf, testWords } from "./built.js";
 import { appConversation, sessionOf } from "./handoff.js";
 import { unstatedFigures } from "../../../../web/lib/statedFigures";
 import { boldable, titleOf as answerTitleOf } from "../../../../web/lib/answerTitle";
+import { WRAP_UP, WRAP_UP_TITLE, WRAPPING_UP } from "../../../../web/lib/wrapUp";
 import {
   PANE, PANE_PATTERN, PaneBody, appOrigin, groundingOf, pageFor, PaneTitle, ResultGrid, button, code, faint, hasPane, idOf, line,
   primary, soft, surface, edge, inlineCode,
@@ -317,23 +318,30 @@ export function SkillDoor({ text }) {
 }
 
 /**
- * ANSWER NOW (punch list 89, 2026-11-18). While a deep analysis runs, its row offers to stop it and answer from what it
- * has found — cancelling answers nothing. The running analysis is found among the person's own (`/investigations?mine=1`,
- * the newest running one asking this question) and asked through this coworker's door, as the person. Its report then
- * says it was answered early.
+ * WRAP UP AND ANSWER (punch list 89, 2026-11-18; the app's words since 2026-12-10). While a deep analysis runs, its row
+ * offers to have it take no further step and answer from what it has found — cancelling answers nothing. The running
+ * analysis is found among the person's own (`/investigations?mine=1`, the newest running one asking this question) and
+ * asked through this coworker's door, as the person. Its report then says it was answered early. The words are the web
+ * app's own (`web/lib/wrapUp.ts`): it was "Answer now" and, once pressed, "Answering now" here while the app under the
+ * same run said "Wrap up and answer" — and the run does not answer now (the step under way finishes first).
  */
-function AnswerNow({ question }) {
+function AnswerNow({ question, investigation = "" }) {
   const [state, setState] = useState("");          // "" | "asking" | "asked" | <what went wrong>
   const ask = async () => {
     setState("asking");
     try {
-      const listed = await fetch("/pramanyx/investigations?mine=1&limit=20", { headers: { accept: "application/json" } });
-      const rows = listed.ok ? await listed.json() : [];
-      const running = (Array.isArray(rows) ? rows : []).find((r) => ["running", "pending", "started"].includes(String(r.status))
-        && String(r.question || "").trim() === String(question || "").trim());
-      if (!running) { setState("This analysis could not be found running."); return; }
+      // the run itself when the card knows it (a run handed on to the platform: its report card), else found by question
+      let id = String(investigation || "");
+      if (!id) {
+        const listed = await fetch("/pramanyx/investigations?mine=1&limit=20", { headers: { accept: "application/json" } });
+        const rows = listed.ok ? await listed.json() : [];
+        const running = (Array.isArray(rows) ? rows : []).find((r) => ["running", "pending", "started"].includes(String(r.status))
+          && String(r.question || "").trim() === String(question || "").trim());
+        id = running ? String(running.id) : "";
+      }
+      if (!id) { setState("This analysis could not be found running."); return; }
       const answer = await fetch("/pramanyx-answer-now", { method: "POST", headers: { "content-type": "application/json" },
-                                                            body: JSON.stringify({ investigation: running.id }) });
+                                                            body: JSON.stringify({ investigation: id }) });
       const got = await answer.json().catch(() => ({}));
       setState(answer.ok ? "asked" : (typeof got.detail === "string" ? got.detail : `Not asked (${answer.status})`));
     } catch (error) {
@@ -341,11 +349,11 @@ function AnswerNow({ question }) {
     }
   };
   if (state === "asked") return h("div", { "data-pramanyx-answer-now": "asked", style: { ...quiet, fontSize: 12, padding: "2px 0 6px" } },
-    "Answering now, from what it has found so far.");
+    WRAPPING_UP);
   return h("div", { "data-pramanyx-answer-now": "", style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "2px 0 6px", fontSize: 12 } },
     h("button", { type: "button", style: button(false), disabled: state === "asking", onClick: () => { void ask(); },
-                  title: "Stop it here and have it answer from what it has found — some planned steps will not run" },
-      state === "asking" ? "Asking…" : "Answer now"),
+                  title: WRAP_UP_TITLE, "aria-label": WRAP_UP },
+      state === "asking" ? "Asking…" : WRAP_UP),
     state && state !== "asking" ? h("span", { style: { color: "#c2410c" } }, state) : null);
 }
 
@@ -357,9 +365,21 @@ function AnsweredEarly({ text }) {
     String(got.answered_early)) : null;
 }
 
+/** The run a deep analysis's result says is still going on in the platform (handed on after its call's time), or "". */
+function stillGoing(block) {
+  if (!block || block.isError) return "";
+  const got = reportOf(resultText(block));
+  const facts = got ? reportFacts(got) : null;
+  return facts?.running && facts.id ? String(facts.id) : "";
+}
+
 const DeepAnalysisCard = inTail(
+  // offered while the call runs, and after it while the run it handed on goes on in the platform (2026-12-10: past five
+  // minutes the row said "Read an earlier analysis" and nothing in the conversation could wrap the run up)
   (props) => h("div", null, h(ToolStep, props),
-    props.phase !== "result" ? h(AnswerNow, { question: argsOf(props.block).question }) : null),
+    props.phase !== "result" ? h(AnswerNow, { question: argsOf(props.block).question })
+      : stillGoing(props.block) ? h(AnswerNow, { question: argsOf(props.block).question, investigation: stillGoing(props.block) })
+      : null),
   (props) => (props.phase === "result" && !props.block?.isError
     ? h(DeepReport, { text: resultText(props.block), asked: argsOf(props.block).question })
     : null));
@@ -434,6 +454,9 @@ function DeepReport({ text, asked }) {
     summary ? prose(summary) : null,
     period.length ? h("div", { style: { ...quiet, fontSize: 12 } }, period.join(" · ")) : null,
     running ? h("div", { style: { ...quiet, fontSize: 13 } }, message || "It goes on in the platform; its report opens here when it is done.") : null,
+    // …and it can still be wrapped up from here: the row that offered it is gone once the run is handed to the platform
+    // (2026-12-10: a Lux run past five minutes had no "Wrap up and answer" anywhere in the conversation)
+    running && id ? h(AnswerNow, { question, investigation: id }) : null,
     // why it stopped, in the platform's own sentence — withheld is said, never implied (2026-11-24)
     stopped ? h("div", { "data-pramanyx-stopped": "" }, why || "No reason was recorded for it.") : null,
     handed ? h("div", { "data-pramanyx-handed": "" }, why || "It was handed the analysis of this question already under way.") : null,

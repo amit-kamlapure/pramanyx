@@ -3721,6 +3721,30 @@ def _chart_type_for_finding(finding: dict, intent: str) -> str:
 # embedded there is the DATA's currency, which no display preference may overwrite.
 _SRC_CURRENCY_RE = re.compile(r"_(chf|usd|eur|gbp|jpy|cny|inr|aud|cad|sgd|brl|zar)\b", re.I)
 _MONEYISH_COL_RE = re.compile(r"(revenue|fare|amount|cost|price|spend|gmv|sales|value|profit|total)", re.I)
+#: The words that name money by themselves. `total` and `sales` do not: a `total_orders`, a `sales_count` or a
+#: `total_units` is a count of things, and a count printed as "$4,826" is a count passed off as money (theLook's deep
+#: report, 2026-12-10: its count columns carried the dataset's dollar sign because their names began `total_`).
+_MONEY_WORD_RE = re.compile(r"(revenue|fare|amount|cost|price|spend|gmv|value|profit)", re.I)
+#: The words that say a column counts things — orders, items, units, customers, rows — whatever else it says.
+_COUNTED_RE = re.compile(r"(^|[_\s-])(n|num|number|count|counts|cnt|qty|quantity|orders?|items?|units?|lines?|rows?|"
+                         r"customers?|users?|buyers?|people|sessions?|visits?|events?|returns?|returned|"
+                         r"transactions?|records?)([_\s-]|$)", re.I)
+
+
+#: A part of a whole by its name — `contribution_to_total_change`, `pct_of_total` — a share, whatever it is a share of
+#: (the same report printed its contributions to the change as "$0.15").
+_PART_OF_WHOLE_RE = re.compile(r"(^|[_\s-])(of|to)[_\s-]total([_\s-]|$)", re.I)
+
+
+def _is_money_name(name: str) -> bool:
+    """Is a column NAMED as money? A word that is money on its own (revenue, price, value…) says so; `total` or `sales`
+    says so only when nothing in the name says the column counts things (`total_revenue` is money, `total_orders` is a
+    count). A share is never money."""
+    if _SHARE_COL_RE.search(name) or _PART_OF_WHOLE_RE.search(name):
+        return False
+    if _MONEY_WORD_RE.search(name):
+        return True
+    return bool(_MONEYISH_COL_RE.search(name)) and not _COUNTED_RE.search(name)
 
 
 def _tag_currency_columns(finding: dict, metric_sql: str) -> None:
@@ -3736,7 +3760,7 @@ def _tag_currency_columns(finding: dict, metric_sql: str) -> None:
     changed = False
     for c in finding.get("columns") or []:
         name = str(c)
-        if name not in units and _MONEYISH_COL_RE.search(name) and not _SHARE_COL_RE.search(name):
+        if name not in units and _is_money_name(name):
             units[name] = f"currency:{code}"
             changed = True
     if changed:
@@ -3753,7 +3777,7 @@ def money_column_units(columns, sql: str, confirmed_code: str = "") -> dict[str,
     units = dict(tagged.get("column_units") or {})
     if confirmed_code:
         for name in tagged["columns"]:
-            if name not in units and _MONEYISH_COL_RE.search(name) and not _SHARE_COL_RE.search(name):
+            if name not in units and _is_money_name(name):
                 units[name] = f"currency:{confirmed_code}"
     return units
 
@@ -3767,6 +3791,14 @@ def _tag_percent_columns(findings: list, match) -> None:
             f["column_units"] = {**(f.get("column_units") or {}), **u}
 
 
+#: `rate` or `ratio` as a word of a column's name. `\brate\b` above never matches `return_rate` or `obs_return_rate`:
+#: an underscore is a word character, so the deep report's return-rate columns went out without their percent and drew
+#: an axis of 0.05 … 0.2 (2026-12-10).
+_RATE_WORD_RE = re.compile(r"(^|[_\s])(rate|ratio)([_\s]|$)", re.I)
+#: …and a gap between two rates, in percentage points (`rate_diff_pp`), which is not itself a rate.
+_POINTS_WORD_RE = re.compile(r"(^|[_\s])(pp|points?|diff)([_\s]|$)", re.I)
+
+
 def _apply_percent_formatting(finding: dict, is_pct: bool) -> None:
     """Make a percent-metric finding read consistently everywhere: tag its metric / share columns as
     `percent` (so the chart axis + data labels format via the one scale-aware formatter) and rebuild
@@ -3775,7 +3807,8 @@ def _apply_percent_formatting(finding: dict, is_pct: bool) -> None:
     if not is_pct:
         return
     units = {c: "percent" for c in (finding.get("columns") or [])
-             if _RATIO_METRIC_COL_RE.search(c) or _SHARE_COL_RE.search(c)}
+             if _RATIO_METRIC_COL_RE.search(c) or _SHARE_COL_RE.search(c)
+             or (_RATE_WORD_RE.search(c) and not _POINTS_WORD_RE.search(c))}
     if units:
         finding["column_units"] = {**(finding.get("column_units") or {}), **units}
     _normalize_pct_key_numbers(finding)
