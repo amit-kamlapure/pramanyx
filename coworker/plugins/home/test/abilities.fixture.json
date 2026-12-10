@@ -35,7 +35,7 @@
   {
    "name": "deep_analysis",
    "words": "Ran a deep analysis",
-   "about_to": "Ran a deep analysis",
+   "about_to": "Running a deep analysis",
    "which": [
     "question"
    ],
@@ -363,12 +363,9 @@
   },
   {
    "name": "get_investigation",
-   "words": "Read an earlier analysis",
-   "about_to": "Read an earlier analysis",
-   "which": [
-    "investigation_id",
-    "id"
-   ],
+   "words": "Read the deep analysis",
+   "about_to": "Waiting on the deep analysis",
+   "which": [],
    "needs": "read",
    "allowed": "goes_ahead",
    "why": "",
