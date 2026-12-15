@@ -18,6 +18,43 @@ def _scope(request: Request, workspace_id: Optional[str]):
     return scope_of(request, workspace_id, None)
 
 
+#: The view kept for a short while (2026-12-15). The rail asks for the count on every page and building it read every
+#: queue — 0.55 s a page warm, 3.8 s cold, and one process's worth of CPU every other read on the page waited behind.
+#: Kept for `KEPT_S` under who is looking, over which connections, and the newest event in the journal; never across a
+#: write this API served (`kernel.write_generation`). So a person's own mark, and any alert, run or proposal an event
+#: announces, reads afresh at once; anything else shows within `KEPT_S`.
+KEPT_S = 30.0
+_kept = None
+
+
+def _newest_event() -> int:
+    try:
+        from pramanyx.kernel.ledger import Ledger
+        head = Ledger.default().events(limit=1)
+        return int(head[0]["seq"]) if head else 0
+    except Exception:  # noqa: BLE001 — an unreadable journal keeps nothing (the key is None below)
+        return -1
+
+
+def forget_kept() -> None:
+    """Read the view afresh next time (tests; a person's own reset)."""
+    if _kept is not None:
+        _kept.forget()
+
+
+def _needs_you(scope) -> dict:
+    from pramanyx.kernel.kept_reading import KeptReading
+    from pramanyx.record.needs_you import needs_you
+    global _kept
+    if _kept is None:
+        _kept = KeptReading("needs_you", KEPT_S)
+    seq = _newest_event()
+    key = None if seq < 0 else (scope.person, scope.workspace_id, tuple(sorted(scope.connections)),
+                                bool(getattr(scope, "curator", False)), seq)
+    got, _said = _kept.read(key, lambda: needs_you(scope))
+    return got
+
+
 @router.get("/needs-you")
 def get_needs_you(request: Request, workspace_id: Optional[str] = None) -> dict:
     """What waits on this person across the connections in view: ``lanes`` — to decide (staged proposals, automation
@@ -25,15 +62,13 @@ def get_needs_you(request: Request, workspace_id: Optional[str] = None) -> dict:
     (monitor and agent), what the platform's pages hold to look after, the knowledge review by Area — each row with
     ``key`` and ``read``; ``badge``, what this person has not opened that is theirs to act on (the one count); ``waiting``,
     how many wait in all."""
-    from pramanyx.record.needs_you import needs_you
-    return needs_you(_scope(request, workspace_id))
+    return _needs_you(_scope(request, workspace_id))
 
 
 @router.get("/needs-you/count")
 def get_needs_you_count(request: Request, workspace_id: Optional[str] = None) -> dict:
     """The rail's count: what this person has not opened, by lane, and in all."""
-    from pramanyx.record.needs_you import needs_you
-    got = needs_you(_scope(request, workspace_id))
+    got = _needs_you(_scope(request, workspace_id))
     lanes = {lane["id"]: (lane.get("mine_unread", lane["unread"]) if lane["id"] == "review" else lane["unread"])
              for lane in got["lanes"]}
     return {"badge": got["badge"], "waiting": got["waiting"], "lanes": lanes}

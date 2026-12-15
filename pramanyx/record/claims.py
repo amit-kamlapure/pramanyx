@@ -305,6 +305,32 @@ def one_reading() -> Iterator[None]:
         _READING.reset(token)
 
 
+def read_every_connection() -> None:
+    """Inside a reading: read every connection's claims in ONE pass of the ledger now, so each `list_claims(conn_id=…)`
+    after it filters what was read rather than asking the ledger again. For a view across every connection — the AI
+    Factory's plan asked once per connection, eight passes over the same table (2026-12-15: 0.73 s of its 1.3 s, and
+    12,934 claims parsed where 6,470 exist). Outside a reading it does nothing; a view over one connection need not."""
+    reading = _READING.get()
+    if reading is None or "" in reading:
+        return
+    every: list[Claim] = []
+    by_conn: dict[str, list[Claim]] = {}
+    offset, page = 0, 5000
+    while True:
+        arts = _ledger().artifacts_of_kind(KIND, limit=page, offset=offset)
+        for a in arts:
+            c = _from_artifact(a)
+            every.append(c)
+            if a.get("conn_id"):
+                by_conn.setdefault(str(a["conn_id"]), []).append(c)
+        if len(arts) < page:
+            break
+        offset += page
+    reading[""] = every
+    reading.update(by_conn)
+    reading["__every_connection__"] = True
+
+
 def _matches(c: Claim, kind: Optional[str], about_kind: Optional[str], about_key: Optional[str],
              state: Optional[str]) -> bool:
     return not ((kind and c.kind != kind) or (about_kind and c.about.kind != about_kind)
@@ -324,6 +350,8 @@ def list_claims(*, kind: Optional[str] = None, about_kind: Optional[str] = None,
     reading = _READING.get()
     if reading is not None:
         every = reading.get(conn_id or "")
+        if every is None and reading.get("__every_connection__"):
+            every = []                       # every connection was read, and this one holds no claim
         if every is None:
             every = reading[conn_id or ""] = _every_claim(conn_id)
         return [c for c in every if _matches(c, kind, about_kind, about_key, state)][:limit]

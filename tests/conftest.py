@@ -686,6 +686,8 @@ def _reset_kept_readings():
     _datasets_router._DATASETS_KEPT.forget()
     _sh.forget_schemas()
     _js.forget_opened()
+    from pramanyx.routers import needs_you as _needs_you_router
+    _needs_you_router.forget_kept()        # the rail's count and the Inbox's view (2026-12-15)
     yield
 
 

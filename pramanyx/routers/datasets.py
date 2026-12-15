@@ -67,7 +67,11 @@ _listed: dict[tuple, tuple[float, list[dict]]] = {}
 _listed_lock = threading.Lock()
 
 
-def _schemas_of(conn_id: str) -> list[dict]:
+def kept_schemas(conn_id: str, conn_type: str = "") -> list[dict] | None:
+    """A connection's schemas and their tables: the list kept for `_shared.SCHEMAS_KEPT_S`, or read now and kept.
+    None when they could not be read; a failed or empty read is never kept. The ONE kept listing — the datasets strip
+    and the Catalog's tree read it alike (2026-12-15: the tree asked every warehouse afresh on every visit, 2–8 s,
+    while this list sat beside it), and `forget_schemas` drops it for both."""
     from pramanyx.db.registry import get_conn_type
     from pramanyx.routers._shared import SCHEMAS_KEPT_S, schemas_key
     from pramanyx.routers.catalog import quick_schemas
@@ -80,12 +84,17 @@ def _schemas_of(conn_id: str) -> list[dict]:
             kept = _listed.get(key)
         if kept is not None and time.monotonic() - kept[0] < SCHEMAS_KEPT_S:
             return copy.deepcopy(kept[1])
-    got = quick_schemas(conn_id, get_conn_type(conn_id))
-    if got is None:
-        raise HTTPException(status_code=503, detail="the connection's schemas could not be read just now")
+    got = quick_schemas(conn_id, conn_type or get_conn_type(conn_id))
     if key is not None and got:
         with _listed_lock:
             _listed[key] = (time.monotonic(), copy.deepcopy(got))
+    return got
+
+
+def _schemas_of(conn_id: str) -> list[dict]:
+    got = kept_schemas(conn_id)
+    if got is None:
+        raise HTTPException(status_code=503, detail="the connection's schemas could not be read just now")
     return got
 
 

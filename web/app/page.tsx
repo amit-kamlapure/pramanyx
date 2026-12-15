@@ -2090,6 +2090,11 @@ export default function Home() {
           <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
             <PageHeader place={chrome.place} fallbackTitle={chrome.title} />
 
+            {/* The pages wait for the workspace (2026-12-15): rendered before it resolved, each read once without it —
+                twice under development's double effects — and again with it; Agent runs asked for its runs, counts and
+                jobs three times each, the Inbox read what waits twice. The workspace answers in milliseconds, and the
+                status strip says "Finding your connections…" meanwhile. */}
+            {wsLoaded && (<>
             {/* ── ASK (hero screen) ── */}
             {tab === "home" && (
               <HomeScreen
@@ -2551,6 +2556,7 @@ export default function Home() {
                   sub={settingsSection} setSub={setSettingsSection} />
               </div>
             )}
+            </>)}
 
           </div>
           </AskPushedPage>

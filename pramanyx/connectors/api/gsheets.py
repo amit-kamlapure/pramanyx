@@ -43,6 +43,8 @@ MAX_ROWS = 2000
 import tempfile as _tempfile
 
 _SHEET_TTL_SECONDS = 300
+#: How long one fetch of a sheet may take before it is a failure, said (`_load_errors`), not a wait.
+SHEET_HTTP_TIMEOUT_S = 10
 _CACHE_DIR = Path(_tempfile.gettempdir()) / "pramanyx_gsheets_cache"
 # key -> (timestamp, duckdb_file_path, [table_names])
 _sheet_cache: dict[str, tuple[float, str, list[str]]] = {}
@@ -125,6 +127,9 @@ class GoogleSheetsConnector(Connector):
             # see pramanyx.db.duckdb_ext for the measurement.
             prepare_extensions(self._duckdb)
             self._duckdb.execute("INSTALL httpfs; LOAD httpfs;")
+            # A sheet that will not answer (a withdrawn share, an expired grant) fails in seconds, not after DuckDB's
+            # default 30 s × 4 tries — 2026-12-15 a dead sheet held every Catalog read for over two minutes.
+            self._duckdb.execute(f"SET http_timeout = {SHEET_HTTP_TIMEOUT_S}; SET http_retries = 1;")
         except Exception as exc:
             self._load_errors["httpfs"] = str(exc)[:300]
         self._load_sheets()
