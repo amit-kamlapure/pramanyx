@@ -817,6 +817,25 @@ def metrics_named_in(question: str, connection_id: str,
     return most_specific(question, named, every)
 
 
+def ambiguous_dataset(metrics) -> str | None:
+    """Return the first metric name with competing dataset definitions."""
+    homes = {}
+    for metric in metrics:
+        home = home_schema(metric).casefold()
+        if homes.setdefault(metric.name, home) != home:
+            return metric.name
+    return None
+
+
+def approved_dependency(name: str, connection_id: str, schema_name: str | None):
+    """A composed metric may only reference an unambiguous approved definition."""
+    matches = [m for m in list_metrics(connection_id=connection_id, schema_name=schema_name)
+               if m.name == name]
+    if not matches or ambiguous_dataset(matches) or matches[0].status != "approved":
+        return None
+    return matches[0]
+
+
 def get_metric(name: str, path: Path | None = None,
                connection_id: str | None = None,
                schema_name: str | None = None) -> MetricDefinition | None:
@@ -1383,7 +1402,7 @@ def _metric_matches_schema(metric, tables: set[str], cols: set[str]) -> bool:
 
 
 def _apply_ontology_overlay(
-    metrics: list[MetricDefinition], connection_id: str
+    metrics: list[MetricDefinition], connection_id: str, schema_name: Optional[str] = None
 ) -> list[MetricDefinition]:
     """M24c — unify metrics through the connection's validated ontology.
 
@@ -1398,7 +1417,7 @@ def _apply_ontology_overlay(
     """
     try:
         from pramanyx.ontology.store import load_latest_ontology
-        graph = load_latest_ontology(connection_id)
+        graph = load_latest_ontology(connection_id, schema_name) if schema_name else load_latest_ontology(connection_id)
     except Exception:
         graph = None
     if graph is None or not getattr(graph, "validated", False) or not graph.metrics:
@@ -1430,7 +1449,8 @@ def _apply_ontology_overlay(
             out.append(m)
             continue
         new_sql = getattr(om, "formula_sql", "") or ""
-        if new_sql.strip() and new_sql.strip() != (m.sql or "").strip():
+        # Verification that a different formula runs cannot transfer a person's approval to it.
+        if m.status != "approved" and new_sql.strip() and new_sql.strip() != (m.sql or "").strip():
             m = m.model_copy(update={"sql": new_sql})  # corrected formula
         out.append(m)
 
@@ -1552,7 +1572,8 @@ def metric_additivity(metric) -> bool:
 
 
 def build_metrics_block(
-    path: Path | None = None, schema_text: str = "", connection_id: str = "", question: str = ""
+    path: Path | None = None, schema_text: str = "", connection_id: str = "", question: str = "",
+    schema_name: Optional[str] = None,
 ) -> str:
     """
     Return a METRICS CATALOG block to append to the schema context string.
@@ -1574,12 +1595,13 @@ def build_metrics_block(
     share a table name. The explorer's schema text is built here, and the explorer
     does not look beyond its connection (the user's rule, 2026-09-14).
     """
-    metrics = list_metrics(path, connection_id=connection_id or None)
+    metrics = list_metrics(path, connection_id=connection_id or None, schema_name=schema_name)
     _tables, _cols = _schema_tables_and_columns(schema_text) if schema_text else (set(), set())
     if _tables:  # only filter when a schema actually parsed (else keep all)
         metrics = [m for m in metrics if _metric_matches_schema(m, _tables, _cols)]
     if connection_id:
-        metrics = _apply_ontology_overlay(metrics, connection_id)
+        metrics = (_apply_ontology_overlay(metrics, connection_id, schema_name) if schema_name
+                   else _apply_ontology_overlay(metrics, connection_id))
         # Re-filter AFTER the overlay: it can INJECT a verified ontology metric that has no
         # catalog counterpart, and that injection is NOT schema-checked — so a stale ontology
         # formula (e.g. total = SUM(total_amount) on a connection whose table has

@@ -1121,15 +1121,14 @@ export function QueryBuilder({
   const [pinState,    setPinState]    = useState<"idle"|"pinning"|"pinned">("idle");
   const [pinError,    setPinError]    = useState<string|null>(null);
 
-  // This connection's governed metrics only — unscoped, every connection's metrics were offered (72, with duplicate
-  // names), and another connection's could be dropped into this one's query (audit 2026-12-08, R7a).
+  const metricSchema = primaryTable ? tableSchemas[primaryTable] : undefined;
   useEffect(() => {
     if (!connId) { setMetrics([]); return; }
     let live = true;
     setMetrics([]);
-    getMetrics(connId).then(m => { if (live) setMetrics(m); }).catch(() => { if (live) setMetrics([]); });
+    getMetrics(connId, metricSchema).then(m => { if (live) setMetrics(m); }).catch(() => { if (live) setMetrics([]); });
     return () => { live = false; };
-  }, [connId]);
+  }, [connId, metricSchema]);
 
   useEffect(() => {
     if (!connId) return;

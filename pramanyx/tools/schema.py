@@ -815,7 +815,7 @@ def apply_schema_enrichment(
     # references columns absent here (another connection's metric) doesn't leak
     # a wrong formula into the prompt.
     with _stage("enrich.metrics"):
-        metrics_block = build_metrics_block(schema_text=enriched, connection_id=connection_id or "")
+        metrics_block = build_metrics_block(schema_text=enriched, connection_id=connection_id or "", schema_name=schema_name)
     if metrics_block:
         enriched += "\n\n" + metrics_block
     if profile_annotation:

@@ -69,13 +69,17 @@ def test_uncached_named_schema_never_answers_with_one_of_several(cache, monkeypa
     assert router._get_ontology_graph("c1", "sales") is None
 
 
-def test_the_only_cached_ontology_answers_whatever_it_is_called(cache, monkeypatch):
+def test_one_named_graph_is_not_proof_of_a_single_dataset(cache):
+    cache["staging"] = _Graph("staging")
+    assert router.served_ontology_graph("c1", "finance") is None
+    assert router._served_scope("c1", "finance") == "finance"
+
+
+def test_the_only_default_graph_supports_a_catalog_alias(cache, monkeypatch):
     """The vocabulary mismatch that broke the panel outright: the schema NAME the UI
     asks with comes from the catalog tree, the cache key from whoever built it. A
-    gsheets connection is browsed as `spotify` and cached as `default`. With exactly
-    one cached ontology there is no other schema to confuse it with, so answering is
-    not a leak — and the graph reports its own `schema_name`, which is what the panel
-    prints."""
+    gsheets connection is browsed as `spotify` and cached as `default`. The panel
+    prints the graph's own schema name."""
     cache["default"] = _Graph("default")
     monkeypatch.setattr(router, "get_meta", lambda cid: {})
 

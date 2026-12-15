@@ -659,7 +659,7 @@ def declared_filter_notes(sql: str, connection_id: str, dialect: str = "duckdb")
 
 
 def rules_for_statement(connection_id: str, question: Optional[str] = None,
-                        dialect: str = "duckdb") -> Optional[list]:
+                        dialect: str = "duckdb", schema_name: Optional[str] = None) -> Optional[list]:
     """The declared-filter rules for a statement about to run on ``connection_id`` — for
     ``question``, or for the one bound by :func:`answering`. ``dialect`` is the engine's:
     a stored metric statement is written for it. ``None`` when there is no question or no
@@ -672,7 +672,9 @@ def rules_for_statement(connection_id: str, question: Optional[str] = None,
         return declared or None
     try:
         from pramanyx.semantic.metrics import list_metrics
-        return (declared_filter_rules(asked, list_metrics(connection_id=connection_id),
+        visible = (list_metrics(connection_id=connection_id, schema_name=schema_name) if schema_name
+                   else list_metrics(connection_id=connection_id))
+        return (declared_filter_rules(asked, visible,
                                       dialect or "duckdb") + declared) or None
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate

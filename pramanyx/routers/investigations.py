@@ -224,13 +224,13 @@ def _not_a_sentence(headline: str) -> bool:
     return not re.search(r"\d", body) or bool(_LABEL_FIGURE_RE.fullmatch(body))
 
 
-def _with_declared_filters(sql: str, connection_id: str, question: str, db) -> str:
+def _with_declared_filters(sql: str, connection_id: str, question: str, db, schema_name=None) -> str:
     """``sql`` with the declared filters of the metrics the question names put on (`enforce_metric_filters`), when the
     result still dry-runs; else as it was."""
     try:
         from pramanyx.semantic.enforcement import rules_for_statement
         from pramanyx.sql.metric_filter_guard import enforce_metric_filters
-        rules = rules_for_statement(connection_id, question, dialect=db.dialect)
+        rules = rules_for_statement(connection_id, question, dialect=db.dialect, schema_name=schema_name)
         if not rules:
             return sql
         rewritten, applied = enforce_metric_filters(sql, rules, dialect=db.dialect)
@@ -492,7 +492,7 @@ CORRECTION_STATE_SAID = {
 
 def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                           sqls: list[str], headline: str, schema: str,
-                          connection_id: str, canvas_id: str = "",
+                          connection_id: str, canvas_id: str = "", schema_name: Optional[str] = None,
                           guard_edges: list | None = None,
                           payload_extra: dict | None = None,
                           deep_findings: list | None = None) -> dict:
@@ -548,7 +548,8 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
             # Keep every surviving grain for enforcement: a query matches one grain,
             # so collapsing first would mislabel a correct answer as drift.
             # check_metric_enforcement collapses its own verdicts to one-per-name.
-            cms = filter_metrics_to_schema(list_metrics(), schema, dedupe=False)
+            visible = list_metrics(connection_id=connection_id, schema_name=schema_name)
+            cms = filter_metrics_to_schema(visible, schema, dedupe=False)
             _av_seen: set[str] = set()
             for m in cms:
                 if m.name in _av_seen:  # one "available" badge per metric name
@@ -3576,7 +3577,8 @@ def _answer_core(
         try:
             from pramanyx.semantic.enforcement import rules_for_statement
             from pramanyx.sql.metric_filter_guard import enforce_metric_filters
-            _rules = rules_for_statement(connection_id, _persist_q or question, dialect=db.dialect)
+            _rules = rules_for_statement(connection_id, _persist_q or question, dialect=db.dialect,
+                                         schema_name=canvas_scope_eff_schema)
             if _rules:
                 _checked.append("declared-filter")
                 _rw, _applied = enforce_metric_filters(final_sql, _rules, dialect=db.dialect)
@@ -3636,7 +3638,7 @@ def _answer_core(
             try:
                 from pramanyx.semantic.enforcement import warned_form_said, warned_forms
                 from pramanyx.semantic.metrics import metrics_named_in
-                _named_m = metrics_named_in(_persist_q or question, connection_id)
+                _named_m = metrics_named_in(_persist_q or question, connection_id, canvas_scope_eff_schema)
                 _warned = [m for m in _named_m if getattr(m, "wrong_usage_examples", None)]
 
                 def _warned_forms(statement: str) -> list:
@@ -3821,7 +3823,8 @@ def _answer_core(
                 if fix.ok:
                     # a repair keeps the declared filters too: the statement it rewrote had them put on before it ran,
                     # and a repair took the approved AOV's filter off it (theLook, 2026-11-30)
-                    fix.sql = _with_declared_filters(fix.sql, connection_id, _persist_q or question, db)
+                    fix.sql = _with_declared_filters(fix.sql, connection_id, _persist_q or question, db,
+                                                     canvas_scope_eff_schema)
                     retry = _execute_chat_sql(db, fix.sql)
                     # PENDING item 18 — a repair asked for by a check is adopted only once that
                     # check no longer fires on it; running cleanly was all this used to ask.
@@ -4321,7 +4324,7 @@ def _answer_core(
                 kind="chat_answer", natural_key=f"chat:{connection_id}:{_chat_inv_id}",
                 question=question, sqls=[final_sql], headline=_grounded_headline or question,
                 schema=schema, connection_id=connection_id, canvas_id=canvas_id,
-                guard_edges=_guards,
+                schema_name=canvas_scope_eff_schema, guard_edges=_guards,
                 payload_extra={**answer_chart_payload(
                     answer.chart_type, answer.chart_config, len(result.rows), _cx.tier),
                     **({"tried": _tried} if _tried else {}),
@@ -6750,6 +6753,7 @@ async def _stream_documents_answer(req: "AskRequest", conn_id: str, found: dict)
             lambda: _write_answer_receipt(
                 kind="chat_answer", natural_key=f"chat:{conn_id}:{inv}", question=req.question, sqls=[],
                 headline=answer, schema="", connection_id=conn_id, canvas_id=req.canvas_id or "",
+                schema_name=req.schema_name,
                 guard_edges=[("document_cited", f"document:{d}", n or None) for d, n in cited.items() if d],
                 payload_extra={"answered_from": "documents"}))
         if written.get("receipt_id"):
@@ -7225,7 +7229,22 @@ def build_ask_stream(req: "AskRequest", request: "Request | None") -> AsyncGener
     agent = _resolve_ask_agent(req)
     if agent is not None:
         conn_id = _apply_agent_bindings(req, agent, conn_id)
+    if req.canvas_id:
+        from pramanyx.canvas.scope import resolve_execution_scope
+        scope = resolve_execution_scope(conn_id, req.canvas_id)
+        if agent is not None and (
+            (agent.connection_id and scope.connection_id != agent.connection_id)
+            or (agent.schema_scope and scope.eff_schema != agent.schema_scope)
+        ):
+            raise HTTPException(status_code=409, detail="Canvas scope conflicts with the agent binding")
+        conn_id = scope.connection_id
+        req = req.model_copy(update={"connection_id": conn_id, "schema_name": scope.eff_schema})
     _refuse_unless_answerable(request, conn_id)
+    if not req.schema_name or req.schema_name == "*":
+        from pramanyx.semantic.metrics import ambiguous_dataset, metrics_named_in
+        conflict = ambiguous_dataset(m for m in metrics_named_in(req.question, conn_id) if m.status == "approved")
+        if conflict:
+            raise HTTPException(status_code=409, detail=f"Select a dataset for '{conflict}' before asking again.")
     stream = _stream_ask(req, request, conn_id)
     if req.skip_clarify and not req.clarify_reading and req.clarify_asked:
         from pramanyx.trust.answer_tried import clarification_left

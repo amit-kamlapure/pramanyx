@@ -89,6 +89,66 @@ Live model quality, third-party delivery, hosted failover and large warehouse pe
    Keep the API responsive by moving long queries to isolated workers. Prove restore into a clean
    environment before promising recovery times.
 
+### A product direction for 2030
+
+Start with a question people currently have to investigate by hand. “Why did the board show
+$120 yesterday, Finance show $90 today, and my scheduled summary go out with $120?” Make any two
+answers comparable in one click. Explain changes in definitions, data, time windows, joins and
+permissions independently. Then show which decisions, alerts and upcoming deliveries are affected.
+The first customers to target are small data teams that need the same answer on a laptop and a
+hosted service and cannot staff separate analytics, governance and agent operations teams.
+
+**Observed failure.** On synthetic DuckDB orders, staging defined Revenue as gross (120) and
+finance as net (90). The structured reader selected finance, then looked up the name again across
+the connection and executed staging's SQL. The receipt also listed a different connection's metric.
+In a separate cache test a single staging graph answered a request for finance. Regression tests in
+`test_metric_scope_parity.py` and `test_ontology_schema_strict.py` exercise these cases. The direct
+Coworker test uses in-process HTTP, the metrics router and DuckDB. It substitutes a local connection
+for the registry. It does not measure a model's ability to select the correct tool.
+
+#### How an answer gets its meaning
+
+| Entry | What executes today | Where meaning can still diverge |
+|---|---|---|
+| Data Canvas and Ask | The first canvas scope supplies the connection, declared schema or a single owner inferred from qualified tables. Ask resolves agent bindings and routes into quick, tool-assisted or deep work. | A multi-schema canvas has no single implied dataset. Missing canvas lookup can fall back to the connection. Require a valid canvas revision and an explicit metric binding before a scheduled run. |
+| Structured answer | A named approved metric can execute as a complete statement. A dimensional metric uses the served graph and the object compiler. Typed queries map words to entities and properties. | Whole statements can execute without traversing the graph. Trace whether a join was compiled from a declared link, validated as SQL, or left unverified. |
+| Agent and deep analysis | The agent can call `query_metric`, delegate to `answer_question`, or write SQL. Deep analysis resolves catalog, profile and ontology contracts to select a formula and additional measures. | A compiler refusal can lead to generated SQL. Persist the refusal and prevent that fallback from inheriting a governed badge. Track which model and tool versions chose the path. |
+| Coworker | MCP `ask` calls the shared Ask router. MCP `get_metric` lists definitions, then calls the current-value or grouped-query endpoint. | Two HTTP reads can see different revisions. Return the executed revision with the result and retry a stale selection explicitly. |
+| Dashboards and SQL | Dashboard breakdowns send schema and focus filters to the metric engine. Canvas cards resolve their dataset and ambiguous unbound cards request a choice. Query Builder scopes its metric picker to the primary table. Hand-written SQL can run directly. | Older cards retain name and version without a dataset. Add a migration picker for ambiguous cards. Preserve manual SQL and show where it departs from the approved definition. |
+| Evidence | Receipt construction scopes available metrics before checking the SQL. Quality results are partitioned by dataset, SQL and tests. | An available definition is weaker evidence than an executed revision. A daily test result can go stale after ingestion or policy changes. |
+
+#### Build in this order
+
+1. **Bind once.** Use the existing metric history and ontology releases to create a serializable
+   plan before execution. Bind workspace, principal and policy revision, connection, dataset,
+   definition revision, dependencies, entity keys, join path and cardinality, filters, grain, time
+   zone, currency, data snapshot and freshness. Attach a plan ID to the existing trace, receipt,
+   chart and delivery. Recheck access when executing, replaying or sharing. Label sources without
+   snapshot support as live. Replace the sole `default` graph compatibility rule with explicit aliases.
+2. **Prove the number.** Extend the two-Revenue fixture across quick, deep, Coworker, cards, exports
+   and scheduled deliveries. Add a one-to-many return, a partial refund, a late event, daylight
+   saving boundaries, mixed currencies, a changed policy and a retired dependency. Evaluate plan,
+   numeric result, caveats, refusal and side effects independently. A correct number produced from
+   the wrong dataset fails. Use redacted failing traces as replay cases with writes disabled.
+3. **Make the ontology testable.** Display the key and grain of each entity, the evidence and
+   owner of each relationship, and the last observed null, duplicate and orphan rates. Before
+   publishing a change, replay dependent plans against frozen inputs. Show affected objects,
+   changed results and unexplained changes. Block publication on unexplained double counting.
+   Let a reviewer roll back a release and mark affected receipts for review.
+4. **Explain a difference.** Start with the value, period, dataset and freshness on one line.
+   “Why this number?” expands to the definition, filters, SQL and receipt. “Compare” holds the
+   data fixed while changing the definition, then holds the definition fixed while changing data.
+   Report interactions or unavailable snapshots explicitly. Offer a preview of affected schedules
+   before updating any of them. Reconcile prior deliveries before sending corrections.
+
+#### Competitive release checks
+
+| Reference capability | What Pramanyx should demonstrate before making the claim |
+|---|---|
+| [Metric views](https://docs.databricks.com/aws/en/uc-semantics/metric-views/basic-modeling) and [lineage](https://docs.databricks.com/aws/en/data-governance/unity-catalog/data-lineage) | Trace a published figure back to source columns and a versioned formula, then forward to every consuming agent, card and delivery. Verify identical results for the same bound inputs across surfaces. |
+| [Governed agent tools](https://docs.databricks.com/aws/en/agents/agent-framework/agent-tool) and [job control](https://docs.databricks.com/aws/en/jobs/control-flow) | Revoke a tool between scheduling and execution, kill a worker after a provider accepts a delivery, and verify the audit trail, safe recovery and absence of duplicate sends. |
+| [Pipeline processing](https://docs.databricks.com/aws/en/ldp/concepts/how-to-use-pipelines) and [warehouse scaling](https://docs.databricks.com/aws/en/compute/sql-warehouse/warehouse-behavior) | Run concurrent ingestion, dashboards and investigations on local and hosted installations. Publish latency percentiles, queue time, memory, cost, recovery time and correctness by workload. The million-row upload rollback test covers malformed input and failed metadata writes. It establishes neither distributed throughput nor crash recovery across storage systems. |
+
 ## Audit of 2026-12-08
 
 A feature-by-feature audit of the running product (every claim in FEATURES.md and README.md checked against

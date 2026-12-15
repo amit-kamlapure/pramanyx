@@ -154,7 +154,11 @@ def test_ask_goes_through_the_one_door_and_lets_the_router_decide():
              "answer_report": {"headline": "Return rate rose to 9.2%, its highest in nine months", "phases": []}},
             {"type": "done", "inv_id": "a1", "has_receipt": False},
         ]))
-    res = _run(_client({"/ask": ask}).ask("Show me interesting trends", "conn1"))
+    res = _run(_client({"/ask": ask}).ask("Show me interesting trends", "conn1", schema="finance"))
+    assert seen["schema"] == "finance"
+    seen.clear()
+    _run(_client({"/ask": ask}).ask("Revenue?", "conn1", canvas="c1", schema="staging"))
+    assert seen["canvas_id"] == "c1" and "schema" not in seen
     assert seen["depth"] == "auto" and seen["allow_clarify"] is False
     assert res["answer"].startswith("Return rate rose") and res["report"]["headline"] == res["answer"]
 
@@ -300,7 +304,7 @@ def test_deep_analysis_running_when_no_terminal_report():
 def test_get_metric_returns_definition_and_value():
     routes = {
         "/metrics": httpx.Response(200, json=[
-            {"name": "gross_margin", "label": "Gross Margin", "sql": "SUM(a-b)/SUM(a)"},
+            {"name": "gross_margin", "label": "Gross Margin", "sql": "SUM(a-b)/SUM(a)", "status": "approved"},
             {"name": "aov", "label": "AOV", "sql": "AVG(total)"},
         ]),
         "/metrics/gross_margin/value": httpx.Response(200, json={

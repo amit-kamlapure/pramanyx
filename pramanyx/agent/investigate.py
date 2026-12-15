@@ -6212,7 +6212,7 @@ def framed_rules(intake: dict, question: str = "") -> list[dict]:
     return out
 
 
-def _pin_canonical_metric(intake, connection_id: str, schema_text: str, conn) -> Optional[str]:
+def _pin_canonical_metric(intake, connection_id: str, schema_text: str, conn, schema_name=None) -> Optional[str]:
     """Pin the intake's ``metric_sql`` to the connection's GOVERNED definition when one matches, so the
     scan decomposes on a stable formula. Mutates ``intake`` in place (metric_sql + metric_is_ratio),
     and crystallizes the definition resolution to the Ambiguity Ledger so it compounds per connection
@@ -6224,7 +6224,7 @@ def _pin_canonical_metric(intake, connection_id: str, schema_text: str, conn) ->
         return None
     try:
         from pramanyx.semantic.canonical import resolve_planning_metrics
-        metrics = resolve_planning_metrics(connection_id, schema_text=schema_text or "")
+        metrics = resolve_planning_metrics(connection_id, schema_name=schema_name, schema_text=schema_text or "")
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "canonical-metric resolve for intake pin is best-effort; keeping the LLM "
@@ -6287,7 +6287,7 @@ def measure_definition_text(defs, label) -> str:
             + (f", over rows where {'; '.join(d['filters'])}" if d.get("filters") else ""))
 
 
-def _pin_other_measures(intake, connection_id: str, schema_text: str, conn) -> list[str]:
+def _pin_other_measures(intake, connection_id: str, schema_text: str, conn, schema_name=None) -> list[str]:
     """Tie each further measure the question asks for to its governed definition, as the first is tied: the
     formula, the table it is declared on, the date that puts its rows in a range, and the rows it is over —
     recorded on ``intake.measure_definitions`` for the analyst's spec and the report's receipt. Returns a
@@ -6304,7 +6304,7 @@ def _pin_other_measures(intake, connection_id: str, schema_text: str, conn) -> l
     try:
         from pramanyx.semantic.canonical import resolve_planning_metrics
         from pramanyx.semantic.metrics import get_metric
-        metrics = resolve_planning_metrics(connection_id, schema_text=schema_text or "")
+        metrics = resolve_planning_metrics(connection_id, schema_name=schema_name, schema_text=schema_text or "")
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "governed metrics for the further measures are best-effort; each keeps its formula",
@@ -6317,7 +6317,7 @@ def _pin_other_measures(intake, connection_id: str, schema_text: str, conn) -> l
         if not table or not _pinned_metric_runs(conn, connection_id, table, cand.sql):
             continue
         try:
-            declared = get_metric(cand.name, connection_id=connection_id)
+            declared = get_metric(cand.name, connection_id=connection_id, schema_name=schema_name)
         except Exception:                       # noqa: BLE001 — a catalogue that does not read gives no date
             declared = None
         date_column = str(getattr(declared, "time_column", "") or "")
@@ -6448,7 +6448,7 @@ def _rival_readings_note(rival: dict) -> str:
             f"the first, the governed definition, and says so.")
 
 
-def _detect_metric_clarify(intake, connection_id: str, schema_text: str, conn, question: str) -> Optional[dict]:
+def _detect_metric_clarify(intake, connection_id: str, schema_text: str, conn, question: str, schema_name=None) -> Optional[dict]:
     """P4 — when a RATIO metric's GOVERNED reading and the LLM's parsed reading BOTH run over the
     metric table but give materially different numbers, this is a genuine two-plausible-readings
     ambiguity (the count-vs-value 'refund rate' class). Return a clarify payload (the two readings +
@@ -6469,7 +6469,7 @@ def _detect_metric_clarify(intake, connection_id: str, schema_text: str, conn, q
     try:
         from pramanyx.semantic.canonical import resolve_planning_metrics
         cand = _match_canonical_metric(label, parsed_sql, resolve_planning_metrics(
-            connection_id, schema_text=schema_text or "") or [])
+            connection_id, schema_name=schema_name, schema_text=schema_text or "") or [])
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "clarify governed-metric resolve is best-effort; proceed without a clarify",
@@ -6948,7 +6948,7 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
         if _resolved_note:
             _metric_note = f"{_metric_note} {_resolved_note}".strip() if _metric_note else _resolved_note
         else:
-            _rival = _detect_metric_clarify(intake, _conn_id, _full_schema, conn, question)
+            _rival = _detect_metric_clarify(intake, _conn_id, _full_schema, conn, question, state.get("scope_schema") or None)
             if _rival is not None and state.get("_allow_clarify", True):
                 _clarify_pending = _rival
             elif _rival is not None:
@@ -6963,12 +6963,12 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
     # SKIPPED when the reading was already resolved (1) or a clarify is pending (2) — the user's choice
     # binds the metric, not a silent pin. Flag-gated (`deep_analysis.pin_canonical_metric`) + fail-open.
     if intake is not None and not _taken and _clarify_pending is None and _resolved_note is None:
-        _pin_note = _pin_canonical_metric(intake, _conn_id, _full_schema, conn)
+        _pin_note = _pin_canonical_metric(intake, _conn_id, _full_schema, conn, state.get("scope_schema") or None)
         if _pin_note:
             _metric_note = f"{_metric_note} {_pin_note}".strip() if _metric_note else _pin_note
     # Each further measure follows its governed definition too (`_pin_other_measures`).
     if intake is not None:
-        for _m_note in _pin_other_measures(intake, _conn_id, _full_schema, conn):
+        for _m_note in _pin_other_measures(intake, _conn_id, _full_schema, conn, state.get("scope_schema") or None):
             _metric_note = f"{_metric_note} {_m_note}".strip() if _metric_note else _m_note
 
     # A leakage rate must RISE as money is lost. Bound to SUM(net)/SUM(gross) it measures

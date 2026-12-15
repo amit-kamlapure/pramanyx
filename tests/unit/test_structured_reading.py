@@ -234,7 +234,7 @@ def test_a_repair_keeps_the_declared_filters(monkeypatch):
     from types import SimpleNamespace as NS
 
     from pramanyx.routers import investigations as inv
-    monkeypatch.setattr("pramanyx.semantic.enforcement.rules_for_statement", lambda c, q, dialect="duckdb": ["r"])
+    monkeypatch.setattr("pramanyx.semantic.enforcement.rules_for_statement", lambda c, q, dialect="duckdb", schema_name=None: ["r"])
     monkeypatch.setattr("pramanyx.sql.metric_filter_guard.enforce_metric_filters",
                         lambda sql, rules, dialect="duckdb": (sql + " WHERE status <> 'Cancelled'", [{"metric": "aov"}]))
     db = NS(dialect="duckdb", dry_run=lambda s: (True, ""))

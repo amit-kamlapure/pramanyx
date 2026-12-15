@@ -1908,18 +1908,19 @@ export function MetricBreakdownPiece({ connectionId, metric, by, grain, label, t
   picked?: (on: { table: string; column: string }) => unknown[];
 }) {
   const focusKey = JSON.stringify(focus ?? []);
-  const key = `${connectionId ?? ""}|${metric}|${by ?? ""}|${grain ?? ""}|${focusKey}`;
+  const schema = useContext(PiecesContext)?.schema;
+  const key = `${connectionId ?? ""}|${schema ?? ""}|${metric}|${by ?? ""}|${grain ?? ""}|${focusKey}`;
   const [read, setRead] = useState<{ key: string; result: MetricQueryResult | null; failed: string }>({ key: "", result: null, failed: "" });
   useEffect(() => {
     if (!connectionId) return;
     let alive = true;
     const followed = JSON.parse(focusKey) as NonNullable<MetricQueryAsk["focus"]>;
-    queryMetric({ metric, connection_id: connectionId, by: by ? [by] : [], limit: 1000, ...(grain ? { grain } : {}),
+    queryMetric({ metric, connection_id: connectionId, ...(schema ? { schema_name: schema } : {}), by: by ? [by] : [], limit: 1000, ...(grain ? { grain } : {}),
       ...(followed.length ? { focus: followed } : {}) })
       .then((result) => { if (alive) setRead({ key, result, failed: "" }); })
       .catch((e: unknown) => { if (alive) setRead({ key, result: null, failed: e instanceof Error ? e.message : String(e) }); });
     return () => { alive = false; };
-  }, [connectionId, metric, by, grain, key, focusKey]);
+  }, [connectionId, schema, metric, by, grain, key, focusKey]);
   if (!connectionId) return <Unread what={label}>The dashboard names no connection to read the metric on.</Unread>;
   if (read.key === key && read.failed) return <Unread what={`${label} cannot be read`}>{read.failed}</Unread>;
   if (read.key !== key || !read.result) return <Reading what={label.toLowerCase()} />;

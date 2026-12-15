@@ -38,12 +38,13 @@ describe("a metric breakdown", () => {
       }
       return new Response(JSON.stringify({}));
     }));
-    draw();
+    render(<ComposedDashboard spec={SPEC({})} cards={[]} host={HOST} doors={{ onRefresh: vi.fn() }}
+      connectionId="thelook" schema="finance" />);
     await waitFor(() => expect(screen.getAllByTestId("metric-breakdown-row")).toHaveLength(5));
     expect(screen.getAllByTestId("metric-breakdown-row").map(r => r.textContent)).toEqual([
       "app$4,800.5", "web$1,200", "store$900", "mail$10", "No value$3"]);   // the symbol before the figure (audit 2026-12-08, A9)
     expect(screen.getByTestId("metric-breakdown")).toHaveTextContent("7 groups, the largest 5 shown · joined through order");
-    expect(asked).toEqual([{ metric: "revenue", connection_id: "thelook", by: ["order.channel"], limit: 1000 }]);
+    expect(asked).toEqual([{ metric: "revenue", connection_id: "thelook", schema_name: "finance", by: ["order.channel"], limit: 1000 }]);
   });
 
   it("lists its periods newest first, each period's largest group first (audit 2026-12-08, A9)", async () => {

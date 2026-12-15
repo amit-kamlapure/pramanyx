@@ -13673,9 +13673,8 @@ export interface paths {
          *     for a formula the caller never asked about. The promise in the docstring above — "the exact
          *     governed number, not an LLM re-derivation" — was the thing being broken.
          *
-         *     Passing the connection is the whole fix. A strict `metric.connection == conn_id` check would
-         *     also close it and would break `"*"`, which is how a house-wide definition reaches every
-         *     connection; the resolver already shadows a global row with a scoped one.
+         *     Resolve the dataset before running the statement. Organisation and global defaults
+         *     remain available when the dataset has no override.
          */
         get: operations["get_metric_value_metrics__name__value_get"];
         put?: never;
@@ -52177,6 +52176,7 @@ export interface operations {
         parameters: {
             query?: {
                 connection_id?: string | null;
+                schema?: string | null;
             };
             header?: never;
             path?: never;
@@ -53225,6 +53225,7 @@ export interface operations {
         parameters: {
             query: {
                 conn_id: string;
+                schema?: string | null;
             };
             header?: never;
             path: {

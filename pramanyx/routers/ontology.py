@@ -418,12 +418,9 @@ def _get_ontology_graph(connection_id: str, schema_name: Optional[str] = None):
     be handed schema Y's entities, relationships, metrics and actions, with nothing on
     screen saying so.
 
-    The ONE substitution that is not a leak: a connection with exactly one cached
-    ontology has no other schema to confuse it with. That case is real and common,
-    because the schema NAME the UI asks with comes from the catalog tree while the
-    cache key comes from whoever built it — a gsheets connection is browsed as
-    `spotify` and cached as `default`. The graph carries its own `schema_name`, so the
-    answer still states which schema it is; the panel prints that, not the request.
+    A single cached named graph can belong to a sibling dataset that was indexed
+    first. Keep the legacy alias only for a sole graph stored under `default`,
+    as happens when a gsheets connection is browsed under its catalog name.
     """
     try:
         from pramanyx.ontology.store import load_latest_ontology
@@ -440,7 +437,7 @@ def _get_ontology_graph(connection_id: str, schema_name: Optional[str] = None):
             return graph
 
         built = cached_ontology_schemas(connection_id)
-        if len(built) == 1:
+        if len(built) == 1 and built[0] == "default":
             return load_latest_ontology(connection_id, built[0])
         return None
     except Exception:

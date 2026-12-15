@@ -870,7 +870,7 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
         # is what the question asks for, not a value either (2026-11-26, LuxExperience's context evals: "What was
         # Session Conversion Rate over the last 30 days?" was refused `“Session Conversion Rate” is not present in this
         # data` on a connection that governs exactly that metric)
-        metric_names = _metric_names(question, connection_id)
+        metric_names = _metric_names(question, connection_id, eff_schema)
         own_names = _connection_names(connection_id) | _declared_words(question, connection_id, eff_schema)
         for token in candidates:
             if _norm_name(token) in schema_names or _names_a_metric(token, metric_names) or _norm_name(token) in own_names:
@@ -969,7 +969,7 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
     return r
 
 
-def _metric_names(question: str, connection_id: str) -> set:
+def _metric_names(question: str, connection_id: str, eff_schema=None) -> set:
     """The normalised names, labels and words-people-use of the governed metrics ``question`` names on this
     connection — nouns that are the question's subject. Empty when there is no connection, or they cannot be read."""
     if not connection_id:
@@ -977,7 +977,7 @@ def _metric_names(question: str, connection_id: str) -> set:
     try:
         from pramanyx.ontology.vocabulary import metric_words
         from pramanyx.semantic.metrics import metrics_named_in
-        named = metrics_named_in(question, connection_id)
+        named = metrics_named_in(question, connection_id, eff_schema)
         words = metric_words(connection_id) if named else {}
     except Exception as exc:  # noqa: BLE001 — unread, no noun is spared: the probe decides as before
         from pramanyx.kernel.errors import tolerate

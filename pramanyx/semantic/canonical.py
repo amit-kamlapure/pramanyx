@@ -156,12 +156,7 @@ def resolve_contracts(
 
 
 def render_contracts_block(contracts, *, include_unverified: bool = False) -> str:
-    """The contract-native twin of ``render_canonical_metrics_block`` — renders a
-    ``list[SemanticContract]`` to the SAME prompt block, byte-for-byte. The render-authority
-    signal is the contract's ``injectable`` property, which is defined to equal the legacy
-    ``CanonicalMetric.verified`` exactly (catalog/profile authoritative by provenance; ontology
-    only once self-verified), so a flag flip is a pure no-op on the emitted text. ``key`` fills
-    the ``name`` slot (they're the same identifier from each source)."""
+    """Render authoritative formulas using the same trust decision as the planner."""
     usable = [c for c in contracts if (c.sql or "").strip() and (c.injectable or include_unverified)]
     if not usable:
         return ""
@@ -183,10 +178,7 @@ def render_contracts_block(contracts, *, include_unverified: bool = False) -> st
 class _ContractMetricView:
     """Adapts a ``SemanticContract`` to the exact attribute shape the semantic compiler reads
     (``name``/``verified``/``sql``/``tables``/``filters``/``label``/``unit``/``source``). ``verified`` maps to
-    the contract's ``injectable`` property — which is DEFINED equal to the legacy
-    ``CanonicalMetric.verified`` trust/render policy byte-for-byte (catalog + profile authoritative
-    by provenance; ontology only once self-verified) — so repointing the compiler at the one
-    ``SemanticContract`` is a pure no-op on the SQL it synthesizes (REC-U10 tail)."""
+    the contract's ``injectable`` property so a draft stays visible without binding the plan."""
 
     __slots__ = ("_c",)
 
@@ -328,7 +320,7 @@ def unified_metric_grounding(connection_id: str = "", schema_name: Optional[str]
     try:
         from pramanyx.semantic.metrics import build_metrics_block
         gov = build_metrics_block(schema_text=schema_text or "", connection_id=connection_id,
-                                  question=question)
+                                  question=question, schema_name=schema_name)
         if gov:
             parts.append(gov)
     except Exception as exc:

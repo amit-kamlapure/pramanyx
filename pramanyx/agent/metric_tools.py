@@ -44,19 +44,24 @@ def query_metric(connection_id: str, args: dict, *, schema_scope: Optional[str] 
     2026-11-26, graded one such answer on a 2,000-row exploration)."""
     from pramanyx.routers.ontology import served_ontology_graph
     from pramanyx.semantic import metric_engine as E
-    from pramanyx.semantic.metrics import get_metric
+    from pramanyx.semantic.metrics import ambiguous_dataset, approved_dependency, list_metrics
     from pramanyx.semantic.object_query import ObjectQueryRefused
     name = str(args.get("metric") or "").strip()
-    m = get_metric(name, connection_id=connection_id) if name else None
-    if m is None:
+    matches = [m for m in list_metrics(connection_id=connection_id, schema_name=schema_scope) if m.name == name]
+    if not matches:
         return {"refused": f"no metric named {name!r} on this connection"}
+    if ambiguous_dataset(matches):
+        return {"refused": f"Select a dataset for metric {name!r}"}
+    m = matches[0]
+    if m.status != "approved":
+        return {"refused": f"metric {name!r} is not approved"}
     try:
         graph = served_ontology_graph(connection_id, schema_scope)
     except Exception as exc:  # noqa: BLE001 — an unbuilt ontology is said, and the model writes its own SQL
         return {"refused": f"this connection's ontology could not be read ({type(exc).__name__})"}
     if graph is None:
         return {"refused": "this connection has no ontology yet — write the SQL instead"}
-    resolve = lambda ref: get_metric(ref, connection_id=connection_id)  # noqa: E731
+    resolve = lambda ref: approved_dependency(ref, connection_id, schema_scope)  # noqa: E731
     try:
         with E.runner(connection_id, schema_scope, graph) as run:
             compiled, columns, rows = run(m, resolve=resolve, by=list(args.get("by") or []), grain=args.get("grain") or None,

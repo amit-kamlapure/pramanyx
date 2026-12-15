@@ -88,13 +88,10 @@ class SemanticContract(BaseModel):
 
     @property
     def injectable(self) -> bool:
-        """Whether this formula renders as an authoritative 'use this EXACT SQL' line — the
-        legacy `CanonicalMetric.verified` render policy, preserved byte-for-byte: catalog and
-        profile SQL are authoritative by provenance (a human/audit wrote them); an ontology
-        formula is authoritative only once the builder has self-verified it against live data.
-        (Governance-tightening a draft catalog metric out of this set is a deliberate future
-        step tracked under U10 — this property intentionally does NOT gate on `status`.)"""
-        return self.source in ("catalog", "profile") or self.verified
+        """Only approved catalog formulas can bind a plan or be offered as exact SQL."""
+        if self.source == "catalog":
+            return self.status == "approved"
+        return self.source == "profile" or self.verified
 
     # ── Adapters — the single bridge each source crosses to become the one contract ──────────
 

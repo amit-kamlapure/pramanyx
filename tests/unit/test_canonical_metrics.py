@@ -17,7 +17,7 @@ from types import SimpleNamespace
 def _real_md(name, sql, **kw):
     from pramanyx.semantic.metrics import MetricDefinition
     return MetricDefinition(name=name, label=kw.get("label", name), sql=sql,
-                            unit=kw.get("unit"), caveats=kw.get("caveats"),
+                            unit=kw.get("unit"), caveats=kw.get("caveats"), status=kw.get("status", "approved"),
                             tables=kw.get("tables", []), additivity=kw.get("additivity"),
                             target_value=kw.get("target_value"))
 
@@ -161,17 +161,13 @@ def test_planning_metrics_are_contract_backed_views(monkeypatch):
     assert shape["churn"][0] is False    # unverified flows through; render/bind gates drop it
 
 
-def test_planning_view_verified_maps_to_injectable_not_raw_verified(monkeypatch):
-    """The subtle correctness point: the compiler's `verified` gate maps to the
-    contract's `injectable` (the authoritative-by-provenance policy), NOT the raw
-    `SemanticContract.verified` execution bit. A DRAFT catalog metric is
-    injectable=True yet verified=False (never executed) — mapping to the wrong
-    field would wrongly drop it from planning."""
+def test_drafts_stay_visible_without_binding_the_plan(monkeypatch):
     from pramanyx.semantic import canonical as C
     _no_profile(monkeypatch)
-    catalog = [_real_md("revenue", "SUM(price*qty)")]     # status defaults to "draft"
+    catalog = [_real_md("revenue", "SUM(price*qty)", status="draft")]
     view = C.resolve_planning_metrics("conn", None, catalog=catalog, ontology=None)[0]
     assert view.name == "revenue" and view.sql == "SUM(price*qty)"
-    assert view.verified is True                          # injectable by provenance
+    assert view.verified is False
     raw = C.resolve_contracts("conn", None, catalog=catalog, ontology=None)[0]
-    assert raw.injectable is True and view.verified == raw.injectable
+    assert raw.injectable is False and view.verified == raw.injectable
+    assert C.render_contracts_block([raw]) == ""

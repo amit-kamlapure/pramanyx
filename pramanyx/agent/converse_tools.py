@@ -142,7 +142,7 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
         result = execute_guarded(conn, sql, query_id="converse",
                                  metric_rules=rules_for_statement(
                                      connection_id, user_question,
-                                     dialect=getattr(conn, "dialect", "") or "duckdb"))
+                                     dialect=getattr(conn, "dialect", "") or "duckdb", schema_name=schema_scope))
         # The battery's fan-out detector rides `preflight_harden`, which needs a rendered
         # schema this door never passed — so a join that over-counts ran here with no
         # receipt and no caveat (measured 2026-09-11: 2.4× totals, silently). Flagged, not
@@ -550,7 +550,7 @@ def _receipt_dict(receipt: Any) -> dict:
             if hasattr(receipt, k)}
 
 
-def metric_kept(question: str, person_said: str, connection_id: str) -> str:
+def metric_kept(question: str, person_said: str, connection_id: str, schema_scope=None) -> str:
     """The question the pipeline answers: the conversation's wording, unless the person named an approved metric that
     the wording no longer names — then the person's own words, so the governed definition answers what they asked
     (2026-11-26: theLook's "Order Fulfilment: placed to shipped", a share, was handed on as "average dispatch lag" and
@@ -560,10 +560,10 @@ def metric_kept(question: str, person_said: str, connection_id: str) -> str:
         return question
     try:
         from pramanyx.semantic.metrics import metrics_named_in
-        theirs = {m.name for m in metrics_named_in(said, connection_id) if getattr(m, "status", "") == "approved"}
+        theirs = {m.name for m in metrics_named_in(said, connection_id, schema_scope) if getattr(m, "status", "") == "approved"}
         if not theirs:
             return question
-        kept = {m.name for m in metrics_named_in(question, connection_id)}
+        kept = {m.name for m in metrics_named_in(question, connection_id, schema_scope)}
     except Exception as exc:  # noqa: BLE001 — unread, the conversation's wording stands
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "answer_question: the metrics named could not be read", counter="converse.metric_kept")
@@ -609,7 +609,7 @@ def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = No
     question = str(args.get("question") or "").strip()
     if not question:
         return {"error": "no question supplied"}
-    question = metric_kept(question, user_question, connection_id)
+    question = metric_kept(question, user_question, connection_id, schema_scope)
     # A follow-up is answered with the conversation's last turns: their SQL, filters and rows. The conversation's own
     # rewording lost them — "What share of fiscal year 2025 GMV came from the largest of those regions?" after "How
     # many VIP customers are there in each customer region?" dropped the VIP filter and re-ranked the regions by GMV at
@@ -1407,7 +1407,7 @@ TOOLS_UNNAMED = (
     "tool that said so). A setting is named as the screen names it, never by its field (\"line width\", not lineWidth).")
 
 
-def governed_metric_note(question: str, connection_id: str) -> str:
+def governed_metric_note(question: str, connection_id: str, schema_scope=None) -> str:
     """What is true when the question names an approved metric: it is
     governed, it exists in this data, and `answer_question` starts from its definition as the platform compiles it — the
     path measured here. Stated, not scripted (this prompt's rule). "" otherwise. LuxExperience's context evals,
@@ -1415,7 +1415,7 @@ def governed_metric_note(question: str, connection_id: str) -> str:
     its own SQL, never reaching the definition."""
     try:
         from pramanyx.semantic.metrics import metrics_named_in
-        named = [m for m in metrics_named_in(question, connection_id) if getattr(m, "status", "") == "approved"]
+        named = [m for m in metrics_named_in(question, connection_id, schema_scope) if getattr(m, "status", "") == "approved"]
     except Exception as exc:  # noqa: BLE001 — unread, nothing is stated
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "converse: the governed metrics named could not be read", counter="converse.metric_note")
@@ -1472,7 +1472,7 @@ def converse_system_prompt(connection_id: str, extra: Optional[str] = None,
     from pramanyx.settling import settling_answer
     settling_note = settling_answer(connection_id).for_agents()
     sql_note = _engine_and_clock(connection_id)
-    metric_note = governed_metric_note(question, connection_id) if question else ""
+    metric_note = governed_metric_note(question, connection_id, schema_scope) if question else ""
     # What the platform knows that bears on the question — the ONE builder every answer path calls (the plan of record,
     # 2026-11-27): instructions (the connection's and the canvas's), the person's memory, the declared frame, synonyms,
     # the Briefing, earlier work, playbook items, trusted queries, corrections, Definitions, documents, earlier answers.

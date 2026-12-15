@@ -158,16 +158,17 @@ def grain_asked(question: str) -> Optional[str]:
 
 
 def reference(question: str, connection_id: str, *, schema_scope: Optional[str] = None, dialect: str = "duckdb",
-              clock: str = "") -> Optional[Reference]:
+              clock: str = "", selected=None) -> Optional[Reference]:
     """The governed metric ``question`` names, compiled for it — or None: no governed
     metric named, one not written as parts, or one the engine does not compile as asked."""
     from pramanyx.kernel.clock import period_named, person_clock
     from pramanyx.routers.ontology import served_ontology_graph
     from pramanyx.semantic import metric_engine as E
     from pramanyx.semantic.metric_structure import structured
-    from pramanyx.semantic.metrics import get_metric, metrics_named_in
-    named = [m for m in metrics_named_in(question, connection_id) if getattr(m, "status", "") == "approved"]
-    if not named:
+    from pramanyx.semantic.metrics import ambiguous_dataset, approved_dependency, metrics_named_in
+    named = [selected] if selected is not None else metrics_named_in(question, connection_id, schema_scope)
+    named = [m for m in named if getattr(m, "status", "") == "approved"]
+    if not named or ambiguous_dataset(named):
         return None
     m = named[0]
     # the metric's own name is not the question's breakdown or grain: "Daily Active Users" is not asked by day
@@ -176,12 +177,12 @@ def reference(question: str, connection_id: str, *, schema_scope: Optional[str] 
     if not structured(m):
         ref = _statement_reference(m, question, dialect=dialect, clock=clock or person_clock())
         if ref is not None:
-            ref.plain, ref.quality = plain, _quality_or_none(m, connection_id)
+            ref.plain, ref.quality = plain, _quality_or_none(m, connection_id, schema_scope)
         return ref
     graph = served_ontology_graph(connection_id, schema_scope)
     if graph is None:
         return None
-    resolve = lambda ref: get_metric(ref, connection_id=connection_id)  # noqa: E731
+    resolve = lambda ref: approved_dependency(ref, connection_id, schema_scope)  # noqa: E731
     by = dimensions_asked(question, E.dimensions(m, graph, resolve))
     grain = grain_asked(question)
     span = period_named(question, clock or person_clock())
@@ -213,7 +214,7 @@ def reference(question: str, connection_id: str, *, schema_scope: Optional[str] 
                      means=" ".join(str(m.caveats or "").split("\n\n")[0].split())[:300], unit=str(m.unit or ""),
                      dated_by=str(m.time_column or "") if start else "",
                      plain=plain and not by and not grain and not narrowed,
-                     quality=_quality_or_none(m, connection_id), narrowed=narrowed)
+                     quality=_quality_or_none(m, connection_id, schema_scope), narrowed=narrowed)
 
 
 _FISCAL = re.compile(r"\bfiscal year (\d{4})\b|\bfy ?(\d{4})\b", re.I)
@@ -279,9 +280,9 @@ def _narrowing(question: str, m, graph) -> tuple[list[dict], list[tuple[str, str
     return filters, narrowed
 
 
-def _quality_or_none(m, connection_id: str) -> list[str]:
+def _quality_or_none(m, connection_id: str, schema_scope=None) -> list[str]:
     try:
-        return quality_said(m, connection_id)
+        return quality_said(m, connection_id, schema_scope)
     except Exception as exc:  # noqa: BLE001 — tests that could not run are said as not run, never as passed
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "governed metric: its quality tests could not be run", counter="governed.quality")
@@ -291,7 +292,7 @@ def _quality_or_none(m, connection_id: str) -> list[str]:
 QUALITY_KIND = "metric_quality"
 
 
-def quality_said(m, connection_id: str) -> list[str]:
+def quality_said(m, connection_id: str, schema_scope=None) -> list[str]:
     """A governed metric's quality tests that fail, run at most once a day when an answer uses it — each in a sentence
     (the grounding audit, 2026-11-26: tests ran only at the departure gate and on a person's click, and a metric failing
     them was used as if sound). [] when it has none, or they pass."""
@@ -301,14 +302,22 @@ def quality_said(m, connection_id: str) -> list[str]:
     from datetime import date
 
     from pramanyx.kernel.ledger import Ledger
-    key, today = f"{QUALITY_KIND}:{connection_id}/{m.name}", date.today().isoformat()
+    from hashlib import sha256
+
+    scope = schema_scope or getattr(m, "schema_name", None)
+    digest = sha256(repr((scope, getattr(m, "sql", ""), tests)).encode()).hexdigest()
+    key, today = f"{QUALITY_KIND}:{connection_id}/{m.name}/{digest}", date.today().isoformat()
     led = Ledger.default()
     kept = led.kv_get(QUALITY_KIND, key)
     if isinstance(kept, dict) and kept.get("day") == today:
         return list(kept.get("failed") or [])
     from pramanyx.db.connection import open_connection_for
     from pramanyx.semantic.metrics import validate_metric
-    db = open_connection_for(connection_id)
+    if scope and scope != "*":
+        from pramanyx.db.connection import open_connection_for_with_schema
+        db = open_connection_for_with_schema(connection_id, scope)
+    else:
+        db = open_connection_for(connection_id)
     try:
         got = validate_metric(m, db)
     finally:
