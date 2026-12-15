@@ -54,7 +54,7 @@ describe("the context layer's evals", () => {
     render(<ContextEvalsPanel connId="c1" />);
     await screen.findByTestId("context-evals-sources");
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: /Draw the cases again/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Rebuild cases/ }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/evals/context/c1/cases"))).toBe(true));
     expect(screen.getByText(/Each is a real answer — 2 model-backed answers/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Answer 2/ }));

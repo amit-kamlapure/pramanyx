@@ -310,11 +310,45 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
   );
 }
 
-/**
- * One run, read from its trace: the flow, the waterfall, its events, its logs, and the feedback on it. The index above
- * picks the run; anything else that already knows one — a deep run on the Overview, whose trace id IS its own id —
- * shows the same view by handing it the id.
- */
+/** Local checks on the events the reader already has permission to inspect. */
+type CheckEvent = Pick<SessionEvent, "seq" | "kind"> & Partial<SessionEvent>;
+export function TraceChecks({ events }: { events: CheckEvent[] }) {
+  const results = new Set(events.filter(e => e.kind === "tool_call_result" && e.span_id).map(e => e.span_id));
+  const models = events.filter(e => e.kind === "llm_call");
+  const tools = events.filter(e => e.kind === "tool_call");
+  const checks = [
+    { label: "Failed events", source: events, issues: events.filter(e => e.ok === false || e.error_class) },
+    { label: "Tool calls without a matched result", source: tools,
+      issues: tools.filter(e => !e.span_id || !results.has(e.span_id)) },
+    { label: "Events with retries", source: events, issues: events.filter(e => (e.retries ?? 0) > 0) },
+    { label: "Model calls missing token totals", source: models,
+      issues: models.filter(e => e.total_tokens == null && (e.prompt_tokens == null || e.completion_tokens == null)) },
+  ];
+  return (
+    <section aria-label="Execution checks" style={{ padding: "12px 20px", overflowY: "auto" }}>
+      <p className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+        Recorded events only. These checks can flag incomplete work but cannot verify the answer.
+      </p>
+      {checks.map(({ label, source, issues }) => (
+        <div key={label} style={{ paddingBlock: 10 }}>
+          <div className="aug-fs-ui" style={{ display: "flex", gap: 12, justifyContent: "space-between" }}>
+            <span>{label}</span>
+            <span style={{ color: issues.length ? "var(--amb4)" : "var(--t2)" }}>
+              {source.length ? `${compactNumber(issues.length)} of ${compactNumber(source.length)}` : "No records"}
+            </span>
+          </div>
+          {issues.length > 0 && <details className="aug-fs-sm">
+            <summary>Review events</summary>
+            {issues.map(e => <div key={e.seq} style={{ overflowWrap: "anywhere" }}>
+              #{e.seq} · {e.name || e.kind}{e.error_class ? ` · ${e.error_class}` : ""}
+            </div>)}
+          </details>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function TraceView({ traceId, answer = "" }: {
   traceId: string | null;
   /** The run's answer headline. The detail endpoint does not carry one — see `runAnswer` above. */
@@ -325,7 +359,7 @@ export function TraceView({ traceId, answer = "" }: {
   const [detail, setDetail] = useState<TraceDetail | null>(null);
   // VA-4e — the canvas leads. "Where did the time go" is a follow-up question; "what did
   // this run actually do" is the one a reader opens a run with, and the flow answers it.
-  const [tab, setTab] = useState<"flow" | "timeline" | "events" | "logs" | "feedback">("flow");
+  const [tab, setTab] = useState<"flow" | "timeline" | "events" | "logs" | "feedback" | "checks">("flow");
   const [expanded, setExpanded] = useState<number | null>(null);
   const [note, setNote] = useState("");
   const [verdicts, setVerdicts] = useState<FindingVerdict[]>([]);
@@ -507,20 +541,20 @@ export function TraceView({ traceId, answer = "" }: {
                   </StatusChip>
                 )}
               </div>
-              {/* A segmented group rather than five loose buttons: these are five readings
-                  of ONE run, and loose buttons read as five unrelated actions. */}
-              <div style={{ display: "inline-flex", gap: 2, padding: 2, alignSelf: "flex-start",
+              <div style={{ display: "inline-flex", flexWrap: "wrap", gap: 2, padding: 2, alignSelf: "flex-start",
                 borderRadius: "var(--r-chip)",
                 background: "var(--bg-1)" }}>
                 {([["flow", "Flow"], ["timeline", "Waterfall"], ["events", "Events"],
-                   ["logs", "Logs"], ["feedback", "Feedback"]] as const).map(([key, label]) => (
+                   ["logs", "Logs"], ["checks", "Checks"], ["feedback", "Feedback"]] as const).map(([key, label]) => (
                   <Button key={key} variant={tab === key ? "secondary" : "ghost"} aria-pressed={tab === key} size="xs"
                     onClick={() => setTab(key)}>{label}</Button>
                 ))}
               </div>
             </div>
 
-            {tab === "timeline" ? (
+            {tab === "checks" ? (
+              <TraceChecks events={detail.events} />
+            ) : tab === "timeline" ? (
               <div style={{ flex: 1, overflowY: "auto", padding: "12px 20px" }}>
                 {detail.timeline
                   ? <TraceWaterfall timeline={detail.timeline} />

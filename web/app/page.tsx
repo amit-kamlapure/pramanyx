@@ -1721,13 +1721,21 @@ export default function Home() {
       // filters by the active workspace's membership, so refreshing connections alone
       // left the new connection filtered out by a stale workspace and the demo looked
       // like it had not loaded at all.
-      await Promise.all([reloadConnections(), reloadWorkspaces()]);
+      const [fresh, spaces] = await Promise.all([getConnections(), getWorkspaces()]);
+      setConnections(fresh);
+      setWorkspaces(spaces);
+      if (!fresh.some(c => c.id === id) || workspaceHolding(spaces, id, selectedWorkspace) !== selectedWorkspace) {
+        toast.error("The demo is outside this workspace", {
+          description: "Switch to the workspace containing the demo and open Catalog.",
+        });
+        return;
+      }
       setSelectedConn(id);
       handleNavigate("catalog");
-    } catch {
-      // Seeding is the only thing that can fail here, and it is recoverable — leave the
-      // user on the funnel with the step still actionable rather than navigating to an
-      // empty Catalog that looks broken.
+    } catch (error) {
+      toast.error("Could not open the demo", {
+        description: error instanceof Error ? error.message : "Try loading it again.",
+      });
     } finally {
       setDemoLoading(false);
     }
@@ -2509,7 +2517,7 @@ export default function Home() {
                 renderIcon={(name, size, color) => <NavIcon name={name} size={size} color={color} />}
                 renderLayer={id => {
                   if (id === "query") return (
-                    <QueryWorkbench initialConnId={selectedConn} onOpenCanvas={handleCanvasSelect} importRequest={builderImport} connections={wsConnections} initialMode={queryInitialMode} workspaceId={selectedWorkspace} />
+                    <QueryWorkbench initialConnId={selectedConn} onConnectionChange={setSelectedConn} onOpenCanvas={handleCanvasSelect} importRequest={builderImport} connections={wsConnections} initialMode={queryInitialMode} workspaceId={selectedWorkspace} />
                   );
                   if (id === "semantic") return (
                     <SemanticLayerPanel

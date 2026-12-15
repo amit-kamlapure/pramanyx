@@ -463,7 +463,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
             <label htmlFor="say-it" className="aug-fs-sm" style={{ fontWeight: 600 }}>What should happen, and when?</label>
             <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
               <Textarea id="say-it" rows={2} value={outcome} style={{ flex: "1 1 auto", resize: "vertical" }}
-                placeholder="e.g. every Monday at 9, GMV by platform posted to #revenue — or: in ten minutes, email me yesterday's orders"
+                placeholder="Every Monday at 9 am, email me last week’s orders"
                 onChange={e => setOutcome(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void onPropose(); } }} />
               <Button variant="default" className="h-auto aug-fs-sm" disabled={!outcome.trim() || proposing || !conn}
@@ -472,7 +472,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
               </Button>
             </div>
             <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-              Drawn on the canvas for you to check and change before anything is saved. Once, on a rhythm, or when the data changes.
+              Review the draft before saving.
             </span>
           </div>
         )}
@@ -989,8 +989,7 @@ function EmptyState({ onAdd, elsewhere }: {
         </>
       ) : (
         <>
-          Bind a condition (a schedule, a metric, a data change) to an effect —
-          investigate, deliver a briefing, notify, or run a governed action.
+          Start with a schedule, a metric threshold or a data change.
         </>
       )}
     </SharedEmptyState>

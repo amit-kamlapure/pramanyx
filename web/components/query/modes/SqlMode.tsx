@@ -316,12 +316,15 @@ export function SqlMode({
   paramsRef.current = boundParams;
   // Params changed but the document did not, so nothing would re-trigger the linter
   // on its own. `relint` is published by the editor pane for exactly this.
-  useEffect(() => { relint.current?.(); }, [boundParams]);
+  useEffect(() => { relint.current?.(); }, [boundParams, connId, engine?.dialect, engine?.conn_type]);
 
   const diagnostics = useMemo(
     () => sqlDiagnostics({
       getConn: () => connRef.current,
-      getDialect: () => engineFamily(engineRef.current),
+      getDialect: () => {
+        const hint = engineRef.current;
+        return (hint?.dialect || hint?.conn_type)?.toLowerCase() === "duckdb" ? "duckdb" : engineFamily(hint);
+      },
       getParams: () => paramsRef.current,
       onVerdict: setVerdict,
     }),

@@ -141,6 +141,11 @@ async def seed_demo_connection():
     # The registry only advertises this connection once the file exists, so a caller
     # that just seeded needs the schema cache cleared to see it as anything but empty.
     _invalidate_schema_cache(BUILTIN_ID)
+    # A workspace-scoped GET /connections may arrive before GET /workspaces
+    # reconciles membership. Publish the demo before returning its id.
+    from pramanyx.workspace.store import join_connection
+    if not join_connection(BUILTIN_ID):
+        raise HTTPException(status_code=503, detail="The demo could not join a workspace. Retry loading it.")
     # Catalogs are derived from the registry at startup only, so a connection that
     # appears afterwards is missing from the Catalog screen until the next restart —
     # the demo would seed, be listed by /connections, and still not be browsable.

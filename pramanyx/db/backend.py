@@ -716,6 +716,9 @@ class PgConnection:
         from pramanyx.db.dsn import split_dsn
 
         self._dict_rows = dict_rows
+        # Multiple ledgers opened on the same thread can retain this pooled
+        # connection and later dispatch work to separate threads.
+        self.transaction_lock = threading.RLock()
         self._schema = schema
         # Query params lifted into kwargs — psycopg2's URI parser rejects a value
         # containing `=` and any parameter it does not know, and this is the connection

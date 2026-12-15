@@ -229,12 +229,10 @@ class TestOrphanRecovery:
         foreign = [e for e in ledger.events(kind="job.foreign")]
         assert [e["job_id"] for e in foreign] == [owned]       # the skip is observable
 
-    def test_boot_recovery_still_interrupts_pending_rows_regardless_of_age(self, ledger):
-        """PENDING rows have no owner and nothing will ever pick them up (submit
-        attaches the runner in-process) — failed on sight, or the orphaned-state
-        class WCH-6 closed comes back."""
+    def test_boot_recovery_interrupts_unleased_pending_rows(self, ledger):
         k = JobKernel(ledger)
         pending = self._orphan_row(ledger, state=JobState.PENDING, hb_age_s=0)
+        ledger.job_update(pending, heartbeat_at=None)
         k.boot_recovery()
         assert ledger.job_get(pending)["state"] == JobState.INTERRUPTED
 

@@ -38,7 +38,7 @@ describe("Schedules & alerts", () => {
   it("lists every kind, says each one's state and where it goes, and opens the page it is edited on", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(VIEW))));
     render(<SchedulesPage workspaceId="w1" />);
-    expect(await screen.findByTestId("schedules-head")).toHaveTextContent("4 things run by themselves · 3 on · 1 failed at their last run");
+    expect(await screen.findByTestId("schedules-head")).toHaveTextContent("4 total · 3 on · 1 failed last run");
     const rows = screen.getAllByTestId("schedule-row");
     expect(rows.map(r => r.getAttribute("data-kind"))).toEqual(["monitor", "automation", "briefing", "app_subscription"]);
     expect(rows[0]).toHaveTextContent(/Every day at 09:00 UTC · next .* \(/);
@@ -50,5 +50,17 @@ describe("Schedules & alerts", () => {
     // the kinds filter, and a kind with nothing says why, in plain words
     fireEvent.click(screen.getByTestId("schedules-kind-delivery_trigger"));
     expect(screen.getByText(/No Delivery trigger exists/)).toBeInTheDocument();
+  });
+
+  it("removes old rows immediately on a workspace switch and offers a first action", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(VIEW)))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...VIEW, items: [], on: 0, failed: 0 }))));
+    const page = render(<SchedulesPage workspaceId="w1" />);
+    await screen.findByText("Daily orders floor");
+    page.rerender(<SchedulesPage workspaceId="w2" />);
+    expect(screen.queryByText("Daily orders floor")).toBeNull();
+    fireEvent.click(await screen.findByText("Set up an automation"));
+    expect(opened.openInApp).toHaveBeenCalledWith("/?tab=agentic-ops&layer=automations");
   });
 });

@@ -578,10 +578,12 @@ app.add_middleware(_RenamedPathMiddleware)
 # ── CORS ──────────────────────────────────────────────────────────────────────
 # Defaults cover the dev web UI (:3000/:3001) and the prod-preview server (:3210);
 # PRAMANYX_CORS_ORIGINS overrides the whole list.
-_cors_raw = os.environ.get(
-    "PRAMANYX_CORS_ORIGINS",
-    "http://localhost:3000,http://localhost:3001,http://localhost:3210",
+_DEFAULT_WEB_ORIGINS = ",".join(
+    f"http://{host}:{port}"
+    for host in ("localhost", "127.0.0.1")
+    for port in (3000, 3001, 3210)
 )
+_cors_raw = os.environ.get("PRAMANYX_CORS_ORIGINS", _DEFAULT_WEB_ORIGINS)
 
 
 def cors_policy(raw: str) -> tuple[list[str], bool]:

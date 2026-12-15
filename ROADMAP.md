@@ -19,6 +19,76 @@ stated where they still bind: in [AGENTS.md](AGENTS.md) and in [`docs/GLOSSARY.m
 Likewise, some comments cite study and plan documents under `docs/` that this repository does not hold;
 the documents it does hold are the ones in `docs/`.
 
+## Product and reliability review, 2026-12-15
+
+**Recommended first milestone — a trusted scheduled answer.** A person loads data, checks a number,
+saves the calculation, schedules it, and can explain a wrong or missing delivery from one run record.
+Use that same journey to qualify a laptop install and a hosted deployment. The proposals below are
+release criteria to test, not measured performance claims or commitments.
+
+### What the running product showed
+
+On a clean local install, the browser at 127.0.0.1 showed a fetch failure. Once connected, the demo
+listed 72,000 revenue rows in Catalog but the editor could still query an empty Workspace. After fixing
+loopback access and publishing workspace membership before the seed response, a fresh click on Load
+the demo followed by SQL Editor ran `SELECT COUNT(*) FROM main.daily_revenue` and returned 72,000.
+Reloading the editor restored the draft and the query returned the same count. Keep that journey as
+a browser regression test, including a run with delayed workspace reads and another with two workspaces.
+
+The empty Agent Ops overview had nine tabs and a trace list below the fold. Automations has its own
+Runs and Inbox. Schedules showed six zero-count filters. Evals offered “Answer 0”. Settings showed
+several disabled Google actions before the shared app was configured. This review used synthetic data.
+Live model quality, third-party delivery, hosted failover and large warehouse performance remain unverified.
+
+### Simplify the product
+
+| Surface | Change to try next | How to decide |
+|---|---|---|
+| Navigation | Start with Home, Catalog, SQL, Workbooks, Agents and Operations. Put Apps, Sheets and Canvas under Workbooks. Keep pinned tools, search and existing deep links. Put administration behind its own entry. | Ask five new users to find a table, edit SQL and investigate a missed report. Record wrong turns and time, then compare with today's rail. |
+| Home | Combine Now, Briefing and Inbox into a daily view with exceptions first. Keep one list of work that needs a decision. Move explanatory material to Help. | Each failed delivery appears once and links to the failed attempt. |
+| SQL Editor | Keep one query document with a single database and schema header, execution history, plan and result comparison. Show success, duration and row count once. Keep Run visible. Move export variants and infrequent tools into one menu. | An analyst can switch databases, recover a draft, compare two runs and identify the database that produced each result after reload. |
+| Visual Builder | Keep grouping, joins, filters and chart pinning. Turn Visual into an optional composition panel tied to the current SQL tab. Use the existing build and decompile endpoints. If a query cannot round-trip, show a read-only preview or open a copy. | Round-trip saved examples with joins, nulls, date buckets and limits. Compare result sets and preserve all hand-written SQL. Retire the separate mode only after parity. |
+| Agent Ops | Lead with failures and waiting approvals. Use Agents, Runs, Schedules and Quality. Move Hub and By duty into saved filters, Developer into settings, and Departures into a review queue. Keep machine events and user questions linked by run and trace IDs. | From a failed delivery, reach its failed step and the responsible agent in two actions. Preserve filters and back navigation. |
+| Copy | One heading, one useful number or next action, then details on demand. Replace “Draw the cases” with “Create test cases”. Hide empty charts until data exists. Keep scope, cost, incomplete reads and permission warnings visible. | Check narrow screens, keyboard navigation and readable labels at 200% zoom. An empty list, denied access and a failed read must look different. |
+
+### Build the operational loop
+
+1. **Trace evaluations.** The trace viewer now checks recorded failures, unmatched tool calls, retries
+   and missing token totals locally. Extend the existing `AddToEvalSuite`, `evals/from_receipts.py`
+   and evaluator registry. From an event, save a redacted trace reference, a versioned expectation and
+   the reviewer. Offer assertions for required or forbidden tools, ordering by parent span, maximum
+   retries, deadlines, cost and approved data sources. Missing evidence yields unknown. Compare a
+   candidate with a baseline on frozen inputs, block external side effects during replay and link
+   every regression to its first differing step. Score consistency separately from correctness.
+   Require a reviewed expected result before calling a case an accuracy test.
+2. **Trace operations.** Index run summaries by organization, workspace, agent version, time and
+   outcome. Keep raw payloads behind the existing reason-to-read check. Provide saved searches,
+   a trace permalink, side-by-side waterfalls, retention controls and export with redaction.
+   Make the scan window explicit. A search over the newest 4,000 events cannot establish an all-time
+   failure rate. Test late events, partially recorded spans and concurrent children.
+3. **Scheduling.** Use Schedules as the single entry for creation and repair. Show owner, time zone,
+   next three occurrences, last delivery receipt and a test preview before enabling. Extend the current
+   heartbeat and checkpoint engine with an occurrence key per tenant, schedule and intended UTC instant.
+   Expose overlap and missed-run policies. Separate computation from delivery so retrying a refused post
+   does not pay for the analysis again. Test clock changes, downtime and two schedulers claiming one tick.
+4. **Integrations.** Group Google products under a single setup action until configured. Give each
+   destination a readiness view with owner, missing permissions, last successful check, dependent jobs
+   and a reconnect action. Show HTTPS requirements before Slack setup. Add a preview that performs no
+   send, then a separately confirmed test delivery. Record provider receipts and distinguish unknown
+   delivery from confirmed rejection. Reconcile ambiguous outcomes before retrying.
+5. **Local and hosted execution.** Keep DuckDB and SQLite for a single-machine install. The current
+   `kernel/queue.py` only dispatches in-process. Add a durable PostgreSQL work table and workers using
+   registered runner names and references to versioned inputs. Persist admission and dispatch together.
+   Require a lease generation on completion and before external effects. Recheck authority at execution.
+   Add per-tenant concurrency and queue limits. Kill a worker mid-query and mid-delivery and verify
+   recovery, cancellation and fairness under load. A lease alone cannot guarantee an external send once.
+6. **Data engineering.** Pick one open table format and object store for the first hosted reference
+   installation. Qualify incremental ingestion, schema evolution, snapshot reads, rollback and lineage
+   from source snapshot to published result. Start with one representative pipeline and compare
+   local and hosted output hashes, time to first row, peak memory and cost across increasing data sizes.
+   Keep the API responsive by moving long queries to isolated workers. Prove restore into a clean
+   environment before promising recovery times.
+
 ## Audit of 2026-12-08
 
 A feature-by-feature audit of the running product (every claim in FEATURES.md and README.md checked against

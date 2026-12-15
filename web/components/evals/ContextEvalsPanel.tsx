@@ -23,6 +23,7 @@ import {
   type ContextCase, type ContextEvals, type ContextSource,
 } from "@/lib/contextEvals";
 import { formatCount, relTime } from "@/lib/format";
+import { requestTab } from "@/lib/navigate";
 
 const SOURCE_ICON: Record<ContextSource, IconName> = { definition: "words", metric: "metric", trusted_query: "sql", corrected: "undo" };
 /** How many cases one click answers: each is a real answer, with its cost. */
@@ -75,18 +76,16 @@ export function ContextEvalsPanel({ connId }: { connId?: string }) {
   const toRun = Math.min(evals.cases.length, RUN_LIMIT);
   return (
     <Page testId="context-evals">
-      <Card label="The context layer" testId="context-evals-head" right={
-        <span className="aug-fs-xs">drawn from what the organisation defined — no model writes a case</span>}>
+      <Card label="Do answers follow your business rules?" testId="context-evals-head">
         <p className="aug-fs-ui" style={{ margin: 0, color: "var(--t2)" }}>
-          Does what was defined reach the answers? Each published Definition, approved metric, trusted query and corrected answer
-          becomes a question; an answer passes when its receipt shows it was given the Definition, used the metric&apos;s formula,
-          or matched the correction.
+          Create test questions from published definitions, approved metrics, trusted queries and corrected answers.
+          Each test checks the answer’s receipt for evidence that the rule was used.
         </p>
-        <div className="aug-fs-sm" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }} data-testid="context-evals-sources">
+        {evals.cases.length > 0 && <div className="aug-fs-sm" style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }} data-testid="context-evals-sources">
           {(Object.keys(CONTEXT_SOURCE_WORDS) as ContextSource[]).map((s) => (
             <Chip key={s}>{`${formatCount(evals.by_source[s] ?? 0)} · ${CONTEXT_SOURCE_WORDS[s]}`}</Chip>
           ))}
-        </div>
+        </div>}
         {last && (
           <p className="aug-fs-sm" style={{ margin: "0 0 10px", color: last.status === "failed" ? "var(--red4)" : "var(--t2)" }} data-testid="context-evals-last">
             {last.status === "running" ? `Answering — ${formatCount(answered.length)} of ${formatCount(last.summary?.cases ?? toRun)} so far`
@@ -94,24 +93,24 @@ export function ContextEvalsPanel({ connId }: { connId?: string }) {
               : `Last run ${relTime(last.finished_at ?? last.started_at)} ago: ${formatCount(reached)} of ${formatCount(answered.length)} reached the answer`}
           </p>
         )}
-        <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <span style={{ display: "inline-flex", gap: 8, marginTop: 10, alignItems: "center", flexWrap: "wrap" }}>
           <Button size="xs" variant="outline" disabled={!!busy || !!running} onClick={() => void draw()}>
-            <Icon name="refresh" size={12} />{evals.suite ? "Draw the cases again" : "Draw the cases"}
+            <Icon name="refresh" size={12} />{busy === "draw" ? "Creating tests…" : evals.cases.length ? "Rebuild cases" : "Create test cases"}
           </Button>
-          <Button size="xs" disabled={!!busy || !!running || evals.cases.length === 0} onClick={() => void run()}
+          {toRun > 0 ? <Button size="xs" disabled={!!busy || !!running} onClick={() => void run()}
             title="Each case is a real answer through the answer path — model calls, with their cost">
             <Icon name="run" size={12} />{`Answer ${formatCount(toRun)}`}
-          </Button>
+          </Button> : <Button size="xs" variant="ghost" onClick={() => requestTab("semantic", { conn: connId })}>
+            Open Semantic Layer
+          </Button>}
           <span className="aug-fs-xs" style={MUTED}>
-            {evals.cases.length ? `Each is a real answer — ${formatCount(toRun)} model-backed answers.` : "Nothing is drawn yet."}
+            {evals.cases.length ? `Each is a real answer — ${formatCount(toRun)} model-backed answers.` : "Creating cases uses no model calls."}
           </span>
         </span>
       </Card>
-      <Card label="Cases" testId="context-evals-cases" right={<span className="aug-fs-xs">{formatCount(evals.cases.length)}</span>}>
-        {evals.cases.length === 0
-          ? <Empty>No case yet — draw them from the layer. A connection with nothing published, approved or trusted has none to draw.</Empty>
-          : evals.cases.map((c) => <CaseRow key={c.id} c={c} />)}
-      </Card>
+      {toRun > 0 ? <Card label="Cases" testId="context-evals-cases" right={<span className="aug-fs-xs">{formatCount(evals.cases.length)}</span>}>
+        {evals.cases.map((c) => <CaseRow key={c.id} c={c} />)}
+      </Card> : evals.suite && <Empty>No cases were created. Check the source permissions or approve a metric in the Semantic Layer, then try again.</Empty>}
       {answered.length > reached && (
         <Said lines={[`${formatCount(answered.length - reached)} not reached — each waits in the Inbox's knowledge review.`]} />
       )}

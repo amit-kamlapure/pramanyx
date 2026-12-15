@@ -134,9 +134,10 @@ function useSchemaMap(connId: string) {
 type ImportRequest = { connId: string; sql: string; nonce: number; mode?: QueryMode; name?: string };
 
 function WorkbenchInner({
-  initialConnId, onOpenCanvas, importRequest, connections, initialMode, workspaceId,
+  initialConnId, onConnectionChange, onOpenCanvas, importRequest, connections, initialMode, workspaceId,
 }: {
   initialConnId?: string;
+  onConnectionChange?: (id: string) => void;
   onOpenCanvas?: (canvas: Canvas) => void;
   importRequest?: ImportRequest;
   connections?: Connection[];
@@ -211,7 +212,16 @@ function WorkbenchInner({
     if (page && connId !== page && (defaulted.current || !connId)) { defaulted.current = false; setConnId(page); return; }
     if (!connId || !list.some(c => c.id === connId)) { defaulted.current = !page; setConnId(page || list[0].id); }
   }, [connections, connId, initialConnId]);
-  const pickConn = (id: string) => { defaulted.current = false; setConnId(id); };
+  const pickConn = useCallback((id: string) => {
+    if (connections && !connections.some(c => c.id === id)) {
+      toast.error("This connection is available for browsing only.");
+      return false;
+    }
+    defaulted.current = false;
+    setConnId(id);
+    onConnectionChange?.(id);
+    return true;
+  }, [connections, onConnectionChange]);
 
   // An imported query lands where its caller asked. `mode: "sql"` (a finding's evidence, a
   // chat answer's SQL) opens as a NEW tab in the SQL editor, on the connection it ran
@@ -223,7 +233,7 @@ function WorkbenchInner({
   useEffect(() => {
     if (!importRequest?.sql) return;
     if (importRequest.mode === "sql") {
-      if (importRequest.connId) pickConn(importRequest.connId);
+      if (importRequest.connId && !pickConn(importRequest.connId)) return;
       setMode("sql");
       setPendingOpen({ sql: importRequest.sql, name: importRequest.name, nonce: importRequest.nonce });
     } else {
@@ -415,7 +425,7 @@ function WorkbenchInner({
       {railChoices.filter(c => !c.browseOnly).map(c => <option key={c.conn} value={c.conn}>{c.label}</option>)}
       {railChoices.some(c => c.browseOnly) && (
         <optgroup label="Browse only">
-          {railChoices.filter(c => c.browseOnly).map(c => <option key={c.conn} value={c.conn}>{c.label}</option>)}
+          {railChoices.filter(c => c.browseOnly).map(c => <option key={c.conn} value={c.conn}>{c.label} (browse only)</option>)}
         </optgroup>
       )}
       <option value={EVERY}>Every connection</option>
@@ -443,20 +453,20 @@ function WorkbenchInner({
   const tableActions = useRef<TableActions | null>(null);
   const insertTable = useCallback((t: RailTable) => {
     if (t.connectionId && t.connectionId !== connId) {
-      pickConn(t.connectionId);
+      if (!pickConn(t.connectionId)) return;
       setPendingInsert({ text: t.name, nonce: Date.now(), table: true });
       return;
     }
     tableActions.current?.insert(t.name);
-  }, [connId]);
+  }, [connId, pickConn]);
   const previewTable = useCallback((t: RailTable) => {
     if (t.connectionId && t.connectionId !== connId) {
-      pickConn(t.connectionId);
+      if (!pickConn(t.connectionId)) return;
       setPendingOpen({ sql: tableStarter(t.name), name: t.name.split(".").pop() || t.name, nonce: Date.now(), run: true });
       return;
     }
     tableActions.current?.preview(t.name);
-  }, [connId]);
+  }, [connId, pickConn]);
 
   const railProps = mode === "visual"
     ? (railBinding ?? {})
@@ -621,7 +631,7 @@ function WorkbenchInner({
             connectionName={(connections ?? []).find(c => c.id === connId)?.name}
             loading={schemaLoading}
             // Visual mode's drag has no other door, so it is said; SQL mode's insert is said on every row's hover.
-            hint={mode === "visual" ? "Click to add · drag a column onto Dimensions or Metrics" : undefined}
+            hint={mode === "visual" ? "Click or drag a column to add it" : undefined}
             activeConnectionId={connId}
             defaultSchema={mode === "sql" ? defaultSchema : undefined}
             onDefaultSchema={mode === "sql" ? setDefaultSchema : undefined}
@@ -701,6 +711,7 @@ function WorkbenchInner({
 
 export function QueryWorkbench(props: {
   initialConnId?: string;
+  onConnectionChange?: (id: string) => void;
   onOpenCanvas?: (canvas: Canvas) => void;
   importRequest?: ImportRequest;
   connections?: Connection[];
