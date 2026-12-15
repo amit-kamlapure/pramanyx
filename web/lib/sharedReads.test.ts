@@ -61,6 +61,16 @@ describe("reads shared while on their way", () => {
     expect(net.sent).toHaveLength(6);
   });
 
+  it("shares a read whose options only NAME a signal it was not given", () => {
+    // 2026-12-15: `fetch(url, { signal })` with no signal passed went out twice — Agent runs' counts and list
+    const net = network();
+    const f = sharingReads(net.raw, () => API, () => "ws1");
+    void f(`${API}/investigations/counts`, { signal: undefined }); void f(`${API}/investigations/counts`, { signal: undefined });
+    expect(net.sent).toHaveLength(1);
+    expect(shareKey(`${API}/x`, { signal: undefined }, API, "ws1")).toEqual(shareKey(`${API}/x`, undefined, API, "ws1"));
+    expect(shareKey(`${API}/x`, { signal: new AbortController().signal }, API, "ws1")).toBeNull();
+  });
+
   it("keys a read by its workspace and its headers", () => {
     expect(shareKey(`${API}/alerts`, undefined, API, "ws1")).not.toEqual(shareKey(`${API}/alerts`, undefined, API, "ws2"));
     expect(shareKey(`${API}/alerts`, { headers: { "X-A": "1" } }, API, "ws1"))

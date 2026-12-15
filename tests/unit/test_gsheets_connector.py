@@ -99,3 +99,15 @@ def test_the_sharing_hint_survives_when_nothing_was_captured(monkeypatch, tmp_pa
     ok, msg = conn.test()
     assert ok is False and "shared" in msg
     conn.close()
+
+
+def test_a_sheet_that_will_not_answer_fails_in_seconds(monkeypatch):
+    # 2026-12-15: an expired Google grant left a sheet's export hanging, and DuckDB's own defaults (30 s a try, three
+    # retries with backoff) held every Catalog read for over two minutes.
+    from pramanyx.connectors.api.gsheets import SHEET_HTTP_TIMEOUT_S
+    conn = _connector(monkeypatch, {})
+    if "httpfs" not in conn._load_errors:            # the settings ride the extension: no extension, no HTTP to time
+        assert conn._duckdb.execute("SELECT current_setting('http_timeout')").fetchone()[0] == SHEET_HTTP_TIMEOUT_S
+        assert conn._duckdb.execute("SELECT current_setting('http_retries')").fetchone()[0] == 1
+    assert SHEET_HTTP_TIMEOUT_S <= 15
+    conn.close()

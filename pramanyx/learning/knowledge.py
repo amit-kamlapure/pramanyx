@@ -488,13 +488,19 @@ def _org_name() -> str:
 
 
 def collect() -> tuple[list[Item], Withheld]:
-    """Every item the organisation's model may learn — settled, and what is not — and what was withheld."""
+    """Every item the organisation's model may learn — settled, and what is not — and what was withheld.
+
+    The claims are read in one pass for every connection (2026-12-15: the AI Factory's plan read them once per
+    connection, eight passes over the ledger and 12,934 claims parsed where 6,470 exist — 1.2 s of its 1.3 s)."""
+    from pramanyx.record import claims as _claims_store
     withheld = Withheld()
-    conns = _connections(withheld)
-    metrics, unsettled = _metric_items(conns, withheld)
-    settled = (metrics + _glossary_items(conns, withheld) + _definition_items(conns, withheld)
-               + _finding_items(conns, withheld) + _trusted_items(conns, withheld))
-    return with_unsettled(settled, unsettled, conns, _org_name()), withheld
+    with _claims_store.one_reading():
+        _claims_store.read_every_connection()
+        conns = _connections(withheld)
+        metrics, unsettled = _metric_items(conns, withheld)
+        settled = (metrics + _glossary_items(conns, withheld) + _definition_items(conns, withheld)
+                   + _finding_items(conns, withheld) + _trusted_items(conns, withheld))
+        return with_unsettled(settled, unsettled, conns, _org_name()), withheld
 
 
 def export_knowledge(name: str = NAME) -> dict:

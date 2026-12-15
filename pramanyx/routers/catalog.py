@@ -259,32 +259,55 @@ MAX_READS_PER_CATALOG = 3
 #: from then, for a catalog still reading — an empty catalog would teach the reader it holds nothing.
 _last_read: dict[str, tuple[float, list]] = {}
 _reads_lock = threading.Lock()
+#: When each catalog's read last FAILED (monotonic): for `FAILED_KEPT_SECONDS` the tree says "could not look" again
+#: rather than asking again. 2026-12-15: a Google Sheets connection whose grant had expired never answered, and every
+#: visit to the Catalog started a fresh read and waited the whole `TREE_WAIT_SECONDS` for it — 8.0 s a visit.
+FAILED_KEPT_SECONDS = 60.0
+_failed_at: dict[str, float] = {}
 
 
 def _read_and_keep(conn_id: str, conn_type: str) -> list[dict] | None:
+    from pramanyx.routers.datasets import kept_schemas
     try:
-        got = quick_schemas(conn_id, conn_type)
+        got = kept_schemas(conn_id, conn_type)
     except Exception as exc:  # noqa: BLE001 — one catalog that cannot be read is "could not look", never the tree's end
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "catalog tree: a catalog's schemas could not be read", counter="catalog.tree_read")
-        return None
-    if got is not None:
-        _last_read[conn_id] = (time.time(), got)
+        got = None
+    with _reads_lock:
+        if got is None:
+            _failed_at[conn_id] = time.monotonic()
+        else:
+            _failed_at.pop(conn_id, None)
+            _last_read[conn_id] = (time.time(), got)
     return got
 
 
-def read_catalog(conn_id: str, conn_type: str, context: contextvars.Context) -> Future:
-    """This catalog's read: the one already under way, or a new one — and a new one beside a read under way too long."""
+def forget_failed(conn_id: str | None = None) -> None:
+    """Ask a catalog again at once — a person's refresh, new credentials (`_shared.forget_schemas`)."""
+    with _reads_lock:
+        for k in [k for k in _failed_at if conn_id is None or k == conn_id]:
+            _failed_at.pop(k, None)
+
+
+def read_catalog(conn_id: str, conn_type: str, context: contextvars.Context) -> tuple[Future, float]:
+    """This catalog's read and when it started (monotonic): the one already under way, a new one beside a read under
+    way too long — or, within `FAILED_KEPT_SECONDS` of a failed read, that failure again without asking."""
     now = time.monotonic()
     with _reads_lock:
+        failed = _failed_at.get(conn_id)
+        if failed is not None and now - failed < FAILED_KEPT_SECONDS:
+            said: Future = Future()
+            said.set_result(None)
+            return said, now
         running = [(f, t) for f, t in _reading.get(conn_id, []) if not f.done()]
         newest = running[-1] if running else None
         if newest is not None and (now - newest[1] < READ_SET_ASIDE_SECONDS or len(running) >= MAX_READS_PER_CATALOG):
             _reading[conn_id] = running
-            return newest[0]
+            return newest
         started = _reads.submit(context.run, _read_and_keep, conn_id, conn_type)
         _reading[conn_id] = [*running, (started, now)]
-        return started
+        return started, now
 
 
 def _stamp(at: float) -> str:
@@ -335,8 +358,12 @@ async def get_catalog_tree(workspace_id: str | None = None):
         # side it waits for the slowest — and, since 2026-11-16, for no longer than `TREE_WAIT_SECONDS`. Each read runs
         # in a copy of this request's context; the metastore reconcile below stays one at a time.
         parent = contextvars.copy_context()
-        reads = [read_catalog(c["id"], c.get("conn_type", "duckdb"), parent.copy()) for c in listed]
-        wait(reads, timeout=TREE_WAIT_SECONDS)
+        started = [read_catalog(c["id"], c.get("conn_type", "duckdb"), parent.copy()) for c in listed]
+        reads = [f for f, _ in started]
+        # A read that has already run past the wait is not waited for again: it is shown as it was last read (or as
+        # still reading) until it ends — one catalog that never answers cost every visit the whole wait.
+        at = time.monotonic()
+        wait([f for f, t in started if at - t < TREE_WAIT_SECONDS], timeout=TREE_WAIT_SECONDS)
         entries = []
         for conn_info, read in zip(listed, reads):
             cid = conn_info["id"]

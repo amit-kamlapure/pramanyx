@@ -35,7 +35,9 @@ export function shareKey(input: RequestInfo | URL, init: RequestInit | undefined
   if (!url || !url.startsWith(apiBase)) return null;
   const method = (init?.method ?? "GET").toUpperCase();
   if (method !== "GET") return null;
-  if (init && Object.keys(init).some(k => k !== "method" && k !== "headers")) return null;   // a signal, a body, a cache mode
+  // a signal, a body, a cache mode — given, not merely named: `fetch(url, { signal })` with no signal passed is a plain
+  // read, and was sent twice (2026-12-15: Agent runs' counts and list, Agent Ops' runs)
+  if (init && Object.entries(init).some(([k, v]) => k !== "method" && k !== "headers" && v !== undefined)) return null;
   const headers = new Headers(init?.headers);
   if ((headers.get("accept") ?? "").includes("event-stream")) return null;
   const said = [...headers.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}:${v}`).join("\n");

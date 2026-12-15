@@ -608,6 +608,8 @@ def forget_schemas(conn_id: str | None = None) -> None:
                 _datasets._listed.pop(k, None)
     except Exception:  # noqa: BLE001 — nothing listed yet is nothing to forget
         pass
+    from pramanyx.routers.catalog import forget_failed
+    forget_failed(conn_id)
 
 
 def schemas_of_connection(conn_id: str, *, fresh: bool = False) -> list[str]:

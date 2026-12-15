@@ -17,6 +17,8 @@ itself.
 """
 from __future__ import annotations
 
+import functools
+
 from typing import NamedTuple
 
 import sqlglot
@@ -96,7 +98,23 @@ def extract_tables(sql: str, dialect: str | None = None) -> set[TableRef]:
     walk if scope analysis throws or under-counts, so this is strictly ≥ a plain
     find_all in coverage. Empty set on a parse failure (the caller decides how to
     treat un-enumerable SQL).
+
+    Each statement is parsed once per process (2026-12-15: the Memory page parsed 2,569 statements — 1,427 distinct —
+    on every visit, 3.9 s of its 6.4 s). The answer depends on the text and the dialect alone; every caller gets its
+    own set, so none can change another's.
     """
+    try:
+        return set(_extract_tables_once(sql, dialect))
+    except TypeError:      # a dialect passed as an object that cannot key a memo: parsed as before
+        return _extract_tables(sql, dialect)
+
+
+@functools.lru_cache(maxsize=8192)
+def _extract_tables_once(sql: str, dialect: str | None) -> frozenset[TableRef]:
+    return frozenset(_extract_tables(sql, dialect))
+
+
+def _extract_tables(sql: str, dialect: str | None = None) -> set[TableRef]:
     try:
         parsed = sqlglot.parse_one(sql, dialect=dialect)
     except Exception:
