@@ -59,6 +59,14 @@ describe("the update payload", () => {
     expect(p.name).toBe("Refund spike watch");
   });
 
+  it("sends the description the person wrote, or the stored one when untouched", () => {
+    const a = automation({ description: "stored" });
+    const d = { conditions: a.conditions, effects: a.effects };
+    expect(updatePayload(a, d).description).toBe("stored");
+    expect(updatePayload(a, d, "rewritten").description).toBe("rewritten");
+    expect(createPayload("warehouse", "New", d, {}, "  what it is for ").description).toBe("what it is for");
+  });
+
   it("sends the draft's design, not the stored one", () => {
     const a = automation();
     const p = updatePayload(a, {
@@ -163,6 +171,33 @@ describe("Dry run", () => {
       onDraft={() => {}} onSaved={() => {}} onPreview={() => {}} />);
     expect(await screen.findByText("Dry run")).toBeInTheDocument();
     expect(screen.queryByText("Save design")).not.toBeInTheDocument();
+  });
+
+  it("saves an edited description with the design, and Discard puts it back", async () => {
+    // 2026-12-15: "post to #aughor_canvas" stayed in a description after the channel was renamed, because nothing in
+    // the app could edit one — the payload only ever carried the stored sentence forward.
+    const { updateAutomation } = await import("@/lib/api");
+    const a = automation({ description: "post to #aughor_canvas" });
+    const back: (string | undefined)[] = [];
+    render(<DesignControls automation={a} connId={a.conn_id} name={a.name}
+      description="post to #pramanyx_canvas " onDescription={d => back.push(d)}
+      draft={{ conditions: a.conditions, effects: a.effects }}
+      onDraft={() => {}} onSaved={() => {}} onPreview={() => {}} />);
+    expect(await screen.findByText("unsaved")).toBeInTheDocument();   // the description alone makes it dirty
+    fireEvent.click(screen.getByText("Save design"));
+    await waitFor(() => expect(updateAutomation).toHaveBeenCalled());
+    expect(vi.mocked(updateAutomation).mock.calls[0][1].description).toBe("post to #pramanyx_canvas");
+    fireEvent.click(screen.getByText("Discard"));
+    expect(back).toEqual([undefined]);
+  });
+
+  it("is not dirty for a description typed back to what is stored", async () => {
+    const a = automation({ description: "d" });
+    render(<DesignControls automation={a} connId={a.conn_id} name={a.name} description="d"
+      draft={{ conditions: a.conditions, effects: a.effects }}
+      onDraft={() => {}} onSaved={() => {}} onPreview={() => {}} />);
+    expect(await screen.findByText("Dry run")).toBeInTheDocument();
+    expect(screen.queryByText("unsaved")).not.toBeInTheDocument();
   });
 
   it("hands the graph up rather than storing it — a preview has no id to refetch by", async () => {

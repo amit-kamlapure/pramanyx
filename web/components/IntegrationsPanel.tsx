@@ -804,7 +804,7 @@ export function IntegrationsPanel() {
           </div>
         </div>
         {/* The coworker plan, Slack first (2026-11-15) — the bot's channels as knowledge, members only. */}
-        <SlackKnowledgeRow botId={b.id} />
+        <SlackKnowledgeRow botId={b.id} permissions={b.permissions} />
         {/* 2026-12-08 — what its Slack app was granted against the manifest, with the manifest to update it from. */}
         <SlackPermissionsRow bot={b} onChecked={load} />
         {/* The records themselves — every field a person can change, changed here. Before this the page could only

@@ -8465,7 +8465,9 @@ export async function createBriefSubscription(
 
 export async function updateBriefSubscription(
   id: string,
-  body: { conn_id: string; name: string; trigger_id: string; period?: BriefSubscription["period"]; send_cron?: string; enabled?: boolean; content?: "alert_summary" | "briefing" | "dashboard" },
+  body: { conn_id: string; name: string; trigger_id: string; period?: BriefSubscription["period"]; send_cron?: string; enabled?: boolean; content?: "alert_summary" | "briefing" | "dashboard";
+    /** Arc BR-5 — sent only to change it; the server keeps a route it is not sent. */
+    channel?: string },
 ): Promise<BriefSubscription> {
   const res = await fetch(`${getApiBase()}/briefing/subscriptions/${encodeURIComponent(id)}`, {
     method: "PUT",
