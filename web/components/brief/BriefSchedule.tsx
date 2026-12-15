@@ -61,6 +61,9 @@ export function BriefSchedule({ connId }: { connId: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
+  // A Slack-bot row's channel, being changed in place (2026-12-15: a channel renamed in Slack left a schedule naming
+  // the old one, and the row offered only Resume, Send a test and Remove).
+  const [channelEdit, setChannelEdit] = useState<{ id: string; channel: string } | null>(null);
   const [form, setForm] = useState({ name: "", period: "week" as BriefSubscription["period"],
     content: "alert_summary" as "alert_summary" | "briefing", send_cron: CRON_PRESETS[0].cron, trigger_id: "" });
   const presets = (form.period === "month" || form.period === "year")
@@ -129,6 +132,33 @@ export function BriefSchedule({ connId }: { connId: string }) {
             </span>
           )}
           <span style={{ flex: 1 }} />
+          {s.bot_id && channelEdit?.id === s.id ? (
+            <>
+              <Input style={{ ...field, width: 180 }} aria-label="Slack channel" placeholder="#channel"
+                value={channelEdit.channel} autoFocus
+                onChange={e => setChannelEdit({ id: s.id, channel: e.target.value })}
+                onKeyDown={e => { if (e.key === "Escape") setChannelEdit(null); }} />
+              <Button size="xs" variant="outline" disabled={busy || !channelEdit.channel.trim()
+                || channelEdit.channel.trim() === (s.channel ?? "")}
+                onClick={() => run(async () => {
+                  await updateBriefSubscription(s.id, {
+                    conn_id: s.conn_id, name: s.name, trigger_id: s.trigger_id,
+                    period: s.period, send_cron: s.send_cron, enabled: s.enabled,
+                    ...(s.content ? { content: s.content } : {}),
+                    channel: channelEdit.channel.trim(),
+                  });
+                  setChannelEdit(null);
+                }, `Now goes to ${channelEdit.channel.trim()}.`)}>
+                Save channel
+              </Button>
+              <Button size="xs" variant="ghost" disabled={busy} onClick={() => setChannelEdit(null)}>Cancel</Button>
+            </>
+          ) : s.bot_id && (
+            <Button size="xs" variant="ghost" disabled={busy}
+              onClick={() => setChannelEdit({ id: s.id, channel: s.channel ?? "" })}>
+              Change channel
+            </Button>
+          )}
           <Button size="xs" variant="ghost" disabled={busy}
             onClick={() => run(() => updateBriefSubscription(s.id, {
               conn_id: s.conn_id, name: s.name, trigger_id: s.trigger_id,

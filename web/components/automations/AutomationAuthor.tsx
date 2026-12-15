@@ -75,11 +75,13 @@ export function sameDraft(a: Draft, b: Draft): boolean {
  * `paused_until` survive an edit is not something a rendering test can see, and it is the
  * difference between editing an automation and silently re-arming it.
  */
-export function updatePayload(a: Automation, draft: Draft): NewAutomation {
+export function updatePayload(a: Automation, draft: Draft, description?: string): NewAutomation {
   return {
     conn_id: a.conn_id,
     name: a.name,
-    description: a.description,
+    // What the automation is for, as the person last wrote it in the strip; untouched, the stored one (2026-12-15:
+    // a description said "post to #aughor_canvas" after its channel was renamed, and nothing in the app could edit it).
+    description: description ?? a.description,
     conditions: draft.conditions,
     condition_logic: a.condition_logic,
     effects: effectsForWire(draft.effects),
@@ -102,13 +104,13 @@ export interface DraftKeeps { timezone?: string; agent_id?: string }
 /** The payload a canvas-born automation is created with. The defaults are the model's
  *  own (enabled, ordered, one retry) — a blank canvas must not invent a policy. */
 export function createPayload(connId: string, name: string, draft: Draft,
-                              keeps: DraftKeeps = {}): NewAutomation {
+                              keeps: DraftKeeps = {}, description = ""): NewAutomation {
   return {
     ...(keeps.timezone ? { timezone: keeps.timezone } : {}),
     ...(keeps.agent_id ? { agent_id: keeps.agent_id } : {}),
     conn_id: connId,
     name,
-    description: "",
+    description: description.trim(),
     conditions: draft.conditions,
     condition_logic: "all",
     effects: effectsForWire(draft.effects),
@@ -148,7 +150,7 @@ export function incompleteOf(draft: Draft): string[] {
  * and Dry run walks the same unsaved payload — `POST /automations/dry-run` has taken an
  * unsaved chain since B2, which is what made "try it before it exists" free here.
  */
-export function DesignControls({ automation, connId, name, draft, keeps, onDraft, onSaved, onPreview }: {
+export function DesignControls({ automation, connId, name, description, onDescription, draft, keeps, onDraft, onSaved, onPreview }: {
   automation: Automation | null;
   /** Create mode: the connection the new automation belongs to. */
   connId: string;
@@ -156,6 +158,10 @@ export function DesignControls({ automation, connId, name, draft, keeps, onDraft
   keeps?: DraftKeeps;
   /** Create mode: the name the header input currently holds. */
   name: string;
+  /** What the strip's description field holds; undefined while untouched. */
+  description?: string;
+  /** Discard puts the description back with the steps. */
+  onDescription?: (d: string | undefined) => void;
   draft: Draft;
   onDraft: (d: Draft) => void;
   /** After a successful save. Create mode passes the NEW record so the caller can leave
@@ -174,12 +180,14 @@ export function DesignControls({ automation, connId, name, draft, keeps, onDraft
       ? { conditions: automation.conditions, effects: automation.effects }
       : null,
     [automation]);
-  const dirty = stored ? !sameDraft(draft, stored) : true;
+  const descriptionChanged = !!automation && description !== undefined
+    && description.trim() !== (automation.description ?? "").trim();
+  const dirty = stored ? (!sameDraft(draft, stored) || descriptionChanged) : true;
   const incomplete = useMemo(() => incompleteOf(draft), [draft]);
 
   const payload = (): NewAutomation =>
-    automation ? updatePayload(automation, draft)
-               : createPayload(connId, name.trim() || "Untitled automation", draft, keeps);
+    automation ? updatePayload(automation, draft, description?.trim())
+               : createPayload(connId, name.trim() || "Untitled automation", draft, keeps, description ?? "");
 
   /** B2 — walk the DRAFT, dispatching nothing. The payload is exactly what Save would
    *  send — a second assembly here could preview a design the save does not make.
@@ -236,7 +244,7 @@ export function DesignControls({ automation, connId, name, draft, keeps, onDraft
       )}
       {dirty && automation && (
         <Button variant="ghost" size="xs" disabled={saving || previewing}
-          onClick={() => { setError(""); if (stored) onDraft(stored); }}>
+          onClick={() => { setError(""); if (stored) onDraft(stored); onDescription?.(undefined); }}>
           Discard
         </Button>
       )}

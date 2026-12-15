@@ -915,6 +915,15 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
   const [preview, setPreview] = useState<AutomationGraphData | null>(null);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  // What the automation is for, as the person is writing it in the strip; undefined while untouched, so the stored
+  // sentence shows and a save sends it back unchanged (2026-12-15: a renamed channel stayed named in a description
+  // nothing in the app could edit).
+  // Keyed to the record and its last reload, so opening another automation or saving starts from the stored sentence.
+  const descriptionKey = `${automation?.id ?? ""}:${reloadKey}`;
+  const [descriptionDraft, setDescriptionDraft] = useState<{ key: string; value?: string }>({ key: descriptionKey });
+  const description = descriptionDraft.key === descriptionKey ? descriptionDraft.value : undefined;
+  const setDescription = useCallback((value: string | undefined) => setDescriptionDraft({ key: descriptionKey, value }),
+    [descriptionKey]);
   /** Drag-time refusals — `applyConnect`'s sentence, shown then cleared. */
   /** A transient sentence over the canvas: a refused drag, or what a paste could not
  *  carry over. One channel, because two would overlap in the same corner. */
@@ -1663,6 +1672,15 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
       )}
     </>
   );
+  const stripDescription = header && mode === "design" && (automation || create) && (
+    <Input
+      aria-label="What this automation is for"
+      value={description ?? automation?.description ?? ""}
+      onChange={e => setDescription(e.target.value)}
+      placeholder="What this automation is for"
+      style={{ flex: "1 1 220px", minWidth: 180, maxWidth: 480 }}
+    />
+  );
   const stripEnabled = header && (
     <>
       {header.enabled !== undefined && (
@@ -1720,6 +1738,8 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
           connId={create?.connId ?? automation?.conn_id ?? ""}
           keeps={create?.keeps}
           name={header?.name ?? automation?.name ?? ""}
+          description={description}
+          onDescription={setDescription}
           draft={draft}
           onDraft={d => setDraft(d)}
           onSaved={(created) => {
@@ -1756,6 +1776,7 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
         paddingBottom: 6, minWidth: 0 }}>
         {stripBack}
         {stripName}
+        {stripDescription}
         {stripEnabled}
         {stripMode}
         {stripTruths}
