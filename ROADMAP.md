@@ -200,6 +200,26 @@ For a measured link, **Check release** binds the preview to the current editor a
 Rechecking in another tab invalidates the previous review. Publication recomputes the
 evidence and refuses a changed result. Only the review hash is kept with the checkpoint.
 
+#### Simulate a path and replay its warehouse snapshot
+
+Open **Ontology → Connection → Impact**. Select a source, then a row count, numeric sum
+or approved single-table `COUNT(*)` or `SUM(column)` with an eligible filter. Follow up to
+four direct relationships in either direction or try other key pairs. Every step is an
+inner equality join within the selected schema. For example, follow Northwind orders
+through details, products and categories to find the first step that repeats freight.
+**Count each source once** removes repeat contributions while preserving losses.
+The path is a read-only scenario. Nothing is published or sent.
+
+**Save snapshot** rechecks the preview against the warehouse. One governed read groups
+source rows by their match counts through each step, with a total for each group.
+The encrypted snapshot retains those aggregates only. Up to 32 versions are kept
+per user, organisation, workspace, connection, schema and policy scope. Reopen the same
+path and measure, simulate, select a version and choose **Replay vs live**. A fresh
+authorized read is required. The snapshot can reproduce both counting modes for that
+path. Data changes that preserve every group and total are invisible. Warehouse history
+and arbitrary query replay are outside this snapshot's scope. Paths with more than
+2,000 distinct match patterns require a shorter simulation.
+
 #### Build in this order
 
 1. **Bind once.** Use the existing metric history and ontology releases to create a serializable

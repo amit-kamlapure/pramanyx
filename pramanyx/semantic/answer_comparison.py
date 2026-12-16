@@ -12,7 +12,7 @@ from pramanyx.org.context import current_org_id, current_session_id
 MAX_GROUPS = 1000
 
 
-def _owner():
+def receipt_owner():
     from pramanyx.db.history import person_now
     from pramanyx.security.authz import caller
     identity = person_now() or caller().lower()
@@ -24,7 +24,7 @@ def attribution(agent, canvas, surface):
     from pramanyx.workspace.context import current_workspace_id
     origin = ("Schedule" if surface == "schedule" else "Agent" if agent or surface == "agent" else "Ask" if surface == "ask_panel" else "Data Canvas" if canvas else
               "Coworker" if surface == "coworker" or (current_session_id() or "").startswith("coworker:") else "Ask")
-    return {"answer_owner": _owner(), "answer_surface": origin, "answer_workspace": current_workspace_id(),
+    return {"answer_owner": receipt_owner(), "answer_surface": origin, "answer_workspace": current_workspace_id(),
             "answer_policy": result_cache_tenancy()}
 
 
@@ -61,7 +61,7 @@ def capture(receipt_id, plan, rows, snapshot=None):
             if row[-1] is not None and row[-1] != "NULL" and _number(row[-1]) is None:
                 return
             groups[key] = _cell(row[-1])
-        owner = _owner()
+        owner = receipt_owner()
         evidence = {"groups": groups, "count": len(rows), "partial": len(rows) > MAX_GROUPS}
         if snapshot:
             from pramanyx.db.metric_snapshot import save
@@ -103,7 +103,7 @@ def visibility():
     from pramanyx.metastore.sync import accessible_catalog_ids
     from pramanyx.security.authz import org_visible_conn_ids, require_identity_enabled
     from pramanyx.workspace.context import current_workspace_id
-    org, owner, ws = current_org_id(), _owner(), current_workspace_id()
+    org, owner, ws = current_org_id(), receipt_owner(), current_workspace_id()
     allowed, membership = org_visible_conn_ids(), accessible_catalog_ids(ws)
     local = not require_identity_enabled()
     policy = result_cache_tenancy()
@@ -148,7 +148,7 @@ def _summary(a, saved=None):
 def choices(query="", offset=0, limit=40):
     ledger, visible = Ledger.default(), visibility()
     items = []
-    store = "answer_values_" + _owner()
+    store = "answer_values_" + receipt_owner()
     # A run history link addresses one receipt directly, even after the search
     # window rolls over. Use exactly the same visibility checks as comparisons.
     if not offset and query.strip():
@@ -175,7 +175,7 @@ def choices(query="", offset=0, limit=40):
 def _evidence(a):
     p = a["payload"]
     plan = p.get("semantic_plan") or {}
-    saved = Ledger.default().kv_get("answer_values_" + _owner(), a["id"])
+    saved = Ledger.default().kv_get("answer_values_" + receipt_owner(), a["id"])
     if not saved and not p.get("answer_owner") and plan:
         from pramanyx.db.history import get_chat_answer
         turn = get_chat_answer(a["natural_key"].split(":")[-1])
@@ -208,7 +208,7 @@ def saved_metric_sources(connection, schema, wanted, limit=250):
 
 def frozen_source(item):
     from pramanyx.db.metric_snapshot import load
-    return load(_owner(), item["source_version"]) if item.get("source_version") else None
+    return load(receipt_owner(), item["source_version"]) if item.get("source_version") else None
 
 
 def _facts(a):
@@ -284,7 +284,7 @@ def compare(left, right):
                 "Connection", "Dataset", "Unit", "SQL dialect", "Tables", "Ontology", "Policy fingerprint"))
             and not any(side[k] for side in (before, after) for k in (
                 "Group by", "Grain", "Joins", "Window", "Dependencies"))):
-        candidate, explanation = replay(_owner(), x, y, [a["payload"]["semantic_plan"], b["payload"]["semantic_plan"]])
+        candidate, explanation = replay(receipt_owner(), x, y, [a["payload"]["semantic_plan"], b["payload"]["semantic_plan"]])
         if candidate:
             left_input, right_input = candidate["inputs"]
             if (left_input["definition"] == right_input["definition"] == "COUNT(*)"
@@ -321,7 +321,7 @@ def compare(left, right):
         if "[]" in l and "[]" in r:
             if x["source_version"] and y["source_version"]:
                 plans = [a["payload"]["semantic_plan"], b["payload"]["semantic_plan"]]
-                attribution_result, note = replay(_owner(), x, y, plans)
+                attribution_result, note = replay(receipt_owner(), x, y, plans)
             elif reason := x["snapshot_reason"] or y["snapshot_reason"]:
                 note = reason
     return {"left": x, "right": y, "changes": changes, "rows": rows, "note": note,

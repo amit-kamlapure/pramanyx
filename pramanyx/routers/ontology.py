@@ -166,6 +166,22 @@ class _DeclaredLink(BaseModel):
     provenance: Optional[str] = Field(default=None, max_length=200)
 
 
+class _PathLink(BaseModel):
+    target: str = Field(min_length=1, max_length=256)
+    left: str = Field(min_length=1, max_length=256)
+    right: str = Field(min_length=1, max_length=256)
+    relationship: str = Field(default="", max_length=512)
+
+
+class _PathSimulation(BaseModel):
+    operation: Literal["options", "preview", "save", "replay"] = "preview"
+    source: str = Field(min_length=1, max_length=256)
+    links: list[_PathLink] = Field(default_factory=list, max_length=4)
+    column: str = Field(default="", max_length=256)
+    metric: str = Field(default="", max_length=128)
+    version: str = Field(default="", max_length=64)
+
+
 class _LinkPreview(_DeclaredLink):
     measure: Optional[str] = Field(default=None, max_length=256)
 
@@ -2513,6 +2529,26 @@ def delete_declared_entity(
         _refuse_if_depended(connection_id, effective, "entity", entity_id)
     remove(connection_id, effective, "entity", entity_id)
     return {"removed": True, "entity": entity_id}
+
+
+@router.post("/ontology/links/simulate", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
+def simulate_ontology_path(body: _PathSimulation, connection_id: str = BUILTIN_ID,
+                           schema_name: Optional[str] = Query(default=None)) -> dict:
+    """Simulate a path in the draft without publishing a link or running a schedule."""
+    from pramanyx.ontology.join_preview import Unmeasured
+    from pramanyx.ontology.overrides import viewing
+    from pramanyx.ontology.path_impact import simulate
+    from pramanyx.ontology.store import load_latest_ontology
+
+    schema = _served_scope(connection_id, schema_name)
+    with viewing("draft"):
+        graph = load_latest_ontology(connection_id, schema)
+    try:
+        return simulate(connection_id, schema, graph, body.model_dump())
+    except Unmeasured as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (ValueError, ArithmeticError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="Cannot verify these values. Check the path and measure.") from exc
 
 
 @router.post("/ontology/links/preview", dependencies=[gate(Capability.ONTOLOGY_EDIT)])

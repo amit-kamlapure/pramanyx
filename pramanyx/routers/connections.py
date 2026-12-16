@@ -688,13 +688,13 @@ async def connection_schema_profile(conn_id: str):
         raise HTTPException(status_code=404, detail="Connection not found")
     try:
         from pramanyx.tools.schema import parse_schema_tables
-        from pramanyx.tools.profile_cache import compute_schema_fingerprint, load_profiles
+        from pramanyx.tools.profile_cache import profile_fingerprint, load_profiles
 
         def _work():
             schema_str = _get_schema_cached(conn_id, db)
             table_cols = parse_schema_tables(schema_str)
             col_counts = {t: len(cols) for t, cols in table_cols.items()}
-            fingerprint = compute_schema_fingerprint(col_counts)
+            fingerprint = profile_fingerprint(db, col_counts)
             result = load_profiles(conn_id, fingerprint)
             db.close()
             return result

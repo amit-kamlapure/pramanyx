@@ -2247,6 +2247,8 @@ export interface OntologyRelationship {
   verb: string;
   cardinality: "1:1" | "1:N" | "N:1" | "N:N";
   join_sql: string;
+  via?: string;
+  traversal?: "join" | "cross-source";
   from_table: string;
   from_col: string;
   to_table: string;

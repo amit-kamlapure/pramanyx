@@ -2556,6 +2556,14 @@ export default function Home() {
                   );
                   return ( // "catalog"
                     <CatalogScreen
+                      refreshConnections={async () => {
+                        try {
+                          const [fresh, spaces] = await Promise.all([getConnections(), getWorkspaces()]);
+                          if (selectedWorkspace !== getActiveWorkspace()) return;
+                          setConnections(fresh);
+                          setWorkspaces(spaces);
+                        } catch { toast.error("Refresh the page to see the new connection."); }
+                      }}
                       connections={wsConnections}
                       workspaceId={selectedWorkspace}
                       openAddDataNonce={addDataNonce}

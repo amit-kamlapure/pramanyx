@@ -17,7 +17,7 @@ MAX_METRICS = 8
 MAX_PAIRS = 100_000
 
 
-def _table(name, schema):
+def table_identity(name, schema):
     parts = name.replace('"', '').casefold().split(".")
     return [schema.casefold(), *parts] if len(parts) == 1 else parts
 
@@ -91,7 +91,7 @@ def simulate_link(connection, schema, db, graph, fields, check):
         right = quote_ident(has_column(other, fields["to_column"]))
         target = object_from(other, "b")
         metrics = [m for m in list_metrics(connection_id=connection, schema_name=schema)
-                   if m.status == "approved" and any(_table(t, schema) == _table(table, schema) for t in m.tables or [])]
+                   if m.status == "approved" and any(table_identity(t, schema) == table_identity(table, schema) for t in m.tables or [])]
         if len(metrics) > MAX_METRICS:
             notes.append(f"Showing the first {MAX_METRICS} of {len(metrics)} matching metrics.")
         metrics = metrics[:MAX_METRICS]
@@ -124,7 +124,7 @@ def simulate_link(connection, schema, db, graph, fields, check):
                 relation, aggregate, predicate, _, _ = parts(wanted[key])
                 import sqlglot
                 parsed = sqlglot.parse_one("SELECT * FROM " + relation, read="duckdb").find(sqlglot.exp.Table)
-                if (_table(".".join(p.name for p in parsed.parts), schema) != _table(table, schema)
+                if (table_identity(".".join(p.name for p in parsed.parts), schema) != table_identity(table, schema)
                         or (entity.backing and entity.backing.kind == "query")
                         or check["joined"] > MAX_PAIRS or db.dialect not in ("duckdb", "sqlite")):
                     raise ValueError("Unsupported source")

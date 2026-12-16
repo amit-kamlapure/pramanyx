@@ -214,6 +214,25 @@ def _compute_join_map(table_cols: dict[str, list[str]], declared: list[dict] | N
             continue
         joins.append({"t1": t1, "c1": c1, "t2": t2, "c2": c2, "match": "declared"})
         joined_pairs.add(pair)
+    # PostgreSQL folds ProductID to productid. Require a matching entity
+    # that actually owns the fused key, never just a shared suffix like "paid".
+    for parent, columns in table_cols.items():
+        root = _table_base(parent)
+        if root.endswith("ie"):
+            root = root[:-2] + "y"
+        if len(root) < 3:
+            continue
+        keys = [c for c in columns if c.lower() == root + "id"]
+        if len(keys) != 1:
+            continue
+        for child, candidates in table_cols.items():
+            pair = frozenset([parent, child])
+            if parent == child or pair in joined_pairs:
+                continue
+            refs = [c for c in candidates if c.lower() == keys[0].lower()]
+            if len(refs) == 1:
+                joins.append({"t1": child, "c1": refs[0], "t2": parent, "c2": keys[0], "match": "inferred"})
+                joined_pairs.add(pair)
     # Two rooting passes, merged. A column is treated as a join key if EITHER:
     #   • key-aware: it ends in a key/id suffix (incl. fused/prefixed forms like
     #     c_custkey) → high-confidence FK, never blocklisted; or

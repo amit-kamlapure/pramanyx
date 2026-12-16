@@ -1,0 +1,222 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { OntologyGraph } from "@/lib/api";
+import { getApiBase } from "@/lib/config";
+import { formatPreciseNumber, formatTimestamp } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { SelectField } from "@/components/ui/select";
+
+type Link = { target: string; left: string; right: string; relationship: string };
+type Measure = { id: string; label: string; version: number; unit?: string };
+type Stage = { rows: string; dropped: string; extra: string; repeated: string | null; lost: string | null; value: string | null; once: string | null };
+type Result = {
+  engine: string; version: string; versions: {id: string; captured: string}[];
+  stages: Stage[]; snapshot: Stage[] | null; groups: number; aggregate: string;
+  schedules: string[]; predicate: string;
+};
+
+const card = { border: "1px solid var(--b1)", borderRadius: "var(--r2)", padding: 14 };
+const subdued = {color:"var(--t2)"};
+
+function num(s: string | null) {
+  if (s === null) return "NULL";
+  return String(Number(s)) === s ? formatPreciseNumber(Number(s), { maximumSignificantDigits: 17 }) : s;
+}
+
+function choices(graph: OntologyGraph, source: string, visited: string[]) {
+  const links: Link[] = [];
+  for (const [id, rel] of Object.entries(graph.relationships)) {
+    if (rel.from_entity !== source && rel.to_entity !== source) continue;
+    const reverse = rel.to_entity === source;
+    const target = reverse ? rel.from_entity : rel.to_entity;
+    if (!graph.entities[target] || visited.includes(target) || rel.via || (rel.traversal && rel.traversal !== "join")) continue;
+    links.push({ target, relationship: id, left: reverse ? rel.to_col : rel.from_col,
+      right: reverse ? rel.from_col : rel.to_col });
+  }
+  return links;
+}
+
+async function request(connection: string, schema: string | undefined, body: object, signal?: AbortSignal) {
+  const params = new URLSearchParams({ connection_id: connection });
+  if (schema) params.set("schema_name", schema);
+  const res = await fetch(getApiBase() + "/ontology/links/simulate?" + params,
+    {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body), signal, cache:"no-store"});
+  const data = await res.json();
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Cannot check this path.");
+  return data;
+}
+
+export function PathImpact({ graph, connection, schema }: {
+  graph: OntologyGraph; connection: string; schema?: string;
+}) {
+  const names = Object.keys(graph.entities).sort();
+  const columns = (name: string) => Object.keys(graph.entities[name]?.properties || {});
+  const [source, setSource] = useState(names[0] || "");
+  const [links, setLinks] = useState<Link[]>([]);
+  const [measure, setMeasure] = useState("rows");
+  const [options, setOptions] = useState<Measure[]>([]);
+  const [result, setResult] = useState<Result>();
+  const [selected, setSelected] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [once, setOnce] = useState(false);
+  const path = [source, ...links.map(l => l.target)];
+  const current = path[path.length - 1];
+  const available = choices(graph, current, path);
+  const missing = names.filter(n => !path.includes(n));
+  useEffect(() => {
+    const control = new AbortController();
+    setOptions([]);
+    if (source) request(connection, schema, {operation:"options", source}, control.signal)
+      .then(data => { if (!control.signal.aborted) setOptions(data.metrics); })
+      .catch(() => { if (!control.signal.aborted) setError("Approved metrics could not be loaded."); });
+    return () => control.abort();
+  }, [connection, schema, source]);
+  function reset() {
+    setResult(undefined);
+    setSelected("");
+    setError("");
+    setOnce(false);
+  }
+  function change(next: Link[]) {
+    reset();
+    setLinks(next);
+  }
+  async function run(operation: "preview" | "save" | "replay") {
+    setBusy(true);
+    setError("");
+    try {
+      const version = operation === "save" ? result?.version : selected;
+      const data: Result = await request(connection, schema, {operation, source, links,
+        column: measure.startsWith("sum:") ? measure.slice(4) : "",
+        metric: measure.startsWith("metric:") ? measure.slice(7) : "", version});
+      setResult(data);
+      setSelected(operation === "preview" ? data.versions[0]?.id || "" : version || "");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not verify the path.");
+      setResult(undefined);
+    } finally { setBusy(false); }
+  }
+  const stages = result?.stages || [];
+  const value = (s: Stage) => num(once ? s.once : s.value);
+  const last = stages[stages.length-1];
+  const firstChange = stages.findIndex(s => s.dropped !== "0" || s.extra !== "0");
+  const metric = options.find(m => measure === "metric:" + m.id);
+  const connected = result?.versions.some(v => v.id === result.version);
+  if (!source || names.length < 2) return <p>Build an ontology with at least two entities to simulate a join.</p>;
+  return <div className="flex-1 overflow-auto p-4 aug-fs-sm" style={{fontVariantNumeric:"tabular-nums"}}>
+    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <h2 className="aug-fs-h2 font-semibold">Relationship impact</h2>
+      <span style={subdued}>Read only · {schema || graph.schema_name} · Up to 4 joins</span>
+    </div>
+    <div className="flex flex-wrap items-start gap-4">
+      <fieldset disabled={busy} className="grid gap-3 min-w-0" style={{...card, flex:"1 1 240px"}}>
+        <label className="grid gap-1">Start from
+          <SelectField aria-label="Source entity" value={source} onChange={e => {
+            setSource(e.target.value); setMeasure("rows"); change([]);
+          }}>{names.map(n => <option key={n} value={n}>{n}</option>)}</SelectField>
+        </label>
+        <label className="grid gap-1">Measure
+          <SelectField aria-label="Impact measure" value={measure} onChange={e => {reset();setMeasure(e.target.value);}}>
+            <option value="rows">Count rows</option>
+            {options.map(m => <option key={m.id} value={"metric:"+m.id}>{m.label + " · approved v" + m.version}</option>)}
+            {columns(source).filter(c => /^(?:u?(?:big|huge|small|tiny|medium)?int|numeric|decimal|float|double|real|number|money)/i.test(graph.entities[source].properties[c].data_type))
+              .map(c => <option key={c} value={"sum:"+c}>{"Sum of "+c}</option>)}
+          </SelectField>
+        </label>
+        {links.map((l,i) => <div key={i} className="grid gap-1 pt-2" style={{borderTop:"1px solid var(--b1)"}}>
+          <div className="flex items-center justify-between gap-1">
+            <strong>{i+1} · {path[i]} → {l.target}</strong>
+            <Button size="xs" variant="ghost" aria-label={"Remove from step "+(i+1)} onClick={()=>change(links.slice(0,i))}>Remove</Button>
+          </div>
+          {l.relationship ? <span style={subdued}>{l.left} = {l.right}</span> : <>
+            <span style={subdued}>Proposed keys · simulation only</span>
+            {(["left","right"] as const).map(side => <SelectField key={side} aria-label={"Join "+(i+1)+" "+side}
+              value={l[side]} onChange={e=>change(links.map((x,k)=>i===k?{...l,[side]:e.target.value}:x))}>
+              {columns(side==="left"?path[i]:l.target).map(c=><option key={c} value={c}>{c}</option>)}
+            </SelectField>)}
+          </>}
+        </div>)}
+        {links.length < 4 && missing.length > 0 && <label className="grid gap-1">Join from {current}
+          <SelectField aria-label="Next relationship" value="none" onChange={e=>{
+            const id=e.target.value;
+            if (id === "none") return;
+            const target=id.slice(4);
+            const link = id.startsWith("new:") ? {target, relationship:"",left:columns(current)[0],right:columns(target)[0]}
+              : available.find(l=>l.relationship===id.slice(4));
+            if (link) change([...links,link]);
+          }}>
+            <option value="none">Choose a relationship…</option>
+            {available.map(l=><option key={l.relationship} value={"rel:"+l.relationship}>{l.target+" · "+l.left+" = "+l.right}</option>)}
+            {missing.map(n=><option key={n} value={"new:"+n}>{"Try other keys · "+n}</option>)}
+          </SelectField>
+        </label>}
+        <Button disabled={busy||!links.length||links.some(l=>!l.left||!l.right)} onClick={()=>run("preview")}>{busy?"Checking…":"Simulate impact"}</Button>
+      </fieldset>
+      <div className="grid gap-3 min-w-0" style={{flex:"3 1 440px"}}>
+        {error && <div role="alert" style={{color:"var(--red5)"}}>{error}</div>}
+        <div style={card}>
+          <div className="flex flex-wrap gap-2 items-center" aria-label="Join path">
+            {path.map((n,i)=><div key={n} className="flex gap-2 items-center">
+              {i>0 && <span style={subdued}>→</span>}
+              <div className="px-2 py-1" style={{background:"var(--bg-2)",borderRadius:"var(--r2)"}}>
+                <strong>{n}</strong>
+                {stages[i] && <div className="aug-fs-xs" style={subdued}>{num(stages[i].rows)} rows</div>}
+              </div>
+            </div>)}
+          </div>
+          {!result && <p className="mt-4" style={subdued}>Follow a relationship or try different keys. Each step shows how an inner join changes the source measure.</p>}
+          {result && <>
+            <div className="flex flex-wrap gap-3 mt-4 justify-between items-center">
+              <div><span style={subdued}>{metric?.label || result.aggregate}</span>
+                <div className="aug-fs-h1 font-semibold">{value(stages[0])} → {value(last)} {metric?.unit}</div>
+              </div>
+              <Button variant="outline" size="xs" aria-pressed={once} onClick={()=>setOnce(!once)}>
+                {once?"Show all matches":"Count each source once"}
+              </Button>
+            </div>
+            <p role="status" className="my-2" style={subdued}>
+              {once ? "Each matching source row contributes once. Unmatched rows still drop." :
+                firstChange > 0 ? <strong style={{color:"var(--amb4)"}}>
+                  First change at {path[firstChange]}. Final impact · Repeated {num(last.repeated)} · Dropped {num(last.lost)}
+                </strong> : stages[0].rows === "0" ? "No source rows matched this measure." : "Every step preserves the source rows."}
+            </p>
+            <div className="overflow-auto">
+              <table className="w-full text-right" aria-label="Impact by relationship">
+                <thead><tr>{["Through","Dropped","Extra",...(result.snapshot && selected !== result.version ? ["Saved"] : []),"Value"].map((n,i)=><th key={n} className={i?"py-2":"text-left"}>{n}</th>)}</tr></thead>
+                <tbody>{stages.map((s,i)=><tr key={i} style={{borderTop:"1px solid var(--b1)"}}>
+                  <th className="py-2 text-left font-normal">{path[i]}</th>
+                  <td>{num(s.dropped)}</td><td>{num(s.extra)}</td>
+                  {result.snapshot && selected !== result.version && <td>{value(result.snapshot[i])}</td>}
+                  <td className="font-semibold">{value(s)}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+            <div className="aug-fs-xs mt-2" style={subdued}>Dropped and extra rows are cumulative against {source}.</div>
+            {!!result.predicate && <div className="mt-2">{result.predicate}</div>}
+            {!!result.schedules.length && <div className="mt-2">Related schedules · {result.schedules.join(", ")}</div>}
+          </>}
+        </div>
+        {result && <section style={card} className="grid gap-2" aria-label="Warehouse snapshots">
+          <div className="flex justify-between gap-2 items-center">
+            <strong>Snapshots · {result.engine === "postgres" ? "PostgreSQL" : result.engine === "sqlite" ? "SQLite" : result.engine === "duckdb" ? "DuckDB" : result.engine}</strong>
+            {connected?<span className="aug-tag aug-tag-gray">Current version saved</span>:
+              <Button size="xs" variant="outline" disabled={busy} onClick={()=>run("save")}>Save snapshot</Button>}
+          </div>
+          <p style={subdued}>Encrypted match counts and measure totals for this path. No join keys or raw rows.</p>
+          {result.versions.length>0 && <div className="flex items-center gap-2">
+            <SelectField disabled={busy} aria-label="Saved snapshot" value={selected} onChange={e=>{setSelected(e.target.value);setResult({...result,snapshot:null});}}>
+              {result.versions.map(v=><option key={v.id} value={v.id}>{formatTimestamp(v.captured,"short")+" · "+v.id.slice(0,10)}</option>)}
+            </SelectField>
+            <Button size="xs" disabled={busy} onClick={()=>run("replay")}>Replay vs live</Button>
+          </div>}
+          {result.snapshot && <div role="status">
+            <strong>{selected===result.version?"Snapshot matches live":"Source distribution changed"}</strong>
+            <div>Saved {value(result.snapshot[path.length-1])} · Live {value(last)}</div>
+          </div>}
+        </section>}
+      </div>
+    </div>
+  </div>;
+}
