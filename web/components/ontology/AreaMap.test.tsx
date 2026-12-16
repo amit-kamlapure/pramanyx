@@ -115,14 +115,22 @@ function serve(body: Atlas = ATLAS, many?: DiscoverItem[], page: DiscoverAreaPag
 }
 
 describe("the Atlas, by Area", () => {
-  it("draws each Area with its answers, what sits in no Area and the quiet ones apart, a suggestion dashed", async () => {
+  it("keeps names on the map, puts usage in accessible labels and marks suggestions with dots", async () => {
     const urls = serve();
     render(<AreaMap />);
-    expect(await screen.findByTestId("atlas-bubble-orders_sales")).toHaveTextContent("Orders & sales40 answers · 5 things");
-    expect(screen.getByTestId("atlas-bubble-returns")).toHaveTextContent("0 answers · 5 things");
-    expect(screen.getByTestId("atlas-bubble-suggested")).toHaveTextContent("CommerceSuggested · theLook");
-    expect(screen.getByTestId("atlas-everything-else")).toHaveTextContent("Everything else · 76 things in no Area · 3 answers read no placed table");
-    expect(screen.getByTestId("atlas-quiet")).toHaveTextContent("1 hold nothing yet — Promotions");
+    const orders = await screen.findByTestId("atlas-bubble-orders_sales");
+    expect(orders).toHaveTextContent(/^Orders & sales$/);
+    expect(orders).toHaveAccessibleName("Orders & sales · 40 answers this month · 5 items");
+    expect(screen.getByTestId("atlas-bubble-returns")).toHaveTextContent(/^Returns$/);
+    const suggestion = screen.getByTestId("atlas-bubble-suggested");
+    expect(suggestion).toHaveTextContent(/^Commerce$/);
+    expect(suggestion).toHaveAccessibleName("Commerce, suggested area");
+    expect(suggestion.style.borderStyle).toBe("dotted");
+    expect(screen.getByTestId("atlas-everything-else")).toHaveTextContent("Outside areas · 76 items · 3 answers");
+    const quiet = screen.getByTestId("atlas-quiet");
+    expect(quiet).toHaveTextContent("1 empty area");
+    fireEvent.click(quiet);
+    expect(await screen.findByText("Promotions")).toBeVisible();
     expect(urls[0]).toContain("/discover/atlas");
   });
 
@@ -200,7 +208,7 @@ describe("the Atlas, by Area", () => {
     expect(screen.getByTestId("atlas-fan-certified")).toHaveTextContent("1 certified");
     expect(screen.getByTestId("atlas-fan-learned")).toHaveTextContent("4 learned");
     expect(screen.getByTestId("atlas-fan-table")).toHaveTextContent("1 table");
-    expect(screen.getByTestId("atlas-fan-child-returns_sub")).toHaveTextContent("Refunds2 things");
+    expect(screen.getByTestId("atlas-fan-child-returns_sub")).toHaveTextContent(/^Refunds$/);
     expect(screen.getByTestId("atlas-fan-row-metric")).toHaveTextContent("2 metrics");
     expect(screen.queryByTestId("atlas-bubble-returns")).toBeNull();
     expect(urls.find((u) => u.includes("/discover/areas/orders_sales"))).toContain("by_use=true");

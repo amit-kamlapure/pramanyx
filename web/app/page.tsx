@@ -2074,7 +2074,7 @@ export default function Home() {
   })();
   const chosenConn = wsConnections.find(c => c.id === selectedConn);
   const statusConn = chosenConn
-    ? { name: chosenConn.name, engine: engineName(chosenConn) }
+    ? { name: chosenConn.name, engine: railTab === "ontology" ? undefined : engineName(chosenConn) }
     : null;
 
   return (

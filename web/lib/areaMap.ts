@@ -38,9 +38,7 @@ export interface Atlas {
 export interface Placed { id: string; x: number; y: number; r: number }
 
 /** The smallest bubble: room for a glyph and a short name. */
-export const R_MIN = 46;
-/** How much a bubble grows with the answers that drew on it — by the square root, so area tracks the count. */
-const GROW = 9;
+export const R_MIN = 56;
 /** The space kept between two bubbles. */
 const GAP = 10;
 /** How much wider than tall the map spreads. */
@@ -48,7 +46,9 @@ const WIDE = 1.35;
 
 /** A bubble's radius for the answers that drew on its Area this month. */
 export function radiusFor(answers: number): number {
-  return R_MIN + GROW * Math.sqrt(Math.max(0, answers));
+  // A busy area must not shrink the rest of the map to dots when fitted to the viewport.
+  const weight = Math.sqrt(Math.max(0, answers));
+  return R_MIN + 80 * weight / (weight + 10);
 }
 
 /** Lay the bubbles out, biggest first, each as near the middle as it can be without touching another: around every
