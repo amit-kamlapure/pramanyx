@@ -4212,6 +4212,12 @@ def _answer_core(
         if _units:
             answer.chart_config = {**(answer.chart_config or {}), "column_units": _units}
         # `doors` rides the frame that says the statement ran (GM-3); the web reads `columns` alone from it.
+        _plan = getattr(_governed, "semantic_plan", None)
+        if _plan and (_plan.sql != final_sql or result.error or not _platform_ran or not _plan.matches(result)):
+            _plan = None
+            _rcpt["governed"] = False
+        if _plan:
+            _receipt(_plan.receipt())
         emit("columns", {"columns": result.columns, "doors": list(result.doors or [])})
         emit("rows", {"rows": result.rows[:10000]})
         _grounded_headline = sign_money(_apply_currency(written_figures(_as_read(
@@ -4272,6 +4278,8 @@ def _answer_core(
         # metrics available for this connection, trusted queries used).
         if _chat_inv_id and final_sql:
             _guards = []
+            if _plan:
+                _guards.append(("validated_by", "guard:semantic_plan", _plan.explain()["why"]))
             if _rcpt["compiled"]:
                 _guards.append(("validated_by", "guard:semantic_compiler", "SQL synthesized deterministically from a typed intent"))
             if _rcpt.get("governed"):
@@ -4327,6 +4335,7 @@ def _answer_core(
                 schema_name=canvas_scope_eff_schema, guard_edges=_guards,
                 payload_extra={**answer_chart_payload(
                     answer.chart_type, answer.chart_config, len(result.rows), _cx.tier),
+                    **({"semantic_plan": _plan.explain()} if _plan else {}),
                     **({"tried": _tried} if _tried else {}),
                     **({"corrections": _corr_out} if _corr_out else {}),
                     # what the result says about itself (a guard that could not check, provisional days, a warned form)
@@ -4972,6 +4981,8 @@ async def _stream_converse(
                 if _frame_payload.get("inv_id"):
                     turn["inv_id"] = _frame_payload["inv_id"]
                     turn["has_receipt"] = bool(_frame_payload.get("has_receipt"))
+                    if turn["results"]:
+                        turn["results"][-1]["identity"] = (turn["inv_id"], turn["has_receipt"])
                 return
             if _frame_type == "followups":
                 # A tool's next questions are about ITS question, so they are not streamed as they come; the last
@@ -4986,7 +4997,9 @@ async def _stream_converse(
             if _frame_type == "sql":
                 turn["sql"] = True
                 turn["results"].append({"sql": _frame_payload})
-            if _frame_type in ("columns", "rows", "chart_type") and turn["results"]:
+            if (_frame_type == "guard_receipt" and _frame_payload.get("semantic_plan") and turn["results"]):
+                turn["results"][-1]["plan_receipt"] = _frame_payload
+            if _frame_type in ("columns", "rows", "chart_type", "receipt_id") and turn["results"]:
                 turn["results"][-1][_frame_type] = _frame_payload
             if _frame_type == "rows":
                 turn["rows"].extend(_frame_payload.get("rows") or [])
@@ -5219,7 +5232,13 @@ async def _stream_converse(
         _shown = answering_result(answer, [{"rows": (r.get("rows") or {}).get("rows") or []} for r in turn["results"]])
         if 0 <= _shown < len(turn["results"]) - 1:
             _was = turn["results"][_shown]
+            if "identity" in _was:
+                turn["inv_id"], turn["has_receipt"] = _was["identity"]
             emit("sql", _was["sql"])
+            if "plan_receipt" in _was:
+                emit("guard_receipt", _was["plan_receipt"])
+            if "receipt_id" in _was:
+                emit("receipt_id", _was["receipt_id"])
             if "columns" in _was:
                 emit("columns", _was["columns"])
             if "rows" in _was:
@@ -6148,11 +6167,12 @@ def _property_words(entities) -> set[str]:
 def _read_completely(req, conn_id: str) -> bool:
     """Whether a plain question is read into the platform's structure (`agent/structured_reading`) well enough for the
     core: completely, or with at most a few words left for its model to add and none of them asking why, what changed
-    or how two things compare. Plain: asked on nothing on screen, by no agent, not to keep going, not a follow-up of the
+    or how two things compare. An active agent can take this path only for a complete governed plan.
+    Plain: asked on nothing on screen, not to keep going, not a follow-up of the
     turn before — those are the conversation's to serve. Never raises: a question it cannot read is the conversation's,
     as before. (2026-11-30: a partial reading sent to the conversation cost its loop seven steps of ~17,500 characters
     and the core twice — 155,000 characters for one figure.)"""
-    if (getattr(req, "focus", None) is not None or req.agent_id or req.keep_going or req.insight_id or req.seed_sql
+    if (getattr(req, "focus", None) is not None or req.keep_going or req.insight_id or req.seed_sql
             or req.mode or (req.purpose or "") not in ("", "ask_again") or _sheet_ref(req)):
         return False
     try:
@@ -6162,6 +6182,11 @@ def _read_completely(req, conn_id: str) -> bool:
         from pramanyx.agent.grounding import dialect_of
         from pramanyx.agent.structured_reading import read
         r = read(req.question, conn_id, schema_scope=req.schema_name, dialect=dialect_of(conn_id))
+        if req.agent_id:
+            from pramanyx.custom_agents.context import current_agent
+            agent = current_agent()
+            return bool(agent and agent.id == req.agent_id and r and r.complete
+                        and getattr(r.reference, "semantic_plan", None))
         if r is None:
             # not read, but about something the catalog holds and asking for a figure, not why: the core asks it as one
             # typed query (`agent/typed_query`) — the conversation's loop re-sent its ~14,000-character prompt at every

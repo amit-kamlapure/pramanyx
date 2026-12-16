@@ -8,7 +8,8 @@ import { describe, expect, it, vi } from "vitest";
 const receipt = {
   receipt_version: 2, id: "r1", created_at: null, mode: "quick", question: "What stands out?", headline: "Returns rose",
   connection: { id: "c1", name: "theLook", dialect: "bigquery" }, executed_sql: [], input_tables: [],
-  columns: { level: null, note: null, columns: [], tables_only: [] }, guards: [], caveats: [],
+  columns: { level: null, note: null, columns: [], tables_only: [] },
+  guards: [{ name: "semantic_plan", action: "validated_by", caveat: "Revenue · finance · approved v3 · USD" }], caveats: [],
   metrics: { used: [], drifted: [], available: [], proposed: [] }, confidence: { level: null, capped_by: null },
   data_trust: { window: null, coverage_notes: null }, model: { role: "coder", id: null }, agent: null,
   resolved_readings: [], learning: null, activations: [], grounded_in_graph: [], cost: null, record: null,
@@ -34,5 +35,7 @@ describe("the Trust Receipt drawer", () => {
     expect(screen.getByTestId("receipt-path")).toHaveTextContent("every approved metric measured first");
     expect(screen.getByTestId("receipt-given")).toHaveTextContent("Definitions: Revenue · Return rate");
     expect(screen.getByTestId("receipt-given")).toHaveTextContent("Trusted queries: Returns by category");
+    expect(screen.getByText("Metric definition")).toBeInTheDocument();
+    expect(screen.getAllByText(/Revenue · finance · approved v3/)).toHaveLength(1);
   });
 });

@@ -1,0 +1,207 @@
+"""Drive the product routes and agent tool against a registered DuckDB warehouse."""
+import asyncio
+import json
+
+import duckdb
+import httpx
+import pytest
+
+from pramanyx.semantic.metrics import MetricDefinition, save_metric
+
+
+@pytest.fixture
+def warehouse(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRAMANYX_LLM_MAX_RETRIES", "0")
+    from pramanyx.canvas.models import CanvasScope
+    from pramanyx.canvas.store import create_canvas
+    from pramanyx.db.registry import add_connection
+    path = tmp_path / "metrics.json"
+    path.write_text("[]")
+    monkeypatch.setenv("PRAMANYX_METRICS_PATH", str(path))
+    db_path = tmp_path / "sales.duckdb"
+    with duckdb.connect(str(db_path)) as db:
+        for scope in ("finance", "staging"):
+            db.execute(f"CREATE SCHEMA {scope}")
+            db.execute(f"CREATE TABLE {scope}.orders AS SELECT * FROM (VALUES "
+                       "(100, 80, true), (20, 10, true), (900, 900, false)) t(gross, net, paid)")
+    conn = add_connection("Plan test", "duckdb", str(db_path))
+    boards = {}
+    for scope, col in [("finance", "net"), ("staging", "gross")]:
+        boards[scope] = create_canvas(scope, [CanvasScope(connection_id=conn, schema_name=scope)]).id
+        save_metric(MetricDefinition(name="revenue", label="Revenue", connection=conn, schema_name=scope,
+                                     status="approved", version=3, tables=[f"{scope}.orders"], unit="USD",
+                                     sql=f"SELECT SUM({col}) AS revenue FROM {scope}.orders WHERE paid"))
+    return conn, boards
+
+
+@pytest.mark.parametrize("scope,expected", [("finance", 90), ("staging", 120)])
+def test_four_surfaces(warehouse, scope, expected):
+    from pramanyx.agent.metric_tools import metric_tools
+    from pramanyx.api import app
+    from pramanyx.mcp.client import PramanyxClient
+    conn, boards = warehouse
+    client = PramanyxClient(base_url="http://testserver", transport=httpx.ASGITransport(app=app))
+    ask = asyncio.run(client.ask("What is Revenue?", conn, schema=scope))
+    canvas = asyncio.run(client.ask("What is Revenue?", conn, canvas=boards[scope]))
+    coworker = asyncio.run(client.get_metric(connection=conn, schema=scope, name="revenue"))
+    from pramanyx.org.context import reset_actor, set_actor
+    from pramanyx.security.authz import local_operator
+    token = set_actor(local_operator())
+    try:
+        agent = metric_tools(conn, schema_scope=scope)[0].run({"metric": "revenue"})
+    finally:
+        reset_actor(token)
+    for surface, result in zip(("Ask", "Canvas", "Coworker", "Agent"), (ask, canvas, coworker, agent)):
+        plan = result.get("semantic_plan") or {}
+        print(scope, surface, result.get("rows") or result.get("value"), plan.get("why"), result.get("sql"), result.get("error"))
+    assert [float(r["rows"][0][0]) for r in (ask, canvas, agent)] == [expected] * 3
+    assert coworker["value"] == expected
+    plan = ask["semantic_plan"]
+    assert plan["schema"] == scope and plan["version"] == 3 and plan["unit"] == "USD"
+    assert plan["sql"] == ask["sql"] and "paid" in plan["sql"]
+    assert "paid" in plan["why"].lower() and ("net" if scope == "finance" else "gross") in plan["why"].lower()
+    assert all(r["semantic_plan"] == plan for r in (canvas, coworker, agent))
+    for answer in (ask, canvas):
+        assert answer["receipt"]["artifact"]["payload"]["semantic_plan"] == plan
+
+
+def test_grouped_ontology_plan(warehouse, tmp_path):
+    from pramanyx.agent.metric_tools import metric_tools
+    from pramanyx.api import app
+    from pramanyx.canvas.models import CanvasScope
+    from pramanyx.canvas.store import create_canvas
+    from pramanyx.db.registry import add_connection
+    from pramanyx.mcp.client import PramanyxClient
+    from pramanyx.ontology.models import OntologyGraph
+    from pramanyx.ontology.store import save_ontology
+    from pramanyx.org.context import reset_actor, set_actor
+    from pramanyx.security.authz import local_operator
+    from tests.unit.test_object_bindings import GRAPH
+    path = tmp_path / "orders.duckdb"
+    with duckdb.connect(str(path)) as db:
+        db.execute("CREATE SCHEMA ecommerce; CREATE TABLE ecommerce.orders AS SELECT * FROM (VALUES "
+                   "(1, 90, 'paid'), (2, 30, 'paid'), (3, 20, 'pending'), (4, 999, 'cancelled')) "
+                   "t(order_id, total_amount, status)")
+    conn = add_connection("Orders", "duckdb", str(path))
+    graph = OntologyGraph.model_validate(json.loads(GRAPH.read_text()))
+    graph.connection_id, graph.schema_name = conn, "ecommerce"
+    save_ontology(conn, "ecommerce", graph.schema_fingerprint, graph)
+    canvas = create_canvas("Orders", [CanvasScope(connection_id=conn, schema_name="ecommerce")])
+    save_metric(MetricDefinition(name="order_revenue", label="Order revenue", connection=conn,
+                                 schema_name="ecommerce", status="approved", version=4, source="orders",
+                                 measure="SUM(total_amount)", filters=["status <> 'cancelled'"],
+                                 sql="SELECT SUM(total_amount) FROM ecommerce.orders WHERE status <> 'cancelled'"))
+    client = PramanyxClient(base_url="http://testserver", transport=httpx.ASGITransport(app=app))
+    q = "What is order revenue by status?"
+    ask = asyncio.run(client.ask(q, conn, schema="ecommerce"))
+    board = asyncio.run(client.ask(q, conn, canvas=canvas.id))
+    coworker = asyncio.run(client.get_metric(connection=conn, schema="ecommerce", name="order_revenue", by=["status"]))
+    token = set_actor(local_operator())
+    try:
+        agent = metric_tools(conn, schema_scope="ecommerce")[0].run({"metric": "order_revenue", "by": ["status"]})
+    finally:
+        reset_actor(token)
+    for r in (ask, board, coworker, agent):
+        print(r.get("rows"), r.get("semantic_plan", {}).get("why"), r.get("sql"), r.get("grouped_error"), r.get("error"))
+    for r in (ask, board, coworker, agent):
+        assert {key: float(value) for key, value in r["rows"]} == {"paid": 120, "pending": 20}
+        assert r["semantic_plan"] == ask["semantic_plan"]
+    assert ask["semantic_plan"]["ontology"] == graph.schema_fingerprint
+
+
+def test_configured_agent(warehouse):
+    from pramanyx.custom_agents import create_agent
+    from pramanyx.custom_agents.reach import fold_ask
+    conn, _ = warehouse
+    agent = create_agent("Finance", connection_id=conn, schema_scope="finance")
+    result = asyncio.run(fold_ask(agent_id=agent.id, question="What is Revenue?", connection_id=conn, depth="quick"))
+    print(result.get("error"), result.get("rows"), result.get("semantic_plan"))
+    assert float(result["rows"][0][0]) == 90
+    assert result["semantic_plan"]["schema"] == "finance"
+
+
+def test_period_plan(warehouse, tmp_path):
+    from datetime import timedelta
+
+    from pramanyx.agent.metric_tools import query_metric
+    from pramanyx.api import app
+    from pramanyx.kernel.clock import period_named, person_clock
+    from pramanyx.mcp.client import PramanyxClient
+    from pramanyx.org.context import reset_actor, set_actor
+    from pramanyx.security.authz import local_operator
+    conn, boards = warehouse
+    question = "What is Paid income over the last 7 days?"
+    first, stop = period_named(question, person_clock())
+    with duckdb.connect(str(tmp_path / "sales.duckdb")) as db:
+        db.execute("CREATE TABLE finance.sales AS SELECT * FROM (VALUES "
+                   f"(DATE '{first}', 25), (DATE '{stop - timedelta(days=1)}', 45), "
+                   f"(DATE '{stop}', 500)) t(paid_at, amount)")
+    save_metric(MetricDefinition(name="paid_income", label="Paid income", connection=conn,
+                                 schema_name="finance", status="approved", time_kind="flow",
+                                 time_column="sales.paid_at", tables=["finance.sales"],
+                                 sql="SELECT SUM(amount) AS paid_income FROM finance.sales"))
+    client = PramanyxClient(base_url="http://testserver", transport=httpx.ASGITransport(app=app))
+    ask = asyncio.run(client.ask(question, conn, schema="finance"))
+    board = asyncio.run(client.ask(question, conn, canvas=boards["finance"]))
+    dates = dict(start=first.isoformat(), end=stop.isoformat())
+    coworker = asyncio.run(client.get_metric(connection=conn, schema="finance", name="paid_income", **dates))
+    token = set_actor(local_operator())
+    try:
+        agent = query_metric(conn, {"metric": "paid_income", **dates}, schema_scope="finance")
+    finally:
+        reset_actor(token)
+    for r in (ask, board, coworker, agent):
+        print(r.get("rows"), (r.get("semantic_plan") or {}).get("why"), r.get("grouped_error"), r.get("refused"))
+    for r in (ask, board, coworker, agent):
+        assert float(r["rows"][0][0]) == 70
+        assert r["semantic_plan"] == ask["semantic_plan"]
+
+
+def test_coworker_rejects_revision_change():
+    from pramanyx.mcp.client import PramanyxClient
+
+    def change(request):
+        if request.url.path == "/metrics":
+            return httpx.Response(200, json=[dict(name="revenue", status="approved", definition_digest="old")])
+        return httpx.Response(200, json={"value": 999, "semantic_plan": {"digest": "new"}})
+
+    client = PramanyxClient(base_url="http://testserver", transport=httpx.MockTransport(change))
+    result = asyncio.run(client.get_metric(connection="sales", name="revenue"))
+    assert "changed" in result["value_error"] and "value" not in result
+
+
+def test_plan_rejects_sql_drift_and_tracks_revisions():
+    from types import SimpleNamespace
+
+    from pramanyx.semantic.execution_plan import bind
+    m = MetricDefinition(name="orders", label="Orders", connection="c", sql="SELECT COUNT(*) FROM orders",
+                         status="approved", version=1)
+    plan = bind(m, "c", "finance")
+    m.version = 2
+    assert plan.explain()["version"] == 1
+    assert bind(m, "c", "finance").explain()["id"] != plan.explain()["id"]
+    assert plan.matches(SimpleNamespace(sql=plan.sql + " /* pramanyx asked_by=user */"))
+    assert not plan.matches(SimpleNamespace(sql=plan.sql + " WHERE false"))
+    assert not plan.matches(SimpleNamespace(sql=None))
+
+
+def test_dependency_version_and_approval_are_part_of_the_plan():
+    from pramanyx.ontology.models import OntologyGraph
+    from pramanyx.semantic.execution_plan import compile_plan
+    from pramanyx.semantic.metric_engine import NotCompiled
+    from tests.unit.test_metric_views_m3 import AVERAGE, LINES, REVENUE
+    from tests.unit.test_object_bindings import GRAPH
+    graph = OntologyGraph.model_validate(json.loads(GRAPH.read_text()))
+    metrics = {m.name: m.model_copy(update={"status": "approved", "version": 1}) for m in (AVERAGE, LINES, REVENUE)}
+
+    def build():
+        return compile_plan(metrics[AVERAGE.name], "m3-t", "ecommerce", graph, "duckdb",
+                            overlay=None, resolve=metrics.get).semantic_plan.explain()
+
+    first = build()
+    assert {m["metric"] for m in first["dependencies"]} == {LINES.name, REVENUE.name}
+    metrics[LINES.name].version += 1
+    assert build()["id"] != first["id"]
+    metrics[LINES.name].status = "draft"
+    with pytest.raises(NotCompiled, match="unapproved"):
+        build()

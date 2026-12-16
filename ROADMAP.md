@@ -117,6 +117,22 @@ for the registry. It does not measure a model's ability to select the correct to
 | Dashboards and SQL | Dashboard breakdowns send schema and focus filters to the metric engine. Canvas cards resolve their dataset and ambiguous unbound cards request a choice. Query Builder scopes its metric picker to the primary table. Hand-written SQL can run directly. | Older cards retain name and version without a dataset. Add a migration picker for ambiguous cards. Preserve manual SQL and show where it departs from the approved definition. |
 | Evidence | Receipt construction scopes available metrics before checking the SQL. Quality results are partitioned by dataset, SQL and tests. | An available definition is weaker evidence than an executed revision. A daily test result can go stale after ingestion or policy changes. |
 
+#### Shared metric plans in the product, 2026-12-16
+
+The shared compiler in `pramanyx/semantic/execution_plan.py` now binds approved statements,
+period measurements and dimensional queries. The plan records the selected definition and dependency
+digests, connection, schema, policy fingerprint, SQL, filters, grouping, dates and the ontology schema
+fingerprint when used. Ask and Canvas put the plan in a receipt. Open **Why this number** to see the
+definition and SQL. Coworker and the metric tool return `semantic_plan`. A changed definition between
+Coworker selection and calculation results in an error. A different policy can yield a different ID.
+
+Run `python -m pytest -q -s tests/unit/test_semantic_execution_plan.py` in the project environment.
+The tests register DuckDB files and canvases, send requests through the application in process, and
+exercise the agent tool and a configured agent. They compare revenue, a grouping excluding cancelled
+orders and a half-open seven-day window. The ID identifies a calculation on live data. The same plan
+can produce new rows after ingestion. The ontology schema fingerprint does not pin a published ontology
+release. Generated SQL, arbitrary multi-step analyses and historical cards still need separate evidence.
+
 #### Build in this order
 
 1. **Bind once.** Use the existing metric history and ontology releases to create a serializable

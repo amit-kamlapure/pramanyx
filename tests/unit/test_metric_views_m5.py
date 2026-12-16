@@ -117,7 +117,7 @@ def test_the_tool_reads_the_engine_and_says_why_it_cannot(monkeypatch, tmp_path)
     out = T.query_metric(conn, {"metric": "revenue", "by": ["c"]})
     assert out["columns"] == ["c", "revenue"] and out["rows"] == [["CN", 3]] and out["unit"] == "$"
     assert asked[0]["by"] == ["c"] and asked[0]["limit"] == T.ROWS_HANDED
-    assert "write the SQL instead" in T.query_metric(conn, {"metric": "whole", "by": ["c"]})["refused"]
+    assert "cannot be grouped" in T.query_metric(conn, {"metric": "whole", "by": ["c"]})["refused"]
     assert T.query_metric(conn, {"metric": "nope"}) == {"refused": "no metric named 'nope' on this connection"}
     frames = []
     T.query_metric(conn, {"metric": "revenue", "by": ["c"]}, emit=lambda k, p: frames.append((k, p)),

@@ -196,7 +196,8 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
   // listed as one. It also carries a whole question as its name, which is a sentence, not
   // a chip label. So the two are separated here and rendered differently.
   const allRows: PublicReceiptGuard[] = rec?.guards ?? [];
-  const guards = allRows.filter(g => g.action !== "trusted" && g.action !== "example");
+  const plan = allRows.find(g => g.name === "semantic_plan" && g.caveat);
+  const guards = allRows.filter(g => g.action !== "trusted" && g.action !== "example" && g !== plan);
   const trusted = allRows.filter(g => g.action === "trusted");
   // The accepted examples the SQL writer was shown: each names the question it answered, and its caveat says why it
   // matched and who said that answer was right.
@@ -261,6 +262,11 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
                 <div style={{ fontSize: 13, color: "var(--t1)", fontWeight: 500, lineHeight: 1.5 }}>{renderEmphasis(rec.headline)}</div>
               )}
 
+              {plan && (
+                <Section title="Metric definition">
+                  <div className="aug-fs-xs" style={{ color: "var(--t2)", lineHeight: 1.5 }}>{plan.caveat}</div>
+                </Section>
+              )}
               {rec.path && (rec.path.engine || rec.path.kind) && (
                 <Section title="How it was answered">
                   <div data-testid="receipt-path" className="aug-fs-xs" style={{ color: "var(--t2)", lineHeight: 1.5 }}>

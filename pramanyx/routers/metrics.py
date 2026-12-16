@@ -146,11 +146,13 @@ def get_metrics(connection_id: Optional[str] = None, schema: Optional[str] = Non
                 tolerate(exc, "metrics list: the vocabulary could not be read", counter="metrics.vocabulary")
                 words[conn] = {"synonyms": {}, "formats": {}}
         return words[conn]
+    from pramanyx.semantic.execution_plan import definition_digest
     for m in (rows if connection_id else organisation_visible(rows)):
         ok, why = measurable(m)
         can_group, group_why = groupable(m)
         known = _words(m.connection)
-        out.append({**m.model_dump(), "home_schema": home_schema(m), "measurable": ok, "measurable_why": why,
+        out.append({**m.model_dump(), "definition_digest": definition_digest(m),
+                    "home_schema": home_schema(m), "measurable": ok, "measurable_why": why,
                     # what its figures said when they were last read (`metric_gates`, within the hour): an approved
                     # metric with no figure in any month is not "measured" (theLook's cart-to-order rate, 2026-12-08)
                     "figure_check": _figure_check(m),
@@ -1338,9 +1340,22 @@ def _whole_statement_figure(m: Any, req: "_MetricQuery") -> dict:
     except ValueError:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED", "why": "a period is two days, as YYYY-MM-DD"})
     window = mt.Window("current", start, end, as_of=date.fromisoformat(req.as_of[:10]) if req.as_of else today_for(person_clock()))
-    with period_brief.connection_runner(req.connection_id, schema_name=req.schema_name) as (run_sql, dialect):
-        sql, _why = mt.measure_sql(m, [window], dialect=dialect)
-        rows, why = mt.run_measure_sql(sql, run_sql) if sql else ([], _why)
+    plan = None
+    if m.status == "approved":
+        from pramanyx.semantic.execution_plan import read_statement
+        try:
+            plan, values = read_statement(m, req.connection_id, req.schema_name, start=req.start,
+                                          end=req.end, as_of=req.as_of)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except (RuntimeError, KeyError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        sql, why = plan.sql, ""
+        rows = [{"window": "current", "value": row[0]} for row in values]
+    else:
+        with period_brief.connection_runner(req.connection_id, schema_name=req.schema_name) as (run_sql, dialect):
+            sql, _why = mt.measure_sql(m, [window], dialect=dialect)
+            rows, why = mt.run_measure_sql(sql, run_sql) if sql else ([], _why)
     if why:
         raise HTTPException(status_code=502, detail={"code": "METRIC_QUERY_FAILED", "why": why})
     value = next((r["value"] for r in rows if r["window"] == "current"), None)
@@ -1349,6 +1364,7 @@ def _whole_statement_figure(m: Any, req: "_MetricQuery") -> dict:
     fmt = format_for(req.connection_id, f"metric:{m.name}")
     return {"metric": m.name, "label": m.label, "unit": unit, "unit_why": unit_why, "format": fmt.to_dict() if fmt else None,
             "by": [], "grain": None, "columns": [m.name], "rows": [[value]] if rows else [],
+            **({"semantic_plan": plan.explain()} if plan else {}),
             "caveats": [f"{m.label or m.name} is one whole statement: measured for the period as the Metrics page measures "
                         "it, never grouped."], "sql": sql or "", "links": []}
 
@@ -1362,12 +1378,12 @@ def query_metric(req: _MetricQuery):
     from pramanyx.semantic import metric_engine as E
     from pramanyx.semantic.object_query import ObjectQueryRefused
     m, graph = _engine_inputs(req.metric, req.connection_id, req.schema_name)
+    if _one_whole_figure(m, req):
+        return _whole_statement_figure(m, req)
     resolve = lambda ref: get_metric(ref, connection_id=req.connection_id, schema_name=req.schema_name)  # noqa: E731
     if graph is None:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED",
                                                      "why": "this connection has no ontology yet — the engine joins only through its links"})
-    if _one_whole_figure(m, req):
-        return _whole_statement_figure(m, req)
     filters, unfollowed, by_column = list(req.filters), [], None
     if req.focus or req.by:
         from pramanyx.dashboards import focus_paths as FP
@@ -1397,6 +1413,7 @@ def query_metric(req: _MetricQuery):
             "by": req.by, "grain": req.grain,
             "columns": [m.name if c == compiled.value else c for c in columns], "rows": rows,
             "caveats": compiled.caveats, "sql": compiled.sql, "links": compiled.links,
+            **({"semantic_plan": compiled.semantic_plan.explain()} if compiled.semantic_plan else {}),
             **({"unfollowed": unfollowed} if unfollowed else {}), **({"by_column": by_column} if by_column else {})}
 
 
@@ -1996,21 +2013,17 @@ async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None
     metric = _metric_for_read(name, conn_id, schema)
     if not metric:
         raise HTTPException(status_code=404, detail=f"Metric '{name}' not found.")
-    try:
+    from pramanyx.semantic.execution_plan import read_statement
+    from pramanyx.semantic.metrics import MetricValue
+
+    def _work():
+        if metric.status == "approved":
+            plan, rows = read_statement(metric, conn_id, schema)
+            return MetricValue(value=rows[0][0] if rows else None, sql=plan.sql), plan
         db = (open_connection_for_with_schema(conn_id, schema) if schema and schema != ALL_DATASETS
               else open_connection_for(conn_id))
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
-
-    # The query and the run both live in `semantic/metrics.py` — see the note there.
-    # This route and the health scorecard each had their own copy, each called
-    # `db.execute(query)` against a two-argument signature, and each swallowed the
-    # resulting TypeError into a field that reads as "the data could not answer":
-    # value=null with a note here, status="unknown" there. Neither had ever computed a
-    # number, and their two query builders did not even agree on which number.
-    def _work():
         try:
-            return compute_value(metric, db)
+            return compute_value(metric, db), None
         finally:
             try:
                 db.close()
@@ -2019,10 +2032,15 @@ async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None
                 tolerate(exc, "metric-value connection close is best-effort",
                          counter="metrics.value.close")
 
-    loop = asyncio.get_running_loop()
-    computed = await loop.run_in_executor(None, _work)
+    try:
+        computed, plan = await asyncio.to_thread(_work)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Connection not found") from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     out = {
         "name": metric.name,
+        **({"semantic_plan": plan.explain()} if plan else {}),
         "label": metric.label,
         "value": computed.value,
         "unit": metric.unit,

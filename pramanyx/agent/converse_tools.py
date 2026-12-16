@@ -431,6 +431,9 @@ def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: A
     emit("sql", {"sql": sql})
     emit("columns", {"columns": list(result.columns or []), "doors": list(getattr(result, "doors", None) or [])})
     emit("rows", {"rows": list(result.rows or [])[:10000]})
+    plan = next((r["semantic_plan"] for r in guard_receipts if isinstance(r, dict) and r.get("semantic_plan")), None)
+    if plan:
+        emit("guard_receipt", {"guard": "semantic_plan", "action": "passed", "detail": plan["why"], "semantic_plan": plan})
     try:
         import uuid
 
@@ -440,10 +443,13 @@ def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: A
                    f"guard:{r.get('guard', '?')}", str(r.get("detail") or ""))
                   for r in guard_receipts if isinstance(r, dict) and r.get("guard")]
         extra: dict = {"row_count": int(result.row_count or 0), "body": body}
+        if plan:
+            extra["semantic_plan"] = plan
         written = write_answer_receipt(
             kind="chat_answer", natural_key=f"chat:{connection_id}:{inv_id}",
             question=user_question or "", sqls=[sql], headline=user_question or sql,
             schema="", connection_id=connection_id, canvas_id=canvas_id or "",
+            schema_name=plan["schema"] if plan else None,
             guard_edges=guards,
             payload_extra=extra,
         )

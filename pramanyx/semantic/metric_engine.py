@@ -143,6 +143,7 @@ class Compiled:
     value: str
     links: list[dict] = field(default_factory=list)
     caveats: list[str] = field(default_factory=list)
+    semantic_plan: Any = None
 
 
 WINDOWS = ("cumulative", "trailing", "offset", "first", "last")
@@ -432,11 +433,18 @@ def runner(connection_id: str, schema_name: Optional[str], graph: Any) -> Iterat
     dialect = getattr(db, "dialect", "") or "duckdb"
 
     def run(metric: Any, *, resolve: Optional[Callable[[str], Any]] = None, **ask) -> tuple:
-        compiled = compile_metric(metric, graph, dialect=dialect, resolve=resolve, overlay=overlay, **ask)
+        if getattr(metric, "status", None) == "approved":
+            from pramanyx.semantic.execution_plan import compile_plan
+            compiled = compile_plan(metric, connection_id, schema_name, graph, dialect,
+                                    resolve=resolve, overlay=overlay, **ask)
+        else:
+            compiled = compile_metric(metric, graph, dialect=dialect, resolve=resolve, overlay=overlay, **ask)
         with object_door():
             result = execute_guarded(db, compiled.sql, query_id="metrics.query")
         if result.error:
             raise RuntimeError(result.error)
+        if compiled.semantic_plan and not compiled.semantic_plan.matches(result):
+            raise RuntimeError("The executed SQL changed. Review the metric before using this result.")
         # the door hands SQL NULL back as the text "NULL": a value that is none is none (a dimension's text is its own)
         at = len(compiled.columns) - 1
         rows = [[None if (i == at and c == "NULL") else c for i, c in enumerate(r)] for r in (result.rows or [])]

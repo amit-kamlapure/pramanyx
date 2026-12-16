@@ -462,6 +462,8 @@ class PramanyxClient:
                 acc["investigation_id"] = ev.get("investigation_id") or acc["investigation_id"]
             elif t == "sql":
                 acc["sql"] = ev.get("sql")
+                if acc.get("semantic_plan", {}).get("sql") != acc["sql"]:
+                    acc.pop("semantic_plan", None)
             elif t == "columns":
                 acc["columns"] = ev.get("columns")
             elif t == "rows":
@@ -476,6 +478,8 @@ class PramanyxClient:
                 acc["analysis"] = {"intent": ev.get("intent"), "steps": ev.get("steps")}
             elif t == "trusted":
                 acc["trusted_metrics"] = ev.get("items")
+            elif t == "guard_receipt" and ev.get("semantic_plan"):
+                acc["semantic_plan"] = ev["semantic_plan"]
             elif t == "tables_used":
                 acc["tables_used"] = ev.get("tables")
             elif t == "chart_config":
@@ -717,24 +721,37 @@ class PramanyxClient:
             raise PramanyxError(f"get_metric: '{name}' is defined on more than one connection ({', '.join(where)}), "
                                 "each its own way — name the connection")
         definition = found[0]
+
+        def checked_plan(response):
+            plan = response.get("semantic_plan")
+            digest = definition.get("definition_digest")
+            if digest and (not plan or plan.get("digest") != digest):
+                raise PramanyxError("The approved definition changed or could not be verified. Refresh the metric.")
+            return plan
+
         result: dict[str, Any] = {"name": name, "definition": definition}
         if connection and definition.get("status") != "approved":
             raise PramanyxError(f"get_metric: '{name}' is not approved for execution")
-        if connection and (by or grain or window or start or end):
+        grouped = bool(by or grain or window or start or end)
+        if connection and (grouped or definition.get("structured")):
             # the metric-views plan's M5 — grouped, by a period, across periods: the figure the platform computes (its
             # metric engine), never a formula the coworker re-derives; one the engine does not compile says why
             try:
                 read = await self._post("/metrics/query", json_body={
                     "metric": name, "connection_id": connection, "by": list(by or []), "grain": grain,
                     "window": window, "start": start, "end": end, **({"schema_name": schema} if schema else {})})
+                result["semantic_plan"] = checked_plan(read)
                 result.update({"columns": read.get("columns"), "rows": read.get("rows"), "sql": read.get("sql"),
                                "unit": read.get("unit"), "format": read.get("format"), "said": read.get("caveats")})
+                if not grouped:
+                    result["value"] = read["rows"][0][-1] if read.get("rows") else None
             except PramanyxError as e:
                 result["grouped_error"] = str(e)
             return result
         if connection:
             try:
                 val = await self._get(f"/metrics/{name}/value", params={"conn_id": connection, **scope})
+                result["semantic_plan"] = checked_plan(val)
                 result.update({"value": val.get("value"), "unit": val.get("unit"), "sql": val.get("sql")})
             except PramanyxError as e:
                 result["value_error"] = str(e)

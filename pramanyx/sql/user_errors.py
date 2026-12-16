@@ -23,9 +23,14 @@ def strip_ansi(text: str) -> str:
     return _ANSI.sub("", text or "")
 
 
+def without_stamp(sql: str) -> str:
+    """Remove only the final application attribution, including a warehouse-normalized space."""
+    return _STAMP.sub("", sql or "")
+
+
 def unwrap(sql: str) -> tuple[str, bool]:
     """The person's statement inside the runner's limit wrapper and stamp, and whether it was wrapped."""
-    body = _STAMP.sub("", sql or "")
+    body = without_stamp(sql)
     m = _WRAP.match(body)
     return (m.group("inner"), True) if m else (body, False)
 
