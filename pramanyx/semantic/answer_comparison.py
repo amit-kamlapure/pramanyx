@@ -191,7 +191,8 @@ def _recent_peers(reference, ledger, visible):
         if a is not None and b is not None and peer.get("unit") == reference.get("unit"):
             verdict = "equal" if a == b else "different"
         found[surface] = {**_summary(artifact), "value": peer.get("value"), "verdict": verdict,
-                          "same_plan": same_plan}
+                          "same_plan": same_plan, "definition_digest": peer.get("definition_digest"),
+                          "plan_id": peer.get("plan_id")}
     return list(found.values())
 
 

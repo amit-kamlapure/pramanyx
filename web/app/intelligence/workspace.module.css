@@ -1,3 +1,29 @@
+.stage {
+  margin: auto;
+  color: var(--t1);
+  background: var(--bg-2);
+  border: 1px solid var(--b1);
+  border-radius: var(--r3);
+  width: min(88vw, 950px);
+  padding: clamp(20px, 5vw, 72px);
+  font-size: 18px;
+}
+.stage::backdrop {
+  background: var(--bg-0);
+}
+.stage section {
+  min-height: min(42vh, 390px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+}
+.workspace .stage h1 {
+  font-size: 28px;
+}
+.stage .tools {
+  margin-top: 22px;
+}
 .workspace {
   display: flex;
   flex-direction: column;

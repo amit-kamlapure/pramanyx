@@ -1,3 +1,4 @@
+import { Brief } from "./brief";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -220,12 +221,24 @@ export function Answers({
           </Button>
         ))}
         {data?.next != null && (
-          <Button variant="link" onClick={() => page(data.next!)}>
+          <Button
+            variant="link"
+            onClick={() => {
+              select("");
+              page(data.next!);
+            }}
+          >
             Older answers
           </Button>
         )}
         {offset > 0 && (
-          <Button variant="link" onClick={() => page(0)}>
+          <Button
+            variant="link"
+            onClick={() => {
+              select("");
+              page(0);
+            }}
+          >
             Latest answers
           </Button>
         )}
@@ -253,6 +266,8 @@ function Evidence({ answer: a, ask, suggest }: { answer: Receipt; ask?: Ask; sug
     (m) => m.name === a.metric && m.status === "approved" && m.definition_digest === a.definition_digest,
   );
   const bound = !!(a.plan_id && a.definition_digest && a.sql);
+  const cell = (v: Receipt["value"]) =>
+    String(Number(v)) === String(v) ? show(Number(v)) : String(v ?? "—");
   return (
     <article className={s.detail}>
       <small>
@@ -261,7 +276,7 @@ function Evidence({ answer: a, ask, suggest }: { answer: Receipt; ask?: Ask; sug
       <h1>{a.question}</h1>
       {a.value !== undefined && a.value !== null && (
         <p className={s.number}>
-          {String(Number(a.value)) === String(a.value) ? show(Number(a.value)) : a.value} {a.unit}
+          {cell(a.value)} {a.unit}
         </p>
       )}
       <div className={s.tools}>
@@ -285,6 +300,13 @@ function Evidence({ answer: a, ask, suggest }: { answer: Receipt; ask?: Ask; sug
         <Button variant="secondary" onClick={() => suggest(a.question)}>
           Review wording
         </Button>
+        {bound && a.metric && a.value != null && (
+          <Brief
+            answer={a}
+            formatted={[cell(a.value), a.unit].filter(Boolean).join(" ")}
+            current={!!current}
+          />
+        )}
       </div>
       <div className={s.pair}>
         <section className={s.box}>
@@ -333,7 +355,7 @@ function Evidence({ answer: a, ask, suggest }: { answer: Receipt; ask?: Ask; sug
                 <small>{formatTimestamp(peer.time, "short")}</small>
               </div>
               <div>
-                {peer.value ?? "—"} {peer.unit}
+                {cell(peer.value)} {peer.unit}
               </div>
               <div className={peer.verdict === "equal" && peer.same_plan ? s.good : s.warn}>
                 {peer.verdict === "equal"
@@ -341,7 +363,15 @@ function Evidence({ answer: a, ask, suggest }: { answer: Receipt; ask?: Ask; sug
                   : peer.verdict === "different"
                     ? "Different value"
                     : "Unverified"}
-                <small>{peer.same_plan ? "Same plan" : "Check plan"}</small>
+                <small>
+                  {peer.same_plan
+                    ? "Same plan"
+                    : !peer.plan_id || !peer.definition_digest
+                      ? "Plan unavailable"
+                      : peer.definition_digest === a.definition_digest
+                        ? "Same definition · different plan"
+                        : "Different definition"}
+                </small>
               </div>
               <AnswerComparison previousId={peer.id} initialId={a.id} label={"Compare " + peer.surface} />
             </div>

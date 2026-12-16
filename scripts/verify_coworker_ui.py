@@ -33,6 +33,23 @@ def verify(page, url, screenshots):
         expect(schedules).to_be_visible()
         if screenshots:
             page.screenshot(path=screenshots / f"{slug}-receipt.png")
+        page.get_by_role("button", name="Draft brief").click()
+        page.get_by_label("Interpretation", exact=True).fill("Compare with schedule")
+        page.get_by_label("Next step", exact=True).fill("Review filters")
+        page.get_by_role("button", name="Present", exact=True).click()
+        deck = page.get_by_role("dialog")
+        expect(deck).to_contain_text(total)
+        deck.get_by_role("button", name="Next", exact=True).click()
+        expect(deck).to_contain_text("How it was measured")
+        deck.get_by_role("button", name="Next", exact=True).click()
+        expect(deck).to_contain_text("Schedule")
+        deck.get_by_role("button", name="Edit brief").click()
+        with page.expect_download() as download:
+            page.get_by_role("button", name="Download text").click()
+        content = download.value.path().read_text()
+        for item in (total, "Compare with schedule", "Review filters", "Receipt ", "Plan ", "Schedule receipt "):
+            assert item in content, item
+        page.get_by_role("button", name="Close brief").click()
         schedules.click()
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_text("Total", exact=True).first).to_be_visible()
@@ -50,7 +67,31 @@ def verify(page, url, screenshots):
         page.get_by_label("Proposed", exact=True).fill("Changed after preview")
         expect(submit).to_be_disabled()
         page.get_by_role("button", name="Metrics", exact=True).click()
-        print(f"{name} — verified receipt, schedule comparison and stale preview guard")
+        print(f"{name} — verified receipt, brief, schedule comparison and stale preview guard")
+
+
+def verify_refresh(page, screenshots):
+    """Optional PostgreSQL demo with two saved snapshots spanning the freight refresh."""
+    def choose(label, name):
+        page.get_by_label(label, exact=True).first.click()
+        page.get_by_role("option", name=name, exact=True).click()
+
+    page.get_by_role("button", name="Impact", exact=True).click()
+    choose("Connection", "Northwind · Refresh demo")
+    choose("Source entity", "Order")
+    choose("Saved paths", "Sum of freight · OrderDetail → Product → Category")
+    page.get_by_role("button", name="Simulate impact").click()
+    page.get_by_label("Compare against", exact=True).click(timeout=30000)
+    page.get_by_role("option").last.click()
+    page.get_by_role("button", name="Compare snapshots").click()
+    expect(page.get_by_text("Source -830 · After joins -2,155")).to_be_visible(timeout=30000)
+    if screenshots:
+        page.screenshot(path=screenshots / "northwind-snapshots.png")
+    page.get_by_role("button", name="Count each source once").click()
+    expect(page.get_by_text("Source -830 · After joins -830")).to_be_visible()
+    if screenshots:
+        page.screenshot(path=screenshots / "northwind-deduplicated.png")
+    print("Northwind — verified frozen comparison and order-level totals")
 
 
 if __name__ == "__main__":
@@ -58,6 +99,7 @@ if __name__ == "__main__":
     parser.add_argument("web_origin")
     parser.add_argument("--chromium")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--refresh-demo", action="store_true", help=verify_refresh.__doc__)
     args = parser.parse_args()
     parsed = urlsplit(args.web_origin)
     if parsed.hostname not in ("localhost", "127.0.0.1") or parsed.scheme != "http":
@@ -65,6 +107,9 @@ if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=args.chromium)
         try:
-            verify(browser.new_page(viewport={"width": 1440, "height": 950}), args.web_origin, args.screenshots)
+            page = browser.new_page(viewport={"width": 1440, "height": 950})
+            verify(page, args.web_origin, args.screenshots)
+            if args.refresh_demo:
+                verify_refresh(page, args.screenshots)
         finally:
             browser.close()

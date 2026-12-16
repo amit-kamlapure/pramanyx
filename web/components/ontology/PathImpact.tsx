@@ -257,17 +257,17 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
           <p style={subdued}>Encrypted match counts and measure totals for this path. No join keys or raw rows.</p>
           {result.versions.length>0 && <div className="flex flex-wrap items-center gap-2">
             <SelectField disabled={busy} aria-label="Saved snapshot" value={selected} onChange={e=>{setSelected(e.target.value);setCompare("");}}>
-              {result.versions.map(v=><option key={v.id} value={v.id}>{formatTimestamp(v.captured,"short")+" · "+v.id.slice(0,10)}</option>)}
+              {result.versions.map(v=><option key={v.id} value={v.id}>{formatTimestamp(v.captured)+" · "+v.id.slice(0,10)}</option>)}
             </SelectField>
             {result.versions.length>1 && <SelectField disabled={busy} aria-label="Compare against" value={compare||"live"}
               onChange={e=>setCompare(e.target.value==="live"?"":e.target.value)}>
               <option value="live">Live data</option>
-              {result.versions.filter(v=>v.id!==selected).map(v=><option key={v.id} value={v.id}>{formatTimestamp(v.captured,"short")+" · "+v.id.slice(0,10)}</option>)}
+              {result.versions.filter(v=>v.id!==selected).map(v=><option key={v.id} value={v.id}>{formatTimestamp(v.captured)+" · "+v.id.slice(0,10)}</option>)}
             </SelectField>}
             <Button size="xs" disabled={busy} onClick={()=>run("replay")}>{compare?"Compare snapshots":"Replay vs live"}</Button>
           </div>}
-          {result.snapshot && <div role="status"><small>Baseline {result.replayed?.slice(0,10)} · </small>
-            <strong>{result.compared?result.replayed?.slice(0,10)+" vs "+result.compared.slice(0,10):result.replayed===result.version?"Snapshot matches live":"Source distribution changed"}</strong>
+          {result.snapshot && <div role="status">
+            <strong>{result.compared?"Saved "+result.replayed?.slice(0,10)+" → "+result.compared.slice(0,10):result.replayed===result.version?"Snapshot matches live":"Source distribution changed"}</strong>
             <div>{different ? <>Source {delta(stages[0])} · After joins {delta(last)}</> :
               <>Saved {value(result.snapshot[path.length-1])} · Live {value(last)}</>}</div>
           </div>}
