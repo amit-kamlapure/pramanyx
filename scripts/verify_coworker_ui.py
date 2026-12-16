@@ -93,9 +93,13 @@ def verify_filters(page, screenshots):
         run = page.get_by_role("button", name="Run filtered metric")
         expect(run).to_be_disabled()
         entry = page.get_by_label("Filter value")
+        inspect = page.get_by_role("button", name="Inspect receipt")
+        if field == "ShipCountry":
+            entry.fill("USA")
+            run.click()
+            expect(inspect).to_be_visible(timeout=30000)
         entry.fill(value)
         run.click()
-        inspect = page.get_by_role("button", name="Inspect receipt")
         inspect.click(timeout=30000)
         evidence = page.locator("article:visible")
         expect(evidence.get_by_text(total, exact=True).first).to_be_visible()
@@ -103,6 +107,25 @@ def verify_filters(page, screenshots):
         expect(evidence.get_by_text("Same definition · different filters").first).to_be_visible()
         if screenshots:
             page.screenshot(path=screenshots / f"{field}-filter.png")
+        evidence.get_by_role("button", name="Compare Schedule").click()
+        if field == "ShipCountry":
+            expect(dialog).to_contain_text("Snapshot A lacks shipcountry")
+            expect(dialog.get_by_text("Reconciled change")).to_have_count(0)
+            dialog.get_by_role("button", name="Change A").click()
+            dialog.get_by_role("searchbox").fill("USA")
+            dialog.get_by_role("button").filter(has_text='ShipCountry = "USA"').first.click()
+            delta = "-11,573.2"
+        else:
+            delta = "-48"
+        effect = dialog.get_by_role("row").filter(has_text="Reconciled change")
+        expect(effect.get_by_role("cell").last).to_have_text(delta)
+        expect(dialog.get_by_role("row").filter(has_text="Filters").first.get_by_role("cell").last).to_have_text(delta)
+        dialog.get_by_text("How it adds up", exact=False).click()
+        runs = dialog.get_by_role("table", name="Counterfactual replays")
+        expect(runs.locator("tbody tr")).to_have_count(8)
+        dialog.get_by_role("button", name="Swap A and B").click()
+        expect(effect.get_by_role("cell").last).to_have_text(delta.replace("-", "+"))
+        dialog.get_by_role("button", name="Close").click()
         evidence.get_by_role("button", name="Draft brief").click()
         with page.expect_download() as download:
             page.get_by_role("button", name="Download text").click()

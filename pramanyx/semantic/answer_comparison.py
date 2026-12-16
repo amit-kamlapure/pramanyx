@@ -271,13 +271,14 @@ def _explanation(before, after):
         return f"A uses {calculation(before)}. B uses {calculation(after)}."
     reasons = []
     for label, fields in (
-        ("data sources", ("Connection", "Dataset", "Tables", "Joins")),
+        ("data sources", ("Connection", "Tables", "Joins")),
+        ("recorded schemas", ("Dataset",)),
         ("metrics", ("Metric", "Unit")),
         ("filters", ("Filters", "Additional filters")),
         ("time periods", ("Start", "End (exclusive)", "As of", "Window", "Period")),
         ("groupings", ("Group by", "Grain")),
         ("metric versions", ("Version", "Dependencies")),
-        ("ontology versions", ("Ontology",)),
+        ("ontology versions" if before["Ontology"] and after["Ontology"] else "ontology metadata", ("Ontology",)),
         ("row limits", ("Row limit",)),
     ):
         if any(before[key] != after[key] for key in fields):

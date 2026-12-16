@@ -76,8 +76,13 @@ def replay(owner, left, right, plans):
         queries = [parts(p["sql"], period=bool(p["cut"].get("start"))) for p in plans]
         needed = queries[0][3] | queries[1][3]
         types = [{n.lower(): t for n, t in source["fields"]} for source in sources]
-        if any(c not in types[0] or types[0][c] != types[1].get(c) for c in needed):
-            return None, "Both versions need the same types for all formula and filter columns."
+        missing = [f"Snapshot {side} lacks {', '.join(sorted(needed - fields.keys()))}."
+                   for side, fields in zip("AB", types) if needed - fields.keys()]
+        if missing:
+            return None, " ".join(missing) + " The difference is known, but its causes cannot be replayed."
+        changed = sorted(c for c in needed if types[0][c] != types[1][c])
+        if changed:
+            return None, "Column types differ for " + ", ".join(changed) + ". Attribution withheld."
         values = _run(sources, queries)
         if values is None:
             return None, "A counterfactual returned NULL. It cannot be treated as zero."
