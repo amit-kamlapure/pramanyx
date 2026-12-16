@@ -16110,6 +16110,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ontology/links/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Ontology Link
+         * @description Count the proposed join without writing a declaration or exposing individual keys.
+         */
+        post: operations["preview_ontology_link_ontology_links_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ontology/links/{relationship_id}": {
         parameters: {
             query?: never;
@@ -29411,6 +29431,29 @@ export interface components {
         _LinkName: {
             /** Name */
             name: string;
+        };
+        /** _LinkPreview */
+        _LinkPreview: {
+            /** Cardinality */
+            cardinality?: ("1:1" | "1:N" | "N:1" | "N:N") | null;
+            /** From Column */
+            from_column: string;
+            /** From Entity */
+            from_entity: string;
+            /** Measure */
+            measure?: string | null;
+            /** Name */
+            name: string;
+            /** Origin */
+            origin?: ("human" | "model") | null;
+            /** Provenance */
+            provenance?: string | null;
+            /** Reverse Name */
+            reverse_name?: string | null;
+            /** To Column */
+            to_column: string;
+            /** To Entity */
+            to_entity: string;
         };
         /** _Make */
         _Make: {
@@ -57521,6 +57564,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_ontology_link_ontology_links_preview_post: {
+        parameters: {
+            query?: {
+                connection_id?: string | null;
+                schema_name?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_LinkPreview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

@@ -288,6 +288,8 @@ def publish(conn: str, schema: str, *, by: str) -> dict:
     entries = draft_entries(conn, schema)
     if not entries:
         raise ReleaseRefused("the draft holds no change to publish")
+    from pramanyx.ontology.join_preview import check_release
+    verified = check_release(conn, schema, entries)
     ensure_first_release(conn, schema)
     before_id = current_id(conn, schema)
     for kind, target_id, drafted, _ in entries:
@@ -296,7 +298,9 @@ def publish(conn: str, schema: str, *, by: str) -> dict:
         else:
             publish_withdrawal(conn, schema, kind, target_id)  # type: ignore[arg-type]
         clear_draft_entry(conn, schema, kind, target_id)  # type: ignore[arg-type]
-    summary = [{"element": r["element"], "change": r["change"], "class": r["class"]} for r in rows]
+    summary = [{"element": r["element"], "change": r["change"], "class": r["class"],
+                **({"join_check": verified[r["target_id"]]} if r["kind"] == "link" and r["target_id"] in verified else {})}
+               for r in rows]
     made = _record(conn, schema, by=by, note=f"{len(rows)} change{'s' if len(rows) != 1 else ''} published",
                    changes=summary)
     restated = _restate(conn, rows, before_id, made["id"], by)

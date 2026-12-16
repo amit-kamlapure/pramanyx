@@ -511,6 +511,7 @@ export async function getDomains(): Promise<{ org: string; default: string; doma
 }
 
 async function detailOf(res: Response): Promise<string> {
+  if (res.status === 428) return "Approval required. Nothing changed. Try again to review the request.";
   const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
   return typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`;
 }
@@ -789,6 +790,28 @@ export async function deleteEntity(connectionId: string, entityId: string, schem
 
 /** ON-7 — declare a link between two types. Both columns must exist, the name must be free, and each side is
  *  counted before anything is written; the compiler follows it exactly as a found link — measured, not N:N. */
+export interface JoinPreview {
+  totals: { column: string; before: number | null; after: number | null; lost: number | null; added: number | null } | null;
+  rows: number; nulls: number; orphans: number; duplicates: number; extra: number; joined: number;
+  targets: number; target_nulls: number; target_duplicates: number; cardinality: string; blocked: string;
+}
+
+export async function previewLink(connectionId: string, spec: DeclaredLinkSpec & { measure?: string }, schemaName?: string): Promise<JoinPreview> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(`${getApiBase()}/ontology/links/preview?${scope(connectionId, schemaName)}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(spec), signal: controller.signal });
+    if (!res.ok) throw new Error(await detailOf(res));
+    return await res.json();
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("Preview timed out. Check the connection and try again.");
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function declareLink(connectionId: string, spec: DeclaredLinkSpec, schemaName?: string): Promise<void> {
   const res = await fetch(`${getApiBase()}/ontology/links?${scope(connectionId, schemaName)}`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(spec) });

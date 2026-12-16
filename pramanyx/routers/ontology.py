@@ -166,6 +166,10 @@ class _DeclaredLink(BaseModel):
     provenance: Optional[str] = Field(default=None, max_length=200)
 
 
+class _LinkPreview(_DeclaredLink):
+    measure: Optional[str] = Field(default=None, max_length=256)
+
+
 class _DeclaredPromise(BaseModel):
     """ON-9 — what the business promises about reaching a stage: within N calendar days of the previous stage, within N
     hours of its moment, or by a deadline property of the object that carries it (`grain`, reached from it through
@@ -2465,6 +2469,24 @@ def delete_declared_entity(
         _refuse_if_depended(connection_id, effective, "entity", entity_id)
     remove(connection_id, effective, "entity", entity_id)
     return {"removed": True, "entity": entity_id}
+
+
+@router.post("/ontology/links/preview", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
+def preview_ontology_link(body: _LinkPreview, connection_id: str = BUILTIN_ID,
+                          schema_name: Optional[str] = Query(default=None)) -> dict:
+    """Count the proposed join without writing a declaration or exposing individual keys."""
+    from pramanyx.ontology.declared import link_fields, link_spec_problem
+    from pramanyx.ontology.join_preview import Unmeasured, preview
+    spec = body.model_dump(exclude_none=True)
+    problem = link_spec_problem(spec)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    try:
+        fields = link_fields(spec)
+        fields["measure"] = body.measure
+        return preview(connection_id, _served_scope(connection_id, schema_name), fields)
+    except Unmeasured as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/ontology/links", dependencies=[gate(Capability.ONTOLOGY_EDIT)])

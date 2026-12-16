@@ -39,6 +39,8 @@ import {
   confirmProposals,
   declareDisplayProperty, setEntityKey,
   declareLink,
+  previewLink,
+  type JoinPreview,
   declareProcess,
   declareRule,
   deleteEntity,
@@ -2109,11 +2111,35 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
   const ready = !!target && /^[a-z][a-z0-9_]{0,79}$/.test(name.trim()) && !!fromColumn.trim() && !!toColumn.trim();
   const row = others.find((t) => t.object_type === target);
   const already = detail.links.filter((l) => l.to === target || l.to_type === row?.id);
+  const [check, setCheck] = useState<{ key: string; result: JoinPreview } | null>(null);
+  const [measuring, setMeasuring] = useState(false);
+  const spec: DeclaredLinkSpec = { from_entity: detail.id, to_entity: row?.id ?? target, name: name.trim(),
+    from_column: fromColumn.trim(), to_column: toColumn.trim() };
+  const [measure, setMeasure] = useState("");
+  const columns = new Set(ownColumns(detail));
+  const amounts = detail.properties.filter(p => columns.has(p.name) &&
+    /^(?:U?(?:BIG|SMALL|TINY|HUGE)?INT|DECIMAL|NUMERIC|REAL|DOUBLE|FLOAT|NUMBER)/i.test(p.data_type));
+  const key = JSON.stringify([connectionId, schema, spec.from_entity, spec.to_entity, spec.from_column, spec.to_column, measure]);
+  const simulation = check?.key === key ? check.result : null;
+  const totals = simulation?.totals;
+  const amountText = (v: number | null) => v == null ? "No value" : Number(v).toLocaleString(undefined, { maximumFractionDigits: 6 });
+  useEffect(() => { setCheck(null); setProblem(""); }, [key]);
+  const simulate = async () => {
+    setMeasuring(true);
+    setCheck(null);
+    setProblem("");
+    try {
+      const result = await previewLink(connectionId, { ...spec, name: "preview", measure: measure || undefined }, schema);
+      setCheck({ key, result });
+    } catch (e) {
+      setProblem(errorText(e));
+    } finally {
+      setMeasuring(false);
+    }
+  };
   const declare = async () => {
     setBusy(true);
     setProblem("");
-    const spec: DeclaredLinkSpec = { from_entity: detail.id, to_entity: row?.id ?? target, name: name.trim(),
-      from_column: fromColumn.trim(), to_column: toColumn.trim() };
     try {
       await declareLink(connectionId, spec, schema);
       savedToDraft("New link");
@@ -2164,7 +2190,7 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
       </div>
       {suggested && (
         <p className="aug-fs-xs" style={{ margin: 0, color: "var(--t3)" }} data-testid="link-suggested">
-          Suggested from the column names. Both sides are counted on the data when you save.
+          Suggested from column names. Preview before saving.
         </p>
       )}
       <Field label={`In words: one ${detail.display_name} is … one ${row?.display_name ?? "of them"}`}
@@ -2177,7 +2203,32 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
           for when it means something else.
         </p>
       )}
-      <FormFoot busy={busy} ready={ready} onSave={() => void declare()} onCancel={onCancel} problem={problem} />
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        {amounts.length > 0 && <SelectField aria-label="Measure to check" value={measure}
+          style={{ flex: 1, minWidth: 155 }} onChange={e => setMeasure(e.target.value)}>
+          <option value="">Row counts only</option>
+          {amounts.map(p => <option key={p.name} value={p.name}>Sum of {p.name}</option>)}
+        </SelectField>}
+        <Button variant="outline" size="xs" disabled={!target || !fromColumn.trim() || !toColumn.trim() || busy || measuring}
+          onClick={() => void simulate()}>{measuring ? "Counting…" : "Preview join"}</Button>
+      </div>
+      {simulation && <section role="status" aria-label="Join preview" className="aug-fs-sm"
+        style={{ display: "grid", gap: 5, padding: 12, borderRadius: 8, background: "var(--bg-2)" }}>
+        <strong>{simulation.cardinality} · {formatCount(simulation.rows)} source rows → {formatCount(simulation.joined)} inner join rows</strong>
+        {totals && <>
+          <strong>Sum of {totals.column} · {amountText(totals.before)} → {amountText(totals.after)}</strong>
+          <span>Repeated · {amountText(totals.added)} &nbsp; Dropped · {amountText(totals.lost)}</span>
+        </>}
+        <span>{formatCount(simulation.extra)} extra rows from repeated matches · {formatCount(simulation.orphans)} unmatched rows · {formatCount(simulation.nulls)} null keys</span>
+        {simulation.blocked ? <strong style={{ color: "var(--red5)" }}>{simulation.blocked}</strong>
+          : (simulation.extra > 0 || simulation.orphans + simulation.nulls > 0) &&
+            <strong style={{ color: "var(--amb4)" }}>This join {simulation.extra ? "repeats" : "drops"}{simulation.extra && simulation.orphans + simulation.nulls ? " and drops" : ""} source rows. Review totals before publishing.</strong>}
+        <details><summary>Key counts</summary>
+          <p>{detail.display_name} · {formatCount(simulation.duplicates)} rows beyond the first per non-null key</p>
+          <p>{row?.display_name} · {formatCount(simulation.target_duplicates)} rows beyond the first per non-null key · {formatCount(simulation.target_nulls)} nulls in {formatCount(simulation.targets)} rows</p>
+        </details>
+      </section>}
+      <FormFoot busy={busy} ready={ready && !measuring && !!simulation && !simulation.blocked} onSave={() => void declare()} onCancel={onCancel} problem={problem} />
     </div>
   );
 }

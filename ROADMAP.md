@@ -189,6 +189,21 @@ through free-text prompts or arbitrary SQL, and reconciliation with provider del
    Report interactions or unavailable snapshots explicitly. Offer a preview of affected schedules
    before updating any of them. Reconcile prior deliveries before sending corrections.
 
+#### Relationship preview in the local demo
+
+Open Ontology → Connection → Fixture DB → New → Link. Choose DailyRevenue,
+enter a verb and select Sum of amount. Preview each pair before saving.
+
+| Source → target | What to check |
+|---|---|
+| customer_id → Customer.customer_id | All 72,000 rows and the original total survive. |
+| date → Kpi.date | Six matches per row produce 432,000 rows. The preview shows repeated amount and blocks saving. |
+| date → Event.start_date | Only 2,400 rows match. The preview separates the dropped amount from repeated values. |
+
+The preview measures an inner join on live data. Publication checks the keys again.
+The sum is optional and stays out of the release record. Replaying dependent
+metric plans on frozen inputs remains open.
+
 #### Competitive release checks
 
 | Reference capability | What Pramanyx should demonstrate before making the claim |
