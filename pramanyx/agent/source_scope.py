@@ -140,7 +140,14 @@ def said(question: str, connection_id: str) -> str:
                     connection_id)
     except Exception:  # noqa: BLE001
         here = connection_id
-    names = " and ".join(u.said for u in found)
-    return (f"{names} can't be reached from here: " + "; ".join(u.why(here) for u in found)
-            + f". Two sources are never read in one answer, so this is not answered as a comparison. Ask it about {here} "
-            f"alone here, and ask the {names} part from where {names} is open.")
+    # Prefer the full name in the refusal when a shared alias only occurred
+    # inside it. This is display-only. Every detected conflict still blocks.
+    mentions = list(dict.fromkeys(u.said for u in found))
+    distinct = [name for name in mentions if _named(question, name, current=frozenset(
+        "".join(_tokens(other)) for other in [here, *mentions] if len(_tokens(other)) > len(_tokens(name))
+    ))]
+    names = " and ".join(distinct or mentions)
+    spaces = list(dict.fromkeys(w for u in found if u.said in distinct for w in u.workspaces))
+    where = f" in {', '.join(spaces)}" if spaces else ""
+    return (f"{names} can't be reached from here. This question reads {here} only and was not answered as a comparison. "
+            f"Open the other source{where} and ask separately.")

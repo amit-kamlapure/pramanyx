@@ -6,7 +6,7 @@ Only runs read queries and records answer receipts. Does not publish or dispatch
 """
 import argparse
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -160,12 +160,28 @@ def verify_refresh(page, screenshots):
     print("Northwind — verified frozen comparison and order-level totals")
 
 
+def verify_scope(page, url, screenshots, connection):
+    """Use the refresh demo name to check both parts of the shared-prefix refusal."""
+    page.goto(url.rstrip("/") + "/?" + urlencode({"tab": "chat", "conn": connection}))
+    expect(page.get_by_text("Northwind Retail", exact=True).first).to_be_visible()
+    question = page.get_by_label("Your question", exact=True)
+    question.fill("Compare orders for Northwind Retail vs Northwind · Refresh demo.")
+    question.press("Enter")
+    refusal = page.get_by_text("Northwind · Refresh demo can't be reached from here.", exact=False)
+    expect(refusal.first).to_be_visible()
+    expect(page.get_by_text("Northwind and Northwind", exact=False)).to_have_count(0)
+    if screenshots:
+        page.screenshot(path=screenshots / "northwind-scope.png")
+    print("Northwind — verified the distinct second source was refused")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("web_origin")
     parser.add_argument("--chromium")
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--refresh-demo", action="store_true", help=verify_refresh.__doc__)
+    parser.add_argument("--northwind-id", help="Also ask about the separate refresh demo in Chat from this retail connection")
     args = parser.parse_args()
     parsed = urlsplit(args.web_origin)
     if parsed.hostname not in ("localhost", "127.0.0.1") or parsed.scheme != "http":
@@ -178,5 +194,7 @@ if __name__ == "__main__":
             verify_filters(page, args.screenshots)
             if args.refresh_demo:
                 verify_refresh(page, args.screenshots)
+                if args.northwind_id:
+                    verify_scope(page, args.web_origin, args.screenshots, args.northwind_id)
         finally:
             browser.close()
