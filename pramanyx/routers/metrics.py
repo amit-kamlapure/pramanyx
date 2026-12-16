@@ -1178,6 +1178,89 @@ def restore_metric_version(name: str, version: int, req: _RestoreRequest):
     return out
 
 
+
+class AgentProtection(BaseModel):
+    receipt: str
+    agent_id: str
+    question: str
+
+
+@router.post("/answer-assurance/agent", dependencies=[gate(Capability.METRICS_DEFINE)])
+def link_answer_agent(connection_id: str, req: AgentProtection):
+    from pramanyx import govern
+    from pramanyx.semantic.assurance import link_agent
+    govern.guard("metric.define", connection_id)
+    if len(req.question) > 500:
+        raise HTTPException(422, "Use a question of up to 500 characters.")
+    return link_agent(connection_id, req.receipt, req.agent_id, req.question)
+
+
+class AnswerProtection(BaseModel):
+    receipt: str
+    removal_reason: Optional[str] = None
+
+
+class AnswerRevision(BaseModel):
+    receipt: str
+    digest: str
+    label: str
+    measure: str
+    save: bool = False
+
+
+@router.get("/answer-assurance")
+def answer_protections(connection_id: str):
+    from pramanyx.semantic.assurance import dashboard
+    return dashboard(connection_id)
+
+
+@router.post("/answer-assurance/protect", dependencies=[gate(Capability.METRICS_DEFINE)])
+def protect_answer(connection_id: str, req: AnswerProtection):
+    from pramanyx import govern
+    from pramanyx.semantic.assurance import protect, retire
+    govern.guard("metric.define", connection_id)
+    if req.removal_reason is not None:
+        return retire(connection_id, req.receipt, req.removal_reason)
+    return protect(connection_id, req.receipt)
+
+
+@router.post("/answer-assurance/replay", dependencies=[gate(Capability.METRICS_DEFINE)])
+def replay_answers(connection_id: str):
+    from pramanyx.semantic.assurance import check
+    return check(connection_id, "Manual replay")
+
+
+@router.post("/answer-assurance/revision", dependencies=[gate(Capability.METRICS_DEFINE)])
+def check_answer_revision(connection_id: str, req: AnswerRevision):
+    """A preflight never grants a pass. Saving takes the ordinary metric edit path under the registry lock."""
+    from pramanyx.ontology.edit_lock import exclusive
+    from pramanyx.semantic.assurance import check, dashboard
+    from pramanyx.semantic.execution_plan import definition_digest
+    with exclusive("answer-assurance", "registry"):
+        item = next((i for i in dashboard(connection_id)["items"] if i["id"] == req.receipt), None)
+        if not item:
+            raise HTTPException(404, "Protected question unavailable.")
+        metric = definition_at(item["metric"], connection_id, item["dataset"])
+        if not metric or metric.status != "approved" or req.digest != definition_digest(metric):
+            raise HTTPException(409, "The definition changed. Refresh before reviewing it again.")
+        if not metric.source or not metric.measure or not req.label.strip() or not req.measure.strip():
+            raise HTTPException(422, "Select a structured measure and provide its label and aggregate.")
+        if len(req.measure) > 500 or len(req.label) > 200:
+            raise HTTPException(422, "Shorten the measure or label.")
+        from pramanyx.semantic.metric_time import TIME_FIELDS
+        edit = MetricRequest(**{**metric.model_dump(exclude=set(TIME_FIELDS)),
+                                "measure": req.measure.strip(), "label": req.label.strip()})
+        _compose_structured(edit)
+        status = "proposed" if edit.sql.strip() != metric.sql.strip() else metric.status
+        candidate = metric.model_copy(update={"measure": edit.measure, "sql": edit.sql, "label": edit.label,
+                                              "status": status})
+        if req.save:
+            update_metric(metric.name, edit, schema=item["dataset"])
+            return {"saved": True}
+        return check(connection_id, "Preview", candidate=candidate, name=metric.name,
+                     dataset=item["dataset"], record=False)
+
+
 class _StructureRequest(BaseModel):
     apply: bool = False
     names: list[str] = []

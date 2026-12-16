@@ -19,6 +19,7 @@ import { PathImpact } from "@/components/ontology/PathImpact";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
 import { Find, type Destination } from "./find";
+import { Assurance } from "./assurance";
 import { Answers, Measures } from "./answers";
 import { Knowledge, type Proposal } from "./knowledge";
 import { Review } from "./review";
@@ -102,7 +103,7 @@ function Impact({ conn }: { conn: Connection }) {
   );
 }
 
-const tabs = ["Areas", "Answers", "Metrics", "Knowledge", "Review", "Impact"] as const;
+const tabs = ["Areas", "Answers", "Metrics", "Knowledge", "Review", "Impact", "Assurance"] as const;
 type Tab = (typeof tabs)[number];
 
 export default function Intelligence({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -311,7 +312,13 @@ function Centre({
           .filter((t) => t !== "Areas" && seen.has(t))
           .map((t) => (
             <div key={t + id} hidden={tab !== t} className={s.body}>
-              {t === "Impact" ? (
+              {t === "Assurance" ? (
+                tab === t && <Assurance conn={id} inspect={(r) => {
+                  revisit(n => n + 1);
+                  inspect(r);
+                  show("Answers");
+                }} />
+              ) : t === "Impact" ? (
                 <Impact conn={conn} />
               ) : t === "Answers" ? (
                 <Answers

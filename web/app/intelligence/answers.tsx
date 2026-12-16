@@ -1,3 +1,4 @@
+import { Protect } from "./assurance";
 import { Brief } from "./brief";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -425,6 +426,7 @@ function Evidence({ answer: a, ask, suggest }: { answer: Receipt; ask?: Ask; sug
       )}
       <div className={s.tools}>
         <AnswerComparison initialId={a.id} />
+        {current && bound && a.source_version && a.value != null && <Protect key={a.id} answer={a} />}
         {ask && (
           <Button
             variant="secondary"

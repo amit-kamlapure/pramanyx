@@ -247,3 +247,25 @@
 .find::backdrop {
   background: color-mix(in srgb, var(--bg-0) 68%, transparent);
 }
+.checks {
+  display: grid;
+  gap: 16px;
+  max-width: 1050px;
+}
+.checkRow {
+  display: grid;
+  grid-template-columns: minmax(180px, 2.4fr) repeat(3, minmax(70px, 1fr));
+  gap: 12px;
+  padding: 14px 0 4px;
+  margin-top: 12px;
+  border-top: 1px solid var(--b1);
+  font-variant-numeric: tabular-nums;
+}
+.checkRow > div:not(:first-child) { text-align: right; }
+.checks details { margin-top: 6px; }
+.checks code { display: block; padding: 8px 0; }
+@media (max-width: 940px) {
+  .checkRow { grid-template-columns: repeat(3, 1fr); }
+  .checkRow > div:first-child { grid-column: 1 / -1; }
+  .checkRow > div:not(:first-child) { text-align: left; }
+}

@@ -14,6 +14,7 @@ from typing import Optional
 from pramanyx.db.migrations import Migration, add_column_if_missing, run_migrations
 from pramanyx.db.sqlite_util import resolve_db_path, tune
 from pramanyx.custom_agents.models import UserAgent
+from pramanyx.ontology.edit_lock import assurance_write
 
 logger = logging.getLogger(__name__)
 
@@ -355,6 +356,7 @@ class RevisionConflict(Exception):
         self.current = current
 
 
+@assurance_write
 def update_agent(agent_id: str, *, expected_rev: Optional[str] = None, **fields) -> Optional[UserAgent]:
     """Patch the provided fields (subset of ``_PATCHABLE``); returns the updated
     agent, or None when it doesn't exist.
@@ -382,6 +384,8 @@ def update_agent(agent_id: str, *, expected_rev: Optional[str] = None, **fields)
         # single entry with no predecessor — a history that cannot be read as a change.
         before = get_agent(agent_id)
         if before is not None:
+            from pramanyx.semantic.assurance import check_agent
+            check_agent(before, before.model_copy(update=updates))
             from pramanyx.custom_agents.revisions import ensure_baseline
             ensure_baseline(before)
         sets, params = [], []

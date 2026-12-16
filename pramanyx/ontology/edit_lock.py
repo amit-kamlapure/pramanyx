@@ -42,6 +42,15 @@ def exclusive(conn, schema):
             held.remove(path)
 
 
+def assurance_write(fn):
+    """Serialize protected answer enrolment with candidate checks and the eventual write."""
+    @wraps(fn)
+    def locked(*args, **kwargs):
+        with exclusive("answer-assurance", "registry"):
+            return fn(*args, **kwargs)
+    return locked
+
+
 def serialized_edit(fn):
     @wraps(fn)
     def locked(conn, schema, *args, **kwargs):

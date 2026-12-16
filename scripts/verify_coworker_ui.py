@@ -2,7 +2,7 @@
 
 Run against a local web server configured with the demo backend. Requires Playwright
 with Chromium and existing scheduled receipts for both approved demo metrics.
-Only runs read queries and records answer receipts. Does not publish or dispatch.
+The optional --assurance check attempts rejected metric edits. Use disposable demos only.
 """
 import argparse
 from pathlib import Path
@@ -160,6 +160,49 @@ def verify_refresh(page, screenshots):
     print("Northwind — verified frozen comparison and order-level totals")
 
 
+def verify_assurance(page, screenshots):
+    """Requires two theLook and three Northwind protections in an isolated demo."""
+    def button(text):
+        return page.get_by_role("button", name=text, exact=True)
+
+    button("Assurance").click()
+    for connection, original, candidate, count, before, after in [
+        ("Fixture DB (demo)", "COUNT(*)", "COUNT(DISTINCT user_id)", 2, "60", "10"),
+        ("Northwind Retail", "SUM(Freight)", "SUM(Freight * 2)", 3, "64,942.69", "129,885.38"),
+    ]:
+        page.get_by_label("Connection", exact=True).click()
+        page.get_by_role("option", name=connection, exact=True).click()
+        measure = page.get_by_label("Measure", exact=True)
+        expect(measure).to_have_value(original)
+        button("Replay all").click()
+        expect(page.get_by_text("Replay complete", exact=True)).to_be_visible()
+        results = page.get_by_role("region", name="Replay results").filter(visible=True)
+        expect(results).to_contain_text(f"Passed · {count} of {count}")
+        expect(results).to_contain_text("Manual replay")
+        expect(results.get_by_text(before, exact=True)).to_have_count(2)
+        measure.fill(candidate)
+        button("Preview impact").click()
+        expect(results).to_contain_text(f"Blocked · {count} of {count}")
+        expect(results.get_by_text(after, exact=True)).to_be_visible()
+        # Submit the unsafe edit through the ordinary save path. Only run this
+        # opt-in check on disposable data, after a verified blocking preview.
+        button("Check and save").click()
+        expect(page.get_by_role("alert").filter(has_text="Release blocked")).to_be_visible()
+        expect(results).to_contain_text("Metric save")
+        expect(results).to_contain_text(f"Blocked · {count} of {count}")
+        if screenshots:
+            page.screenshot(path=screenshots / f"blocked-{count}.png")
+        button("Answers").click()
+        button("Assurance").click()
+        expect(measure).to_have_value(original)
+        expect(results.get_by_text(after, exact=True)).to_be_visible()
+        measure.fill("SUM(missing_column)")
+        button("Preview impact").click()
+        expect(results).to_contain_text(f"Blocked · {count} of {count}")
+        expect(results.get_by_text(after, exact=True)).to_have_count(0)
+        print(f"{connection} — replayed, blocked unsafe save, preserved approval and refused missing inputs")
+
+
 def verify_mobile(page, screenshots):
     """Check the isolated Inventory area at phone width, then restore desktop."""
     desktop = page.viewport_size
@@ -205,6 +248,7 @@ if __name__ == "__main__":
     parser.add_argument("web_origin")
     parser.add_argument("--chromium")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--assurance", action="store_true", help=verify_assurance.__doc__)
     parser.add_argument("--mobile", action="store_true", help=verify_mobile.__doc__)
     parser.add_argument("--refresh-demo", action="store_true", help=verify_refresh.__doc__)
     parser.add_argument("--northwind-id", help="Also ask about the separate refresh demo in Chat from this retail connection")
@@ -218,6 +262,8 @@ if __name__ == "__main__":
             page = browser.new_page(viewport={"width": 1440, "height": 950})
             verify(page, args.web_origin, args.screenshots)
             verify_filters(page, args.screenshots)
+            if args.assurance:
+                verify_assurance(page, args.screenshots)
             if args.mobile:
                 verify_mobile(page, args.screenshots)
             if args.refresh_demo:

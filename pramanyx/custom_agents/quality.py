@@ -261,6 +261,15 @@ def _frame_on_production_path(agent: UserAgent):
 
 # ── The evaluation ────────────────────────────────────────────────────────────
 
+def frame_protected_question(agent: UserAgent, question: str) -> str:
+    """Frame against the in-memory candidate. Execution is restricted to the sealed snapshot."""
+    token = activate_agent(agent)
+    try:
+        return _frame_on_production_path(agent)(question, "")
+    finally:
+        release_agent(token)
+
+
 def evaluate_agent(agent: UserAgent, db=None,
                    generate: Optional[Callable[[str, str], str]] = None) -> dict:
     """Run the agent's golden suite; stamp + return the result.

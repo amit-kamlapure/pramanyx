@@ -28,6 +28,8 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, model_validator
 
+from pramanyx.ontology.edit_lock import assurance_write
+
 logger = logging.getLogger(__name__)
 
 # ── The two layers (IN, the overlay) ─────────────────────────────────────────
@@ -906,11 +908,15 @@ def _same_definition(m: dict, name: str, connection_id: str, schema_name: Option
     return not want or same_dataset(home_schema(m), want)
 
 
+@assurance_write
 def move_metric(name: str, connection_id: str, schema_name: Optional[str],
                 metric: MetricDefinition) -> None:
     """Replace one definition with ``metric`` in one write — a rename, or a move to another dataset
     (promoting it to every dataset of the connection is one). The old key goes in the same write
     the new one lands in, so nothing reads both or neither."""
+    from pramanyx.semantic.assurance import check
+    check(connection_id, "Metric move", name=name, dataset=schema_name, removed=True, enforce=True)
+    check(metric.connection, "Metric move", candidate=metric, name=metric.name, dataset=home_schema(metric), enforce=True)
     with _WRITE_LOCK:
         inst = materialize()
         seed = _read_rows(_seed_path())
@@ -983,6 +989,7 @@ def is_dismissed(dismissed: list[dict], connection_id: str, schema_name: Optiona
     return False
 
 
+@assurance_write
 def save_metric(metric: MetricDefinition, path: Path | None = None) -> None:
     """Upsert a metric by (connection, name).
 
@@ -995,6 +1002,8 @@ def save_metric(metric: MetricDefinition, path: Path | None = None) -> None:
         _upsert(raw, metric.model_dump())
         _save_raw(raw, path)
         return
+    from pramanyx.semantic.assurance import check
+    check(metric.connection, "Metric save", candidate=metric, name=metric.name, dataset=home_schema(metric), enforce=True)
     with _WRITE_LOCK:
         inst = materialize()
         k = _key(metric.model_dump())
@@ -1068,6 +1077,7 @@ def _upsert(rows: list[dict], dump: dict) -> None:
     rows.append(dump)
 
 
+@assurance_write
 def delete_metric(name: str, sql: str | None = None, path: Path | None = None,
                   connection_id: str | None = None, schema_name: str | None = None) -> bool:
     """Remove a metric by name. Returns True if anything was deleted.
@@ -1108,6 +1118,10 @@ def delete_metric(name: str, sql: str | None = None, path: Path | None = None,
         keys = {_key(m) for m in _merge(seed, inst) if _target(m)}
         if not keys:
             return False
+        from pramanyx.semantic.assurance import check
+        for target in _merge(seed, inst):
+            if _target(target):
+                check(_conn_of(target), "Metric removal", name=name, dataset=home_schema(target), removed=True, enforce=True)
         owners = {_conn_of(m) for m in _merge(seed, inst) if _target(m)}
         for k in keys:
             if not inst.owns(k):

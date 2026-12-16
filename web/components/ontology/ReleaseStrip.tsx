@@ -113,7 +113,7 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
 
-  const [simulation, setSimulation] = useState<{ review: string; token?: string; impacts: Record<string, LinkImpact> }>();
+  const [simulation, setSimulation] = useState<{ review: string; token?: string; answers?: number; impacts: Record<string, LinkImpact> }>();
   const [accepted, setAccepted] = useState(false);
   const request = React.useRef(0);
   const read = useCallback(() => {
@@ -164,7 +164,7 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
     try {
       const checked = await prepareRelease(connectionId, schema, state.review_id);
       if (id !== request.current) return;
-      setSimulation({ review: state.review_id, token: checked?.impact_review, impacts: checked?.impacts || {} });
+      setSimulation({ review: state.review_id, token: checked?.impact_review, answers: checked?.answers_checked, impacts: checked?.impacts || {} });
       read();
     } catch (e) {
       setSimulation(undefined);
@@ -240,7 +240,7 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
             <Button size="xs" variant="outline" onClick={() => { setOpen(false); read(); }}>Verify again</Button>
           </div>)}
           {!error && integrity?.matched !== false && checkpoint?.phase === "prepared" && <p role="status" className="aug-fs-xs">
-            Checks passed {formatTimestamp(checkpoint.at, "short")}{checkpoint.by && ` · ${checkpoint.by}`}. Publishing checks again.
+            Checks passed {formatTimestamp(checkpoint.at, "short")}{checkpoint.by && ` · ${checkpoint.by}`}. {simulation && simulation.review === state.review_id && !!simulation.answers && <>{formatCount(simulation.answers)} protected answers passed. </>}Publishing checks again.
           </p>}
           {open && simulation && simulation.review === state.review_id &&
             Object.entries(simulation.impacts).map(([name, impact]) =>
