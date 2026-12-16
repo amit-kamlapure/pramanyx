@@ -86,7 +86,7 @@ def measure(db, graph, fields):
             "target_duplicates": target_duplicates, "cardinality": label, "blocked": reason}
 
 
-def preview(connection, schema, fields):
+def preview(connection, schema, fields, *, simulate=False):
     from pramanyx.db.connection import open_connection_for_with_schema
     from pramanyx.ontology.overrides import viewing
     from pramanyx.ontology.store import load_latest_ontology
@@ -97,12 +97,16 @@ def preview(connection, schema, fields):
         raise Unmeasured("Build this dataset's ontology before checking links.")
     db = open_connection_for_with_schema(connection, schema)
     try:
-        return measure(db, graph, fields)
+        result = measure(db, graph, fields)
+        if simulate:
+            from pramanyx.ontology.link_impact import simulate_link
+            result["impact"] = simulate_link(connection, schema, db, graph, fields, result)
+        return result
     finally:
         db.close()
 
 
-def check_release(connection, schema, entries):
+def check_release(connection, schema, entries, *, simulate=False):
     from pramanyx.ontology.release import ReleaseRefused
 
     checked = {}
@@ -110,7 +114,7 @@ def check_release(connection, schema, entries):
         if kind != "link" or not draft or not draft.fields.get("declared") or draft.fields.get("withdrawn"):
             continue
         try:
-            outcome = preview(connection, schema, draft.fields)
+            outcome = preview(connection, schema, draft.fields, simulate=simulate)
         except Exception as exc:
             raise ReleaseRefused(f"Cannot verify {target}. Check the keys and source access before publishing.") from exc
         if outcome["blocked"]:

@@ -1082,7 +1082,8 @@ def runs(automation_id: str, limit: int = 50):
     # versions were kept, or one whose version could not be kept — its own route says which).
     from pramanyx.automations.store import get_run_stamps
     stamps = get_run_stamps([r.id for r in rows])
-    return {"runs": [{**r.model_dump(), "version": (stamps.get(r.id) or {}).get("version")}
+    return {"runs": [{**r.model_dump(), "version": (stamps.get(r.id) or {}).get("version"),
+                      "trigger_via": ((stamps.get(r.id) or {}).get("trigger") or {}).get("via")}
                      for r in rows]}
 
 

@@ -1,7 +1,7 @@
-"""Private, bounded DuckDB source versions for governed counterfactual reads.
+"""Private, bounded local source versions for governed counterfactual reads.
 
-Only the local operator may pin. The answer and archive read one MATERIALIZED
-relation in one statement. Nothing from that relation travels in QueryResult.
+Only the local operator may pin. DuckDB materializes one relation, SQLite uses
+one read transaction. No source rows travel in QueryResult.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def permitted(connection, projection):
 @contextmanager
 def pin(plan):
     """Arm just the exact governed statement, never its guard probes or a retry."""
-    sink = {"reason": "This read did not execute on the local DuckDB snapshot path."} if plan else {}
+    sink = {"reason": "No source version was captured for this read."} if plan else {}
     token = _ACTIVE.set((plan, sink) if plan else None)
     try:
         yield sink
@@ -114,7 +114,7 @@ def parts(sql, *, period=False):
             or len(list(q.find_all(exp.Select))) != 1 or len(list(q.find_all(exp.Table))) != 1
             or q.find(exp.Subquery) or q.find(exp.TableAlias) and q.find(exp.TableAlias).columns):
         raise ValueError("Expected one named table")
-    measure = q.expressions[0].unalias()
+    measure = q.expressions[0].unalias().unnest()
     where = q.args.get("where")
     if not isinstance(measure, (exp.Sum, exp.Count, exp.Min, exp.Max, exp.Avg)):
         raise ValueError("Unsupported aggregate")
@@ -146,6 +146,88 @@ def parts(sql, *, period=False):
     original = sql[:start] + replacement + sql[end:]
     return (table.sql("duckdb"), measure.sql("duckdb"), where.sql("duckdb") if where else "",
             {c.name.lower() for c in q.find_all(exp.Column)}, original)
+
+
+def sqlite_pinned(conn, connection, statement, query_id, limit):
+    """Read a guarded scalar and its bounded projection in one SQLite read transaction."""
+    active = _ACTIVE.get()
+    if not active or conn is None or conn.in_transaction:
+        return None
+    plan, sink = active
+    from pramanyx.sql.user_errors import without_stamp
+    if without_stamp(statement).strip().rstrip(";") != plan.sql or not local_only():
+        return None
+    sink.clear()
+    try:
+        from pramanyx.db.connection import security_pre
+        if plan.explain()["connection_id"] != connection:
+            sink["reason"] = "Access rules prevent source capture."
+            return None
+        relation, _, _, required, _ = parts(plan.sql)
+        import sqlglot
+        table = sqlglot.parse_one("SELECT * FROM " + relation, read="sqlite").find(sqlglot.exp.Table)
+        if table.db.lower() not in ("", "main"):
+            raise ValueError("Not a local table")
+        # Only measure inputs and integer identifiers. Do not retain unrelated text.
+        conn.execute("BEGIN")
+        try:
+            meta = conn.execute(f'PRAGMA main.table_info("{table.name}")').fetchall()
+            names = [n for _, n, t, _, _, pk in meta if _NAME.fullmatch(n) and
+                     (n.lower() in required or ("INT" in t.upper() and (pk or n.lower().endswith("id"))))]
+            if not names or len(names) > 32 or required - {n.lower() for n in names}:
+                raise ValueError("Unsupported source columns")
+            columns = ", ".join(f'"{n}"' for n in names)
+            projection = f"SELECT {columns} FROM {relation} LIMIT {ROW_LIMIT + 1}"
+            if not permitted(connection, projection) or security_pre(connection, query_id, projection):
+                raise ValueError("Projection unavailable")
+            rows, size = [], 0
+            from decimal import Decimal
+            types = [set() for _ in names]
+            scales = [0] * len(names)
+            whole = [0] * len(names)
+            for raw in conn.execute(projection):
+                for i, v in enumerate(raw):
+                    if v is not None:
+                        types[i].add(type(v))
+                        if isinstance(v, (float, int)):
+                            d = Decimal(str(v))
+                            if not d.is_finite():
+                                raise ValueError("Non-finite SQLite number")
+                            scales[i] = max(scales[i], -d.as_tuple().exponent)
+                            whole[i] = max(whole[i], d.adjusted() + 1)
+                row = json.dumps([None if v is None else str(v) for v in raw], separators=(",", ":"))
+                size += len(row)
+                if len(rows) >= ROW_LIMIT or size > BYTE_LIMIT:
+                    raise ValueError("Source too large")
+                rows.append(row)
+            fields = []
+            for i, (name, seen) in enumerate(zip(names, types)):
+                if seen <= {int}:
+                    kind = "BIGINT"
+                elif seen <= {float, int}:
+                    # Preserve every decimal digit SQLite returned. Replay still
+                    # has to reproduce the actual saved aggregate exactly.
+                    if scales[i] + whole[i] > 38:
+                        raise ValueError("SQLite numeric precision")
+                    kind = f"DECIMAL(38,{scales[i]})"
+                elif seen == {str} and name.lower() in required:
+                    kind = "VARCHAR"
+                else:
+                    raise ValueError("Mixed SQLite types")
+                fields.append((name, kind))
+            cur = conn.execute(statement)
+            result = (cur.fetchmany(limit + 1), cur.description)
+            sink["source"] = {"fields": fields, "rows": sorted(rows), "connection": connection,
+                              "projection": projection, "dialect": "sqlite"}
+            sink["plan"] = plan.explain()["id"]
+            return result
+        finally:
+            conn.rollback()
+    except Exception as exc:
+        sink.clear()
+        sink["reason"] = "This SQLite source could not be captured within the local replay limits."
+        tolerate(exc, "SQLite source version unavailable", counter="metric_snapshot.sqlite")
+        return None
 
 
 def execute_pinned(db, statement, query_id):

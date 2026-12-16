@@ -40,7 +40,7 @@ function Summary({ answer }: { answer: Answer }) {
   return <>
     <strong>{answer.surface} {answer.agent} {answer.value != null && <>· {answer.value} {answer.unit}</>}</strong>
     <span>{answer.question}</span>
-    <small>{[answer.connection, answer.schema, formatTimestamp(answer.time), answer.id.slice(0, 8)].filter(Boolean).join(" · ")}</small>
+    <small>{[answer.connection, answer.schema === "*" ? "Connection default" : answer.schema, formatTimestamp(answer.time), answer.id.slice(0, 8)].filter(Boolean).join(" · ")}</small>
   </>;
 }
 
@@ -125,9 +125,10 @@ function Difference({ diff }: { diff: Diff }) {
   </>;
 }
 
-function ComparisonDialog({ initialId, close }: { initialId?: string; close: () => void }) {
+function ComparisonDialog({ initialId, previousId, close }: { initialId?: string; previousId?: string; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [pair, setPair] = useState<Answer[]>([]);
+  const [pair, setPair] = useState<Answer[]>(() => previousId && initialId
+    ? [previousId, initialId].map(id => ({ id, surface: "", connection: "", time: "", question: "" })) : []);
   const [replaceFirst, setReplaceFirst] = useState(false);
   const [query, setQuery] = useState(initialId || "");
   const [offset, setOffset] = useState(0);
@@ -154,7 +155,10 @@ function ComparisonDialog({ initialId, close }: { initialId?: string; close: () 
         if (!response.ok) throw new Error(response.status === 404 ? "An answer is unavailable. Choose another." : "Could not load answers.");
         const data = await response.json();
         if (controller.signal.aborted) return;
-        if (comparison) setDiff(data);
+        if (comparison) {
+          setPair([data.left, data.right]);
+          setDiff(data);
+        }
         else {
           const selected = initialId && query === initialId && !pair.length && data.items.find((a: Answer) => a.id === initialId);
           if (selected) {
@@ -178,7 +182,7 @@ function ComparisonDialog({ initialId, close }: { initialId?: string; close: () 
 
   return <dialog className={styles.dialog} ref={ref} onClose={close} onKeyDown={e => e.stopPropagation()} aria-label="Explain the difference">
     <header><h2>Explain the difference</h2><Button variant="ghost" onClick={close}>Close</Button></header>
-    <div className={styles.pair}>{pair.map((a, i) => <section key={a.id}>
+    <div className={styles.pair}>{pair.map((a, i) => a.time && <section key={a.id}>
       <Button variant="ghost" onClick={() => { setReplaceFirst(comparison && i === 0); select(pair.filter(x => x.id !== a.id)); }}>
         Change {i || replaceFirst ? "B" : "A"}
       </Button>
@@ -206,11 +210,11 @@ function ComparisonDialog({ initialId, close }: { initialId?: string; close: () 
   </dialog>;
 }
 
-export function AnswerComparison({ initialId }: { initialId?: string }) {
+export function AnswerComparison({ initialId, previousId }: { initialId?: string; previousId?: string }) {
   const [open, setOpen] = useState(false);
   return <>
     <Button variant="ghost" type="button" className={styles.trigger} onClick={() => setOpen(true)} aria-haspopup="dialog"
-      title="Explain the difference">{initialId ? "Explain the difference" : "Compare"}</Button>
-    {open && <ComparisonDialog initialId={initialId} close={() => setOpen(false)} />}
+      title="Explain the difference">{previousId ? "Compare previous" : initialId ? "Explain the difference" : "Compare"}</Button>
+    {open && <ComparisonDialog initialId={initialId} previousId={previousId} close={() => setOpen(false)} />}
   </>;
 }

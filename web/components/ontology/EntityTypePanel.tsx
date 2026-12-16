@@ -16,6 +16,7 @@
  * Sources · History, each holding the sections that belong to it. Read first: every door that writes is behind Edit,
  * except a person's yes to what was proposed — a Confirm, a Bind, a Key — which waits on them and stays on its row.
  */
+import { ImpactResults } from "./ImpactResults";
 import React, { createContext, useContext, useEffect, useState } from "react";
 import Link from "next/link";
 
@@ -2235,6 +2236,7 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
         {simulation.blocked ? <strong style={{ color: "var(--red5)" }}>{simulation.blocked}</strong>
           : (simulation.extra > 0 || simulation.orphans + simulation.nulls > 0) &&
             <strong style={{ color: "var(--amb4)" }}>This join {simulation.extra ? "repeats" : "drops"}{simulation.extra && simulation.orphans + simulation.nulls ? " and drops" : ""} source rows. Review totals before publishing.</strong>}
+        {simulation.impact && <ImpactResults impact={simulation.impact} />}
         <details><summary>Key counts</summary>
           <p>{detail.display_name} · {formatCount(simulation.duplicates)} rows beyond the first per non-null key</p>
           <p>{row?.display_name} · {formatCount(simulation.target_duplicates)} rows beyond the first per non-null key · {formatCount(simulation.target_nulls)} nulls in {formatCount(simulation.targets)} rows</p>

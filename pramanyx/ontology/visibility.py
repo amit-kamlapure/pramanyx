@@ -312,7 +312,7 @@ def table_coverage(conn: str, schema: str, graph, *, universe: Optional[list[str
         cov = Coverage(total=len(mapped), mapped=len(mapped), excluded=0)
         return {**cov.to_dict(), "basis": "unknown", "share": None, "band": "unknown",
                 "unmapped": [], "exclusions": [e.to_dict() for e in exclusions],
-                "note": "this connection has not been profiled; the platform cannot say how many tables it does not see"}
+                "note": "This scope has not been profiled separately. The total number of tables is unknown."}
     cov = coverage(universe, mapped, exclusions)
     bare = lambda t: str(t).split(".")[-1].lower()  # noqa: E731
     mapped_set = {bare(t) for t in mapped}

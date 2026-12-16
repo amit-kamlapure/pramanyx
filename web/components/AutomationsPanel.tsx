@@ -1,4 +1,5 @@
 "use client";
+import { ScheduledAnswer, previousReceipt, DeliveryStatus } from "./automations/ScheduledAnswer";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AutomationGraph } from "@/components/AutomationGraph";
@@ -150,7 +151,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
       flash(run.outcome === "error" || run.outcome === "failed" ? "err" : "ok",
             run.outcome === "fired" ? "Ran"
               // the chain ran and what it was meant to deliver did not arrive: said, never "Ran"
-              : run.outcome === "failed" ? `Ran, but not delivered — ${run.reason}`
+              : run.outcome === "failed" ? `Run failed — ${run.reason}`
               : run.outcome === "paused" ? `Waiting on approval — ${run.reason}`
               : `Did not run — ${run.reason || run.outcome}`);
     } catch (e) {
@@ -247,10 +248,25 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
 
   useEffect(() => { if (view === "inbox") loadInbox(); }, [view, loadInbox]);
 
+  const historyRequest = useRef(0);
+  const [historyStatus, setHistoryStatus] = useState("");
+  useEffect(() => {
+    historyRequest.current++;
+    setRunsFor(null); setRuns([]); setVersions(null); setHistoryStatus("");
+  }, [conn]);
   const openRuns = useCallback(async (a: Automation) => {
-    setRunsFor(a); setView("runs"); setVersions(null);
-    try { setRuns(await getAutomationRuns(a.id)); } catch { setRuns([]); }
-    try { setVersions(await getAutomationVersions(a.id)); } catch { setVersions("failed"); }
+    const request = ++historyRequest.current;
+    setRunsFor(a); setView("runs"); setVersions(null); setRuns([]); setHistoryStatus("Loading runs…");
+    try {
+      const rows = await getAutomationRuns(a.id);
+      if (request !== historyRequest.current) return;
+      setRuns(rows); setHistoryStatus("");
+    } catch {
+      if (request === historyRequest.current) setHistoryStatus("Could not load history. Select the schedule to retry.");
+      return;
+    }
+    const revisions = await getAutomationVersions(a.id).catch(() => "failed" as const);
+    if (request === historyRequest.current) setVersions(revisions);
   }, []);
 
   /** DS-15 — ask the agent for a chain, then draw the draft on a fresh canvas.
@@ -324,12 +340,15 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
     catch { flash("err", "Could not pause"); }
   };
   const onRun = async (a: Automation) => {
+    const request = historyRequest.current;
     try {
       const run = await runAutomation(a.id);
       flash(run.outcome === "error" || run.outcome === "failed" ? "err" : "ok",
         `${a.name}: ${run.outcome}${run.reason ? ` — ${run.reason}` : ""}`);
+      if (request === historyRequest.current && run.effects.some(e => e.kind === "metric_value")) {
+        void openRuns(a);
+      }
       await load();
-      if (runsFor?.id === a.id) setRuns(await getAutomationRuns(a.id));
     } catch { flash("err", "Run failed"); }
   };
   const onDelete = async (a: Automation) => {
@@ -509,7 +528,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
         )}
 
         {view === "runs" && !showSpinner && (
-          <RunsView automations={automations} runsFor={runsFor} runs={runs} versions={versions} onPick={openRuns} />
+          <RunsView historyStatus={historyStatus} automations={automations} runsFor={runsFor} runs={runs} versions={versions} onPick={openRuns} />
         )}
 
         {view === "inbox" && !showSpinner && (
@@ -562,7 +581,9 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
                   // DS-3 — the canvas's own Run now NAMES the run before starting it.
                   // The request does not return until the chain is over, so a run the
                   // client cannot name is a run it can only be told about.
-                  onRunNow: () => void runLive(canvasFor), running: !!liveRun,
+                  onHistory: () => void openRuns(canvasFor),
+                  muted: isFuture(canvasFor.paused_until),
+                  onRunNow: canvasFor.enabled && !isFuture(canvasFor.paused_until) ? () => void runLive(canvasFor) : undefined, running: !!liveRun,
                 }}
                 onSaved={load}
                 liveRunId={liveRun}
@@ -770,7 +791,8 @@ export function VersionsList({ versions }: { versions: AutomationVersions | null
   );
 }
 
-function RunsView({ automations, runsFor, runs, versions, onPick }: {
+function RunsView({ automations, runsFor, runs, versions, onPick, historyStatus }: {
+  historyStatus: string;
   automations: Automation[]; runsFor: Automation | null; runs: AutomationRun[];
   versions: AutomationVersions | null | "failed";
   onPick: (a: Automation) => void;
@@ -784,7 +806,8 @@ function RunsView({ automations, runsFor, runs, versions, onPick }: {
       </div>
       {!runsFor && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>Pick an automation to see its tick history.</div>}
       {runsFor && <VersionsList versions={versions} />}
-      {runsFor && runs.length === 0 && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>No runs yet — hit “Run now”. A check that found nothing to do is not a run.</div>}
+      {historyStatus && <div role="status">{historyStatus}</div>}
+      {runsFor && !historyStatus && runs.length === 0 && <div className="aug-fs-chrome" style={{ color: "var(--t3)" }}>No runs yet — hit “Run now”. A check that found nothing to do is not a run.</div>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {collapseQuietTicks(runs).map(row => row.kind === "quiet" ? (
           // A run of ticks that did nothing, as ONE row. The count and the span are exact:
@@ -813,15 +836,25 @@ function RunsView({ automations, runsFor, runs, versions, onPick }: {
               {r.outcome === "fired" && (r.reason ?? "").startsWith(NOTHING_SENT)
                 ? <Badge variant="secondary">Nothing to post</Badge>
                 : <Badge variant={OUTCOME_BADGE[r.outcome] ?? "secondary"}>{sentenceCase(r.outcome.replace("_", " "))}</Badge>}
-              <span className="aug-fs-chrome" style={{ color: "var(--t2)" }}>{r.reason}</span>
+              <div className="aug-fs-chrome" style={{ color: "var(--t2)" }}>
+                {r.outcome === "fired" && r.effects.some(e => e.kind === "metric_value") &&
+                  (r.trigger_via === "tick" || r.trigger_via === "hand")
+                  ? <details><summary style={{cursor: "pointer"}}>
+                      {r.trigger_via === "tick" ? "Scheduled run" : "Manual run"}
+                    </summary>{r.reason}</details>
+                  : r.reason}
+              </div>
               <div style={{ flex: 1 }} />
               <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
                 {relTime(r.started_at)} · {r.duration_ms}ms{runVersionLabel(r) ? ` · ${runVersionLabel(r)}` : ""}
               </span>
             </div>
+            <DeliveryStatus run={r} />
             {r.effects.length > 0 && (
               <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 3, paddingLeft: 4 }}>
                 {r.effects.map((e, i) => (
+                  e.kind === "metric_value" ? <ScheduledAnswer key={i} step={e} run={r}
+                    previousId={previousReceipt(runs, r, e)} /> :
                   <div key={i} className="aug-fs-sm" style={{ color: "var(--t3)" }}>
                     <span style={{ color: STATUS_COLOR[e.status] || "var(--t3)", fontWeight: 600 }}>{e.status}</span>
                     {" · "}{e.kind}{e.target ? ` (${e.target})` : ""}{e.attempts > 1 ? ` ×${e.attempts}` : ""}

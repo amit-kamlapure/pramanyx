@@ -791,7 +791,15 @@ export async function deleteEntity(connectionId: string, entityId: string, schem
 
 /** ON-7 — declare a link between two types. Both columns must exist, the name must be free, and each side is
  *  counted before anything is written; the compiler follows it exactly as a found link — measured, not N:N. */
+export interface LinkImpact {
+  items: { name: string; metric: string; version: number; unit?: string; basis?: "live" | "replay";
+    before?: string | null; after?: string | null; delta?: string | null; source?: string; receipt?: string;
+    origin?: string; recorded?: string | null; reason?: string; schedules?: string[]; cards?: number }[];
+  notes: string[];
+}
+
 export interface JoinPreview {
+  impact?: LinkImpact;
   totals: { column: string; before: number | null; after: number | null; lost: number | null; added: number | null } | null;
   rows: number; nulls: number; orphans: number; duplicates: number; extra: number; joined: number;
   targets: number; target_nulls: number; target_duplicates: number; cardinality: string; blocked: string;
@@ -1612,20 +1620,21 @@ export async function getRelease(connectionId: string, schemaName?: string): Pro
   return res.json();
 }
 
-export async function prepareRelease(connectionId: string, schema: string | undefined, reviewId: string): Promise<void> {
+export async function prepareRelease(connectionId: string, schema: string | undefined, reviewId: string): Promise<{ impacts?: Record<string, LinkImpact>; impact_review?: string }> {
   const query = scope(connectionId, schema, { review_id: reviewId });
   const res = await fetch(`${getApiBase()}/ontology/release/check?${query}`, { method: "POST" });
   if (!res.ok) throw new Error(await detailOf(res));
+  return res.json();
 }
 
 /** Publish the draft as the next release. Refused with every reason while a change would break something, a model's
  *  proposal is unconfirmed, or nothing waits. */
 export async function publishRelease(
-  connectionId: string, schemaName?: string, reviewId?: string,
+  connectionId: string, schemaName?: string, reviewId?: string, impactReview?: string,
 ): Promise<{ number: number; id: string; restated_claims: string[] }> {
   const query = scope(connectionId, schemaName, reviewId ? { review_id: reviewId } : {});
   const res = await fetch(`${getApiBase()}/ontology/release/publish?${query}`,
-    { method: "POST" });
+    { method: "POST", headers: impactReview ? { "X-Impact-Review": impactReview } : undefined });
   if (!res.ok) throw new Error(await detailOf(res));
   return res.json();
 }

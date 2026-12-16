@@ -174,6 +174,32 @@ Reproduce with `python -m pytest -q tests/unit/test_semantic_execution_plan.py t
 Still open are hosted warehouse versions, grouped and multi-source replay, dependencies discovered
 through free-text prompts or arbitrary SQL, and reconciliation with provider delivery receipts.
 
+#### Scheduled answers and relationship review
+
+In **Agent Ops → Schedules → Runs**, select a schedule with a governed metric.
+**Why this number?** reads the selected receipt and checks its plan. **Compare previous**
+looks back through the loaded history for a unique successful step on the same automation,
+connection, metric, dataset and unit. Repeated steps and fan-out need manual selection.
+Use **Explain the difference** to choose another saved answer. A delivery step's recorded
+status is separate from the calculation. A recipient opening a message requires separate evidence.
+
+In **Ontology → Connection → New → Link**, preview both the row counts and the metrics.
+For an eligible saved scalar, the simulation first reproduces the saved answer on its frozen
+source, then applies the proposed inner join using current target keys. It never dispatches
+a dependent schedule. A live estimate calculates both sides together when a frozen replay
+is unavailable. This is a conditional calculation. A new relationship leaves existing metric
+SQL intact. Referenced schedules are identified by explicit metric bindings. Local card
+counts match by metric name within the connection.
+
+The preview considers up to eight approved metrics listing the source table, with a
+100,000-pair ceiling. Frozen relationship replay currently supports local DuckDB and
+read-only SQLite, integer join keys and eligible statements found by scanning the 250 most recent
+receipts. Only receipts visible to the reviewer can be replayed. Source versions remain owner-scoped and encrypted.
+Unsupported expressions, inaccessible sources and incomplete checks must be reviewed.
+For a measured link, **Check release** binds the preview to the current editor and draft.
+Rechecking in another tab invalidates the previous review. Publication recomputes the
+evidence and refuses a changed result. Only the review hash is kept with the checkpoint.
+
 #### Build in this order
 
 1. **Bind once.** Use the existing metric history and ontology releases to create a serializable

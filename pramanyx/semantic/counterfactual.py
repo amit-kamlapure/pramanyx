@@ -43,6 +43,14 @@ def allocate(values):
                      for state, value in sorted(values.items())]}
 
 
+def materialize(db, source, index):
+    fields = source["fields"]
+    rows = [json.loads(row) for row in source["rows"]]
+    projections = [f'CAST(unnest(?::VARCHAR[]) AS {kind}) AS "{name}"' for name, kind in fields]
+    params = [[row[j] for row in rows] for j in range(len(fields))]
+    db.execute(f"CREATE TEMP TABLE s{index} AS SELECT " + ", ".join(projections), params)
+
+
 def _run(sources, queries):
     import duckdb
     # Only validated expressions and typed, bound values reach this ephemeral
@@ -50,11 +58,7 @@ def _run(sources, queries):
     results = {}
     with duckdb.connect(config={"enable_external_access": False, "threads": 1, "memory_limit": "128MB"}) as db:
         for i, source in enumerate(sources):
-            fields = source["fields"]
-            rows = [json.loads(row) for row in source["rows"]]
-            projections = [f'CAST(unnest(?::VARCHAR[]) AS {kind}) AS "{name}"' for name, kind in fields]
-            params = [[row[j] for row in rows] for j in range(len(fields))]
-            db.execute(f"CREATE TEMP TABLE s{i} AS SELECT " + ", ".join(projections), params)
+            materialize(db, source, i)
         for d, f, i in product(range(2), repeat=3):
             measure, where = queries[d][1], queries[f][2]
             value = db.execute(f"SELECT {measure} FROM s{i} {where}").fetchone()[0]

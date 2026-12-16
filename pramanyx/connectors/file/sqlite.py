@@ -164,11 +164,15 @@ class SQLiteConnection(Connector):
         sql = self.translate(sql)  # DuckDB-flavoured SQL → SQLite, best-effort
         t0 = time.monotonic()
         try:
-            cur = self._conn.execute(sql)
-            # one row past the cap: a read the cap cut counts more rows than it keeps
-            fetched = cur.fetchmany(max_rows + 1)
+            from pramanyx.db.metric_snapshot import sqlite_pinned
+            pinned = sqlite_pinned(self._conn, conn_id, sql, hypothesis_id, max_rows) if self.engine_read_only else None
+            if pinned is None:
+                cur = self._conn.execute(sql)
+                fetched, description = cur.fetchmany(max_rows + 1), cur.description
+            else:
+                fetched, description = pinned
             rows = fetched[:max_rows]
-            columns = [d[0] for d in cur.description] if cur.description else []
+            columns = [d[0] for d in description] if description else []
             from pramanyx.db.connection import offer_typed_rows
             # sqlite3's description carries no types (d[1] is always None) — pass
             # none and let the caller infer per-column types from the values.

@@ -741,7 +741,8 @@ def check_ontology_release(review_id: str, connection_id: str = BUILTIN_ID,
                              review_id, prepare=True)
 
 
-def _reviewed_release(connection: str, schema: str, review: Optional[str], *, prepare: bool) -> dict:
+def _reviewed_release(connection: str, schema: str, review: Optional[str], *, prepare: bool,
+                      impact_review: str = "") -> dict:
     """Record the operation without copying the draft, data, review token or exception text."""
     from time import perf_counter
     from uuid import uuid4
@@ -759,7 +760,8 @@ def _reviewed_release(connection: str, schema: str, review: Optional[str], *, pr
     start = perf_counter()
     failure = None
     try:
-        return R.publish(connection, schema, by=current_actor(), reviewed=review, prepare=prepare)
+        return R.publish(connection, schema, by=current_actor(), reviewed=review, prepare=prepare,
+                         impact_review=impact_review)
     except R.ReleaseRefused as exc:
         failure = type(exc).__name__
         raise HTTPException(status_code=409, detail=str(exc)) from None
@@ -774,6 +776,7 @@ def _reviewed_release(connection: str, schema: str, review: Optional[str], *, pr
 
 @router.post("/ontology/release/publish", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
 def publish_ontology_release(
+    request: Request,
     connection_id: str = BUILTIN_ID,
     schema_name: Optional[str] = Query(default=None),
     review_id: Optional[str] = None,
@@ -785,7 +788,7 @@ def publish_ontology_release(
     from pramanyx import govern
     govern.guard("ontology.override", connection_id)  # P4: mutating the semantic layer
     return _reviewed_release(connection_id, _served_scope(connection_id, schema_name),
-                             review_id, prepare=False)
+                             review_id, prepare=False, impact_review=request.headers.get("X-Impact-Review", ""))
 
 
 @router.post("/ontology/release/discard", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
@@ -2525,7 +2528,7 @@ def preview_ontology_link(body: _LinkPreview, connection_id: str = BUILTIN_ID,
     try:
         fields = link_fields(spec)
         fields["measure"] = body.measure
-        return preview(connection_id, _served_scope(connection_id, schema_name), fields)
+        return preview(connection_id, _served_scope(connection_id, schema_name), fields, simulate=True)
     except Unmeasured as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
