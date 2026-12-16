@@ -39,7 +39,7 @@ function Report({ result }: { result: Result }) {
       <table style={{ width: "100%", textAlign: "left", tableLayout: "fixed", marginTop: 10 }}>
         <thead style={muted}><tr>{["Check", "Expected", "Recorded", "Result"].map(h => <th key={h}>{h}</th>)}</tr></thead>
         <tbody>{result.checks.map(c => (
-          <tr key={c.label} style={{ borderBottom: "1px solid var(--border)" }}>
+          <tr key={c.label} style={{ borderBottom: "1px solid var(--b1)" }}>
             <td style={cell}>{c.label}</td>
             {[c.expected, c.actual].map((value, i) => (
               <td key={i} style={cell}>{value.replaceAll(".", ".\u200b").replaceAll("_", "_\u200b")}</td>

@@ -1052,7 +1052,7 @@ export function SqlMode({
               />
               {verdict?.grain_warnings?.map(w => (
                 <div key={JSON.stringify([w.table, w.join_key])} role="status" className="aug-fs-chrome"
-                  style={{ padding: "6px 12px", borderTop: "1px solid var(--border)", color: "var(--amb4)" }}>
+                  style={{ padding: "6px 12px", borderTop: "1px solid var(--b1)", color: "var(--amb4)" }}>
                   <strong>Check for double counting</strong> · {w.table} averages {w.ratio} rows per {w.join_key}.
                   {" "}Group it by {w.join_key} before summing values from the other table.
                 </div>

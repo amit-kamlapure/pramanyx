@@ -16,6 +16,7 @@ from tests.unit.test_action_design import ESCALATE
 from tests.unit.test_object_bindings import GRAPH
 
 CONN = "served-scope-t"
+ACTION_PATH = "/ontology/kinetic-actions/escalate_to_carrier"
 
 
 @pytest.fixture
@@ -36,7 +37,7 @@ def client(tmp_path, monkeypatch, request):
 
 
 def test_a_named_sibling_schema_cannot_receive_an_action(client):
-    r = client.put("/ontology/kinetic-actions/escalate_to_carrier",
+    r = client.put(ACTION_PATH,
                    params={"connection_id": CONN, "schema_name": "main"}, json=ESCALATE)
     assert r.status_code == 422
     with OV.viewing("draft"):
@@ -50,7 +51,7 @@ def test_a_named_sibling_schema_cannot_receive_an_action(client):
 ], indirect=["client"])
 def test_an_action_declared_from_the_screen_is_kept_where_the_screen_reads_it(client, requested, served_schema):
     params = {"connection_id": CONN, "schema_name": requested}
-    r = client.put("/ontology/kinetic-actions/escalate_to_carrier", params=params, json=ESCALATE)
+    r = client.put(ACTION_PATH, params=params, json=ESCALATE)
     assert r.status_code == 200, r.text
     with OV.viewing("draft"):                                                   # a change waits in the draft (Arc OC-2)
         assert find_override(CONN, served_schema, "action", "escalate_to_carrier") is not None

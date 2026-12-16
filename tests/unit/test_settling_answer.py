@@ -338,17 +338,21 @@ def test_a_metric_card_on_a_table_still_moving_is_not_at_equal_age(monkeypatch):
     from pramanyx.semantic import metric_time as mt
 
     @contextlib.contextmanager
-    def runner(conn_id):
-        yield (lambda sql: ([], [], None)), "duckdb"
+    def runner(conn_id, *, schema_name):
+        assert (conn_id, schema_name) == ("c1", "shop")
+        rows = [("current", 7, None, None, 1), ("previous", 5, None, None, 1)]
+        yield (lambda sql: (["_w", "_v", "_first", "_last", "_n"], rows, None)), "duckdb"
 
     monkeypatch.setattr("pramanyx.knowledge.period_brief.connection_runner", runner)
     monkeypatch.setattr(mt, "declared", lambda m: True)
-    monkeypatch.setattr(mt, "run_measure", lambda *a, **k: ([{"window": "current", "value": 7}, {"window": "previous", "value": 5}], ""))
+    monkeypatch.setattr(mt, "measure_sql", lambda *a, **k: ("SELECT * FROM measured_windows", ""))
     card = SimpleNamespace(connection_id="c1", refresh=SimpleNamespace(model_dump=lambda: {}))
-    metric = SimpleNamespace(name="revenue", version=1, status="approved", time_column="items.sold_at", tables=["items"], sql="")
+    metric = SimpleNamespace(name="revenue", version=1, status="approved", time_column="items.sold_at", tables=["items"], schema_name="shop")
     spec = _spec(MOVING, preset="last_month")
     old = ranges.RangeSpec(**{**spec.__dict__, "lag_days": 1})     # its days are old enough: only the table holds it back
-    assert cards._metric_card_for_range(card, metric, old, True)["previous"]["equal_age"] is False
+    result = cards._metric_card_for_range(card, metric, old, True)
+    assert (result["value"], result["previous"]["value"]) == (7, 5)
+    assert result["previous"]["equal_age"] is False
     other = ranges.RangeSpec(**{**old.__dict__, "still_moving": ("sales",)})
     assert cards._metric_card_for_range(card, metric, other, True)["previous"]["equal_age"] is True
 
