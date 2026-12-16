@@ -214,23 +214,30 @@ def merged_profile_entry(connection_id: str) -> dict:
 
 
 def latest_profiled_tables(connection_id: str, *, schema: str = "") -> list[str]:
-    """CB-5 — every table the profiler saw on this connection, from its most recent cache entry
-    (entries are keyed ``connection_id:fingerprint``; the last written wins). ``[]`` when the
-    connection was never profiled — a coverage number then has no honest denominator and says so."""
-    cache = _load()
+    """Return the newest matching profile's tables, or [] for unknown coverage.
+
+    With a named schema, prefer qualified tables over ambiguous legacy entries.
+    Unscoped requests retain the connection's latest profile.
+    """
     prefix = f"{connection_id}:"
-    latest = []
-    for key, entry in cache.items():
-        if key.startswith(prefix) and isinstance(entry, dict):
-            tables = [str(t) for t in (entry.get("tables") or {})]
-            if schema and schema != "default" and any("." in t for t in tables):
-                # Keep the most recent matching schema even if another one was profiled later.
-                tables = [t for t in tables if "." in t and
-                          t.split(".")[-2].strip('"`').casefold() == schema.casefold()]
-                if not tables:
-                    continue
+    scope = (schema or "").strip('"`').casefold()
+    latest, unqualified = [], []
+    for key, entry in _load().items():
+        if not key.startswith(prefix) or not isinstance(entry, dict):
+            continue
+        tables = [str(t) for t in (entry.get("tables") or {})]
+        if not scope or scope == "default":
             latest = tables
-    return sorted(latest)
+        elif any("." in t for t in tables):
+            matching = [t for t in tables if "." in t and
+                        t.split(".")[-2].strip('"`').casefold() == scope]
+            if matching:
+                latest = matching
+        elif scope in {"main", "public"}:
+            # Older profiles for the default connector namespace used bare names.
+            # They must never replace a scoped match or describe a custom schema.
+            unqualified = tables
+    return sorted(latest or unqualified)
 
 
 def load_value_samples(connection_id: str) -> dict[tuple[str, str], list[str]]:
