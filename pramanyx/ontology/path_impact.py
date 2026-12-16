@@ -21,7 +21,34 @@ from pramanyx.semantic.metrics import home_schema, list_metrics, value_query
 
 MAX_GROUPS = 2000
 MAX_HOPS = 4
-MAX_VERSIONS = 32
+MAX_VERSIONS = 100
+
+
+def extend_targets(graph, extra, connection):
+    """Build an ephemeral table-only namespace. Never reinterpret query backings in a different schema."""
+    from pramanyx.ontology.models import Backing
+
+    schema = extra.schema_name
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", schema):
+        raise Unmeasured("This schema cannot be safely qualified.")
+    entities = dict(graph.entities)
+    for name, entity in extra.entities.items():
+        backing = entity.backing
+        if backing and (backing.kind != "table" or backing.connection_id not in ("", connection)):
+            continue
+        table = (backing.table if backing else "") or next(iter(entity.source_tables), "")
+        if table.startswith(schema + "."):
+            table = table[len(schema)+1:]
+        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", table):
+            continue
+        key = f"{schema}.{name}"
+        if key in entities:
+            raise Unmeasured("Ambiguous entity name. Refresh both schemas.")
+        entities[key] = entity.model_copy(update={"backing": Backing(table=f"{schema}.{table}")})
+    if len(entities) == len(graph.entities):
+        raise Unmeasured("No eligible tables in the selected schema.")
+    binding = source_fingerprint([graph.schema_fingerprint, schema, extra.schema_fingerprint])
+    return graph.model_copy(update={"entities": entities, "schema_fingerprint": binding})
 
 
 def _measurements(connection, schema, entity):
@@ -208,15 +235,20 @@ def _history(scope, binding, buckets, version, spec, schema_fingerprint):
         if not is_encrypted(sealed):
             raise Unmeasured("Snapshot encryption is unavailable.")
         Ledger.default().kv_put_if_absent("join_versions_" + scope, version, sealed, max_entries=MAX_VERSIONS)
-    versions, frozen = [], None
+    compare = spec.get("compare_version") if operation == "replay" else ""
+    versions, frozen, other = [], None, None
     for key, record in _records(scope):
         if record["binding"] == binding:
             versions.append({"id": key, "captured": record["captured"]})
+            if compare and key == compare:
+                other = record["buckets"]
             if operation != "preview" and key == selected:
                 frozen = record["buckets"]
     if operation in ("replay", "save") and frozen is None:
         raise Unmeasured("This snapshot expired or your scope changed. Run a new simulation.")
-    return versions, frozen
+    if compare and (compare == selected or other is None):
+        raise Unmeasured("Select two distinct, accessible versions of this path.")
+    return versions, frozen, other
 
 
 def simulate(connection, schema, graph, spec):
@@ -229,7 +261,10 @@ def simulate(connection, schema, graph, spec):
     entity = graph.entities[start]
     metrics = list(_measurements(connection, schema, entity))
     if spec["operation"] == "options":
-        return {"metrics": metrics, "paths": _saved_paths(_scope(connection, schema), graph, start, metrics)}
+        prefix = (spec.get("additional_schema") or "") + "."
+        targets = {k: {c: p.data_type for c, p in e.properties.items()}
+                   for k, e in graph.entities.items() if k.startswith(prefix)}
+        return {"metrics": metrics, "targets": targets, "paths": _saved_paths(_scope(connection, schema), graph, start, metrics)}
     edges = _path(graph, start, spec["links"])
     aggregate, predicate, schedules = "COUNT(*)", "", []
     metric = None
@@ -247,19 +282,28 @@ def simulate(connection, schema, graph, spec):
             raise Unmeasured("Choose a numeric source column.")
         aggregate = f"SUM({quote_ident(col)})"
     sql = _compile(graph, start, edges, aggregate, predicate)
-    db = open_connection_for_with_schema(connection, schema)
     try:
-        # Even replay requires a successful, freshly authorized warehouse read.
-        scope = _scope(connection, schema)
-        buckets = _read(db, sql, len(edges))
-        dialect = db.dialect
-    finally:
-        db.close()
+        db = open_connection_for_with_schema(connection, schema)
+        try:
+            # Even replay requires a successful, freshly authorized warehouse read.
+            scope = _scope(connection, schema)
+            buckets = _read(db, sql, len(edges))
+            dialect = db.dialect
+        finally:
+            db.close()
+    except Unmeasured:
+        raise
+    except Exception as exc:
+        from fastapi import HTTPException
+        if isinstance(exc, HTTPException):
+            raise
+        tolerate(exc, "warehouse unavailable during impact simulation", counter="ontology.path_connection")
+        raise Unmeasured("Cannot read this warehouse. Check connection access and sign-in, then retry.") from exc
     binding = source_fingerprint([sql, dialect, edges, metric, graph.schema_fingerprint])
     version = source_fingerprint([scope, binding, buckets])
-    versions, frozen = _history(scope, binding, buckets, version, spec, graph.schema_fingerprint)
+    versions, frozen, other = _history(scope, binding, buckets, version, spec, graph.schema_fingerprint)
     counting = aggregate == "COUNT(*)"
-    stages = summarize(buckets, len(edges), counting)
+    stages = summarize(other if other is not None else buckets, len(edges), counting)
     snapshot = summarize(frozen, len(edges), counting) if frozen is not None else None
     if snapshot:
         for live, saved in zip(stages, snapshot):
@@ -269,5 +313,5 @@ def simulate(connection, schema, graph, spec):
                     if live[field] is not None and saved[field] is not None else None
                 )
     return {"engine": dialect, "version": version, "versions": versions, "edges": edges, "stages": stages,
-            "snapshot": snapshot,
+            "snapshot": snapshot, "compared": spec.get("compare_version") if other is not None else "",
             "groups": len(buckets), "aggregate": aggregate, "predicate": predicate, "schedules": schedules}

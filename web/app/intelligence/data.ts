@@ -1,0 +1,55 @@
+import { fastApiError } from "@/lib/api";
+import { getApiBase } from "@/lib/config";
+import { useEffect, useState } from "react";
+
+export async function read<T>(path: string, signal?: AbortSignal, body?: unknown): Promise<T> {
+  const res = await fetch(getApiBase() + path, {
+    signal,
+    cache: "no-store",
+    ...(body === undefined
+      ? {}
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || data == null)
+    throw new Error(data?.detail?.why || fastApiError(data || {}, "Unavailable (" + res.status + ")"));
+  return data;
+}
+
+export function useRead<T>(path: string) {
+  const [result, set] = useState<{ key: string; data?: T; error?: string }>({ key: "" });
+  useEffect(() => {
+    if (!path) return;
+    const controller = new AbortController();
+    read<T>(path, controller.signal)
+      .then((data) => set({ key: path, data }))
+      .catch((e) => {
+        if (!controller.signal.aborted) set({ key: path, error: e.message });
+      });
+    return () => controller.abort();
+  }, [path]);
+  return result.key === path ? result : { key: path };
+}
+export type Ask = (question: string, connection: string) => void;
+export type Receipt = {
+  id: string;
+  surface: string;
+  question: string;
+  connection: string;
+  schema?: string;
+  time: string;
+  metric?: string;
+  version?: number;
+  value?: string | null;
+  unit?: string;
+  sql?: string;
+  plan_id?: string;
+  source_version?: string;
+  peers?: (Receipt & { verdict: "equal" | "different" | "unverified"; same_plan: boolean })[];
+  definition_digest?: string;
+  tables?: string[];
+  filters?: unknown[];
+  links?: unknown[];
+  measure?: string;
+};
+export type Page = { items: Receipt[]; next: number | null };

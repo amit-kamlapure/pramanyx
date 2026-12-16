@@ -377,6 +377,9 @@ function Sidebar({
   // Collapsed (the toggle at the head, or ⌘\), the rail is a column of icons: every row keeps its
   // aria-label, and a hover names it — after 600ms for the first label, then its neighbours at once.
   const collapsed = useNavCollapsedState();
+  const [focused,setFocused]=useState(false);
+  useEffect(()=>{try{setFocused(localStorage.getItem("pramanyx.focusNav")==="yes")}catch{/* optional */}},[]);
+  const essential = new Set<string>(["briefing","inbox","query","ontology","agentic-ops","canvas","ask","discover","recents",tab]);
   const navRow = (key: string, row: {
     /** Empty for a section row: it sits under its destination's icon, indented to the labels. */
     icon: string; label: string; name: string; tip: string;
@@ -464,18 +467,23 @@ function Sidebar({
   // (the user, 2026-11-10: "I dont like the folded sections.. lets have an open one but under labelled sections"). The
   // first destination, Home, is the rail's head and carries no label. Collapsed, the rail is every section's icon, the
   // destinations ruled off from one another; a hover names each.
-  const renderDestination = (d: (typeof NAV_DESTINATIONS)[number]) => (
-    <div key={d.id} className="aug-nav-section" role="group" aria-label={d.label} data-destination={d.id}>
+  const renderDestination = (d: (typeof NAV_DESTINATIONS)[number]) => {
+    const sections=d.sections.filter(s=>collapsed||!focused||essential.has(s.id));
+    if(!sections.length)return null;
+    return <div key={d.id} className="aug-nav-section" role="group" aria-label={d.label} data-destination={d.id}>
       {d.id !== "home" && <div className="aug-nav-group" aria-hidden>{d.label}</div>}
-      {d.sections.map(s => renderItem({ id: s.id, icon: s.icon, label: s.label, blurb: s.blurb, help: s.help }))}
-    </div>
-  );
+      {sections.map(s => renderItem({ id: s.id, icon: s.icon, label: s.label, blurb: s.blurb, help: s.help }))}
+    </div>;
+  };
 
   // Seven labelled groups, then Settings pinned to the bottom. The active section is the only coloured thing in the
   // rail: a 2px accent bar on --bg-sel.
   return (
     <nav className="aug-sidebar">
       <div className="aug-nav-dests" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        {!collapsed&&<Button size="xs" variant="ghost" style={{margin:"6px 10px"}} aria-pressed={focused}
+          onClick={()=>{setFocused(!focused);try{localStorage.setItem("pramanyx.focusNav",focused?"no":"yes")}catch{/* session only */}}}>
+          {focused?"Show all tools":"Focus navigation"}</Button>}
         {NAV_DESTINATIONS.map(renderDestination)}
       </div>
       <div className="aug-nav-foot">

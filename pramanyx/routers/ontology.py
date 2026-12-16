@@ -174,6 +174,8 @@ class _PathLink(BaseModel):
 
 
 class _PathSimulation(BaseModel):
+    additional_schema: str = Field("", max_length=128)
+    compare_version: str = Field("", max_length=64)
     operation: Literal["options", "preview", "save", "replay"] = "preview"
     source: str = Field(min_length=1, max_length=256)
     links: list[_PathLink] = Field(default_factory=list, max_length=4)
@@ -2544,6 +2546,17 @@ def simulate_ontology_path(body: _PathSimulation, connection_id: str = BUILTIN_I
     with viewing("draft"):
         graph = load_latest_ontology(connection_id, schema)
     try:
+        if body.additional_schema:
+            from pramanyx.ontology.path_impact import extend_targets
+            target = body.additional_schema
+            if target == schema or target not in cached_ontology_schemas(connection_id) or (
+                    _served_scope(connection_id, target) != target):
+                raise Unmeasured("Choose another built schema on this connection.")
+            with viewing("draft"):
+                extra = load_latest_ontology(connection_id, target)
+            if not graph or body.source not in graph.entities or not extra or extra.schema_name != target:
+                raise Unmeasured("Refresh the source and target schemas.")
+            graph = extend_targets(graph, extra, connection_id)
         return simulate(connection_id, schema, graph, body.model_dump())
     except Unmeasured as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

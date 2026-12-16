@@ -559,7 +559,7 @@ function WorkbenchInner({
   const sharedControls = (
     <>
       {stateChip}
-      {(mode === "visual" || !somethingOpen) && modeControl}
+      {mode === "visual" && modeControl}
       {mode === "visual" && connControl}
       {savedControl}
       {activeSaved && shareControl}

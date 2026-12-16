@@ -1414,7 +1414,7 @@ def _dispatch_slack_post(effect: Effect, automation: Automation) -> EffectOutcom
         return EffectOutcome(kind=effect.kind, target=f"{bot_id}:{channel}", status="executed",
                              message=info["not_sent_again"],
                              data={"ts": info.get("ts", ""), "channel": info.get("channel", "") or channel,
-                                   "bot_id": bot_id})
+                                   "bot_id": bot_id, "reused_post": True})
     if ok:
         # RC-2 — the picture, into the thread the message just opened. After the post and
         # never instead of it: the numbers are the answer, and a renderer that is slow,
@@ -3322,8 +3322,18 @@ def run_automation(
     from pramanyx.automations.adopt import MONITOR_PREFIX
     from pramanyx.telemetry import bind_run
     kind = "monitor" if str(automation.id or "").startswith(MONITOR_PREFIX) else "automation"
+    from pramanyx.automations.metric_lock import reserve
+    guard = persist and not dry_run and any(e.kind == "metric_value" for e in automation.effects)
     try:
-        with bind_run(run_id, kind):
+        with bind_run(run_id, kind), reserve(automation.id if guard else "") as acquired:
+            if not acquired:
+                from pramanyx.automations.store import append_run
+                held = AutomationRun(id=run_id, automation_id=automation.id, automation_name=automation.name,
+                                     conn_id=automation.conn_id, outcome="gated", trace_id=parent.trace_id or run_id,
+                                     reason="Another metric run is active. No delivery attempted.")
+                held.finished_at = held.started_at
+                # A concurrent resume must never replace the paused run.
+                return held if resume else append_run(held)
             return _walk_automation(
                 automation, now=now, probe=probe, dispatch=dispatch, sleeper=sleeper, rng=rng,
                 persist=persist, dry_run=dry_run, manual=manual, via=via, run_id=run_id,

@@ -638,7 +638,7 @@ function arrive(ctx) {
   // "Continue in coworker" from an answer in the app (audit R10): a new conversation that carries that one on
   const chat = said.get("chat") || "";
   if (/^[A-Za-z0-9:_-]{1,90}$/.test(chat)) { continueHere(ctx, chat, connection); return; }
-  if (/^[A-Za-z0-9_-]{1,64}$/.test(connection)) openOn(ctx, connection);
+  if (/^[A-Za-z0-9_-]{1,64}$/.test(connection)) { remember(connection); openOn(ctx, connection); }
 }
 
 /**
@@ -737,6 +737,64 @@ function sidebarToggle() {
   return document.querySelector("[data-shell-leading] button") || document.querySelector("[data-sidebar-toggle]");
 }
 
+// The frame stays mounted while the person alternates between an investigation and chat.
+// No answer text or drafts are written to browser storage.
+function Intelligence() {
+  const [address, setAddress] = useState("");
+  const [show, setShow] = useState(false);
+  const [dock, setDock] = useState(false);
+  const frame = useRef(null);
+  const trigger = useRef(null);
+  const origin = appOrigin();
+  const theme = () => frame.current?.contentWindow?.postMessage({ type: "pramanyx:theme", theme: themeNow() }, origin);
+  const reveal = (connection, receipt) => {
+    const q = new URLSearchParams({ shell: location.origin, theme: themeNow(), conn: connection || remembered() });
+    if (receipt) q.set("receipt", receipt);
+    const next = origin + "/intelligence?" + q;
+    if (!address) setAddress(next);
+    else if (receipt) frame.current?.contentWindow?.postMessage({ type: "pramanyx:inspect", connection, receipt }, origin);
+    setShow(true);
+  };
+  useEffect(() => {
+    const open = e => reveal(e.detail?.connection, e.detail?.receipt);
+    const hear = e => {
+      if (e.source !== frame.current?.contentWindow || e.origin !== origin) return;
+      if (askedAbout(e, origin) || e.data?.type === "pramanyx:close-intelligence") {
+        setShow(false);
+        trigger.current?.focus();
+      }
+    };
+    window.addEventListener("pramanyx:inspect-answer", open);
+    window.addEventListener("message", hear);
+    const off = watchTheme(theme);
+    return () => {
+      off();
+      window.removeEventListener("pramanyx:inspect-answer", open);
+      window.removeEventListener("message", hear);
+    };
+  }, [address, origin]);
+  useEffect(() => {
+    if (!show || !dock) return;
+    const root=document.getElementById("root");
+    if (!root) return;
+    const style=document.createElement("style");
+    style.textContent="@media(max-width:959px){.pramanyx-intelligence-frame{width:100%!important}}@media(min-width:960px){#root{width:calc(100% - min(48vw, 900px))!important}}";
+    document.head.appendChild(style);
+    return ()=>style.remove();
+  },[show,dock]);
+  const control = { padding: "6px 10px", fontSize: 13, fontWeight: 550 };
+  return h("div", { style: { display: "flex", gap: 4 } },
+    h("button", { ref: trigger, type: "button", className: "pramanyx-bar-icon", style: control,
+      "aria-expanded": show, "data-open": show ? "" : undefined,
+      onClick: () => show ? setShow(false) : reveal() }, show ? "Back to chat" : "Intelligence"),
+    show && h("button", { type: "button", className: "pramanyx-bar-icon", style: control,
+      onClick: () => setDock(!dock) }, dock ? "Expand" : "Beside chat"),
+    address && createPortal(h("iframe", { ref: frame, className:"pramanyx-intelligence-frame", src: address, title: "Coworker intelligence", onLoad: theme,
+      referrerPolicy: "no-referrer", style: { display: show ? "block" : "none", position: "fixed", right: 0,
+        top: 48, width: dock ? "min(48vw, 900px)" : "100%", height: "calc(100% - 48px)", zIndex: 100,
+        background: "var(--dsw-alias-bg-base)", border: 0, boxShadow: "0 0 30px #0003" } }), document.body));
+}
+
 function TopBar() {
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
@@ -753,7 +811,7 @@ function TopBar() {
       h(Glyph, { size: 15, paths: PANEL })),
     h("span", { style: { display: "inline-flex", alignItems: "center", marginLeft: -7 } }, h(Logo, { height: 18 })),
     h("div", { style: { marginLeft: "auto", display: "flex", alignItems: "center", gap: 10, flexShrink: 0 } },
-      h(Switcher), h(PersonMark)));
+      h(Intelligence), h(Switcher), h(PersonMark)));
 }
 
 /** The person's mark, as the platform draws it while no identity is configured (`AuthControl`, `StaticAvatar`). */

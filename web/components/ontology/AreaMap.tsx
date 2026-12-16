@@ -60,7 +60,7 @@ function Overview({ atlas, standing, workspaceId }: { atlas: Atlas; standing?: s
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <span data-testid="atlas-answers" style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
             <span className="aug-fs-display" style={{ color: "var(--t1)", fontWeight: 700 }}>{formatCount(f.answers)}</span>
-            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`answers in the last ${f.window_days} days that ran SQL`}</span>
+            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`SQL answers · last ${f.window_days} days`}</span>
           </span>
           {changeWords(f.answers, f.previous, f.window_days) && (
             <span className="aug-fs-xs" style={MUTED}>{changeWords(f.answers, f.previous, f.window_days)}</span>
@@ -68,16 +68,16 @@ function Overview({ atlas, standing, workspaceId }: { atlas: Atlas; standing?: s
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
           <Figure testId="atlas-governed" value={share(f.governed, f.answers)} label="Governed reach"
-            sub={`${f.governed} drew on an approved metric, a published Definition or a trusted query (Definitions counted since ${f.given_since})`} />
+            sub={`${f.governed} used trusted knowledge. Definitions counted since ${f.given_since}`} />
           <Figure testId="atlas-coverage" value={share(f.in_an_area, f.answers)} label="Area coverage"
-            sub={`${f.in_an_area} read a table placed in an Area`} />
+            sub={`${f.in_an_area} used mapped tables`} />
         </div>
       </div>
       <section style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <span className="aug-fs-xs" style={MUTED}>Who answers for it</span>
+        <span className="aug-fs-xs" style={MUTED}>Ownership</span>
         <span className="aug-fs-sm" data-testid="atlas-contacts"
           style={{ color: atlas.contacts.named ? "var(--t1)" : "var(--amb4)" }}>
-          {`${atlas.contacts.named} of ${atlas.contacts.of} Areas name a Business or Technical contact`}
+          {`${atlas.contacts.named} of ${atlas.contacts.of} areas have a named contact`}
         </span>
       </section>
       <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -136,7 +136,8 @@ function Review({ atlas, onPick }: { atlas: Atlas; onPick: (id: string) => void 
   );
 }
 
-export function AreaMap({ connectionId }: {
+export function AreaMap({ connectionId, ask }: {
+  ask?: (question:string,connection:string)=>void;
   /** The connection the page stands on (the bar above): its stores are counted first on the Overview. */
   connectionId?: string | null;
 } = {}) {
@@ -260,6 +261,17 @@ export function AreaMap({ connectionId }: {
   const siblings = parentOf ? [...known.values()].filter((a) => a.parent === parentOf.id) : [];
   /** A circle clicked: that Area opened, and its tab on the right with what it is (the user: "panels on the right side
    *  with the artefact/circle clicked upon"). */
+  const focused = open.find(o=>o.key===active);
+  const scope = focused?.what==="learned" ? focused.connId : focused?.what==="entity" ? focused.connection.id :
+    focused?.what==="item" ? focused.item.connection_id : chosen?.connections.length===1 ? chosen.connections[0] :
+    connectionId && chosen?.connections.includes(connectionId) ? connectionId : null;
+  const branch = (parent:string, path:string[]): React.ReactNode => [...known.values()]
+    .filter(a=>(a.parent && known.has(a.parent) ? a.parent : "")===parent && !path.includes(a.id))
+    .sort((a,b)=>a.name.localeCompare(b.name)).map(a=>
+      <div key={a.id} style={{paddingLeft:path.length?12:0}}>
+        <Button size="sm" variant="ghost" onClick={()=>openArea(a)}>{a.name}</Button>
+        {branch(a.id,[...path,a.id])}
+      </div>);
   const openArea = (a: AreaLike) => { pick(a.id); openOne(areaOpened(known.get(a.id) ?? a)); };
 
   return (
@@ -268,6 +280,8 @@ export function AreaMap({ connectionId }: {
       <div style={{ position: "relative", flex: "0 0 auto", width: railWidth, maxWidth: `max(${RAIL_MIN}px, 100% - 580px)`, maxHeight: "100%", display: "flex" }}>
       <aside aria-label="The Areas at a glance" style={{ flex: 1, minWidth: 0, maxHeight: "100%", background: "var(--bg-2)",
         padding: "14px 16px 20px", display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", boxSizing: "border-box" }}>
+        {ask && scope && (focused||chosen) && <Button variant="outline" size="sm"
+          onClick={()=>ask("Explain "+(focused?.title||chosen?.name)+" and show the evidence.",scope)}>Ask Coworker</Button>}
         {chosen ? (
           <AreaRail area={chosen} ancestors={ancestors} page={page} pageFailed={pageFailed} onRetry={() => readPage(chosen.id, true)}
             connections={atlas.connections} fan={fan} kind={kind} onKind={chooseKind} learned={learned} onOpen={openOne}
@@ -275,6 +289,7 @@ export function AreaMap({ connectionId }: {
         ) : (
           <RailHead crumbs={[{ label: "Ontology" }]} workspaceId={workspaceId} onOpen={openOne}
             areaNames={Object.fromEntries([...atlas.areas, ...atlas.quiet].map((x) => [x.id, x.name]))}>
+            <details><summary style={{cursor:"pointer"}}>Browse area hierarchy</summary>{branch("",[])}</details>
             <div role="tablist" aria-label="The side panel" style={{ ...ROW, gap: 18 }}>
               {(["overview", "review"] as const).map((t) => (
                 <Button key={t} role="tab" aria-selected={tab === t} variant="ghost" size="xs" onClick={() => setTab(t)}

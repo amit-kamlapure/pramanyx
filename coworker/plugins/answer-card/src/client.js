@@ -1826,7 +1826,7 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
   const unsaid = figure ? unsaidOf(main, S ? [S.headline, S.body] : [answer.answer, words]) : [];
   const marks = hasPane() && connection;
   const sheetsRead = (overSheets && sheets ? read : []).map((t) => sheets.get(String(t).split(".").pop().toLowerCase())).filter(Boolean);
-  const receipt = answer.receipt?.artifact?.id || S?.receiptId || "";
+  const receipt = answer.receipt?.artifact?.id || answer.receipt_id || S?.receiptId || "";
   const copy = () => {
     const grid = main ? [main.columns ?? [], ...rows].map((r) => r.join("\t")).join("\n") : "";
     const text = S
@@ -1880,6 +1880,9 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
                                      onClick: report }, sources ? `${sources} ${sources === 1 ? "source" : "sources"}` : "Report") : null)
         : sources ? h("button", { key: "source", type: "button", className: "pramanyx-source", "aria-expanded": open === "source",
                                   onClick: () => toggle("source") }, `${sources} ${sources === 1 ? "source" : "sources"}`) : null,
+      receipt ? h("button", { key: "inspect", type: "button", className: "pramanyx-source",
+        onClick: () => window.dispatchEvent(new CustomEvent("pramanyx:inspect-answer", { detail: { connection, receipt } })) },
+        "Inspect answer") : null,
       h(OpenInApp, { key: "app", connection: onConnection }),
     ] }),
     S && (S.period || S.answeredBy) ? h("div", { key: "said", "data-pramanyx-said": "", style: { ...quiet, fontSize: 11 } },

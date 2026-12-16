@@ -20,10 +20,11 @@ router = APIRouter(tags=["receipt"])
 
 
 @router.get("/answer-comparisons")
-def comparison_choices(q: str = Query("", max_length=250), offset: int = Query(0, ge=0)):
+def comparison_choices(q: str = Query("", max_length=250), offset: int = Query(0, ge=0),
+                       connection_id: str = ""):
     """Search the caller's visible answers, newest first."""
     from pramanyx.semantic.answer_comparison import choices
-    return choices(q, offset)
+    return choices(q, offset, connection=connection_id)
 
 
 @router.get("/answer-comparisons/difference")

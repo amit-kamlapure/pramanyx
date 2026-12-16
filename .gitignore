@@ -16,6 +16,7 @@ data/connections.db
 data/.serving.pid
 # The restart mutex (scripts/restart_api.py). Same story: one machine's runtime state.
 data/.restart.lock
+data/.metric-locks/
 data/.hermes_key
 data/.pramanyx_key
 data/hermes.duckdb

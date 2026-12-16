@@ -43,7 +43,7 @@ import { sqlIntentions, type JoinHint } from "@/components/query/editor/intentio
 import {
   bracketMatching, indentOnInput, foldGutter, foldKeymap,
 } from "@codemirror/language";
-import { diagnosticCount, lintGutter } from "@codemirror/lint";
+import { diagnosticCount, lintGutter, openLintPanel } from "@codemirror/lint";
 import { refreshLint } from "@/components/query/editor/diagnostics";
 import { sql, type SQLDialect } from "@codemirror/lang-sql";
 import { pramanyxEditorTheme, pramanyxSyntaxHighlighting } from "@/components/query/editor/theme";
@@ -87,6 +87,8 @@ export interface SqlEditorPaneProps {
     relint: () => void;
     /** The cursor to the end of the document — where a tab opened holding a statement wants it. */
     cursorToEnd: () => void;
+    complete: () => void;
+    problems: () => void;
   }) => void;
   placeholder?: string;
   readOnly?: boolean;
@@ -347,6 +349,8 @@ export function SqlEditorPane({
         v.focus();
       },
       focus: () => v.focus(),
+      complete: () => { v.focus(); startCompletion(v); },
+      problems: () => { v.focus(); openLintPanel(v); },
       cursorToEnd: () => v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true }),
       // SE-4 H — re-run the linter when something OUTSIDE the document changed the
       // verdict's inputs (parameter values). The editor owns the view, so it owns the

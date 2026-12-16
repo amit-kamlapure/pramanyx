@@ -137,12 +137,12 @@ describe("the Atlas, by Area", () => {
   it("tells the month in the side panel: answers, governed reach, Area coverage, contacts", async () => {
     serve();
     render(<AreaMap />);
-    expect(await screen.findByTestId("atlas-answers")).toHaveTextContent("304answers in the last 30 days that ran SQL");
+    expect(await screen.findByTestId("atlas-answers")).toHaveTextContent("304SQL answers · last 30 days");
     expect(screen.getByText("↑ 63% on the 30 days before (186)")).toBeTruthy();
     expect(screen.getByTestId("atlas-governed")).toHaveTextContent("39%Governed reach");
     expect(screen.getByTestId("atlas-governed")).toHaveTextContent("Definitions counted since 2026-11-25");
     expect(screen.getByTestId("atlas-coverage")).toHaveTextContent("82%Area coverage");
-    expect(screen.getByTestId("atlas-contacts")).toHaveTextContent("0 of 18 Areas name a Business or Technical contact");
+    expect(screen.getByTestId("atlas-contacts")).toHaveTextContent("0 of 18 areas have a named contact");
   });
 
   it("holds, on its Overview, where what the platform knows lives and what was promoted — once pages of their own", async () => {

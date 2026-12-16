@@ -145,7 +145,7 @@ def _summary(a, saved=None):
             "metric": plan.get("metric"), "version": plan.get("version"), "unit": plan.get("unit")}
 
 
-def choices(query="", offset=0, limit=40):
+def choices(query="", offset=0, limit=40, connection=""):
     ledger, visible = Ledger.default(), visibility()
     items = []
     store = "answer_values_" + receipt_owner()
@@ -153,14 +153,16 @@ def choices(query="", offset=0, limit=40):
     # window rolls over. Use exactly the same visibility checks as comparisons.
     if not offset and query.strip():
         artifact = ledger.artifact_by_id(query.strip())
-        if artifact and visible(artifact):
+        if artifact and visible(artifact) and (not connection or artifact.get("conn_id") == connection):
             evidence, _ = _evidence(artifact)
+            if connection and evidence.get("metric"):
+                evidence["peers"] = _recent_peers(evidence, ledger, visible)
             return {"items": [evidence], "next": None}
     for _ in range(10):
         batch = ledger.artifacts_of_kind(list(RECEIPT_KINDS), limit=100, offset=offset, include_history=True)
         for a in batch:
             offset += 1
-            if not visible(a):
+            if (connection and a.get("conn_id") != connection) or not visible(a):
                 continue
             item = _summary(a)
             if query.casefold().strip() in " ".join(str(x or "") for x in item.values()).casefold():
@@ -170,6 +172,27 @@ def choices(query="", offset=0, limit=40):
         if len(batch) < 100:
             return {"items": items, "next": None}
     return {"items": items, "next": offset}
+
+
+def _recent_peers(reference, ledger, visible):
+    """Newest visible receipt per other surface in the recent window. A matching number alone proves no plan."""
+    found = {}
+    for artifact in ledger.artifacts_of_kind(list(RECEIPT_KINDS), limit=250, offset=0, include_history=True):
+        if artifact.get("conn_id") != reference["connection"] or not visible(artifact):
+            continue
+        summary = _summary(artifact)
+        surface = summary["surface"]
+        if (surface == reference["surface"] or surface in found or summary["metric"] != reference["metric"]):
+            continue
+        peer, _ = _evidence(artifact)
+        same_plan = bool(reference.get("plan_id") and peer.get("plan_id") == reference["plan_id"])
+        a, b = _number(reference.get("value")), _number(peer.get("value"))
+        verdict = "unverified"
+        if a is not None and b is not None and peer.get("unit") == reference.get("unit"):
+            verdict = "equal" if a == b else "different"
+        found[surface] = {**_summary(artifact), "value": peer.get("value"), "verdict": verdict,
+                          "same_plan": same_plan}
+    return list(found.values())
 
 
 def _evidence(a):
@@ -185,6 +208,8 @@ def _evidence(a):
             if plan.get("sql") and report.get("sql") == plan["sql"] and len(rows) == 1 and isinstance(rows[0], list) and len(rows[0]) == 1:
                 saved = {"groups": {"[]": _cell(rows[0][0])}, "count": 1}
     return {**_summary(a, saved), "headline": p.get("headline"), "plan_id": plan.get("id"),
+            "definition_digest": plan.get("definition_digest"), "tables": plan.get("tables"),
+            "filters": plan.get("filters"), "links": plan.get("links"), "measure": plan.get("measure"),
             "source_version": (saved or {}).get("version"), "snapshot_reason": (saved or {}).get("reason"),
             "sql": p.get("sql"), "count": saved.get("count") if saved else p.get("row_count")}, saved
 

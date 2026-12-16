@@ -1238,6 +1238,7 @@ def structure_metrics(conn_id: str, req: _StructureRequest):
 # ── M2: one metric engine — a metric grouped by any dimension its source reaches through the ontology's links ────────
 
 class _MetricQuery(BaseModel):
+    coworker_digest: Optional[str] = None
     metric: str
     connection_id: str
     schema_name: Optional[str] = None
@@ -1379,6 +1380,30 @@ def query_metric(req: _MetricQuery, request: Request = None):
     through the object door, as `POST /objects/query` runs, so the same row policies and guards hold. A metric that
     cannot be compiled is a 422 saying why, so a caller can fall back to the path it had."""
     from pramanyx.rbac.agent_gate import is_agent_request
+    if req.coworker_digest is not None:
+        from pramanyx.semantic.answer_comparison import record_metric
+        from pramanyx.semantic.execution_plan import definition_digest
+        metric = metric_for_read(req.metric, req.connection_id, req.schema_name)
+        if not metric or metric.status != "approved" or definition_digest(metric) != req.coworker_digest:
+            raise HTTPException(409, "This definition changed. Refresh the approved metrics.")
+        snapshot = {}
+        from pramanyx.semantic.metric_structure import structured
+        if structured(metric) or any((req.by, req.grain, req.start, req.end, req.filters, req.focus, req.window, req.as_of)):
+            result = _query_metric(req, snapshot)
+        else:
+            from pramanyx.semantic.execution_plan import read_statement
+            try:
+                bound, rows = read_statement(metric, req.connection_id, req.schema_name)
+            except (ValueError, RuntimeError, KeyError) as exc:
+                raise HTTPException(422, "Could not execute the approved statement.") from exc
+            snapshot.update(bound.snapshot or {})
+            result = {"rows": rows, "sql": bound.sql, "semantic_plan": bound.explain()}
+        if len(result["rows"]) != 1 or len(result["rows"][0]) != 1:
+            raise HTTPException(422, "This metric requires a breakdown.")
+        plan = result.get("semantic_plan") or {}
+        if plan.get("definition_digest") != req.coworker_digest or plan.get("sql") != result.get("sql"):
+            raise HTTPException(409, "The executed plan could not be verified.")
+        return record_metric(result, "coworker", snapshot)
     snapshot = {} if request is not None and is_agent_request(request) else None
     return _record_coworker(request, _query_metric(req, snapshot), snapshot)
 

@@ -19141,6 +19141,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/record/definitions/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Definition
+         * @description Replay the named and lexical selection rules in memory. Never index or publish a proposal.
+         */
+        post: operations["preview_definition_record_definitions_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/record/definitions/suggest-description": {
         parameters: {
             query?: never;
@@ -22796,6 +22816,8 @@ export interface components {
         };
         /** BaselineSettings */
         BaselineSettings: {
+            /** Expected Number */
+            expected_number?: string | null;
             /**
              * Match Sql Rows
              * @default false
@@ -22811,6 +22833,8 @@ export interface components {
              * @default false
              */
             match_values: boolean;
+            /** Max Cost Usd */
+            max_cost_usd?: number | null;
             /** Max Ms */
             max_ms?: number | null;
             /** Max Tokens */
@@ -24366,6 +24390,30 @@ export interface components {
             /** Ref */
             ref: string;
         };
+        /** DefinitionPreview */
+        DefinitionPreview: {
+            /**
+             * Area
+             * @default
+             */
+            area: string;
+            /** Connection Id */
+            connection_id: string;
+            /**
+             * Previous
+             * @default
+             */
+            previous: string;
+            /**
+             * Question
+             * @default
+             */
+            question: string;
+            /** Term */
+            term: string;
+            /** Text */
+            text: string;
+        };
         /** DefinitionRequest */
         DefinitionRequest: {
             /** Aliases */
@@ -24606,6 +24654,8 @@ export interface components {
             connection_id: string;
             /** Links */
             links?: components["schemas"]["DefinitionLink"][] | null;
+            /** Previous */
+            previous?: string | null;
             /** Term */
             term: string;
             /** Text */
@@ -26325,6 +26375,8 @@ export interface components {
         };
         /** Observation */
         Observation: {
+            /** Cost Usd */
+            cost_usd?: number | null;
             /** Duration Ms */
             duration_ms: number | null;
             /** Errors */
@@ -29833,6 +29885,8 @@ export interface components {
             by: string[];
             /** Connection Id */
             connection_id: string;
+            /** Coworker Digest */
+            coworker_digest?: string | null;
             /** End */
             end?: string | null;
             /**
@@ -29996,10 +30050,20 @@ export interface components {
         /** _PathSimulation */
         _PathSimulation: {
             /**
+             * Additional Schema
+             * @default
+             */
+            additional_schema: string;
+            /**
              * Column
              * @default
              */
             column: string;
+            /**
+             * Compare Version
+             * @default
+             */
+            compare_version: string;
             /** Links */
             links?: components["schemas"]["_PathLink"][];
             /**
@@ -33381,6 +33445,7 @@ export interface operations {
             query?: {
                 q?: string;
                 offset?: number;
+                connection_id?: string;
             };
             header?: never;
             path?: never;
@@ -63017,6 +63082,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DefinitionHandover"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_definition_record_definitions_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefinitionPreview"];
             };
         };
         responses: {

@@ -210,11 +210,11 @@ function ComparisonDialog({ initialId, previousId, close }: { initialId?: string
   </dialog>;
 }
 
-export function AnswerComparison({ initialId, previousId }: { initialId?: string; previousId?: string }) {
+export function AnswerComparison({ initialId, previousId, label }: { initialId?: string; previousId?: string; label?: string }) {
   const [open, setOpen] = useState(false);
   return <>
     <Button variant="ghost" type="button" className={styles.trigger} onClick={() => setOpen(true)} aria-haspopup="dialog"
-      title="Explain the difference">{previousId ? "Compare previous" : initialId ? "Explain the difference" : "Compare"}</Button>
+      title="Explain the difference">{label ?? (previousId ? "Compare previous" : initialId ? "Explain the difference" : "Compare")}</Button>
     {open && <ComparisonDialog initialId={initialId} previousId={previousId} close={() => setOpen(false)} />}
   </>;
 }

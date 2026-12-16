@@ -71,7 +71,7 @@ import { type JoinHint } from "@/components/query/editor/intentions";
 import { countNoun, formatCount, formatSeconds, queryTabName } from "@/lib/format";
 import { editorTools, tableInsert, tableStarter, verdictChip, type ToolSpec } from "@/lib/query/workbench";
 
-type EditorApi = { insert: (text: string) => void; focus: () => void; relint: () => void; cursorToEnd: () => void };
+type EditorApi = { complete:()=>void; problems:()=>void; insert: (text: string) => void; focus: () => void; relint: () => void; cursorToEnd: () => void };
 
 /** Stable identity — a fresh `{}` each render would re-fire every memo below it. */
 const EMPTY_PARAMS: Record<string, ParamValue> = {};
@@ -1072,10 +1072,14 @@ export function SqlMode({
                     {runAllPref ? `⌘↵ all ${formatCount(statementCount)} statements` : `⌘↵ current · ${formatCount(statementCount)} statements`}
                   </span>
                 )}
-                <span style={{ marginLeft: "auto", color: edStatus.problems ? "var(--amb4)" : undefined }}>
+                <Button variant="ghost" size="xs" style={{marginLeft:"auto"}} onClick={()=>editorApi.current?.complete()}>Complete SQL</Button>
+                {explainWith && <Button size="xs" variant="ghost" disabled={running||!connId||!sqlText.trim()} onClick={()=>void explain()}>Explain plan</Button>}
+                <Button variant="ghost" size="xs" aria-label="Open SQL diagnostics" style={{color: edStatus.problems ? "var(--amb4)" : undefined}}
+                  onClick={()=>editorApi.current?.problems()}>
                   {error && failedSql.trim() === sqlText.trim() ? "Last run failed" : edStatus.problems ? countNoun(edStatus.problems, "problem") : verdict ? "No syntax flags" : "Checks pending"}
-                </span>
+                </Button>
               </div>
+              {shownResult&&!shownResult.error&&/^\s*explain\b/i.test(shownResult.sql)&&<PlanNotes rows={shownResult.rows}/>}
               <ParamBar
                 connId={connId}
                 names={paramNames}
@@ -1159,4 +1163,22 @@ export function SqlMode({
       }
     />
   );
+}
+
+/** Describe only physical operators printed by the warehouse. Never infer measured runtime. */
+function PlanNotes({rows}:{rows:TypedQueryResult["rows"]}) {
+  const lines=rows.flat().flatMap(v=>String(v??"").split("\n"));
+  const operators=[
+    [/\b(?:seq(?:uential)?[ _]scan|scan (?:table )?\w+)\b/i,"Scan","Check how many rows survive the filters."],
+    [/\b(?:hash|merge|nested|cross)[ _](?:loop|join|product)\b/i,"Join","Check for repeated keys before aggregating."],
+    [/\b(?:sort|order_by|temp b-tree)\b/i,"Sort","Check whether the requested order needs all rows."],
+    [/\b(?:index scan|index seek|using (?:covering )?index)\b/i,"Index","Check which predicates use the index."],
+  ] as const;
+  const found=operators.filter(([test])=>lines.some(l=>test.test(l)));
+  return <details className="aug-fs-xs" style={{padding:"6px 12px",maxHeight:160,overflow:"auto"}}>
+    <summary style={{cursor:"pointer"}}>Plan guide · {found.map(x=>x[1]).join(" · ")||"Inspect raw plan"}</summary>
+    {found.map(([test,label,note])=><div key={label}><strong>{label}</strong> · {note}
+      <pre style={{whiteSpace:"pre-wrap"}}>{lines.filter(l=>test.test(l)).slice(0,4).join("\n")}</pre></div>)}
+    <small>Detected operators in the last plan. See the results grid for the full plan.</small>
+  </details>;
 }
