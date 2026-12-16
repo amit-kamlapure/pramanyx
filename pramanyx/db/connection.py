@@ -1458,17 +1458,23 @@ class DuckDBConnection(DatabaseConnection):
 
         def _attempt(statement: str) -> QueryResult:
             try:
-                if params:
+                from pramanyx.db.metric_snapshot import execute_pinned
+                pinned = None if params else execute_pinned(self, statement, hypothesis_id)
+                if pinned is not None:
+                    rows, description = pinned
+                elif params:
                     from pramanyx.sql.params import render_for_engine
                     self._conn.execute(render_for_engine(statement, "duckdb"), params)
                 else:
                     self._conn.execute(statement)
-                rows = self._conn.fetchall()
-                columns = [d[0] for d in self._conn.description] if self._conn.description else []
+                if pinned is None:
+                    rows = self._conn.fetchall()
+                    description = self._conn.description or []
+                columns = [d[0] for d in description]
                 _offer_typed_rows(
                     rows[:max_rows],
                     truncated=len(rows) > max_rows,
-                    types=[str(d[1]) for d in self._conn.description] if self._conn.description else [],
+                    types=[str(d[1]) for d in description],
                 )
                 return QueryResult(
                     hypothesis_id=hypothesis_id,

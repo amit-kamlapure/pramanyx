@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 
 from pramanyx.kernel.ledger import RECEIPT_KINDS, Ledger
 from pramanyx.org.context import current_org_id, current_session_id
@@ -42,7 +43,7 @@ def _cell(value):
     return str(n) if n is not None else str(value)
 
 
-def capture(receipt_id, plan, rows):
+def capture(receipt_id, plan, rows, snapshot=None):
     """Keep numeric evidence out of the public receipt. Bound storage per owner."""
     if not receipt_id or rows is None:
         return
@@ -60,14 +61,21 @@ def capture(receipt_id, plan, rows):
             if row[-1] is not None and row[-1] != "NULL" and _number(row[-1]) is None:
                 return
             groups[key] = _cell(row[-1])
-        Ledger.default().kv_put("answer_values_" + _owner(), receipt_id,
-                                {"groups": groups, "count": len(rows), "partial": len(rows) > MAX_GROUPS},
-                                max_entries=2000)
+        owner = _owner()
+        evidence = {"groups": groups, "count": len(rows), "partial": len(rows) > MAX_GROUPS}
+        if snapshot:
+            from pramanyx.db.metric_snapshot import save
+            try:
+                evidence["version"] = save(owner, plan, snapshot)
+                evidence["reason"] = snapshot.get("reason")
+            except Exception as exc:
+                tolerate(exc, "source version not saved", counter="comparison.version")
+        Ledger.default().kv_put("answer_values_" + owner, receipt_id, evidence, max_entries=2000)
     except Exception as exc:
         tolerate(exc, "answer comparison values unavailable", counter="comparison.capture")
 
 
-def record_metric(result, surface):
+def record_metric(result, surface, snapshot=None):
     """Direct tool reads have no chat turn. Give them the same stable receipt as streamed answers."""
     import uuid
 
@@ -85,7 +93,8 @@ def record_metric(result, surface):
         kind="chat_answer", natural_key=f"chat:{conn}:{uuid.uuid4().hex}", question=plan["label"] or plan["metric"],
         sqls=[plan["sql"]], headline=plan["why"], schema="", connection_id=conn, schema_name=plan["schema"],
         guard_edges=[("validated_by", "guard:semantic_plan", plan["why"])],
-        payload_extra={"semantic_plan": plan, "row_count": len(rows)}, surface=surface, result_rows=rows)
+        payload_extra={"semantic_plan": plan, "row_count": len(rows)}, surface=surface, result_rows=rows,
+        source_snapshot=snapshot)
     return {**result, "receipt_id": written.get("receipt_id")}
 
 
@@ -169,6 +178,7 @@ def _evidence(a):
             if plan.get("sql") and report.get("sql") == plan["sql"] and len(rows) == 1 and isinstance(rows[0], list) and len(rows[0]) == 1:
                 saved = {"groups": {"[]": _cell(rows[0][0])}, "count": 1}
     return {**_summary(a, saved), "headline": p.get("headline"), "plan_id": plan.get("id"),
+            "source_version": (saved or {}).get("version"), "snapshot_reason": (saved or {}).get("reason"),
             "sql": p.get("sql"), "count": saved.get("count") if saved else p.get("row_count")}, saved
 
 
@@ -218,6 +228,8 @@ def _explanation(before, after):
 
 
 def compare(left, right):
+    from pramanyx.semantic.counterfactual import exact, replay
+
     if left == right:
         raise ValueError("Select two different answers.")
     ledger, visible = Ledger.default(), visibility()
@@ -231,6 +243,7 @@ def compare(left, right):
     aligned = bool(x["metric"] and x["metric"] == y["metric"] and all(
         before[k] == after[k] for k in ("Unit", "Group by", "Grain")))
     rows = []
+    attribution_result = None
     if not old or not new:
         note = "Original values are unavailable for at least one answer. Only recorded evidence can be compared."
     elif not x["metric"] or not y["metric"]:
@@ -245,7 +258,7 @@ def compare(left, right):
                 continue
             rows.append({"group": json.loads(key), "left": l.get(key), "right": r.get(key),
                          "state": "added" if key not in l else "removed" if key not in r else "matched",
-                         "delta": str(w - v) if v is not None and w is not None else None})
+                         "delta": exact(Fraction(w) - Fraction(v)) if v is not None and w is not None else None})
         if old.get("partial") or new.get("partial"):
             note = "Only the first 1,000 groups were saved. Missing groups may be outside the saved rows."
         elif not rows or all(row["state"] == "matched" and (row["left"] == row["right"] or
@@ -255,6 +268,13 @@ def compare(left, right):
             note = "The same plan returned different results. Live source changes cannot be identified without snapshots."
         else:
             note = "The plans differ. Without source snapshots, the effect of each change is unknown."
+        if "[]" in l and "[]" in r:
+            if x["source_version"] and y["source_version"]:
+                plans = [a["payload"]["semantic_plan"], b["payload"]["semantic_plan"]]
+                attribution_result, note = replay(_owner(), x, y, plans)
+            elif reason := x["snapshot_reason"] or y["snapshot_reason"]:
+                note = reason
     return {"left": x, "right": y, "changes": changes, "rows": rows, "note": note,
+            "attribution": attribution_result,
             "explanation": _explanation(before, after),
             "same_plan": bool(x["plan_id"] and x["plan_id"] == y["plan_id"])}

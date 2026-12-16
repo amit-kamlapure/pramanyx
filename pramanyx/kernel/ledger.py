@@ -25,6 +25,7 @@ Tables:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -1831,6 +1832,15 @@ class Ledger:
             return {}
         out: dict[str, int] = {}
         with self._lock, self._conn:
+            # Encrypted versions are shared between answers on one connection.
+            # Their connection suffix survives eviction of the individual answer.
+            suffix = hashlib.sha256(conn_id.encode()).hexdigest()
+            out["metric_versions"] = self._conn.execute(
+                "DELETE FROM kv WHERE substr(store, 1, 16)='metric_versions_' AND key LIKE ?",
+                ("%." + suffix,)).rowcount
+            out["answer_values"] = self._conn.execute(
+                "DELETE FROM kv WHERE substr(store, 1, 14)='answer_values_' "
+                "AND key IN (SELECT id FROM artifacts WHERE conn_id=?)", (conn_id,)).rowcount
             ids = [r[0] for r in self._conn.execute(
                 "SELECT id FROM artifacts WHERE conn_id=?", (conn_id,)).fetchall()]
             if ids:

@@ -424,7 +424,8 @@ def masking_receipt(result: Any) -> Optional[dict]:
 
 def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: Any,
                               guard_receipts: list, *, user_question: str = "",
-                              canvas_id: Optional[str] = None, body: str = "converse.run_sql") -> None:
+                              canvas_id: Optional[str] = None, body: str = "converse.run_sql",
+                              source_snapshot: dict | None = None) -> None:
     """The core's own frame shapes (`emit("sql"|"columns"|"rows"|"receipt_id"|"done")`),
     re-issued for a primitive `run_sql` answer (and a `query_metric` read, `agent/metric_tools.py`), plus its Trust Receipt. Best-effort:
     a receipt failure never fails the query the model already has."""
@@ -450,7 +451,7 @@ def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: A
             question=user_question or "", sqls=[sql], headline=user_question or sql,
             schema="", connection_id=connection_id, canvas_id=canvas_id or "",
             schema_name=plan["schema"] if plan else None,
-            surface="agent", result_rows=result.rows,
+            surface="agent", result_rows=result.rows, source_snapshot=source_snapshot,
             guard_edges=guards,
             payload_extra=extra,
         )

@@ -12,7 +12,17 @@ type Answer = {
   schema?: string; agent?: string; metric?: string; unit?: string; value?: string | null; sql?: string; headline?: string;
 };
 type Page = { items: Answer[]; next: number | null };
+const factors = ["definition", "filters", "data"] as const;
+type Factor = typeof factors[number];
+type Attribution = {
+  method: "Shapley";
+  effects: Record<Factor, string>;
+  total: string;
+  inputs: { definition: string; filters: string; source: string; version: string }[];
+  runs: { scenario: string; value: string }[];
+};
 type Diff = {
+  attribution?: Attribution | null;
   left: Answer; right: Answer; note: string; explanation: string; same_plan: boolean;
   changes: { field: string; left: unknown; right: unknown }[];
   rows: { group: unknown[]; state: string; left: string | null; right: string | null; delta: string | null }[];
@@ -30,6 +40,41 @@ function Summary({ answer }: { answer: Answer }) {
     <span>{answer.question}</span>
     <small>{[answer.connection, answer.schema, formatTimestamp(answer.time), answer.id.slice(0, 8)].filter(Boolean).join(" · ")}</small>
   </>;
+}
+
+function signed(value: string) {
+  return value === "0" || value.startsWith("-") ? value : "+" + value;
+}
+
+function Contributions({ result, unit }: { result: Attribution; unit?: string }) {
+  const names = { definition: "Definition", filters: "Filters", data: "Source data" };
+  return <section aria-label="Attribution" className={styles.effects}>
+    <h3>What contributed to the change?</h3>
+    <table>
+      <thead><tr><th>Factor</th><th>A</th><th>B</th><th>Effect {unit}</th></tr></thead>
+      <tbody>{factors.map(f => <tr key={f}>
+        <th>{names[f]}</th>
+        {result.inputs.map((input, index) => <td key={index}>{f === "data" ? <>
+          {input.source}<small title={input.version}>v {input.version.slice(0, 10)}</small>
+        </> : input[f]}</td>)}
+        <td><strong>{signed(result.effects[f])}</strong></td>
+      </tr>)}</tbody>
+      <tfoot><tr><th colSpan={3}>Reconciled change</th><td><strong>{signed(result.total)}</strong></td></tr></tfoot>
+    </table>
+    <details>
+      <summary>How it adds up · 8 replays</summary>
+      <p>Each row uses the definition, filters and source version from A or B.
+        The Shapley method averages each factor’s effect over all six orders of change.
+        This explains the calculation. Business causes require separate evidence.</p>
+      <table aria-label="Counterfactual replays">
+        <thead><tr><th>Definition</th><th>Filters</th><th>Data</th><th>Result {unit}</th></tr></thead>
+        <tbody>{result.runs.map(run => <tr key={run.scenario}>
+          {Array.from(run.scenario, (side, i) => <td key={i}>{side}</td>)}
+          <td>{run.value}</td>
+        </tr>)}</tbody>
+      </table>
+    </details>
+  </section>;
 }
 
 function Difference({ diff }: { diff: Diff }) {
@@ -52,9 +97,12 @@ function Difference({ diff }: { diff: Diff }) {
       </tr>)}</tbody>
     </table>}
     {diff.rows.length > limit && <Button variant="ghost" onClick={() => setLimit(limit + 20)}>More groups ({diff.rows.length - limit})</Button>}
-    {diff.explanation && <p><strong>{diff.explanation}</strong></p>}
+    {diff.attribution ? <Contributions result={diff.attribution} unit={diff.left.unit} />
+      : diff.explanation && <p><strong>{diff.explanation}</strong></p>}
     <p role="status">{diff.same_plan && <strong>Same governed plan. </strong>}{diff.note}</p>
-    {primary.length > 0 && fields(primary)}
+    {primary.length > 0 && (diff.attribution
+      ? <details><summary>Calculation changes ({primary.length})</summary>{fields(primary)}</details>
+      : fields(primary))}
     {secondary.length > 0 && <details><summary>Provenance changes ({secondary.length})</summary>{fields(secondary)}</details>}
     <details><summary>Recorded answers and SQL</summary>
       {[diff.left, diff.right].map((a, i) => <section key={a.id}>

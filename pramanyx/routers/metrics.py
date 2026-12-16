@@ -1325,7 +1325,7 @@ def _one_whole_figure(m: Any, req: "_MetricQuery") -> bool:
             and bool(req.start) and bool(req.end) and mt.declared(m))
 
 
-def _whole_statement_figure(m: Any, req: "_MetricQuery") -> dict:
+def _whole_statement_figure(m: Any, req: "_MetricQuery", snapshot=None) -> dict:
     """The one figure of a whole-statement metric over ``[start, end)``: its statement measured for the window by
     `metric_time.measure_sql` through the connection's period reader — the one the Metrics page reads, so the two never
     disagree — its outcomes counted up to today in the person's clock. A failed read is a 502 saying why, never a 0."""
@@ -1351,6 +1351,8 @@ def _whole_statement_figure(m: Any, req: "_MetricQuery") -> dict:
         except (RuntimeError, KeyError) as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         sql, why = plan.sql, ""
+        if snapshot is not None and plan.snapshot:
+            snapshot.update(plan.snapshot)
         rows = [{"window": "current", "value": row[0]} for row in values]
     else:
         with period_brief.connection_runner(req.connection_id, schema_name=req.schema_name) as (run_sql, dialect):
@@ -1375,23 +1377,24 @@ def query_metric(req: _MetricQuery, request: Request = None):
     from the ontology's links only, to-many pre-aggregated, unmeasured or ambiguous links refused with why — and run
     through the object door, as `POST /objects/query` runs, so the same row policies and guards hold. A metric that
     cannot be compiled is a 422 saying why, so a caller can fall back to the path it had."""
-    return _record_coworker(request, _query_metric(req))
+    snapshot = {}
+    return _record_coworker(request, _query_metric(req, snapshot), snapshot)
 
 
-def _record_coworker(request, result):
+def _record_coworker(request, result, snapshot=None):
     from pramanyx.rbac.agent_gate import is_agent_request
     from pramanyx.semantic.answer_comparison import record_metric
     if request is not None and is_agent_request(request):
-        return record_metric(result, "coworker")
+        return record_metric(result, "coworker", snapshot)
     return result
 
 
-def _query_metric(req):
+def _query_metric(req, snapshot=None):
     from pramanyx.semantic import metric_engine as E
     from pramanyx.semantic.object_query import ObjectQueryRefused
     m, graph = _engine_inputs(req.metric, req.connection_id, req.schema_name)
     if _one_whole_figure(m, req):
-        return _whole_statement_figure(m, req)
+        return _whole_statement_figure(m, req, snapshot)
     resolve = lambda ref: get_metric(ref, connection_id=req.connection_id, schema_name=req.schema_name)  # noqa: E731
     if graph is None:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED",
@@ -2068,7 +2071,7 @@ async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None
         # no value is an answer, and it is said (2026-12-08): a bare null read as a fault, or as nothing at all
         out["note"] = (f"{metric.label or metric.name} has no figure: its definition matches no rows in this data. "
                        "Check the values its filters name against the data's own.")
-    return await asyncio.to_thread(_record_coworker, request, out)
+    return await asyncio.to_thread(_record_coworker, request, out, plan.snapshot if plan else None)
 
 
 @router.get("/connections/{conn_id}/health-scorecard")

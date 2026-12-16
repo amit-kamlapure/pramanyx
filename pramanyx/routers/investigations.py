@@ -494,6 +494,7 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                           sqls: list[str], headline: str, schema: str,
                           connection_id: str, canvas_id: str = "", schema_name: Optional[str] = None,
                           surface: str = "", result_rows: list | None = None,
+                          source_snapshot: dict | None = None,
                           guard_edges: list | None = None,
                           payload_extra: dict | None = None,
                           deep_findings: list | None = None) -> dict:
@@ -717,7 +718,7 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
              **(payload_extra or {}), **attribution(_agent, canvas_id, surface)},
             conn_id=connection_id, canvas_id=canvas_id or None, lineage=lineage,
         )
-        capture(_receipt_id, (payload_extra or {}).get("semantic_plan"), result_rows)
+        capture(_receipt_id, (payload_extra or {}).get("semantic_plan"), result_rows, source_snapshot)
         # A1 — each thing picked for this question, and each governed metric its SQL used, is used in one more answer
         # (Discover's "used in N answers"): counted once the answer stands on a receipt, never for one that failed.
         try:
@@ -3677,7 +3678,9 @@ def _answer_core(
         from pramanyx.ontology.actions import expand_for as _expand_actions
         final_sql, _action_notes = _expand_actions(final_sql, connection_id)
         emit("sql", {"sql": final_sql})
-        result = _execute_chat_sql(db, final_sql)
+        from pramanyx.db.metric_snapshot import pin
+        with pin(getattr(_governed, "semantic_plan", None) if _platform_ran else None) as _snapshot:
+            result = _execute_chat_sql(db, final_sql)
 
         from pramanyx.agent.investigate import _zero_row_suspicious
         _chat_zero_diag = None
@@ -4336,7 +4339,7 @@ def _answer_core(
                 question=question, sqls=[final_sql], headline=_grounded_headline or question,
                 schema=schema, connection_id=connection_id, canvas_id=canvas_id,
                 schema_name=canvas_scope_eff_schema, guard_edges=_guards,
-                surface=surface, result_rows=result.rows,
+                surface=surface, result_rows=result.rows, source_snapshot=_snapshot if _plan else None,
                 payload_extra={**answer_chart_payload(
                     answer.chart_type, answer.chart_config, len(result.rows), _cx.tier),
                     **({"semantic_plan": _plan.explain()} if _plan else {}),

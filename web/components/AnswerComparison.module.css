@@ -39,3 +39,12 @@
 .dialog summary { cursor: pointer; padding: 10px 0; }
 .dialog pre { padding: 12px; white-space: pre-wrap; }
 .dialog p { margin: 10px 0; }
+.effects { margin: 16px 0 4px; }
+.effects h3 { font-size: 15px; font-weight: 600; }
+.effects tfoot { background: var(--bg-2); }
+.effects td:last-child, .effects thead th:last-child { text-align: right; }
+.effects small { font-family: monospace; }
+@media (max-width: 480px) {
+  .dialog { padding: 12px; }
+  .dialog th, .dialog td { padding: 6px 3px; font-size: 12px; }
+}

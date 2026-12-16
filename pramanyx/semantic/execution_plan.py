@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from pramanyx.semantic.metrics import home_schema, value_query
 
@@ -20,6 +20,7 @@ def _digest(value):
 class MetricPlan:
     sql: str
     _binding: str
+    snapshot: dict | None = field(default=None, compare=False, repr=False)
 
     def explain(self) -> dict:
         return json.loads(self._binding)
@@ -145,7 +146,10 @@ def read_statement(metric, connection_id, schema, **period):
           else open_connection_for(connection_id))
     try:
         plan = statement_plan(metric, connection_id, schema, db.dialect, **period)
-        return plan, run_statement(plan, db)
+        from pramanyx.db.metric_snapshot import pin
+        with pin(plan) as snapshot:
+            rows = run_statement(plan, db)
+        return replace(plan, snapshot=snapshot), rows
     finally:
         db.close()
 

@@ -94,7 +94,8 @@ def _answer(m, compiled, columns, rows, connection_id, emit, user_question, reso
         from pramanyx.agent.converse_tools import surface_primitive_answer
         surface_primitive_answer(emit, connection_id, compiled.sql,
                                  SimpleNamespace(columns=shown, rows=rows[:ROWS_HANDED], row_count=len(rows), doors=[]),
-                                 [plan.receipt()] if plan else [], user_question=user_question, body="converse.query_metric")
+                                 [plan.receipt()] if plan else [], user_question=user_question, body="converse.query_metric",
+                                 source_snapshot=plan.snapshot if plan else None)
     answer = {"metric": m.name, "label": m.label, "unit": unit, "unit_note": unit_why,
             "columns": shown, "rows": rows[:ROWS_HANDED],
             "sql": compiled.sql, "said": compiled.caveats,
@@ -102,7 +103,7 @@ def _answer(m, compiled, columns, rows, connection_id, emit, user_question, reso
             "joined_through": [f"{ln.get('link')} ({ln.get('cardinality')})" for ln in compiled.links]}
     if plan and emit is None:
         from pramanyx.semantic.answer_comparison import record_metric
-        return record_metric(answer, "agent")
+        return record_metric(answer, "agent", plan.snapshot)
     return answer
 
 

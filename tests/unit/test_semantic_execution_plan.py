@@ -165,18 +165,36 @@ async def _compare_surfaces(warehouse, source):
             delta = values[b] - values[a]
             print(a, b, diff["rows"], [c["field"] for c in diff["changes"]])
             assert float(diff["rows"][0]["delta"]) == delta
+            assert diff["left"]["source_version"], diff["left"]["snapshot_reason"]
+            assert diff["right"]["source_version"], diff["right"]["snapshot_reason"]
+            assert diff["attribution"], diff["note"]
+            assert diff["attribution"]["effects"] == {"definition": str(delta), "filters": "0", "data": "0"}
             assert diff["same_plan"] == (delta == 0)
             if delta:
                 assert {"Dataset", "Formula", "SQL"} <= {c["field"] for c in diff["changes"]}
                 assert all(term in diff["explanation"].lower() for term in ("net", "gross", "finance", "staging"))
         with duckdb.connect() as producer:
             producer.execute("CREATE TABLE orders AS SELECT * FROM read_parquet(?)", [str(source)])
-            producer.execute("UPDATE orders SET net = net + 5 WHERE paid")
+            producer.execute("UPDATE orders SET net = net + 5, gross = gross + 20 WHERE paid")
             producer.execute("COPY orders TO ? (FORMAT PARQUET)", [str(source)])
         again = await ask(schema="finance")
         change = (await api.get(root + "/difference", params=dict(left=ids["Ask"], right=again))).raise_for_status().json()
         assert change["same_plan"] and float(change["rows"][0]["delta"]) == 10
-        assert "without snapshots" in change["note"]
+        assert change["attribution"]["effects"] == {"definition": "0", "filters": "0", "data": "10"}
+        save_metric(MetricDefinition(name="revenue", label="Revenue", connection=conn, schema_name="finance",
+                                     status="approved", version=4, tables=["finance.orders"], unit="USD",
+                                     sql="SELECT SUM(gross) AS revenue FROM finance.orders"))
+        revised = await ask(schema="finance")
+        # Prove all eight queries can execute even after the live source disappears.
+        source.rename(source.with_suffix(".offline"))
+        for left, right in [(ids["Ask"], revised), (revised, ids["Ask"])]:
+            result = (await api.get(root + "/difference", params=dict(left=left, right=right))).raise_for_status().json()
+            print("Replay", result["attribution"], result["note"])
+            sign = 1 if left == ids["Ask"] else -1
+            effects = result["attribution"]["effects"]
+            assert effects == {"definition": str(sign * 45), "filters": str(sign * 900), "data": str(sign * 25)}
+            assert result["attribution"]["total"] == str(sign * 970)
+            assert len(result["attribution"]["runs"]) == 8
         for right, code in [(ids["Ask"], 422), ("missing", 404)]:
             assert (await api.get(root + "/difference", params=dict(left=ids["Ask"], right=right))).status_code == code
 
@@ -227,6 +245,17 @@ def test_period_plan(warehouse, tmp_path):
     for r in (ask, board, coworker, agent):
         assert float(r["rows"][0][0]) == 70
         assert r["semantic_plan"] == ask["semantic_plan"]
+    from pramanyx.semantic.answer_comparison import compare
+    shorter = asyncio.run(client.get_metric(connection=conn, schema="finance", name="paid_income",
+                                            start=(first + timedelta(days=1)).isoformat(), end=stop.isoformat()))
+    token = set_actor(local_operator())
+    try:
+        for original in (ask, board, coworker, agent):
+            diff = compare(original["receipt_id"], shorter["receipt_id"])
+            assert diff["attribution"], diff["note"]
+            assert diff["attribution"]["effects"] == {"definition": "0", "filters": "-25", "data": "0"}
+    finally:
+        reset_actor(token)
 
 
 def test_coworker_rejects_revision_change():

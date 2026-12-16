@@ -16,6 +16,28 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it("shows exact contributions and exposes the eight source combinations on demand", async () => {
+  const inputs = ["net", "gross"].map(name => ({
+    definition: "SUM(" + name + ")", filters: "paid", source: "sales", version: name + "-version",
+  }));
+  const runs = ["AAA", "AAB", "ABA", "ABB", "BAA", "BAB", "BBA", "BBB"].map(scenario => ({
+    scenario, value: scenario.startsWith("A") ? "90" : "120",
+  }));
+  const fetch = vi.fn().mockResolvedValueOnce(reply({ items: [a, b] })).mockResolvedValueOnce(reply({ items: [b] }))
+    .mockResolvedValueOnce(reply({ left: a, right: b, rows: [], changes: [], note: "Both saved answers reproduced.",
+      attribution: { method: "Shapley", inputs, runs, effects: { definition: "30", filters: "0", data: "0" }, total: "30" } }));
+  vi.stubGlobal("fetch", fetch);
+  render(<AnswerComparison />);
+  fireEvent.click(screen.getByText("Compare"));
+  fireEvent.click(await screen.findByText("Net sales"));
+  fireEvent.click(await screen.findByText("Gross sales"));
+  expect(await screen.findByText("Reconciled change")).toBeInTheDocument();
+  expect(screen.getAllByText("+30")).toHaveLength(2);
+  expect(screen.getByTitle("gross-version")).toBeInTheDocument();
+  fireEvent.click(screen.getByText(/8 replays/));
+  expect(screen.getByRole("table", { name: "Counterfactual replays" }).querySelectorAll("tbody tr")).toHaveLength(8);
+});
+
 it("starts from a receipt, swaps direction, and replaces A without losing B", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(reply({ items: [a] })).mockResolvedValueOnce(reply({ items: [a, b] }))
     .mockResolvedValueOnce(result()).mockResolvedValueOnce(result(true)).mockResolvedValueOnce(reply({ items: [a, b] }))
