@@ -457,7 +457,12 @@ def recent_sessions(*, org_id: Optional[str] = None, limit: int = 50,
         if kind == USER_REQUEST:
             r["question"] = (e.get("payload") or {}).get("question", "")
         elif kind == TOOL_CALL:
-            r["tool_calls"] += 1
+            payload = e.get("payload") or {}
+            if (not e.get("span_id") and e.get("name") in ("ask.converse", "ask.analyst")
+                    and isinstance(payload.get("tools"), list)):
+                r["tool_calls"] += e.get("row_count") or len(payload["tools"])
+            else:
+                r["tool_calls"] += 1
         elif kind == LLM_CALL and refused(e):
             r["refused_calls"] += 1
         elif kind == LLM_CALL:

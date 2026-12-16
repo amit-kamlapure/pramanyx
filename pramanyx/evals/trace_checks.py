@@ -112,14 +112,49 @@ def _sql_checks(calls: list[dict], exits: list[dict]) -> dict:
     return summary
 
 
+def _tool_records(events: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Pair conversation steps with the ordered step list emitted at turn end.
+
+    Ordinary calls use span ids. Converse and Analyst instead log one result
+    per step and a single summary. Only reconcile a complete, matching list.
+    Leave missing, reordered or clipped records for the gap check.
+    """
+    records = []
+    pending = {"converse": [], "analyst": []}
+    for i, event in enumerate(events):
+        if event["kind"] not in (log.TOOL_CALL, log.TOOL_CALL_RESULT):
+            continue
+        payload = event.get("payload") or {}
+        body = payload.get("body")
+        if not event.get("span_id") and isinstance(body, str) and body in pending:
+            if event["kind"] == log.TOOL_CALL_RESULT:
+                pending[body].append(len(records))
+            elif event.get("name") == "ask." + body:
+                steps, pending[body] = pending[body], []
+                names = [records[j].get("name") for j in steps]
+                if payload.get("tools") == names and event.get("row_count") == len(names):
+                    for j in steps:
+                        records[j] = {**records[j], "span_id": ("step", i, j)}
+                    continue
+        records.append(event)
+    calls, exits = [], []
+    for record in records:
+        if record["kind"] == log.TOOL_CALL:
+            calls.append(record)
+        else:
+            if isinstance(record.get("span_id"), tuple):
+                calls.append({**record, "kind": log.TOOL_CALL})
+            exits.append(record)
+    return calls, exits
+
+
 def observe(trace_id: str) -> Observation:
     events = log.recover_session(trace_id, org_id=current_org_id(), limit=2001)
     if not events:
         raise Unavailable("Trace unavailable.")
     if len(events) > 2000:
         raise ValueError("This trace exceeds 2,000 events. Partial comparisons are disabled.")
-    calls = [e for e in events if e["kind"] == log.TOOL_CALL]
-    exits = [e for e in events if e["kind"] == log.TOOL_CALL_RESULT]
+    calls, exits = _tool_records(events)
     starts = Counter(e["span_id"] for e in calls if e.get("span_id"))
     ends = Counter(e["span_id"] for e in exits if e.get("span_id"))
     incomplete = sum((starts - ends).values()) + sum((ends - starts).values())
@@ -214,7 +249,7 @@ def compare(base: Baseline, run: Observation) -> Comparison:
             checks.append(Check(label=f"Tool at step {step}", expected=expected or "end",
                                 actual=actual or "end", status="failed"))
         else:
-            checks.append(Check(label="Tool order", expected=f"{len(run.tools)} calls",
+            checks.append(Check(label="Tool order", expected="1 call" if len(run.tools) == 1 else f"{len(run.tools)} calls",
                                 actual="matched", status="passed"))
     for label, limit, value in (("Duration (ms)", rules.max_ms, run.duration_ms),
                                 ("Model tokens", rules.max_tokens, run.tokens)):

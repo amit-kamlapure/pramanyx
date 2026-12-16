@@ -1015,7 +1015,7 @@ function AgentBenchmark({ agent, onChanged, onError }: {
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span className="aug-label"><Term id="goldens">Golden questions</Term></span>
           <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-            re-run after editing instructions or documents
+            Compare answers with reference SQL
           </span>
           <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
             <Button size="xs" variant="ghost" onClick={draft} disabled={drafting}
@@ -1039,21 +1039,24 @@ function AgentBenchmark({ agent, onChanged, onError }: {
                 {" "}(was {evalResult.diff.before.passed}/{evalResult.diff.before.total})
               </span>
             )}
-            {evalResult.per_question.filter(p => !p.passed).slice(0, 3).map(p => (
-              <div key={p.golden_id} className="aug-fs-sm" style={{ color: "var(--t3)" }}>
-                ✗ {p.question} — {p.error}
-                {/* Receipt 2026-10-03: a mismatch with no SQL sent the reader to guess; the
-                    statement the path framed, and both row sets, ride the result. */}
+            {evalResult.per_question.map(p => (
+              <details key={p.golden_id} style={{ color: "var(--t2)", marginTop: 6 }}>
+                <summary style={{ cursor: "pointer", color: p.passed ? "var(--grn5)" : "var(--red4)" }}>
+                  {p.passed ? "Passed" : "Failed"} · {p.question}
+                </summary>
+                {p.error && <div>{p.error}</div>}
                 {p.generated_sql && (
-                  <div className="aug-fs-xs" style={{ fontFamily: "var(--font-mono)", color: "var(--t3)",
-                    whiteSpace: "pre-wrap", marginTop: 2 }}>
+                  <pre className="aug-fs-xs" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", paddingBlock: 6 }}>
                     {p.generated_sql}
-                    {p.reference_rows && p.generated_rows && (
-                      <div>expected {JSON.stringify(p.reference_rows)} · got {JSON.stringify(p.generated_rows)}</div>
-                    )}
+                  </pre>
+                )}
+                {p.reference_rows && p.generated_rows && (
+                  <div style={{ overflowWrap: "anywhere" }}>
+                    <div>Expected {JSON.stringify(p.reference_rows)}</div>
+                    <div>Received {JSON.stringify(p.generated_rows)}</div>
                   </div>
                 )}
-              </div>
+              </details>
             ))}
             {(evalResult.diff?.newly_failing?.length ?? 0) > 0 && (
               <div className="aug-fs-sm" style={{ color: "var(--red4)" }}>
@@ -1075,7 +1078,7 @@ function AgentBenchmark({ agent, onChanged, onError }: {
             {g.source && g.source !== "person" && (
               <StatusChip hue="muted" strength="soft">{g.source === "use" ? "from use" : "drafted"}</StatusChip>
             )}
-            <Button variant="ghost" size="xs" onClick={async () => {
+            <Button variant="ghost" size="xs" disabled={evaluating} onClick={async () => {
               await deleteAgentGolden(agent.id, g.id);
               setAll(gs => gs.filter(x => x.id !== g.id));
             }}>Remove</Button>

@@ -3055,18 +3055,16 @@ def _answer_core(
         # resort — SQL from the tables of the entities the question names (or, naming none, the few its words are most
         # about), with the definitions it names, the verified queries and corrections that match, and nothing more.
         _sql_system, _sql_request = None, ""
+        from pramanyx.tools.schema import measurement_context
         if _reading is None and not (_typed is not None and _typed.compiled):
             from pramanyx.agent.prompts import last_resort_sql_system as _last_resort_system
-            from pramanyx.tools.schema import table_blocks as _table_blocks_lr
             _lr_tables = list(_typed.tables) if _typed is not None and _typed.tables else []
             if not _lr_tables:
                 from pramanyx.tools.schema import parse_schema_tables as _pst
                 from pramanyx.tools.schema_linker import tables_most_about as _most_about
                 _lr_tables = _most_about(question, _full_schema, list(_pst(_full_schema).keys()), 3,
                                          connection_id=connection_id)
-            from pramanyx.tools.schema import measurement_tables
-            _lr_tables = measurement_tables(_full_schema, _lr_tables)
-            _lr_schema = _table_blocks_lr(_full_schema, _lr_tables)
+            _lr_schema = measurement_context(_full_schema, _lr_tables)
             _repair_schema = _lr_schema or _repair_schema
             _sql_system = _last_resort_system()
             _sql_request = "\n\n".join(x for x in (
@@ -3084,13 +3082,13 @@ def _answer_core(
             # partial: the platform's statement, the words it does not cover, the tables it reads and the ones those
             # words name — with the clock and the dialect. Not the warehouse.
             from pramanyx.agent.prompts import completing_sql_system as _completing_system
-            from pramanyx.tools.schema import table_blocks as _tables_schema
             _read_tables = _reading_tables(_reading, _full_schema)
+            _read_context = measurement_context(_full_schema, _read_tables)
+            _repair_schema = _read_context or _repair_schema
             _sql_system = _completing_system()
             _sql_request = "\n\n".join(x for x in (
                 _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
-                _reading.request(question, schema_tables=_tables_schema(_full_schema, _read_tables)
-                                 if _read_tables else ""),
+                _reading.request(question, schema_tables=_read_context),
                 (_xblk or "").strip(),
                 history_section.strip()) if x)
         # A correction about this question and a statement the platform compiled: the writer is handed both, and
@@ -3102,8 +3100,9 @@ def _answer_core(
         if _correcting:
             from pramanyx.agent.prompts import correcting_sql_system as _correcting_system
             from pramanyx.feedback.priors import correction_request as _correction_request
-            from pramanyx.tools.schema import table_blocks as _tables_schema_c
             _c_tables = _reading_tables(_reading if _reading is not None else _SqlOnly(_statement), _full_schema)
+            _correction_context = measurement_context(_full_schema, _c_tables)
+            _repair_schema = _correction_context or _repair_schema
             _c_caption = (_reading.caption if _reading is not None else _typed.caption) or "the question"
             _c_left = list(getattr(_reading, "leftover", None) or []) if _reading is not None else []
             _sql_system = _correcting_system()
@@ -3113,7 +3112,7 @@ def _answer_core(
                  + _c_caption + ".\n" + _statement.strip()),
                 ("THE QUESTION ALSO ASKS (words the statement does not cover yet): " + ", ".join(_c_left)) if _c_left else "",
                 _correction_request(_corr),
-                ("TABLES (the ones the statement reads):\n" + _tables_schema_c(_full_schema, _c_tables)) if _c_tables else "",
+                ("AVAILABLE TABLES:\n" + _correction_context) if _correction_context else "",
                 f"QUESTION: {question}") if x)
         import queue as _hq_mod
         import threading as _hthreading

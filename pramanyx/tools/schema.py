@@ -857,7 +857,7 @@ def build_schema_context(
 
 # ── Canvas-scoped schema helpers ──────────────────────────────────────────────
 
-def measurement_tables(full_schema: str, selected: list[str], cap: int = 6) -> list[str]:
+def measurement_context(full_schema: str, selected: list[str], cap: int = 6) -> str:
     """Keep a transaction table up to two joins from the dimension a question names.
 
     Only expand inside the already policy-filtered schema. A short, curated source
@@ -865,11 +865,23 @@ def measurement_tables(full_schema: str, selected: list[str], cap: int = 6) -> l
     """
     available = parse_schema_tables(full_schema)
     if not available:
-        return selected
-    if len(available) <= cap and len(table_blocks(full_schema, list(available))) <= 12000:
-        return list(available)
+        return table_blocks(full_schema, selected)
+    if len(available) <= cap:
+        small = table_blocks(full_schema, list(available))
+        if small and len(small) <= 12000:
+            return small
     first = fk_neighbor_expand(full_schema, selected, cap=cap)
-    return fk_neighbor_expand(full_schema, first, cap=cap)
+    linked = fk_neighbor_expand(full_schema, first, cap=cap)
+    blocks = table_blocks(full_schema, linked)
+    # A question may name only the dimension. Include a bounded column index
+    # for the rest, without sample values, before declaring evidence missing.
+    if len(available) <= 24:
+        extras = [f"TABLE: {t} [{', '.join(cols)}]" for t, cols in available.items()
+                  if t not in linked and cols]
+        index = "\n".join(extras)
+        if index and len(index) <= 4096:
+            return (blocks + "\n\n" + index).strip()
+    return blocks
 
 
 def table_blocks(full_schema: str, tables: list[str]) -> str:
