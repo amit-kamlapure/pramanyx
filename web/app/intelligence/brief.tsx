@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { formatTimestamp } from "@/lib/format";
+import { appliedScope } from "./data";
 import type { Receipt } from "./data";
 import s from "./workspace.module.css";
 
@@ -40,6 +41,7 @@ export function Brief({
       "How it was measured",
       answer.measure || "See executed SQL in the receipt",
       ...(answer.filters || []).map((x) => (typeof x === "string" ? x : JSON.stringify(x))),
+      ...appliedScope(answer),
       "Source · " + (answer.tables?.join(", ") || "See receipt"),
     ],
     [
@@ -57,7 +59,8 @@ export function Brief({
             : p.verdict === "different"
               ? "Different value"
               : "Unverified") +
-          (p.same_plan ? " · Same plan" : " · Check plan"),
+          (p.same_plan ? " · Same plan" : " · Check plan") +
+          (appliedScope(p).length ? " · " + appliedScope(p).join(", ") : ""),
       ),
       ...(!peers.length ? ["No other surface in the recent sample."] : []),
     ],

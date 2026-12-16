@@ -7,7 +7,7 @@ import { KIND_WORDS, wordOf, receiptOf, type Learned } from "@/lib/learned";
 import { type Ask, useRead } from "./data";
 import s from "./workspace.module.css";
 
-type Definition = {
+export type Definition = {
   term: string;
   id: string;
   state: string;
@@ -23,10 +23,20 @@ type Definition = {
 
 export type Proposal = { term: string; area: string; reason: string; example: string; body?: string };
 
-export function Knowledge({ conn, ask, review }: { conn: string; ask?: Ask; review: (p: Proposal) => void }) {
+export function Knowledge({
+  conn,
+  ask,
+  review,
+  initial,
+}: {
+  initial?: string;
+  conn: string;
+  ask?: Ask;
+  review: (p: Proposal) => void;
+}) {
   const [q, search] = useState("");
   const [kind, filter] = useState("all");
-  const [active, select] = useState("");
+  const [active, select] = useState(initial || "");
   const id = encodeURIComponent(conn);
   const defs = useRead<Definition[]>("/record/definitions?connection_id=" + id);
   const learned = useRead<Learned>("/knowledge/" + id + "/learned?limit=200");
@@ -56,7 +66,7 @@ export function Knowledge({ conn, ask, review }: { conn: string; ask?: Ask; revi
       (kind === "all" ||
         (kind === "pages" ? r.page : kind === "published" ? r.page?.state === "published" : r.item)),
   );
-  const chosen = rows.find((r) => r.key === active) || rows[0];
+  const chosen = rows.find((r) => r.key === active) || (active === initial ? undefined : rows[0]);
   const item = chosen?.item,
     page = chosen?.page;
   const related = item
@@ -71,9 +81,19 @@ export function Knowledge({ conn, ask, review }: { conn: string; ask?: Ask; revi
           aria-label="Search knowledge"
           placeholder="Find a term, person or table"
           value={q}
-          onChange={(e) => search(e.target.value)}
+          onChange={(e) => {
+            select("");
+            search(e.target.value);
+          }}
         />
-        <SelectField aria-label="Knowledge type" value={kind} onChange={(e) => filter(e.target.value)}>
+        <SelectField
+          aria-label="Knowledge type"
+          value={kind}
+          onChange={(e) => {
+            select("");
+            filter(e.target.value);
+          }}
+        >
           <option value="all">All knowledge</option>
           <option value="pages">Definitions</option>
           <option value="published">Published</option>

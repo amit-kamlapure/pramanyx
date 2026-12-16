@@ -49,7 +49,31 @@ export type Receipt = {
   definition_digest?: string;
   tables?: string[];
   filters?: unknown[];
+  cut?: Record<string, unknown>;
   links?: unknown[];
   measure?: string;
 };
 export type Page = { items: Receipt[]; next: number | null };
+
+export function appliedScope(answer: Receipt): string[] {
+  const lines: string[] = [];
+  for (const [key, value] of Object.entries(answer.cut || {})) {
+    if (key === "filters" && Array.isArray(value)) {
+      for (const f of value) {
+        lines.push(
+          "Filter · " +
+            (f?.path && f.op && f.value !== undefined
+              ? [f.path, f.op, JSON.stringify(f.value)].join(" ")
+              : JSON.stringify(f)),
+        );
+      }
+    } else if (key !== "limit") {
+      lines.push(
+        (key === "end" ? "End (exclusive)" : key) +
+          " · " +
+          (typeof value === "string" ? value : JSON.stringify(value)),
+      );
+    }
+  }
+  return lines;
+}

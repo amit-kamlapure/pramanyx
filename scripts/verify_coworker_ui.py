@@ -70,6 +70,49 @@ def verify(page, url, screenshots):
         print(f"{name} — verified receipt, brief, schedule comparison and stale preview guard")
 
 
+def verify_filters(page, screenshots):
+    for name, metric, question, field, op, value, total in (
+        ("Fixture DB (demo)", "Returned item count", "Returned item count above 50", "sale_price", ">", "50", "12"),
+        ("Northwind Retail", "Northwind order freight", "Order freight for Canada", "ShipCountry", "=", "Canada", "2,198.09"),
+    ):
+        page.get_by_role("button", name="Metrics", exact=True).click()
+        page.get_by_label("Connection", exact=True).click()
+        page.get_by_role("option", name=name, exact=True).click()
+        page.get_by_role("button", name="Find an answer").click()
+        dialog = page.get_by_role("dialog")
+        search = dialog.get_by_label("Your question")
+        search.fill("unmatched123xyz")
+        expect(dialog.get_by_text("No matching terms.", exact=False)).to_be_visible()
+        search.fill(question)
+        dialog.get_by_role("button", name=metric).filter(has_text="Approved metric").click()
+        expect(page.get_by_role("button", name="Run saved metric only")).to_be_visible()
+        page.get_by_label("Filter field", exact=True).click()
+        page.get_by_role("option", name=field, exact=True).click()
+        page.get_by_label("Condition", exact=True).click()
+        page.get_by_role("option", name=op, exact=True).click()
+        run = page.get_by_role("button", name="Run filtered metric")
+        expect(run).to_be_disabled()
+        entry = page.get_by_label("Filter value")
+        entry.fill(value)
+        run.click()
+        inspect = page.get_by_role("button", name="Inspect receipt")
+        inspect.click(timeout=30000)
+        evidence = page.locator("article:visible")
+        expect(evidence.get_by_text(total, exact=True).first).to_be_visible()
+        expect(evidence.get_by_text(f'Filter · {field} {op} "{value}"')).to_be_visible()
+        expect(evidence.get_by_text("Same definition · different filters").first).to_be_visible()
+        if screenshots:
+            page.screenshot(path=screenshots / f"{field}-filter.png")
+        evidence.get_by_role("button", name="Draft brief").click()
+        with page.expect_download() as download:
+            page.get_by_role("button", name="Download text").click()
+        assert f'Filter · {field} {op} "{value}"' in download.value.path().read_text()
+        page.get_by_role("button", name="Metrics", exact=True).click()
+        entry.fill("")
+        expect(inspect).to_have_count(0)
+        print(f"{name} — verified question search, filtered receipt, brief and invalidation")
+
+
 def verify_refresh(page, screenshots):
     """Optional PostgreSQL demo with two saved snapshots spanning the freight refresh."""
     def choose(label, name):
@@ -109,6 +152,7 @@ if __name__ == "__main__":
         try:
             page = browser.new_page(viewport={"width": 1440, "height": 950})
             verify(page, args.web_origin, args.screenshots)
+            verify_filters(page, args.screenshots)
             if args.refresh_demo:
                 verify_refresh(page, args.screenshots)
         finally:

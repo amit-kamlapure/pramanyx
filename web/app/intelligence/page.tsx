@@ -18,6 +18,7 @@ import { AreaMap } from "@/components/ontology/AreaMap";
 import { PathImpact } from "@/components/ontology/PathImpact";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
+import { Find, type Destination } from "./find";
 import { Answers, Measures } from "./answers";
 import { Knowledge, type Proposal } from "./knowledge";
 import { Review } from "./review";
@@ -186,12 +187,17 @@ function Centre({
   const [seen, setSeen] = useState<Set<Tab>>(() => new Set([tab]));
   const [error, fail] = useState("");
   const [refresh, update] = useState(0);
+  const [finding, find] = useState(false);
+  const [revision, revisit] = useState(0);
+  const [target, route] = useState<Destination>();
   const [draft, setDraft] = useState<Proposal>();
   function show(t: Tab) {
     setSeen((prev) => new Set([...prev, t]));
     setTab(t);
   }
   function switchTo(next: string, t: Tab, ref = "") {
+    find(false);
+    route(undefined);
     setId(next);
     inspect(ref);
     setDraft(undefined);
@@ -248,6 +254,11 @@ function Centre({
             </Button>
           ))}
         </nav>
+        {conn && (
+          <Button size="sm" variant="outline" onClick={() => find(true)}>
+            Find an answer
+          </Button>
+        )}
         {tab === "Areas" ? (
           <small style={{ marginLeft: "auto" }}>{workspace.name}</small>
         ) : (
@@ -266,6 +277,22 @@ function Centre({
           </SelectField>
         )}
       </header>
+      {finding && conn && (
+        <Find
+          key={id}
+          conn={id}
+          name={conn.name}
+          ask={ask}
+          close={() => find(false)}
+          open={(to) => {
+            find(false);
+            revisit((n) => n + 1);
+            if (to.tab === "Answers") inspect(to.id);
+            else route(to);
+            show(to.tab);
+          }}
+        />
+      )}
       {error && <p role="alert">{error}</p>}
       {seen.has("Areas") && (
         <div hidden={tab !== "Areas"} className={s.body}>
@@ -286,7 +313,7 @@ function Centre({
                 <Impact conn={conn} />
               ) : t === "Answers" ? (
                 <Answers
-                  key={receipt}
+                  key={receipt + ":" + revision}
                   conn={id}
                   initial={receipt}
                   ask={ask}
@@ -297,6 +324,9 @@ function Centre({
                 />
               ) : t === "Metrics" ? (
                 <Measures
+                  key={target?.tab === "Metrics" ? revision : ""}
+                  initial={target?.tab === "Metrics" ? target.id : undefined}
+                  question={target?.tab === "Metrics" ? target.question : undefined}
                   conn={id}
                   ask={ask}
                   inspect={(r) => {
@@ -306,7 +336,8 @@ function Centre({
                 />
               ) : t === "Knowledge" ? (
                 <Knowledge
-                  key={refresh}
+                  key={refresh + ":" + (target?.tab === "Knowledge" ? revision : "")}
+                  initial={target?.tab === "Knowledge" ? target.id : undefined}
                   conn={id}
                   ask={ask}
                   review={(proposal) => {

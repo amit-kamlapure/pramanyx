@@ -221,3 +221,29 @@
     padding: 14px;
   }
 }
+.find {
+  margin: auto;
+  color: var(--t1);
+  background: var(--bg-2);
+  border: 1px solid var(--b1);
+  border-radius: var(--r3);
+  width: min(94vw, 620px);
+  padding: 16px;
+}
+.find[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 84dvh;
+}
+.find .list {
+  padding: 0;
+  border: none;
+}
+.find small {
+  display: block;
+  color: var(--t2);
+}
+.find::backdrop {
+  background: color-mix(in srgb, var(--bg-0) 68%, transparent);
+}

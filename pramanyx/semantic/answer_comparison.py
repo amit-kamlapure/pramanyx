@@ -139,6 +139,7 @@ def _summary(a, saved=None):
     groups = (saved or {}).get("groups", {})
     value = groups.get("[]")
     return {"id": a["id"], "surface": origin, "question": p.get("question") or p.get("headline") or "Answer",
+            "cut": plan.get("cut"),
             "agent": (p.get("agent") or {}).get("name") if isinstance(p.get("agent"), dict) else None,
             "time": a["created_at"], "connection": a["conn_id"], "schema": plan.get("schema"),
             "value": "NULL" if "[]" in groups and value is None else value,
@@ -185,6 +186,12 @@ def _recent_peers(reference, ledger, visible):
         if (surface == reference["surface"] or surface in found or summary["metric"] != reference["metric"]):
             continue
         peer, _ = _evidence(artifact)
+        # A connection-wide definition may resolve "*" to a concrete schema only at execution.
+        # Never pair unrelated definitions with the same local name across schemas.
+        if (peer.get("schema") != reference.get("schema")
+                and (not peer.get("definition_digest")
+                     or peer["definition_digest"] != reference.get("definition_digest"))):
+            continue
         same_plan = bool(reference.get("plan_id") and peer.get("plan_id") == reference["plan_id"])
         a, b = _number(reference.get("value")), _number(peer.get("value"))
         verdict = "unverified"
