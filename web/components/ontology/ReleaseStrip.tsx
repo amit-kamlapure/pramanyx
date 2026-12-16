@@ -13,13 +13,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { countNoun, formatTimestamp } from "@/lib/format";
+import { countNoun, formatCount, formatTimestamp } from "@/lib/format";
 import { dayMonth } from "@/lib/home";
 import {
   discardDraft,
   getRelease,
   publishRelease,
   type ChangeClass,
+  type JoinPreview,
   type ReleaseChange,
   type ReleaseState,
 } from "@/lib/objectTypes";
@@ -49,6 +50,13 @@ function touchesLine(c: ReleaseChange): string {
   return parts.join(" · ");
 }
 
+function JoinEvidence({ check }: { check: JoinPreview }) {
+  return <div className="aug-fs-sm" style={{ fontVariantNumeric: "tabular-nums", color: "var(--t2)" }}>
+    {check.cardinality} · {formatCount(check.rows)} source rows → {formatCount(check.joined)} inner join rows
+    {" · "}{formatCount(check.extra)} extra · {formatCount(check.orphans)} unmatched · {formatCount(check.nulls)} null keys
+  </div>;
+}
+
 function ChangeRow({ change, busy, onDiscard }: {
   change: ReleaseChange; busy: boolean; onDiscard: () => void;
 }) {
@@ -73,6 +81,7 @@ function ChangeRow({ change, busy, onDiscard }: {
           </li>
         ))}
       </ul>
+      {change.join_check && <JoinEvidence check={change.join_check} />}
       {touched && (
         <p className="aug-fs-sm" style={{ margin: "4px 0 0", color: "var(--t2)" }}>
           Touches {touched}
@@ -101,13 +110,18 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
 
+  const request = React.useRef(0);
   const read = useCallback(() => {
-    getRelease(connectionId, schema).then(setState).catch(e => setError(errorText(e)));
+    const id = ++request.current;
+    getRelease(connectionId, schema).then(next => {
+      if (request.current === id) { setState(next); setError(null); }
+    }).catch(e => { if (request.current === id) setError(errorText(e)); });
   }, [connectionId, schema, version]);
 
-  useEffect(() => { read(); }, [read]);
+  useEffect(() => { setState(null); setShown(false); setOpen(false); setSaid(null); setError(null); }, [connectionId, schema]);
+  useEffect(() => { setOpen(false); read(); return () => { request.current++; }; }, [read]);
 
-  if (!state) return null;
+  if (!state) return error ? <button onClick={read}>Retry loading release</button> : null;
 
   const changes = state.draft;
   const breaking = changes.filter(c => c.class === "ERR").length;
@@ -128,13 +142,13 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   };
 
   const publish = () => act(async () => {
-    const made = await publishRelease(connectionId, schema);
+    const made = await publishRelease(connectionId, schema, state.review_id);
     const restated = made.restated_claims.length;
     return `Published release ${made.number}` + (restated ? ` — ${countNoun(restated, "claim")} restated` : "");
   });
-  const discardAll = () => act(async () => `Discarded ${countNoun(await discardDraft(connectionId, schema), "change")}`);
+  const discardAll = () => act(async () => `Discarded ${countNoun(await discardDraft(connectionId, schema, undefined, state.review_id), "change")}`);
   const discardOne = (c: ReleaseChange) => act(async () => {
-    await discardDraft(connectionId, schema, { kind: c.kind, target_id: c.target_id });
+    await discardDraft(connectionId, schema, { kind: c.kind, target_id: c.target_id }, state.review_id);
     return `Discarded the change to ${c.target_id}`;
   });
 
@@ -146,12 +160,12 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   const name = published ? `Release ${published.number}${published.at ? ` · ${dayMonth(published.at)}` : ""}` : "No release yet";
   return (
     <>
-      {changes.length === 0 ? (
+      {changes.length === 0 && !published ? (
         <span className="aug-tag aug-tag-gray" data-testid="release-chip" title={readsWords}>{name}</span>
       ) : (
         <Button variant="ghost" size="xs" data-testid="release-chip" aria-expanded={shown} onClick={() => setShown(v => !v)}
-          style={{ background: "var(--amb1)", color: "var(--amb4)" }} title={readsWords}>
-          {name} · {changes.length} to publish
+          style={changes.length ? { background: "var(--amb1)", color: "var(--amb4)" } : undefined} title={readsWords}>
+          {name}{changes.length ? ` · ${changes.length} to publish` : " · History"}
         </Button>
       )}
       {said && !shown && <span className="aug-fs-xs" role="status" style={{ color: "var(--t2)" }}>{said}</span>}
@@ -167,8 +181,8 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
                 <Button variant="ghost" size="xs" onClick={() => setOpen(v => !v)} aria-expanded={open}>
                   {open ? "Hide the changes" : "Review the changes"}
                 </Button>
-                <Button variant="outline" size="xs" disabled={busy} onClick={discardAll}>Discard all</Button>
-                <Button size="xs" disabled={busy || breaking > 0} onClick={publish}
+                <Button variant="outline" size="xs" disabled={busy || !open || !!error} onClick={discardAll}>Discard all</Button>
+                <Button size="xs" disabled={busy || breaking > 0 || !open || !!error} onClick={publish}
                   title={breaking ? `${countNoun(breaking, "change")} would break something — discard or fix first` : undefined}>
                   Publish
                 </Button>
@@ -179,14 +193,26 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
             )}
           </div>
           {said && <p className="aug-fs-xs" role="status" style={{ margin: "4px 0 0", color: "var(--t2)" }}>{said}</p>}
-          {error && <p className="aug-fs-xs" role="alert" style={{ margin: "4px 0 0", color: "var(--red5)" }}>{error}</p>}
+          {error && <div role="alert" style={{ color: "var(--red5)" }}>{error}
+            <Button size="xs" variant="outline" onClick={() => { setOpen(false); read(); }}>Refresh draft</Button>
+          </div>}
           {open && changes.length > 0 && (
             <ul style={{ margin: "8px 0 0", padding: 0 }}>
               {changes.map(c => (
-                <ChangeRow key={c.element} change={c} busy={busy} onDiscard={() => discardOne(c)} />
+                <ChangeRow key={c.element} change={c} busy={busy || !!error} onDiscard={() => discardOne(c)} />
               ))}
             </ul>
           )}
+          {state.releases.length > 0 && <details open={!changes.length} style={{ marginTop: 8 }}>
+            <summary>Release history</summary>
+            {state.releases.map(r => <div key={r.id} style={{ borderTop: RULE, padding: "8px 0", overflowWrap: "anywhere" }}>
+              <strong>Release {r.number}</strong> · {formatTimestamp(r.at, "short")} {r.by && ` · ${r.by}`}
+              {r.changes?.length ? r.changes.map(c => <div key={c.element} className="aug-fs-sm">
+                {c.target_id || c.element} · {c.change}
+                {c.join_check && <JoinEvidence check={c.join_check} />}
+              </div>) : <div>{r.note}</div>}
+            </div>)}
+          </details>}
         </section>
       )}
       {error && !shown && <span className="aug-fs-xs" role="alert" style={{ color: "var(--red5)" }}>{error}</span>}

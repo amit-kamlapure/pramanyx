@@ -67,6 +67,8 @@ vi.mock("@/lib/objectTypes", async (importOriginal) => ({
   addBinding: (...a: unknown[]) => addBinding(...a),
   nameLink: (...a: unknown[]) => nameLink(...a),
   declareLink: (...a: unknown[]) => declareLink(...a),
+  previewLink: async () => ({ cardinality: "N:1", rows: 3, joined: 3, extra: 0, nulls: 0, orphans: 0,
+    duplicates: 1, targets: 2, target_duplicates: 0, target_nulls: 0, blocked: "", totals: null }),
   declareProcess: (...a: unknown[]) => declareProcess(...a),
   declareRule: (...a: unknown[]) => declareRule(...a),
   changeEntityWords: (...a: unknown[]) => changeEntityWords(...a),
@@ -350,6 +352,9 @@ describe("EntityTypePanel — ON-7: a part, and a link the builder did not find"
       await choose(screen.getByLabelText(label), "__another_column__");
       await user.type(screen.getByLabelText(label), "brand_id");
     }
+    expect((screen.getByRole("button", { name: "Save to the draft" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Preview join" }));
+    await screen.findByRole("status", { name: "Join preview" });
     await user.click(screen.getByRole("button", { name: "Save to the draft" }));
     await waitFor(() => expect(declareLink).toHaveBeenCalled());
     expect(declareLink.mock.calls[0]).toEqual(["c1", {

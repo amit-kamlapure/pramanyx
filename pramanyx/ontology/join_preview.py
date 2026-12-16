@@ -116,6 +116,9 @@ def check_release(connection, schema, entries):
         if outcome["blocked"]:
             raise ReleaseRefused(f"{target}: {outcome['blocked']}")
         previous = (draft.binding.get("link") or {}).get("measured_cardinality")
+        saved = (draft.binding.get("link") or {}).get("join_check")
+        if saved and any(not saved[k] and outcome[k] for k in ("extra", "orphans", "nulls")):
+            raise ReleaseRefused(f"{target} now drops or repeats rows. Recreate the draft to review the new counts.")
         if previous != outcome["cardinality"]:
             raise ReleaseRefused(f"{target} changed from {previous} to {outcome['cardinality']}. "
                                  "Measure the link again before publishing.")

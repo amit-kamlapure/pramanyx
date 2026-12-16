@@ -29,6 +29,8 @@ typo that won't bind is surfaced (``bound=False``) and never injected.
 """
 from __future__ import annotations
 
+from pramanyx.ontology.edit_lock import serialized_edit
+
 import contextlib
 import contextvars
 import fnmatch
@@ -499,6 +501,7 @@ def _keep(record: Callable[[], None], kind: str, target_id: str) -> None:
                  counter="ontology.history")
 
 
+@serialized_edit
 def _write(conn: str, schema: str, ov: OntologyOverride, *, publish: bool = False) -> None:
     """Write one declaration: into the draft when it is a change (`_route`), else into the tree.
     ``publish`` is the release's own door: straight into the tree."""
@@ -665,6 +668,7 @@ def save_override(conn: str, schema: str, ov: OntologyOverride) -> None:
     _write(conn, schema, ov)
 
 
+@serialized_edit
 def delete_override(conn: str, schema: str, kind: TargetKind, target_id: str) -> bool:
     """Remove one override file. Returns True if a file was deleted. Raises :class:`OverrideWriteFailed` when the
     withdrawal could not be written, and ``ValueError`` when ``conn`` is not a connection: a declaration is withdrawn

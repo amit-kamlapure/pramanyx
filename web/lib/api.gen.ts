@@ -58347,6 +58347,7 @@ export interface operations {
             query?: {
                 connection_id?: string | null;
                 schema_name?: string | null;
+                review_id?: string | null;
                 /** @description with target_id, discard one change; without, all of them */
                 kind?: string | null;
                 target_id?: string | null;
@@ -58382,6 +58383,7 @@ export interface operations {
             query?: {
                 connection_id?: string | null;
                 schema_name?: string | null;
+                review_id?: string | null;
             };
             header?: never;
             path?: never;

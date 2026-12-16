@@ -728,15 +728,19 @@ def get_ontology_release(
     by field, and the automations, claims and dashboard cards it touches."""
     from pramanyx.ontology import release as R
     effective = _served_scope(connection_id, schema_name)
+    releases = R.releases(connection_id, effective)[:50]
+    published = releases[0] if releases else None
+    draft = R.changes(connection_id, effective)
     return {"connection_id": connection_id, "schema_name": effective,
-            "published": R.current(connection_id, effective), "releases": R.releases(connection_id, effective)[:50],
-            "draft": R.changes(connection_id, effective)}
+            "published": published, "releases": releases, "draft": draft,
+            "review_id": R.review_id(connection_id, effective, published, draft)}
 
 
 @router.post("/ontology/release/publish", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
 def publish_ontology_release(
     connection_id: str = BUILTIN_ID,
     schema_name: Optional[str] = Query(default=None),
+    review_id: Optional[str] = None,
 ):
     """Arc OC-2 — publish the scope's draft as its next release, as the person signed in: every change moves into what
     consumers read, the release is recorded with each element's version, and every claim a change of meaning touches is
@@ -748,7 +752,7 @@ def publish_ontology_release(
     from pramanyx.org.context import current_actor
     effective = _served_scope(connection_id, schema_name)
     try:
-        return R.publish(connection_id, effective, by=current_actor())
+        return R.publish(connection_id, effective, by=current_actor(), reviewed=review_id)
     except R.ReleaseRefused as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
 
@@ -757,6 +761,7 @@ def publish_ontology_release(
 def discard_ontology_draft(
     connection_id: str = BUILTIN_ID,
     schema_name: Optional[str] = Query(default=None),
+    review_id: Optional[str] = None,
     kind: Optional[str] = Query(default=None, description="with target_id, discard one change; without, all of them"),
     target_id: Optional[str] = Query(default=None),
 ):
@@ -764,7 +769,12 @@ def discard_ontology_draft(
     from pramanyx.ontology import release as R
     effective = _served_scope(connection_id, schema_name)
     kind = _history_kind(kind) if kind else ""
-    return {"discarded": R.discard(connection_id, effective, kind=kind, target_id=target_id or "")}
+    if bool(kind) != bool(target_id):
+        raise HTTPException(status_code=400, detail="Choose both the change type and target.")
+    try:
+        return {"discarded": R.discard(connection_id, effective, kind=kind, target_id=target_id or "", reviewed=review_id)}
+    except R.ReleaseRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 @router.get("/ontology/keys")
@@ -2535,6 +2545,12 @@ def _declare_link_core(spec: dict, connection_id: str, schema_name: Optional[str
     db = open_connection_for_with_schema(connection_id, graph.schema_name or effective)
     try:
         entry = measure_declared_link(db, graph, fields)
+        if entry.get("bound"):
+            from pramanyx.ontology.join_preview import measure, Unmeasured
+            try:
+                entry["join_check"] = measure(db, graph, fields)
+            except Unmeasured as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:
         db.close()
     if not entry.get("bound"):

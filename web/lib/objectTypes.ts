@@ -1562,6 +1562,7 @@ export type ChangeClass = "ERR" | "MEANING" | "WARN" | "SAFE";
 
 /** One change waiting in the draft, as `GET /ontology/release` classes it. */
 export interface ReleaseChange {
+  join_check?: JoinPreview;
   element: string;
   kind: string;
   target_id: string;
@@ -1583,6 +1584,7 @@ export interface ReleaseChange {
 }
 
 export interface ReleaseRow {
+  changes?: { element: string; target_id?: string; change: string; class: ChangeClass; join_check?: JoinPreview }[];
   number: number;
   id: string;
   at: string;
@@ -1592,6 +1594,7 @@ export interface ReleaseRow {
 }
 
 export interface ReleaseState {
+  review_id?: string;
   connection_id: string;
   schema_name: string;
   published: ReleaseRow | null;
@@ -1609,9 +1612,10 @@ export async function getRelease(connectionId: string, schemaName?: string): Pro
 /** Publish the draft as the next release. Refused with every reason while a change would break something, a model's
  *  proposal is unconfirmed, or nothing waits. */
 export async function publishRelease(
-  connectionId: string, schemaName?: string,
+  connectionId: string, schemaName?: string, reviewId?: string,
 ): Promise<{ number: number; id: string; restated_claims: string[] }> {
-  const res = await fetch(`${getApiBase()}/ontology/release/publish?${scope(connectionId, schemaName)}`,
+  const query = scope(connectionId, schemaName, reviewId ? { review_id: reviewId } : {});
+  const res = await fetch(`${getApiBase()}/ontology/release/publish?${query}`,
     { method: "POST" });
   if (!res.ok) throw new Error(await detailOf(res));
   return res.json();
@@ -1620,8 +1624,10 @@ export async function publishRelease(
 /** Drop changes from the draft — all of them, or the one named. What readers get is untouched. */
 export async function discardDraft(
   connectionId: string, schemaName?: string, change?: { kind: string; target_id: string },
+  reviewId?: string,
 ): Promise<number> {
   const extra: Record<string, string> = change ? { kind: change.kind, target_id: change.target_id } : {};
+  if (reviewId) extra.review_id = reviewId;
   const res = await fetch(`${getApiBase()}/ontology/release/discard?${scope(connectionId, schemaName, extra)}`,
     { method: "POST" });
   if (!res.ok) throw new Error(await detailOf(res));

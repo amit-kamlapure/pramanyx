@@ -242,7 +242,7 @@ export function ProcessDesigner({ connectionId, schema, types, entity, takenIds,
     if (phase.at !== "declared") return;
     setBusy("publish");
     try {
-      const out = await publishRelease(connectionId, schema);
+      const out = await publishRelease(connectionId, schema, release?.review_id);
       setPhase({ at: "published", id: phase.id, release: out.number });
       onPublished?.();
       toast.success(`Published as release ${out.number}.`);

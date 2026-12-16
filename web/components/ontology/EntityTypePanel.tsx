@@ -2108,16 +2108,20 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
       .catch(() => { /* its column is typed */ });
     return () => { live = false; };
   }, [target, connectionId, schema, detail]);
-  const ready = !!target && /^[a-z][a-z0-9_]{0,79}$/.test(name.trim()) && !!fromColumn.trim() && !!toColumn.trim();
+  const [reverseName, setReverseName] = useState("");
+  const validVerb = /^[a-z][a-z0-9_]{0,79}$/;
+  const ready = !!target && validVerb.test(name.trim()) && !!fromColumn.trim() && !!toColumn.trim()
+    && (!reverseName.trim() || validVerb.test(reverseName.trim()));
   const row = others.find((t) => t.object_type === target);
   const already = detail.links.filter((l) => l.to === target || l.to_type === row?.id);
   const [check, setCheck] = useState<{ key: string; result: JoinPreview } | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const spec: DeclaredLinkSpec = { from_entity: detail.id, to_entity: row?.id ?? target, name: name.trim(),
+    reverse_name: reverseName.trim() || (already.length && name.trim() ? `inverse_${name.trim()}`.slice(0, 80) : undefined),
     from_column: fromColumn.trim(), to_column: toColumn.trim() };
   const [measure, setMeasure] = useState("");
   const columns = new Set(ownColumns(detail));
-  const amounts = detail.properties.filter(p => columns.has(p.name) &&
+  const amounts = detail.properties.filter(p => columns.has(p.name) && !/(^|_)id$/i.test(p.name) &&
     /^(?:U?(?:BIG|SMALL|TINY|HUGE)?INT|DECIMAL|NUMERIC|REAL|DOUBLE|FLOAT|NUMBER)/i.test(p.data_type));
   const key = JSON.stringify([connectionId, schema, spec.from_entity, spec.to_entity, spec.from_column, spec.to_column, measure]);
   const simulation = check?.key === key ? check.result : null;
@@ -2145,7 +2149,9 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
       savedToDraft("New link");
       onDone();
     } catch (e) {
-      setProblem(errorText(e));
+      const message = errorText(e);
+      setProblem(message.includes("already joins") ?
+        "These columns are already linked. Open the entity’s Links tab to rename the existing link." : message);
     } finally {
       setBusy(false);
     }
@@ -2174,7 +2180,7 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
           <Input value={detail.display_name} disabled aria-label="Link from" />
         </Field>
         <Field label="To" style={{ flex: 1, minWidth: 150 }}>
-          <SelectField value={target} aria-label="Link target type" onChange={(e) => setTo(e.target.value)}>
+          <SelectField value={target} aria-label="Link target type" onChange={(e) => { setTo(e.target.value); setReverseName(""); }}>
             {others.map((t) => <option key={t.object_type} value={t.object_type}>{t.display_name}</option>)}
           </SelectField>
         </Field>
@@ -2193,14 +2199,20 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
           Suggested from column names. Preview before saving.
         </p>
       )}
-      <Field label={`In words: one ${detail.display_name} is … one ${row?.display_name ?? "of them"}`}
-        hint="lower case, words joined by _ — how the link is read aloud">
-        <Input style={MONO} value={name} placeholder="placed_by" aria-label="Link verb" onChange={(e) => setName(e.target.value)} />
-      </Field>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <Field label={`From ${detail.display_name}`} style={{ flex: 1, minWidth: 150 }}>
+          <Input style={MONO} value={name} placeholder="placed_by" aria-label="Link verb" onChange={(e) => { setName(e.target.value); setProblem(""); }} />
+        </Field>
+        <Field label={`Reverse from ${row?.display_name ?? target}`} style={{ flex: 1, minWidth: 150 }}>
+          <Input style={MONO} value={reverseName} placeholder={spec.reverse_name || "Automatic"} aria-label="Reverse link verb"
+            onChange={(e) => { setReverseName(e.target.value); setProblem(""); }} />
+        </Field>
+      </div>
+      {((name && !validVerb.test(name.trim())) || (reverseName && !validVerb.test(reverseName.trim()))) &&
+        <span className="aug-fs-xs">Use up to 80 lowercase letters, digits or underscores. Start with a letter.</span>}
       {already.length > 0 && (
         <p className="aug-fs-xs" style={{ margin: 0, color: "var(--amb4)", lineHeight: 1.45 }} data-testid="link-already">
-          They are linked already: {already.map((l) => `${l.verb || l.name} (${l.cardinality})`).join(", ")}. A second link is
-          for when it means something else.
+          Existing links · {already.map(l => l.on || l.verb || l.name).join(", ")}
         </p>
       )}
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -2992,7 +3004,7 @@ export interface AuthoringAsk {
 
 const ASK_TITLE: Record<AuthoringAsk["kind"], string> = { link: "New link", rule: "New rule", change: "Change an entity" };
 const ASK_SAYS: Record<AuthoringAsk["kind"], string> = {
-  link: "Which two entities belong together, and the columns that match. How many of one belong to the other is counted, never typed.",
+  link: "Choose matching columns and preview the join before saving.",
   rule: "A named set of one entity's rows, so that people and metrics mean the same rows by the same word.",
   change: "Its name, the sentence that says what it is, its key and what names one. Each waits in the draft.",
 };

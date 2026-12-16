@@ -204,6 +204,33 @@ The preview measures an inner join on live data. Publication checks the keys aga
 The sum is optional and stays out of the release record. Replaying dependent
 metric plans on frozen inputs remains open.
 
+#### Retail release checks
+
+New Fixture DBs include a synthetic subset of the `thelook` schema. Existing
+fixture files are left alone. Select Fixture DB → thelook → Ontology → Connection.
+Build the ontology if needed. From New → Link, choose OrderItem → Order and
+Sum of sale_price. The source holds 600 lines across 300 orders. The sum is
+gross line value, including cancelled and returned items.
+
+| Same key on each side | Expected inner join | Expected sum |
+|---|---:|---:|
+| order_id | 600 rows, existing link | 21,300 |
+| user_id | 1,800 rows, saving blocked | 63,900 |
+| returned_at | 60 rows, review warning | 1,900 |
+| delivered_at | 540 rows, review warning | 19,160 |
+
+For a local concurrency check, save the return link with a unique reverse
+verb. Open the same draft in another tab and review it. Add a shipment link
+in the first tab. The older tab must refuse publication until the reviewer
+refreshes and reviews both changes. After publishing, the other tab must
+refuse to publish or discard the outdated draft. Reload and open History to
+inspect the release counts. Switch to main and back to check scope isolation.
+
+These timestamp links demonstrate sparse matches on controlled data. Use
+order_id for real order attribution. Review IDs protect clients that supply
+them. The writer lock is local to one server process. Multi-worker coordination
+and atomic recovery after interrupted publication remain open.
+
 #### Competitive release checks
 
 | Reference capability | What Pramanyx should demonstrate before making the claim |

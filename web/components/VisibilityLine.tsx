@@ -11,7 +11,9 @@
 import { useEffect, useState } from "react";
 import { getVisibility, type Visibility } from "@/lib/api";
 
-export function VisibilityLine({ connectionId, schema }: { connectionId: string; schema?: string }) {
+export function VisibilityLine({ connectionId, schema, register }: {
+  connectionId: string; schema?: string; register?: { links: number; measuredLinks: number } | null;
+}) {
   const [v, setV] = useState<Visibility | null>(null);
 
   useEffect(() => {
@@ -23,6 +25,15 @@ export function VisibilityLine({ connectionId, schema }: { connectionId: string;
 
   if (!v || !v.line) return null;
   const band = v.tables.band;
+  // The context graph counts table pairs. The register includes each distinct
+  // declared relationship, even when several share a pair of tables.
+  const line = register ? [
+    v.tables.basis === "profiler"
+      ? `Reads ${v.tables.mapped} of your ${v.tables.in_scope} tables${v.tables.excluded ? ` (${v.tables.excluded} set aside)` : ""}`
+      : `Reads ${v.tables.mapped} tables · total unknown`,
+    register.links ? `${register.measuredLinks} of ${register.links} links measured` : "",
+    v.top_blocker ? `${v.top_blocker.holds} awaiting approval of ${v.top_blocker.definition}` : "",
+  ].filter(Boolean).join(" · ") : v.line;
   const title = [
     v.tables.basis === "profiler"
       ? `${v.tables.mapped} of ${v.tables.in_scope} tables mapped to business objects${v.tables.unmapped.length ? ` · not yet: ${v.tables.unmapped.slice(0, 6).join(", ")}${v.tables.unmapped.length > 6 ? "…" : ""}` : ""}`
@@ -35,7 +46,7 @@ export function VisibilityLine({ connectionId, schema }: { connectionId: string;
       title={title}
       className={`aug-fs-xs rounded-[var(--r-chip)] px-2 py-0.5 ${band === "red" ? "bg-[var(--gray-a5)] text-zinc-200" : "bg-[var(--gray-a3)] text-zinc-400"}`}
     >
-      {v.line}
+      {line}
     </span>
   );
 }

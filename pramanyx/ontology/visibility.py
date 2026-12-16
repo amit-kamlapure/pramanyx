@@ -300,7 +300,7 @@ def table_coverage(conn: str, schema: str, graph, *, universe: Optional[list[str
     dict says so rather than reporting a mapped share of nothing."""
     if universe is None:
         from pramanyx.tools.profile_cache import latest_profiled_tables
-        universe = latest_profiled_tables(conn)
+        universe = latest_profiled_tables(conn, schema=schema)
     mapped = mapped_tables(graph) if graph is not None else []
     exclusions = load_exclusions(conn, schema)
     if any(e.table == SCHEMA_WIDE for e in exclusions):
