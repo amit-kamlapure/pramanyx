@@ -180,7 +180,9 @@ function ModelField({ value, onChange, placeholder, catalog, listId, onKeep, bus
 }
 
 /** The shared <datalist> plus the catalogue's provenance and custom entries. */
-function CatalogFooter({ catalog, name, busy, error, onRefresh, onRemove }: {
+function CatalogFooter({ catalog, name, busy, error, onRefresh, onRemove, showPaid, onTogglePaid }: {
+  showPaid: boolean;
+  onTogglePaid: () => void;
   catalog: LlmModelCatalog | null;
   /** The provider's name — an added one's own, which the module's built-in labels do not know. */
   name: string;
@@ -191,7 +193,6 @@ function CatalogFooter({ catalog, name, busy, error, onRefresh, onRemove }: {
 }) {
   // Free-by-default: the OpenRouter suggestion list starts at the `:free` tier;
   // paid models stay one toggle away (and a typed id always works regardless).
-  const [showPaid, setShowPaid] = useState(false);
   if (!catalog) return null;
   const custom = catalog.custom ?? [];
   const freeOnly = catalog.backend === "openrouter" && !showPaid;
@@ -218,7 +219,7 @@ function CatalogFooter({ catalog, name, busy, error, onRefresh, onRemove }: {
           {custom.length > 0 && ` · ${custom.length} custom`}
         </span>
         {catalog.backend === "openrouter" && (
-          <Button variant="ghost" size="xs" onClick={() => setShowPaid(v => !v)}
+          <Button variant="ghost" size="xs" onClick={onTogglePaid}
                   title={showPaid
                     ? "Suggest only :free models (the default posture)"
                     : "Also suggest paid models — binding one still needs an explicit ack"}>
@@ -464,6 +465,7 @@ export function InferencePanel() {
   const [catalogErr, setCatalogErr] = useState<string | null>(null);
   // Free-by-default: binding a paid OpenRouter model requires this explicit ack —
   // the server refuses without it, this checkbox is how the user grants it.
+  const [showPaid, setShowPaid] = useState(false);
   const [paidAck, setPaidAck] = useState(false);
   // Models pinned to JSON structured output on the CURRENT backend. A model that
   // advertises tool calling and does not do it makes the binding fail by name
@@ -672,7 +674,17 @@ export function InferencePanel() {
   const keySet = keyState === "set";
   const keyUnreadable = keyState === "unreadable";
 
+  const roleDefault = (role: string) => backend === cfg.backend ? cfg.models[role] : undefined;
+  // Only offer general chat models actually returned by the selected provider.
+  const quickModels = catalog?.backend !== backend || !catalog?.live ? [] :
+    catalog.models.filter(m => {
+      if (backend === "ollama") return !/embed|rerank/i.test(m.id);
+      if (backend === "openrouter" && (!m.id.startsWith("openai/") || (!showPaid && !m.free))) return false;
+      return (backend === "openai" || backend === "openrouter") &&
+        /^gpt-[0-9]+(?:[.][0-9]+)?o?(?:-mini)?(:free)?$/.test(m.id.replace(/^openai\//, ""));
+    }).sort((a, b) => b.id.localeCompare(a.id, "en", { numeric: true })).slice(0, 6);
   const onBackend = (b: string) => {
+    setShowPaid(false);
     // Models are backend-specific — a name tuned for the previous provider must never ride
     // along. What DID change: the bindings this operator already chose for `b` are restored
     // rather than cleared. Nothing is invented — an unconfigured backend still fills in
@@ -1054,6 +1066,20 @@ export function InferencePanel() {
             )}
 
             {/* Models */}
+            {quickModels.length > 0 && ROLES.some(r => !models[r]?.trim() && !roleDefault(r)?.trim()) && (
+              <div style={{ marginTop: 12 }}>
+                <Note>Fill empty roles with one model. Save to apply.</Note>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+                  {quickModels.map(m =>
+                    <Button key={m.id} size="xs" variant="secondary" disabled={catalogBusy || saving}
+                      onClick={() => setModels(prev => {
+                        const next = { ...prev };
+                        for (const r of ROLES) if (!prev[r]?.trim() && !roleDefault(r)?.trim()) next[r] = m.id;
+                        return next;
+                      })}>{m.id}</Button>)}
+                </div>
+              </div>
+            )}
             <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 14 }}>
               {ROLES.map((role) => (
                 <Field key={role} htmlFor={`llm-model-${role}`}
@@ -1062,7 +1088,7 @@ export function InferencePanel() {
                     id={`llm-model-${role}`}
                     value={models[role] ?? ""}
                     onChange={(v) => setModels({ ...models, [role]: v })}
-                    placeholder={cfg.models[role] || "pick a model"}
+                    placeholder={roleDefault(role) || "pick a model"}
                     catalog={catalog}
                     listId={`llm-models-${backend}`}
                     onKeep={keepModel}
@@ -1074,6 +1100,8 @@ export function InferencePanel() {
               {chipsShared && <CapabilityRow lead="Every role:" chips={chipsByRole.coder!} />}
 
               <CatalogFooter
+                showPaid={showPaid}
+                onTogglePaid={() => setShowPaid(v => !v)}
                 catalog={catalog}
                 name={label(catalog?.backend ?? backend)}
                 busy={catalogBusy}
@@ -1082,14 +1110,13 @@ export function InferencePanel() {
                 onRemove={removeModel}
               />
             </div>
-            <Note>Any model id works — the list is what this provider serves. A blank role fails its calls, saying so.</Note>
+            <Note>Choose a listed model or enter its ID.</Note>
 
             {jsonPinnable && boundModels.length > 0 && (
               <div className="aug-fs-sm" style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 12,
                 color: "var(--t2)" }}>
                 <span>
-                  <strong>Structured output</strong> — a model that advertises tool calling and does not do it fails
-                  as <code className="aug-fs-sm">tools_unsupported</code>. Tick it to run in JSON mode.
+                  <strong>Structured output</strong> · Try JSON mode if a model returns no tool call.
                 </span>
                 {boundModels.map(m => (
                   <label key={m} className="aug-fs-chrome" style={{ display: "flex", alignItems: "center", gap: 7, cursor: "pointer" }}>

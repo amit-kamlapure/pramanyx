@@ -111,7 +111,7 @@ def grain_check(sql: str, probe_fn: ProbeFn, dialect: str = "sqlite") -> "GuardR
         return run  # no additive aggregate ⇒ fan-out cannot inflate a number
 
     findings: list[FanoutRatioIssue] = run.findings
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, tuple[str, ...]]] = set()
 
     for j in tree.find_all(exp.Join):
         right = j.this
@@ -135,19 +135,26 @@ def grain_check(sql: str, probe_fn: ProbeFn, dialect: str = "sqlite") -> "GuardR
         if not keys:
             continue
 
-        if (rt.lower(), keys[0]) in seen:
+        if (rt.lower(), tuple(keys)) in seen:
             continue
-        seen.add((rt.lower(), keys[0]))
+        seen.add((rt.lower(), tuple(keys)))
 
         # Probe uniqueness of the join key on the right (joined) table, on real data. Rendered in
         # DuckDB's dialect from the parsed names, qualifier and quoting kept. It was built bare, with a
         # composite key joined by `||`: BigQuery concatenates only strings that way and MySQL reads `||`
-        # as OR, so on both the probe errored and the guard reported no fan-out (GM-1). A composite key
-        # is compared as text now.
+        # as OR, so on both the probe errored and the guard reported no fan-out (GM-1).
         target = exp.Table(**{k: right.args[k].copy() for k in ("this", "db", "catalog") if right.args.get(k)})
-        quoted = [exp.to_identifier(k).sql(dialect="duckdb") for k in keys]
-        expr = quoted[0] if len(quoted) == 1 else " || '-' || ".join(f"CAST({q} AS VARCHAR)" for q in quoted)
-        probe = f"SELECT COUNT(*), COUNT(DISTINCT {expr}) FROM {target.sql(dialect='duckdb')}"
+        quoted = [exp.to_identifier(k, quoted=True).sql(dialect="duckdb") for k in keys]
+        source = target.sql(dialect="duckdb")
+        present = " AND ".join(f"{key} IS NOT NULL" for key in quoted)
+        # NULL never matches an ordinary equality. Compare tuples directly, since
+        # concatenation turns e.g. ('a-b', 'c') and ('a', 'b-c') into the same key.
+        if len(quoted) == 1:
+            probe = f"SELECT COUNT(*), COUNT(DISTINCT {quoted[0]}) FROM {source} WHERE {present}"
+        else:
+            probe = ("SELECT SUM(group_size), COUNT(*) FROM ("
+                     f"SELECT COUNT(*) AS group_size FROM {source} WHERE {present} "
+                     f"GROUP BY {', '.join(quoted)}) AS key_counts")
         try:
             ok, rows, err = probe_fn(probe)
         except Exception as exc:

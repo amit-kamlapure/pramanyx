@@ -434,6 +434,9 @@ def get_or_build_profiles(
     col_counts: dict[str, int] = {}
     for table in tables:
         try:
+            if conn.dialect == "sqlite":
+                col_counts[table] = len(conn.table_info(table))
+                continue
             if conn.dialect == "duckdb":
                 # SELECT-wrapped DESCRIBE passes the SELECT-only validator
                 sql = f'SELECT COUNT(*) FROM (DESCRIBE {table})'
@@ -450,7 +453,8 @@ def get_or_build_profiles(
     fingerprint = compute_schema_fingerprint(col_counts)
 
     # Cache hit
-    cached = load_profiles(connection_id, fingerprint)
+    from pramanyx.ontology.store import rebuild_forced
+    cached = None if rebuild_forced(connection_id) else load_profiles(connection_id, fingerprint)
     if cached is not None:
         return cached
 

@@ -18,7 +18,7 @@
  * monitor's SQL, whitespace-normalised: a schedule belongs to a statement, not to a tab.
  */
 import { useEffect, useState } from "react";
-import { Chip, Label } from "@/components/clarity/kit";
+import { Label } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { createMonitor, getMonitors, type MonitorDef } from "@/lib/api";
@@ -48,7 +48,13 @@ export function SchedulePopover({
   onOpenChange,
   onCount,
   onOpenMonitors,
+  title,
+  sample,
+  hasParams,
 }: {
+  title?: string;
+  sample?: Pick<import("@/lib/api").TypedQueryResult, "rows" | "columns" | "truncated">;
+  hasParams?: boolean;
   connId: string;
   sql: string;
   open: boolean;
@@ -64,6 +70,14 @@ export function SchedulePopover({
   const [customCron, setCustomCron] = useState(false);
   const [state, setState] = useState<"idle" | "busy" | "fail">("idle");
   const setOpen = onOpenChange;
+  const [paused, setPaused] = useState(false);
+  const first = sample?.rows[0]?.[0];
+  const numeric = (typeof first === "number" || (typeof first === "string" && first.trim() !== ""))
+    && Number.isFinite(Number(first));
+  const blocked = hasParams ? "Bound parameters cannot run unattended. Save a query with fixed values."
+    : sample && (sample.truncated || sample.rows.length !== 1 || sample.columns.length !== 1 || !numeric)
+    ? "Quick alerts need one number. Run a single total or count, or use Monitors for other rules."
+    : "";
 
   // The count on the menu — read whenever the statement changes. A list request per
   // run mirrors what the history rail already does with the audit log.
@@ -85,14 +99,15 @@ export function SchedulePopover({
 
   useEffect(() => {
     if (!open) return;
-    setName(suggestName(sql));
+    setName(title || suggestName(sql));
+    setPaused(false);
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, sql, setOpen]);
+  }, [open, sql, setOpen, title]);
 
   const create = async () => {
-    if (!connId || !sql.trim() || !name.trim() || !cron.trim()) return;
+    if (blocked || !connId || !sql.trim() || !name.trim() || !cron.trim()) return;
     setState("busy");
     try {
       const m = await createMonitor({
@@ -102,7 +117,7 @@ export function SchedulePopover({
         check_cron: cron.trim(),
         alert_on: "any_change",
         notification_channel: "in_app",
-        enabled: true,
+        enabled: !paused,
       });
       setMine(prev => [...(prev ?? []), m]);
       setState("idle");
@@ -135,6 +150,9 @@ export function SchedulePopover({
           </div>
         )}
 
+        {blocked ? <p role="status" className="aug-fs-chrome" style={{ color: "var(--amb4)", marginBottom: 10 }}>
+          {blocked}
+        </p> : <>
         <Label>Add schedule</Label>
         <Input aria-label="Schedule name" style={{ width: "100%", marginBottom: 6 }}
           value={name} onChange={e => setName(e.target.value)} placeholder="Schedule name"
@@ -159,19 +177,21 @@ export function SchedulePopover({
             placeholder="m h dom mon dow"
           />
         )}
-        {/* What a quick schedule does, as facts: it runs on the server's clock, tracks the first cell, and alerts on
-            any change of it. Thresholds and anomaly rules are Monitors' — the door at the foot. */}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, margin: "0 0 8px" }}>
-          <Chip>server time</Chip>
-          <Chip title="The first cell of the result is the value it tracks">tracks the first cell</Chip>
-          <Chip>alerts on any change</Chip>
+        <div className="aug-fs-xs" style={{ marginBottom: 6, color: "var(--t2)" }}>
+          {sample && <strong>{sample.columns[0]} = {String(first)} · </strong>}
+          In-app alerts on change · server time
         </div>
+        <label className="aug-fs-chrome" style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+          <input type="checkbox" checked={paused} onChange={e => setPaused(e.target.checked)} />
+          Start paused
+        </label>
+        </>}
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <Button variant="default" size="xs" className="aug-fs-ui"
+          {!blocked && <Button variant="default" size="xs" className="aug-fs-ui"
             disabled={state === "busy" || !name.trim() || !cron.trim()}
             onClick={() => void create()}>
             {state === "busy" ? "Creating…" : state === "fail" ? "Failed — retry" : "Create"}
-          </Button>
+          </Button>}
           <span style={{ flex: 1 }} />
           {onOpenMonitors && (
             <Button variant="ghost" size="xs" className="aug-fs-ui"

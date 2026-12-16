@@ -22777,10 +22777,20 @@ export interface components {
         /** BaselineSettings */
         BaselineSettings: {
             /**
+             * Match Sql Rows
+             * @default false
+             */
+            match_sql_rows: boolean;
+            /**
              * Match Tools
              * @default true
              */
             match_tools: boolean;
+            /**
+             * Match Values
+             * @default false
+             */
+            match_values: boolean;
             /** Max Ms */
             max_ms?: number | null;
             /** Max Tokens */
@@ -24730,6 +24740,11 @@ export interface components {
             current: components["schemas"]["Observation"];
             /** History */
             history: components["schemas"]["Comparison"][];
+            /**
+             * Values Available
+             * @default false
+             */
+            values_available: boolean;
         };
         /** EvidenceFeedbackRequest */
         EvidenceFeedbackRequest: {
@@ -26296,11 +26311,20 @@ export interface components {
             errors: number;
             /** Incomplete */
             incomplete: number;
+            /** Null Projections */
+            null_projections?: number | null;
             /**
              * Outcome
              * @enum {string}
              */
             outcome: "passed" | "failed" | "unknown";
+            /**
+             * Sql Calls
+             * @default 0
+             */
+            sql_calls: number;
+            /** Sql Rows */
+            sql_rows?: number | null;
             /** Tokens */
             tokens: number | null;
             /** Tools */

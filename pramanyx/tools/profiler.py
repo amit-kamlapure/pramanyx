@@ -473,6 +473,8 @@ class TableProfile:
 def _parse_columns(conn: "DatabaseConnection", table: str) -> list[tuple[str, str]]:
     """Return [(col_name, dtype), ...] for a table."""
     try:
+        if conn.dialect == "sqlite":
+            return [(c[1], c[2] or "TEXT") for c in conn.table_info(table)]
         if conn.dialect == "duckdb":
             # Wrap DESCRIBE in a subquery so it passes the SELECT-only validator
             r = conn.execute(
@@ -769,14 +771,14 @@ _ENTITY_DIM_RE = re.compile(
 
 def _q(name: str) -> str:
     """Quote an identifier."""
-    return f'"{name}"'
+    return '"' + name.replace('"', '""') + '"'
 
 
 def _qt(table: str) -> str:
     """Quote a table identifier, handling schema.table format."""
     if '.' in table and not table.startswith('"'):
         parts = table.split('.')
-        return '.'.join(f'"{p}"' for p in parts)
+        return '.'.join(_q(p) for p in parts)
     return _q(table)
 
 

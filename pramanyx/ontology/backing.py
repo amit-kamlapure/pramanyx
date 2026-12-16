@@ -58,10 +58,71 @@ def measure_backing(db: Any, backing: Backing, entity_id: str = "") -> BackingMe
         m.note = why
         return m
     m.rows, m.non_null, m.distinct = counts
+    if backing.key_columns:
+        m.unique = (m.rows == m.non_null == m.distinct) if m.rows else None
+        m.note = f"{' + '.join(backing.key_columns)} · {m.distinct} distinct over {m.rows} rows"
+        return m
     m.unique = m.non_null > 0 and m.distinct == m.non_null
     m.note = (f"{backing.primary_key}: {m.distinct} distinct over {m.non_null} non-null rows"
               + ("" if m.unique else " — NOT unique per row"))
     return m
+
+
+def key_projection(table: str, keys: list[str], primary: str) -> str:
+    # Always quote the identifiers. The compiler recognises only this precise
+    # projection, which adds one column without changing rows or join columns.
+    def quoted(name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    values = [f"CAST({quoted(col)} AS VARCHAR)" for col in keys]
+    expr = " || ".join(f"LENGTH({v}) || ':' || {v}" for v in values)
+    return f"SELECT *, {expr} AS {quoted(primary)} FROM {quoted(table)}"
+
+
+def preserves_measured_table(entity: OntologyEntity, table: str, join_column: str) -> bool:
+    b = entity.backing
+    return bool(b and b.verified is True and b.kind == "query" and len(b.key_columns) > 1
+                and b.table == table and entity.source_tables == [table]
+                and join_column.casefold() != b.primary_key.casefold()
+                and b.sql == key_projection(table, b.key_columns, b.primary_key))
+
+
+def bind_sqlite_keys(graph: OntologyGraph, db: Any) -> None:
+    """Apply the file's primary keys to a fresh graph, before any human overrides.
+
+    Consumers expect a single identity column. Project a collision-resistant,
+    length-prefixed tuple for compound keys and keep the physical columns for
+    explanation. Missing parts yield NULL. Only a successful probe verifies it.
+    """
+    for entity in graph.entities.values():
+        if len(entity.source_tables) != 1:
+            continue
+        table = entity.source_tables[0]
+        info = db.table_info(table)
+        keys = [c[1] for c in sorted(info, key=lambda c: c[5]) if c[5]]
+        if not keys:
+            continue
+        primary = keys[0]
+        sql = None
+        if len(keys) > 1:
+            primary = f"{entity.api_name}_key"
+            while primary.lower() in {c[1].lower() for c in info}:
+                primary += "_"
+            sql = key_projection(table, keys, primary)
+        backing = Backing(kind="query" if sql else "table", table=table, sql=sql,
+                          primary_key=primary, key_columns=keys)
+        counts, why = measure_key(db, backing.from_clause() if sql else quote_table(table), primary)
+        if counts is not None:
+            rows, present, distinct = counts
+            backing.rows = rows
+            backing.verified = (rows == present == distinct) if rows else None
+            why = f"{distinct:,} distinct, {rows - present:,} missing across {rows:,} rows" if rows else "empty table"
+        backing.verification_note = f"{' + '.join(keys)} · {why}"
+        entity.identity_key = primary
+        entity.grain_verified = backing.verified is True
+        entity.backing = backing
+        for prop in entity.properties.values():
+            prop.is_primary_key = prop.name in keys
 
 
 def preview_backing(db: Any, entity: OntologyEntity, sql: str, primary_key: str, describe: Callable) -> dict:

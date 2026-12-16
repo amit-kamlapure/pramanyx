@@ -2162,6 +2162,15 @@ def _execute_chat_sql(db, sql: str, *, label: str = "chat"):
     refused = catalog_refusal(sql, getattr(db, "dialect", None), label)
     if refused is not None:
         return refused
+    from pramanyx.sql.authored_text import placeholder_columns
+    placeholders = placeholder_columns(sql, getattr(db, "dialect", None))
+    if placeholders:
+        from pramanyx.control_plane.contracts.execution import QueryResult
+        return QueryResult(
+            hypothesis_id=label, sql=sql, columns=[], rows=[], row_count=0,
+            error=("The SQL supplied a constant NULL for " + ", ".join(placeholders)
+                   + ". No value was measured. Calculate it from source columns at the correct grain "
+                     "or explain which input is missing."))
     attrs: dict = {"sql": sql, "query_id": label}
     with telemetry.mlflow_tool_span("sql.execute", attrs):
         result = db.execute(label, sql)
@@ -2319,7 +2328,6 @@ def _note_unanswered(connection_id: str, schema: Optional[str], sql: str, signal
                  conn_id=connection_id or None)
 
 
-@held_to_its_canvas
 def _timed(core):
     """The answer's time (`agent/deadline`) around one call of the answer core: started as it begins, and always reset
     as it ends — a caller that runs the core in its own thread (the conversation's tool, a test) must not carry a spent
@@ -2338,6 +2346,7 @@ def _timed(core):
     return run
 
 
+@held_to_its_canvas
 @_timed
 def _answer_core(
     question: str,
@@ -2569,22 +2578,14 @@ def _answer_core(
         # Restrict the schema to the canvas's scoped tables. Table-list scopes on
         # multi-dataset connections have schema_name=None, so the schema_name
         # override doesn't constrain anything — filter explicitly, mirroring the
-        # Deep Analysis path's build_canvas_schema_context. Falls back to the full
-        # schema if filtering yields nothing.
+        # Deep Analysis path's build_canvas_schema_context.
         if canvas_scope_tables and not canvas_scope_full:
-            if (_es.schema_context or "").strip():
-                # Fresh canvas schema (live introspection — same source Deep uses).
-                # Filtering the conn-keyed cached string instead silently dropped any
-                # canvas table the stale snapshot didn't know about yet.
-                schema = _es.schema_context
-            else:
-                try:
-                    from pramanyx.tools.schema import get_schema_for_tables
-                    _scoped = get_schema_for_tables(schema, canvas_scope_tables)
-                    if _scoped and _scoped.strip():
-                        schema = _scoped
-                except Exception:
-                    logger.warning("Canvas table-scope filter failed; using full schema", exc_info=True)
+            from pramanyx.tools.schema import get_schema_for_tables, parse_schema_tables
+            schema = _es.schema_context or get_schema_for_tables(schema, canvas_scope_tables)
+            if not parse_schema_tables(schema):
+                message = "The selected tables are unavailable. Refresh the canvas or check its sources."
+                emit("error", {"message": message, "error": message, "retryable": False})
+                return _AnswerCoreResult(outcome="not_found", error=message)
 
         # Arc ED, ED-1 — read as the reader may read it while the ontology's declarations apply to the request: a
         # policied table's row count, sample values and value lists and a masked column's values are withheld, and
@@ -2895,6 +2896,30 @@ def _answer_core(
             tolerate(exc, "ground-first resolution is best-effort; answering without it",
                      counter="chat.resolve")
 
+        def outside_canvas(sql: str):
+            # Reject before model handoff, cached answers or evaluation framing.
+            # The database door independently holds the final executed statement.
+            hold = _es.held()
+            if not hold or not sql or not hold.outside(sql, db.dialect, canvas_scope_eff_schema):
+                return None
+            allowed = ", ".join(hold.tables[:8]) if hold.tables else hold.schema
+            if len(hold.tables) > 8:
+                allowed += f" and {len(hold.tables) - 8} more"
+            message = f"That question needs data outside this canvas. Available here — {allowed}."
+            emit("mode", {"query_mode": "final_text"})
+            _receipt({"guard": "canvas_scope", "action": "refused", "detail": message})
+            emit("headline", {"headline": message})
+            emit("done", {})
+            if not frame_only:
+                try:
+                    save_chat_turn(question=_persist_q, connection_id=connection_id, headline=message,
+                                   sql="", session_id=session_id, columns=[], rows=[], chart_type="none",
+                                   tables_used=[], intent="", approach=[], canvas_id=canvas_id)
+                except Exception:
+                    logger.warning("Could not save canvas scope refusal", exc_info=True)
+            return _AnswerCoreResult(outcome="abstained", mode="final_text", headline=message,
+                                     guard_receipts=receipts)
+
         # Honest abstention: a clear filter entity isn't in the data → say so with
         # what IS present, instead of running an empty filter and narrating around
         # the emptiness (the "Mytheresa isn't a franchise here" case). But NEVER dead-end a
@@ -2948,6 +2973,8 @@ def _answer_core(
                     if _reading is not None:
                         break
             if _reading is not None:
+                if refused := outside_canvas(_reading.sql):
+                    return refused
                 _governed = _reading.reference
                 emit("structured", _reading.event())
                 # its repairs and its check read the tables it reads and the ones its words name, not the warehouse
@@ -3037,6 +3064,8 @@ def _answer_core(
                 from pramanyx.tools.schema_linker import tables_most_about as _most_about
                 _lr_tables = _most_about(question, _full_schema, list(_pst(_full_schema).keys()), 3,
                                          connection_id=connection_id)
+            from pramanyx.tools.schema import measurement_tables
+            _lr_tables = measurement_tables(_full_schema, _lr_tables)
             _lr_schema = _table_blocks_lr(_full_schema, _lr_tables)
             _repair_schema = _lr_schema or _repair_schema
             _sql_system = _last_resort_system()
@@ -3558,6 +3587,8 @@ def _answer_core(
             except Exception as _e:
                 logger.debug("chat filter value-domain guard is best-effort; skipped: %s", _e)
 
+        if refused := outside_canvas(final_sql):
+            return refused
         _checkpoint()   # before the user-facing execute — the query is not free either
         if frame_only:
             # AO-1c — the agent evaluation stops HERE: the statement is what the production
@@ -4403,10 +4434,10 @@ def _answer_core(
                     "Given a user question, the SQL that answered it, and its results (all of them, or the first "
                     "rows of a longer result, as the results line says): "
                     "(1) " + _TITLE_CLAUSE + " "
-                    "(2) produce a tight analytical narrative (2-3 sentences) that FOLLOWS THE HEADLINE without "
+                    "(2) add one useful comparison in at most two short sentences after the headline without "
                     "restating it, wraps each decisive number in **double asterisks** for bold (e.g. **$2,112**, **+18%**), "
-                    "names any genuine anomaly (unexpected value, spike, drop, outlier) in plain words, and "
-                    "states the overall trend and your confidence. Start with the finding — no preamble, no "
+                    "and mention a trend only for changes over time. Do not list every row, claim confidence, "
+                    "or infer anomalies from sorted categories. Start with the finding — no preamble, no "
                     "hedging, no 'the data shows' scaffolding. Use ONLY numbers present in the results; never "
                     "invent values, and bold never licenses invented precision." + _ts_clause + " "
                     "Then (3) " + _FOLLOWUP_CLAUSE

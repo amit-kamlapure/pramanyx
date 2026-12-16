@@ -38,6 +38,37 @@ def _literal_text(node, aliases: dict, depth: int = 0) -> Optional[str]:
     return None
 
 
+def placeholder_columns(sql: str, dialect: Optional[str] = None) -> Optional[list[str]]:
+    """Named NULL projections in a generated answer, distinct from actual missing data.
+
+    Leave set operations, conditional expressions and aggregates alone. An outer
+    SELECT that directly assigns NULL to a field has never read that field.
+    None indicates an unsupported statement, distinct from a clear check.
+    """
+    if "null" not in (sql or "").lower():
+        return []
+    import sqlglot
+    from sqlglot import exp
+    from sqlglot.errors import SqlglotError
+
+    try:
+        tree = sqlglot.parse_one(sql, read=dialect or None)
+    except (SqlglotError, ValueError):
+        return None
+    if not isinstance(tree, exp.Select):
+        return None
+    names = []
+    for item in tree.expressions:
+        if not isinstance(item, exp.Alias):
+            continue
+        node = item.this
+        while isinstance(node, (exp.Cast, exp.Paren)):
+            node = node.this
+        if isinstance(node, exp.Null):
+            names.append(item.alias)
+    return names
+
+
 def authored_columns(sql: str, dialect: str = "") -> list[str]:
     """The output columns of ``sql`` that are prose the statement wrote itself — in every branch a spelled-out string
     (or NULL), at least one of them a sentence. [] when the statement cannot be read (nothing is ever dropped on a

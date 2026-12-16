@@ -101,7 +101,7 @@ import { appWords } from "@/lib/dashboards/appVersion";
 import { MAX_CAPTION, MAX_NOTE, type Layout } from "@/lib/dashboards/catalog";
 import {
   addGlobalFilter, addPage, duplicatePage, removePage, rename, setProps,
-  builtOn, cardsPlaced, datasetOfCard, editNote, layOut, moveTo, placeCard, placeImage, placeNote, placePiece, placeQuestion, recaption, regrid, sectionsOf, setFilterWidth, swapCard, takeOff, takeOffCard,
+  builtOn, cardsPlaced, removeEmptyRows, datasetOfCard, editNote, layOut, moveTo, placeCard, placeImage, placeNote, placePiece, placeQuestion, recaption, regrid, sectionsOf, setFilterWidth, swapCard, takeOff, takeOffCard,
   type DashboardSpec,
   type Box,
 } from "@/lib/dashboards/edit";
@@ -191,7 +191,9 @@ function Refused({ outcome }: { outcome: DashboardKept }) {
 
 /** A box set down on the canvas (the user, 2026-11-19): what it is, chosen here — a chart's or a filter's kind in one dropdown,
  *  the words of a note, a picture's upload — and the piece made is drawn in the box, where it was set down. */
-function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, onNote, onImage, onHandOff, onChart }: {
+function BoxSetup({ box, spec, available, onUseCard, connectionId, schema, busy, onCancel, onPlace, onNote, onImage, onHandOff, onChart }: {
+  available: { id: string; title: string }[];
+  onUseCard: (id: string, title: string) => void;
   box: PlacedBox; spec: DashboardSpec; connectionId: string; schema?: string; busy: boolean; onCancel: () => void;
   onPlace: (next: DashboardSpec, note: string) => void; onNote: (text: string) => void; onImage: (objectId: string, caption: string) => void;
   onHandOff: (kind: HandOff, section: string | null) => void;
@@ -203,24 +205,44 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
   // a canvas of queries and no data sets: a chart is a view of one of its queries, placed at once (2026-12-03)
   const ofQueries = box.kind === "chart" && !box.piece && Object.keys(spec.queries ?? {}).length > 0 && !Object.keys(spec.datasets ?? {}).length;
   const [others, setOthers] = useState(!!box.piece || ofQueries);
+  const [chooseCard, setChooseCard] = useState(false);
+  const [search, setSearch] = useState("");
+  const placed = new Set(cardsPlaced(spec));
+  const unused = available.filter(c => !placed.has(c.id));
+  const matches = unused.filter(c => c.title.toLowerCase().includes(search.trim().toLowerCase()));
   return (
     <div data-testid="place-setup" data-kind={box.kind} style={{ display: "flex", flexDirection: "column" }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "12px 14px 4px" }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="aug-fs-xs" style={{ color: "var(--accent-11)" }}>{PLACE_WORDS[box.kind]}</div>
           <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 2 }}>
-            Set down at column {box.x}, row {box.y}: {box.w} columns by {box.h} rows. Choose what it is.
+            Column {box.x} · Row {box.y} · {box.w} × {box.h}
           </div>
         </div>
         <Button size="icon-sm" variant="ghost" aria-label="Take the box away" data-testid="place-setup-cancel" onClick={onCancel}><Icon name="close" size={14} /></Button>
       </div>
-      {box.kind === "chart" && !others ? (
+      {box.kind === "chart" && unused.length > 0 && (
+        <div style={{ padding: "6px 14px" }}>
+          <Button variant="secondary" size="sm" aria-expanded={chooseCard} onClick={() => setChooseCard(v => !v)}>
+            {chooseCard ? "Back to chart setup" : `Use a pinned card (${unused.length})`}
+          </Button>
+          {chooseCard && <div role="region" aria-label="Pinned cards" style={{ marginTop: 10, display: "grid", gap: 4 }}>
+            {unused.length > 5 && <input aria-label="Search pinned cards" placeholder="Search cards" type="search"
+              value={search} onChange={e => setSearch(e.target.value)} />}
+            {!matches.length && <span>No matching cards</span>}
+            {matches.map(c => <Button key={c.id} disabled={busy} variant="ghost" size="sm"
+              style={{ justifyContent: "start", whiteSpace: "normal", height: "auto", textAlign: "left", padding: 8 }}
+              onClick={() => onUseCard(c.id, c.title)}>+ {c.title}</Button>)}
+          </div>}
+        </div>
+      )}
+      {chooseCard && unused.length > 0 ? null : box.kind === "chart" && !others ? (
         <>
           <ChartFromData key={`${box.section}:${box.x}:${box.y}`} spec={spec} connectionId={connectionId} busy={busy}
             onChange={onPlace} onMade={onChart} onCancel={onCancel} />
           <div style={{ padding: "8px 14px 12px" }}>
             <Button size="xs" variant="ghost" data-testid="place-other-pieces" onClick={() => setOthers(true)} style={{ marginTop: 8 }}>
-              Other pieces: objects, cards, findings, questions <Icon name="chevr" size={12} />
+              More options <Icon name="chevr" size={12} />
             </Button>
           </div>
         </>
@@ -235,7 +257,10 @@ function BoxSetup({ box, spec, connectionId, schema, busy, onCancel, onPlace, on
           )}
           <PiecePicker key={`${box.section}:${box.x}:${box.y}:${box.kind}:${box.piece ?? ""}`} spec={spec} section={box.section} only={box.piece ? "all" : box.kind}
             start={box.piece ?? (ofQueries ? "QueryView" : undefined)}
-            connectionId={connectionId} schema={schema} onPlace={onPlace} onHandOff={onHandOff} onClose={onCancel} />
+            connectionId={connectionId} schema={schema} onPlace={onPlace} onHandOff={(kind, section) => {
+              if (kind === "card" && unused.length) setChooseCard(true);
+              else onHandOff(kind, section);
+            }} onClose={onCancel} />
         </>
       ) : (
         <div style={{ padding: "8px 14px" }}>
@@ -1043,6 +1068,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   // Arc AP-1 — a change in the builder, or a resize, drawn at once (`draft`) and kept as one version per burst (`burst`)
   const [draft, setDraft] = useState<DashboardSpec | null>(null);
   const current = (draft ?? data?.cockpit.spec ?? null) as DashboardSpec | null;
+  const compacted = useMemo(() => current && editing ? removeEmptyRows(current) : null, [current, editing]);
   // v15 — a dashboard that holds its period as a piece opens on the period that piece says
   const opensOn = periodOpensOn(current);
   const chosenRange: RangeChoice = picked ?? (opensOn ? { preset: opensOn } as RangeChoice : { preset: "previous_month" });
@@ -1427,8 +1453,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
           ) : (
             <Button variant="secondary" size="sm" onClick={openNew}>New dashboard</Button>
           )}>
-          A dashboard is the set of cards you keep watching for one area — returns, pricing, marketing. It is yours:
-          nobody else sees it or changes it. Name an area and one is drafted for you to keep, or start from the cards already pinned here.
+          Start with pinned cards or create a private dashboard for a business area.
         </EmptyState>
   );
 
@@ -1619,6 +1644,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
                       {withUniqueKeys(groups, g => g.id).map(([k, g]) => <option key={k} value={g.id}>Preview as {g.name}</option>)}
                     </SelectField>
                   )}
+                  {compacted && <Button size="xs" variant="secondary" disabled={busy}
+                    title="Close empty rows across the dashboard. Keep card sizes and columns."
+                    onClick={() => change(compacted, "Removed empty grid rows")}>Remove gaps</Button>}
                   <Button size="xs" variant="ghost" aria-expanded={showHistory} data-testid="builder-history" onClick={() => {
                     if (!showHistory && burst.current.since) { burst.current.since = false; reload(); }
                     setShowHistory(h => !h);
@@ -1705,7 +1733,9 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
               }} />
           ) : box ? (
             // a box set down on the canvas, waiting for what it is: chosen here, and the piece made is drawn in the box
-            <BoxSetup box={box} spec={current} connectionId={connectionId} schema={schema} busy={busy}
+            <BoxSetup box={box} spec={current} available={data.cards.filter(card => !card.not_offered)}
+              onUseCard={(id, title) => edit(s => placeCard(s, id, box.section), "Added pinned card", `Added “${title}”.`)}
+              connectionId={connectionId} schema={schema} busy={busy}
               onCancel={() => setBox(null)}
               onPlace={change}
               onChart={(cardId, title, dataset, as) => edit(s => builtOn(placeCard(s, cardId, box.section), cardId, dataset), "a chart built on a dataset by hand",

@@ -238,6 +238,9 @@ export function SqlMode({
   // Bound to THIS connection's engine. Memoised because it is a prop on the editor:
   // a new function each render would re-run the editor's reconfigure effect on every
   // keystroke of the parent.
+  const tableSql = (name: string) => name.split(".").map(part =>
+    /^[A-Za-z_][A-Za-z0-9_$]*$/.test(part) ? part : quoteIdentifier(part, engine)
+  ).join(".");
   const quoteForEngine = useCallback((name: string) => quoteIdentifier(name, engine), [engine]);
   const cursor = useRef(0);
   const selection = useRef<{ from: number; to: number } | null>(null);
@@ -391,7 +394,7 @@ export function SqlMode({
   // insert arrive together, both updaters queue in this order and the second one is
   // handed the tabs the first restored.
   useEffect(() => {
-    const text = pendingInsert?.text;
+    const text = pendingInsert?.table && pendingInsert.text ? tableSql(pendingInsert.text) : pendingInsert?.text;
     if (!text) return;
     // A table's `»` (`pendingInsert.table`): a statement that reads it into an empty tab, the name into one holding SQL.
     const table = !!pendingInsert?.table;
@@ -497,11 +500,11 @@ export function SqlMode({
   const tableRef = useRef<TableActions>({ insert: () => {}, preview: () => {} });
   tableRef.current = {
     insert: name => {
-      if (!tabs.length) openInNewTab(tableStarter(name), bareName(name));
-      else editorApi.current?.insert(tableInsert(name, sqlText));
+      if (!tabs.length) openInNewTab(tableStarter(tableSql(name)), bareName(name));
+      else editorApi.current?.insert(tableInsert(tableSql(name), sqlText));
     },
     preview: name => {
-      const t = opening({ ...newTab(bareName(name)), sql: tableStarter(name) });
+      const t = opening({ ...newTab(bareName(name)), sql: tableStarter(tableSql(name)) });
       setTabs(prev => [...prev, t]);
       setActiveId(t.id);
       setPreviewRun({ sql: t.sql });
@@ -833,7 +836,7 @@ export function SqlMode({
             tables={startTables}
             tablesLoading={tablesLoading}
             joins={joins}
-            onOpenTable={name => openInNewTab(tableStarter(name), bareName(name))}
+            onOpenTable={name => openInNewTab(tableStarter(tableSql(name)), bareName(name))}
           />
         )}
 
@@ -1047,6 +1050,13 @@ export function SqlMode({
                   askForSql(connId, request, { sql: context, schema: defaultSchema, signal }) : undefined}
                 onStatus={setEdStatus}
               />
+              {verdict?.grain_warnings?.map(w => (
+                <div key={JSON.stringify([w.table, w.join_key])} role="status" className="aug-fs-chrome"
+                  style={{ padding: "6px 12px", borderTop: "1px solid var(--border)", color: "var(--amb4)" }}>
+                  <strong>Check for double counting</strong> · {w.table} averages {w.ratio} rows per {w.join_key}.
+                  {" "}Group it by {w.join_key} before summing values from the other table.
+                </div>
+              ))}
               {/* The editor's foot (the mockup's): where the cursor is, the dialect, how many statements, what ⌘↵ runs,
                   and the linter's problems — said, so "No problems" is a reading, not an absence. */}
               <div data-testid="sql-editor-foot" className="aug-editor-foot aug-fs-xs">
@@ -1063,7 +1073,7 @@ export function SqlMode({
                   </span>
                 )}
                 <span style={{ marginLeft: "auto", color: edStatus.problems ? "var(--amb4)" : undefined }}>
-                  {edStatus.problems ? countNoun(edStatus.problems, "problem") : "No problems"}
+                  {error && failedSql.trim() === sqlText.trim() ? "Last run failed" : edStatus.problems ? countNoun(edStatus.problems, "problem") : verdict ? "No syntax flags" : "Checks pending"}
                 </span>
               </div>
               <ParamBar
@@ -1078,6 +1088,7 @@ export function SqlMode({
           }
           right={
             <ResultsPanel
+              queryTitle={saved?.find(q => q.sql.trim().replace(/;$/, "") === results[resultIdx]?.sql.trim().replace(/;$/, ""))?.name || chosenName}
               results={results}
               resultIdx={resultIdx}
               onResultIdx={setResultIdx}

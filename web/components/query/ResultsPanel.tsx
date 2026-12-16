@@ -107,6 +107,7 @@ export function ResultsPanel({
   running,
   connId,
   onSchedule,
+  queryTitle,
   failedSql,
   onApplyFix,
   maximized,
@@ -127,6 +128,7 @@ export function ResultsPanel({
   running: boolean;
   connId?: string;
   /** Opens a custom-SQL monitor prefilled from this result's SQL. */
+  queryTitle?: string;
   onSchedule?: (sql: string) => void;
   /** SE-5a — the statement that produced `error`. Passed separately because a failed run
    *  leaves no usable result, so the SQL is not otherwise reachable from here. */
@@ -494,7 +496,7 @@ export function ResultsPanel({
     pinning.current = true;
     try {
       const { pinQueryToDashboard } = await import("@/lib/api");
-      await pinQueryToDashboard(connId, result.sql, pinTitle(result.sql));
+      await pinQueryToDashboard(connId, result.sql, queryTitle || pinTitle(result.sql));
       toast.success("Pinned to the dashboard");
     } catch {
       toast.error("Pin failed");
@@ -623,12 +625,13 @@ export function ResultsPanel({
             thresholds and anomaly rules. Always mounted, so the menu can say how many this statement has. */}
         {connId && (
           <SchedulePopover connId={connId} sql={result.sql} open={showSchedule} onOpenChange={setShowSchedule}
+            title={queryTitle} sample={result} hasParams={!!Object.keys(effectiveParams ?? {}).length}
             onCount={setScheduleCount} onOpenMonitors={onSchedule} />
         )}
         {keeping && connId && (
           <Suspense fallback={null}>
             <NewSheetDialog start={{ source: "rows", connectionId: connId, sql: unwrapRunSql(result.sql),
-              name: pinTitle(result.sql) }} onClose={() => setKeeping(false)}
+              name: queryTitle || pinTitle(result.sql) }} onClose={() => setKeeping(false)}
               onMade={() => { setKeeping(false); toast.success("Kept as a sheet — it is in Spreadsheets"); }} />
           </Suspense>
         )}

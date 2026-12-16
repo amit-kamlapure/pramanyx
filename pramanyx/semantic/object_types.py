@@ -295,7 +295,7 @@ def describe_object_type(graph: OntologyGraph, object_type: Union[str, OntologyE
         "origin": entity.origin, "provenance": entity.provenance, "parts": parts, "part_of": parent,
         # ON-8 — the connection this type's objects are read from (in an organisation's ontology, each its own).
         "connection_id": entity_source(graph, entity),
-        "key": {"property": key, "verified": b.verified if b is not None else None,
+        "key": {"property": key, "columns": b.key_columns if b else [], "verified": b.verified if b is not None else None,
                 "rows": b.rows if b is not None else None, "note": b.verification_note if b is not None else ""},
         "display_property": display_of(entity),
         # Arc OC-6 — its objects live in the edit layer: no warehouse to count a key or a title over
@@ -365,8 +365,9 @@ def object_type_map(graph: OntologyGraph, *, overlay: Optional[list] = None,
                       # itself, and each binding it bound.
                       "unconfirmed": (int(e.origin == "model")
                                       + sum(1 for bound in e.bindings or [] if bound.source == "model")),
+                      "key_columns": b.key_columns if b is not None else [],
                       "key_verified": b.verified if b is not None else None,
-                      "rows": b.rows if b is not None else None, "table": _binding(e, 0).get("table", ""),
+                      "rows": b.rows if b is not None else None, "table": (b.table if b and b.key_columns else _binding(e, 0).get("table", "")),
                       "display_property": shown["property"], "display_is_key": shown["is_key"],
                       "properties": (len(e.properties or {}) + sum(len(b.properties) for b in e.bindings or [])
                                      + len(overlay_properties(e, overlay))),

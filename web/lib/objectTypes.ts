@@ -27,6 +27,7 @@ export interface TypeMapRow {
   role: string;
   domain: string;
   key: string;
+  key_columns?: string[];
   key_verified: boolean | null;
   rows: number | null;
   table: string;
@@ -357,7 +358,7 @@ export interface ObjectTypeDetail {
   description: string;
   role: string;
   domain: string;
-  key: { property: string; verified: boolean | null; rows: number | null; note: string };
+  key: { property: string; columns?: string[]; verified: boolean | null; rows: number | null; note: string };
   display_property: DisplayPropertyFact;
   /** ON-7 — who made the type, its parts, and the type it is a part of (a lapsed mark says why). */
   origin?: "table" | "human" | "model";

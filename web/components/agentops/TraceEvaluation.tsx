@@ -167,13 +167,15 @@ export function TraceEvaluation({ traceId, selected, onSelect }: {
   const base = view?.baselines.find(b => b.id === selected) ?? view?.baselines[0];
   const latest = view?.baselines.find(b => b.settings.name.toLowerCase() === base?.settings.name.toLowerCase());
   const source = view?.current;
-  const eligible = source?.outcome === "passed" && !source.errors && !source.incomplete;
+  const eligible = source?.outcome === "passed" && !source.errors && !source.incomplete && !source.null_projections;
   const result = view?.history.find(r => r.baseline_id === base?.id);
   const others = view?.history.filter(r => r.id !== result?.id) ?? [];
   function edit(parent?: Baseline) {
     setError("");
     setNotice("");
-    setDraft(parent ? { ...parent.settings, previous_id: parent.id } : { name: "", match_tools: true });
+    setDraft(parent ? { ...parent.settings, previous_id: parent.id } : {
+      name: "", match_tools: true, match_sql_rows: false, match_values: false,
+    });
   }
   async function submit() {
     if (busy || !view) return;
@@ -203,7 +205,19 @@ export function TraceEvaluation({ traceId, selected, onSelect }: {
 
   return (
     <section aria-label="Trace evaluation" className="aug-fs-sm" style={{ padding: "0 16px 16px", overflowY: "auto" }}>
-      <p style={{ ...muted, marginBottom: 12 }}>Checks recorded steps without rerunning tools or grading answers.</p>
+      <p style={{ ...muted, marginBottom: 12 }}>Compare recorded runs without rerunning tools.</p>
+      {source && !!source.sql_calls && (
+        <div role="status" style={{ marginBottom: 14, borderLeft: "3px solid " +
+          (source.null_projections ? tones.failed : source.null_projections == null ? tones.unknown : tones.passed),
+          paddingLeft: 10 }}>
+          <strong>{source.sql_calls === 1 ? "1 SQL query" : `${source.sql_calls} SQL queries`}
+            {source.sql_rows != null && ` · ${source.sql_rows.toLocaleString()} rows`}</strong>
+          <div>{source.null_projections
+            ? "SQL supplied a constant NULL. Review the query before trusting a missing value."
+            : source.null_projections == null ? "Could not check every recorded query for constant NULLs."
+            : "No constant NULL fields detected."}</div>
+        </div>
+      )}
       {error && <div role="alert" style={{ ...row, color: "var(--red4)" }}>{error}
         <Button size="xs" variant="ghost" onClick={() => { setDraft(undefined); setRefresh(n => n + 1); }}>Refresh</Button>
       </div>}
@@ -221,6 +235,21 @@ export function TraceEvaluation({ traceId, selected, onSelect }: {
                 <input type="checkbox" checked={draft.match_tools} onChange={e => setDraft({ ...draft, match_tools: e.target.checked })} />
                 Require the same tools in order
               </label>
+              {(view.values_available || draft.match_values) && (
+                <label>
+                  <span style={row}>
+                    <input type="checkbox" checked={!!draft.match_values} onChange={e => setDraft({ ...draft, match_values: e.target.checked })} />
+                    Match saved values exactly
+                  </span>
+                  <span className="aug-fs-xs" style={muted}>Same connection and column order. Ignores row order and column names. Requires both saved answers.</span>
+                </label>
+              )}
+              {(source.sql_rows != null || draft.match_sql_rows) && (
+                <label style={row}>
+                  <input type="checkbox" checked={!!draft.match_sql_rows} onChange={e => setDraft({ ...draft, match_sql_rows: e.target.checked })} />
+                  {source.sql_rows != null ? `Require exactly ${source.sql_rows} rows from one query` : "Require a single query with a recorded row count"}
+                </label>
+              )}
               <div style={row}>
                 {(["max_ms", "max_tokens"] as const).map(key => (
                   <label key={key} style={{ flex: "1 1 140px" }}>
@@ -252,12 +281,16 @@ export function TraceEvaluation({ traceId, selected, onSelect }: {
               {" · "}{base.settings.match_tools ? base.source.tools.join(" → ") || "No tool calls" : "Any tool order"}
               {base.settings.max_ms != null && ` · ≤ ${base.settings.max_ms} ms`}
               {base.settings.max_tokens != null && ` · ≤ ${base.settings.max_tokens} tokens`}
+              {base.settings.match_sql_rows && ` · ${base.source.sql_rows} rows`}
+              {base.settings.match_values ? " · Exact values" : " · Values unchecked"}
             </div>
           </>}
           {eligible ? <div style={row}>
             <Button size="xs" variant={base ? "outline" : "default"} disabled={busy} onClick={() => edit()}>New baseline</Button>
             {base && latest?.id === base.id && <Button size="xs" disabled={busy} variant="ghost" onClick={() => edit(base)}>New version from this trace</Button>}
-          </div> : <p style={muted}>Only a successful run with complete tool records can be a baseline.</p>}
+          </div> : <p style={muted}>{source.null_projections
+            ? "A trace with a NULL placeholder cannot be a baseline."
+            : "Only a successful run with complete tool records can be a baseline."}</p>}
           {base && page && page.rows.some(t => t.trace_id !== base.source.trace_id) && (
             <Button size="xs" variant="ghost" disabled={busy} style={{ marginTop: 8 }}
               onClick={() => { onSelect(base.id); setBatch(true); }}>Compare multiple traces…</Button>

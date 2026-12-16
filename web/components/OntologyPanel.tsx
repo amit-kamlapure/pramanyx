@@ -978,7 +978,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
             schema={schema}
             graph={graph}
             onClose={close}
-            onRebuilt={(g) => setGraph(g)}
+            onRebuilt={(g) => { setGraph(g); setMapVersion(v => v + 1); }}
           />
         )}
 

@@ -546,7 +546,7 @@ def run_any_change_monitor(monitor: Monitor, db) -> Optional[MonitorAlert]:
         # First run — record baseline, no alert
         return _make_alert(
             monitor, "info",
-            f"{monitor.name}: baseline recorded as {current:.4g}",
+            f"{monitor.name}: baseline recorded as {plain_figure(current)}",
             current_value=current,
         )
 
@@ -557,7 +557,7 @@ def run_any_change_monitor(monitor: Monitor, db) -> Optional[MonitorAlert]:
     sign = "↑" if current > previous else "↓"
     return _make_alert(
         monitor, "info",
-        f"{monitor.name}: {sign} {abs(pct):.1f}% change ({previous:.4g} → {current:.4g})",
+        f"{monitor.name}: {sign} {abs(pct):.1f}% change ({plain_figure(previous)} → {plain_figure(current)})",
         current_value=current, previous_value=previous,
     )
 

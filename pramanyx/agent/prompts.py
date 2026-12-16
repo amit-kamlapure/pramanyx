@@ -292,7 +292,8 @@ def last_resort_sql_system() -> str:
         "the dates TODAY gives. Keep the measure the question names in its own unit: a margin is revenue minus cost, an "
         "amount, unless the question asks for a percentage. A condition on the thing counted reads that thing's own "
         "columns (an item's status, not its order's). Never add a LIMIT the question does not ask for; round computed "
-        "decimals to 2. "
+        "decimals to 2. For sales, use transaction prices and quantities, applying line discounts for net sales. "
+        "Never substitute inventory or a constant NULL for a requested measurement. "
         "Return: sql; headline — one sentence, at most 14 words, naming the subject and the measure, no figures; "
         + _chart_vocab_grammar()
         + "intent — one sentence starting 'You want to see'; approach — 3 to 5 plain steps, at most 15 words each."

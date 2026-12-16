@@ -389,6 +389,7 @@ def get_or_build_ontology(
     column_profiles: dict,
     join_map: dict,
     glossary: dict,
+    *, source_db=None,
 ) -> Optional[OntologyGraph]:
     """
     Main entry point called at schema-load time.
@@ -421,6 +422,9 @@ def get_or_build_ontology(
             join_map=join_map,
             glossary=glossary,
         )
+        if getattr(source_db, "dialect", "") == "sqlite":
+            from pramanyx.ontology.backing import bind_sqlite_keys
+            bind_sqlite_keys(graph, source_db)
         # Stamp measure-grain (additivity: per_unit vs per_line) onto properties FROM THE
         # DATA, so consumers read a persisted grain instead of re-probing each run (#3).
         try:

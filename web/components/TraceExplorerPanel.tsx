@@ -283,7 +283,7 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
                   rate for that model — printing it bare would read as free. */}
               {(t.cost_usd != null && (t.cost_usd > 0 || !!t.unpriced_calls)) && (
                 <span className="aug-fs-xs" style={{ display: "block", color: "var(--t3)", marginTop: 1 }}>
-                  ${t.cost_usd.toFixed(4)}
+                  {t.cost_usd > 0 ? `${t.unpriced_calls ? "At least " : ""}$${t.cost_usd.toFixed(4)}` : "Cost unavailable"}
                   {!!t.unpriced_calls && ` · ${t.unpriced_calls} unpriced`}
                 </span>
               )}
@@ -559,7 +559,7 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
                 </div>
                 {detail.ok != null && (
                   <StatusChip hue={detail.ok ? "positive" : "negative"} strength="soft">
-                    {detail.ok ? "ok" : "failed"}
+                    {detail.ok ? "Run completed" : "Run failed"}
                   </StatusChip>
                 )}
               </div>
@@ -575,7 +575,7 @@ function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }
             </div>
 
             {tab === "evaluate" ? (
-              <TraceEvaluation traceId={detail.trace_id} selected={baseline} onSelect={setBaseline} />
+              <TraceEvaluation key={detail.trace_id} traceId={detail.trace_id} selected={baseline} onSelect={setBaseline} />
             ) : tab === "checks" ? (
               <TraceChecks events={detail.events} />
             ) : tab === "timeline" ? (

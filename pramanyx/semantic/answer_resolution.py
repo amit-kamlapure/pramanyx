@@ -34,6 +34,8 @@ fan-out-safe shape from the resolved join topology."
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 import re
 from dataclasses import dataclass, field
 from typing import Optional
@@ -278,7 +280,7 @@ _COL_LINE = re.compile(r"^\s{2}(\w+)\s+([A-Za-z][\w()]*)")
 # A value list is read to its closing bracket — or, when the renderer fenced it as data (DE-1), to the fence's
 # closing tag: a value that carried a `]`, or a `</data>` neutralised to `[data]`, would otherwise end the list early.
 _ANNOT = re.compile(r"--\s*\[(<data>.*?</data>|[^\]]*)\]")
-_TABLE_LINE = re.compile(r"^TABLE:\s+([\w.]+)")
+_TABLE_LINE = TABLE_HEADER
 
 
 #: The renderer's value-enumeration line: ``  -- <col>  [v1, v2, …]`` on its OWN line

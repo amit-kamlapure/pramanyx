@@ -1204,6 +1204,8 @@ export function ChatMessage({
   lean = false,
 }: ChatMessageProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const unsupportedTools = turn.errorDetail?.reason === "tools_unsupported" || /declares tool calling but returned no tool call/i.test(turn.error || "");
+  const missingModel = /No model configured for the ['"]([^'"]+)['"] role/i.exec(turn.error || "");
   // CA-1 edit-and-resend: the question bubble becomes an editor; sending replaces
   // this user message and truncates the thread from here (the SDK's own branch
   // semantics), so the edited question is an ordinary new turn.
@@ -1413,18 +1415,24 @@ export function ChatMessage({
            that predates the typed fields, which degrades to exactly the old red line. */}
       {turn.status === "error" && (
         <ErrorState
-          kind="Answer failed"
+          kind={missingModel || unsupportedTools ? "Model setup needed" : "Answer failed"}
           style={{ margin: "4px 0" }}
-          what={turn.error}
-          means={[
+          what={missingModel ? `This question needs a model for the ${missingModel[1]} role.` : unsupportedTools ? "The selected model returned no tool call." : turn.error}
+          means={missingModel ? "Choose a model in Settings, then ask again." : unsupportedTools ? "Enable JSON output for this model if available, or choose a model that supports tool calls." : [
             turn.errorDetail?.hint,
             turn.errorDetail?.recovery === "switch_model"
-              ? "Switching the model in Settings → Inference is the other way through."
+              ? "Switching the model in Settings → Models is the other way through."
               : turn.errorDetail?.recovery === "fix_config"
-                ? "The fix is in Settings → Inference."
+                ? "The fix is in Settings → Models."
                 : null,
           ].filter(Boolean).join(" ") || undefined}
-          doors={turn.errorDetail?.recovery === "raise_budget" && turn.errorDetail.agentId
+          doors={missingModel || unsupportedTools ? [{ label: "Open Models", primary: true, onClick: () => {
+            const url = new URL(window.location.href);
+            url.search = "?tab=settings&layer=models";
+            if (connectionId) url.searchParams.set("conn", connectionId);
+            window.history.pushState(null, "", url);
+            window.dispatchEvent(new PopStateEvent("popstate"));
+          } }] : turn.errorDetail?.recovery === "raise_budget" && turn.errorDetail.agentId
             ? [{ label: "Raise the budget", primary: true,
                  onClick: () => openAgentPage(turn.errorDetail!.agentId!) }]
             : turn.errorDetail?.retryable && onRetry

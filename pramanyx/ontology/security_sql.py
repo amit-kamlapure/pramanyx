@@ -23,6 +23,8 @@ doors' own statements, which apply the declarations themselves and mask what the
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 import contextlib
 import contextvars
 import re
@@ -172,7 +174,7 @@ def policy_said(result: Any) -> tuple[str, list[str]]:
 
 # ── the schema text a model is handed ───────────────────────────────────────────────────────────────────────────────
 
-_HEADER = re.compile(r"^TABLE:\s+([\w.]+)")
+_HEADER = TABLE_HEADER
 _ROW_COUNT = re.compile(r"\(\s*[\d,?]+\s+rows?\s*\)")
 _COLUMN = re.compile(r"^\s{2}(\S+)\s{2,}\S+")
 _VALUE_LIST = re.compile(r"^\s{2}--\s+(\S+)\s{2}\[")

@@ -219,6 +219,7 @@ function TypeRow({ t, processes, sources, onOpen, partOf, expanded }: {
 }) {
   const none = <span style={MUTED}>—</span>;
   const used = [t.metrics ? countNoun(t.metrics, "metric") : "", t.actions ? countNoun(t.actions, "action") : ""].filter(Boolean).join(" · ");
+  const keyLabel = t.key_columns?.join(" + ") || t.key;
   const from = t.table ? (sources && t.connection_id ? `${sources[t.connection_id] ?? t.connection_id} · ${t.table}` : t.table) : "";
   const open = () => onOpen(t.object_type);
   return (
@@ -236,10 +237,10 @@ function TypeRow({ t, processes, sources, onOpen, partOf, expanded }: {
       <span role="cell" className="aug-fs-chrome" style={{ ...NUM, textAlign: "right", color: t.rows == null ? "var(--t3)" : "var(--t1)" }}>
         {t.rows == null ? "not counted" : formatCount(t.rows)}
       </span>
-      <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE }} title={t.key || undefined}>
-        {t.key_verified === true ? <><span style={{ color: "var(--grn4)" }}>✓ </span><span style={{ fontFamily: "var(--font-mono)", color: "var(--t2)" }}>{t.key}</span></>
-          : t.key_verified === false ? <span style={{ color: "var(--amb4)" }}>{`${t.key} · not unique`}</span>
-          : <span style={{ color: "var(--amb4)" }}>{t.key ? `${t.key} · not counted` : "no key"}</span>}
+      <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE }} title={keyLabel || undefined}>
+        {t.key_verified === true ? <><span style={{ color: "var(--grn4)" }}>✓ </span><span style={{ fontFamily: "var(--font-mono)", color: "var(--t2)" }}>{keyLabel}</span></>
+          : t.key_verified === false ? <span style={{ color: "var(--amb4)" }}>{`${keyLabel} · check key`}</span>
+          : <span style={{ color: "var(--amb4)" }}>{keyLabel ? `${keyLabel} · ${t.rows === 0 ? "empty" : "unchecked"}` : "no key"}</span>}
       </span>
       <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, fontFamily: from ? "var(--font-mono)" : undefined, color: "var(--t2)" }} title={from || undefined}>
         {from || <span style={MUTED}>kept by the platform</span>}

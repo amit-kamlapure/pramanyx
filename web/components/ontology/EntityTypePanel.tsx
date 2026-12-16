@@ -2567,7 +2567,7 @@ function LinksSection({ detail, types, connectionId, schema, onOpen, onChanged, 
 }) {
   const editing = useEditing();
   return (
-    <Section title="Links" count={detail.links.length} aside={`${detail.counts.traversable_links} of ${detail.counts.links} followed by the compiler`}
+    <Section title="Links" count={detail.links.length} aside={`${detail.counts.traversable_links} of ${detail.counts.links} usable`}
       action={editing && <AddRelationship detail={detail} types={types} connectionId={connectionId} schema={schema} onChanged={onChanged} />}>
       {detail.links.length === 0 && <EmptyState variant="inline" title={`No link reaches out from ${detail.display_name}.`} />}
       {detail.links.map((link, i) => (
@@ -2609,8 +2609,8 @@ function LinksSection({ detail, types, connectionId, schema, onOpen, onChanged, 
             </span>
           </div>
           <div className="aug-fs-sm" style={{ ...MONO, color: "var(--t3)", marginTop: 3, overflowWrap: "anywhere" }}>
-            {link.business_name && <>{link.business_name}{link.business_name_source === "human" ? " (declared)" : ""} · </>}
-            {link.name} · {link.on}
+            <span title={[link.business_name, link.name].filter(Boolean).join(" · ")}>{link.on}</span>
+            {link.business_name_source === "human" && link.business_name && <> · {link.business_name}</>}
           </div>
           {link.why_not && <p className="aug-fs-sm" style={{ margin: "3px 0 0", color: "var(--t3)", lineHeight: 1.45 }}>{link.why_not}</p>}
           {!!link.carries?.length && (
@@ -2859,7 +2859,7 @@ function PathFinder({ detail, types, connectionId, schema, onOpen }: {
   };
 
   return (
-    <Section title="Path to" aside="how this type reaches another, hop by hop">
+    <Section title="Path to" aside="through measured links">
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
         <SelectField style={SELECT} value={chosen} aria-label="Target entity type"
           onChange={(e) => { setTarget(e.target.value); setFound(null); }}>
@@ -2877,8 +2877,7 @@ function PathFinder({ detail, types, connectionId, schema, onOpen }: {
         ) : (
           <>
             <p className="aug-fs-xs" style={{ margin: "8px 0 2px", color: "var(--t3)" }}>
-              {countNoun(found.found, "path")}{found.truncated ? `, the first ${found.paths.length} shown` : ""} · the
-              compiler crosses at most {found.compiler_max_hops} links in one path
+              {countNoun(found.found, "path")}{found.truncated ? `, the first ${found.paths.length} shown` : ""} · up to {found.compiler_max_hops} hops
             </p>
             {found.paths.map((p) => <PathRow key={p.path} path={p} onOpen={onOpen} />)}
           </>
@@ -2916,7 +2915,7 @@ function PathRow({ path, onOpen }: { path: TypePath; onOpen: (objectType: string
               </Button>
               <span style={{ ...MONO, color: "var(--t3)" }}>{hop.cardinality}</span>
             </div>
-            <div className="aug-fs-sm" style={{ ...MONO, color: "var(--t3)", paddingLeft: 17 }}>{hop.link}</div>
+            {!hop.traversable && <div className="aug-fs-sm" style={{ ...MONO, color: "var(--t3)", paddingLeft: 17 }}>{hop.link}</div>}
             {hop.why_not && <div className="aug-fs-sm" style={{ color: "var(--t3)", paddingLeft: 17, lineHeight: 1.45 }}>{hop.why_not}</div>}
           </li>
         ))}

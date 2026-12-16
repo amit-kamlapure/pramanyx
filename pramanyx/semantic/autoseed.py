@@ -16,6 +16,8 @@ Disable via env var: PRAMANYX_AUTOSEED=false
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 import logging
 import os
 import re
@@ -83,7 +85,7 @@ def _parse_table_blocks(schema_str: str) -> dict[str, str]:
     current_lines: list[str] = []
 
     for line in schema_str.splitlines():
-        m = re.match(r"^TABLE:\s+([\w.]+)", line)
+        m = TABLE_HEADER.match(line)
         if m:
             if current_table and current_lines:
                 blocks[current_table] = "\n".join(current_lines)

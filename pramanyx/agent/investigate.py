@@ -10,6 +10,8 @@ progressively as they complete.
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 import re
 from typing import TYPE_CHECKING, Iterable, Optional
 
@@ -1403,7 +1405,7 @@ def _typed_columns(schema: str) -> dict:
     out: dict = {}
     cur = None
     for line in (schema or "").splitlines():
-        h = re.match(r"^(?:TABLE:\s+|##\s+)([\w.]+)", line)
+        h = TABLE_HEADER.match(line) or re.match(r"^##\s+([\w.]+)", line)
         if h:
             cur = h.group(1)
             out[cur] = []
@@ -1492,7 +1494,7 @@ def _extract_qualified_tables(schema: str) -> dict[str, str]:
     If the schema has no qualified names, the mapping is identity (bare → bare).
     """
     # TABLE: header format (traditional schema context)
-    table_pattern = re.compile(r'^TABLE:\s+([\w.]+)', re.MULTILINE)
+    table_pattern = TABLE_HEADER
     # ## header format (data catalog markdown)
     catalog_pattern = re.compile(r'^##\s+([\w.]+)', re.MULTILINE)
     mapping: dict[str, str] = {}
@@ -1699,7 +1701,7 @@ def _validate_intake_metric_table(metric_table: str, schema: str) -> str | None:
         return None
     import re
     # Match both TABLE: and ## header formats
-    table_pattern = re.compile(r'^TABLE:\s+([\w.]+)', re.MULTILINE)
+    table_pattern = TABLE_HEADER
     catalog_pattern = re.compile(r'^##\s+([\w.]+)', re.MULTILINE)
     found_qualified = [m.group(1) for m in table_pattern.finditer(schema)] + [m.group(1) for m in catalog_pattern.finditer(schema)]
     found_bare = [_bare(t) for t in found_qualified]

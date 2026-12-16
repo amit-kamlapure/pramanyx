@@ -17,6 +17,8 @@ from pramanyx.workspace.context import current_workspace_id
 class BaselineSettings(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     match_tools: bool = True
+    match_sql_rows: bool = False
+    match_values: bool = False
     max_ms: Optional[int] = Field(default=None, ge=1, le=86400000)
     max_tokens: Optional[int] = Field(default=None, ge=0, le=1000000000)
     previous_id: Optional[str] = None
@@ -30,6 +32,9 @@ class Observation(BaseModel):
     errors: int
     duration_ms: Optional[float]
     tokens: Optional[int]
+    sql_calls: int = 0
+    null_projections: Optional[int] = None
+    sql_rows: Optional[int] = None
 
 
 class Baseline(BaseModel):
@@ -60,6 +65,7 @@ class Comparison(BaseModel):
 
 class EvaluationView(BaseModel):
     current: Observation
+    values_available: bool = False
     baselines: list[Baseline]
     history: list[Comparison]
 
@@ -77,6 +83,33 @@ def _scope() -> tuple[str, str, str]:
     if not owner:
         raise Unavailable("Sign in to manage trace evaluations.")
     return current_org_id(), current_workspace_id() or "", owner
+
+
+def _sql_checks(calls: list[dict], exits: list[dict]) -> dict:
+    """Aggregate evidence only. A retry need not be the statement used in the answer."""
+    from pramanyx.sql.authored_text import placeholder_columns
+
+    sql = [e for e in calls if e.get("name") in ("sql.execute", "sql.execute.retry", "tool.sql")]
+    if not sql:
+        return {}
+    missing = False
+    placeholders = 0
+    for event in sql:
+        statement = (event.get("payload") or {}).get("input")
+        if not isinstance(statement, str) or not statement.strip() or len(statement) >= 2000:
+            missing = True  # span attributes may be truncated at the recording limit
+            continue
+        columns = placeholder_columns(statement)
+        if columns is None:
+            missing = True
+        else:
+            placeholders += len(columns)
+    summary = {"sql_calls": len(sql), "null_projections": placeholders if placeholders or not missing else None}
+    if len(sql) == 1 and sql[0].get("span_id"):
+        results = [e for e in exits if e.get("span_id") == sql[0]["span_id"]]
+        if len(results) == 1 and results[0].get("ok") is True:
+            summary["sql_rows"] = results[0].get("row_count")
+    return summary
 
 
 def observe(trace_id: str) -> Observation:
@@ -104,7 +137,53 @@ def observe(trace_id: str) -> Observation:
         trace_id=trace_id, outcome=outcome, tools=[e.get("name") or "?" for e in calls],
         incomplete=incomplete, duration_ms=final.get("duration_ms"), tokens=tokens,
         errors=sum(e.get("ok") is False or e["kind"] == log.EXECUTION_ERROR for e in events),
+        **_sql_checks(calls, exits),
     )
+
+
+def _saved_values(run: Observation) -> Optional[tuple[str, int, Counter]]:
+    """Read one complete answer belonging to this user. Never retain cells in evaluations."""
+    if run.sql_calls != 1 or run.sql_rows is None or not 0 < run.sql_rows < 1000:
+        return None  # history caps rows at 1,000
+    from pramanyx.db.history import by_trace, person_now
+    from pramanyx.security.authz import org_visible_conn_ids
+    from pramanyx.workspace.store import workspace_connection_ids
+    try:
+        answers = by_trace(run.trace_id, limit=2)
+        if len(answers) != 1:
+            return None
+        answer = answers[0]
+        conn = answer.get("connection_id")
+        if (answer.get("trace_id") != run.trace_id or answer.get("kind") != "chat"
+                or answer.get("status") != "complete" or not conn
+                or answer.get("org_id") != current_org_id() or not person_now()
+                or answer.get("asked_by") != person_now()):
+            return None
+        for allowed in (org_visible_conn_ids(), workspace_connection_ids(current_workspace_id())):
+            if allowed is not None and conn not in allowed:
+                return None
+        report = answer.get("report") or {}
+        rows, columns = report.get("rows"), report.get("columns")
+        if (not columns or not rows or len(rows) != run.sql_rows
+                or any(not isinstance(r, list) or len(r) != len(columns) for r in rows)):
+            return None
+        # Keep types, column order and duplicate counts. Ignore row order and display aliases.
+        return conn, len(columns), Counter(json.dumps(r, sort_keys=True, allow_nan=False) for r in rows)
+    except Exception:
+        # Removed history or unavailable permissions cannot establish equivalence.
+        return None
+
+
+def _value_check(source: Observation, run: Observation) -> Check:
+    expected = _saved_values(source)
+    actual = expected if source.trace_id == run.trace_id else _saved_values(run)
+    if expected is None or actual is None or expected[0] != actual[0]:
+        status, said = "unknown", "unavailable or different connection"
+    elif expected == actual:
+        status, said = "passed", "matched"
+    else:
+        status, said = "failed", "different values or columns"
+    return Check(label="Saved values", expected="same cells", actual=said, status=status)
 
 
 def compare(base: Baseline, run: Observation) -> Comparison:
@@ -115,6 +194,18 @@ def compare(base: Baseline, run: Observation) -> Comparison:
               Check(label="Tool records", expected="complete", actual=(
                   f"{run.incomplete} gaps" if run.incomplete else "complete"),
                   status="unknown" if run.incomplete else "passed")]
+    if run.null_projections or base.source.null_projections is not None:
+        count = run.null_projections
+        checks.append(Check(label="SQL fields set to NULL", expected="0",
+                            actual="unverified" if count is None else str(count),
+                            status="unknown" if count is None else "failed" if count else "passed"))
+    if rules.match_sql_rows:
+        checks.append(Check(label="Rows from one query", expected=str(base.source.sql_rows),
+                            actual="unverified" if run.sql_rows is None else str(run.sql_rows),
+                            status="unknown" if run.sql_rows is None or base.source.sql_rows is None
+                            else "passed" if run.sql_rows == base.source.sql_rows else "failed"))
+    if rules.match_values:
+        checks.append(_value_check(base.source, run))
     if rules.match_tools:
         diff = next(((i, a, b) for i, (a, b) in enumerate(zip_longest(base.source.tools, run.tools), 1)
                      if a != b), None)
@@ -148,7 +239,8 @@ def view(trace_id: str) -> EvaluationView:
                               "ORDER BY created_at DESC", scope).fetchall()
         history = c.execute(f"SELECT record FROM trace_comparisons WHERE {_WHERE} AND trace_id=? "
                             "ORDER BY created_at DESC LIMIT 20", (*scope, trace_id)).fetchall()
-    return EvaluationView(current=run, baselines=[Baseline(**json.loads(r[0])) for r in baselines],
+    return EvaluationView(current=run, values_available=_saved_values(run) is not None,
+                          baselines=[Baseline(**json.loads(r[0])) for r in baselines],
                           history=[Comparison(**json.loads(r[0])) for r in history])
 
 
@@ -158,6 +250,12 @@ def save(trace_id: str, rules: BaselineSettings) -> Baseline:
     if not rules.name:
         raise ValueError("Name this baseline.")
     source = observe(trace_id)
+    if source.null_projections:
+        raise ValueError("A recorded query supplied a constant NULL. Choose a trace without placeholders.")
+    if rules.match_sql_rows and source.sql_rows is None:
+        raise ValueError("Row matching requires one SQL query with a recorded row count.")
+    if rules.match_values and _saved_values(source) is None:
+        raise ValueError("Value matching requires your complete saved answer from one query, with 1–999 rows.")
     if source.outcome != "passed" or source.errors or source.incomplete:
         raise ValueError("Choose a successful trace with complete tool records.")
     key = rules.name.casefold()

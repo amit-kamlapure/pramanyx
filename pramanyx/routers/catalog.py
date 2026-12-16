@@ -143,6 +143,12 @@ def quick_schemas(conn_id: str, conn_type: str) -> list[dict] | None:
                     ORDER BY schema_name, table_name
                     """,
                  internal=True).rows
+        elif getattr(db, "dialect", "") == "sqlite":
+            try:
+                rows = list(db.catalog_tables())
+            except Exception:
+                db.close()
+                raise
         elif getattr(db, "dialect", "") == "bigquery":
             # BigQuery has no pg_stat_user_tables and its INFORMATION_SCHEMA is
             # dataset-scoped, so the Postgres introspection below can never run
