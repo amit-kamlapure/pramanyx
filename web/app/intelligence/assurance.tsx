@@ -13,7 +13,7 @@ type Item = Receipt & {
   versionId: string;
   created: string;
   label: string;
-  digest: string;
+  definition_digest: string;
 };
 type Row = {
   id: string;
@@ -246,7 +246,7 @@ function Revision({
       }
       const result = await read<Run>(url(item.connection, "/revision"), undefined, {
         receipt: item.id,
-        digest: item.digest,
+        definition_digest: item.definition_digest,
         measure,
         label,
         save: action === "save",

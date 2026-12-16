@@ -1202,7 +1202,7 @@ class AnswerProtection(BaseModel):
 
 class AnswerRevision(BaseModel):
     receipt: str
-    digest: str
+    definition_digest: str
     label: str
     measure: str
     save: bool = False
@@ -1241,7 +1241,7 @@ def check_answer_revision(connection_id: str, req: AnswerRevision):
         if not item:
             raise HTTPException(404, "Protected question unavailable.")
         metric = definition_at(item["metric"], connection_id, item["dataset"])
-        if not metric or metric.status != "approved" or req.digest != definition_digest(metric):
+        if not metric or metric.status != "approved" or req.definition_digest != definition_digest(metric):
             raise HTTPException(409, "The definition changed. Refresh before reviewing it again.")
         if not metric.source or not metric.measure or not req.label.strip() or not req.measure.strip():
             raise HTTPException(422, "Select a structured measure and provide its label and aggregate.")

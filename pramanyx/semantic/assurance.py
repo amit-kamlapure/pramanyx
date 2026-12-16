@@ -269,7 +269,7 @@ def dashboard(conn):
             "versionId": case["version"], "cut": case["plan"]["cut"], "unit": case["plan"].get("unit"),
             "agent_id": case.get("agent_id"), "agent_question": case.get("agent_question"),
             "measure": m.measure if m else None, "label": m.label if m else "",
-            "digest": definition_digest(m) if m else "", "dataset": case["plan"]["dataset"]})
+            "definition_digest": definition_digest(m) if m else "", "dataset": case["plan"]["dataset"]})
     visible = {item["id"] for item in items}
     history = Ledger.default().kv_get(HISTORY, snapshots.source_fingerprint([_key(conn), _scope()]), [])
     return {"items": items, "history": [r for r in history if all(x["id"] in visible for x in r["rows"])]}

@@ -22614,8 +22614,8 @@ export interface components {
         };
         /** AnswerRevision */
         AnswerRevision: {
-            /** Digest */
-            digest: string;
+            /** Definition Digest */
+            definition_digest: string;
             /** Label */
             label: string;
             /** Measure */
