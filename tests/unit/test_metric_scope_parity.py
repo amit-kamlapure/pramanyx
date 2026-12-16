@@ -76,8 +76,8 @@ def test_no_dataset_is_not_a_tie_breaker(catalog):
 
 def test_canvas_scope_before_routing(catalog, monkeypatch):
     from pramanyx.routers import investigations as inv
-    canvas = SimpleNamespace(primary_connection_id=catalog,
-                             scopes=[SimpleNamespace(schema_name=None, tables=["finance.orders"])])
+    canvas = SimpleNamespace(primary_connection_id=catalog, name="Finance",
+                             scopes=[SimpleNamespace(connection_id=catalog, schema_name=None, tables=["finance.orders"])])
     monkeypatch.setattr("pramanyx.canvas.store.get_canvas", lambda _: canvas)
     seen = []
 
@@ -104,7 +104,7 @@ def test_legacy_card_requires_a_dataset_when_names_collide(catalog, monkeypatch)
     with pytest.raises(HTTPException) as error:
         _governed_metric_of(card)
     assert error.value.status_code == 409
-    canvas = SimpleNamespace(primary_connection_id=catalog, scopes=[SimpleNamespace(schema_name="finance", tables=[])])
+    canvas = SimpleNamespace(primary_connection_id=catalog, name="Finance", scopes=[SimpleNamespace(schema_name="finance", tables=[])])
     monkeypatch.setattr("pramanyx.canvas.store.get_canvas", lambda _: canvas)
     card.scope_ref = "board"
     assert "SUM(net)" in _governed_metric_of(card).sql

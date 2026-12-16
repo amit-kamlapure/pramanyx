@@ -420,13 +420,13 @@ class QuickRead(BaseModel):
 
 @router.get("/canvases/{canvas_id}/quick-reads")
 def canvas_quick_reads(canvas_id: str):
-    from pramanyx.canvas.quick_reads import choices
+    from pramanyx.routers.canvas_reads import choices
     return choices(_existing_canvas(canvas_id))
 
 
 @router.post("/canvases/{canvas_id}/quick-reads/run")
 def run_canvas_quick_read(canvas_id: str, body: QuickRead):
-    from pramanyx.canvas.quick_reads import read
+    from pramanyx.routers.canvas_reads import read
     return read(_existing_canvas(canvas_id), body.choice_id)
 
 

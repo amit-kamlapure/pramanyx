@@ -330,7 +330,7 @@ def test_coworker_rejects_revision_change():
     def change(request):
         if request.url.path == "/metrics":
             return httpx.Response(200, json=[dict(name="revenue", status="approved", definition_digest="old")])
-        return httpx.Response(200, json={"value": 999, "semantic_plan": {"digest": "new"}})
+        return httpx.Response(200, json={"value": 999, "semantic_plan": {"definition_digest": "new"}})
 
     client = PramanyxClient(base_url="http://testserver", transport=httpx.MockTransport(change))
     result = asyncio.run(client.get_metric(connection="sales", name="revenue"))

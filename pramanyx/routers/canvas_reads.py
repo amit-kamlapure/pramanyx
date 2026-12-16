@@ -38,9 +38,9 @@ def _choices(canvas):
         return bool(names) and all(qualified(n).startswith(schema.casefold() + ".")
                                    and (not chosen or qualified(n) in chosen) for n in names)
 
-    def option(kind, key, label, tables, digest):
+    def option(kind, key, label, tables, fingerprint):
         # A selection pins the scope and definition. Rebuild the offers on click.
-        raw = json.dumps([canvas.id, source.model_dump(), schema, kind, key, digest], sort_keys=True)
+        raw = json.dumps([canvas.id, source.model_dump(), schema, kind, key, fingerprint], sort_keys=True)
         return {"id": hashlib.sha256(raw.encode()).hexdigest(), "kind": kind, "label": label,
                 "tables": tables, "schema": schema}
 
@@ -85,12 +85,12 @@ def read(canvas, choice_id):
 
 
 def _metric(canvas_id, conn, schema, metric):
-    from pramanyx.routers.metrics import _MetricQuery, _query_metric
+    from pramanyx.routers.metrics import canvas_metric_result
     from pramanyx.semantic.answer_comparison import record_metric
     snapshot = {}
-    result = _query_metric(_MetricQuery(connection_id=conn, schema_name=schema, metric=metric.name), snapshot)
+    result = canvas_metric_result(conn, schema, metric.name, snapshot)
     plan = result.get("semantic_plan") or {}
-    if plan.get("digest") != definition_digest(metric):
+    if plan.get("definition_digest") != definition_digest(metric):
         raise HTTPException(409, "Could not confirm the approved definition. Refresh and retry.")
     rows = result.get("rows") or []
     if len(rows) != 1 or len(rows[0]) != 1:

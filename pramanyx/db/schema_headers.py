@@ -6,6 +6,6 @@ import re
 _NAME = r"([^\r\n]+?)"
 _ROWS = r"\(([\d,?]*)[ \t]*rows?\)"
 TABLE_HEADER = re.compile(
-    r"^TABLE:[ \t]+" + _NAME + r"(?=[ \t]*(?:\([\d,?]*[ \t]*rows?\)|\[|$))", re.M
+    r"^TABLE:[ \t]+" + _NAME + r"(?=[ \t]*(?:\(row count withheld for |\([\d,?]*[ \t]*rows?\)|\[|$))", re.M
 )
 COUNTED_TABLE = re.compile(r"^TABLE:[ \t]+" + _NAME + r"[ \t]*" + _ROWS)

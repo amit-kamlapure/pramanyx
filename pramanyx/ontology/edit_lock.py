@@ -1,5 +1,4 @@
 """Reentrant writer lock shared by workers using the same override tree."""
-import hashlib
 import os
 from contextlib import contextmanager
 from functools import wraps
@@ -9,10 +8,8 @@ _thread = local()
 
 
 def location(conn, schema):
-    from pramanyx.ontology.overrides import _safe, _DRAFT_ROOT
-    # Workers may use different mount points for the same shared data directory.
-    key = hashlib.sha256(f"{_safe(conn)}/{_safe(schema)}".encode()).hexdigest()
-    return _DRAFT_ROOT / ".releases" / key
+    from pramanyx.ontology.overrides import release_location
+    return release_location(conn, schema)
 
 
 def holds(conn, schema):

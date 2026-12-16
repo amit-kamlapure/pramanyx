@@ -639,14 +639,14 @@ def _governed_metric_of(card):
         return None
     try:
         from pramanyx.canvas.scope import resolve_execution_scope
-        from pramanyx.routers.metrics import _metric_for_read
+        from pramanyx.routers.metrics import metric_for_read
         schema = None
         if card.scope == "canvas" and card.scope_ref:
             scope = resolve_execution_scope(card.connection_id, card.scope_ref)
             if scope.connection_id != card.connection_id:
                 raise HTTPException(status_code=409, detail="The canvas connection changed. Review this card.")
             schema = scope.eff_schema
-        metric = _metric_for_read(name, card.connection_id, schema)
+        metric = metric_for_read(name, card.connection_id, schema)
         if schema:
             if metric is None:
                 raise HTTPException(status_code=409, detail=f"Review '{name}' for dataset '{schema}'.")
@@ -695,7 +695,7 @@ def _metric_card_for_range(card, metric, spec, compare: bool, focus: Optional[li
     elsewhere = [f for f in focus or [] if F.bare(f.table) != grain or f.op != "eq"] if focus else []
     statement = None
     try:
-        with period_brief.connection_runner(card.connection_id, schema_name=metric.schema_name) as (run_sql, dialect):
+        with period_brief.connection_runner(card.connection_id, schema_name=getattr(metric, "schema_name", None)) as (run_sql, dialect):
             # the metric's own measurement, as it ran
             statement, why = mt.measure_sql(metric, spec.windows(), dialect=dialect, by=by, part=part)
             rows: list = []

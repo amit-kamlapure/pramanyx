@@ -93,7 +93,7 @@ def moves(figures: Optional[list], why: str = "") -> dict:
         return {"ok": False, "reason": NO_FIGURES,
                 "why": ("the available period has no measurable rows. Check the filter and date column"
                         if len(figures) == 1 else
-                        f"none of the last {len(figures)} complete months has a figure. Check the filter and date column")}
+                        f"no figure in the last {len(figures)} complete months. Check the filter and date column")}
     if len(have) < MIN_MONTHS:
         if len(figures) == 1:
             return {"ok": None, "why": "only one period has data. Movement needs at least three monthly figures"}

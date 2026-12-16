@@ -29,7 +29,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
 import { SkeletonRows } from "@/components/ui/motion";
 import { TabStrip } from "@/components/ui/tab-strip";
-import { countNoun, endedDay, formatCount, utcDayWords } from "@/lib/format";
+import { countNoun, endedDay, formatCount, formatPreciseNumber, utcDayWords } from "@/lib/format";
 import { getOntologyKeys, getTableColumns, keyVocabularyEntry, type TableColumn, type VocabularyKey } from "@/lib/api";
 import { ColumnTypeSquare } from "@/components/icons/columnType";
 import { declaredActionsHref } from "@/lib/objectLinks";
@@ -2126,7 +2126,7 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
   const key = JSON.stringify([connectionId, schema, spec.from_entity, spec.to_entity, spec.from_column, spec.to_column, measure]);
   const simulation = check?.key === key ? check.result : null;
   const totals = simulation?.totals;
-  const amountText = (v: number | null) => v == null ? "No value" : Number(v).toLocaleString(undefined, { maximumFractionDigits: 6 });
+  const amountText = (v: number | null) => v == null ? "No value" : formatPreciseNumber(Number(v), { maximumFractionDigits: 6 });
   useEffect(() => { setCheck(null); setProblem(""); }, [key]);
   const simulate = async () => {
     setMeasuring(true);

@@ -78,8 +78,7 @@ def _read_schema(connection_id: str, *, canvas_id: Optional[str] = None,
         if scope.tables and not scope.is_full_schema:
             from pramanyx.tools.schema import get_schema_for_tables
             narrowed = get_schema_for_tables(schema, list(scope.tables))
-            if narrowed and narrowed.strip():
-                schema = narrowed
+            schema = narrowed or ""
     from pramanyx.ontology.security_sql import schema_as_read
     return schema_as_read(connection_id, schema)
 

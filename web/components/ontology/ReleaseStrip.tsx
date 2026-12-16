@@ -122,7 +122,7 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   useEffect(() => { setState(null); setShown(false); setOpen(false); setSaid(null); setError(null); }, [connectionId, schema]);
   useEffect(() => { setOpen(false); read(); return () => { request.current++; }; }, [read]);
 
-  if (!state) return error ? <button onClick={read}>Retry loading release</button> : null;
+  if (!state) return error ? <Button size="xs" variant="outline" onClick={read}>Retry loading release</Button> : null;
 
   const changes = state.draft;
   const breaking = changes.filter(c => c.class === "ERR").length;

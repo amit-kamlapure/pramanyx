@@ -123,7 +123,8 @@ def get_metrics(connection_id: Optional[str] = None, schema: Optional[str] = Non
     never another organisation's (the 2027 study §E item 2)."""
     from pramanyx.semantic.metric_structure import groupable, structured
     from pramanyx.semantic.metric_time import measurable
-    rows = list_metrics(connection_id=connection_id, schema_name=schema)
+    rows = (list_metrics(connection_id=connection_id, schema_name=schema) if schema
+            else list_metrics(connection_id=connection_id))
     # `home_schema` — the dataset each belongs to, resolved as the store resolves it (a definition
     # that names none belongs to the one its SQL reads), so a client matches a catalogue row to its
     # definition by dataset and name, never by name alone. `measurable` — whether its dates can
@@ -1257,7 +1258,7 @@ class _MetricQuery(BaseModel):
     as_of: Optional[str] = None
 
 
-def _metric_for_read(name: str, connection_id: str, schema: Optional[str]):
+def metric_for_read(name: str, connection_id: str, schema: Optional[str]):
     from pramanyx.semantic.metrics import ambiguous_dataset
     if not schema or schema == ALL_DATASETS:
         matches = [m for m in list_metrics(connection_id=connection_id) if m.name == name]
@@ -1269,7 +1270,7 @@ def _metric_for_read(name: str, connection_id: str, schema: Optional[str]):
 
 def _engine_inputs(name: str, connection_id: str, schema: Optional[str]):
     from pramanyx.routers.ontology import served_ontology_graph
-    m = _metric_for_read(name, connection_id, schema)
+    m = metric_for_read(name, connection_id, schema)
     if m is None:
         raise HTTPException(status_code=404, detail=f"No metric '{name}' on connection '{connection_id}'.")
     try:
@@ -1388,6 +1389,11 @@ def _record_coworker(request, result, snapshot=None):
     if request is not None and is_agent_request(request):
         return record_metric(result, "coworker", snapshot)
     return result
+
+
+def canvas_metric_result(connection_id, schema, name, snapshot):
+    """Execute a selected metric and leave its recording to the Canvas caller."""
+    return _query_metric(_MetricQuery(connection_id=connection_id, schema_name=schema, metric=name), snapshot)
 
 
 def _query_metric(req, snapshot=None):
@@ -2026,7 +2032,7 @@ async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None
     remain available when the dataset has no override."""
     from pramanyx.db.connection import open_connection_for, open_connection_for_with_schema
 
-    metric = _metric_for_read(name, conn_id, schema)
+    metric = metric_for_read(name, conn_id, schema)
     if not metric:
         raise HTTPException(status_code=404, detail=f"Metric '{name}' not found.")
     from pramanyx.semantic.execution_plan import read_statement

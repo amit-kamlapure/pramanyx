@@ -30,6 +30,8 @@ import type { GuardReceipt } from "@/lib/chatTurn";
  *  ONE vocabulary: `pramanyx/answer/receipts.py` carries the same maps for the export and the
  *  other Python doors, and `tests/unit/test_guard_receipt_vocabulary.py` holds the two equal. */
 const GUARD_LABEL: Record<string, string> = {
+  canvas_scope: "Canvas scope",
+  semantic_plan: "Metric execution plan",
   fanout_defan: "Join over-count prevented",
   preflight_repair: "SQL repaired before execution",
   sql_repair: "SQL repaired after its first run",

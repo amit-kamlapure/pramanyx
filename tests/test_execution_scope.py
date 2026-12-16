@@ -7,6 +7,8 @@ leak this consolidation closes).
 """
 from __future__ import annotations
 
+import pytest
+
 from pramanyx.canvas.models import Canvas, CanvasScope
 from pramanyx.canvas.scope import ExecutionScope, resolve_execution_scope
 
@@ -118,13 +120,12 @@ def test_canvas_wins_over_schema_scope(monkeypatch):
     assert s.eff_schema == "sales"             # a canvas ignores the non-canvas schema_scope
 
 
-def test_resolve_fail_open_when_canvas_lookup_raises(monkeypatch):
+def test_resolve_refuses_unscoped_read_when_canvas_lookup_raises(monkeypatch):
     def boom(_id):
         raise RuntimeError("store down")
     monkeypatch.setattr("pramanyx.canvas.store.get_canvas", boom)
-    s = resolve_execution_scope("conn", "cv_bad")   # must not raise
-    assert s.connection_id == "conn"
-    assert s.eff_schema is None
+    with pytest.raises(RuntimeError, match="store down"):
+        resolve_execution_scope("conn", "cv_bad")
 
 
 def test_resolve_builds_schema_context_via_injected_builder(monkeypatch):

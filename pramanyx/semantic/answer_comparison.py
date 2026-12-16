@@ -195,7 +195,7 @@ def _facts(a):
             "Row limit": cut.get("limit"), "Tables": plan.get("tables", p.get("tables")), "Joins": plan.get("links"),
             "Period": p.get("period") if not plan else None, "Columns": p.get("columns") if not plan else None,
             "Dependencies": plan.get("dependencies"), "Ontology": plan.get("ontology"),
-            "Policy fingerprint": plan.get("policy"), "Definition fingerprint": plan.get("digest"),
+            "Policy fingerprint": plan.get("policy"), "Definition fingerprint": plan.get("definition_digest"),
             "Agent": p.get("agent"), "Model": p.get("model"), "Answer path": p.get("path"),
             "Corrections": p.get("corrections"), "Caveats": p.get("caveats"), "SQL": p.get("sql")}
 

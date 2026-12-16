@@ -114,7 +114,7 @@ def metric_tools(connection_id: str, *, schema_scope: Optional[str] = None, emit
         name="query_metric",
         description=(
             "Read an approved metric as one figure, by dimension or over a period. Explain it with the returned "
-            "semantic_plan. Use filters for additional conditions. If refused, explain the refusal. "
+            "metric plan. Use filters for additional conditions. If refused, explain the refusal. "
             "Never present a separate SQL calculation as an approved metric."),
         parameters=_PARAMS,
         run=lambda a: query_metric(connection_id, a, schema_scope=schema_scope, emit=emit, user_question=user_question),

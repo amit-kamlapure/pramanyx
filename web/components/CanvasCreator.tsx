@@ -238,7 +238,7 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
         {/* Header */}
         <div style={{ padding: "20px 24px 0", flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
-            <h2 id="new-canvas-title" style={{ fontSize: 20, fontWeight: 700, color: "var(--t1)", margin: 0 }}>
+            <h2 id="new-canvas-title" style={{ fontSize: 18, fontWeight: 700, color: "var(--t1)", margin: 0 }}>
               {connId ? "Choose tables" : "Choose a connection"}
             </h2>
             <Button variant="plain" size="xs" aria-label="Close" disabled={saving} onClick={saving ? undefined : onCancel} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--t3)", padding: 4 }}>

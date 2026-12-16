@@ -21,7 +21,7 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _NUMBER = re.compile(r"(?:U?(?:TINY|SMALL|BIG|HUGE)?INT(?:EGER)?|DECIMAL\(\d+,\d+\)|BOOLEAN|DOUBLE|FLOAT|DATE|TIMESTAMP)")
 
 
-def digest(data):
+def source_fingerprint(data):
     return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -63,7 +63,8 @@ def parts(sql, *, period=False):
     # that shape, with no outer filter, distinct, offset, join or expression.
     outer = q.args.get("from_") or q.args.get("from")
     relation = outer.this if outer else None
-    if isinstance(relation, exp.Subquery) and relation.alias == "governed":
+    if (isinstance(relation, exp.Subquery) and relation.alias == "governed"
+            and not (period and q.expressions[0].unalias() == exp.column("_v"))):
         projected = q.expressions[0].unalias()
         inner = relation.this
         if (not isinstance(projected, exp.Column) or len(projected.parts) != 1
@@ -84,8 +85,12 @@ def parts(sql, *, period=False):
     # statement_plan selects just _v from the platform's one-window report.
     # Ignore its unused freshness projections, retaining the scoped predicate.
     if period and q.expressions[0].unalias() == exp.column("_v"):
-        report = q.find(exp.From).this
-        if not isinstance(report, exp.Subquery) or not isinstance(report.this, exp.Select):
+        report = relation
+        if (not isinstance(report, exp.Subquery) or not isinstance(report.this, exp.Select)
+                or any(v and k not in ("expressions", "from_", "from") for k, v in q.args.items())
+                or any(v and k not in ("expressions",) for k, v in report.this.args.items())
+                or any(v and k not in ("this", "alias") for k, v in report.args.items())
+                or (report.args.get("alias") and report.args["alias"].columns)):
             raise ValueError("Unsupported period")
         metric = next((x.unalias() for x in report.this.expressions if x.alias == "_v"), None)
         if not isinstance(metric, exp.Subquery) or not isinstance(metric.this, exp.Select):
@@ -154,8 +159,8 @@ def execute_pinned(db, statement, query_id):
         return None
     sink.clear()
     try:
-        from pramanyx.db.connection import _duckdb_is_local, _security_pre
-        if not _duckdb_is_local(db._path) or not local_only():
+        from pramanyx.db.connection import duckdb_is_local, security_pre
+        if not duckdb_is_local(db._path) or not local_only():
             sink["reason"] = "Source capture requires a local DuckDB connection and local operator."
             return None
         try:
@@ -175,7 +180,7 @@ def execute_pinned(db, statement, query_id):
         projection = ", ".join(f'"{n}"' for n in fields)
         select = f"SELECT {projection} FROM {source}"
         connection = plan.explain()["connection_id"]
-        if not permitted(connection, select) or _security_pre(connection, query_id, select):
+        if not permitted(connection, select) or security_pre(connection, query_id, select):
             sink["reason"] = "Source capture was refused by the SQL guard."
             return None
         # Probe only a bounded prefix before asking DuckDB to materialize.
@@ -221,7 +226,7 @@ def save(owner, plan, snapshot):
     if not snapshot or not plan or snapshot.get("plan") != plan.get("id") or not snapshot.get("source"):
         return None
     source = snapshot["source"]
-    version = digest(source) + "." + hashlib.sha256(source["connection"].encode()).hexdigest()
+    version = source_fingerprint(source) + "." + hashlib.sha256(source["connection"].encode()).hexdigest()
     sealed = encrypt_secret(json.dumps({"owner": owner, "version": version, "source": source}))
     Ledger.default().kv_put("metric_versions_" + owner, version, sealed, max_entries=VERSION_LIMIT)
     return version
@@ -237,7 +242,7 @@ def load(owner, version):
         return None
     record = json.loads(decrypt_secret(sealed) or "{}")
     if (record.get("owner") == owner and record.get("version") == version
-            and digest(record["source"]) == version.partition(".")[0]):
+            and source_fingerprint(record["source"]) == version.partition(".")[0]):
         source = record["source"]
         if permitted(source["connection"], source["projection"]):
             return source

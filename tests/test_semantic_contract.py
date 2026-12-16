@@ -128,10 +128,12 @@ def test_rank_orders_the_three_stores_catalog_first():
 
 # ── Injectable — the render-authority signal, byte-for-byte legacy CanonicalMetric.verified ─
 
-def test_injectable_matches_legacy_render_policy():
-    # catalog + profile are authoritative by provenance, even a draft catalog metric.
+def test_only_approved_catalog_metrics_are_injectable():
     draft_catalog = SemanticContract.from_metric_definition(MetricDefinition(name="d", label="D", sql="SUM(x)"))
-    assert draft_catalog.is_trusted is False and draft_catalog.injectable is True
+    assert draft_catalog.is_trusted is False and draft_catalog.injectable is False
+    approved = SemanticContract.from_metric_definition(
+        MetricDefinition(name="d", label="D", sql="SUM(x)", status="approved"))
+    assert approved.injectable is True
     profile = SemanticContract.from_north_star_metric(
         NorthStarMetric(name="p", definition="d", maps_to="t.c", why_it_matters="w",
                         unit_or_range="$", value_sql="SUM(y)"))

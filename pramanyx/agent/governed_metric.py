@@ -314,8 +314,8 @@ def quality_said(m, connection_id: str, schema_scope=None) -> list[str]:
     from hashlib import sha256
 
     scope = schema_scope or getattr(m, "schema_name", None)
-    digest = sha256(repr((scope, getattr(m, "sql", ""), tests)).encode()).hexdigest()
-    key, today = f"{QUALITY_KIND}:{connection_id}/{m.name}/{digest}", date.today().isoformat()
+    fingerprint = sha256(repr((scope, getattr(m, "sql", ""), tests)).encode()).hexdigest()
+    key, today = f"{QUALITY_KIND}:{connection_id}/{m.name}/{fingerprint}", date.today().isoformat()
     led = Ledger.default()
     kept = led.kv_get(QUALITY_KIND, key)
     if isinstance(kept, dict) and kept.get("day") == today:

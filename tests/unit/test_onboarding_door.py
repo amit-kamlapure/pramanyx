@@ -95,7 +95,7 @@ def test_the_door_serves_the_day_one_screen_with_its_gate(monkeypatch):
     import pramanyx.agent.framing as framing
     monkeypatch.setattr(framing, "served_graph", lambda c, s=None: graph)
     import pramanyx.tools.profile_cache as pc
-    monkeypatch.setattr(pc, "latest_profiled_tables", lambda c: ["shop.orders", "shop.returns"])
+    monkeypatch.setattr(pc, "latest_profiled_tables", lambda c, schema=None: ["shop.orders", "shop.returns"])
     out = R.get_onboarding(connection_id=conn, schema_name="shop", pack_id="core-ecommerce")
     assert out["gate"]["hours"] == 24 and out["hours"]["passed"] is None
     assert out["coverage"]["tables"]["share"] == 0.5 and out["coverage"]["line"].startswith("Reads 1 of your 2 tables")

@@ -132,7 +132,7 @@ def test_probe_keeps_the_schema_qualifier():
         "GROUP BY f.platform, d.type",
         probe, dialect="duckdb")
 
-    assert issued == ["SELECT COUNT(*), COUNT(DISTINCT platform) FROM lux.brand_collaborations"]
+    assert issued == ['SELECT COUNT(*), COUNT(DISTINCT "platform") FROM lux.brand_collaborations WHERE "platform" IS NOT NULL']
     assert len(findings) == 1
     assert findings[0].fanned_table == "lux.brand_collaborations"
     assert findings[0].ratio == 3.0
@@ -148,4 +148,4 @@ def test_unqualified_table_probe_stays_unqualified():
 
     detect_fanout("SELECT SUM(f.amount) FROM fact f JOIN tags t ON f.id = t.fact_id",
                   probe, dialect="duckdb")
-    assert issued == ["SELECT COUNT(*), COUNT(DISTINCT fact_id) FROM tags"]
+    assert issued == ['SELECT COUNT(*), COUNT(DISTINCT "fact_id") FROM tags WHERE "fact_id" IS NOT NULL']

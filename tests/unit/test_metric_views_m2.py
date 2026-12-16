@@ -128,7 +128,7 @@ def test_the_doors_list_dimensions_and_answer_a_grouped_metric_or_say_why(graph,
     monkeypatch.setattr("pramanyx.routers.metrics._dialect_of", lambda conn: "duckdb")
 
     @contextmanager
-    def runner(conn, schema, g):                       # the engine's run through the object door, on the seeded shop
+    def runner(conn, schema, g, *, snapshot=None):                       # the engine's run through the object door, on the seeded shop
         def run(metric, *, resolve=None, **ask):
             compiled = E.compile_metric(metric, g, dialect="duckdb", resolve=resolve, **ask)
             r = db.execute("m2-door", compiled.sql)

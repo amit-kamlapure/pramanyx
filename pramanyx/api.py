@@ -95,6 +95,7 @@ from pramanyx.db.errors import ConnectionUnreachable
 from pramanyx.db.registry import ConnectionKeyMismatch
 from pramanyx.llm.provider import NoModelConfigured
 from pramanyx.ontology.overrides import OverrideWriteFailed
+from pramanyx.web_origins import DEFAULT_WEB_ORIGINS as _DEFAULT_WEB_ORIGINS
 
 # Shared mutable state — imported here so startup events can populate the dicts
 
@@ -578,11 +579,7 @@ app.add_middleware(_RenamedPathMiddleware)
 # ── CORS ──────────────────────────────────────────────────────────────────────
 # Defaults cover the dev web UI (:3000/:3001) and the prod-preview server (:3210);
 # PRAMANYX_CORS_ORIGINS overrides the whole list.
-_DEFAULT_WEB_ORIGINS = ",".join(
-    f"http://{host}:{port}"
-    for host in ("localhost", "127.0.0.1")
-    for port in (3000, 3001, 3210)
-)
+
 _cors_raw = os.environ.get("PRAMANYX_CORS_ORIGINS", _DEFAULT_WEB_ORIGINS)
 
 

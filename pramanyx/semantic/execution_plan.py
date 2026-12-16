@@ -41,7 +41,7 @@ def definition_digest(m):
 
 def _revision(m):
     return {"metric": m.name, "version": m.version, "owner_scope": m.connection,
-            "dataset": home_schema(m), "digest": definition_digest(m)}
+            "dataset": home_schema(m), "definition_digest": definition_digest(m)}
 
 
 def bind(metric, connection_id, schema, *, sql=None, graph=None, links=None, dependencies=(), dialect="duckdb", **cut):

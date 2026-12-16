@@ -36,7 +36,7 @@ import { cronWords } from "@/components/automations/ScheduleEditor";
 import { ghostBtn, useIntegrationGrants } from "@/components/automations/AutomationRows";
 import { ProposalCard } from "@/components/ProposalCard";
 import { bindingRefs } from "@/lib/automationFlow";
-import { sentenceCase } from "@/lib/format";
+import { formatTimestamp, sentenceCase } from "@/lib/format";
 import { NOTHING_SENT, type AutomationState } from "@/lib/monitorActions";
 import { approverName } from "@/lib/auth";
 import { MiniStat, MiniStatRow } from "@/components/ui/MiniStat";
@@ -640,7 +640,7 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
             {a.conditions.map(c => describeCondition(c, a.timezone)).join(a.condition_logic === "all" ? " AND " : " OR ")}
             {" → "}
             {a.effects.map(describeEffect).join(", ")}
-            {muted && a.paused_until && <div>Muted until {new Date(a.paused_until).toLocaleString()}</div>}
+            {muted && a.paused_until && <div>Muted until {formatTimestamp(a.paused_until)}</div>}
           </div>
           {pausedBy && (
             <div data-testid="automation-paused-by" className="aug-fs-sm" style={{ marginTop: 4, color: "var(--amb4)" }}>

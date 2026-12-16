@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { formatPreciseNumber } from "@/lib/format";
 import { getApiBase } from "@/lib/config";
 import { fastApiError } from "@/lib/api";
 import { AnswerComparison } from "./AnswerComparison";
@@ -17,7 +18,7 @@ type Answer = {
 
 function display(value: unknown) {
   if (value == null) return "No value";
-  if (typeof value === "number") return value.toLocaleString(undefined, { maximumSignificantDigits: 15 });
+  if (typeof value === "number") return formatPreciseNumber(value, { maximumSignificantDigits: 15 });
   return String(value);
 }
 
@@ -71,7 +72,7 @@ export function CanvasQuickReads({ canvasId, scope }: { canvasId: string; scope:
     {data.length > 5 && <Input aria-label="Find a metric or rule" placeholder="Find a metric or rule"
       value={filter} onChange={e => setFilter(e.target.value)} />}
     <div style={{ maxHeight: 180, overflowY: "auto" }}>
-      {!isError && matches.map(c => <Button variant="plain" type="button" className="flex items-center gap-2 w-full py-2 text-left aug-pressable"
+      {!isError && matches.map(c => <Button variant="ghost" type="button" className="flex items-center gap-2 w-full py-2 text-left aug-pressable"
         style={{ borderBottom: "1px solid var(--b0)", color: "var(--t1)" }}
         key={c.id} onClick={() => void run(c)} disabled={!!busy}>
         <span className="min-w-0 flex-1 truncate">{c.label}</span>
@@ -85,7 +86,7 @@ export function CanvasQuickReads({ canvasId, scope }: { canvasId: string; scope:
       <div className="flex flex-wrap gap-2 items-baseline">
         <strong style={{ fontSize: 22 }}>{display(answer.value)}</strong>
         {answer.total != null && <span>of {display(answer.total)}{answer.total > 0
-          ? ` (${(Number(answer.value) / answer.total).toLocaleString(undefined, { style: "percent", maximumFractionDigits: 2 })})` : ""}</span>}
+          ? ` (${formatPreciseNumber(Number(answer.value) / answer.total, { style: "percent", maximumFractionDigits: 2 })})` : ""}</span>}
         {answer.unit && <span>{answer.unit}</span>}
         <span>{choice.label}</span>
         <span className="ml-auto aug-fs-xs" style={{ color: "var(--t3)" }}>{result?.time}</span>

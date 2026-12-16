@@ -22,6 +22,7 @@
  */
 
 import React from "react";
+import { alternateClock, dayFromNow, formatTrigger, myClock } from "@/lib/schedules";
 import { getApiBase } from "@/lib/config";
 import type { components } from "@/lib/api.gen";
 
@@ -179,26 +180,11 @@ function dayWords(date: string): string {
   return `${DAY_WORDS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d} ${MONTH_WORDS[m - 1]} ${y}`;
 }
 
-/** A day from now, as "YYYY-MM-DD" — module scope, because reading the clock inside a component is impure. */
-function dayFromNow(days: number, clock: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: clock, day: "2-digit", month: "2-digit", year: "numeric",
-  }).formatToParts(new Date());
-  const part = (type: string) => Number(parts.find(p => p.type === type)?.value);
-  return new Date(Date.UTC(part("year"), part("month") - 1, part("day") + days)).toISOString().slice(0, 10);
-}
-
 function TriggerPreview({ expression, clock }: { expression: string; clock: string }) {
   const [times, setTimes] = React.useState<string[]>();
   const [error, setError] = React.useState("");
   const [loading, setLoading] = React.useState(false);
-  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const canonical = new Intl.DateTimeFormat("en", { timeZone: clock }).resolvedOptions().timeZone;
-  const other = local === canonical ? "UTC" : local;
-  function format(at: string, zone: string) {
-    return new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric",
-      month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" }).format(new Date(at));
-  }
+  const other = alternateClock(clock);
   async function preview() {
     setLoading(true);
     setError("");
@@ -229,7 +215,7 @@ function TriggerPreview({ expression, clock }: { expression: string; clock: stri
           <table style={{ textAlign: "left", width: "100%", fontVariantNumeric: "tabular-nums" }}>
             <thead><tr><th>{clock}</th>{clock !== other && <th>{other}</th>}</tr></thead>
             <tbody>{times.map(at => <tr key={at}>
-              <td>{format(at, clock)}</td>{clock !== other && <td>{format(at, other)}</td>}
+              <td>{formatTrigger(at, clock)}</td>{clock !== other && <td>{formatTrigger(at, other)}</td>}
             </tr>)}</tbody>
           </table>
           <span className="aug-fs-xs" style={{ color: "var(--t2)" }}>Trigger times only. Other conditions can prevent a run.</span>
@@ -304,7 +290,7 @@ function DayChips({ value, onChange }: { value: number[]; onChange: (d: number[]
 }
 
 export function ScheduleClock({ value, onChange }: { value: string; onChange: (zone: string) => void }) {
-  const zones = React.useMemo(() => Array.from(new Set(["UTC", Intl.DateTimeFormat().resolvedOptions().timeZone,
+  const zones = React.useMemo(() => Array.from(new Set(["UTC", myClock(),
     value || "UTC", "Asia/Kolkata", ...(Intl.supportedValuesOf?.("timeZone") ?? [])])), [value]);
   return (
     <label className="aug-fs-sm" style={{ display: "grid", gap: 4, marginBottom: 10 }}>

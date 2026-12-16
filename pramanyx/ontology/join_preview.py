@@ -12,21 +12,21 @@ class Unmeasured(ValueError):
 
 
 def measure(db, graph, fields):
-    from pramanyx.ontology.declared import _has_column
+    from pramanyx.ontology.declared import has_column
 
     sides = []
     amount = fields.get("measure")
     impact = ""
     for side in ("from", "to"):
         entity = graph.entities.get(fields.get(side + "_entity"))
-        column = _has_column(entity, fields.get(side + "_column") or "") if entity else None
+        column = has_column(entity, fields.get(side + "_column") or "") if entity else None
         source = object_from(entity, "o") if entity else ""
         if not column or not source:
             raise Unmeasured("Choose an existing property on each entity.")
         col = "o." + quote_ident(column)
         aggregate = ""
         if side == "from" and amount:
-            amount = _has_column(entity, amount)
+            amount = has_column(entity, amount)
             if not amount:
                 raise Unmeasured("Choose a numeric source property.")
             aggregate = f", SUM(o.{quote_ident(amount)}) AS subtotal"

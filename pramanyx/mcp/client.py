@@ -727,8 +727,8 @@ class PramanyxClient:
 
         def checked_plan(response):
             plan = response.get("semantic_plan")
-            digest = definition.get("definition_digest")
-            if digest and (not plan or plan.get("digest") != digest):
+            fingerprint = definition.get("definition_digest")
+            if fingerprint and (not plan or plan.get("definition_digest") != fingerprint):
                 raise PramanyxError("The approved definition changed or could not be verified. Refresh the metric.")
             return plan
 

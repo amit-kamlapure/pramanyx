@@ -7,6 +7,7 @@ import { SelectField } from "@/components/ui/select";
 import type { components } from "@/lib/api.gen";
 import type { TraceSummary } from "@/lib/api";
 import { FormDialog } from "@/components/ui/dialog";
+import { formatCount, formatTimestamp } from "@/lib/format";
 import { getApiBase } from "@/lib/config";
 
 type View = components["schemas"]["EvaluationView"];
@@ -16,7 +17,6 @@ type Settings = components["schemas"]["BaselineSettings"];
 const row: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 };
 const muted = { color: "var(--t2)" };
 const tones = { passed: "var(--grn4)", failed: "var(--red4)", unknown: "var(--amb4)" };
-const timestamp = (iso: string) => new Date(iso).toLocaleString();
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(getApiBase() + path, { ...init, cache: "no-store" });
@@ -34,7 +34,7 @@ function Report({ result }: { result: Result }) {
       <div style={row} role="status">
         <strong style={{ color: tones[result.status], textTransform: "capitalize" }}>{result.status}</strong>
         <strong>{result.name} v{result.version}</strong>
-        <span className="aug-fs-xs" style={muted}>{timestamp(result.created_at)}</span>
+        <span className="aug-fs-xs" style={muted}>{formatTimestamp(result.created_at)}</span>
       </div>
       <table style={{ width: "100%", textAlign: "left", tableLayout: "fixed", marginTop: 10 }}>
         <thead style={muted}><tr>{["Check", "Expected", "Recorded", "Result"].map(h => <th key={h}>{h}</th>)}</tr></thead>
@@ -125,7 +125,7 @@ function BatchReview({ base, rows, onClose }: {
                     }} />
                   <div style={{ flex: 1, overflowWrap: "anywhere" }}>
                     {t.question || t.trace_id}
-                    <div style={muted} className="aug-fs-xs">{timestamp(t.started)} · {t.trace_id.slice(0, 10)}</div>
+                    <div style={muted} className="aug-fs-xs">{formatTimestamp(t.started)} · {t.trace_id.slice(0, 10)}</div>
                   </div>
                 </label>
                 {outcome && <>
@@ -211,7 +211,7 @@ export function TraceEvaluation({ traceId, selected, onSelect }: {
           (source.null_projections ? tones.failed : source.null_projections == null ? tones.unknown : tones.passed),
           paddingLeft: 10 }}>
           <strong>{source.sql_calls === 1 ? "1 SQL query" : `${source.sql_calls} SQL queries`}
-            {source.sql_rows != null && ` · ${source.sql_rows.toLocaleString()} rows`}</strong>
+            {source.sql_rows != null && ` · ${formatCount(source.sql_rows)} rows`}</strong>
           <div>{source.null_projections
             ? "SQL supplied a constant NULL. Review the query before trusting a missing value."
             : source.null_projections == null ? "Could not check every recorded query for constant NULLs."

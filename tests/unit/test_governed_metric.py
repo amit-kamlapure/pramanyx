@@ -189,7 +189,7 @@ def test_a_whole_statement_metric_answers_its_one_figure_for_a_period_on_a_canva
     from pramanyx.semantic import metric_engine as E
 
     @contextlib.contextmanager
-    def engine(cid, schema, graph):   # the engine as it compiles, no warehouse behind it
+    def engine(cid, schema, graph, *, snapshot=None):   # the engine as it compiles, no warehouse behind it
         yield lambda m, **ask: E.plan(m, graph)
     monkeypatch.setattr(E, "runner", engine)
     for asked in ({"by": ["country"]}, {"grain": "month"}, {"filters": [{"path": "x", "op": "=", "value": 1}]}):

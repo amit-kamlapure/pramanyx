@@ -410,6 +410,13 @@ class OntologyOverride(BaseModel):
 
 # ── filesystem plumbing ─────────────────────────────────────────────────────
 
+def release_location(conn: str, schema: str) -> Path:
+    """Use the same normalized path for all workers sharing a draft tree."""
+    import hashlib
+    key = hashlib.sha256(f"{_safe(conn)}/{_safe(schema)}".encode()).hexdigest()
+    return _DRAFT_ROOT / ".releases" / key
+
+
 def _safe(s: str) -> str:
     """Filesystem-safe slug for a connection id / schema / target id."""
     return re.sub(r"[^A-Za-z0-9_.=-]", "_", s or "default")
@@ -501,8 +508,15 @@ def _keep(record: Callable[[], None], kind: str, target_id: str) -> None:
                  counter="ontology.history")
 
 
-@serialized_edit
 def _write(conn: str, schema: str, ov: OntologyOverride, *, publish: bool = False) -> None:
+    try:
+        _write_locked(conn, schema, ov, publish=publish)
+    except OSError as exc:
+        raise OverrideWriteFailed("saved", ov.target_kind, ov.target_id, exc) from exc
+
+
+@serialized_edit
+def _write_locked(conn: str, schema: str, ov: OntologyOverride, *, publish: bool = False) -> None:
     """Write one declaration: into the draft when it is a change (`_route`), else into the tree.
     ``publish`` is the release's own door: straight into the tree."""
     _refuse_seed_root()
@@ -671,7 +685,6 @@ def save_override(conn: str, schema: str, ov: OntologyOverride) -> None:
     _write(conn, schema, ov)
 
 
-@serialized_edit
 def delete_override(conn: str, schema: str, kind: TargetKind, target_id: str) -> bool:
     """Remove one override file. Returns True if a file was deleted. Raises :class:`OverrideWriteFailed` when the
     withdrawal could not be written, and ``ValueError`` when ``conn`` is not a connection: a declaration is withdrawn
@@ -679,9 +692,14 @@ def delete_override(conn: str, schema: str, kind: TargetKind, target_id: str) ->
     if organisation_scope(conn):
         raise ValueError(f"'{conn}' is an organisation's ontology, not a connection's — a declaration is withdrawn "
                          "from it by delete_organisation_override")
+    from pramanyx.ontology.edit_lock import exclusive
     from pramanyx.ontology.release_journal import require_idle
-    require_idle(conn, schema)
-    return _unlink(conn, schema, kind, target_id)
+    try:
+        with exclusive(conn, schema):
+            require_idle(conn, schema)
+            return _unlink(conn, schema, kind, target_id)
+    except OSError as exc:
+        raise OverrideWriteFailed("withdrawn", kind, target_id, exc) from exc
 
 
 def save_organisation_override(conn: str, schema: str, ov: OntologyOverride) -> None:

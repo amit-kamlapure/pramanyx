@@ -1508,9 +1508,11 @@ export async function getHealthScorecard(connId: string): Promise<ScorecardItem[
 }
 
 export async function getMetrics(connectionId?: string, schema?: string | null): Promise<Metric[]> {
-  const q = connectionId ? `?connection_id=${encodeURIComponent(connectionId)}` : "";
-  const dataset = connectionId && schema ? `&schema=${encodeURIComponent(schema)}` : "";
-  const res = await fetch(`${getApiBase()}/metrics${q}${dataset}`);
+  const params = new URLSearchParams();
+  if (connectionId) params.set("connection_id", connectionId);
+  if (connectionId && schema) params.set("schema", schema);
+  const q = params.size ? `?${params}` : "";
+  const res = await fetch(`${getApiBase()}/metrics${q}`);
   if (!res.ok) throw new Error("Failed to fetch metrics");
   return res.json();
 }

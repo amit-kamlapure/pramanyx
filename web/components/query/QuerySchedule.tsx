@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { myClock } from "@/lib/schedules";
 import { createAutomation } from "@/lib/api";
 import { createPayload } from "@/components/automations/AutomationAuthor";
 import { ScheduleClock, ScheduleEditor, cronWords } from "@/components/automations/ScheduleEditor";
@@ -13,7 +14,7 @@ export function QuerySchedule({ sql, name, connection, connectionName, issue, cl
   sql: string; name: string; connection: string; connectionName: string; issue: string; close: () => void;
 }) {
   const [title, setTitle] = useState(name);
-  const [clock, setClock] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [clock, setClock] = useState(myClock);
   const [cron, setCron] = useState("0 9 * * *");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);

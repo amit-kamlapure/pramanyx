@@ -111,7 +111,7 @@ class TestTheDoors:
         import pramanyx.tools.profile_cache as PC
         import pramanyx.govern.departure_store as DS
         monkeypatch.setattr(F, "served_graph", lambda cid, schema=None: _graph("orders", "users"))
-        monkeypatch.setattr(PC, "latest_profiled_tables", lambda cid: ["orders", "users", "events_raw", "_dbt_tmp"])
+        monkeypatch.setattr(PC, "latest_profiled_tables", lambda cid, schema=None: ["orders", "users", "events_raw", "_dbt_tmp"])
         monkeypatch.setattr(DS, "list_departures", lambda **k: [_row("fixture", missing=["revenue"])])
         r = client.put("/visibility/exclusions", params={"connection_id": "fixture", "schema_name": "main"},
                        json={"table": "_dbt_tmp", "reason": "system_table"})

@@ -54,7 +54,6 @@ def _routing(conn, base: str) -> str:
     if not rules:
         return base   # no guidance stored ⇒ byte-identical, by construction
 
-    import re as _re
 
     by_table: dict[str, list] = {}
     for rule in rules:
@@ -94,7 +93,6 @@ def _certification(conn, base: str) -> str:
         return base
     if not marks:
         return base
-    import re as _re
     out: list[str] = []
     for line in base.split("\n"):
         out.append(line)

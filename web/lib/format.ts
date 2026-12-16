@@ -278,6 +278,11 @@ export function formatPercent(n: number | null | undefined, digits = 1): string 
   return `${p.toFixed(digits)}%`;
 }
 
+/** Preserve the requested precision for governed values and their shares. */
+export function formatPreciseNumber(value: number, options: Intl.NumberFormatOptions): string {
+  return value.toLocaleString(undefined, options);
+}
+
 /** A known ratio in [0,1+] → percent, always ×100: 0.118 → "12%" (digits 0). */
 export function pct(ratio: number | null | undefined, digits = 0): string {
   if (ratio === null || ratio === undefined || isNaN(ratio)) return "—";
