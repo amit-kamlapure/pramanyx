@@ -182,6 +182,7 @@ function Centre({
   const shell = shellOrigin(q.shell);
   const [all, setAll] = useState<Connection[]>([]);
   const [id, setId] = useState(q.conn || "");
+  const [card, setCard] = useState(q.receipt || "");
   const [receipt, inspect] = useState(q.receipt || "");
   const [tab, setTab] = useState<Tab>(receipt ? "Answers" : "Areas");
   const [seen, setSeen] = useState<Set<Tab>>(() => new Set([tab]));
@@ -229,6 +230,7 @@ function Centre({
         return;
       const { connection, receipt: ref } = e.data;
       if (typeof ref !== "string" || ref.length > 250 || !ref) return;
+      setCard(ref);
       if (connection === id) {
         inspect(ref);
         show("Answers");
@@ -316,6 +318,15 @@ function Centre({
                   key={receipt + ":" + revision}
                   conn={id}
                   initial={receipt}
+                  inspectChat={
+                    shell && card && receipt === card
+                      ? () =>
+                          window.parent.postMessage(
+                            { type: "pramanyx:inspect-chat", receipt, connection: id },
+                            shell,
+                          )
+                      : undefined
+                  }
                   ask={ask}
                   suggest={(question) => {
                     setDraft({ term: "", area: "", reason: question, example: question });

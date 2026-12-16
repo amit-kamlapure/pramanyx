@@ -1827,6 +1827,22 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
   const marks = hasPane() && connection;
   const sheetsRead = (overSheets && sheets ? read : []).map((t) => sheets.get(String(t).split(".").pop().toLowerCase())).filter(Boolean);
   const receipt = answer.receipt?.artifact?.id || answer.receipt_id || S?.receiptId || "";
+  const [chatEvidence, viewChatEvidence] = useState(false);
+  const original = useRef(null);
+  useEffect(() => {
+    const inspect = event => {
+      if (receipt && event.detail?.receipt === receipt && event.detail.connection === connection)
+        viewChatEvidence(true);
+    };
+    window.addEventListener("pramanyx:chat-evidence", inspect);
+    return () => window.removeEventListener("pramanyx:chat-evidence", inspect);
+  }, [connection, receipt]);
+  useEffect(() => {
+    if (!chatEvidence || !original.current) return;
+    const dialog = original.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [chatEvidence]);
   const copy = () => {
     const grid = main ? [main.columns ?? [], ...rows].map((r) => r.join("\t")).join("\n") : "";
     const text = S
@@ -1883,6 +1899,21 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
       receipt ? h("button", { key: "inspect", type: "button", className: "pramanyx-source",
         onClick: () => window.dispatchEvent(new CustomEvent("pramanyx:inspect-answer", { detail: { connection, receipt } })) },
         "Inspect answer") : null,
+      chatEvidence ? createPortal(h("dialog", {
+        ref: original, "aria-label": "Chat evidence", onClose: () => viewChatEvidence(false),
+        style: { width: "min(880px,92vw)", maxHeight: "84vh", margin: "auto", overflow: "auto",
+          padding: 22, color: "var(--dsw-alias-label-primary, CanvasText)", background: "var(--dsw-alias-bg-base, Canvas)", border: edge, borderRadius: 10 }
+      }, h("div", { style: { display: "flex", flexDirection: "column", gap: 14 } },
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
+          h("strong", null, "Chat evidence"),
+          h("button", { type: "button", className: "pramanyx-link", onClick: () => viewChatEvidence(false) }, "Close evidence")),
+        h("span", null, askedAs),
+        h("small", null, "From the original conversation. Workspace verification unavailable."),
+        tables.length ? h("span", null, "Sources · " + tables.join(", ")) : null,
+        sql ? h("pre", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 13, lineHeight: 1.5, padding: 12, background: code, border: edge, borderRadius: 6 } }, sql) : null,
+        rows.length ? h(ResultGrid, {answer: main}) : null,
+        h("small", null, "Receipt reference · " + receipt)
+      )), document.body, "chat-evidence") : null,
       h(OpenInApp, { key: "app", connection: onConnection }),
     ] }),
     S && (S.period || S.answeredBy) ? h("div", { key: "said", "data-pramanyx-said": "", style: { ...quiet, fontSize: 11 } },

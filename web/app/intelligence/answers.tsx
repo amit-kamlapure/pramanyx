@@ -315,11 +315,13 @@ function Measure({
 export function Answers({
   conn,
   initial,
+  inspectChat,
   ask,
   suggest,
 }: {
   conn: string;
   initial: string;
+  inspectChat?: () => void;
   ask?: Ask;
   suggest: (q: string) => void;
 }) {
@@ -382,14 +384,21 @@ export function Answers({
       {answer ? (
         <Evidence key={answer.id} answer={answer} ask={ask} suggest={suggest} />
       ) : (
-        <p className={s.detail}>
+        <div className={s.detail}>
           {details.error ||
             (details.data
               ? "Receipt unavailable in this scope."
               : data && !ref
                 ? "No answers in this view."
                 : "Reading evidence…")}
-        </p>
+          {initial && ref === initial && inspectChat && (details.data || details.error) && (
+            <p>
+              <Button variant="outline" onClick={inspectChat}>
+                View original chat evidence
+              </Button>
+            </p>
+          )}
+        </div>
       )}
     </div>
   );

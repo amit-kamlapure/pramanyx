@@ -747,6 +747,7 @@ function Intelligence() {
   const trigger = useRef(null);
   const origin = appOrigin();
   const theme = () => frame.current?.contentWindow?.postMessage({ type: "pramanyx:theme", theme: themeNow() }, origin);
+  const card = useRef(null);
   const reveal = (connection, receipt) => {
     const q = new URLSearchParams({ shell: location.origin, theme: themeNow(), conn: connection || remembered() });
     if (receipt) q.set("receipt", receipt);
@@ -756,9 +757,18 @@ function Intelligence() {
     setShow(true);
   };
   useEffect(() => {
-    const open = e => reveal(e.detail?.connection, e.detail?.receipt);
+    const open = e => {
+      card.current = e.detail;
+      reveal(e.detail?.connection, e.detail?.receipt);
+    };
     const hear = e => {
       if (e.source !== frame.current?.contentWindow || e.origin !== origin) return;
+      if (e.data?.type === "pramanyx:inspect-chat" && card.current?.receipt === e.data.receipt
+          && card.current && card.current.connection === e.data.connection) {
+        setShow(false);
+        window.dispatchEvent(new CustomEvent("pramanyx:chat-evidence", { detail: card.current }));
+        return;
+      }
       if (askedAbout(e, origin) || e.data?.type === "pramanyx:close-intelligence") {
         setShow(false);
         trigger.current?.focus();

@@ -216,7 +216,7 @@ def _evidence(a):
             if plan.get("sql") and report.get("sql") == plan["sql"] and len(rows) == 1 and isinstance(rows[0], list) and len(rows[0]) == 1:
                 saved = {"groups": {"[]": _cell(rows[0][0])}, "count": 1}
     return {**_summary(a, saved), "headline": p.get("headline"), "plan_id": plan.get("id"),
-            "definition_digest": plan.get("definition_digest"), "tables": plan.get("tables"),
+            "definition_digest": plan.get("definition_digest"), "tables": plan.get("tables") or p.get("tables"),
             "filters": plan.get("filters"), "links": plan.get("links"), "measure": plan.get("measure"),
             "source_version": (saved or {}).get("version"), "snapshot_reason": (saved or {}).get("reason"),
             "sql": p.get("sql"), "count": saved.get("count") if saved else p.get("row_count")}, saved
