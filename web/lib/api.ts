@@ -6249,6 +6249,7 @@ export async function submitClaimFeedback(
 export interface MonitorDef {
   id: string;
   conn_id: string;
+  schema_name?: string;
   name: string;
   metric_name: string | null;
   custom_sql: string | null;

@@ -74,10 +74,10 @@ def _row(kind: str, id: str, name: str, *, state: str, state_words: str, connect
 # ── each store ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def _monitors(allowed: set, triggers: dict) -> list[dict]:
+def _monitors(allowed: set, triggers: dict, *, monitors=None) -> list[dict]:
     from pramanyx.monitors.store import list_monitors
     out = []
-    for m in list_monitors():
+    for m in list_monitors() if monitors is None else monitors:
         if m.conn_id not in allowed:
             continue
         said, nxt = _when(m.check_cron, "UTC")
@@ -96,14 +96,15 @@ def _monitors(allowed: set, triggers: dict) -> list[dict]:
     return out
 
 
-def _automations(allowed: set, workspace_id: Optional[str]) -> list[dict]:
+def _automations(allowed: set, workspace_id: Optional[str], *, automations=None) -> list[dict]:
     from pramanyx.automations.engine import ended_reason, next_fire_utc
     from pramanyx.automations.recurrence import said_when
     from pramanyx.automations.store import list_automations
     from pramanyx.metastore import scoped_to_workspace
     now = datetime.now(timezone.utc)
     out = []
-    for a in scoped_to_workspace(list_automations(None, False), key="conn_id", workspace_id=workspace_id):
+    rows = list_automations(None, False) if automations is None else automations
+    for a in scoped_to_workspace(rows, key="conn_id", workspace_id=workspace_id):
         if a.conn_id not in allowed:
             continue
         tz = a.timezone or "UTC"
@@ -137,6 +138,74 @@ def _automations(allowed: set, workspace_id: Optional[str]) -> list[dict]:
                         edit=_href(tab="agentic-ops", layer="automations", conn=a.conn_id, automation=a.id),
                         edit_words="Edit in Agent Ops ▸ Automations"))
     return out
+
+
+def metric_impact(left, right):
+    """Explicit references only. The caller already checked access to both receipts."""
+    from pramanyx.automations.store import list_automations
+    from pramanyx.monitors.store import list_monitors
+    from pramanyx.semantic.metrics import get_metric, home_schema, same_dataset
+    from pramanyx.workspace.context import current_workspace_id
+
+    answers = [(side, a) for side, a in zip("AB", (left, right)) if a.get("metric")]
+    items, missing = [], []
+    workspace = current_workspace_id()
+    for conn in sorted({a["connection"] for _, a in answers}):
+        def match(name, schema):
+            named = [(s, a) for s, a in answers if a["connection"] == conn and a["metric"] == name]
+            if not named:
+                return None
+            try:
+                metric = get_metric(name, connection_id=conn, schema_name=schema or None, require_unambiguous=True)
+            except ValueError:
+                return "Choose a dataset"
+            if not metric or metric.status != "approved":
+                return "Review definition"
+            scope = schema or home_schema(metric)
+            sides = [s for s, a in named if same_dataset(a["schema"], scope)]
+            return " + ".join(sides) or None
+
+        def append(row, links):
+            items.append({**{key: row[key] for key in ("kind", "id", "name", "state_words", "next_run", "said", "edit")},
+                          "links": sorted(set(links))})
+
+        monitors = {}
+        try:
+            relevant = []
+            for m in list_monitors(conn):
+                if m.conn_id != conn or m.custom_sql or not m.metric_name:
+                    continue
+                side = match(m.metric_name, m.schema_name)
+                if side:
+                    monitors[m.id] = side
+                    relevant.append(m)
+            for row in _monitors({conn}, {}, monitors=relevant):
+                append(row, [monitors[row["id"]]])
+        except Exception:
+            logger.warning("Could not preview dependent monitors", exc_info=True)
+            missing.append("monitors")
+        try:
+            related, links = [], {}
+            for auto in list_automations(conn):
+                if auto.conn_id != conn or (auto.workspace_id and auto.workspace_id != workspace):
+                    continue
+                refs = [monitors[c.monitor_id] for c in auto.conditions if c.kind == "metric" and c.monitor_id in monitors]
+                for step in auto.effects:
+                    if step.kind == "metric_value":
+                        side = match(step.metric, str(step.config.get("schema_name") or "").strip())
+                        if side:
+                            refs.append(side)
+                    if step.kind == "monitor" and step.config.get("monitor_id") in monitors:
+                        refs.append(monitors[step.config["monitor_id"]])
+                if refs:
+                    related.append(auto)
+                    links[auto.id] = refs
+            for row in _automations({conn}, workspace, automations=related):
+                append(row, links[row["id"]])
+        except Exception:
+            logger.warning("Could not preview dependent automations", exc_info=True)
+            missing.append("automations")
+    return {"items": sorted(items, key=lambda i: (i["next_run"] or "~", i["name"])), "not_read": sorted(set(missing))}
 
 
 def _subscriptions(allowed: set, triggers: dict) -> list[dict]:

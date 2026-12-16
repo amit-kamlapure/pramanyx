@@ -1033,7 +1033,8 @@ export function EffectRow({ e, agents, bots = [], siblings, index = 0, onChange,
           // Picked from the governed metrics (2026-11-07): the step reads a metric by its exact NAME, so a label
           // typed by hand ("Repeat Purchase Rate") failed it as `unknown metric`.
           <MetricField connectionId={connectionId} value={String(e.config.metric ?? "")}
-            onChange={v => set({ metric: v })} placeholder="a governed metric"
+            dataset={String(e.config.schema_name ?? "")} onDataset={schema_name => set({ schema_name })}
+            onChange={v => set({ metric: v, schema_name: "" })} placeholder="a governed metric"
             consequence="the step fails: it reads a governed metric by its name" />
         )}
         {/* DS-19 — the step still NAMES a governed query; what changed is that a person

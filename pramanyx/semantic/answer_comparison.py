@@ -22,7 +22,7 @@ def _owner():
 def attribution(agent, canvas, surface):
     from pramanyx.db.connection import result_cache_tenancy
     from pramanyx.workspace.context import current_workspace_id
-    origin = ("Agent" if agent or surface == "agent" else "Data Canvas" if canvas else
+    origin = ("Schedule" if surface == "schedule" else "Agent" if agent or surface == "agent" else "Data Canvas" if canvas else
               "Coworker" if surface == "coworker" or (current_session_id() or "").startswith("coworker:") else "Ask")
     return {"answer_owner": _owner(), "answer_surface": origin, "answer_workspace": current_workspace_id(),
             "answer_policy": result_cache_tenancy()}

@@ -199,6 +199,72 @@ async def _compare_surfaces(warehouse, source):
             assert (await api.get(root + "/difference", params=dict(left=ids["Ask"], right=right))).status_code == code
 
 
+def test_scheduled_answer_impact(warehouse):
+    from pramanyx.api import app
+    from pramanyx.automations.models import Automation, Condition, Effect
+    from pramanyx.automations.scheduler import _run_one
+    from pramanyx.automations.store import last_run, upsert_automation
+    from pramanyx.mcp.client import PramanyxClient
+    from pramanyx.monitors.models import Monitor
+    from pramanyx.monitors.runner import check_monitor, monitor_connection
+    from pramanyx.monitors.store import get_monitor, upsert_monitor
+    from pramanyx.org.context import reset_actor, set_actor
+    from pramanyx.security.authz import local_operator
+
+    conn, _ = warehouse
+    transport = httpx.ASGITransport(app=app)
+    client = PramanyxClient(base_url="http://testserver", transport=transport)
+    clock = Condition(kind="schedule", config={"cron": "0 9 * * *"})
+
+    def schedule(name, schema="", **kw):
+        step = Effect(kind="metric_value", config={"metric": "revenue", "schema_name": schema})
+        return upsert_automation(Automation(name=name, conn_id=conn, conditions=[clock], effects=[step], **kw))
+
+    finance = schedule("Finance daily", "finance")
+    staging = schedule("Staging daily", "staging")
+    schedule("Hidden", "finance", workspace_id="another-workspace")
+    legacy = schedule("Needs a dataset")
+    alert = Monitor(conn_id=conn, name="Finance below 100", metric_name="revenue", schema_name="finance",
+                    warning_threshold=100)
+    upsert_monitor(alert)
+    upsert_monitor(Monitor(conn_id=conn, name="Unrelated", metric_name="revenue", custom_sql="SELECT 1"))
+    alert = get_monitor(alert.id)
+    assert alert.schema_name == "finance"
+    follower = Automation(conn_id=conn, name="Watch the floor", conditions=[
+        Condition(kind="metric", config={"monitor_id": alert.id})], effects=[finance.effects[0]])
+    upsert_automation(follower)
+    _run_one(legacy)
+    rejected = last_run(legacy.id).effects[0]
+    assert rejected.status == "dispatch_error" and "dataset" in rejected.message
+    _run_one(finance)
+    read = last_run(finance.id).effects[0]
+    assert read.status == "executed" and read.data["value"] == 90 and read.data["plan_id"]
+    token = set_actor(local_operator())
+    try:
+        db = monitor_connection(alert)
+        try:
+            assert check_monitor(alert, db, suppress=False).alert.current_value == 90
+            assert "dataset" in check_monitor(alert.model_copy(update={"schema_name": ""}), db, suppress=False).failed
+        finally:
+            db.close()
+    finally:
+        reset_actor(token)
+
+    async def preview():
+        other = await client.get_metric(connection=conn, schema="finance", name="revenue")
+        assert other["semantic_plan"]["id"] == read.data["plan_id"]
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as api:
+            params = {"left": read.data["receipt_id"], "right": other["receipt_id"]}
+            return (await api.get("/answer-comparisons/difference", params=params)).raise_for_status().json()
+
+    result = asyncio.run(preview())
+    assert result["left"]["surface"] == "Schedule" and result["attribution"]["total"] == "0"
+    items = {item["id"]: item for item in result["impact"]["items"]}
+    assert set(items) == {finance.id, alert.id, legacy.id, follower.id}, result["impact"]
+    assert items[finance.id]["next_run"] and items[legacy.id]["links"] == ["Choose a dataset"]
+    assert staging.id not in items
+
+
 def test_configured_agent(warehouse):
     from pramanyx.custom_agents import create_agent
     from pramanyx.custom_agents.reach import fold_ask

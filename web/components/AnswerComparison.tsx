@@ -22,6 +22,8 @@ type Attribution = {
   runs: { scenario: string; value: string }[];
 };
 type Diff = {
+  impact?: { items: { kind: string; id: string; name: string; links: string[]; state_words: string;
+    next_run: string; said: string; edit: string }[]; not_read: string[] };
   attribution?: Attribution | null;
   left: Answer; right: Answer; note: string; explanation: string; same_plan: boolean;
   changes: { field: string; left: unknown; right: unknown }[];
@@ -100,6 +102,16 @@ function Difference({ diff }: { diff: Diff }) {
     {diff.attribution ? <Contributions result={diff.attribution} unit={diff.left.unit} />
       : diff.explanation && <p><strong>{diff.explanation}</strong></p>}
     <p role="status">{diff.same_plan && <strong>Same governed plan. </strong>}{diff.note}</p>
+    {diff.impact && <details>
+      <summary>Related schedules and alerts ({diff.impact.items.length}){diff.impact.not_read.length > 0 && " · Incomplete"}</summary>
+      <p>Explicit metric and monitor references only. Free-text questions and custom SQL are excluded.</p>
+      {diff.impact.not_read.length > 0 && <p>Unavailable · {diff.impact.not_read.join(", ")}</p>}
+      {diff.impact.items.map(item => <section key={item.kind + item.id}>
+        <a href={"/" + item.edit} target="_blank" rel="noreferrer">{item.name} ↗</a>
+        <span>{item.links.join(", ")} · {item.state_words}</span>
+        <small>{item.next_run ? "Next run · " + formatTimestamp(item.next_run) : item.said}</small>
+      </section>)}
+    </details>}
     {primary.length > 0 && (diff.attribution
       ? <details><summary>Calculation changes ({primary.length})</summary>{fields(primary)}</details>
       : fields(primary))}

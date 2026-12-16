@@ -16,6 +16,7 @@ class Monitor(BaseModel):
 
     id: str = Field(default_factory=_new_id)
     conn_id: str = Field(description="Connection this monitor runs against")
+    schema_name: str = ""
     name: str = Field(description="Human-readable label, e.g. 'Revenue drop alert'")
     metric_name: Optional[str] = Field(
         default=None,

@@ -23806,6 +23806,11 @@ export interface components {
              */
             reanchor_window: boolean;
             /**
+             * Schema Name
+             * @default
+             */
+            schema_name: string;
+            /**
              * Sigma Threshold
              * @default 2.5
              */
@@ -28216,6 +28221,8 @@ export interface components {
             name?: string | null;
             /** Notification Channel */
             notification_channel?: string | null;
+            /** Schema Name */
+            schema_name?: string | null;
             /** Sigma Threshold */
             sigma_threshold?: number | null;
             /** Threshold Direction */

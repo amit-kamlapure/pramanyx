@@ -171,6 +171,7 @@ def upsert_monitor(monitor: Monitor) -> Monitor:
     # Persist post-schema fields in the `extra` JSON blob (no column migration). A field left out of it is never
     # saved: `grace_period_hours` was, and every monitor read back the 4-hour default whatever a person set.
     params["extra"] = json.dumps({"reanchor_window": monitor.reanchor_window,
+                                  "schema_name": monitor.schema_name,
                                   "grace_period_hours": monitor.grace_period_hours,
                                   "paused_reason": monitor.paused_reason,
                                   "source_stopped_at": monitor.source_stopped_at})

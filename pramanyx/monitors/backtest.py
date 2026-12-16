@@ -76,9 +76,8 @@ def series_sql_for(monitor: Monitor, *, since: date) -> tuple[str, str]:
         from pramanyx.monitors.sentinel import daily_series_sql
         from pramanyx.semantic.metrics import get_metric
         from pramanyx.settling.sampler import time_tables
-        metric = get_metric(name, connection_id=monitor.conn_id)
-        if metric is None:
-            metric = get_metric(name)
+        metric = get_metric(name, connection_id=monitor.conn_id, schema_name=monitor.schema_name or None,
+                            require_unambiguous=True)
         if metric is None or not metric.tables:
             return "", f"metric {name!r} is not registered on this connection"
         if (metric.sql or "").strip().lower().startswith("select"):

@@ -836,17 +836,28 @@ def approved_dependency(name: str, connection_id: str, schema_name: str | None):
     return matches[0]
 
 
+def scheduled_dataset(schema_name):
+    """Scheduled steps pass one dataset to the connector, never a search path."""
+    schema = str(schema_name or "").strip()
+    if schema and schema != ALL_DATASETS and not re.fullmatch(r"[\w][\w-]*", schema):
+        raise ValueError("Select one named dataset for the scheduled metric.")
+    return schema or None
+
+
 def get_metric(name: str, path: Path | None = None,
                connection_id: str | None = None,
-               schema_name: str | None = None) -> MetricDefinition | None:
+               schema_name: str | None = None, *, require_unambiguous: bool = False) -> MetricDefinition | None:
     rows = _load_raw(path)
     if connection_id is not None:
         # Own, folded, then global — the same order list_metrics resolves, so the one
         # metric a caller asks for by name is the one the list would have shown.
-        for m in _scoped_rows(rows, connection_id, schema_name):
-            if m.get("name") == name:
-                return MetricDefinition(**m)
-        return None
+        matches = [m for m in _scoped_rows(rows, connection_id, schema_name) if m.get("name") == name]
+        if require_unambiguous and len({home_schema(m).casefold() for m in matches}) > 1:
+            raise ValueError(f"Select a dataset for '{name}'.")
+        if require_unambiguous and matches and schema_name and schema_name != ALL_DATASETS:
+            if not same_dataset(home_schema(matches[0]), schema_name):
+                raise ValueError(f"Review '{name}'. Its selected dataset definition is unavailable.")
+        return MetricDefinition(**matches[0]) if matches else None
     for m in rows:
         if m.get("name") == name:
             return MetricDefinition(**m)

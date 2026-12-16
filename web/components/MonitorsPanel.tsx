@@ -43,6 +43,7 @@ import { EmptyState as SharedEmptyState } from "@/components/ui/empty-state";
 import { takeMonitorDraft } from "@/lib/query/monitorDraft";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { SelectField } from "@/components/ui/select";
+import { MetricDataset } from "@/components/metrics/MetricField";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Icon } from "@/components/ui/icon";
@@ -1042,13 +1043,15 @@ function MonitorForm({
         <Segmented label="Metric source" value={metricSource} onChange={setMetricSource} style={{ marginBottom: 8, alignSelf: "flex-start" }}
           options={[{ value: "catalog", label: "From catalog" }, { value: "sql", label: "Custom SQL" }]} />
         {metricSource === "catalog" ? (
-          <SelectField value={form.metric_name ?? ""} onChange={e => setField("metric_name", e.target.value as any)} style={{ width: "100%" }}>
+          <><SelectField value={form.metric_name ?? ""} onChange={e => { setField("metric_name", e.target.value); setField("schema_name", ""); }} style={{ width: "100%" }}>
             <option value="">Select a metric…</option>
             {keptWords && <option value={form.metric_name ?? ""}>{keptWords}</option>}
-            {withUniqueKeys(offered, m => m.name).map(([key, m]) => (
+            {withUniqueKeys(offered.filter((m, i) => offered.findIndex(row => row.name === m.name) === i), m => m.name).map(([key, m]) => (
               <option key={key} value={m.name}>{m.label || m.name}{m.status === "proposed" ? " — waiting for review" : m.status === "draft" ? " — draft" : ""}</option>
             ))}
           </SelectField>
+          <MetricDataset metrics={own} name={form.metric_name || ""} value={form.schema_name || ""}
+            onChange={v => setField("schema_name", v)} /></>
         ) : (
           <Textarea aria-label="Custom SQL"
             rows={3}

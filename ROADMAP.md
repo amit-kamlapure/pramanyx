@@ -133,6 +133,38 @@ orders and a half-open seven-day window. The ID identifies a calculation on live
 can produce new rows after ingestion. The ontology schema fingerprint does not pin a published ontology
 release. Generated SQL, arbitrary multi-step analyses and historical cards still need separate evidence.
 
+#### Explain the Difference and scheduled answers, 2026-12-16
+
+Open **Ask → Compare** or **Why this number → Explain the difference**. Pick two visible
+receipts. A plan ID identifies a calculation. A source version identifies the encrypted input
+projection used for replay. Both are needed to distinguish a changed calculation from new data.
+
+For eligible local DuckDB scalar metrics, the original answer and its replay inputs read the
+same materialized rows. The comparison runs all eight combinations of A and B definitions,
+filters (including date windows) and data in an isolated DuckDB instance. It must reproduce both
+saved answers. The three Shapley contributions average the marginal changes over six orders and
+sum to B minus A. They explain the calculation. Business causes require separate evidence.
+
+In the Revenue fixture, moving from paid net revenue of 90 USD to all gross revenue of 1,060 USD
+gave 45 from the definition, 900 from filters and 25 from data. All eight cases ran with the
+live file offline. Switching A and B reversed the three amounts.
+
+The local operator's last 64 distinct source versions are held encrypted in the ledger. Each
+projection includes eligible numeric, boolean and date columns and referenced text. Limits are
+10,000 source rows, 32 columns and 2 MB of serialized row content. Removing a connection purges
+its versions and saved comparison values. Hosted identity, unsupported queries, expired versions,
+incompatible schemas or a NULL counterfactual can leave only the recorded comparison available.
+
+**Related schedules and alerts** shows explicit metric steps, monitors and automations that
+reference those monitors. A schedule can be reviewed without modifying or dispatching it.
+In Agent Ops, choose the dataset on a governed metric step. Competing definitions require a
+selection. The run stores the plan and receipt IDs. Monitor definitions also retain their
+dataset. The schedule test runs the normal scheduler entry with a registered warehouse.
+
+Reproduce with `python -m pytest -q tests/unit/test_semantic_execution_plan.py tests/unit/test_counterfactual.py`.
+Still open are hosted warehouse versions, grouped and multi-source replay, dependencies discovered
+through free-text prompts or arbitrary SQL, and reconciliation with provider delivery receipts.
+
 #### Build in this order
 
 1. **Bind once.** Use the existing metric history and ontology releases to create a serializable

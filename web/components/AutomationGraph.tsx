@@ -662,6 +662,7 @@ function DesignStepNodeInner({ data, selected }: { data: DesignNodeData; selecte
               ) : data.kind === "metric_value" && field === "metric" ? (
                 // The governed metrics as you type, on the node too (2026-11-07): the step reads one by NAME.
                 <MetricField className="nodrag" connectionId={handlers?.connectionId} value={String(data.config[field] ?? "")}
+                  dataset={String(data.config.schema_name ?? "")} onDataset={v => handlers?.patch(data.alias, "schema_name", v)}
                   onChange={v => handlers?.patch(data.alias, field, v)} placeholder="a governed metric"
                   consequence="the step fails: it reads a governed metric by its name" style={{ width: "100%" }} />
               ) : (
@@ -1447,7 +1448,8 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
     setDraft(d => ({
       ...d,
       effects: d.effects.map((e, i) =>
-        aliasFor(e, i) === alias ? { ...e, config: { ...e.config, [field]: value } } : e),
+        aliasFor(e, i) === alias ? { ...e, config: { ...e.config, [field]: value,
+          ...(e.kind === "metric_value" && field === "metric" && e.config.metric !== value ? { schema_name: "" } : {}) } } : e),
     }), { key: `${alias}.${field}`, at: now });
   }, [setDraft]);
 

@@ -25,7 +25,9 @@ it("shows exact contributions and exposes the eight source combinations on deman
   }));
   const fetch = vi.fn().mockResolvedValueOnce(reply({ items: [a, b] })).mockResolvedValueOnce(reply({ items: [b] }))
     .mockResolvedValueOnce(reply({ left: a, right: b, rows: [], changes: [], note: "Both saved answers reproduced.",
-      attribution: { method: "Shapley", inputs, runs, effects: { definition: "30", filters: "0", data: "0" }, total: "30" } }));
+      attribution: { method: "Shapley", inputs, runs, effects: { definition: "30", filters: "0", data: "0" }, total: "30" },
+      impact: { items: [{ id: "1", kind: "automation", name: "Sales digest", edit: "?automation=1",
+        links: ["Choose a dataset"], state_words: "On", next_run: "2026-12-01T09:00:00Z" }], not_read: ["monitors"] } }));
   vi.stubGlobal("fetch", fetch);
   render(<AnswerComparison />);
   fireEvent.click(screen.getByText("Compare"));
@@ -36,6 +38,10 @@ it("shows exact contributions and exposes the eight source combinations on deman
   expect(screen.getByTitle("gross-version")).toBeInTheDocument();
   fireEvent.click(screen.getByText(/8 replays/));
   expect(screen.getByRole("table", { name: "Counterfactual replays" }).querySelectorAll("tbody tr")).toHaveLength(8);
+  fireEvent.click(screen.getByText(/Related schedules and alerts.*Incomplete/));
+  expect(screen.getByRole("link", { name: /Sales digest/ })).toHaveAttribute("href", "/?automation=1");
+  expect(screen.getByText(/Choose a dataset/)).toBeInTheDocument();
+  expect(screen.getByText(/Unavailable · monitors/)).toBeInTheDocument();
 });
 
 it("starts from a receipt, swaps direction, and replaces A without losing B", async () => {

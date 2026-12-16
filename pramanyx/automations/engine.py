@@ -397,14 +397,13 @@ def default_probe(cond: Condition, automation: Automation):
     fighting over one tick.
     """
     if cond.kind == "metric":
-        from pramanyx.db.connection import open_connection_for
-        from pramanyx.monitors.runner import check_monitor
+        from pramanyx.monitors.runner import check_monitor, monitor_connection
         from pramanyx.monitors.store import get_monitor
 
         monitor = get_monitor(cond.monitor_id)
         if monitor is None:
             raise ProbeUnavailable(f"metric condition names an unknown monitor: {cond.monitor_id}")
-        db = open_connection_for(monitor.conn_id)
+        db = monitor_connection(monitor)
         try:
             run = check_monitor(monitor, db, suppress=False)
         finally:
@@ -1701,8 +1700,7 @@ def _dispatch_monitor(effect: Effect, automation: Automation) -> EffectOutcome:
     keeping the anti-flap debounce — then ``append_alert`` when it fires. Same alert store, so the
     debounce state and the emitted ``monitor.alert`` event are byte-identical to the legacy path;
     the only thing that changed is which loop called it."""
-    from pramanyx.db.connection import open_connection_for
-    from pramanyx.monitors.runner import check_monitor, health_alert, outcome_words
+    from pramanyx.monitors.runner import check_monitor, health_alert, monitor_connection, outcome_words
     from pramanyx.monitors.store import append_alert, get_monitor
 
     monitor_id = str(effect.config.get("monitor_id", ""))
@@ -1710,7 +1708,7 @@ def _dispatch_monitor(effect: Effect, automation: Automation) -> EffectOutcome:
     if monitor is None or not monitor.enabled:
         return EffectOutcome(kind=effect.kind, target=monitor_id, status="skipped",
                              message="monitor missing or disabled")
-    db = open_connection_for(monitor.conn_id)
+    db = monitor_connection(monitor)
     try:
         run = check_monitor(monitor, db, suppress=True)   # suppress=True — preserve the debounce
     finally:
@@ -2113,11 +2111,12 @@ def _dispatch_metric_value(effect: Effect, automation: Automation) -> EffectOutc
     all — rather than one an LLM re-derived or an author typed into a config field. A
     chain that guards on `revenue.value` is guarding on Finance's revenue.
 
-    The value comes from `semantic.metrics.compute_value`, which is the ONE place that
-    knows how to turn a definition into a query. Before DS-12 there were two, they
-    disagreed, and — measured live — neither had ever run.
+    Use the interactive execution plan and receipt. Refuse a competing dataset
+    before any downstream step can consume the number.
     """
-    from pramanyx.semantic.metrics import compute_value, get_metric
+    from pramanyx.semantic.answer_comparison import record_metric
+    from pramanyx.semantic.execution_plan import read_statement
+    from pramanyx.semantic.metrics import MetricValue, get_metric, home_schema, scheduled_dataset
 
     name = effect.metric
     # SCOPED to the automation's connection, because a connection-scoped definition
@@ -2125,19 +2124,25 @@ def _dispatch_metric_value(effect: Effect, automation: Automation) -> EffectOutc
     # unscoped read here would compute the global "revenue" on a connection that has
     # deliberately redefined it — the exact class of silently-wrong number a governed
     # metric registry exists to prevent.
-    metric = get_metric(name, connection_id=automation.conn_id)
+    schema = str(effect.config.get("schema_name") or "").strip() or None
+    try:
+        metric = get_metric(name, connection_id=automation.conn_id, schema_name=schema, require_unambiguous=True)
+    except ValueError as exc:
+        return EffectOutcome(kind=effect.kind, target=name, status="dispatch_error", message=str(exc))
     if metric is None:
         return EffectOutcome(kind=effect.kind, target=name, status="dispatch_error",
                              message=f"unknown metric: {name}")
     try:
-        with _warehouse(automation) as db:
-            computed = compute_value(metric, db)
+        dataset = scheduled_dataset(home_schema(metric))
+        plan, rows = read_statement(metric, automation.conn_id, dataset)
+        computed = MetricValue(value=rows[0][0] if rows else None, sql=plan.sql)
+    except (RuntimeError, ValueError) as exc:
+        return EffectOutcome(kind=effect.kind, target=name, status="failed",
+                             message=f"{metric.label} could not be computed: {exc}")
     except KeyError:
         return EffectOutcome(kind=effect.kind, target=name, status="dispatch_error",
                              message=f"unknown connection: {automation.conn_id}")
-    if computed.error:
-        return EffectOutcome(kind=effect.kind, target=name, status="failed",
-                             message=f"{metric.label} could not be computed: {computed.error}")
+    receipt = record_metric({"semantic_plan": plan.explain(), "rows": rows}, "schedule", plan.snapshot)
     unit = metric.unit or ""
     shown = "no value" if computed.value is None else f"{computed.value:g}{unit}"
     return EffectOutcome(
@@ -2145,7 +2150,8 @@ def _dispatch_metric_value(effect: Effect, automation: Automation) -> EffectOutc
         message=f"{metric.label} = {shown}",
         # `value` may be None — a metric whose filters matched nothing has an answer,
         # and a guard reading it with `falsy` is the honest way to ask "did we get one".
-        data={"value": computed.value, "unit": unit, "label": metric.label})
+        data={"value": computed.value, "unit": unit, "label": metric.label, "schema": dataset,
+              "plan_id": plan.explain()["id"], "receipt_id": receipt["receipt_id"]})
 
 
 def _dispatch_trusted_query(effect: Effect, automation: Automation) -> EffectOutcome:

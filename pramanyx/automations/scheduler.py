@@ -318,8 +318,19 @@ def _run_one(automation) -> None:
     org = get_connection_org(automation.conn_id) or ""
 
     def _work():
-        with using_org(org):
-            retire_if_ended(automation, run_automation(automation))
+        from pramanyx.org.context import current_actor, reset_actor, set_actor
+        from pramanyx.security.authz import local_operator, require_identity_enabled
+        from pramanyx.workspace.context import workspace_scope
+        # A local tick needs the same object-policy reader as an interactive
+        # query. Never mint a person for a hosted service.
+        local = not current_actor() and not require_identity_enabled()
+        token = set_actor(local_operator()) if local else None
+        try:
+            with using_org(org), workspace_scope(getattr(automation, "workspace_id", "") or None):
+                retire_if_ended(automation, run_automation(automation))
+        finally:
+            if token is not None:
+                reset_actor(token)
 
     # Serverless: run the work INLINE, before the tick responds. The kernel path
     # only awaits the SUBMIT — the work itself becomes an asyncio task, and Vercel

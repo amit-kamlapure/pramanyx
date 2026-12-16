@@ -35,6 +35,17 @@ function Harness({ initial = "", onUnit }: { initial?: string; onUnit?: (u: stri
 beforeEach(() => { clearMetricCache(); getMetrics.mockClear(); });
 
 describe("MetricField", () => {
+  it("requests an explicit dataset for two scheduled definitions", async () => {
+    getMetrics.mockResolvedValueOnce(["finance", "staging"].map(home_schema => ({ ...LUX[1], home_schema })));
+    const choose = vi.fn();
+    render(<Theme><MetricField connectionId="warehouse" value="gmv" onChange={() => {}}
+      onDataset={choose} consequence="the step cannot run" /></Theme>);
+    const dataset = await screen.findByLabelText("Metric dataset");
+    expect(screen.getByRole("status")).toHaveTextContent("Choose a dataset");
+    fireEvent.keyDown(dataset, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "finance" }));
+    expect(choose).toHaveBeenCalledWith("finance");
+  });
   it("offers the connection's governed metrics by name, never a retired one", async () => {
     const { container } = render(<Harness />);
     await waitFor(() => expect(container.querySelectorAll("datalist option").length).toBe(2));

@@ -46,6 +46,15 @@ def _query(db, sql: str) -> list:
     return db.rows(sql, label="__monitor__", sql_dialect="duckdb", strict=True)
 
 
+def monitor_connection(monitor):
+    from pramanyx.db.connection import open_connection_for, open_connection_for_with_schema
+    from pramanyx.semantic.metrics import scheduled_dataset
+    schema = getattr(monitor, "schema_name", "")
+    if schema and schema != "*" and monitor.metric_name and not monitor.custom_sql:
+        return open_connection_for_with_schema(monitor.conn_id, scheduled_dataset(schema))
+    return open_connection_for(monitor.conn_id)
+
+
 def _metric_of(monitor: Monitor):
     """The approved definition a monitor names, or None.
 
@@ -56,7 +65,10 @@ def _metric_of(monitor: Monitor):
     ignored it."""
     try:
         from pramanyx.semantic.metrics import get_metric
-        return get_metric(monitor.metric_name, connection_id=monitor.conn_id or None)
+        return get_metric(monitor.metric_name, connection_id=monitor.conn_id or None,
+                          schema_name=monitor.schema_name or None, require_unambiguous=True)
+    except ValueError as exc:
+        raise QueryRefused(str(exc)) from exc
     except Exception:
         return None
 
@@ -489,8 +501,7 @@ def metric_target_of(monitor: Monitor):
     if monitor.warning_threshold is not None or monitor.critical_threshold is not None or not monitor.metric_name:
         return None
     try:
-        from pramanyx.semantic.metrics import get_metric
-        m = get_metric(monitor.metric_name, connection_id=monitor.conn_id)
+        m = _metric_of(monitor)
     except Exception as exc:  # noqa: BLE001 — unread, the monitor has no line to judge by, as before
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "a monitor's metric could not be read for its target", counter="monitors.metric_target",
