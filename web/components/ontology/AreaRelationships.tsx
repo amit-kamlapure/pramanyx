@@ -22,7 +22,7 @@ import { getProcesses, getTypeMap, type ProcessesAndRules, type TypeMap, type Ty
 /** One connection's entities in an Area, the links among them, the links that leave it, its processes. */
 export interface AreaPart {
   map: TypeMap;
-  leaving: { from: string; verb: string; to: string; toArea: string }[];
+  leaving: { from: string; verb: string; to: string; toArea: string; incoming?: boolean }[];
   processes: ProcessesAndRules["processes"];
 }
 
@@ -41,10 +41,12 @@ export function partOf(map: TypeMap, declared: ProcessesAndRules | null, areaOfT
   for (const l of folded.links) {
     const a = inside.has(l.from), b = inside.has(l.to);
     if (a === b) continue;
-    const [here, there] = a ? [l.from, l.to] : [l.to, l.from];
+    const there = a ? l.to : l.from;
     const far = byName.get(there);
-    const out = { from: byName.get(here)?.display_name ?? here, verb: (l.verb || l.business_name || "").replace(/_/g, " "),
-      to: far?.display_name ?? there, toArea: far ? areaOf(far)?.name ?? "no Area" : "no Area" };
+    // Keep the verb in the declared direction, even when the area contains its target.
+    const out = { from: byName.get(l.from)?.display_name ?? l.from, verb: (l.verb || l.business_name || "").replace(/_/g, " "),
+      to: byName.get(l.to)?.display_name ?? l.to, toArea: far ? areaOf(far)?.name ?? "no area" : "no area",
+      ...(!a ? { incoming: true } : {}) };
     const key = `${out.from}|${out.verb}|${out.to}`;
     if (!said.has(key)) { said.add(key); leaving.push(out); }      // one link said once, however many relationships carry it
   }
@@ -168,11 +170,13 @@ export function AreaRelationships({ area, connections, onOpenEntity }: {
   // the connections by their ids and names: a list built afresh on each render of the page is the same list
   const which = connections.map((c) => `${c.id}\t${c.name}`).join("\n");
   useEffect(() => {
+    let current = true;
     const list = which ? which.split("\n").map((l) => ({ id: l.split("\t")[0], name: l.split("\t")[1] ?? "" })) : [];
     for (const c of list) {
       Promise.all([getTypeMap(c.id), getProcesses(c.id).catch(() => null),
         readDiscoverItems({ kind: "table", connectionId: c.id, limit: 200 }), readAreas(c.id)])
         .then(([map, declared, tables, areas]) => {
+          if (!current) return;
           const names = new Map(areas.areas.map((a) => [a.id, a.name]));
           const placed = new Map<string, { id: string; name: string }>();
           for (const t of tables.items) {
@@ -180,8 +184,11 @@ export function AreaRelationships({ area, connections, onOpenEntity }: {
           }
           setParts((was) => ({ ...was, [c.id]: partOf(map, declared, placed, area) }));
         })
-        .catch((e) => setParts((was) => ({ ...was, [c.id]: { failed: e instanceof Error ? e.message : String(e) } })));
+        .catch((e) => {
+          if (current) setParts((was) => ({ ...was, [c.id]: { failed: e instanceof Error ? e.message : String(e) } }));
+        });
     }
+    return () => { current = false; };
   }, [area, which]);
   return (
     <div data-testid="area-relationships" style={{ display: "flex", flexDirection: "column", gap: 20, padding: "8px 16px 24px" }}>
@@ -192,18 +199,20 @@ export function AreaRelationships({ area, connections, onOpenEntity }: {
           <section key={c.id} style={{ display: "flex", flexDirection: "column", gap: 10 }} aria-label={`On ${c.name}`}>
             <span className="aug-fs-xs" style={MUTED}>{`On ${c.name}`}</span>
             {part === undefined ? <Loading what={`${c.name}'s entities`} />
+              : "failed" in part && part.failed.startsWith("No ontology is built for this scope")
+                ? <span className="aug-fs-sm" style={MUTED}>No ontology built yet.</span>
               : "failed" in part ? <span className="aug-fs-sm" style={{ color: "var(--red4)" }}>{`${c.name}'s entities could not be read: ${part.failed}`}</span>
               : (
                 <>
                   {part.map.object_types.length === 0
-                    ? <span className="aug-fs-sm" style={MUTED}>No entity of this connection has its table placed in this Area.</span>
+                    ? <span className="aug-fs-sm" style={MUTED}>No entities mapped to this area.</span>
                     : <Graph part={part} onOpen={(row) => onOpenEntity(row, c)} />}
                   {part.leaving.length > 0 && (
                     <section style={{ display: "flex", flexDirection: "column", gap: 3 }} aria-label="Links that leave the Area">
-                      <span className="aug-fs-xs" style={MUTED}>Links that leave the Area</span>
+                      <span className="aug-fs-xs" style={MUTED}>Cross-area relationships</span>
                       {part.leaving.map((l, i) => (
                         <span key={i} className="aug-fs-sm" style={{ color: "var(--t2)" }} data-testid="area-link-out">
-                          {`${l.from} ${l.verb} ${l.to}`}<span style={MUTED}>{` — in ${l.toArea}`}</span>
+                          {`${l.from} ${l.verb} ${l.to}`}<span style={MUTED}>{l.incoming ? ` · ${l.from} in ${l.toArea}` : ` — in ${l.toArea}`}</span>
                         </span>
                       ))}
                     </section>

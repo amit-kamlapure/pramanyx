@@ -160,6 +160,31 @@ def verify_refresh(page, screenshots):
     print("Northwind — verified frozen comparison and order-level totals")
 
 
+def verify_mobile(page, screenshots):
+    """Check the isolated Inventory area at phone width, then restore desktop."""
+    desktop = page.viewport_size
+    page.set_viewport_size({"width": 393, "height": 851})
+    page.get_by_role("button", name="Areas", exact=True).click()
+    atlas = page.get_by_test_id("area-map")
+    bubble = atlas.locator('[data-testid^="atlas-bubble-"]').filter(has_text="Inventory")
+    expect(bubble).to_be_in_viewport(ratio=1)
+    if screenshots:
+        page.screenshot(path=screenshots / "areas-mobile.png")
+    bubble.click()
+    expect(atlas.get_by_test_id("atlas-open-panel")).to_be_visible()
+    atlas.locator("button:visible").filter(has_text="Map").first.click()
+    expect(atlas.get_by_test_id("atlas-fan-centre")).to_be_in_viewport(ratio=1)
+    atlas.locator("button:visible").filter(has_text="Relationships").first.click()
+    expect(atlas.get_by_text("Product belongs to Supplier", exact=False)).to_be_visible(timeout=30000)
+    expect(atlas.get_by_text("Supplier belongs to Product", exact=False)).to_have_count(0)
+    if screenshots:
+        page.screenshot(path=screenshots / "relationships-mobile.png")
+    atlas.get_by_role("button", name="All areas").click()
+    page.set_viewport_size(desktop)
+    expect(atlas.get_by_label("The Areas at a glance")).to_be_visible()
+    print("Inventory — verified mobile navigation and incoming relationship direction")
+
+
 def verify_scope(page, url, screenshots, connection):
     """Use the refresh demo name to check both parts of the shared-prefix refusal."""
     page.goto(url.rstrip("/") + "/?" + urlencode({"tab": "chat", "conn": connection}))
@@ -180,6 +205,7 @@ if __name__ == "__main__":
     parser.add_argument("web_origin")
     parser.add_argument("--chromium")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--mobile", action="store_true", help=verify_mobile.__doc__)
     parser.add_argument("--refresh-demo", action="store_true", help=verify_refresh.__doc__)
     parser.add_argument("--northwind-id", help="Also ask about the separate refresh demo in Chat from this retail connection")
     args = parser.parse_args()
@@ -192,6 +218,8 @@ if __name__ == "__main__":
             page = browser.new_page(viewport={"width": 1440, "height": 950})
             verify(page, args.web_origin, args.screenshots)
             verify_filters(page, args.screenshots)
+            if args.mobile:
+                verify_mobile(page, args.screenshots)
             if args.refresh_demo:
                 verify_refresh(page, args.screenshots)
                 if args.northwind_id:
