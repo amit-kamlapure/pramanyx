@@ -78,8 +78,7 @@ def _read_schema(connection_id: str, *, canvas_id: Optional[str] = None,
         if scope.tables and not scope.is_full_schema:
             from pramanyx.tools.schema import get_schema_for_tables
             narrowed = get_schema_for_tables(schema, list(scope.tables))
-            if narrowed and narrowed.strip():
-                schema = narrowed
+            schema = narrowed or ""
     from pramanyx.ontology.security_sql import schema_as_read
     return schema_as_read(connection_id, schema)
 
@@ -142,7 +141,7 @@ def run_sql(connection_id: str, args: dict, *, emit: Optional[Emit] = None,
         result = execute_guarded(conn, sql, query_id="converse",
                                  metric_rules=rules_for_statement(
                                      connection_id, user_question,
-                                     dialect=getattr(conn, "dialect", "") or "duckdb"))
+                                     dialect=getattr(conn, "dialect", "") or "duckdb", schema_name=schema_scope))
         # The battery's fan-out detector rides `preflight_harden`, which needs a rendered
         # schema this door never passed — so a join that over-counts ran here with no
         # receipt and no caveat (measured 2026-09-11: 2.4× totals, silently). Flagged, not
@@ -424,13 +423,17 @@ def masking_receipt(result: Any) -> Optional[dict]:
 
 def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: Any,
                               guard_receipts: list, *, user_question: str = "",
-                              canvas_id: Optional[str] = None, body: str = "converse.run_sql") -> None:
+                              canvas_id: Optional[str] = None, body: str = "converse.run_sql",
+                              source_snapshot: dict | None = None) -> None:
     """The core's own frame shapes (`emit("sql"|"columns"|"rows"|"receipt_id"|"done")`),
     re-issued for a primitive `run_sql` answer (and a `query_metric` read, `agent/metric_tools.py`), plus its Trust Receipt. Best-effort:
     a receipt failure never fails the query the model already has."""
     emit("sql", {"sql": sql})
     emit("columns", {"columns": list(result.columns or []), "doors": list(getattr(result, "doors", None) or [])})
     emit("rows", {"rows": list(result.rows or [])[:10000]})
+    plan = next((r["semantic_plan"] for r in guard_receipts if isinstance(r, dict) and r.get("semantic_plan")), None)
+    if plan:
+        emit("guard_receipt", {"guard": "semantic_plan", "action": "passed", "detail": plan["why"], "semantic_plan": plan})
     try:
         import uuid
 
@@ -440,10 +443,14 @@ def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: A
                    f"guard:{r.get('guard', '?')}", str(r.get("detail") or ""))
                   for r in guard_receipts if isinstance(r, dict) and r.get("guard")]
         extra: dict = {"row_count": int(result.row_count or 0), "body": body}
+        if plan:
+            extra["semantic_plan"] = plan
         written = write_answer_receipt(
             kind="chat_answer", natural_key=f"chat:{connection_id}:{inv_id}",
             question=user_question or "", sqls=[sql], headline=user_question or sql,
             schema="", connection_id=connection_id, canvas_id=canvas_id or "",
+            schema_name=plan["schema"] if plan else None,
+            surface="agent", result_rows=result.rows, source_snapshot=source_snapshot,
             guard_edges=guards,
             payload_extra=extra,
         )
@@ -550,7 +557,7 @@ def _receipt_dict(receipt: Any) -> dict:
             if hasattr(receipt, k)}
 
 
-def metric_kept(question: str, person_said: str, connection_id: str) -> str:
+def metric_kept(question: str, person_said: str, connection_id: str, schema_scope=None) -> str:
     """The question the pipeline answers: the conversation's wording, unless the person named an approved metric that
     the wording no longer names — then the person's own words, so the governed definition answers what they asked
     (2026-11-26: theLook's "Order Fulfilment: placed to shipped", a share, was handed on as "average dispatch lag" and
@@ -560,10 +567,10 @@ def metric_kept(question: str, person_said: str, connection_id: str) -> str:
         return question
     try:
         from pramanyx.semantic.metrics import metrics_named_in
-        theirs = {m.name for m in metrics_named_in(said, connection_id) if getattr(m, "status", "") == "approved"}
+        theirs = {m.name for m in metrics_named_in(said, connection_id, schema_scope) if getattr(m, "status", "") == "approved"}
         if not theirs:
             return question
-        kept = {m.name for m in metrics_named_in(question, connection_id)}
+        kept = {m.name for m in metrics_named_in(question, connection_id, schema_scope)}
     except Exception as exc:  # noqa: BLE001 — unread, the conversation's wording stands
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "answer_question: the metrics named could not be read", counter="converse.metric_kept")
@@ -609,7 +616,7 @@ def answer_question(connection_id: str, args: dict, *, emit: Optional[Emit] = No
     question = str(args.get("question") or "").strip()
     if not question:
         return {"error": "no question supplied"}
-    question = metric_kept(question, user_question, connection_id)
+    question = metric_kept(question, user_question, connection_id, schema_scope)
     # A follow-up is answered with the conversation's last turns: their SQL, filters and rows. The conversation's own
     # rewording lost them — "What share of fiscal year 2025 GMV came from the largest of those regions?" after "How
     # many VIP customers are there in each customer region?" dropped the VIP filter and re-ranked the regions by GMV at
@@ -1407,7 +1414,7 @@ TOOLS_UNNAMED = (
     "tool that said so). A setting is named as the screen names it, never by its field (\"line width\", not lineWidth).")
 
 
-def governed_metric_note(question: str, connection_id: str) -> str:
+def governed_metric_note(question: str, connection_id: str, schema_scope=None) -> str:
     """What is true when the question names an approved metric: it is
     governed, it exists in this data, and `answer_question` starts from its definition as the platform compiles it — the
     path measured here. Stated, not scripted (this prompt's rule). "" otherwise. LuxExperience's context evals,
@@ -1415,7 +1422,7 @@ def governed_metric_note(question: str, connection_id: str) -> str:
     its own SQL, never reaching the definition."""
     try:
         from pramanyx.semantic.metrics import metrics_named_in
-        named = [m for m in metrics_named_in(question, connection_id) if getattr(m, "status", "") == "approved"]
+        named = [m for m in metrics_named_in(question, connection_id, schema_scope) if getattr(m, "status", "") == "approved"]
     except Exception as exc:  # noqa: BLE001 — unread, nothing is stated
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "converse: the governed metrics named could not be read", counter="converse.metric_note")
@@ -1472,7 +1479,7 @@ def converse_system_prompt(connection_id: str, extra: Optional[str] = None,
     from pramanyx.settling import settling_answer
     settling_note = settling_answer(connection_id).for_agents()
     sql_note = _engine_and_clock(connection_id)
-    metric_note = governed_metric_note(question, connection_id) if question else ""
+    metric_note = governed_metric_note(question, connection_id, schema_scope) if question else ""
     # What the platform knows that bears on the question — the ONE builder every answer path calls (the plan of record,
     # 2026-11-27): instructions (the connection's and the canvas's), the person's memory, the declared frame, synonyms,
     # the Briefing, earlier work, playbook items, trusted queries, corrections, Definitions, documents, earlier answers.

@@ -224,13 +224,13 @@ def _not_a_sentence(headline: str) -> bool:
     return not re.search(r"\d", body) or bool(_LABEL_FIGURE_RE.fullmatch(body))
 
 
-def _with_declared_filters(sql: str, connection_id: str, question: str, db) -> str:
+def _with_declared_filters(sql: str, connection_id: str, question: str, db, schema_name=None) -> str:
     """``sql`` with the declared filters of the metrics the question names put on (`enforce_metric_filters`), when the
     result still dry-runs; else as it was."""
     try:
         from pramanyx.semantic.enforcement import rules_for_statement
         from pramanyx.sql.metric_filter_guard import enforce_metric_filters
-        rules = rules_for_statement(connection_id, question, dialect=db.dialect)
+        rules = rules_for_statement(connection_id, question, dialect=db.dialect, schema_name=schema_name)
         if not rules:
             return sql
         rewritten, applied = enforce_metric_filters(sql, rules, dialect=db.dialect)
@@ -492,7 +492,9 @@ CORRECTION_STATE_SAID = {
 
 def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                           sqls: list[str], headline: str, schema: str,
-                          connection_id: str, canvas_id: str = "",
+                          connection_id: str, canvas_id: str = "", schema_name: Optional[str] = None,
+                          surface: str = "", result_rows: list | None = None,
+                          source_snapshot: dict | None = None,
                           guard_edges: list | None = None,
                           payload_extra: dict | None = None,
                           deep_findings: list | None = None) -> dict:
@@ -548,7 +550,8 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
             # Keep every surviving grain for enforcement: a query matches one grain,
             # so collapsing first would mislabel a correct answer as drift.
             # check_metric_enforcement collapses its own verdicts to one-per-name.
-            cms = filter_metrics_to_schema(list_metrics(), schema, dedupe=False)
+            visible = list_metrics(connection_id=connection_id, schema_name=schema_name)
+            cms = filter_metrics_to_schema(visible, schema, dedupe=False)
             _av_seen: set[str] = set()
             for m in cms:
                 if m.name in _av_seen:  # one "available" badge per metric name
@@ -697,6 +700,7 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
             _agent = answer_stamp(current_agent())
         except Exception:
             _agent = None
+        from pramanyx.semantic.answer_comparison import attribution, capture
         _receipt_id = Ledger.default().artifact_write(
             kind, natural_key,
             {"question": question, "headline": headline or question,
@@ -711,9 +715,10 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
              **({"activations": _activations} if _activations else {}),
              **({"given": _given_summary(_given)} if _given else {}),
              **({"path": _path} if (_path := _answer_path()) else {}),
-             **(payload_extra or {})},
+             **(payload_extra or {}), **attribution(_agent, canvas_id, surface)},
             conn_id=connection_id, canvas_id=canvas_id or None, lineage=lineage,
         )
+        capture(_receipt_id, (payload_extra or {}).get("semantic_plan"), result_rows, source_snapshot)
         # A1 — each thing picked for this question, and each governed metric its SQL used, is used in one more answer
         # (Discover's "used in N answers"): counted once the answer stands on a receipt, never for one that failed.
         try:
@@ -2157,6 +2162,15 @@ def _execute_chat_sql(db, sql: str, *, label: str = "chat"):
     refused = catalog_refusal(sql, getattr(db, "dialect", None), label)
     if refused is not None:
         return refused
+    from pramanyx.sql.authored_text import placeholder_columns
+    placeholders = placeholder_columns(sql, getattr(db, "dialect", None))
+    if placeholders:
+        from pramanyx.control_plane.contracts.execution import QueryResult
+        return QueryResult(
+            hypothesis_id=label, sql=sql, columns=[], rows=[], row_count=0,
+            error=("The SQL supplied a constant NULL for " + ", ".join(placeholders)
+                   + ". No value was measured. Calculate it from source columns at the correct grain "
+                     "or explain which input is missing."))
     attrs: dict = {"sql": sql, "query_id": label}
     with telemetry.mlflow_tool_span("sql.execute", attrs):
         result = db.execute(label, sql)
@@ -2314,7 +2328,6 @@ def _note_unanswered(connection_id: str, schema: Optional[str], sql: str, signal
                  conn_id=connection_id or None)
 
 
-@held_to_its_canvas
 def _timed(core):
     """The answer's time (`agent/deadline`) around one call of the answer core: started as it begins, and always reset
     as it ends — a caller that runs the core in its own thread (the conversation's tool, a test) must not carry a spent
@@ -2333,6 +2346,7 @@ def _timed(core):
     return run
 
 
+@held_to_its_canvas
 @_timed
 def _answer_core(
     question: str,
@@ -2564,22 +2578,14 @@ def _answer_core(
         # Restrict the schema to the canvas's scoped tables. Table-list scopes on
         # multi-dataset connections have schema_name=None, so the schema_name
         # override doesn't constrain anything — filter explicitly, mirroring the
-        # Deep Analysis path's build_canvas_schema_context. Falls back to the full
-        # schema if filtering yields nothing.
+        # Deep Analysis path's build_canvas_schema_context.
         if canvas_scope_tables and not canvas_scope_full:
-            if (_es.schema_context or "").strip():
-                # Fresh canvas schema (live introspection — same source Deep uses).
-                # Filtering the conn-keyed cached string instead silently dropped any
-                # canvas table the stale snapshot didn't know about yet.
-                schema = _es.schema_context
-            else:
-                try:
-                    from pramanyx.tools.schema import get_schema_for_tables
-                    _scoped = get_schema_for_tables(schema, canvas_scope_tables)
-                    if _scoped and _scoped.strip():
-                        schema = _scoped
-                except Exception:
-                    logger.warning("Canvas table-scope filter failed; using full schema", exc_info=True)
+            from pramanyx.tools.schema import get_schema_for_tables, parse_schema_tables
+            schema = _es.schema_context or get_schema_for_tables(schema, canvas_scope_tables)
+            if not parse_schema_tables(schema):
+                message = "The selected tables are unavailable. Refresh the canvas or check its sources."
+                emit("error", {"message": message, "error": message, "retryable": False})
+                return _AnswerCoreResult(outcome="not_found", error=message)
 
         # Arc ED, ED-1 — read as the reader may read it while the ontology's declarations apply to the request: a
         # policied table's row count, sample values and value lists and a masked column's values are withheld, and
@@ -2890,6 +2896,30 @@ def _answer_core(
             tolerate(exc, "ground-first resolution is best-effort; answering without it",
                      counter="chat.resolve")
 
+        def outside_canvas(sql: str):
+            # Reject before model handoff, cached answers or evaluation framing.
+            # The database door independently holds the final executed statement.
+            hold = _es.held()
+            if not hold or not sql or not hold.outside(sql, db.dialect, canvas_scope_eff_schema):
+                return None
+            allowed = ", ".join(hold.tables[:8]) if hold.tables else hold.schema
+            if len(hold.tables) > 8:
+                allowed += f" and {len(hold.tables) - 8} more"
+            message = f"That question needs data outside this canvas. Available here — {allowed}."
+            emit("mode", {"query_mode": "final_text"})
+            _receipt({"guard": "canvas_scope", "action": "refused", "detail": message})
+            emit("headline", {"headline": message})
+            emit("done", {})
+            if not frame_only:
+                try:
+                    save_chat_turn(question=_persist_q, connection_id=connection_id, headline=message,
+                                   sql="", session_id=session_id, columns=[], rows=[], chart_type="none",
+                                   tables_used=[], intent="", approach=[], canvas_id=canvas_id)
+                except Exception:
+                    logger.warning("Could not save canvas scope refusal", exc_info=True)
+            return _AnswerCoreResult(outcome="abstained", mode="final_text", headline=message,
+                                     guard_receipts=receipts)
+
         # Honest abstention: a clear filter entity isn't in the data → say so with
         # what IS present, instead of running an empty filter and narrating around
         # the emptiness (the "Mytheresa isn't a franchise here" case). But NEVER dead-end a
@@ -2943,6 +2973,8 @@ def _answer_core(
                     if _reading is not None:
                         break
             if _reading is not None:
+                if refused := outside_canvas(_reading.sql):
+                    return refused
                 _governed = _reading.reference
                 emit("structured", _reading.event())
                 # its repairs and its check read the tables it reads and the ones its words name, not the warehouse
@@ -3023,16 +3055,16 @@ def _answer_core(
         # resort — SQL from the tables of the entities the question names (or, naming none, the few its words are most
         # about), with the definitions it names, the verified queries and corrections that match, and nothing more.
         _sql_system, _sql_request = None, ""
+        from pramanyx.tools.schema import measurement_context
         if _reading is None and not (_typed is not None and _typed.compiled):
             from pramanyx.agent.prompts import last_resort_sql_system as _last_resort_system
-            from pramanyx.tools.schema import table_blocks as _table_blocks_lr
             _lr_tables = list(_typed.tables) if _typed is not None and _typed.tables else []
             if not _lr_tables:
                 from pramanyx.tools.schema import parse_schema_tables as _pst
                 from pramanyx.tools.schema_linker import tables_most_about as _most_about
                 _lr_tables = _most_about(question, _full_schema, list(_pst(_full_schema).keys()), 3,
                                          connection_id=connection_id)
-            _lr_schema = _table_blocks_lr(_full_schema, _lr_tables)
+            _lr_schema = measurement_context(_full_schema, _lr_tables)
             _repair_schema = _lr_schema or _repair_schema
             _sql_system = _last_resort_system()
             _sql_request = "\n\n".join(x for x in (
@@ -3050,13 +3082,13 @@ def _answer_core(
             # partial: the platform's statement, the words it does not cover, the tables it reads and the ones those
             # words name — with the clock and the dialect. Not the warehouse.
             from pramanyx.agent.prompts import completing_sql_system as _completing_system
-            from pramanyx.tools.schema import table_blocks as _tables_schema
             _read_tables = _reading_tables(_reading, _full_schema)
+            _read_context = measurement_context(_full_schema, _read_tables)
+            _repair_schema = _read_context or _repair_schema
             _sql_system = _completing_system()
             _sql_request = "\n\n".join(x for x in (
                 _clock_block(settle_days=_learned_settle(connection_id)), _dialect_block,
-                _reading.request(question, schema_tables=_tables_schema(_full_schema, _read_tables)
-                                 if _read_tables else ""),
+                _reading.request(question, schema_tables=_read_context),
                 (_xblk or "").strip(),
                 history_section.strip()) if x)
         # A correction about this question and a statement the platform compiled: the writer is handed both, and
@@ -3068,8 +3100,9 @@ def _answer_core(
         if _correcting:
             from pramanyx.agent.prompts import correcting_sql_system as _correcting_system
             from pramanyx.feedback.priors import correction_request as _correction_request
-            from pramanyx.tools.schema import table_blocks as _tables_schema_c
             _c_tables = _reading_tables(_reading if _reading is not None else _SqlOnly(_statement), _full_schema)
+            _correction_context = measurement_context(_full_schema, _c_tables)
+            _repair_schema = _correction_context or _repair_schema
             _c_caption = (_reading.caption if _reading is not None else _typed.caption) or "the question"
             _c_left = list(getattr(_reading, "leftover", None) or []) if _reading is not None else []
             _sql_system = _correcting_system()
@@ -3079,7 +3112,7 @@ def _answer_core(
                  + _c_caption + ".\n" + _statement.strip()),
                 ("THE QUESTION ALSO ASKS (words the statement does not cover yet): " + ", ".join(_c_left)) if _c_left else "",
                 _correction_request(_corr),
-                ("TABLES (the ones the statement reads):\n" + _tables_schema_c(_full_schema, _c_tables)) if _c_tables else "",
+                ("AVAILABLE TABLES:\n" + _correction_context) if _correction_context else "",
                 f"QUESTION: {question}") if x)
         import queue as _hq_mod
         import threading as _hthreading
@@ -3553,6 +3586,8 @@ def _answer_core(
             except Exception as _e:
                 logger.debug("chat filter value-domain guard is best-effort; skipped: %s", _e)
 
+        if refused := outside_canvas(final_sql):
+            return refused
         _checkpoint()   # before the user-facing execute — the query is not free either
         if frame_only:
             # AO-1c — the agent evaluation stops HERE: the statement is what the production
@@ -3576,7 +3611,8 @@ def _answer_core(
         try:
             from pramanyx.semantic.enforcement import rules_for_statement
             from pramanyx.sql.metric_filter_guard import enforce_metric_filters
-            _rules = rules_for_statement(connection_id, _persist_q or question, dialect=db.dialect)
+            _rules = rules_for_statement(connection_id, _persist_q or question, dialect=db.dialect,
+                                         schema_name=canvas_scope_eff_schema)
             if _rules:
                 _checked.append("declared-filter")
                 _rw, _applied = enforce_metric_filters(final_sql, _rules, dialect=db.dialect)
@@ -3636,7 +3672,7 @@ def _answer_core(
             try:
                 from pramanyx.semantic.enforcement import warned_form_said, warned_forms
                 from pramanyx.semantic.metrics import metrics_named_in
-                _named_m = metrics_named_in(_persist_q or question, connection_id)
+                _named_m = metrics_named_in(_persist_q or question, connection_id, canvas_scope_eff_schema)
                 _warned = [m for m in _named_m if getattr(m, "wrong_usage_examples", None)]
 
                 def _warned_forms(statement: str) -> list:
@@ -3672,7 +3708,9 @@ def _answer_core(
         from pramanyx.ontology.actions import expand_for as _expand_actions
         final_sql, _action_notes = _expand_actions(final_sql, connection_id)
         emit("sql", {"sql": final_sql})
-        result = _execute_chat_sql(db, final_sql)
+        from pramanyx.db.metric_snapshot import pin
+        with pin(getattr(_governed, "semantic_plan", None) if _platform_ran else None) as _snapshot:
+            result = _execute_chat_sql(db, final_sql)
 
         from pramanyx.agent.investigate import _zero_row_suspicious
         _chat_zero_diag = None
@@ -3821,7 +3859,8 @@ def _answer_core(
                 if fix.ok:
                     # a repair keeps the declared filters too: the statement it rewrote had them put on before it ran,
                     # and a repair took the approved AOV's filter off it (theLook, 2026-11-30)
-                    fix.sql = _with_declared_filters(fix.sql, connection_id, _persist_q or question, db)
+                    fix.sql = _with_declared_filters(fix.sql, connection_id, _persist_q or question, db,
+                                                     canvas_scope_eff_schema)
                     retry = _execute_chat_sql(db, fix.sql)
                     # PENDING item 18 — a repair asked for by a check is adopted only once that
                     # check no longer fires on it; running cleanly was all this used to ask.
@@ -4209,6 +4248,12 @@ def _answer_core(
         if _units:
             answer.chart_config = {**(answer.chart_config or {}), "column_units": _units}
         # `doors` rides the frame that says the statement ran (GM-3); the web reads `columns` alone from it.
+        _plan = getattr(_governed, "semantic_plan", None)
+        if _plan and (_plan.sql != final_sql or result.error or not _platform_ran or not _plan.matches(result)):
+            _plan = None
+            _rcpt["governed"] = False
+        if _plan:
+            _receipt(_plan.receipt())
         emit("columns", {"columns": result.columns, "doors": list(result.doors or [])})
         emit("rows", {"rows": result.rows[:10000]})
         _grounded_headline = sign_money(_apply_currency(written_figures(_as_read(
@@ -4269,6 +4314,8 @@ def _answer_core(
         # metrics available for this connection, trusted queries used).
         if _chat_inv_id and final_sql:
             _guards = []
+            if _plan:
+                _guards.append(("validated_by", "guard:semantic_plan", _plan.explain()["why"]))
             if _rcpt["compiled"]:
                 _guards.append(("validated_by", "guard:semantic_compiler", "SQL synthesized deterministically from a typed intent"))
             if _rcpt.get("governed"):
@@ -4321,9 +4368,11 @@ def _answer_core(
                 kind="chat_answer", natural_key=f"chat:{connection_id}:{_chat_inv_id}",
                 question=question, sqls=[final_sql], headline=_grounded_headline or question,
                 schema=schema, connection_id=connection_id, canvas_id=canvas_id,
-                guard_edges=_guards,
+                schema_name=canvas_scope_eff_schema, guard_edges=_guards,
+                surface=surface, result_rows=result.rows, source_snapshot=_snapshot if _plan else None,
                 payload_extra={**answer_chart_payload(
                     answer.chart_type, answer.chart_config, len(result.rows), _cx.tier),
+                    **({"semantic_plan": _plan.explain()} if _plan else {}),
                     **({"tried": _tried} if _tried else {}),
                     **({"corrections": _corr_out} if _corr_out else {}),
                     # what the result says about itself (a guard that could not check, provisional days, a warned form)
@@ -4384,10 +4433,10 @@ def _answer_core(
                     "Given a user question, the SQL that answered it, and its results (all of them, or the first "
                     "rows of a longer result, as the results line says): "
                     "(1) " + _TITLE_CLAUSE + " "
-                    "(2) produce a tight analytical narrative (2-3 sentences) that FOLLOWS THE HEADLINE without "
+                    "(2) add one useful comparison in at most two short sentences after the headline without "
                     "restating it, wraps each decisive number in **double asterisks** for bold (e.g. **$2,112**, **+18%**), "
-                    "names any genuine anomaly (unexpected value, spike, drop, outlier) in plain words, and "
-                    "states the overall trend and your confidence. Start with the finding — no preamble, no "
+                    "and mention a trend only for changes over time. Do not list every row, claim confidence, "
+                    "or infer anomalies from sorted categories. Start with the finding — no preamble, no "
                     "hedging, no 'the data shows' scaffolding. Use ONLY numbers present in the results; never "
                     "invent values, and bold never licenses invented precision." + _ts_clause + " "
                     "Then (3) " + _FOLLOWUP_CLAUSE
@@ -4969,6 +5018,8 @@ async def _stream_converse(
                 if _frame_payload.get("inv_id"):
                     turn["inv_id"] = _frame_payload["inv_id"]
                     turn["has_receipt"] = bool(_frame_payload.get("has_receipt"))
+                    if turn["results"]:
+                        turn["results"][-1]["identity"] = (turn["inv_id"], turn["has_receipt"])
                 return
             if _frame_type == "followups":
                 # A tool's next questions are about ITS question, so they are not streamed as they come; the last
@@ -4983,7 +5034,9 @@ async def _stream_converse(
             if _frame_type == "sql":
                 turn["sql"] = True
                 turn["results"].append({"sql": _frame_payload})
-            if _frame_type in ("columns", "rows", "chart_type") and turn["results"]:
+            if (_frame_type == "guard_receipt" and _frame_payload.get("semantic_plan") and turn["results"]):
+                turn["results"][-1]["plan_receipt"] = _frame_payload
+            if _frame_type in ("columns", "rows", "chart_type", "receipt_id") and turn["results"]:
                 turn["results"][-1][_frame_type] = _frame_payload
             if _frame_type == "rows":
                 turn["rows"].extend(_frame_payload.get("rows") or [])
@@ -5216,7 +5269,13 @@ async def _stream_converse(
         _shown = answering_result(answer, [{"rows": (r.get("rows") or {}).get("rows") or []} for r in turn["results"]])
         if 0 <= _shown < len(turn["results"]) - 1:
             _was = turn["results"][_shown]
+            if "identity" in _was:
+                turn["inv_id"], turn["has_receipt"] = _was["identity"]
             emit("sql", _was["sql"])
+            if "plan_receipt" in _was:
+                emit("guard_receipt", _was["plan_receipt"])
+            if "receipt_id" in _was:
+                emit("receipt_id", _was["receipt_id"])
             if "columns" in _was:
                 emit("columns", _was["columns"])
             if "rows" in _was:
@@ -5709,8 +5768,9 @@ def _resolve_conn(req) -> str:
     if req.canvas_id:
         from pramanyx.canvas.store import resolve_connection_id
         resolved = resolve_connection_id(req.canvas_id)
-        if resolved:
-            conn_id = resolved
+        if not resolved:
+            raise HTTPException(404, "Canvas unavailable. Reopen it before asking a question.")
+        conn_id = resolved
     return conn_id
 
 
@@ -6142,14 +6202,15 @@ def _property_words(entities) -> set[str]:
     return {w for e in entities or [] for prop in (getattr(e, "properties", None) or {}) for w in _w(prop)}
 
 
-def _read_completely(req, conn_id: str) -> bool:
+def _read_completely(req, conn_id: str, *, require_plan: bool = False) -> bool:
     """Whether a plain question is read into the platform's structure (`agent/structured_reading`) well enough for the
     core: completely, or with at most a few words left for its model to add and none of them asking why, what changed
-    or how two things compare. Plain: asked on nothing on screen, by no agent, not to keep going, not a follow-up of the
+    or how two things compare. An active agent can take this path only for a complete governed plan.
+    Plain: asked on nothing on screen, not to keep going, not a follow-up of the
     turn before — those are the conversation's to serve. Never raises: a question it cannot read is the conversation's,
     as before. (2026-11-30: a partial reading sent to the conversation cost its loop seven steps of ~17,500 characters
     and the core twice — 155,000 characters for one figure.)"""
-    if (getattr(req, "focus", None) is not None or req.agent_id or req.keep_going or req.insight_id or req.seed_sql
+    if (getattr(req, "focus", None) is not None or req.keep_going or req.insight_id or req.seed_sql
             or req.mode or (req.purpose or "") not in ("", "ask_again") or _sheet_ref(req)):
         return False
     try:
@@ -6158,7 +6219,18 @@ def _read_completely(req, conn_id: str) -> bool:
             return False
         from pramanyx.agent.grounding import dialect_of
         from pramanyx.agent.structured_reading import read
+        if require_plan:
+            from pramanyx.semantic.metrics import metrics_named_in
+            if not any(m.status == "approved" for m in metrics_named_in(req.question, conn_id, req.schema_name)):
+                return False
         r = read(req.question, conn_id, schema_scope=req.schema_name, dialect=dialect_of(conn_id))
+        if require_plan and not (r and r.complete and getattr(r.reference, "semantic_plan", None)):
+            return False
+        if req.agent_id:
+            from pramanyx.custom_agents.context import current_agent
+            agent = current_agent()
+            return bool(agent and agent.id == req.agent_id and r and r.complete
+                        and getattr(r.reference, "semantic_plan", None))
         if r is None:
             # not read, but about something the catalog holds and asking for a figure, not why: the core asks it as one
             # typed query (`agent/typed_query`) — the conversation's loop re-sent its ~14,000-character prompt at every
@@ -6750,6 +6822,8 @@ async def _stream_documents_answer(req: "AskRequest", conn_id: str, found: dict)
             lambda: _write_answer_receipt(
                 kind="chat_answer", natural_key=f"chat:{conn_id}:{inv}", question=req.question, sqls=[],
                 headline=answer, schema="", connection_id=conn_id, canvas_id=req.canvas_id or "",
+                schema_name=req.schema_name,
+                surface=req.surface,
                 guard_edges=[("document_cited", f"document:{d}", n or None) for d, n in cited.items() if d],
                 payload_extra={"answered_from": "documents"}))
         if written.get("receipt_id"):
@@ -6867,21 +6941,28 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
             return
 
     has_deep = has_capability(Capability.DEEP_ANALYSIS, conn_id=conn_id)
-    # decide_ask_route may consult the LLM intent classifier on borderline questions,
-    # so run it off the event loop.
-    route = await asyncio.to_thread(
-        decide_ask_route, req.question,
-        depth_override=req.depth, deep_flag=req.escalate,
-        insight_id=req.insight_id, has_deep=has_deep,
-        mode_override=req.mode,   # R13 — a named starter's declared path
-    )
+    # A fully compiled governed figure already has an execution plan. A
+    # classifier must not turn it into an open-ended investigation. Retain
+    # explicit depth, clarification, page focus and agent bindings.
+    planned = (req.depth == "auto" and not req.escalate and not req.seed_context
+               and not req.clarify_reading and not req.brief_period
+               and await asyncio.to_thread(_read_completely, req, conn_id, require_plan=True))
+    if planned:
+        from pramanyx.agent.ask_router import AskRoute
+        route = AskRoute(depth="quick", mode="direct", tier="simple", score=0, confidence=1,
+                         ambiguous=False, why="An approved metric answers this question in full.")
+    else:
+        route = await asyncio.to_thread(
+            decide_ask_route, req.question, depth_override=req.depth, deep_flag=req.escalate,
+            insight_id=req.insight_id, has_deep=has_deep, mode_override=req.mode,
+        )
     # Decided BEFORE the receipt is emitted, so the receipt can say which body served the
     # turn — that key is Wave 6's population-level converse/fast-path ratio. It is a KEY on
     # an existing frame, not a new frame: the dispatcher reads named keys, so an extra one
     # is inert, and minting a second routing frame for the same decision would be exactly
     # the parallel vocabulary this wave is trying not to create.
-    _use_converse = _converse_eligible(req, route)
-    _use_analyst = _analyst_eligible(req, route)   # CA-3 — deep/escalate take the analyst door
+    _use_converse = not planned and _converse_eligible(req, route)
+    _use_analyst = not planned and _analyst_eligible(req, route)   # CA-3 — deep/escalate take the analyst door
     # Agent on a dashboard the person keeps: the conversation decides between a deep analysis and a change, and the
     # receipt says the conversation served the turn (its depth is the conversation's, so the answer renders as one).
     _decides = _use_analyst and _conversation_decides(req, request)
@@ -7225,7 +7306,38 @@ def build_ask_stream(req: "AskRequest", request: "Request | None") -> AsyncGener
     agent = _resolve_ask_agent(req)
     if agent is not None:
         conn_id = _apply_agent_bindings(req, agent, conn_id)
+    if req.canvas_id:
+        from pramanyx.canvas.scope import resolve_execution_scope
+        from pramanyx.canvas import sharing
+        from pramanyx.canvas.store import get_canvas
+        from pramanyx.security.authz import acting_person
+        canvas = get_canvas(req.canvas_id)
+        if not canvas or len(canvas.scopes) != 1 or not canvas.primary_connection_id:
+            raise HTTPException(404, "Canvas unavailable. Reopen it before asking a question.")
+        if request is not None:
+            principal = get_principal(request)
+            try:
+                sharing.require(canvas, acting_person(principal), sharing.VIEW, curator=sharing.is_curator(principal))
+            except sharing.NotShared as exc:
+                raise HTTPException(403, str(exc)) from None
+        scope = resolve_execution_scope(conn_id, req.canvas_id)
+        saved = canvas.scopes[0]
+        if (scope.connection_id != saved.connection_id or scope.declared_schema != saved.schema_name
+                or scope.tables != tuple(saved.tables) or scope.canvas_name != canvas.name):
+            raise HTTPException(409, "Canvas scope changed. Reopen it before asking a question.")
+        if agent is not None and (
+            (agent.connection_id and scope.connection_id != agent.connection_id)
+            or (agent.schema_scope and scope.eff_schema != agent.schema_scope)
+        ):
+            raise HTTPException(status_code=409, detail="Canvas scope conflicts with the agent binding")
+        conn_id = scope.connection_id
+        req = req.model_copy(update={"connection_id": conn_id, "schema_name": scope.eff_schema})
     _refuse_unless_answerable(request, conn_id)
+    if not req.schema_name or req.schema_name == "*":
+        from pramanyx.semantic.metrics import ambiguous_dataset, metrics_named_in
+        conflict = ambiguous_dataset(m for m in metrics_named_in(req.question, conn_id) if m.status == "approved")
+        if conflict:
+            raise HTTPException(status_code=409, detail=f"Select a dataset for '{conflict}' before asking again.")
     stream = _stream_ask(req, request, conn_id)
     if req.skip_clarify and not req.clarify_reading and req.clarify_asked:
         from pramanyx.trust.answer_tried import clarification_left

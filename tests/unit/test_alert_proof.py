@@ -137,7 +137,7 @@ def test_what_cannot_be_replayed_says_why():
 def test_a_metric_monitor_is_replayed_as_its_definition_per_day(monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr("pramanyx.semantic.metrics.get_metric",
-                        lambda name, connection_id=None: SimpleNamespace(
+                        lambda name, connection_id=None, schema_name=None, require_unambiguous=False: SimpleNamespace(
                             name=name, sql="COUNT(*)", tables=["orders"], filters=["status = 'Complete'"]))
     monkeypatch.setattr("pramanyx.settling.sampler.time_tables", lambda cid: [("thelook.orders", "created_at", 10)])
     sql, how = series_sql_for(_monitor(custom_sql=None, metric_name="orders"), since=date(2025, 8, 1))

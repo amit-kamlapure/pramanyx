@@ -166,6 +166,10 @@ class _DeclaredLink(BaseModel):
     provenance: Optional[str] = Field(default=None, max_length=200)
 
 
+class _LinkPreview(_DeclaredLink):
+    measure: Optional[str] = Field(default=None, max_length=256)
+
+
 class _DeclaredPromise(BaseModel):
     """ON-9 — what the business promises about reaching a stage: within N calendar days of the previous stage, within N
     hours of its moment, or by a deadline property of the object that carries it (`grain`, reached from it through
@@ -418,12 +422,9 @@ def _get_ontology_graph(connection_id: str, schema_name: Optional[str] = None):
     be handed schema Y's entities, relationships, metrics and actions, with nothing on
     screen saying so.
 
-    The ONE substitution that is not a leak: a connection with exactly one cached
-    ontology has no other schema to confuse it with. That case is real and common,
-    because the schema NAME the UI asks with comes from the catalog tree while the
-    cache key comes from whoever built it — a gsheets connection is browsed as
-    `spotify` and cached as `default`. The graph carries its own `schema_name`, so the
-    answer still states which schema it is; the panel prints that, not the request.
+    A single cached named graph can belong to a sibling dataset that was indexed
+    first. Keep the legacy alias only for a sole graph stored under `default`,
+    as happens when a gsheets connection is browsed under its catalog name.
     """
     try:
         from pramanyx.ontology.store import load_latest_ontology
@@ -440,7 +441,7 @@ def _get_ontology_graph(connection_id: str, schema_name: Optional[str] = None):
             return graph
 
         built = cached_ontology_schemas(connection_id)
-        if len(built) == 1:
+        if len(built) == 1 and built[0] == "default":
             return load_latest_ontology(connection_id, built[0])
         return None
     except Exception:
@@ -727,15 +728,55 @@ def get_ontology_release(
     by field, and the automations, claims and dashboard cards it touches."""
     from pramanyx.ontology import release as R
     effective = _served_scope(connection_id, schema_name)
-    return {"connection_id": connection_id, "schema_name": effective,
-            "published": R.current(connection_id, effective), "releases": R.releases(connection_id, effective)[:50],
-            "draft": R.changes(connection_id, effective)}
+    return R.review(connection_id, effective)
+
+
+@router.post("/ontology/release/check", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
+def check_ontology_release(review_id: str, connection_id: str = BUILTIN_ID,
+                           schema_name: Optional[str] = Query(default=None)):
+    """Recheck exactly the reviewed draft. Never publish through this endpoint."""
+    from pramanyx import govern
+    govern.guard("ontology.override", connection_id)
+    return _reviewed_release(connection_id, _served_scope(connection_id, schema_name),
+                             review_id, prepare=True)
+
+
+def _reviewed_release(connection: str, schema: str, review: Optional[str], *, prepare: bool) -> dict:
+    """Record the operation without copying the draft, data, review token or exception text."""
+    from time import perf_counter
+    from uuid import uuid4
+
+    from pramanyx.obs import session_log as log
+    from pramanyx.ontology import release as R
+    from pramanyx.org.context import current_actor
+
+    action = "check" if prepare else "publish"
+    title = "Check ontology release" if prepare else "Publish ontology release"
+    trace = {"trace_id": uuid4().hex, "conn_id": connection}
+    span = {"span_id": uuid4().hex, "name": f"ontology.{action}_release"}
+    log.emit(log.USER_REQUEST, **trace, payload={"question": title})
+    log.emit(log.TOOL_CALL, **trace, **span)
+    start = perf_counter()
+    failure = None
+    try:
+        return R.publish(connection, schema, by=current_actor(), reviewed=review, prepare=prepare)
+    except R.ReleaseRefused as exc:
+        failure = type(exc).__name__
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception as exc:
+        failure = type(exc).__name__
+        raise
+    finally:
+        outcome = {"ok": failure is None, "error_class": failure, "duration_ms": (perf_counter() - start) * 1000}
+        log.emit(log.TOOL_CALL_RESULT, **trace, **span, **outcome)
+        log.emit(log.FINAL_RESPONSE, **trace, **outcome)
 
 
 @router.post("/ontology/release/publish", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
 def publish_ontology_release(
     connection_id: str = BUILTIN_ID,
     schema_name: Optional[str] = Query(default=None),
+    review_id: Optional[str] = None,
 ):
     """Arc OC-2 — publish the scope's draft as its next release, as the person signed in: every change moves into what
     consumers read, the release is recorded with each element's version, and every claim a change of meaning touches is
@@ -743,19 +784,15 @@ def publish_ontology_release(
     draft is empty."""
     from pramanyx import govern
     govern.guard("ontology.override", connection_id)  # P4: mutating the semantic layer
-    from pramanyx.ontology import release as R
-    from pramanyx.org.context import current_actor
-    effective = _served_scope(connection_id, schema_name)
-    try:
-        return R.publish(connection_id, effective, by=current_actor())
-    except R.ReleaseRefused as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return _reviewed_release(connection_id, _served_scope(connection_id, schema_name),
+                             review_id, prepare=False)
 
 
 @router.post("/ontology/release/discard", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
 def discard_ontology_draft(
     connection_id: str = BUILTIN_ID,
     schema_name: Optional[str] = Query(default=None),
+    review_id: Optional[str] = None,
     kind: Optional[str] = Query(default=None, description="with target_id, discard one change; without, all of them"),
     target_id: Optional[str] = Query(default=None),
 ):
@@ -763,7 +800,12 @@ def discard_ontology_draft(
     from pramanyx.ontology import release as R
     effective = _served_scope(connection_id, schema_name)
     kind = _history_kind(kind) if kind else ""
-    return {"discarded": R.discard(connection_id, effective, kind=kind, target_id=target_id or "")}
+    if bool(kind) != bool(target_id):
+        raise HTTPException(status_code=400, detail="Choose both the change type and target.")
+    try:
+        return {"discarded": R.discard(connection_id, effective, kind=kind, target_id=target_id or "", reviewed=review_id)}
+    except R.ReleaseRefused as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 @router.get("/ontology/keys")
@@ -2470,6 +2512,24 @@ def delete_declared_entity(
     return {"removed": True, "entity": entity_id}
 
 
+@router.post("/ontology/links/preview", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
+def preview_ontology_link(body: _LinkPreview, connection_id: str = BUILTIN_ID,
+                          schema_name: Optional[str] = Query(default=None)) -> dict:
+    """Count the proposed join without writing a declaration or exposing individual keys."""
+    from pramanyx.ontology.declared import link_fields, link_spec_problem
+    from pramanyx.ontology.join_preview import Unmeasured, preview
+    spec = body.model_dump(exclude_none=True)
+    problem = link_spec_problem(spec)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    try:
+        fields = link_fields(spec)
+        fields["measure"] = body.measure
+        return preview(connection_id, _served_scope(connection_id, schema_name), fields)
+    except Unmeasured as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/ontology/links", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
 def declare_ontology_link(
     body: _DeclaredLink,
@@ -2516,6 +2576,12 @@ def _declare_link_core(spec: dict, connection_id: str, schema_name: Optional[str
     db = open_connection_for_with_schema(connection_id, graph.schema_name or effective)
     try:
         entry = measure_declared_link(db, graph, fields)
+        if entry.get("bound"):
+            from pramanyx.ontology.join_preview import measure, Unmeasured
+            try:
+                entry["join_check"] = measure(db, graph, fields)
+            except Unmeasured as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:
         db.close()
     if not entry.get("bound"):

@@ -13,6 +13,7 @@ import { useEffect, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SelectField } from "@/components/ui/select";
 import { getMetrics, type Metric } from "@/lib/api";
 import { withUniqueKeys } from "@/lib/listKeys";
 import { metricStanding, offeredMetrics, resolveMetric, shortUnit, standingSentence } from "@/lib/metricField";
@@ -75,8 +76,23 @@ export function MetricNote({ value, metrics, failed, consequence, onUse, typing 
   );
 }
 
+export function MetricDataset({ metrics, name, value, onChange }: {
+  metrics: Metric[]; name: string; value: string; onChange: (value: string) => void;
+}) {
+  const choices = Array.from(new Set(metrics.filter(m => m.name === name)
+    .map(m => m.home_schema || m.schema_name || "*"))).sort();
+  if (!name || (!value && (!choices.length || (choices.length === 1 && choices[0] === "*")))) return null;
+  return <SelectField aria-label="Metric dataset" value={value} onChange={e => onChange(e.target.value)}>
+    <option value="">{choices.length > 1 ? "Choose a dataset" : "Automatic dataset"}</option>
+    {value && !choices.includes(value) && <option value={value}>{value} (unavailable)</option>}
+    {choices.filter(c => c !== "*").map(c => <option key={c} value={c}>{c}</option>)}
+  </SelectField>;
+}
+
 export function MetricField({ connectionId, value, onChange, onUnit, consequence, whenGoverned, placeholder = "a governed metric",
-                              id, ariaLabel, style, className, layout = "stack" }: {
+                              id, ariaLabel, style, className, layout = "stack", dataset, onDataset }: {
+  dataset?: string;
+  onDataset?: (schema: string) => void;
   /** "row": the field is one control in a wrapping row (a mission's objective beside its direction, target and
    *  date) — the input takes `style`, and the note is a full-width line under the whole row, not a narrow
    *  column under the input. "stack" (default): the note sits under the input. */
@@ -127,8 +143,11 @@ export function MetricField({ connectionId, value, onChange, onUnit, consequence
         ))}
       </datalist>
   );
-  const note = (s?: React.CSSProperties) => (
-    <MetricNote value={value} metrics={metrics} failed={failed} consequence={consequence} onUse={pick} typing={typing}
+  const scoped = dataset ? metrics.filter(m => m.name !== value || (m.home_schema || m.schema_name) === dataset) : metrics;
+  const ambiguous = onDataset && !dataset && new Set(metrics.filter(m => m.name === value)
+    .map(m => m.home_schema || m.schema_name || "*")).size > 1;
+  const note = (s?: React.CSSProperties) => ambiguous ? <span role="status">Choose a dataset before scheduling.</span> : (
+    <MetricNote value={value} metrics={scoped} failed={failed} consequence={consequence} onUse={pick} typing={typing}
       whenGoverned={whenGoverned} style={s} />
   );
   if (layout === "row") {
@@ -137,7 +156,9 @@ export function MetricField({ connectionId, value, onChange, onUnit, consequence
   }
   return (
     <span style={{ display: "inline-flex", flexDirection: "column", gap: 4, minWidth: 0, ...style }} className={className}>
-      {input}{list}{note()}
+      {input}{list}
+      {onDataset && <MetricDataset metrics={metrics} name={value} value={dataset || ""} onChange={onDataset} />}
+      {note()}
     </span>
   );
 }

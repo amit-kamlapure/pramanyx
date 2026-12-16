@@ -6,6 +6,8 @@ still run while user jobs are saturated.
 No pytest-asyncio in the env — drive the kernel inside asyncio.run.
 """
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -20,6 +22,92 @@ def ledger(tmp_path):
 
 def run(coro):
     return asyncio.run(coro)
+
+
+def test_concurrent_keyed_admission(tmp_path):
+    from pramanyx.kernel.ledger import Ledger
+
+    workers = [Ledger(tmp_path / "system.db") for _ in range(8)]
+    ready = Barrier(len(workers))
+
+    def submit(i):
+        ready.wait(timeout=5)
+        return workers[i].job_insert({
+            "id": str(i), "kind": "investigation", "state": JobState.PENDING,
+            "created_at": "2026-12-15", "attempt": 1, "idempotency_key": "daily",
+        }, deduplicate_states=JobState.ACTIVE)
+
+    with ThreadPoolExecutor(len(workers)) as pool:
+        ids = list(pool.map(submit, range(len(workers))))
+    assert len(set(ids)) == 1
+    assert len(workers[0].jobs_where()) == 1
+
+
+def test_key_is_local_to_org_and_reusable_after_completion(ledger):
+    async def main():
+        k = JobKernel(ledger)
+
+        async def submit(org):
+            return await k.submit("investigation", lambda: asyncio.sleep(0),
+                                  org_id=org, idempotency_key="daily")
+
+        a = await submit("a")
+        assert await submit("a") == a
+        b = await submit("b")
+        assert b != a
+        await asyncio.gather(*k._tasks.values())
+        assert await submit("a") != a
+        await asyncio.gather(*k._tasks.values())
+    run(main())
+
+
+def test_peer_boot_and_cancel_while_queued(ledger, monkeypatch):
+    monkeypatch.setenv("PRAMANYX_MAX_CONCURRENT_JOBS", "1")
+    monkeypatch.setattr("pramanyx.kernel.jobs._HEARTBEAT_SECONDS", 0.02)
+
+    async def main():
+        owner, peer = JobKernel(ledger), JobKernel(ledger)
+        release = asyncio.Event()
+        ran, finished = [], []
+
+        async def work():
+            ran.append(True)
+
+        await owner.submit("investigation", release.wait)
+        jid = await owner.submit("investigation", work, on_finish=lambda _, s: finished.append(s))
+        first = ledger.job_get(jid)["heartbeat_at"]
+        async with asyncio.timeout(3):
+            while ledger.job_get(jid)["heartbeat_at"] == first:
+                await asyncio.sleep(0.01)
+        peer.boot_recovery()
+        assert ledger.job_get(jid)["state"] == JobState.PENDING
+        assert peer.cancel(jid)
+        release.set()
+        await asyncio.gather(*owner._tasks.values(), return_exceptions=True)
+        assert not ran and finished == [JobState.CANCELLED]
+        assert not owner._tasks
+    run(main())
+
+
+def test_recovery_rechecks_lease_and_only_one_peer_resumes(ledger, monkeypatch):
+    for jid in ("renewed", "lost"):
+        ledger.job_insert({"id": jid, "kind": "exploration", "state": JobState.RUNNING,
+                           "created_at": "2000-01-01", "heartbeat_at": "2000-01-01", "attempt": 1})
+    snapshot = ledger.jobs_where()
+    monkeypatch.setattr(ledger, "active_jobs", lambda states: iter(snapshot))
+    ledger.job_update("renewed", heartbeat_at="2099-01-01")
+    assert [j["id"] for j in JobKernel(ledger).boot_recovery()] == ["lost"]
+    assert JobKernel(ledger).boot_recovery() == []
+    assert ledger.job_get("renewed")["state"] == JobState.RUNNING
+    assert len(ledger.events(kind="job.orphaned")) == 1
+
+
+def test_scope_cancel_visits_every_page_once(ledger):
+    for i in range(503):
+        ledger.job_insert({"id": str(i), "kind": "investigation", "state": JobState.PENDING,
+                           "conn_id": "c", "canvas_id": "board", "attempt": 1, "created_at": "2000-01-01"})
+    assert JobKernel(ledger).cancel_scope(conn_id="c") == 503
+    assert not ledger.jobs_where(states=list(JobState.ACTIVE))
 
 
 def test_bounded_kind_respects_the_cap(ledger, monkeypatch):

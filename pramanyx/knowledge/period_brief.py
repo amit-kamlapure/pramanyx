@@ -293,25 +293,30 @@ def findings_in_window(domain_data: dict, window: PeriodWindow) -> dict:
 # ── running it ─────────────────────────────────────────────────────────────────────────────
 
 @contextlib.contextmanager
-def connection_runner(conn_id: str, *, cached: bool = True) -> Iterator[tuple[Callable[[str], tuple], str]]:
+def connection_runner(conn_id: str, *, cached: bool = True, schema_name: str | None = None) -> Iterator[tuple[Callable[[str], tuple], str]]:
     """``(run_sql, dialect)`` over the connection, matcache-first — the same reader the
     standing brief's metric moves use, so a period query cached by one path serves both.
     ``cached=False`` reads the warehouse itself: the send-time re-measurement, which must never
     be handed back the very numbers the brief was built from."""
     from pramanyx.db.connection import open_connection_for, result_cache_tenancy
     from pramanyx.db.matcache import get_cached, put_cache
-    db = open_connection_for(conn_id)
+    if schema_name and schema_name != "*":
+        from pramanyx.db.connection import open_connection_for_with_schema
+        db = open_connection_for_with_schema(conn_id, schema_name)
+    else:
+        db = open_connection_for(conn_id)
+    variant = {"variant": f"schema={schema_name}"} if schema_name else {}
 
     def run_sql(sql: str):
         tenancy = result_cache_tenancy()
-        hit = get_cached(conn_id, sql, tenancy=tenancy) if cached else None
+        hit = get_cached(conn_id, sql, tenancy=tenancy, **variant) if cached else None
         if hit is not None:
             return hit.columns, hit.rows, None
         res = db.execute("__brief_period__", sql)
         err = getattr(res, "error", None)
         if not err:
             try:
-                put_cache(conn_id, sql, res, tenancy=tenancy)
+                put_cache(conn_id, sql, res, tenancy=tenancy, **variant)
             except Exception as exc:  # noqa: BLE001
                 from pramanyx.kernel.errors import tolerate
                 tolerate(exc, "period brief: matcache put", counter="briefing.period.cache_put")

@@ -297,7 +297,11 @@ def test_the_browser_opens_only_where_a_person_can_see_it(monkeypatch):
 def test_the_cors_defaults_mirror_the_api():
     """The mirror exists so a moved web port is ADDED to the API's defaults; a mirror that
     drifted would silently drop an origin the API itself accepts."""
-    assert f'"{cli_mod._DEFAULT_CORS_ORIGINS}"' in (REPO / "pramanyx" / "api.py").read_text(encoding="utf-8")
+    from pramanyx.web_origins import DEFAULT_WEB_ORIGINS
+    assert cli_mod._DEFAULT_CORS_ORIGINS == DEFAULT_WEB_ORIGINS
+    assert set(DEFAULT_WEB_ORIGINS.split(",")) == {
+        f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (3000, 3001, 3210)
+    }
 
 
 def test_a_narrow_output_encoding_cannot_crash_the_summary():

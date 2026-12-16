@@ -141,17 +141,23 @@ export function sqlDiagnostics(opts: {
   // without changing a character of SQL. Keying on the text alone left the chip
   // reading "Not checked — fill parameters" after the user had filled them in.
   let lastKey = "";
-  let lastSql = "";
   let lastVerdict: QueryValidation | null = null;
-  let inFlight: Promise<void> | null = null;
-  const keyOf = (text: string) => `${text}\u0000${JSON.stringify(opts.getParams?.() ?? {})}`;
+  let inFlight: { key: string; request: Promise<void> } | null = null;
+  const keyOf = (text: string) => JSON.stringify([opts.getConn(), opts.getDialect(), text, opts.getParams?.() ?? {}]);
 
   return linter(
     async (view: EditorView): Promise<Diagnostic[]> => {
       // An `/ask` line is a request, not SQL: blanked (same length, so offsets hold) before either tier reads it.
       const sql = blankAskLines(view.state.doc.toString());
+      const key = keyOf(sql);
+      const current = () => view.dom.isConnected && keyOf(blankAskLines(view.state.doc.toString())) === key;
+      if (key !== lastKey && lastVerdict) {
+        lastVerdict = null;
+        lastKey = "";
+        opts.onVerdict?.(null);
+      }
       if (!sql.trim()) {
-        if (lastVerdict) { lastVerdict = null; opts.onVerdict?.(null); }
+        inFlight = null;
         return [];
       }
 
@@ -163,6 +169,7 @@ export function sqlDiagnostics(opts: {
       // ones it gets right. This is precisely the "tier-1 dialect guesswork" the
       // two-tier design says to scope away — never the guard verdicts below.
       const syntax = isMetadataStatement(sql) ? [] : await validateSql(sql);
+      if (!current()) return [];
       const tier1: Diagnostic[] = syntax.map(e => ({
         from: Math.min(e.from, sql.length),
         to: Math.min(Math.max(e.to, e.from + 1), sql.length),
@@ -186,20 +193,21 @@ export function sqlDiagnostics(opts: {
       // bound the pass returns tier 1 alone and `forceLinting` remains as the
       // backstop that paints the verdict whenever it lands.
       const conn = opts.getConn();
-      const key = keyOf(sql);
       if (conn && key !== lastKey) {
-        if (!inFlight) {
-          inFlight = validateQuery(conn, sql, opts.getDialect(), opts.getParams?.())
+        if (inFlight?.key !== key) {
+          const request = validateQuery(conn, sql, opts.getDialect(), opts.getParams?.())
             .then(v => {
-              lastKey = key; lastSql = sql; lastVerdict = v; opts.onVerdict?.(v);
+              if (inFlight?.request !== request || !current()) return;
+              lastKey = key; lastVerdict = v; opts.onVerdict?.(v);
               // Paint the verdict that arrived after this pass had already returned.
               view.dispatch({ effects: refreshLint.of(null) });
             })
             .catch(() => { /* validation is advisory; it must not break editing */ })
-            .finally(() => { inFlight = null; });
+            .finally(() => { if (inFlight?.request === request) inFlight = null; });
+          inFlight = { key, request };
         }
         await Promise.race([
-          inFlight,
+          inFlight.request,
           new Promise<void>(resolve => setTimeout(resolve, 2500)),
         ]);
       }
@@ -211,16 +219,14 @@ export function sqlDiagnostics(opts: {
       // behind "Checked — clean", which is the opposite of what the chip promises.
       //
       // What tier 2 legitimately overrides is tier 1's DIALECT guesswork. The worker
-      // parses Postgres grammar; against a Postgres-family connection (which includes
-      // DuckDB) that is the real grammar and its errors are trustworthy. Against
+      // parses Postgres grammar. Against
       // BigQuery or Snowflake it is an approximation that will flag dialect-legal
       // functions, so once the server has spoken about this exact text, those
       // false positives are dropped and only the guard findings remain.
-      const guards = lastVerdict && lastSql === sql
-        ? verdictToDiagnostics(sql, lastVerdict)
-        : (lastVerdict ? verdictToDiagnostics(sql, lastVerdict) : []);
+      if (!current()) return [];
+      const guards = lastVerdict && lastKey === key ? verdictToDiagnostics(sql, lastVerdict) : [];
       const grammarIsTrue = opts.getDialect() === "postgres";
-      const serverSpokeForThisText = !!lastVerdict && lastSql === sql;
+      const serverSpokeForThisText = !!lastVerdict && lastKey === key;
       const keepTier1 = grammarIsTrue || !serverSpokeForThisText;
       return keepTier1 ? [...tier1, ...guards] : guards;
     },

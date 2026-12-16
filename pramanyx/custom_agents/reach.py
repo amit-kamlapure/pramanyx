@@ -75,6 +75,10 @@ def fold_frame(out: dict[str, Any], frame: dict[str, Any], *, max_rows: int = 20
         out["_deltas"].append(str(frame.get("headline") or frame.get("delta") or ""))
     elif t == "sql":
         out["sql"] = str(frame.get("sql") or "")
+        if out.get("semantic_plan", {}).get("sql") != out["sql"]:
+            out.pop("semantic_plan", None)
+    elif t == "guard_receipt" and frame.get("semantic_plan"):
+        out["semantic_plan"] = frame["semantic_plan"]
     elif t == "columns":
         # Last wins, as the Slack bot reads it: a turn may run several queries and
         # emit its grid more than once; the one the closing prose is about is the one
@@ -216,6 +220,7 @@ def a2a_task(task_id: str, answer: dict, *, context_id: str = "") -> dict[str, A
     if not failed:
         parts.append({"kind": "data", "data": {
             "sql": answer.get("sql"), "columns": answer.get("columns"), "rows": answer.get("rows"),
+            **({"semantic_plan": answer["semantic_plan"]} if answer.get("semantic_plan") else {}),
             "row_count": answer.get("row_count"), "truncated": answer.get("truncated"),
             "receipt_id": answer.get("receipt_id"), "investigation_id": answer.get("investigation_id")}})
     return {

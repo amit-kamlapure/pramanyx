@@ -427,6 +427,7 @@ async def ask(
     question: Annotated[str, Field(description="A natural-language analytical question, e.g. 'What was total revenue last quarter?'")],
     connection: Annotated[str, Field(description="A connection id from list_connections.")],
     canvas: Annotated[Optional[str], Field(description="Optional canvas id to scope the question to a curated set of tables.")] = None,
+    schema: Annotated[Optional[str], Field(description="Dataset schema when no canvas is selected. A canvas supplies its own scope.")] = None,
 ) -> dict:
     """Ask a natural-language analytical question and get a GOVERNED answer with a Trust
     Receipt. Pramanyx writes the SQL, runs it against the warehouse, grounds every number in
@@ -443,7 +444,7 @@ async def ask(
     Returns: {envelope (the answer as the platform folded it: headline, body, figures, exhibits, grid, caveats,
     follow_ups, provenance), answer, sql, columns, rows (sample), row_count, trusted_metrics, receipt, …}.
     """
-    return await _client.ask(question, connection, canvas=canvas)
+    return await _client.ask(question, connection, canvas=canvas, schema=schema)
 
 
 @mcp.tool()
@@ -551,6 +552,7 @@ async def get_metric(
     window: Annotated[Optional[dict], Field(description="Across periods (with a grain): {kind: cumulative | trailing | offset | first | last, n}.")] = None,
     start: Annotated[Optional[str], Field(description="ISO date the period starts on (inclusive).")] = None,
     end: Annotated[Optional[str], Field(description="ISO date the period ends before (exclusive).")] = None,
+    schema: Annotated[Optional[str], Field(description="Dataset on the connection that defines the metric.")] = None,
 ) -> dict:
     """Read Pramanyx's GOVERNED metrics. With no `name`, lists the registered metrics (name, label,
     formula, governance status) — a `connection`'s, when given. With a `name` and a `connection`, that
@@ -562,7 +564,8 @@ async def get_metric(
 
     Returns: {metrics:[…]} when listing, or {name, definition, value, unit, sql} for one metric.
     """
-    return await _client.get_metric(connection=connection, name=name, by=by, grain=grain, window=window, start=start, end=end)
+    return await _client.get_metric(connection=connection, name=name, by=by, grain=grain, window=window,
+                                    start=start, end=end, schema=schema)
 
 
 @mcp.tool()

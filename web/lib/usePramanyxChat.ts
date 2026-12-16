@@ -29,6 +29,7 @@ import { DefaultChatTransport } from "ai";
 import type { DataUIPart } from "ai";
 
 import type { PramanyxUIDataTypes } from "./pramanyxUIDataTypes";
+import { getApiBase, getApiBaseSource } from "./config";
 import type { PramanyxUIMessage } from "./chatTurn";
 
 export type { PramanyxUIMessage };
@@ -94,6 +95,8 @@ export function usePramanyxChat({
           // canvas/schema pin applies without rebuilding the conversation.
           body: () => ({
             connection_id: connectionRef.current,
+            ...(getApiBaseSource() === "user" || (getApiBaseSource() === "env" && /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(getApiBase()))
+              ? { expected_api: getApiBase() } : {}),
             session_id: sessionId,
             ...(bodyRef.current ?? {}),
           }),

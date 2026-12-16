@@ -569,6 +569,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   // The "New" menu: the one place every kind of thing is made from, on whichever view is drawn.
   const [newAsk,            setNewAsk]           = useState<NewAsk | undefined>(undefined);
   const askNew = (kind: NewAsk["kind"]) => setNewAsk(was => ({ kind, n: (was?.n ?? 0) + 1 }));
+  const clearNew = useCallback(() => setNewAsk(undefined), []);
   // The Ontology's views (2026-11-10, the user's "Yes, build it" to `design-mockups/evidence-to-action/ontology.html`):
   // the register of entities, where it opens; the map, as it always was; the one review queue. In the register, a
   // type opens as a page of its own.
@@ -611,17 +612,19 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   // The figures belong to the map on screen: a new scope reads its own.
   useEffect(() => { setSummary(null); }, [selectedConnId, schema, domainMode]);
   // A type of one scope is not a page of the next.
-  useEffect(() => { setPage(null); }, [selectedConnId, schema, domainMode]);
+  useEffect(() => { setPage(null); clearNew(); }, [selectedConnId, schema, domainMode, clearNew]);
 
   useEffect(() => {
     if (!selectedConnId) return;
+    let active = true;
     setLoading(true);
     setError(null);
     setGraph(null);
     setDrawer(open => (open === "settings" || open === "duplicates" ? null : open));
     getOntology(selectedConnId, schema)
-      .then(setGraph)
+      .then(next => { if (active) setGraph(next); })
       .catch((e: unknown) => {
+        if (!active) return;
         // The server says WHICH schemas are built. It used to say "it builds
         // automatically on the next query", which stopped being true when the read
         // path stopped building — a sentence that tells the user to wait for
@@ -632,7 +635,8 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
           ? e.message
           : "No ontology has been built for this connection yet.");
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [selectedConnId, schema]);
 
 
@@ -682,12 +686,12 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
         // retired by the user on 2026-11-25 ("Remove Atlas entirely").
         { value: "register", label: <span data-testid="ontology-view-register">Register</span>,
           title: "Every entity, process and rule — its key, its source, its links and what uses it; an entity opens as its own page" },
-        { value: "map", label: <span data-testid="ontology-view-map">Map</span>, title: "The types drawn as a map, with the rail and the panel" },
+        { value: "map", label: <span data-testid="ontology-view-map">Map</span>, title: "Explore entities and links on a map" },
         // what was the Graph page (A6, 2026-11-26): a connection's, so not on the organisation's view
         ...(domainMode ? [] : [{ value: "relationships" as const, label: <span data-testid="ontology-view-relationships">Relationships</span>,
           title: "Connection knowledge graph: how its tables, metrics, findings and terms link — one thing and its neighbours, a reading order, what waits" }]),
         { value: "review", label: <span data-testid="ontology-view-review">{`Review${facts && facts.proposed > 0 ? ` ${facts.proposed}` : ""}`}</span>,
-          title: "Everything that waits for a person: the explorer's proposals, keys not counted, links said twice" },
+          title: "Review proposals, unchecked keys and duplicate links" },
       ]} />
   ) : null;
   const barFacts = page ? null : (
@@ -719,12 +723,12 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   const barState = (
     <>
       {!areasMode && !domainMode && graph && !graph.enriched && (
-        <span className="aug-tag aug-tag-gray">not yet described in business terms</span>
+        <span className="aug-tag aug-tag-gray" title="Business descriptions are missing for this schema">No descriptions</span>
       )}
 
       {/* CB-5 — how much of the business the platform can see here, and the one definition holding sends back. */}
       {!areasMode && !domainMode && selectedConnId && (
-        <VisibilityLine connectionId={selectedConnId} schema={schema} />
+        <VisibilityLine connectionId={selectedConnId} schema={schema} register={summary} />
       )}
     </>
   );
@@ -849,7 +853,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
         {headerBar}
         <div className="flex-1 flex overflow-hidden">
           <EntityTypeMap connectionId={domainScope()} onSummary={setSummary}
-            view={entityView} onView={setView} page={page} onPage={setPage} newAsk={newAsk} />
+            view={entityView} onView={setView} page={page} onPage={setPage} newAsk={newAsk} onNewHandled={clearNew} />
         </div>
       </div>
     );
@@ -965,7 +969,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
         {/* ON-3b — the entity-type map brings its own rail and entity-type panel. */}
         <EntityTypeMap key={mapVersion} connectionId={selectedConnId} schema={schema}
           onReleaseChanged={() => setReleaseVersion(v => v + 1)} onSummary={setSummary} reviewDraft={reviewDraft}
-          view={entityView} onView={setView} page={page} onPage={setPage} newAsk={newAsk} />
+          view={entityView} onView={setView} page={page} onPage={setPage} newAsk={newAsk} onNewHandled={clearNew} />
 
         {/* Settings panel */}
         {drawer === "settings" && (
@@ -974,7 +978,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
             schema={schema}
             graph={graph}
             onClose={close}
-            onRebuilt={(g) => setGraph(g)}
+            onRebuilt={(g) => { setGraph(g); setMapVersion(v => v + 1); }}
           />
         )}
 

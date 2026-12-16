@@ -27,6 +27,7 @@ export interface TypeMapRow {
   role: string;
   domain: string;
   key: string;
+  key_columns?: string[];
   key_verified: boolean | null;
   rows: number | null;
   table: string;
@@ -357,7 +358,7 @@ export interface ObjectTypeDetail {
   description: string;
   role: string;
   domain: string;
-  key: { property: string; verified: boolean | null; rows: number | null; note: string };
+  key: { property: string; columns?: string[]; verified: boolean | null; rows: number | null; note: string };
   display_property: DisplayPropertyFact;
   /** ON-7 — who made the type, its parts, and the type it is a part of (a lapsed mark says why). */
   origin?: "table" | "human" | "model";
@@ -511,6 +512,7 @@ export async function getDomains(): Promise<{ org: string; default: string; doma
 }
 
 async function detailOf(res: Response): Promise<string> {
+  if (res.status === 428) return "Approval required. Nothing changed. Try again to review the request.";
   const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
   return typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`;
 }
@@ -789,6 +791,28 @@ export async function deleteEntity(connectionId: string, entityId: string, schem
 
 /** ON-7 — declare a link between two types. Both columns must exist, the name must be free, and each side is
  *  counted before anything is written; the compiler follows it exactly as a found link — measured, not N:N. */
+export interface JoinPreview {
+  totals: { column: string; before: number | null; after: number | null; lost: number | null; added: number | null } | null;
+  rows: number; nulls: number; orphans: number; duplicates: number; extra: number; joined: number;
+  targets: number; target_nulls: number; target_duplicates: number; cardinality: string; blocked: string;
+}
+
+export async function previewLink(connectionId: string, spec: DeclaredLinkSpec & { measure?: string }, schemaName?: string): Promise<JoinPreview> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(`${getApiBase()}/ontology/links/preview?${scope(connectionId, schemaName)}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(spec), signal: controller.signal });
+    if (!res.ok) throw new Error(await detailOf(res));
+    return await res.json();
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("Preview timed out. Check the connection and try again.");
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function declareLink(connectionId: string, spec: DeclaredLinkSpec, schemaName?: string): Promise<void> {
   const res = await fetch(`${getApiBase()}/ontology/links?${scope(connectionId, schemaName)}`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(spec) });
@@ -1539,6 +1563,7 @@ export type ChangeClass = "ERR" | "MEANING" | "WARN" | "SAFE";
 
 /** One change waiting in the draft, as `GET /ontology/release` classes it. */
 export interface ReleaseChange {
+  join_check?: JoinPreview;
   element: string;
   kind: string;
   target_id: string;
@@ -1560,6 +1585,8 @@ export interface ReleaseChange {
 }
 
 export interface ReleaseRow {
+  integrity?: { matched: boolean; count: number; differences: { element: string; reason: string }[] };
+  changes?: { element: string; target_id?: string; change: string; class: ChangeClass; join_check?: JoinPreview }[];
   number: number;
   id: string;
   at: string;
@@ -1569,6 +1596,8 @@ export interface ReleaseRow {
 }
 
 export interface ReleaseState {
+  checkpoint?: { phase: "prepared" | "applying"; by: string; at: string; committed: boolean } | null;
+  review_id?: string;
   connection_id: string;
   schema_name: string;
   published: ReleaseRow | null;
@@ -1583,12 +1612,19 @@ export async function getRelease(connectionId: string, schemaName?: string): Pro
   return res.json();
 }
 
+export async function prepareRelease(connectionId: string, schema: string | undefined, reviewId: string): Promise<void> {
+  const query = scope(connectionId, schema, { review_id: reviewId });
+  const res = await fetch(`${getApiBase()}/ontology/release/check?${query}`, { method: "POST" });
+  if (!res.ok) throw new Error(await detailOf(res));
+}
+
 /** Publish the draft as the next release. Refused with every reason while a change would break something, a model's
  *  proposal is unconfirmed, or nothing waits. */
 export async function publishRelease(
-  connectionId: string, schemaName?: string,
+  connectionId: string, schemaName?: string, reviewId?: string,
 ): Promise<{ number: number; id: string; restated_claims: string[] }> {
-  const res = await fetch(`${getApiBase()}/ontology/release/publish?${scope(connectionId, schemaName)}`,
+  const query = scope(connectionId, schemaName, reviewId ? { review_id: reviewId } : {});
+  const res = await fetch(`${getApiBase()}/ontology/release/publish?${query}`,
     { method: "POST" });
   if (!res.ok) throw new Error(await detailOf(res));
   return res.json();
@@ -1597,8 +1633,10 @@ export async function publishRelease(
 /** Drop changes from the draft — all of them, or the one named. What readers get is untouched. */
 export async function discardDraft(
   connectionId: string, schemaName?: string, change?: { kind: string; target_id: string },
+  reviewId?: string,
 ): Promise<number> {
   const extra: Record<string, string> = change ? { kind: change.kind, target_id: change.target_id } : {};
+  if (reviewId) extra.review_id = reviewId;
   const res = await fetch(`${getApiBase()}/ontology/release/discard?${scope(connectionId, schemaName, extra)}`,
     { method: "POST" });
   if (!res.ok) throw new Error(await detailOf(res));

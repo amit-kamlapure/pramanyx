@@ -274,6 +274,11 @@ FINGERPRINTS: dict[str, FingerprintSpec] = {
         ),
         # ── content: identity for dedup / idempotency, NOT staleness ──
         FingerprintSpec(
+            "metric_snapshot", "pramanyx.db.metric_snapshot", "source_fingerprint", "content",
+            "SHA-256 of the frozen projection and rows. Identifies a saved metric source version "
+            "and verifies its contents before counterfactual replay.",
+        ),
+        FingerprintSpec(
             "sql_args", "pramanyx.agent.wandering", "args_fingerprint", "content",
             "detects an agent re-running the same SQL (the wandering detector).",
         ),

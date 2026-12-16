@@ -38,7 +38,7 @@ const breaking = { ...meaning, element: "ontology:c/s/entity/Review", kind: "ent
   touches: { claims: [], cards: [], automations: [] } };
 
 function state(draft: unknown[]) {
-  return { connection_id: "c", schema_name: "s", releases: [],
+  return { connection_id: "c", schema_name: "s", releases: [], review_id: "reviewed",
            published: { number: 2, id: "c/s@2", at: "2026-10-09T08:41:25+00:00", by: "ana", note: "", elements: 4 },
            draft };
 }
@@ -50,7 +50,7 @@ describe("ReleaseStrip", () => {
     serve(state([]));
     render(<ReleaseStrip connectionId="c" schema="s" onChanged={() => {}} />);
     const chip = await screen.findByTestId("release-chip");
-    expect(chip.textContent).toBe("Release 2 · 9 Oct");
+    expect(chip.textContent).toBe("Release 2 · 9 Oct · History");
     expect(chip.getAttribute("title")).toMatch(/^Everyone reads release 2, published /);
     expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
   });
@@ -84,14 +84,17 @@ describe("ReleaseStrip", () => {
     expect(discard?.method).toBe("POST");
     expect(discard?.url).toContain("kind=entity");
     expect(discard?.url).toContain("target_id=Review");
+    expect(discard?.url).toContain("review_id=reviewed");
   });
 
   it("publishes and says how many claims were restated", async () => {
     const calls = serve(state([meaning]));
     render(<ReleaseStrip connectionId="c" schema="s" onChanged={() => {}} />);
     fireEvent.click(await screen.findByTestId("release-chip"));
-    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    expect((await screen.findByRole("button", { name: "Publish" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Review the changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     expect(await screen.findByText("Published release 3 — 1 claim restated")).toBeTruthy();
-    expect(calls.some(c => c.url.includes("/ontology/release/publish") && c.method === "POST")).toBe(true);
+    expect(calls.some(c => c.url.includes("/ontology/release/publish") && c.url.includes("review_id=reviewed") && c.method === "POST")).toBe(true);
   });
 });

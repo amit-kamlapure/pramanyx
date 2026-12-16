@@ -25,6 +25,7 @@ import { pressKeys } from "@/lib/pressable";
 import React, { useState } from "react";
 
 import { CARD, Chip, Empty, Fold, Label, MUTED, NUM, ONE_LINE, Page, ROW, RULE } from "@/components/clarity/kit";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { countNoun, formatCount, formatPercent } from "@/lib/format";
@@ -104,6 +105,9 @@ const REGISTER: React.CSSProperties = {
   display: "grid", alignItems: "center", columnGap: 14,
   gridTemplateColumns: "minmax(200px, 2fr) minmax(90px, .8fr) 90px minmax(110px, 1fr) minmax(120px, 1fr) 50px minmax(120px, 1.1fr) minmax(110px, 1fr) minmax(150px, 1.2fr)",
 };
+const COMPACT: React.CSSProperties = {
+  ...REGISTER, gridTemplateColumns: "minmax(112px, 1.35fr) 78px minmax(92px, 1fr) minmax(150px, 1.8fr) 42px minmax(110px, 1fr)",
+};
 const HEAD: React.CSSProperties = MUTED;
 
 // ── The register ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -124,8 +128,14 @@ export function OntologyRegister({ map, sources, onOpen, onOpenProcess, declareD
 }) {
   const types = map.object_types;
   const name = (id: string) => types.find(t => t.object_type === id)?.display_name ?? id;
-  const standing = types.filter(t => !t.absorbed_into);
-  const parts = types.filter(t => t.absorbed_into);
+  const [expanded, setExpanded] = useState(false);
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const filtered = query ? types.filter(t =>
+    [t.display_name, t.object_type, t.table, t.key, t.domain].some(value => value?.toLowerCase().includes(query))
+  ) : types;
+  const standing = filtered.filter(t => !t.absorbed_into);
+  const parts = filtered.filter(t => t.absorbed_into);
   const processes = map.processes ?? [];
   const rules = map.rules ?? [];
   // The register opens on its tables (the Business Atlas that stood above them, and folded them, retired 2026-11-25).
@@ -134,21 +144,22 @@ export function OntologyRegister({ map, sources, onOpen, onOpenProcess, declareD
 
   return (
     <Page testId="ontology-register">
-      <div className="aug-fs-xs" data-testid="ontology-tally" style={{ ...ROW, gap: 22, color: "var(--t3)" }}>
-        <Tally n={standing.length} one="entity" many="entities" />
-        <Tally n={parts.length} one="part" many="parts" />
-        <Tally n={map.links.length} one="link" many="links" />
-        <Tally n={processes.length} one="process" many="processes" />
-        <Tally n={rules.length} one="rule" many="rules" />
-      </div>
-
       <Fold title="Entities" testId="ontology-types" open={tables.entities} onOpenChange={(entities) => setTables((was) => ({ ...was, entities }))}
-        meta={`${countNoun(standing.length, "entity", "entities")}${parts.length ? ` · ${countNoun(parts.length, "part")}` : ""} · what the business deals in, read from its tables`}>
-        <div style={{ padding: "12px 14px" }}>
+        meta={<span data-testid="ontology-tally" aria-live="polite">{query ? `${filtered.length} of ${types.length} matches`
+          : [countNoun(standing.length, "entity", "entities"), parts.length && countNoun(parts.length, "part"), countNoun(map.links.length, "link")].filter(Boolean).join(" · ")}</span>}
+        right={tables.entities && <Button variant="outline" size="xs" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Fewer columns" : "All columns"}
+        </Button>}>
+        <div style={{ padding: "8px 0" }}>
+        <Input type="search" aria-label="Search entities" placeholder="Find entity, table, key or domain"
+          value={search} onChange={e => setSearch(e.target.value)}
+          style={{ width: "100%", maxWidth: 340, marginBottom: 14 }} />
+        {query && !filtered.length && <Empty>No matching entities.</Empty>}
         <div style={{ overflowX: "auto" }}>
-          <div role="table" aria-label="Entities" style={{ minWidth: 1080 }}>
-            <div role="row" className="aug-fs-xs" style={{ ...REGISTER, ...HEAD, padding: "0 0 6px 8px" }}>
-              {["Entity", "Domain", "Objects", "Key", "Read from", "Links", "Process", "Used by", "Stands"].map(h => (
+          <div role="table" aria-label="Entities" style={{ minWidth: expanded ? 1160 : 670 }}>
+            <div role="row" className="aug-fs-xs" style={{ ...(expanded ? REGISTER : COMPACT), ...HEAD, padding: "0 0 6px 8px" }}>
+              {(expanded ? ["Entity", "Domain", "Objects", "Key", "Source table", "Links", "Process", "Used by", "Origin"]
+                : ["Entity", "Objects", "Key", "Source table", "Links", "Origin"]).map(h => (
                 <span key={h} role="columnheader" style={h === "Objects" || h === "Links" ? { textAlign: "right" } : undefined}>{h}</span>
               ))}
             </div>
@@ -158,7 +169,7 @@ export function OntologyRegister({ map, sources, onOpen, onOpenProcess, declareD
               return (
                 <div key={g.id} role="rowgroup" data-testid={`ontology-group-${g.id}`}>
                   <div className="aug-label" style={{ padding: "12px 0 4px 8px" }}>{g.label}</div>
-                  {rows.map(t => <TypeRow key={t.object_type} t={t} processes={processesOf(t.object_type)} sources={sources} onOpen={onOpen} />)}
+                  {rows.map(t => <TypeRow expanded={expanded} key={t.object_type} t={t} processes={processesOf(t.object_type)} sources={sources} onOpen={onOpen} />)}
                 </div>
               );
             })}
@@ -166,7 +177,7 @@ export function OntologyRegister({ map, sources, onOpen, onOpenProcess, declareD
               <div role="rowgroup" data-testid="ontology-group-parts">
                 <div className="aug-label" style={{ padding: "12px 0 4px 8px" }}>Parts</div>
                 {parts.map(t => (
-                  <TypeRow key={t.object_type} t={t} processes={processesOf(t.object_type)} sources={sources} onOpen={onOpen}
+                  <TypeRow expanded={expanded} key={t.object_type} t={t} processes={processesOf(t.object_type)} sources={sources} onOpen={onOpen}
                     partOf={name(t.absorbed_into ?? "")} />
                 ))}
               </div>
@@ -186,7 +197,7 @@ export function OntologyRegister({ map, sources, onOpen, onOpenProcess, declareD
         <div style={{ padding: "12px 14px" }}>
         {processes.length + rules.length === 0 ? <Empty>No process or rule is declared yet.</Empty> : (
           <table className="aug-fs-chrome" style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead><tr>{["Process / rule", "On", "Stages / test", "Objects", "Promises", "Stands"].map(h => (
+            <thead><tr>{["Process / rule", "On", "Test / stages", "Objects", "Promises", "Status"].map(h => (
               <th key={h} className="aug-fs-xs" style={{ ...HEAD, textAlign: h === "Objects" ? "right" : "left", fontWeight: 500, padding: "0 12px 6px 0" }}>{h}</th>
             ))}</tr></thead>
             <tbody>
@@ -201,64 +212,52 @@ export function OntologyRegister({ map, sources, onOpen, onOpenProcess, declareD
   );
 }
 
-function Tally({ n, one, many }: { n: number; one: string; many: string }) {
-  return (
-    <span>
-      <b className="aug-fs-h2" style={{ color: "var(--t1)", fontWeight: 600, marginRight: 4, ...NUM }}>{formatCount(n)}</b>
-      {n === 1 ? one : many}
-    </span>
-  );
-}
-
-/** What the explorer's waiting proposals are, by kind: "2 parts · 4 link names". */
 /** One entity in the register; a click (or Enter) opens it as a page. */
-function TypeRow({ t, processes, sources, onOpen, partOf }: {
+function TypeRow({ t, processes, sources, onOpen, partOf, expanded }: {
+  expanded: boolean;
   t: TypeMapRow; processes: ProcessRow[]; sources?: Record<string, string>; onOpen: (objectType: string) => void; partOf?: string;
 }) {
   const none = <span style={MUTED}>—</span>;
   const used = [t.metrics ? countNoun(t.metrics, "metric") : "", t.actions ? countNoun(t.actions, "action") : ""].filter(Boolean).join(" · ");
+  const keyLabel = t.key_columns?.join(" + ") || t.key;
   const from = t.table ? (sources && t.connection_id ? `${sources[t.connection_id] ?? t.connection_id} · ${t.table}` : t.table) : "";
   const open = () => onOpen(t.object_type);
   return (
     <div role="row" tabIndex={0} data-testid="ontology-type-row" onClick={open}
       onKeyDown={e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(); } }}
       title={`Open ${t.display_name}`}
-      style={{ ...REGISTER, padding: "8px 0 8px 8px", ...RULE, cursor: "pointer" }}
+      style={{ ...(expanded ? REGISTER : COMPACT), padding: "8px 0 8px 8px", ...RULE, cursor: "pointer" }}
       onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = "var(--bg-hover)"; }}
       onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = "transparent"; }}>
       <span role="cell" style={{ minWidth: 0 }}>
         <span className="aug-fs-chrome" style={{ ...ONE_LINE, display: "block", color: "var(--t1)", fontWeight: 600 }}>{t.display_name}</span>
-        <span className="aug-fs-sm" style={{ ...ONE_LINE, display: "block", ...MUTED }}>
-          {partOf ? `part of ${partOf}` : roleWord(t.role)}
-        </span>
+        {partOf && <span className="aug-fs-sm" style={MUTED}>Part of {partOf}</span>}
       </span>
-      <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }}>{t.domain || none}</span>
+      {expanded && <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }}>{t.domain || none}</span>}
       <span role="cell" className="aug-fs-chrome" style={{ ...NUM, textAlign: "right", color: t.rows == null ? "var(--t3)" : "var(--t1)" }}>
         {t.rows == null ? "not counted" : formatCount(t.rows)}
       </span>
-      <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE }} title={t.key || undefined}>
-        {t.key_verified === true ? <><span style={{ color: "var(--grn4)" }}>✓ </span><span style={{ fontFamily: "var(--font-mono)", color: "var(--t2)" }}>{t.key}</span></>
-          : t.key_verified === false ? <span style={{ color: "var(--amb4)" }}>{`${t.key} · not unique`}</span>
-          : <span style={{ color: "var(--amb4)" }}>{t.key ? `${t.key} · not counted` : "no key"}</span>}
+      <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE }} title={keyLabel || undefined}>
+        {t.key_verified === true ? <><span style={{ color: "var(--grn4)" }}>✓ </span><span style={{ fontFamily: "var(--font-mono)", color: "var(--t2)" }}>{keyLabel}</span></>
+          : t.key_verified === false ? <span style={{ color: "var(--amb4)" }}>{`${keyLabel} · check key`}</span>
+          : <span style={{ color: "var(--amb4)" }}>{keyLabel ? `${keyLabel} · ${t.rows === 0 ? "empty" : "unchecked"}` : "no key"}</span>}
       </span>
       <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, fontFamily: from ? "var(--font-mono)" : undefined, color: "var(--t2)" }} title={from || undefined}>
         {from || <span style={MUTED}>kept by the platform</span>}
       </span>
       <span role="cell" className="aug-fs-chrome" style={{ ...NUM, textAlign: "right", color: "var(--t2)" }}>{formatCount(t.links)}</span>
+      {expanded && <>
       <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }}>
         {processes.length ? processes.map(p => `${p.display_name} · ${countNoun(p.stages.length, "stage")}`).join(", ") : none}
       </span>
       <span role="cell" className="aug-fs-chrome" style={{ ...ONE_LINE, color: "var(--t2)" }}>{used || none}</span>
+      </>}
       <span role="cell" style={{ ...ROW, gap: 6, flexWrap: "nowrap", minWidth: 0 }}>
         {(t.unconfirmed ?? 0) > 0 && <Chip tone="violet" title="What the explorer proposed on this type that no person has confirmed">{`${t.unconfirmed} proposed`}</Chip>}
         <span className="aug-fs-xs" style={{ ...ONE_LINE, ...MUTED }}>{ORIGIN_WORD[t.origin ?? ""] ?? ""}</span>
       </span>
     </div>
   );
-}
-
-function roleWord(role: string): string {
-  return ({ business_object: "business object", event: "event", reference_data: "reference data" } as Record<string, string>)[role] ?? (role || "type");
 }
 
 const cell: React.CSSProperties = { padding: "7px 12px 7px 0", verticalAlign: "top" };

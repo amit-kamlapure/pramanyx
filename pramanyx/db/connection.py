@@ -1252,7 +1252,7 @@ def _duckdb_motherduck_db(dsn: str) -> str | None:
     return None
 
 
-def _duckdb_is_local(path: str | Path) -> bool:
+def duckdb_is_local(path: str | Path) -> bool:
     """Return True if the DuckDB path is a local file, False for remote URLs."""
     p = str(path).lower()
     return not any(p.startswith(prefix) for prefix in ("md:", "s3://", "http://", "https://", "gs://", "azure://", "memory:"))
@@ -1303,7 +1303,7 @@ class DuckDBConnection(DatabaseConnection):
         # read-write but RECORD the fact: with the engine not read-only, the AST
         # mutation gate is the only mutation guard on this connection, and that
         # residual must be visible (surfaced via `engine_read_only`), not silent.
-        _is_local = _duckdb_is_local(self._path)
+        _is_local = duckdb_is_local(self._path)
         self.engine_read_only = True
         if _is_local:
             self._conn = duckdb.connect(str(self._path), read_only=True)
@@ -1350,7 +1350,7 @@ class DuckDBConnection(DatabaseConnection):
         clone._schema_name = self._schema_name
         clone._connection_id = self._connection_id
         clone._ontology = self._ontology
-        clone._conn = duckdb.connect(str(self._path), read_only=_duckdb_is_local(self._path))
+        clone._conn = duckdb.connect(str(self._path), read_only=duckdb_is_local(self._path))
         _md_db = _duckdb_motherduck_db(str(self._path))
         if _md_db:
             try:
@@ -1458,17 +1458,23 @@ class DuckDBConnection(DatabaseConnection):
 
         def _attempt(statement: str) -> QueryResult:
             try:
-                if params:
+                from pramanyx.db.metric_snapshot import execute_pinned
+                pinned = None if params else execute_pinned(self, statement, hypothesis_id)
+                if pinned is not None:
+                    rows, description = pinned
+                elif params:
                     from pramanyx.sql.params import render_for_engine
                     self._conn.execute(render_for_engine(statement, "duckdb"), params)
                 else:
                     self._conn.execute(statement)
-                rows = self._conn.fetchall()
-                columns = [d[0] for d in self._conn.description] if self._conn.description else []
+                if pinned is None:
+                    rows = self._conn.fetchall()
+                    description = self._conn.description or []
+                columns = [d[0] for d in description]
                 _offer_typed_rows(
                     rows[:max_rows],
                     truncated=len(rows) > max_rows,
-                    types=[str(d[1]) for d in self._conn.description] if self._conn.description else [],
+                    types=[str(d[1]) for d in description],
                 )
                 return QueryResult(
                     hypothesis_id=hypothesis_id,
@@ -2356,7 +2362,7 @@ def _open_connection(
         from pramanyx.sheets.connection import SheetsConnection
         return SheetsConnection(dsn, connection_id=connection_id or "sheets")
     if conn_type == "duckdb":
-        if _duckdb_is_local(dsn):
+        if duckdb_is_local(dsn):
             # IN-4 — a file the connection names inside the checkout's data/ is read from the
             # data home once `migrate-state` has moved it; anything else is opened as given.
             from pramanyx.db.home import follow_checkout_file

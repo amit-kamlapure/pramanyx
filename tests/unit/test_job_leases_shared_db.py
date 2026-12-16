@@ -11,6 +11,8 @@ whole point is two instances against one real shared database.
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -96,6 +98,31 @@ def test_both_instances_see_one_anothers_writes_live(shared_ledgers):
     assert b.job_get("job-visible") is not None
     b.job_update("job-visible", error="stamped by b")
     assert a.job_get("job-visible")["error"] == "stamped by b"
+
+
+@pytest.mark.parametrize("independent", [False, True])
+def test_keyed_jobs_have_one_winner_per_org(shared_ledgers, independent):
+    a, b = shared_ledgers
+    ready = Barrier(2)
+
+    def submit(ledger, jid, org):
+        return ledger.job_insert({
+            "id": jid, "kind": "investigation", "state": JobState.PENDING,
+            "org_id": org, "created_at": "2026-12-15", "attempt": 1, "idempotency_key": "daily",
+        }, deduplicate_states=JobState.ACTIVE)
+
+    def race(pair):
+        ledger, jid = pair
+        if independent:
+            ledger = Ledger(ledger.path)
+        ready.wait(timeout=5)
+        return submit(ledger, jid, "org1")
+
+    with ThreadPoolExecutor(2) as pool:
+        winners = list(pool.map(race, [(a, "one"), (b, "two")]))
+    assert winners[0] == winners[1]
+    assert submit(a, "three", "org2") == "three"
+    assert len(b.jobs_where()) == 2
 
 
 # ── slice claims: the unit-of-work lease sliced execution runs on ────────────

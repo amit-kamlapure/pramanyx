@@ -433,9 +433,10 @@ export function CanvasBrowser({ connections, onSelect, onNew, workspaceId }: Pro
       <FilterChip label="Created by me" icon={PERSON_ICON} active={filter === "mine"} onClick={() => setFilter("mine")} />
     </>
   );
+  const empty = !listLoading && !read?.error && canvases.length === 0;
   const countWords = (
     <span style={{ fontSize: 12, fontWeight: 500, color: "var(--t2)" }}>
-      {listLoading ? "Loading…" : `All Data Canvases${displayed.length > 0 ? ` (${displayed.length})` : ""}`}
+      {listLoading ? "Loading…" : displayed.length === canvases.length ? `${canvases.length}` : `${displayed.length} of ${canvases.length}`}
     </span>
   );
   const viewAndSort = (
@@ -511,7 +512,7 @@ export function CanvasBrowser({ connections, onSelect, onNew, workspaceId }: Pro
   return (
     <div className="aug-screen">
 
-      {inShell ? (
+      {empty ? null : inShell ? (
         <>
           <ChromeToolbar>{searchBox}{filterChips}<div className="aug-toolbar-tools">{viewAndSort}</div></ChromeToolbar>
           <ChromeFacts>{countWords}</ChromeFacts>
@@ -540,7 +541,7 @@ export function CanvasBrowser({ connections, onSelect, onNew, workspaceId }: Pro
           </div>
         )}
         {/* Section bar — the page's own, outside the app */}
-        {!inShell && (
+        {!inShell && !empty && (
           <div style={{ display: "flex", alignItems: "center", marginBottom: 10 }}>
             {countWords}
             {viewAndSort}
@@ -566,15 +567,15 @@ export function CanvasBrowser({ connections, onSelect, onNew, workspaceId }: Pro
             </div>
             <div style={{ textAlign: "center" }}>
               <div style={{ fontSize: 15, fontWeight: 600, color: "var(--t1)", marginBottom: 5 }}>
-                {search ? "No matching Data Canvases" : "No Data Canvases yet"}
+                {empty ? "No Data Canvases yet" : "No matching Data Canvases"}
               </div>
               <div style={{ fontSize: 12, color: "var(--t3)", lineHeight: 1.6, maxWidth: 300 }}>
-                {search
-                  ? "Try a different search or clear the filter."
-                  : "Create a Data Canvas to scope a workspace to a connection and specific tables."}
+                {empty ? "Choose the tables you want to ask questions about." : "Try a different search or clear the filters."}
               </div>
             </div>
-            {!search && (
+            {!empty ? (
+              <Button variant="secondary" size="sm" onClick={() => { setSearch(""); setFilter("all"); }}>Clear filters</Button>
+            ) : (
               <Button onClick={onNew} variant="default" size="sm"
                 style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 4 }}>
                 <Icon name={PLUS_ICON} size={12} color="currentColor" />

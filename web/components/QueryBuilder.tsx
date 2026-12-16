@@ -1121,15 +1121,14 @@ export function QueryBuilder({
   const [pinState,    setPinState]    = useState<"idle"|"pinning"|"pinned">("idle");
   const [pinError,    setPinError]    = useState<string|null>(null);
 
-  // This connection's governed metrics only — unscoped, every connection's metrics were offered (72, with duplicate
-  // names), and another connection's could be dropped into this one's query (audit 2026-12-08, R7a).
+  const metricSchema = primaryTable ? tableSchemas[primaryTable] : undefined;
   useEffect(() => {
     if (!connId) { setMetrics([]); return; }
     let live = true;
     setMetrics([]);
-    getMetrics(connId).then(m => { if (live) setMetrics(m); }).catch(() => { if (live) setMetrics([]); });
+    getMetrics(connId, metricSchema).then(m => { if (live) setMetrics(m); }).catch(() => { if (live) setMetrics([]); });
     return () => { live = false; };
-  }, [connId]);
+  }, [connId, metricSchema]);
 
   useEffect(() => {
     if (!connId) return;
@@ -1727,9 +1726,7 @@ export function QueryBuilder({
             <span className="w-1.5 h-1.5 rounded-[var(--r-pill)] bg-violet-400" />
             imported query · edit SQL below
           </span>
-        ) : (
-          <span className="aug-fs-sm text-zinc-500 ml-1">Drag a field from the catalog to begin</span>
-        )}
+        ) : null}
 
         {/* Right controls */}
         <div className="ml-auto flex items-center gap-3">
@@ -1856,18 +1853,6 @@ export function QueryBuilder({
                       <option value="pivot">Pivot</option>
                     </optgroup>
                   </SelectField>
-                </div>
-              )}
-
-              {/* Onboarding prompt — until the first field is dropped (hidden once a query has run,
-                  e.g. an imported query from Insights / Deep Analysis) */}
-              {!primaryTable && !result && (
-                <div className="flex items-center gap-3 rounded-md bg-[var(--gray-a3)] px-4 py-3">
-                  <span style={{ color: "var(--t3)", display: "inline-flex" }} className="shrink-0"><Icon name="builder" size={18} /></span>
-                  <div className="min-w-0">
-                    <p className="aug-fs-ui font-medium text-zinc-300">Drag a field from the catalog to begin</p>
-                    <p className="aug-fs-xs text-zinc-500 mt-0.5">Drop columns into Dimensions or Metrics below. Fields from related tables join automatically along the studied schema relationships.</p>
-                  </div>
                 </div>
               )}
 
@@ -2308,7 +2293,9 @@ export function QueryBuilder({
             ) : (
               <div className="h-full flex flex-col items-center justify-center text-center gap-2 text-zinc-500">
                 <Icon name="chart" size={28} className="opacity-50" />
-                <p className="aug-fs-sm italic">Configure your query in the panel, then <strong className="text-zinc-400 font-normal not-italic">Run</strong> or press <kbd className="text-zinc-400 bg-zinc-800 rounded px-1 py-0.5 aug-fs-xs">⌘↵</kbd></p>
+                <p className="aug-fs-sm text-zinc-400">
+                  {primaryTable || sql.trim() ? "Run the query to see results." : "Expand a table and choose a column to start."}
+                </p>
               </div>
             )}
           </main>

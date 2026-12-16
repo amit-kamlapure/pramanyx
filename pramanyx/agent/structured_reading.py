@@ -108,9 +108,11 @@ def read(question: str, connection_id: str, *, schema_scope: Optional[str] = Non
          clock: str = "") -> Optional[Reading]:
     """The question read into a governed metric or an object query — or None: nothing it names is one, a governed
     metric it names cannot be compiled, or the compiler refused what was read (a refusal is never guessed past)."""
-    from pramanyx.semantic.metrics import metrics_named_in
+    from pramanyx.semantic.metrics import ambiguous_dataset, metrics_named_in
     named = [m for m in metrics_named_in(question, connection_id, schema_scope)
              if getattr(m, "status", "") == "approved"]
+    if ambiguous_dataset(named):
+        return None
     if named:
         return _metric_reading(question, connection_id, named[0], schema_scope=schema_scope, dialect=dialect,
                                clock=clock)
@@ -123,7 +125,7 @@ def _metric_reading(question, connection_id, m, *, schema_scope, dialect, clock)
     from pramanyx.agent import governed_metric as G
     ref = None
     try:
-        ref = G.reference(question, connection_id, schema_scope=schema_scope, dialect=dialect, clock=clock)
+        ref = G.reference(question, connection_id, schema_scope=schema_scope, dialect=dialect, clock=clock, selected=m)
     except Exception as exc:  # noqa: BLE001 — the object compiler may still compile it
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "structured reading: the metric engine's reference", counter="structured_reading.metric")

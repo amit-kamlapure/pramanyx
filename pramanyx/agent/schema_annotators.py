@@ -22,6 +22,8 @@ Postgres/SQLite connections gain the same full enrichment.
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 
 def _cid(conn) -> str:
     return getattr(conn, "_connection_id", None) or "fixture"
@@ -52,7 +54,6 @@ def _routing(conn, base: str) -> str:
     if not rules:
         return base   # no guidance stored ⇒ byte-identical, by construction
 
-    import re as _re
 
     by_table: dict[str, list] = {}
     for rule in rules:
@@ -64,7 +65,7 @@ def _routing(conn, base: str) -> str:
     out: list[str] = []
     for line in base.split("\n"):
         out.append(line)
-        m = _re.match(r"^TABLE:\s+([\w.]+)", line)
+        m = TABLE_HEADER.match(line)
         if not m:
             continue
         bare = m.group(1).strip().lower().rsplit(".", 1)[-1]
@@ -92,11 +93,10 @@ def _certification(conn, base: str) -> str:
         return base
     if not marks:
         return base
-    import re as _re
     out: list[str] = []
     for line in base.split("\n"):
         out.append(line)
-        m = _re.match(r"^TABLE:\s+([\w.]+)", line)
+        m = TABLE_HEADER.match(line)
         if m and (mark := marks.get(m.group(1).strip().lower().rsplit(".", 1)[-1])):
             out.append(f"  -- {words(mark)}")
     return "\n".join(out)
@@ -204,7 +204,7 @@ def _intelligence(conn, base: str) -> str:
             table_profiles=tp,
             column_profiles=cp,
             join_map=jmap,
-            glossary=_glossary,
+            glossary=_glossary, source_db=conn,
         )
         if graph is None:
             conn.last_build = {

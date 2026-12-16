@@ -194,6 +194,9 @@ def test_demo_endpoint_seeds_and_then_offers_the_connection(client, monkeypatch,
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert body["id"] == "fixture" and body["seeded"] is True, body
+    scoped = client.get("/connections", headers={"X-Pramanyx-Workspace": "default"})
+    assert scoped.status_code == 200
+    assert "fixture" in {c["id"] for c in scoped.json()}
     assert fake.exists()
 
     listed = {c["id"] for c in client.get("/connections").json()}

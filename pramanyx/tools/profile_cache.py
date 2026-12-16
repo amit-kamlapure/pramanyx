@@ -213,19 +213,24 @@ def merged_profile_entry(connection_id: str) -> dict:
     return {"tables": tables, "columns": columns} if (tables or columns) else {}
 
 
-def latest_profiled_tables(connection_id: str) -> list[str]:
+def latest_profiled_tables(connection_id: str, *, schema: str = "") -> list[str]:
     """CB-5 — every table the profiler saw on this connection, from its most recent cache entry
     (entries are keyed ``connection_id:fingerprint``; the last written wins). ``[]`` when the
     connection was never profiled — a coverage number then has no honest denominator and says so."""
     cache = _load()
     prefix = f"{connection_id}:"
-    latest = None
+    latest = []
     for key, entry in cache.items():
         if key.startswith(prefix) and isinstance(entry, dict):
-            latest = entry
-    if not latest:
-        return []
-    return sorted(str(t) for t in (latest.get("tables") or {}).keys())
+            tables = [str(t) for t in (entry.get("tables") or {})]
+            if schema and schema != "default" and any("." in t for t in tables):
+                # Keep the most recent matching schema even if another one was profiled later.
+                tables = [t for t in tables if "." in t and
+                          t.split(".")[-2].strip('"`').casefold() == schema.casefold()]
+                if not tables:
+                    continue
+            latest = tables
+    return sorted(latest)
 
 
 def load_value_samples(connection_id: str) -> dict[tuple[str, str], list[str]]:
@@ -429,6 +434,9 @@ def get_or_build_profiles(
     col_counts: dict[str, int] = {}
     for table in tables:
         try:
+            if conn.dialect == "sqlite":
+                col_counts[table] = len(conn.table_info(table))
+                continue
             if conn.dialect == "duckdb":
                 # SELECT-wrapped DESCRIBE passes the SELECT-only validator
                 sql = f'SELECT COUNT(*) FROM (DESCRIBE {table})'
@@ -445,7 +453,8 @@ def get_or_build_profiles(
     fingerprint = compute_schema_fingerprint(col_counts)
 
     # Cache hit
-    cached = load_profiles(connection_id, fingerprint)
+    from pramanyx.ontology.store import rebuild_forced
+    cached = None if rebuild_forced(connection_id) else load_profiles(connection_id, fingerprint)
     if cached is not None:
         return cached
 

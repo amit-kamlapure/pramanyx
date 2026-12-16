@@ -210,6 +210,7 @@ class Backing(BaseModel):
     table: Optional[str] = None
     sql: Optional[str] = None
     primary_key: str = ""
+    key_columns: list[str] = Field(default_factory=list)
     verified: Optional[bool] = None
     verification_note: str = ""
     #: ON-3b: the rows the backing held when its key was measured — the "rows" fact the entity-type map

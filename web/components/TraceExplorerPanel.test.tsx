@@ -16,8 +16,30 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api", async importOriginal => ({ ...(await importOriginal<Record<string, unknown>>()), ...api }));
 
-const { TraceExplorerPanel, TraceView } = await import("@/components/TraceExplorerPanel");
+const { TraceExplorerPanel, TraceView, TraceChecks } = await import("@/components/TraceExplorerPanel");
 const { ReasonRequired } = await import("@/lib/api");
+
+describe("trace checks", () => {
+  it("matches tools by span and distinguishes unknown usage from zero", () => {
+    const events = [
+      { seq: 1, kind: "tool_call", span_id: "a" },
+      { seq: 2, kind: "tool_call", span_id: "b", name: "lookup" },
+      { seq: 3, kind: "tool_call_result", span_id: "a", ok: false, error_class: "Timeout" },
+      { seq: 4, kind: "llm_call", total_tokens: 0 },
+      { seq: 5, kind: "llm_call", retries: 2, name: "retry" },
+    ];
+    render(<TraceChecks events={events} />);
+    expect(screen.getAllByText("1 of 2")).toHaveLength(2);
+    expect(screen.getAllByText("1 of 5")).toHaveLength(2);
+    expect(screen.getByText(/#2 · lookup/)).toBeTruthy();
+    expect(screen.queryByText(/#1 ·/)).toBeNull();
+  });
+
+  it("keeps missing evidence distinct from a clean run", () => {
+    render(<TraceChecks events={[]} />);
+    expect(screen.getAllByText("No records")).toHaveLength(4);
+  });
+});
 
 describe("the trace list", () => {
   it("says a list it could not read, with a retry — never 'Recording is on'", async () => {

@@ -100,8 +100,7 @@ def trigger_now_read(monitor_id: str) -> tuple[Optional[MonitorAlert], str]:
     said = ""
     try:
         from pramanyx.monitors.store import get_monitor
-        from pramanyx.monitors.runner import check_monitor, failure_alert
-        from pramanyx.db.connection import open_connection_for
+        from pramanyx.monitors.runner import check_monitor, failure_alert, monitor_connection
         from pramanyx.db.registry import get_connection_org
         from pramanyx.org.context import using_org
 
@@ -112,7 +111,7 @@ def trigger_now_read(monitor_id: str) -> tuple[Optional[MonitorAlert], str]:
         # the connection's org agree once the owner-check passes; binding the
         # connection's org is authoritative and matches the background engine path).
         with using_org(get_connection_org(monitor.conn_id) or ""):
-            db = open_connection_for(monitor.conn_id)
+            db = monitor_connection(monitor)
             try:
                 # Manual test endpoint — bypass the anti-flap debounce so the user
                 # always sees the raw verdict, even within a grace window.

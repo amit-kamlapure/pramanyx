@@ -300,8 +300,9 @@ class JobKernel:
 
     # ── state transitions (the ONLY writer of job.state) ─────────────────────
 
-    def _transition(self, job_id: str, to: str, *, error: Optional[str] = None) -> bool:
-        job = self.ledger.job_get(job_id)
+    def _transition(self, job_id: str, to: str, *, error: Optional[str] = None,
+                    lease: Optional[dict] = None) -> bool:
+        job = lease if lease is not None else self.ledger.job_get(job_id)
         if job is None:
             return False
         frm = job["state"]
@@ -316,7 +317,8 @@ class JobKernel:
             fields["finished_at"] = _now()
         if error is not None:
             fields["error"] = error[:2000]
-        self.ledger.job_update(job_id, **fields)
+        if not self.ledger.job_update(job_id, expected_state=frm, lease=lease, **fields):
+            return False
         self.ledger.emit(
             "job.state",
             {"state": to, "kind": job["kind"], **({"error": error[:300]} if error else {})},
@@ -348,13 +350,6 @@ class JobKernel:
         ``run_coroutine_threadsafe``, where ``current_org_id()`` would be 'default').
         When omitted, ``job_insert`` falls back to the current Org context, unchanged.
         """
-        if idempotency_key:
-            existing = self.ledger.jobs_where(
-                states=list(JobState.ACTIVE), idempotency_key=idempotency_key, limit=1
-            )
-            if existing:
-                return existing[0]["id"]
-
         job_id = uuid.uuid4().hex[:12]
         # Track C1 — whose authority this job spends, taken once here, while the request (or its
         # absence) is still in context, and never rewritten (`kernel/job_auth.py`).
@@ -366,11 +361,14 @@ class JobKernel:
             tolerate(_a_exc, "the job's authority could not be taken; recorded as unknown", counter="kernel.job_auth")
             auth = {"person": "", "org": org_id or "", "verified_by": "unknown", "roles": [],
                     "policy": "", "purpose": kind, "at": _now(), "error": f"{type(_a_exc).__name__}: {_a_exc}"}
-        self.ledger.job_insert({
+        winner = self.ledger.job_insert({
             "id": job_id, "kind": kind, "conn_id": conn_id, "canvas_id": canvas_id,
             "org_id": org_id, "state": JobState.PENDING, "payload": payload,
             "idempotency_key": idempotency_key, "attempt": 1, "created_at": _now(), "auth": auth,
-        })
+            "heartbeat_at": _now(),
+        }, deduplicate_states=JobState.ACTIVE)
+        if winner != job_id:
+            return winner
         self.ledger.emit("job.state", {"state": JobState.PENDING, "kind": kind},
                          conn_id=conn_id, canvas_id=canvas_id, job_id=job_id)
 
@@ -384,7 +382,15 @@ class JobKernel:
             # until a slot frees. Cancelling a still-queued job closes its row.
             if sem is not None:
                 try:
-                    await sem.acquire()
+                    while True:
+                        try:
+                            async with asyncio.timeout(_HEARTBEAT_SECONDS):
+                                await sem.acquire()
+                            break
+                        except TimeoutError:
+                            if not self.ledger.job_update(job_id, expected_state=JobState.PENDING,
+                                                          heartbeat_at=_now()):
+                                raise asyncio.CancelledError
                 except asyncio.CancelledError:
                     self._transition(job_id, JobState.CANCELLED)
                     self._tasks.pop(job_id, None)
@@ -494,7 +500,9 @@ class JobKernel:
                 _snap = metering.snapshot_for_job(job_id)
                 if _snap is not None:
                     fields["metrics"] = json.dumps(_snap, default=str)
-                self.ledger.job_update(job_id, **fields)
+                if not self.ledger.job_update(job_id, expected_state=JobState.RUNNING, **fields):
+                    self.cancel(job_id, reason="job closed by another worker")
+                    return
             except Exception:
                 logger.debug("heartbeat write failed for job %s", job_id, exc_info=True)
             # Budget enforcement — the reliable kill: cancel raises CancelledError,
@@ -511,7 +519,13 @@ class JobKernel:
                 return
 
     async def _run(self, job_id: str, coro_factory, on_finish) -> None:
-        self._transition(job_id, JobState.RUNNING)
+        if not self._transition(job_id, JobState.RUNNING):
+            self._tasks.pop(job_id, None)
+            _stop_reasons.pop(job_id, None)
+            if on_finish is not None:
+                state = (self.ledger.job_get(job_id) or {}).get("state", JobState.INTERRUPTED)
+                on_finish(job_id, state)
+            return
         hb = asyncio.create_task(self._heartbeat_loop(job_id), name=f"hb-{job_id}")
         final = JobState.FAILED
         _token = _current_job.set(job_id)
@@ -663,7 +677,7 @@ class JobKernel:
             self._tasks.pop(job_id, None)
             if on_finish is not None:
                 try:
-                    on_finish(job_id, final)
+                    on_finish(job_id, (self.ledger.job_get(job_id) or {}).get("state", final))
                 except Exception:
                     logger.warning("job %s on_finish hook failed", job_id, exc_info=True)
 
@@ -688,16 +702,9 @@ class JobKernel:
             return 0
         n = 0
         why = "its connection was removed" if canvas_id is None else "its canvas was removed"
-        for job in self.ledger.jobs_where(states=list(JobState.ACTIVE),
-                                          conn_id=conn_id, canvas_id=canvas_id):
+        for job in self.ledger.active_jobs(JobState.ACTIVE, conn_id=conn_id, canvas_id=canvas_id):
             if self.cancel(job["id"], reason=why):
                 n += 1
-        # A connection scope also owns canvas jobs running on that connection.
-        if conn_id is not None and canvas_id is None:
-            for job in self.ledger.jobs_where(states=list(JobState.ACTIVE)):
-                if job.get("conn_id") == conn_id and job.get("canvas_id"):
-                    if self.cancel(job["id"], reason=why):
-                        n += 1
         return n
 
     # ── boot recovery (WCH-6) ─────────────────────────────────────────────────
@@ -715,15 +722,15 @@ class JobKernel:
         recorded as ``job.foreign`` so the skip is observable, never silent. A job
         whose lease lapsed is an orphan wherever it ran, exactly as before.
 
-        PENDING/PAUSED rows have no heartbeat and no owner — still failed on sight:
-        nothing will ever pick them up (submit attaches the runner in-process), so
-        leaving them would recreate the orphaned-state class WCH-6 closed.
+        Queued jobs renew their lease until they acquire a slot. Legacy pending
+        rows with no heartbeat and paused rows have no live owner.
         Idempotent: a clean ledger returns []."""
         lease_s = _int_env("PRAMANYX_JOB_LEASE_S", _STALE_SECONDS)
         cutoff = datetime.now(timezone.utc).timestamp() - lease_s
         resumable, orphaned, foreign = [], 0, 0
-        for job in self.ledger.jobs_where(states=list(JobState.ACTIVE)):
-            if job["state"] == JobState.RUNNING:
+        for job in self.ledger.active_jobs(JobState.ACTIVE):
+            if job["state"] == JobState.RUNNING or (
+                    job["state"] == JobState.PENDING and job.get("heartbeat_at")):
                 hb = job.get("heartbeat_at") or job.get("started_at") or job.get("created_at")
                 try:
                     hb_ts = datetime.fromisoformat(hb).timestamp()
@@ -735,18 +742,19 @@ class JobKernel:
                                      conn_id=job.get("conn_id"), canvas_id=job.get("canvas_id"),
                                      job_id=job["id"])
                     continue   # live lease — another process owns this job
+            if not self._transition(job["id"], JobState.INTERRUPTED, lease=job,
+                                    error=f"lease lapsed (orphaned) — {UNCERTAIN_RESULT}"):
+                continue
             orphaned += 1
             self.ledger.emit("job.orphaned", {"kind": job["kind"]},
                              conn_id=job.get("conn_id"), canvas_id=job.get("canvas_id"),
                              job_id=job["id"])
             # INTERRUPTED, not FAILED: the process died holding this job. Nobody
             # observed a failure, and the error rate must not be charged for a restart.
-            self._transition(job["id"], JobState.INTERRUPTED,
-                             error=f"lease lapsed (orphaned) — {UNCERTAIN_RESULT}")
             if job["kind"] == "exploration":
                 resumable.append(job)
         if orphaned or foreign:
-            logger.info("boot recovery: %d orphaned job(s) failed (%d exploration(s) resumable), "
+            logger.info("boot recovery: %d orphaned job(s) interrupted (%d exploration(s) resumable), "
                         "%d foreign job(s) with live leases left running",
                         orphaned, len(resumable), foreign)
         return resumable
@@ -767,7 +775,7 @@ class JobKernel:
         warm tick between boots."""
         n = 0
         cutoff = datetime.now(timezone.utc).timestamp() - stale_after
-        for job in self.ledger.jobs_where(states=[JobState.RUNNING, JobState.PENDING]):
+        for job in self.ledger.active_jobs([JobState.RUNNING, JobState.PENDING]):
             if job["id"] in self._tasks:
                 continue
             hb = job.get("heartbeat_at") or job.get("started_at") or job.get("created_at")
@@ -777,7 +785,7 @@ class JobKernel:
                 hb_ts = 0
             if hb_ts < cutoff:
                 if self._transition(
-                        job["id"], JobState.INTERRUPTED,
+                        job["id"], JobState.INTERRUPTED, lease=job,
                         error=f"orphaned (stale heartbeat, no live task) — {UNCERTAIN_RESULT}"):
                     n += 1
         return n

@@ -200,7 +200,7 @@ def test_named_metric_binding_is_identical_under_contract_live_flag(monkeypatch)
     the flag swaps the source type (CanonicalMetric -> SemanticContract) but not the bound formula."""
     from pramanyx.semantic.metrics import MetricDefinition
 
-    md = MetricDefinition(name="revenue", label="Revenue", sql="SUM(amount)", tables=["orders"])
+    md = MetricDefinition(name="revenue", label="Revenue", sql="SUM(amount)", tables=["orders"], status="approved")
     monkeypatch.setattr("pramanyx.semantic.metrics.list_metrics", lambda *a, **k: [md])
     monkeypatch.setattr("pramanyx.semantic.metrics.filter_metrics_to_schema", lambda m, s: list(m))
     monkeypatch.setattr("pramanyx.business_profile.store.load", lambda c, s=None: None)

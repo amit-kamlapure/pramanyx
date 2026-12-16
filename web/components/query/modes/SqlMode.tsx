@@ -56,6 +56,7 @@ import { cmDialect, engineFamily, engineWord, explainPrefix, quoteIdentifier, ty
 import {
   DEFAULT_FORMAT_PREFS, formatSql, readFormatPrefs, writeFormatPrefs, type FormatPrefs,
 } from "@/lib/query/format";
+import { QuerySchedule } from "@/components/query/QuerySchedule";
 import { QueryStart } from "@/components/query/QueryStart";
 import { resolveParamValue, type ParamDef, type ParamValue } from "@/lib/query/paramDefs";
 import {
@@ -237,6 +238,9 @@ export function SqlMode({
   // Bound to THIS connection's engine. Memoised because it is a prop on the editor:
   // a new function each render would re-run the editor's reconfigure effect on every
   // keystroke of the parent.
+  const tableSql = (name: string) => name.split(".").map(part =>
+    /^[A-Za-z_][A-Za-z0-9_$]*$/.test(part) ? part : quoteIdentifier(part, engine)
+  ).join(".");
   const quoteForEngine = useCallback((name: string) => quoteIdentifier(name, engine), [engine]);
   const cursor = useRef(0);
   const selection = useRef<{ from: number; to: number } | null>(null);
@@ -267,6 +271,7 @@ export function SqlMode({
   // Format's preferences and the keyboard sheet, each opened from Tools ▾ ("Open existing" became the recent-runs search).
   const [showFormatMenu, setShowFormatMenu] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [schedule, setSchedule] = useState<{ sql: string; name: string; connection: string; issue: string }>();
   // Storage read in an EFFECT, never a useState initializer (hydration rule).
   const [fmtPrefs, setFmtPrefs] = useState<FormatPrefs>(DEFAULT_FORMAT_PREFS);
   useEffect(() => { setFmtPrefs(readFormatPrefs()); }, []);
@@ -279,6 +284,7 @@ export function SqlMode({
   }, []);
 
   // SE-4 H — the `:name` parameters of the CURRENT document, and this tab's values.
+  useEffect(() => { setSchedule(undefined); }, [connId]);
   const paramNames = useMemo(() => findParams(sqlText), [sqlText]);
 
   // The parser runs in a worker, so the count arrives asynchronously; it only drives
@@ -316,12 +322,15 @@ export function SqlMode({
   paramsRef.current = boundParams;
   // Params changed but the document did not, so nothing would re-trigger the linter
   // on its own. `relint` is published by the editor pane for exactly this.
-  useEffect(() => { relint.current?.(); }, [boundParams]);
+  useEffect(() => { relint.current?.(); }, [boundParams, connId, engine?.dialect, engine?.conn_type]);
 
   const diagnostics = useMemo(
     () => sqlDiagnostics({
       getConn: () => connRef.current,
-      getDialect: () => engineFamily(engineRef.current),
+      getDialect: () => {
+        const hint = engineRef.current;
+        return (hint?.dialect || hint?.conn_type)?.toLowerCase() === "duckdb" ? "duckdb" : engineFamily(hint);
+      },
       getParams: () => paramsRef.current,
       onVerdict: setVerdict,
     }),
@@ -385,7 +394,7 @@ export function SqlMode({
   // insert arrive together, both updaters queue in this order and the second one is
   // handed the tabs the first restored.
   useEffect(() => {
-    const text = pendingInsert?.text;
+    const text = pendingInsert?.table && pendingInsert.text ? tableSql(pendingInsert.text) : pendingInsert?.text;
     if (!text) return;
     // A table's `»` (`pendingInsert.table`): a statement that reads it into an empty tab, the name into one holding SQL.
     const table = !!pendingInsert?.table;
@@ -491,11 +500,11 @@ export function SqlMode({
   const tableRef = useRef<TableActions>({ insert: () => {}, preview: () => {} });
   tableRef.current = {
     insert: name => {
-      if (!tabs.length) openInNewTab(tableStarter(name), bareName(name));
-      else editorApi.current?.insert(tableInsert(name, sqlText));
+      if (!tabs.length) openInNewTab(tableStarter(tableSql(name)), bareName(name));
+      else editorApi.current?.insert(tableInsert(tableSql(name), sqlText));
     },
     preview: name => {
-      const t = opening({ ...newTab(bareName(name)), sql: tableStarter(name) });
+      const t = opening({ ...newTab(bareName(name)), sql: tableStarter(tableSql(name)) });
       setTabs(prev => [...prev, t]);
       setActiveId(t.id);
       setPreviewRun({ sql: t.sql });
@@ -749,6 +758,16 @@ export function SqlMode({
         shortcuts: () => setShowShortcuts(true),
       },
     }),
+    {
+      label: "Schedule query…", title: "Schedule the selection or current statement", hidden: !connId || !savable || running,
+      onSelect: async () => {
+        const sql = await statementToRun();
+        const parts = await splitStatements(sql);
+        const issue = !sql || parts.length !== 1 ? "Select a single SQL statement to schedule."
+          : findParams(sql).length ? "Replace query parameters with fixed values before scheduling." : "";
+        setSchedule({ sql, name: nameRef.current(), connection: connId, issue });
+      },
+    },
     ...(sharedTools ?? []),
   ];
   const verdictView = verdict ? verdictChip(verdict) : null;
@@ -817,7 +836,7 @@ export function SqlMode({
             tables={startTables}
             tablesLoading={tablesLoading}
             joins={joins}
-            onOpenTable={name => openInNewTab(tableStarter(name), bareName(name))}
+            onOpenTable={name => openInNewTab(tableStarter(tableSql(name)), bareName(name))}
           />
         )}
 
@@ -857,13 +876,12 @@ export function SqlMode({
                 {runAllPref ? <span style={{ color: "var(--t3)" }}>· all statements</span> : null}
                 <Icon name="chevd" size={12} />
               </Button>
-              <Button variant="soft" size="xs" className="aug-fs-ui" data-testid="sql-cancel"
-                disabled={!running}
-                title={running ? "Stop this query — the engine is interrupted, not just the wait" : "Nothing is running"}
-                onClick={cancel}>
-                <Icon name="stop" size={12} /> Cancel
-                {running && elapsed && <span style={{ marginLeft: 4, fontVariantNumeric: "tabular-nums" }}>{elapsed}</span>}
-              </Button>
+              {running && (
+                <Button variant="soft" size="xs" className="aug-fs-ui" data-testid="sql-cancel"
+                  title="Stop the running query" onClick={cancel}>
+                  <Icon name="stop" size={12} /> Cancel {elapsed}
+                </Button>
+              )}
               {showRunMenu && (
                 <>
                   <div style={{ position: "fixed", inset: 0, zIndex: 40 }} onClick={() => setShowRunMenu(false)} />
@@ -985,6 +1003,9 @@ export function SqlMode({
             )}
           </div>
           {/* SE-6 — the keys, listed: opened from Tools ▾, or by Esc then H. */}
+          {schedule && schedule.connection === connId && (
+            <QuerySchedule {...schedule} connectionName={connectionName || connId} close={() => setSchedule(undefined)} />
+          )}
           <ShortcutSheet open={showShortcuts} onOpenChange={setShowShortcuts} />
         </div>
 
@@ -1029,6 +1050,13 @@ export function SqlMode({
                   askForSql(connId, request, { sql: context, schema: defaultSchema, signal }) : undefined}
                 onStatus={setEdStatus}
               />
+              {verdict?.grain_warnings?.map(w => (
+                <div key={JSON.stringify([w.table, w.join_key])} role="status" className="aug-fs-chrome"
+                  style={{ padding: "6px 12px", borderTop: "1px solid var(--b1)", color: "var(--amb4)" }}>
+                  <strong>Check for double counting</strong> · {w.table} averages {w.ratio} rows per {w.join_key}.
+                  {" "}Group it by {w.join_key} before summing values from the other table.
+                </div>
+              ))}
               {/* The editor's foot (the mockup's): where the cursor is, the dialect, how many statements, what ⌘↵ runs,
                   and the linter's problems — said, so "No problems" is a reading, not an absence. */}
               <div data-testid="sql-editor-foot" className="aug-editor-foot aug-fs-xs">
@@ -1039,12 +1067,13 @@ export function SqlMode({
                   {connectionName ?? "No connection"}{defaultSchema ? ` · ${defaultSchema}` : ""}
                 </span>
                 {engineWord(engine) !== connectionName && <span>{engineWord(engine)}</span>}
-                <span>{statementCount === 1 ? "One statement" : `${formatCount(statementCount)} statements`}</span>
-                <span>{runAllPref && statementCount > 1
-                  ? `⌘↵ runs all ${formatCount(statementCount)} in order · ⌘⇧↵ the one at the cursor`
-                  : "⌘↵ runs the statement at the cursor, or the selection"}</span>
+                {statementCount > 1 && (
+                  <span title={runAllPref ? "⌘⇧↵ runs only the current statement" : "Select SQL to run just the selection"}>
+                    {runAllPref ? `⌘↵ all ${formatCount(statementCount)} statements` : `⌘↵ current · ${formatCount(statementCount)} statements`}
+                  </span>
+                )}
                 <span style={{ marginLeft: "auto", color: edStatus.problems ? "var(--amb4)" : undefined }}>
-                  {edStatus.problems ? countNoun(edStatus.problems, "problem") : "No problems"}
+                  {error && failedSql.trim() === sqlText.trim() ? "Last run failed" : edStatus.problems ? countNoun(edStatus.problems, "problem") : verdict ? "No syntax flags" : "Checks pending"}
                 </span>
               </div>
               <ParamBar
@@ -1059,6 +1088,7 @@ export function SqlMode({
           }
           right={
             <ResultsPanel
+              queryTitle={saved?.find(q => q.sql.trim().replace(/;$/, "") === results[resultIdx]?.sql.trim().replace(/;$/, ""))?.name || chosenName}
               results={results}
               resultIdx={resultIdx}
               onResultIdx={setResultIdx}

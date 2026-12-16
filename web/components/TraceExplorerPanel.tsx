@@ -15,7 +15,8 @@
  * /verify/verdicts (the CR1 gate: recorded, not just POSTed).
  */
 import type { TraceFilters } from "@/lib/api";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { LayerVisibleContext } from "@/lib/useVisiblePoll";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { runDisplayTitle } from "@/lib/runTitle";
 import { soleSqlOfEvents } from "@/lib/verdictSql";
@@ -35,6 +36,7 @@ import {
 } from "@/lib/api";
 import { fmtMs } from "@/lib/cost";
 import { compactNumber, relTime } from "@/lib/format";
+import { EvaluationPage, TraceEvaluation } from "@/components/agentops/TraceEvaluation";
 import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -76,7 +78,10 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
   const [anyUser, setAnyUser] = useState(false);
 
   const [listError, setListError] = useState<string | null>(null);
+  const visible = useContext(LayerVisibleContext);
+  const requestId = useRef(0);
   const loadList = useCallback(() => {
+    const request = ++requestId.current;
     setListBusy(true);
     getTraces({
       ...(focusInvestigationId ? { investigation_id: focusInvestigationId } : {}),
@@ -85,19 +90,26 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
       offset,
     })
       .then(d => {
+        if (request !== requestId.current) return;
         setTraces(d.traces);
+        setSelected(id => id === focusTraceId || d.traces.some(t => t.trace_id === id) ? id : null);
         setAnyUser(prev => prev || d.traces.some(t => !!t.user_id));
         setTotal(d.total ?? d.traces.length);
         setScanned(d.scanned_events ?? null);
         setListError(null);
       })
       // A failed read is said, never drawn as "Recording is on — the next question … will appear here" (2026-10-13).
-      .catch(e => setListError(e instanceof Error && e.message ? e.message : "the read failed"))
-      .finally(() => setListBusy(false));
-  }, [focusInvestigationId, filters, pageSize, offset]);
+      .catch(e => {
+        if (request === requestId.current) setListError(e instanceof Error ? e.message : "Could not load traces");
+      })
+      .finally(() => { if (request === requestId.current) setListBusy(false); });
+  }, [focusInvestigationId, focusTraceId, filters, pageSize, offset]);
 
-  useEffect(() => { loadList(); }, [loadList]);
-  useEffect(() => { setOffset(0); }, [filters, pageSize]);
+  useEffect(() => {
+    if (visible) loadList();
+    return () => { requestId.current++; };
+  }, [loadList, visible]);
+  useEffect(() => { setOffset(0); }, [filters, pageSize, focusInvestigationId]);
   useEffect(() => { if (focusTraceId) setSelected(focusTraceId); }, [focusTraceId]);
 
   /** The answer headline. The detail endpoint does not carry one — every measured
@@ -156,7 +168,7 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <Input
               style={{ flex: 1, minWidth: 0 }}
-              placeholder="Search question or answer…"
+              aria-label="Search traces" placeholder="Search traces…"
               value={search}
               onChange={e => setSearch(e.target.value)}
               onKeyDown={e => {
@@ -164,6 +176,7 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
               }}
               onBlur={() => setFilters(f => ({ ...f, q: search || undefined }))}
             />
+            <Button variant="ghost" size="xs" onClick={loadList} disabled={listBusy} aria-label="Refresh traces">Refresh</Button>
             <Button variant="ghost" size="icon-sm" aria-label="Hide the runs index"
               onClick={() => setIndexOpen(false)}>
               <Icon name="panel" size={14} />
@@ -173,7 +186,7 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
             {/* "No result", not "Running": only the /ask and /chat door records a final
                 response, so most runs without one are finished, not in flight. Measured
                 live at 53 of 73, the oldest four days old. */}
-            {([["", "All"], ["ok", "OK"], ["error", "Failed"], ["unfinished", "No result"]] as const)
+            {([["", "All"], ["ok", "OK"], ["error", "Run failed"], ["unfinished", "No result"]] as const)
               .map(([value, label]) => (
                 <Button key={label} variant={(filters.status ?? "") === value ? "secondary" : "ghost"} aria-pressed={(filters.status ?? "") === value}
                   size="sm" className="aug-fs-xs"
@@ -182,19 +195,14 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
                 </Button>
               ))}
           </div>
-          <div style={{ display: "flex", gap: 6 }}>
-            {/* Offered only when the data can answer it. `emit` accepts a user id and no
-                caller passes one — measured at 0 of 73 runs — so on an install without
-                identity this control could only ever return nothing, and a filter that
-                cannot match is worse than no filter. It appears the moment a run records
-                a user, which is also how an operator learns identity started arriving. */}
-            <Input style={{ flex: 1 }}
-              placeholder={anyUser ? "User ID" : "User ID — none recorded"}
-              disabled={!anyUser}
-              defaultValue={filters.user_id ?? ""}
-              onBlur={e => setFilters(f => ({ ...f, user_id: e.target.value || undefined }))}
-            />
-            <SelectField style={{ flex: 1 }}
+          <details>
+            <summary className="aug-fs-xs" style={{ cursor: "pointer", color: "var(--t2)" }}>
+              More filters{(filters.user_id || filters.min_duration_ms || filters.min_tokens) ? " · active" : ""}
+            </summary>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+            {anyUser && <Input aria-label="Filter by user ID" placeholder="User ID" value={filters.user_id ?? ""}
+              onChange={e => setFilters(f => ({ ...f, user_id: e.target.value || undefined }))} />}
+            <SelectField aria-label="Minimum duration" style={{ flex: 1 }}
               value={filters.min_duration_ms ?? ""}
               onChange={e => setFilters(f => ({
                 ...f, min_duration_ms: e.target.value ? Number(e.target.value) : undefined }))}
@@ -204,7 +212,7 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
               <option value="10000">over 10s</option>
               <option value="60000">over 1m</option>
             </SelectField>
-            <SelectField style={{ flex: 1 }}
+            <SelectField aria-label="Minimum tokens" style={{ flex: 1 }}
               value={filters.min_tokens ?? ""}
               onChange={e => setFilters(f => ({
                 ...f, min_tokens: e.target.value ? Number(e.target.value) : undefined }))}
@@ -214,7 +222,8 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
               <option value="10000">over 10K</option>
               <option value="100000">over 100K</option>
             </SelectField>
-          </div>
+            </div>
+          </details>
           {(filters.status || filters.user_id || filters.q || filters.min_duration_ms
             || filters.min_tokens) && (
             <Button variant="ghost" size="sm" className="aug-fs-xs"
@@ -238,7 +247,7 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
                 : total === 0 && (filters.q || filters.status || filters.user_id
                                   || filters.min_duration_ms || filters.min_tokens)
                   ? "No run matches these filters."
-                  : "Recording is on — the next question asked will appear here as a trace."}
+                  : "No traces yet. Ask a question or check an ontology release."}
             </div>
           ) : traces.map(t => (
             <Button key={t.trace_id} variant="plain" size="sm"
@@ -262,7 +271,8 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
               <span className="aug-fs-xs" style={{ display: "block", color: "var(--t2)", marginTop: 2 }}>
                 {relTime(t.started)}
                 {t.user_id && <> · <span style={{ color: "var(--t3)" }}>u:{t.user_id}</span></>}
-                {" · "}{t.llm_calls} llm · {t.tool_calls} tools
+                {!!t.llm_calls && ` · ${t.llm_calls} model ${t.llm_calls === 1 ? "call" : "calls"}`}
+                {!!t.tool_calls && ` · ${t.tool_calls} ${t.tool_calls === 1 ? "tool" : "tools"}`}
                 {t.duration_ms != null && <> · {fmtMs(t.duration_ms)}</>}
                 {!!t.total_tokens && <> · {compactNumber(t.total_tokens)} tok</>}
                 {t.errors > 0 && <span style={{ color: "var(--red4)" }}> · {t.errors} err</span>}
@@ -273,7 +283,7 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
                   rate for that model — printing it bare would read as free. */}
               {(t.cost_usd != null && (t.cost_usd > 0 || !!t.unpriced_calls)) && (
                 <span className="aug-fs-xs" style={{ display: "block", color: "var(--t3)", marginTop: 1 }}>
-                  ${t.cost_usd.toFixed(4)}
+                  {t.cost_usd > 0 ? `${t.unpriced_calls ? "At least " : ""}$${t.cost_usd.toFixed(4)}` : "Cost unavailable"}
                   {!!t.unpriced_calls && ` · ${t.unpriced_calls} unpriced`}
                 </span>
               )}
@@ -304,28 +314,74 @@ export function TraceExplorerPanel({ focusInvestigationId, focusTraceId }: {
         </div>
       </div>
         }
-        right={<TraceView traceId={selected} answer={runAnswer} />}
+        right={
+          <EvaluationPage.Provider value={{ rows: listError || listBusy ? [] : traces, select: setSelected }}>
+            <TraceView traceId={selected} answer={runAnswer} />
+          </EvaluationPage.Provider>
+        }
       />
     </div>
   );
 }
 
-/**
- * One run, read from its trace: the flow, the waterfall, its events, its logs, and the feedback on it. The index above
- * picks the run; anything else that already knows one — a deep run on the Overview, whose trace id IS its own id —
- * shows the same view by handing it the id.
- */
+/** Local checks on the events the reader already has permission to inspect. */
+type CheckEvent = Pick<SessionEvent, "seq" | "kind"> & Partial<SessionEvent>;
+export function TraceChecks({ events }: { events: CheckEvent[] }) {
+  const results = new Set(events.filter(e => e.kind === "tool_call_result" && e.span_id).map(e => e.span_id));
+  const models = events.filter(e => e.kind === "llm_call");
+  const tools = events.filter(e => e.kind === "tool_call");
+  const checks = [
+    { label: "Failed events", source: events, issues: events.filter(e => e.ok === false || e.error_class) },
+    { label: "Tool calls without a matched result", source: tools,
+      issues: tools.filter(e => !e.span_id || !results.has(e.span_id)) },
+    { label: "Events with retries", source: events, issues: events.filter(e => (e.retries ?? 0) > 0) },
+    { label: "Model calls missing token totals", source: models,
+      issues: models.filter(e => e.total_tokens == null && (e.prompt_tokens == null || e.completion_tokens == null)) },
+  ];
+  return (
+    <section aria-label="Execution checks" style={{ padding: "12px 20px", overflowY: "auto" }}>
+      <p className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+        Recorded events only. These checks can flag incomplete work but cannot verify the answer.
+      </p>
+      {checks.map(({ label, source, issues }) => (
+        <div key={label} style={{ paddingBlock: 10 }}>
+          <div className="aug-fs-ui" style={{ display: "flex", gap: 12, justifyContent: "space-between" }}>
+            <span>{label}</span>
+            <span style={{ color: issues.length ? "var(--amb4)" : "var(--t2)" }}>
+              {source.length ? `${compactNumber(issues.length)} of ${compactNumber(source.length)}` : "No records"}
+            </span>
+          </div>
+          {issues.length > 0 && <details className="aug-fs-sm">
+            <summary>Review events</summary>
+            {issues.map(e => <div key={e.seq} style={{ overflowWrap: "anywhere" }}>
+              #{e.seq} · {e.name || e.kind}{e.error_class ? ` · ${e.error_class}` : ""}
+            </div>)}
+          </details>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function TraceView({ traceId, answer = "" }: {
   traceId: string | null;
   /** The run's answer headline. The detail endpoint does not carry one — see `runAnswer` above. */
   answer?: string;
 }) {
-  const selected = traceId;
-  const runAnswer = answer;
+  const [tab, setTab] = useState<TraceTab>("flow");
+  const [baseline, setBaseline] = useState("");
+  // Reset private run state, including justifications and unsent feedback, on selection.
+  return <TraceReader key={traceId} selected={traceId} runAnswer={answer} tab={tab} setTab={setTab}
+    baseline={baseline} setBaseline={setBaseline} />;
+}
+
+type TraceTab = "flow" | "timeline" | "events" | "logs" | "feedback" | "checks" | "evaluate";
+
+function TraceReader({ selected, runAnswer, tab, setTab, baseline, setBaseline }: {
+  selected: string | null; runAnswer: string; tab: TraceTab; setTab: (tab: TraceTab) => void;
+  baseline: string; setBaseline: (id: string) => void;
+}) {
   const [detail, setDetail] = useState<TraceDetail | null>(null);
-  // VA-4e — the canvas leads. "Where did the time go" is a follow-up question; "what did
-  // this run actually do" is the one a reader opens a run with, and the flow answers it.
-  const [tab, setTab] = useState<"flow" | "timeline" | "events" | "logs" | "feedback">("flow");
   const [expanded, setExpanded] = useState<number | null>(null);
   const [note, setNote] = useState("");
   const [verdicts, setVerdicts] = useState<FindingVerdict[]>([]);
@@ -470,7 +526,7 @@ export function TraceView({ traceId, answer = "" }: {
             {detail && !detail.measured
               ? <>Not recorded — enable <code className="aug-fs-xs">obs.session_log</code>.</>
               : missing ? "The log holds no trace under this id."
-              : selected ? "Loading the trace…" : "Select a trace."}
+              : selected ? "Loading the trace…" : "Select a trace to inspect its steps and run checks."}
           </div>
         ) : (
           <>
@@ -503,24 +559,26 @@ export function TraceView({ traceId, answer = "" }: {
                 </div>
                 {detail.ok != null && (
                   <StatusChip hue={detail.ok ? "positive" : "negative"} strength="soft">
-                    {detail.ok ? "ok" : "failed"}
+                    {detail.ok ? "Run completed" : "Run failed"}
                   </StatusChip>
                 )}
               </div>
-              {/* A segmented group rather than five loose buttons: these are five readings
-                  of ONE run, and loose buttons read as five unrelated actions. */}
-              <div style={{ display: "inline-flex", gap: 2, padding: 2, alignSelf: "flex-start",
+              <div style={{ display: "inline-flex", flexWrap: "wrap", gap: 2, padding: 2, alignSelf: "flex-start",
                 borderRadius: "var(--r-chip)",
                 background: "var(--bg-1)" }}>
-                {([["flow", "Flow"], ["timeline", "Waterfall"], ["events", "Events"],
-                   ["logs", "Logs"], ["feedback", "Feedback"]] as const).map(([key, label]) => (
+                {([["flow", "Flow"], ["evaluate", "Evaluate"], ["timeline", "Waterfall"], ["events", "Events"],
+                   ["logs", "Logs"], ["checks", "Checks"], ["feedback", "Feedback"]] as const).map(([key, label]) => (
                   <Button key={key} variant={tab === key ? "secondary" : "ghost"} aria-pressed={tab === key} size="xs"
                     onClick={() => setTab(key)}>{label}</Button>
                 ))}
               </div>
             </div>
 
-            {tab === "timeline" ? (
+            {tab === "evaluate" ? (
+              <TraceEvaluation key={detail.trace_id} traceId={detail.trace_id} selected={baseline} onSelect={setBaseline} />
+            ) : tab === "checks" ? (
+              <TraceChecks events={detail.events} />
+            ) : tab === "timeline" ? (
               <div style={{ flex: 1, overflowY: "auto", padding: "12px 20px" }}>
                 {detail.timeline
                   ? <TraceWaterfall timeline={detail.timeline} />

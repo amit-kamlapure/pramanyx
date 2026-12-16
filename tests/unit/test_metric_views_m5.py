@@ -98,8 +98,9 @@ def test_the_tool_reads_the_engine_and_says_why_it_cannot(monkeypatch, tmp_path)
     monkeypatch.setenv("PRAMANYX_METRICS_PATH", str(path))
     conn = _conn()
     save_metric(MetricDefinition(name="revenue", label="Revenue", connection=conn, source="t", measure="SUM(x)",
-                                 sql="SELECT SUM(x) AS revenue FROM t", unit="$"))
-    save_metric(MetricDefinition(name="whole", label="Whole", connection=conn, sql="SELECT 1 FROM t JOIN u ON 1 = 1"))
+                                 sql="SELECT SUM(x) AS revenue FROM t", unit="$", status="approved"))
+    save_metric(MetricDefinition(name="whole", label="Whole", connection=conn, status="approved",
+                                 sql="SELECT 1 FROM t JOIN u ON 1 = 1"))
     monkeypatch.setattr("pramanyx.routers.ontology.served_ontology_graph", lambda c, s=None: NS(entities={"x": 1}))
     asked = []
 
@@ -116,7 +117,7 @@ def test_the_tool_reads_the_engine_and_says_why_it_cannot(monkeypatch, tmp_path)
     out = T.query_metric(conn, {"metric": "revenue", "by": ["c"]})
     assert out["columns"] == ["c", "revenue"] and out["rows"] == [["CN", 3]] and out["unit"] == "$"
     assert asked[0]["by"] == ["c"] and asked[0]["limit"] == T.ROWS_HANDED
-    assert "write the SQL instead" in T.query_metric(conn, {"metric": "whole", "by": ["c"]})["refused"]
+    assert "cannot be grouped" in T.query_metric(conn, {"metric": "whole", "by": ["c"]})["refused"]
     assert T.query_metric(conn, {"metric": "nope"}) == {"refused": "no metric named 'nope' on this connection"}
     frames = []
     T.query_metric(conn, {"metric": "revenue", "by": ["c"]}, emit=lambda k, p: frames.append((k, p)),
@@ -159,7 +160,7 @@ def test_the_coworkers_get_metric_reads_it_grouped():
     posted = []
 
     async def _get(path, params=None):
-        return [{"name": "revenue", "connection": "c1", "sql": "SELECT 1"}]
+        return [{"name": "revenue", "connection": "c1", "sql": "SELECT 1", "status": "approved"}]
 
     async def _post(path, json_body=None, params=None):
         posted.append((path, json_body))

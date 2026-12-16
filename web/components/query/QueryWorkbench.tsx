@@ -46,7 +46,7 @@ import { getCatalogTree, listSavedQueries, type CatalogTree, type Canvas, type C
 import { toast } from "@/components/ui/toast";
 import { useRichSchema } from "@/lib/schema-context";
 import { SelectField } from "@/components/ui/select";
-import { Segmented } from "@/components/ui/segmented";
+
 import { Chip } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -55,11 +55,6 @@ import { ToolsMenu } from "@/components/catalog/CatalogTools";
 import { sharedTools as workbenchTools, tableStarter } from "@/lib/query/workbench";
 
 export type QueryMode = "visual" | "sql";
-
-const MODES: Array<{ value: QueryMode; label: string; title: string }> = [
-  { value: "visual", label: "Visual", title: "Compose a query without writing SQL" },
-  { value: "sql",    label: "SQL",    title: "Write SQL with completion and guards" },
-];
 
 /** Read/write `?mode=` without a router round-trip — matches page.tsx's tab sync. */
 function modeFromUrl(): QueryMode | null {
@@ -134,9 +129,10 @@ function useSchemaMap(connId: string) {
 type ImportRequest = { connId: string; sql: string; nonce: number; mode?: QueryMode; name?: string };
 
 function WorkbenchInner({
-  initialConnId, onOpenCanvas, importRequest, connections, initialMode, workspaceId,
+  initialConnId, onConnectionChange, onOpenCanvas, importRequest, connections, initialMode, workspaceId,
 }: {
   initialConnId?: string;
+  onConnectionChange?: (id: string) => void;
   onOpenCanvas?: (canvas: Canvas) => void;
   importRequest?: ImportRequest;
   connections?: Connection[];
@@ -211,7 +207,16 @@ function WorkbenchInner({
     if (page && connId !== page && (defaulted.current || !connId)) { defaulted.current = false; setConnId(page); return; }
     if (!connId || !list.some(c => c.id === connId)) { defaulted.current = !page; setConnId(page || list[0].id); }
   }, [connections, connId, initialConnId]);
-  const pickConn = (id: string) => { defaulted.current = false; setConnId(id); };
+  const pickConn = useCallback((id: string) => {
+    if (connections && !connections.some(c => c.id === id)) {
+      toast.error("This connection is available for browsing only.");
+      return false;
+    }
+    defaulted.current = false;
+    setConnId(id);
+    onConnectionChange?.(id);
+    return true;
+  }, [connections, onConnectionChange]);
 
   // An imported query lands where its caller asked. `mode: "sql"` (a finding's evidence, a
   // chat answer's SQL) opens as a NEW tab in the SQL editor, on the connection it ran
@@ -223,7 +228,7 @@ function WorkbenchInner({
   useEffect(() => {
     if (!importRequest?.sql) return;
     if (importRequest.mode === "sql") {
-      if (importRequest.connId) pickConn(importRequest.connId);
+      if (importRequest.connId && !pickConn(importRequest.connId)) return;
       setMode("sql");
       setPendingOpen({ sql: importRequest.sql, name: importRequest.name, nonce: importRequest.nonce });
     } else {
@@ -415,7 +420,7 @@ function WorkbenchInner({
       {railChoices.filter(c => !c.browseOnly).map(c => <option key={c.conn} value={c.conn}>{c.label}</option>)}
       {railChoices.some(c => c.browseOnly) && (
         <optgroup label="Browse only">
-          {railChoices.filter(c => c.browseOnly).map(c => <option key={c.conn} value={c.conn}>{c.label}</option>)}
+          {railChoices.filter(c => c.browseOnly).map(c => <option key={c.conn} value={c.conn}>{c.label} (browse only)</option>)}
         </optgroup>
       )}
       <option value={EVERY}>Every connection</option>
@@ -443,20 +448,20 @@ function WorkbenchInner({
   const tableActions = useRef<TableActions | null>(null);
   const insertTable = useCallback((t: RailTable) => {
     if (t.connectionId && t.connectionId !== connId) {
-      pickConn(t.connectionId);
+      if (!pickConn(t.connectionId)) return;
       setPendingInsert({ text: t.name, nonce: Date.now(), table: true });
       return;
     }
     tableActions.current?.insert(t.name);
-  }, [connId]);
+  }, [connId, pickConn]);
   const previewTable = useCallback((t: RailTable) => {
     if (t.connectionId && t.connectionId !== connId) {
-      pickConn(t.connectionId);
+      if (!pickConn(t.connectionId)) return;
       setPendingOpen({ sql: tableStarter(t.name), name: t.name.split(".").pop() || t.name, nonce: Date.now(), run: true });
       return;
     }
     tableActions.current?.preview(t.name);
-  }, [connId]);
+  }, [connId, pickConn]);
 
   const railProps = mode === "visual"
     ? (railBinding ?? {})
@@ -499,11 +504,11 @@ function WorkbenchInner({
     },
   });
 
+  // Keep visual drafts and saved visual queries available without using tab space.
   const modeControl = (
-    <>
-      {/* A choice between two values, so it is segmented (INSTRUMENT §5) — not two buttons. */}
-      <Segmented label="Query mode" value={mode} onChange={chooseMode} options={MODES} />
-    </>
+    <Button variant="ghost" size="xs" onClick={() => chooseMode(mode === "sql" ? "visual" : "sql")}>
+      {mode === "sql" ? "Visual builder" : "Back to SQL"}
+    </Button>
   );
   const connControl = (
     <SelectField bespoke
@@ -554,10 +559,10 @@ function WorkbenchInner({
   const sharedControls = (
     <>
       {stateChip}
-      {modeControl}
+      {(mode === "visual" || !somethingOpen) && modeControl}
       {mode === "visual" && connControl}
       {savedControl}
-      {shareControl}
+      {activeSaved && shareControl}
     </>
   );
   const inShell = useInShell();
@@ -607,7 +612,7 @@ function WorkbenchInner({
         left={
       <ResizableSplit
         storageKey="workbench.catalog"
-        initial={280}
+        initial={238}
         min={200}
         max={560}
         collapsed={!showCatalog}
@@ -621,7 +626,7 @@ function WorkbenchInner({
             connectionName={(connections ?? []).find(c => c.id === connId)?.name}
             loading={schemaLoading}
             // Visual mode's drag has no other door, so it is said; SQL mode's insert is said on every row's hover.
-            hint={mode === "visual" ? "Click to add · drag a column onto Dimensions or Metrics" : undefined}
+            hint={mode === "visual" ? "Click or drag a column to add it" : undefined}
             activeConnectionId={connId}
             defaultSchema={mode === "sql" ? defaultSchema : undefined}
             onDefaultSchema={mode === "sql" ? setDefaultSchema : undefined}
@@ -652,7 +657,7 @@ function WorkbenchInner({
                 shown={mode === "sql"}
                 onTitle={setSqlTitle}
                 catalogOpen={showCatalog}
-                sharedTools={shared}
+                sharedTools={[...shared, { label: "Visual builder", apart: true, onSelect: () => chooseMode("visual") }]}
                 connectionName={(connections ?? []).find(c => c.id === connId)?.name}
                 saved={savedList}
                 onOpenSaved={openFromStart}
@@ -701,6 +706,7 @@ function WorkbenchInner({
 
 export function QueryWorkbench(props: {
   initialConnId?: string;
+  onConnectionChange?: (id: string) => void;
   onOpenCanvas?: (canvas: Canvas) => void;
   importRequest?: ImportRequest;
   connections?: Connection[];

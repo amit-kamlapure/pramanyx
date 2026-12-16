@@ -27,6 +27,8 @@ import json
 import logging
 from typing import Any, Optional
 
+from pramanyx.ontology.edit_lock import serialized_edit
+
 logger = logging.getLogger(__name__)
 
 #: The lifecycle kind a scope's releases are kept under — one artifact per scope, one version per release.
@@ -69,15 +71,40 @@ def _snapshot(conn: str, schema: str) -> dict:
     return out
 
 
-def releases(conn: str, schema: str) -> list[dict]:
+def _integrity(conn: str, schema: str, manifest: dict) -> dict:
+    """Compare authored content only. Live counts and timestamps may legitimately move."""
+    from pramanyx.ontology.history import element_key
+    from pramanyx.ontology.overrides import declaration_content
+    expected = manifest.get("elements") or {}
+    actual = {element_key(conn, schema, ov.target_kind, ov.target_id): _hash(declaration_content(ov))
+              for ov in _published(conn, schema)}
+    differences = []
+    for key in sorted(set(expected) | set(actual)):
+        if key not in expected:
+            reason = "unrecorded"
+        elif key not in actual:
+            reason = "missing"
+        elif actual[key] != expected[key]["hash"]:
+            reason = "changed"
+        else:
+            continue
+        differences.append({"element": key, "reason": reason})
+    return {"matched": not differences and _hash(expected) == manifest.get("hash"),
+            "count": len(expected), "differences": differences}
+
+
+def releases(conn: str, schema: str, *, verify: bool = False) -> list[dict]:
     """The scope's releases, newest first."""
     from pramanyx.kernel import lifecycle
     out = []
     for rev in lifecycle.history(KIND, _key(conn, schema), limit=200):
         body = rev.body or {}
+        integrity = _integrity(conn, schema, body) if verify and not out else None
         out.append({"number": rev.version, "id": release_id(conn, schema, rev.version), "at": rev.created_at,
                     "by": rev.by, "note": rev.note, "elements": len(body.get("elements") or {}),
-                    "hash": body.get("hash", ""), "changes": body.get("changes", [])})
+                    "hash": body.get("hash", ""), "changes": body.get("changes", []),
+                    "publication": body.get("publication", ""),
+                    **({"integrity": integrity} if integrity is not None else {})})
     return out
 
 
@@ -105,10 +132,12 @@ def current_id_for_connection(conn: str) -> str:
     return current_id(conn, connection_scope(conn))
 
 
-def _record(conn: str, schema: str, *, by: str, note: str, changes: list[dict]) -> dict:
+def _record(conn: str, schema: str, *, by: str, note: str, changes: list[dict], publication: str = "") -> dict:
     from pramanyx.kernel import lifecycle
     elements = _snapshot(conn, schema)
     body = {"elements": elements, "hash": _hash(elements), "changes": changes}
+    if publication:
+        body["publication"] = publication
     rev = lifecycle.record(KIND, _key(conn, schema), body, "published", by=by, note=note, conn_id=conn)
     return {"number": rev.version, "id": release_id(conn, schema, rev.version), "elements": len(elements),
             "hash": body["hash"]}
@@ -197,7 +226,11 @@ def _watched_promises(conn: str, process_id: str) -> set[str]:
     return out
 
 
-def changes(conn: str, schema: str) -> list[dict]:
+def review_id(conn, schema, published, rows):
+    return _hash([conn, schema, (published or {}).get("id"), rows])
+
+
+def changes(conn: str, schema: str, *, entries=None) -> list[dict]:
     """Every change waiting in the scope's draft, as a person reads it before publishing: the element, whether it is
     added, changed or withdrawn, its class and reasons, what changed field by field, and what it touches."""
     from pramanyx.kernel import lifecycle
@@ -207,7 +240,7 @@ def changes(conn: str, schema: str) -> list[dict]:
     from pramanyx.ontology.overrides import draft_entries, find_override, viewing
     graph = _graph(conn, schema)
     out = []
-    for kind, target_id, drafted, withdrawn in draft_entries(conn, schema):
+    for kind, target_id, drafted, withdrawn in (draft_entries(conn, schema) if entries is None else entries):
         with viewing("published"):
             published = find_override(conn, schema, kind, target_id)  # type: ignore[arg-type]
         before = published.fields if published is not None else None
@@ -222,6 +255,14 @@ def changes(conn: str, schema: str) -> list[dict]:
                         for s in (before or {}).get("stages") or [] if s.get("promise")}
         cls, reasons = classify(kind, before, after, dependents=deps, binding=drafted.binding if drafted else None,
                                 watched_promises=watched)
+        check = (drafted.binding.get("link") or {}).get("join_check") if kind == "link" and drafted else None
+        if check and check["blocked"]:
+            cls = "ERR"
+            reasons = [*reasons, {"class": "ERR", "why": check["blocked"]}]
+        elif check and (check["extra"] or check["orphans"] or check["nulls"]):
+            if cls == "SAFE":
+                cls = "WARN"
+            reasons = [*reasons, {"class": "WARN", "why": "An inner join changes the source rows."}]
         if drafted is not None and "model" in (str((after or {}).get("origin") or ""), drafted.source):
             cls = "ERR"                                         # §6 item 50(f): the release holds what a person confirmed
             reasons = [{"class": "ERR", "why": "a model proposed it and no person has confirmed it — confirm it, or "
@@ -231,6 +272,8 @@ def changes(conn: str, schema: str) -> list[dict]:
             "element": history.element_key(conn, schema, kind, target_id), "kind": kind, "target_id": target_id,
             "change": "withdrawn" if drafted is None else ("added" if published is None else "changed"),
             "class": cls, "reasons": reasons,
+            "revision": _hash([before, after, (drafted or withdrawn).note if drafted or withdrawn else None]),
+            **({"join_check": check} if check else {}),
             "fields": [c.describe() for c in lifecycle.changelog(before or {}, after or {})],
             "touches": _touches(conn, names, [d for d in deps if d["consumer"] == "automation"],
                                 [d for d in deps if d["consumer"] == "metric"])
@@ -271,37 +314,102 @@ def _restate(conn: str, rows: list[dict], before_id: str, after_id: str, by: str
     return restated
 
 
-def publish(conn: str, schema: str, *, by: str) -> dict:
+@serialized_edit
+def review(conn: str, schema: str) -> dict:
+    from pramanyx.ontology.release_journal import read
+    job = read(conn, schema)
+    pending = job and job["phase"] == "applying"
+    history = releases(conn, schema, verify=not pending)[:50]
+    published = history[0] if history else None
+    rows = job["rows"] if pending else changes(conn, schema)
+    token = job["id"] if pending else review_id(conn, schema, published, rows)
+    status = None
+    if job and (pending or token == job["review"]):
+        status = {k: job[k] for k in ("phase", "at", "by")}
+        status["committed"] = bool(published and published["publication"] == job["id"])
+    return {"connection_id": conn, "schema_name": schema, "published": published,
+            "releases": history, "draft": rows, "review_id": token, "checkpoint": status}
+
+
+@serialized_edit
+def publish(conn: str, schema: str, *, by: str, reviewed: Optional[str] = None, prepare: bool = False) -> dict:
     """Publish the scope's draft as its next release. Refused (ReleaseRefused) when the draft is empty, or while an ERR
     stands — with every reason."""
-    from pramanyx.ontology.overrides import (
-        clear_draft_entry, draft_entries, organisation_scope, publish_override, publish_withdrawal,
-    )
+    from datetime import datetime, timezone
+    from uuid import uuid4
+    from pramanyx.ontology.overrides import draft_entries, organisation_scope
+    from pramanyx.ontology import release_journal as journal
     if organisation_scope(conn):
         raise ReleaseRefused("an organisation's ontology is not released yet — its declarations apply when saved")
-    rows = changes(conn, schema)
+    job = journal.read(conn, schema)
+    if job and job["phase"] == "applying":
+        if reviewed != job["id"] or prepare:
+            raise ReleaseRefused("A publication needs recovery. Refresh the draft and resume it.")
+        return _complete(conn, schema, job)
+    entries = draft_entries(conn, schema)
+    rows = changes(conn, schema, entries=entries)
+    if reviewed is not None and reviewed != review_id(conn, schema, current(conn, schema), rows):
+        raise ReleaseRefused("The draft or release has changed. Refresh and review the changes again.")
     errs = [r for r in rows if r["class"] == "ERR"]
     if errs:
         raise ReleaseRefused("not published — " + "; ".join(
             f"{r['kind']} '{r['target_id']}': " + "; ".join(x["why"] for x in r["reasons"] if x["class"] == "ERR")
             for r in errs))
-    entries = draft_entries(conn, schema)
-    if not entries:
+    if not entries or not rows:
         raise ReleaseRefused("the draft holds no change to publish")
-    ensure_first_release(conn, schema)
-    before_id = current_id(conn, schema)
-    for kind, target_id, drafted, _ in entries:
-        if drafted is not None:
-            publish_override(conn, schema, drafted)
-        else:
-            publish_withdrawal(conn, schema, kind, target_id)  # type: ignore[arg-type]
-        clear_draft_entry(conn, schema, kind, target_id)  # type: ignore[arg-type]
-    summary = [{"element": r["element"], "change": r["change"], "class": r["class"]} for r in rows]
-    made = _record(conn, schema, by=by, note=f"{len(rows)} change{'s' if len(rows) != 1 else ''} published",
-                   changes=summary)
-    restated = _restate(conn, rows, before_id, made["id"], by)
-    return {**made, "published": summary, "restated_claims": restated, "previous": before_id,
-            "graph": _refresh_graph(conn, schema)}
+    latest = releases(conn, schema, verify=True)
+    if latest and not latest[0]["integrity"]["matched"]:
+        raise ReleaseRefused("Published declarations differ from release history. Resolve the differences before publishing.")
+    from pramanyx.ontology.join_preview import check_release
+    verified = check_release(conn, schema, entries)
+    if reviewed is not None and reviewed != review_id(conn, schema, current(conn, schema), changes(conn, schema)):
+        raise ReleaseRefused("The draft changed during verification. Refresh and review the changes again.")
+    if not prepare:
+        ensure_first_release(conn, schema)
+    summary = [{"element": r["element"], "target_id": r["target_id"], "change": r["change"], "class": r["class"],
+                **({"join_check": verified[r["target_id"]]} if r["kind"] == "link" and r["target_id"] in verified else {})}
+               for r in rows]
+    job = {"connection": conn, "schema": schema, "id": uuid4().hex, "by": by,
+           "at": datetime.now(timezone.utc).isoformat(), "previous": current_id(conn, schema),
+           "review": review_id(conn, schema, current(conn, schema), rows),
+           "phase": "prepared" if prepare else "applying"}
+    if prepare:
+        journal.write(conn, schema, job)
+        return {"prepared": True, "at": job["at"]}
+    job.update(rows=rows, summary=summary, before=[ov.model_dump(mode="json") for ov in _published(conn, schema)],
+               entries=[{"kind": kind, "target": target, "value": ov.model_dump(mode="json") if ov else None}
+                        for kind, target, ov, _ in entries])
+    journal.write(conn, schema, job)
+    return _complete(conn, schema, job)
+
+
+def _complete(conn, schema, job):
+    """Redo the same approved batch. Never remove a draft before the release is durable."""
+    from pramanyx.ontology import release_journal as journal
+    from pramanyx.ontology.overrides import (
+        OntologyOverride, clear_draft_entry, publish_override, publish_withdrawal,
+    )
+    latest = current(conn, schema)
+    if latest and latest["publication"] == job["id"]:
+        made = latest
+    elif latest and latest["id"] == job["previous"]:
+        for item in job["entries"]:
+            if item["value"] is not None:
+                publish_override(conn, schema, OntologyOverride.model_validate(item["value"]))
+            else:
+                publish_withdrawal(conn, schema, item["kind"], item["target"])
+        n = len(job["rows"])
+        made = _record(conn, schema, by=job["by"], note=f"{n} change{'s' if n != 1 else ''} published",
+                       changes=job["summary"], publication=job["id"])
+    else:
+        raise ReleaseRefused("Release history changed during recovery. The checkpoint was preserved.")
+    for item in job["entries"]:
+        clear_draft_entry(conn, schema, item["kind"], item["target"])
+    restated = _restate(conn, job["rows"], job["previous"], made["id"], job["by"])
+    result = _refresh_graph(conn, schema)
+    journal.finish(conn, schema)
+    return {**made, "published": job["summary"], "restated_claims": restated, "previous": job["previous"],
+            "graph": result}
 
 
 def _refresh_graph(conn: str, schema: str) -> dict:
@@ -318,10 +426,15 @@ def _refresh_graph(conn: str, schema: str) -> dict:
     return {"rebuilt": True, "indexed": result.indexed}
 
 
-def discard(conn: str, schema: str, *, kind: str = "", target_id: str = "") -> int:
+@serialized_edit
+def discard(conn: str, schema: str, *, kind: str = "", target_id: str = "", reviewed: Optional[str] = None) -> int:
     """Drop changes from the scope's draft — every one, or the one ``kind``/``target_id`` names; the published
     declarations are untouched. Returns how many were dropped."""
     from pramanyx.ontology.overrides import clear_draft_entry, draft_entries
+    from pramanyx.ontology.release_journal import require_idle
+    require_idle(conn, schema)
+    if reviewed is not None and reviewed != review_id(conn, schema, current(conn, schema), changes(conn, schema)):
+        raise ReleaseRefused("The draft or release has changed. Refresh and review the changes again.")
     dropped = 0
     for k, t, _, _ in draft_entries(conn, schema):
         if (kind and k != kind) or (target_id and t != target_id):

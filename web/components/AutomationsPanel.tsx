@@ -30,11 +30,13 @@ import {
   revokeGrant,
 } from "@/lib/api";
 import { type DraftKeeps } from "@/components/automations/AutomationAuthor";
-import { cronWords, isRecurrence } from "@/components/automations/ScheduleEditor";
+import { DropdownMenu } from "@radix-ui/themes";
+import { EFFECT_KINDS } from "@/components/automations/AutomationRows";
+import { cronWords } from "@/components/automations/ScheduleEditor";
 import { ghostBtn, useIntegrationGrants } from "@/components/automations/AutomationRows";
 import { ProposalCard } from "@/components/ProposalCard";
 import { bindingRefs } from "@/lib/automationFlow";
-import { sentenceCase } from "@/lib/format";
+import { formatTimestamp, sentenceCase } from "@/lib/format";
 import { NOTHING_SENT, type AutomationState } from "@/lib/monitorActions";
 import { approverName } from "@/lib/auth";
 import { MiniStat, MiniStatRow } from "@/components/ui/MiniStat";
@@ -339,7 +341,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
 
   const stats = useMemo(() => {
     const enabled = automations.filter(a => a.enabled).length;
-    const paused = automations.filter(a => isFuture(a.paused_until)).length;
+    const paused = automations.filter(a => a.enabled && isFuture(a.paused_until)).length;
     return { total: automations.length, enabled, paused };
   }, [automations]);
 
@@ -370,7 +372,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
               onClick={() => { setCanvasFor(null); setCreateName("Untitled automation");
                                setCreating({}); setView("canvas"); }}
               style={{ padding: "5px 12px" }}>
-              + Design it yourself
+              + New automation
             </Button>
           </>
         )}
@@ -463,7 +465,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
             <label htmlFor="say-it" className="aug-fs-sm" style={{ fontWeight: 600 }}>What should happen, and when?</label>
             <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
               <Textarea id="say-it" rows={2} value={outcome} style={{ flex: "1 1 auto", resize: "vertical" }}
-                placeholder="e.g. every Monday at 9, GMV by platform posted to #revenue — or: in ten minutes, email me yesterday's orders"
+                placeholder="Every Monday at 9 am, email me last week’s orders"
                 onChange={e => setOutcome(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void onPropose(); } }} />
               <Button variant="default" className="h-auto aug-fs-sm" disabled={!outcome.trim() || proposing || !conn}
@@ -472,7 +474,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
               </Button>
             </div>
             <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-              Drawn on the canvas for you to check and change before anything is saved. Once, on a rhythm, or when the data changes.
+              Review the draft before saving.
             </span>
           </div>
         )}
@@ -485,11 +487,10 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
                                          setCreating({}); setView("canvas"); }}
                 elsewhere={elsewhere} />
             : <>
-                <MiniStatRow>
-                  <MiniStat value={stats.total} label="Automations" />
-                  <MiniStat value={stats.enabled} label="Enabled" tone="var(--grn3)" />
-                  <MiniStat value={stats.paused} label="Muted" tone="var(--chart-threshold-warn, #f59e0b)" />
-                </MiniStatRow>
+                <div style={{ color: "var(--t2)", marginBlock: 10 }} className="aug-fs-sm">
+                  {stats.total} {stats.total === 1 ? "automation" : "automations"} · {stats.enabled} enabled · {stats.total - stats.enabled} disabled
+                  {stats.paused > 0 && ` · ${stats.paused} temporarily muted`}
+                </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   {automations.map(a => (
                     <AutomationCard key={a.id} a={a}
@@ -618,14 +619,15 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
   return (
     <div style={{
       background: "var(--bg-1, var(--bg-2))", borderRadius: "var(--r3)",
-      padding: "12px 16px", opacity: a.enabled ? 1 : 0.6,
+      padding: "12px 16px",
     }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <Switch checked={a.enabled} onChange={onToggle} title={a.enabled ? "Disable" : "Enable"} aria-label={a.enabled ? "Disable" : "Enable"} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span className="aug-fs-chrome" style={{ fontWeight: 600 }}>{a.name}</span>
-            {muted && <Badge variant="amber">muted</Badge>}
+            {!a.enabled && <Badge variant="secondary">Disabled</Badge>}
+            {a.enabled && muted && <Badge variant="amber">Muted</Badge>}
             {broken && <Badge variant="destructive">broken</Badge>}
             {pausedBy && <Badge variant="amber">paused</Badge>}
             {a.last_status && <span className="aug-fs-xs" title="How its last run ended"
@@ -638,6 +640,7 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
             {a.conditions.map(c => describeCondition(c, a.timezone)).join(a.condition_logic === "all" ? " AND " : " OR ")}
             {" → "}
             {a.effects.map(describeEffect).join(", ")}
+            {muted && a.paused_until && <div>Muted until {formatTimestamp(a.paused_until)}</div>}
           </div>
           {pausedBy && (
             <div data-testid="automation-paused-by" className="aug-fs-sm" style={{ marginTop: 4, color: "var(--amb4)" }}>
@@ -655,11 +658,19 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
         <div style={{ display: "flex", gap: 6 }}>
           <Button variant="ghost" onClick={onCanvas} className="font-normal"
                   style={ghostBtn}>Design</Button>
-          <Button variant="ghost" onClick={onRun} className="h-auto" style={{ fontSize: 11, padding: "3px 9px", opacity: 0.85 }}>Run now</Button>
           <Button variant="ghost" onClick={onRuns} className="font-normal" style={ghostBtn}>History</Button>
-          <Button variant="ghost" onClick={onPause} className="font-normal" style={ghostBtn}>{muted ? "Unmute" : "Mute"}</Button>
-          <Button variant="ghost" onClick={onEdit} className="font-normal" style={ghostBtn}>Edit</Button>
-          <Button variant="ghost" onClick={onDelete} className="font-normal" style={{ ...ghostBtn, color: "var(--red3)" }}>Delete</Button>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger>
+              <Button size="xs" variant="ghost" aria-label={`Actions for ${a.name}`}>More ▾</Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end" size="2">
+              <DropdownMenu.Item onSelect={onEdit}>Edit</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={onRun} disabled={!a.enabled || muted}>Run now</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={onPause}>{muted ? "Unmute" : "Mute"}</DropdownMenu.Item>
+              <DropdownMenu.Separator />
+              <DropdownMenu.Item onSelect={onDelete} color="red">Delete</DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
         </div>
       </div>
 
@@ -913,7 +924,7 @@ function describeCondition(c: AutoCondition, timezone = ""): string {
   if (c.kind === "schedule") {
     // A cron as written; a recurrence (once, every N from a start) in words — its two lines are not a summary.
     const cron = String(c.config.cron ?? "");
-    return `schedule(${isRecurrence(cron) ? cronWords(cron, timezone) : cron})`;
+    return cronWords(cron, timezone);
   }
   if (c.kind === "metric") return `metric(${c.config.monitor_id ?? ""})`;
   return `${c.kind}(${c.config.table ?? ""})`;
@@ -933,7 +944,8 @@ function describeEffect(e: AutoEffect): string {
   // W2 — a step that runs per item says so here too, or the list claims one send where
   // N happen.
   const fan = e.for_each ? " · per item" : "";
-  return `${e.kind}${target ? `(${target.slice(0, 24)})` : ""}${fan}`;
+  const label = EFFECT_KINDS.find(item => item.value === e.kind)?.label ?? e.kind.replaceAll("_", " ");
+  return `${label}${target ? ` · ${target.slice(0, 24)}${target.length > 24 ? "…" : ""}` : ""}${fan}`;
 }
 
 function relTime(iso: string): string {
@@ -989,8 +1001,7 @@ function EmptyState({ onAdd, elsewhere }: {
         </>
       ) : (
         <>
-          Bind a condition (a schedule, a metric, a data change) to an effect —
-          investigate, deliver a briefing, notify, or run a governed action.
+          Start with a schedule, a metric threshold or a data change.
         </>
       )}
     </SharedEmptyState>

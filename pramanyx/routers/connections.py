@@ -141,6 +141,11 @@ async def seed_demo_connection():
     # The registry only advertises this connection once the file exists, so a caller
     # that just seeded needs the schema cache cleared to see it as anything but empty.
     _invalidate_schema_cache(BUILTIN_ID)
+    # A workspace-scoped GET /connections may arrive before GET /workspaces
+    # reconciles membership. Publish the demo before returning its id.
+    from pramanyx.workspace.store import join_connection
+    if not join_connection(BUILTIN_ID):
+        raise HTTPException(status_code=503, detail="The demo could not join a workspace. Retry loading it.")
     # Catalogs are derived from the registry at startup only, so a connection that
     # appears afterwards is missing from the Catalog screen until the next restart —
     # the demo would seed, be listed by /connections, and still not be browsable.
@@ -596,30 +601,41 @@ async def connection_declared_metadata(conn_id: str):
 
 
 @router.get("/connections/{conn_id}/schema/rich")
-async def connection_schema_rich(conn_id: str):
+async def connection_schema_rich(conn_id: str, schema_name: str | None = None):
     loop = asyncio.get_running_loop()
-    try:
-        db = open_connection_for(conn_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
-    try:
+
+    def _work():
         from pramanyx.tools.schema import build_rich_schema
         from pramanyx.db.type_overrides import get_table_overrides
-        def _work():
-            s = _get_schema_cached(conn_id, db)
-            # DE-3c: the engine's declared foreign keys lead the rich schema's joins and FK marks.
+        if schema_name:
+            from pramanyx.routers.catalog import quick_schemas
+            kind, _ = get_dsn(conn_id)
+            if kind not in ("duckdb", "postgres") or not re.fullmatch(r"[\w]+", schema_name):
+                raise HTTPException(400, "Unsupported schema selection")
+            available = quick_schemas(conn_id, kind)
+            if available is None:
+                raise HTTPException(503, "Could not read the catalog. Refresh and retry.")
+            if not any(item["name"] == schema_name for item in available):
+                raise HTTPException(404, "Schema unavailable on this connection")
+        db = open_connection_for_with_schema(conn_id, schema_name) if schema_name else open_connection_for(conn_id)
+        try:
+            # Never substitute a default-schema cache entry for the selected schema.
+            s = db.get_schema() if schema_name else _get_schema_cached(conn_id, db)
             declared = None
             try:
                 from pramanyx.db.metadata import declared_join_candidates, read_declared_metadata
                 from pramanyx.tools.schema import parse_schema_tables
-                declared = declared_join_candidates(read_declared_metadata(db, cache_key=conn_id), parse_schema_tables(s))
+                declared = declared_join_candidates(
+                    read_declared_metadata(db, cache_key=f"{conn_id}|{schema_name}" if schema_name else conn_id),
+                    parse_schema_tables(s),
+                )
             except Exception:
                 declared = None
-            db.close()
             result = build_rich_schema(s, declared=declared)
-            # C3 (2026-11-25) — each table's shape set against the last kept, as the engine has it: a change is journalled
-            from pramanyx.db.table_history import note_shapes
-            note_shapes(conn_id, result.get("tables") or [])
+            # A partial read must never be journalled as the loss of other schemas.
+            if not schema_name:
+                from pramanyx.db.table_history import note_shapes
+                note_shapes(conn_id, result.get("tables") or [])
             # Apply user type overrides so the rich schema stays in sync
             for table in result.get("tables", []):
                 tname = table.get("name", "")
@@ -629,7 +645,15 @@ async def connection_schema_rich(conn_id: str):
                         if col.get("name") in overrides:
                             col["type"] = overrides[col["name"]]
             return result
+        finally:
+            db.close()
+
+    try:
         return await loop.run_in_executor(None, _work)
+    except KeyError:
+        raise HTTPException(404, "Connection not found")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

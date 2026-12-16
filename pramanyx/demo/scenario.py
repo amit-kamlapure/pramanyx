@@ -257,6 +257,8 @@ def seed_scenario_db(db_path: Path, *, overwrite: bool = False) -> dict:
     conn = duckdb.connect(str(db_path))
     try:
         seed_scenario(conn)
+        from pramanyx.demo.thelook import seed_thelook
+        seed_thelook(conn)
         return scenario_summary(conn)
     finally:
         conn.close()

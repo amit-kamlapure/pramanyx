@@ -34,6 +34,8 @@ fan-out-safe shape from the resolved join topology."
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 import re
 from dataclasses import dataclass, field
 from typing import Optional
@@ -278,7 +280,7 @@ _COL_LINE = re.compile(r"^\s{2}(\w+)\s+([A-Za-z][\w()]*)")
 # A value list is read to its closing bracket — or, when the renderer fenced it as data (DE-1), to the fence's
 # closing tag: a value that carried a `]`, or a `</data>` neutralised to `[data]`, would otherwise end the list early.
 _ANNOT = re.compile(r"--\s*\[(<data>.*?</data>|[^\]]*)\]")
-_TABLE_LINE = re.compile(r"^TABLE:\s+([\w.]+)")
+_TABLE_LINE = TABLE_HEADER
 
 
 #: The renderer's value-enumeration line: ``  -- <col>  [v1, v2, …]`` on its OWN line
@@ -870,7 +872,7 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
         # is what the question asks for, not a value either (2026-11-26, LuxExperience's context evals: "What was
         # Session Conversion Rate over the last 30 days?" was refused `“Session Conversion Rate” is not present in this
         # data` on a connection that governs exactly that metric)
-        metric_names = _metric_names(question, connection_id)
+        metric_names = _metric_names(question, connection_id, eff_schema)
         own_names = _connection_names(connection_id) | _declared_words(question, connection_id, eff_schema)
         for token in candidates:
             if _norm_name(token) in schema_names or _names_a_metric(token, metric_names) or _norm_name(token) in own_names:
@@ -969,7 +971,7 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
     return r
 
 
-def _metric_names(question: str, connection_id: str) -> set:
+def _metric_names(question: str, connection_id: str, eff_schema=None) -> set:
     """The normalised names, labels and words-people-use of the governed metrics ``question`` names on this
     connection — nouns that are the question's subject. Empty when there is no connection, or they cannot be read."""
     if not connection_id:
@@ -977,7 +979,7 @@ def _metric_names(question: str, connection_id: str) -> set:
     try:
         from pramanyx.ontology.vocabulary import metric_words
         from pramanyx.semantic.metrics import metrics_named_in
-        named = metrics_named_in(question, connection_id)
+        named = metrics_named_in(question, connection_id, eff_schema)
         words = metric_words(connection_id) if named else {}
     except Exception as exc:  # noqa: BLE001 — unread, no noun is spared: the probe decides as before
         from pramanyx.kernel.errors import tolerate

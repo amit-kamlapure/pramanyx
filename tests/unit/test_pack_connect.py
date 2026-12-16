@@ -127,7 +127,7 @@ def _nim_series(days: int = 420, dips: tuple[int, ...] = (100, 200, 300)):
 
 def _patch_registry(monkeypatch, registered: set[str]):
     monkeypatch.setattr("pramanyx.semantic.metrics.get_metric",
-                        lambda name, path=None, connection_id=None: _metric(name) if name in registered else None)
+                        lambda name, path=None, connection_id=None, schema_name=None, require_unambiguous=False: _metric(name) if name in registered else None)
     monkeypatch.setattr("pramanyx.settling.sampler.time_tables", lambda cid: [("bank.quarterly", "as_of", 400)])
     monkeypatch.setattr("pramanyx.settling.learned_lag_days", lambda cid: None)
 

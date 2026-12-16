@@ -552,6 +552,34 @@ export function resize(spec: unknown, key: string, size: Size): DashboardSpec {
   return s;
 }
 
+/** Close full-width gaps only. Skip mixed automatic/manual grids, where the
+ * browser alone knows which tracks are occupied. Preserve horizontal alignment. */
+export function removeEmptyRows(spec: DashboardSpec): DashboardSpec | null {
+  const next = copy(spec);
+  let changed = false;
+  for (const [id, section] of Object.entries(next.elements)) {
+    if (section.type !== "Section" || !onGrid(next, id) || !section.children.length) continue;
+    const tracks: { key: string; y: number; h: number }[] = [];
+    for (const key of section.children) {
+      const p = next.elements[key]?.props;
+      if (!p || typeof p.x !== "number" || typeof p.y !== "number" || typeof p.h !== "number") break;
+      tracks.push({ key, y: p.y, h: p.h });
+    }
+    if (tracks.length !== section.children.length) continue;
+    let end = 1;
+    let skipped = 0;
+    for (const { key, y, h } of tracks.sort((a, b) => a.y - b.y)) {
+      skipped += Math.max(0, y - end);
+      end = Math.max(end, y + h);
+      if (skipped) {
+        next.elements[key].props.y = y - skipped;
+        changed = true;
+      }
+    }
+  }
+  return changed ? next : null;
+}
+
 /** Arc AP-1 — put a section on the grid: each element it places takes the room `measured` says it had on screen (a
  *  person's eye judged the dashboard as drawn), else the room its size gave it; its `columns` goes, and each `size`, which
  *  the grid would read by nothing. A section already on the grid is left as it is. */

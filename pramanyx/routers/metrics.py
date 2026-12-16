@@ -111,7 +111,7 @@ class MetricRequest(BaseModel):
 
 
 @router.get("/metrics")
-def get_metrics(connection_id: Optional[str] = None):
+def get_metrics(connection_id: Optional[str] = None, schema: Optional[str] = None):
     """The registry, optionally narrowed to one connection.
 
     `connection_id` applies `list_metrics`' own connection-shadows-global rule (own · folded ·
@@ -123,7 +123,8 @@ def get_metrics(connection_id: Optional[str] = None):
     never another organisation's (the 2027 study §E item 2)."""
     from pramanyx.semantic.metric_structure import groupable, structured
     from pramanyx.semantic.metric_time import measurable
-    rows = list_metrics(connection_id=connection_id)
+    rows = (list_metrics(connection_id=connection_id, schema_name=schema) if schema
+            else list_metrics(connection_id=connection_id))
     # `home_schema` — the dataset each belongs to, resolved as the store resolves it (a definition
     # that names none belongs to the one its SQL reads), so a client matches a catalogue row to its
     # definition by dataset and name, never by name alone. `measurable` — whether its dates can
@@ -146,11 +147,13 @@ def get_metrics(connection_id: Optional[str] = None):
                 tolerate(exc, "metrics list: the vocabulary could not be read", counter="metrics.vocabulary")
                 words[conn] = {"synonyms": {}, "formats": {}}
         return words[conn]
+    from pramanyx.semantic.execution_plan import definition_digest
     for m in (rows if connection_id else organisation_visible(rows)):
         ok, why = measurable(m)
         can_group, group_why = groupable(m)
         known = _words(m.connection)
-        out.append({**m.model_dump(), "home_schema": home_schema(m), "measurable": ok, "measurable_why": why,
+        out.append({**m.model_dump(), "definition_digest": definition_digest(m),
+                    "home_schema": home_schema(m), "measurable": ok, "measurable_why": why,
                     # what its figures said when they were last read (`metric_gates`, within the hour): an approved
                     # metric with no figure in any month is not "measured" (theLook's cart-to-order rate, 2026-12-08)
                     "figure_check": _figure_check(m),
@@ -643,7 +646,7 @@ def _compose_structured(req: "MetricRequest", name: Optional[str] = None) -> Non
     refs = measure_refs(req.measure, dialect)
     if refs:
         # built from metrics (M3): its statement reads each named metric's own, so every reader runs the same figure
-        resolve = lambda ref: get_metric(ref, connection_id=req.connection)  # noqa: E731
+        resolve = lambda ref: get_metric(ref, connection_id=req.connection, schema_name=req.schema_name)  # noqa: E731
         try:
             req.sql = compose_composed(name or req.name, req.measure, resolve, dialect)
         except ValueError as e:
@@ -1062,6 +1065,8 @@ def update_metric(name: str, req: MetricRequest, schema: Optional[str] = None):
     from pramanyx import govern
     govern.guard("metric.define", name)   # G1: same declared action, the edit door
     existing = _addressed(name, req.connection, _dataset(schema))
+    if existing and not req.schema_name:
+        req = req.model_copy(update={"schema_name": existing.schema_name})
     _compose_structured(req, (req.name or name).strip())
     _require_statement(req.sql, existing)
     new_name = (req.name or name).strip()
@@ -1253,9 +1258,19 @@ class _MetricQuery(BaseModel):
     as_of: Optional[str] = None
 
 
+def metric_for_read(name: str, connection_id: str, schema: Optional[str]):
+    from pramanyx.semantic.metrics import ambiguous_dataset
+    if not schema or schema == ALL_DATASETS:
+        matches = [m for m in list_metrics(connection_id=connection_id) if m.name == name]
+        if ambiguous_dataset(matches):
+            raise HTTPException(status_code=409, detail=f"Select a dataset for '{name}'.")
+        return matches[0] if matches else None
+    return get_metric(name, connection_id=connection_id, schema_name=schema)
+
+
 def _engine_inputs(name: str, connection_id: str, schema: Optional[str]):
     from pramanyx.routers.ontology import served_ontology_graph
-    m = get_metric(name, connection_id=connection_id, schema_name=schema) if schema else get_metric(name, connection_id=connection_id)
+    m = metric_for_read(name, connection_id, schema)
     if m is None:
         raise HTTPException(status_code=404, detail=f"No metric '{name}' on connection '{connection_id}'.")
     try:
@@ -1271,7 +1286,7 @@ def get_metric_dimensions(name: str, connection_id: str, schema: Optional[str] =
     cannot be grouped."""
     from pramanyx.semantic import metric_engine as E
     m, graph = _engine_inputs(name, connection_id, schema)
-    resolve = lambda ref: get_metric(ref, connection_id=connection_id)  # noqa: E731
+    resolve = lambda ref: get_metric(ref, connection_id=connection_id, schema_name=schema)  # noqa: E731
     why = E.why_not_grouped(m, graph, resolve)
     # the entity it is read over: what its conditions may reach through many (a centre, through an order's lines)
     try:
@@ -1311,7 +1326,7 @@ def _one_whole_figure(m: Any, req: "_MetricQuery") -> bool:
             and bool(req.start) and bool(req.end) and mt.declared(m))
 
 
-def _whole_statement_figure(m: Any, req: "_MetricQuery") -> dict:
+def _whole_statement_figure(m: Any, req: "_MetricQuery", snapshot=None) -> dict:
     """The one figure of a whole-statement metric over ``[start, end)``: its statement measured for the window by
     `metric_time.measure_sql` through the connection's period reader — the one the Metrics page reads, so the two never
     disagree — its outcomes counted up to today in the person's clock. A failed read is a 502 saying why, never a 0."""
@@ -1326,36 +1341,71 @@ def _whole_statement_figure(m: Any, req: "_MetricQuery") -> dict:
     except ValueError:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED", "why": "a period is two days, as YYYY-MM-DD"})
     window = mt.Window("current", start, end, as_of=date.fromisoformat(req.as_of[:10]) if req.as_of else today_for(person_clock()))
-    with period_brief.connection_runner(req.connection_id) as (run_sql, dialect):
-        sql, _why = mt.measure_sql(m, [window], dialect=dialect)
-        rows, why = mt.run_measure_sql(sql, run_sql) if sql else ([], _why)
+    plan = None
+    if m.status == "approved":
+        from pramanyx.semantic.execution_plan import read_statement
+        try:
+            plan, values = read_statement(m, req.connection_id, req.schema_name, start=req.start,
+                                          end=req.end, as_of=req.as_of)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except (RuntimeError, KeyError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        sql, why = plan.sql, ""
+        if snapshot is not None and plan.snapshot:
+            snapshot.update(plan.snapshot)
+        rows = [{"window": "current", "value": row[0]} for row in values]
+    else:
+        with period_brief.connection_runner(req.connection_id, schema_name=req.schema_name) as (run_sql, dialect):
+            sql, _why = mt.measure_sql(m, [window], dialect=dialect)
+            rows, why = mt.run_measure_sql(sql, run_sql) if sql else ([], _why)
     if why:
         raise HTTPException(status_code=502, detail={"code": "METRIC_QUERY_FAILED", "why": why})
     value = next((r["value"] for r in rows if r["window"] == "current"), None)
-    unit, unit_why = E.unit_of(m, lambda ref: get_metric(ref, connection_id=req.connection_id))
+    unit, unit_why = E.unit_of(m, lambda ref: get_metric(ref, connection_id=req.connection_id, schema_name=req.schema_name))
     from pramanyx.ontology.vocabulary import format_for
     fmt = format_for(req.connection_id, f"metric:{m.name}")
     return {"metric": m.name, "label": m.label, "unit": unit, "unit_why": unit_why, "format": fmt.to_dict() if fmt else None,
             "by": [], "grain": None, "columns": [m.name], "rows": [[value]] if rows else [],
+            **({"semantic_plan": plan.explain()} if plan else {}),
             "caveats": [f"{m.label or m.name} is one whole statement: measured for the period as the Metrics page measures "
                         "it, never grouped."], "sql": sql or "", "links": []}
 
 
 @router.post("/metrics/query")
-def query_metric(req: _MetricQuery):
+def query_metric(req: _MetricQuery, request: Request = None):
     """A metric grouped by any dimension, by a grain, over a period (M2, §4.2): compiled by the object compiler — joins
     from the ontology's links only, to-many pre-aggregated, unmeasured or ambiguous links refused with why — and run
     through the object door, as `POST /objects/query` runs, so the same row policies and guards hold. A metric that
     cannot be compiled is a 422 saying why, so a caller can fall back to the path it had."""
+    from pramanyx.rbac.agent_gate import is_agent_request
+    snapshot = {} if request is not None and is_agent_request(request) else None
+    return _record_coworker(request, _query_metric(req, snapshot), snapshot)
+
+
+def _record_coworker(request, result, snapshot=None):
+    from pramanyx.rbac.agent_gate import is_agent_request
+    from pramanyx.semantic.answer_comparison import record_metric
+    if request is not None and is_agent_request(request):
+        return record_metric(result, "coworker", snapshot)
+    return result
+
+
+def canvas_metric_result(connection_id, schema, name, snapshot):
+    """Execute a selected metric and leave its recording to the Canvas caller."""
+    return _query_metric(_MetricQuery(connection_id=connection_id, schema_name=schema, metric=name), snapshot)
+
+
+def _query_metric(req, snapshot=None):
     from pramanyx.semantic import metric_engine as E
     from pramanyx.semantic.object_query import ObjectQueryRefused
     m, graph = _engine_inputs(req.metric, req.connection_id, req.schema_name)
-    resolve = lambda ref: get_metric(ref, connection_id=req.connection_id)  # noqa: E731
+    if _one_whole_figure(m, req):
+        return _whole_statement_figure(m, req, snapshot)
+    resolve = lambda ref: get_metric(ref, connection_id=req.connection_id, schema_name=req.schema_name)  # noqa: E731
     if graph is None:
         raise HTTPException(status_code=422, detail={"code": "METRIC_NOT_COMPILED",
                                                      "why": "this connection has no ontology yet — the engine joins only through its links"})
-    if _one_whole_figure(m, req):
-        return _whole_statement_figure(m, req)
     filters, unfollowed, by_column = list(req.filters), [], None
     if req.focus or req.by:
         from pramanyx.dashboards import focus_paths as FP
@@ -1370,7 +1420,7 @@ def query_metric(req: _MetricQuery):
         if start and len(req.by) == 1:
             by_column = paths.column_of(start, req.by[0])      # what a click on one of its groups filters the dashboard by
     try:
-        with E.runner(req.connection_id, req.schema_name, graph) as run:
+        with E.runner(req.connection_id, req.schema_name, graph, snapshot=snapshot) as run:
             compiled, columns, rows = run(m, resolve=resolve, window=req.window, by=req.by, grain=req.grain,
                                           start=req.start, end=req.end, filters=filters, limit=req.limit,
                                           **({"as_of": req.as_of} if req.as_of else {}))
@@ -1385,6 +1435,7 @@ def query_metric(req: _MetricQuery):
             "by": req.by, "grain": req.grain,
             "columns": [m.name if c == compiled.value else c for c in columns], "rows": rows,
             "caveats": compiled.caveats, "sql": compiled.sql, "links": compiled.links,
+            **({"semantic_plan": compiled.semantic_plan.explain()} if compiled.semantic_plan else {}),
             **({"unfollowed": unfollowed} if unfollowed else {}), **({"by_column": by_column} if by_column else {})}
 
 
@@ -1961,7 +2012,7 @@ async def get_metric_freshness(name: str, conn_id: str):
 
 
 @router.get("/metrics/{name}/value")
-async def get_metric_value(name: str, conn_id: str):
+async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None, request: Request = None):
     """Compute a governed metric's CURRENT value by running its registered SQL
     against a connection — the exact governed number, not an LLM re-derivation.
     This is what the MCP `get_metric` tool returns so an external agent binds to
@@ -1977,28 +2028,24 @@ async def get_metric_value(name: str, conn_id: str):
     for a formula the caller never asked about. The promise in the docstring above — "the exact
     governed number, not an LLM re-derivation" — was the thing being broken.
 
-    Passing the connection is the whole fix. A strict `metric.connection == conn_id` check would
-    also close it and would break `"*"`, which is how a house-wide definition reaches every
-    connection; the resolver already shadows a global row with a scoped one."""
-    from pramanyx.db.connection import open_connection_for
+    Resolve the dataset before running the statement. Organisation and global defaults
+    remain available when the dataset has no override."""
+    from pramanyx.db.connection import open_connection_for, open_connection_for_with_schema
 
-    metric = get_metric(name, connection_id=conn_id)
+    metric = metric_for_read(name, conn_id, schema)
     if not metric:
         raise HTTPException(status_code=404, detail=f"Metric '{name}' not found.")
-    try:
-        db = open_connection_for(conn_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
+    from pramanyx.semantic.execution_plan import read_statement
+    from pramanyx.semantic.metrics import MetricValue
 
-    # The query and the run both live in `semantic/metrics.py` — see the note there.
-    # This route and the health scorecard each had their own copy, each called
-    # `db.execute(query)` against a two-argument signature, and each swallowed the
-    # resulting TypeError into a field that reads as "the data could not answer":
-    # value=null with a note here, status="unknown" there. Neither had ever computed a
-    # number, and their two query builders did not even agree on which number.
     def _work():
+        if metric.status == "approved":
+            plan, rows = read_statement(metric, conn_id, schema)
+            return MetricValue(value=rows[0][0] if rows else None, sql=plan.sql), plan
+        db = (open_connection_for_with_schema(conn_id, schema) if schema and schema != ALL_DATASETS
+              else open_connection_for(conn_id))
         try:
-            return compute_value(metric, db)
+            return compute_value(metric, db), None
         finally:
             try:
                 db.close()
@@ -2007,10 +2054,15 @@ async def get_metric_value(name: str, conn_id: str):
                 tolerate(exc, "metric-value connection close is best-effort",
                          counter="metrics.value.close")
 
-    loop = asyncio.get_running_loop()
-    computed = await loop.run_in_executor(None, _work)
+    try:
+        computed, plan = await asyncio.to_thread(_work)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Connection not found") from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     out = {
         "name": metric.name,
+        **({"semantic_plan": plan.explain()} if plan else {}),
         "label": metric.label,
         "value": computed.value,
         "unit": metric.unit,
@@ -2026,7 +2078,7 @@ async def get_metric_value(name: str, conn_id: str):
         # no value is an answer, and it is said (2026-12-08): a bare null read as a fault, or as nothing at all
         out["note"] = (f"{metric.label or metric.name} has no figure: its definition matches no rows in this data. "
                        "Check the values its filters name against the data's own.")
-    return out
+    return await asyncio.to_thread(_record_coworker, request, out, plan.snapshot if plan else None)
 
 
 @router.get("/connections/{conn_id}/health-scorecard")

@@ -76,7 +76,7 @@ export function TypeFigures({ detail }: { detail: ObjectTypeDetail }) {
     ? { value: "in Pramanyx", label: "kept by actions", title: "Its objects live in Pramanyx's edit layer — nothing is counted on a warehouse" }
     : key.rows == null
       ? { value: "—", label: `${pluralOf(detail.display_name)}, not counted`, title: "its rows are not counted yet" }
-      : { value: formatCount(key.rows), label: pluralOf(detail.display_name), title: `${formatCount(key.rows)} rows` };
+      : { value: formatCount(key.rows), label: pluralOf(detail.display_name.replace(/([a-z])([A-Z])/g, "$1 $2")), title: `${formatCount(key.rows)} rows` };
   const keyFig = key.verified === true
     ? { tone: "var(--grn4)", label: "key, unique", mark: "✓ " }
     : key.verified === false
@@ -86,7 +86,7 @@ export function TypeFigures({ detail }: { detail: ObjectTypeDetail }) {
     <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6, marginTop: 12 }}
       data-testid="entity-figures">
       <Figure value={objects.value} label={objects.label} title={objects.title} testid="entity-figure-objects" />
-      <Figure value={<span style={{ fontFamily: "var(--font-mono)" }}>{keyFig.mark}{key.property}</span>} label={keyFig.label}
+      <Figure value={<span style={{ fontFamily: "var(--font-mono)" }}>{keyFig.mark}{key.columns?.join(" + ") || key.property}</span>} label={keyFig.label}
         tone={keyFig.tone} title={key.note || key.property} testid="entity-figure-key" word />
       <Figure value={formatCount(counts.properties)} label={counts.properties === 1 ? "property" : "properties"}
         testid="entity-figure-properties" />

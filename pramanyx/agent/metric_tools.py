@@ -14,7 +14,7 @@ from typing import Optional
 from pramanyx.agent.tool_loop import ToolSpec
 
 #: The most rows handed back to the model — the groups a metric-by-dimension answer reads.
-ROWS_HANDED = 200
+ROWS_HANDED = 1000
 
 _PARAMS = {
     "type": "object",
@@ -44,28 +44,48 @@ def query_metric(connection_id: str, args: dict, *, schema_scope: Optional[str] 
     2026-11-26, graded one such answer on a 2,000-row exploration)."""
     from pramanyx.routers.ontology import served_ontology_graph
     from pramanyx.semantic import metric_engine as E
-    from pramanyx.semantic.metrics import get_metric
+    from pramanyx.semantic.metrics import ambiguous_dataset, approved_dependency, list_metrics
     from pramanyx.semantic.object_query import ObjectQueryRefused
     name = str(args.get("metric") or "").strip()
-    m = get_metric(name, connection_id=connection_id) if name else None
-    if m is None:
+    matches = [m for m in list_metrics(connection_id=connection_id, schema_name=schema_scope) if m.name == name]
+    if not matches:
         return {"refused": f"no metric named {name!r} on this connection"}
+    if ambiguous_dataset(matches):
+        return {"refused": f"Select a dataset for metric {name!r}"}
+    m = matches[0]
+    if m.status != "approved":
+        return {"refused": f"metric {name!r} is not approved"}
+    from pramanyx.semantic.metric_structure import structured
+    if not structured(m) and not any(args.get(k) for k in ("by", "grain", "filters", "window")):
+        from pramanyx.semantic.execution_plan import read_statement
+        try:
+            plan, rows = read_statement(m, connection_id, schema_scope, start=args.get("start"), end=args.get("end"))
+        except (RuntimeError, ValueError, KeyError) as exc:
+            return {"refused": str(exc)}
+        compiled = E.Compiled(sql=plan.sql, columns=[name], value=name, semantic_plan=plan)
+        return _answer(m, compiled, [name], rows, connection_id, emit, user_question, None)
     try:
         graph = served_ontology_graph(connection_id, schema_scope)
     except Exception as exc:  # noqa: BLE001 — an unbuilt ontology is said, and the model writes its own SQL
         return {"refused": f"this connection's ontology could not be read ({type(exc).__name__})"}
     if graph is None:
-        return {"refused": "this connection has no ontology yet — write the SQL instead"}
-    resolve = lambda ref: get_metric(ref, connection_id=connection_id)  # noqa: E731
+        return {"refused": "This dataset needs an ontology to group the metric."}
+    resolve = lambda ref: approved_dependency(ref, connection_id, schema_scope)  # noqa: E731
     try:
         with E.runner(connection_id, schema_scope, graph) as run:
             compiled, columns, rows = run(m, resolve=resolve, by=list(args.get("by") or []), grain=args.get("grain") or None,
                                           start=args.get("start") or None, end=args.get("end") or None,
                                           filters=list(args.get("filters") or []), limit=ROWS_HANDED)
     except (E.NotCompiled, ObjectQueryRefused) as e:
-        return {"refused": f"the engine does not compile it: {e} — write the SQL instead"}
+        return {"refused": f"The metric cannot be calculated as requested. {e}"}
     except RuntimeError as e:
         return {"error": str(e)[:500]}
+    return _answer(m, compiled, columns, rows, connection_id, emit, user_question, resolve)
+
+
+def _answer(m, compiled, columns, rows, connection_id, emit, user_question, resolve):
+    from pramanyx.semantic import metric_engine as E
+    plan = compiled.semantic_plan
     unit, unit_why = E.unit_of(m, resolve)
     shown = [m.name if c == compiled.value else c for c in columns]
     if emit is not None:
@@ -74,11 +94,17 @@ def query_metric(connection_id: str, args: dict, *, schema_scope: Optional[str] 
         from pramanyx.agent.converse_tools import surface_primitive_answer
         surface_primitive_answer(emit, connection_id, compiled.sql,
                                  SimpleNamespace(columns=shown, rows=rows[:ROWS_HANDED], row_count=len(rows), doors=[]),
-                                 [], user_question=user_question, body="converse.query_metric")
-    return {"metric": m.name, "label": m.label, "unit": unit, "unit_note": unit_why,
+                                 [plan.receipt()] if plan else [], user_question=user_question, body="converse.query_metric",
+                                 source_snapshot=plan.snapshot if plan else None)
+    answer = {"metric": m.name, "label": m.label, "unit": unit, "unit_note": unit_why,
             "columns": shown, "rows": rows[:ROWS_HANDED],
             "sql": compiled.sql, "said": compiled.caveats,
+            **({"semantic_plan": plan.explain()} if plan else {}),
             "joined_through": [f"{ln.get('link')} ({ln.get('cardinality')})" for ln in compiled.links]}
+    if plan and emit is None:
+        from pramanyx.semantic.answer_comparison import record_metric
+        return record_metric(answer, "agent", plan.snapshot)
+    return answer
 
 
 def metric_tools(connection_id: str, *, schema_scope: Optional[str] = None, emit=None,
@@ -87,11 +113,9 @@ def metric_tools(connection_id: str, *, schema_scope: Optional[str] = None, emit
     return [ToolSpec(
         name="query_metric",
         description=(
-            "Read a GOVERNED metric grouped by dimensions, by a period: the platform compiles it from the metric's "
-            "approved definition — its measure, its filters, joins only through the ontology's links — so the figure is "
-            "the one every page shows. Use it when a question is a defined metric by a dimension (\"revenue by "
-            "country\", \"orders per month\"); add `filters` for the question's own conditions. If it is refused, write "
-            "the SQL with run_sql."),
+            "Read an approved metric as one figure, by dimension or over a period. Explain it with the returned "
+            "metric plan. Use filters for additional conditions. If refused, explain the refusal. "
+            "Never present a separate SQL calculation as an approved metric."),
         parameters=_PARAMS,
         run=lambda a: query_metric(connection_id, a, schema_scope=schema_scope, emit=emit, user_question=user_question),
     )]

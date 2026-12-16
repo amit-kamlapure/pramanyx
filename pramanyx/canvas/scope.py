@@ -103,7 +103,7 @@ def resolve_execution_scope(
     module never reaches into the agent layer (the Platform→Agent boundary; the router that
     owns the prompt builder passes it in).
 
-    Fail-open: a missing or unreadable canvas degrades to the bare ``connection_id``.
+    Missing scope is an error. Optional prompt enrichment may fail independently.
     """
     declared_schema: Optional[str] = None
     tables: tuple[str, ...] = ()
@@ -112,19 +112,20 @@ def resolve_execution_scope(
     eff_conn = connection_id
 
     if canvas_id:
-        try:
-            from pramanyx.canvas.store import get_canvas
+        from pramanyx.canvas.store import get_canvas
 
-            canvas = get_canvas(canvas_id)
-            if canvas and canvas.scopes:
-                eff_conn = canvas.primary_connection_id or connection_id
-                declared_schema = canvas.scopes[0].schema_name
-                tables = tuple(canvas.scopes[0].tables or [])
-                canvas_name = str(getattr(canvas, "name", "") or "")
-                if schema_context_builder is not None:
-                    schema_context = schema_context_builder(canvas)
-        except Exception as e:  # fail-open — a bad canvas must never break a run
-            tolerate(e, "canvas scope lookup", counter="canvas_scope", canvas_id=canvas_id)
+        canvas = get_canvas(canvas_id)
+        if not canvas or not canvas.scopes or not canvas.primary_connection_id:
+            raise KeyError("Canvas unavailable. Reopen a canvas with a connected source.")
+        eff_conn = canvas.primary_connection_id
+        declared_schema = canvas.scopes[0].schema_name
+        tables = tuple(canvas.scopes[0].tables or [])
+        canvas_name = str(getattr(canvas, "name", "") or "")
+        if schema_context_builder is not None:
+            try:
+                schema_context = schema_context_builder(canvas)
+            except Exception as e:
+                tolerate(e, "canvas schema context", counter="canvas_scope", canvas_id=canvas_id)
     elif schema_scope:
         # Non-canvas: an explicit schema scope pins the same way a declared canvas schema does.
         declared_schema = schema_scope

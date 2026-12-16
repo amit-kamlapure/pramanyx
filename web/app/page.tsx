@@ -1565,20 +1565,31 @@ export default function Home() {
   const contextReady = connsLoaded && wsLoaded;
   // The rail's counts are read once the workspace is known, not first without it and again with it.
   const navCounts = useNavCounts(selectedWorkspace || undefined, wsLoaded);
+  const restoredConnection = useRef(false);
   useEffect(() => {
+    if (!wsLoaded || !selectedWorkspace) return;
+    let current = true;
+    setConnsLoaded(false);
+    // The workspace header is installed in the layout effect. A list fetched
+    // in another workspace cannot tell us which of these sources are usable.
     getConnections()
       .then(conns => {
+        if (!current) return;
         setConnections(conns);
-        // S1 — a `?conn=` deep link outranks the remembered connection: a shared
-        // URL must open on the data it was looking at, not the reader's last tab.
-        const fromUrl = deepLinkConn.current;
-        const saved = typeof window !== "undefined" ? localStorage.getItem(LAST_CONN_KEY) : null;
-        const pick = [fromUrl, saved].find(id => id && conns.find(c => c.id === id));
-        setSelectedConn(pick || (conns[0]?.id ?? ""));
+        if (restoredConnection.current) return;
+        restoredConnection.current = true;
+        const saved = localStorage.getItem(LAST_CONN_KEY);
+        const pick = [deepLinkConn.current, saved].find(id => id && conns.some(c => c.id === id));
+        setSelectedConn(pick || conns[0]?.id || "");
       })
-      .catch(err => console.error("[Pramanyx] failed to load connections:", err))
-      .finally(() => setConnsLoaded(true));
-  }, []);
+      .catch(() => {
+        if (!current) return;
+        setConnections([]);
+        toast.error("Could not load workspace connections. Reload to retry.");
+      })
+      .finally(() => { if (current) setConnsLoaded(true); });
+    return () => { current = false; };
+  }, [wsLoaded, selectedWorkspace]);
 
   useEffect(() => {
     if (selectedConn && typeof window !== "undefined") {
@@ -1721,13 +1732,21 @@ export default function Home() {
       // filters by the active workspace's membership, so refreshing connections alone
       // left the new connection filtered out by a stale workspace and the demo looked
       // like it had not loaded at all.
-      await Promise.all([reloadConnections(), reloadWorkspaces()]);
+      const [fresh, spaces] = await Promise.all([getConnections(), getWorkspaces()]);
+      setConnections(fresh);
+      setWorkspaces(spaces);
+      if (!fresh.some(c => c.id === id) || workspaceHolding(spaces, id, selectedWorkspace) !== selectedWorkspace) {
+        toast.error("The demo is outside this workspace", {
+          description: "Switch to the workspace containing the demo and open Catalog.",
+        });
+        return;
+      }
       setSelectedConn(id);
       handleNavigate("catalog");
-    } catch {
-      // Seeding is the only thing that can fail here, and it is recoverable — leave the
-      // user on the funnel with the step still actionable rather than navigating to an
-      // empty Catalog that looks broken.
+    } catch (error) {
+      toast.error("Could not open the demo", {
+        description: error instanceof Error ? error.message : "Try loading it again.",
+      });
     } finally {
       setDemoLoading(false);
     }
@@ -1967,9 +1986,26 @@ export default function Home() {
   };
 
   const handleAddConn = async (name: string, type: string, dsn: string, schema?: string, meta?: Record<string, string>) => {
-    await apiAddConnection(name, type, dsn, schema, meta);
+    const { id } = await apiAddConnection(name, type, dsn, schema, meta, selectedWorkspace || undefined);
     setShowAddConn(false);
-    reloadConnections();
+    if (selectedWorkspace !== getActiveWorkspace()) return;
+    // Membership gates the active connection. Refresh it alongside the registry.
+    try {
+      const [fresh, spaces] = await Promise.all([getConnections(), getWorkspaces()]);
+      if (selectedWorkspace !== getActiveWorkspace()) return;
+      setConnections(fresh);
+      setWorkspaces(spaces);
+      const space = spaces.find(w => w.id === selectedWorkspace);
+      if (fresh.some(c => c.id === id) && (space?.accessible_connection_ids ?? space?.connection_ids)?.includes(id)) {
+        setSelectedConn(id);
+        handleNavigate("catalog");
+        toast.success(`${name} connected`);
+      } else {
+        toast.warning("Connection saved outside this workspace. Check workspace access.");
+      }
+    } catch {
+      toast.warning("Connection saved. Reload to refresh your workspace.");
+    }
   };
 
   const handleDeleteConn = async () => {
@@ -2086,7 +2122,7 @@ export default function Home() {
 
         {/* Content — beside the open Ask panel it keeps its width and moves left, scrolling sideways (`AskPushedPage`) */}
         <SchemaProvider connId={selectedConn}>
-          <AskPushedPage hidden={tab === "chat"}>
+          <AskPushedPage hidden={tab === "chat"} reflow={tab === "canvas-workspace"}>
           <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
             <PageHeader place={chrome.place} fallbackTitle={chrome.title} />
 
@@ -2509,7 +2545,7 @@ export default function Home() {
                 renderIcon={(name, size, color) => <NavIcon name={name} size={size} color={color} />}
                 renderLayer={id => {
                   if (id === "query") return (
-                    <QueryWorkbench initialConnId={selectedConn} onOpenCanvas={handleCanvasSelect} importRequest={builderImport} connections={wsConnections} initialMode={queryInitialMode} workspaceId={selectedWorkspace} />
+                    <QueryWorkbench initialConnId={selectedConn} onConnectionChange={setSelectedConn} onOpenCanvas={handleCanvasSelect} importRequest={builderImport} connections={wsConnections} initialMode={queryInitialMode} workspaceId={selectedWorkspace} />
                   );
                   if (id === "semantic") return (
                     <SemanticLayerPanel

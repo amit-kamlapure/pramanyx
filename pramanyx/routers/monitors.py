@@ -41,6 +41,7 @@ router = APIRouter(tags=["monitors"], dependencies=[Depends(_monitor_owner_guard
 
 class CreateMonitorRequest(BaseModel):
     conn_id: str
+    schema_name: str = ""
     name: str
     metric_name: Optional[str] = None
     custom_sql: Optional[str] = None
@@ -64,6 +65,7 @@ class CreateMonitorRequest(BaseModel):
 
 class UpdateMonitorRequest(BaseModel):
     """Partial update — only provided fields are changed."""
+    schema_name: Optional[str] = None
     name: Optional[str] = None
     check_cron: Optional[str] = None
     grace_period_hours: Optional[float] = None

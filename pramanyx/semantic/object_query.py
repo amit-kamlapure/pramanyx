@@ -366,6 +366,10 @@ def link_problem(h: ObjectLink) -> str:
                 "does not traverse an uncounted label (POST /ontology/measure measures it without a model call)")
     for e in (h.source, h.target):
         if e.backing is not None and e.backing.kind == "query":
+            from pramanyx.ontology.backing import preserves_measured_table
+            table = h.rel.from_table if e.id == h.rel.from_entity else h.rel.to_table
+            if preserves_measured_table(e, table, h.local_col if e is h.source else h.remote_col):
+                continue
             return (f"link {h.describe()} was measured on tables, and {e.id} is read through a query "
                     "backing — its cardinality over that SELECT is unmeasured")
     if h.label == "N:N":

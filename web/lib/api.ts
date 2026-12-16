@@ -1049,8 +1049,9 @@ export interface RichSchema {
   warnings: SchemaWarning[];
 }
 
-export async function getSchemaRich(id: string): Promise<RichSchema> {
-  const res = await fetch(`${getApiBase()}/connections/${id}/schema/rich`);
+export async function getSchemaRich(id: string, schemaName?: string | null): Promise<RichSchema> {
+  const query = schemaName ? `?schema_name=${encodeURIComponent(schemaName)}` : "";
+  const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(id)}/schema/rich${query}`);
   if (!res.ok) throw new Error("Failed to fetch rich schema");
   return res.json();
 }
@@ -1506,8 +1507,11 @@ export async function getHealthScorecard(connId: string): Promise<ScorecardItem[
   return res.json();
 }
 
-export async function getMetrics(connectionId?: string): Promise<Metric[]> {
-  const q = connectionId ? `?connection_id=${encodeURIComponent(connectionId)}` : "";
+export async function getMetrics(connectionId?: string, schema?: string | null): Promise<Metric[]> {
+  const params = new URLSearchParams();
+  if (connectionId) params.set("connection_id", connectionId);
+  if (connectionId && schema) params.set("schema", schema);
+  const q = params.size ? `?${params}` : "";
   const res = await fetch(`${getApiBase()}/metrics${q}`);
   if (!res.ok) throw new Error("Failed to fetch metrics");
   return res.json();
@@ -6248,6 +6252,7 @@ export async function submitClaimFeedback(
 export interface MonitorDef {
   id: string;
   conn_id: string;
+  schema_name?: string;
   name: string;
   metric_name: string | null;
   custom_sql: string | null;
@@ -7575,6 +7580,7 @@ export async function getAutomationVersions(id: string): Promise<AutomationVersi
 }
 
 export type NewAutomation = {
+  start_at_first_run?: boolean;
   conn_id: string;
   name: string;
   description?: string;

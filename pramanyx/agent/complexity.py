@@ -17,6 +17,8 @@ later clarification step (the BIRD-INTERACT interactive direction) will gate on.
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
@@ -145,7 +147,7 @@ def assess_complexity(question: str, schema_context: str = "") -> ComplexityVerd
     # Schema breadth: many plausibly-relevant tables → harder linking. Cheap heuristic
     # over the rendered schema (count tables whose name token appears in the question).
     if schema_context:
-        tables = re.findall(r"^TABLE:\s+([\w.]+)", schema_context, re.MULTILINE)
+        tables = TABLE_HEADER.findall(schema_context)
         bare = {t.split(".")[-1].lower() for t in tables}
         hit_tables = sum(1 for t in bare if t and (t in q or t.rstrip("s") in q))
         signals["schema_tables"] = len(bare)

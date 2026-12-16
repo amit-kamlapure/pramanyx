@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from pramanyx import netprobe as _netprobe
+from pramanyx.web_origins import DEFAULT_WEB_ORIGINS as _DEFAULT_CORS_ORIGINS
 
 import click
 from rich import box
@@ -173,10 +174,6 @@ def _check_port_free(port: int, what: str, flag: str, *, web_port: Optional[int]
     console.print()
     sys.exit(1)
 
-
-#: The default of PRAMANYX_CORS_ORIGINS in pramanyx/api.py, mirrored so a web app on another port
-#: can be ADDED to it without importing the API. tests/unit/test_cli_up.py pins the two together.
-_DEFAULT_CORS_ORIGINS = "http://localhost:3000,http://localhost:3001,http://localhost:3210"
 
 
 def _api_env(web_port: Optional[int]) -> dict:

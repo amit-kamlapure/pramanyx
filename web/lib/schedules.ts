@@ -48,6 +48,26 @@ export async function readSchedules(workspaceId?: string): Promise<Schedules> {
   return res.json();
 }
 
+/** A day from now, as "YYYY-MM-DD" — module scope, because reading the clock inside a component is impure. */
+export function dayFromNow(days: number, clock: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: clock, day: "2-digit", month: "2-digit", year: "numeric",
+  }).formatToParts(new Date());
+  const part = (type: string) => Number(parts.find(p => p.type === type)?.value);
+  return new Date(Date.UTC(part("year"), part("month") - 1, part("day") + days)).toISOString().slice(0, 10);
+}
+
+export function alternateClock(clock: string): string {
+  const local = myClock();
+  const canonical = new Intl.DateTimeFormat("en", { timeZone: clock }).resolvedOptions().timeZone;
+  return local === canonical ? "UTC" : local;
+}
+
+export function formatTrigger(at: string, zone: string): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric",
+    month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" }).format(new Date(at));
+}
+
 /** The person's own clock — the one a next run is said in. */
 export function myClock(): string {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; }

@@ -6,10 +6,10 @@
  *
  * A layer that folded into another is still a door: the Activity tab folded into the Overview (2026-10-13), and
  * `?layer=activity` — in a bookmark, a link someone was sent, the UI study's own list of screens — lands on the
- * Overview rather than on nothing. Its live events and traces are at the Overview's foot.
+ * Overview rather than on nothing. Live events remain on Overview. Traces have a dedicated view.
  */
 export const AGENT_OPS_LAYERS = [
-  "fleet", "agents", "attention", "automations", "hub", "departures", "duties", "action-centre", "developer",
+  "fleet", "agents", "traces", "attention", "automations", "hub", "departures", "duties", "action-centre", "developer",
 ] as const;
 
 export type AgentOpsLayer = (typeof AGENT_OPS_LAYERS)[number];

@@ -94,7 +94,8 @@ def test_a_turns_entry_point_holds_its_canvas_read_from_its_own_arguments(monkey
 
     assert entry("wh", "q", canvas_id="cv1") == Held(name="Orders desk", tables=("marts.orders",), schema="marts")
     assert entry("wh", "q") is None, "no canvas holds nothing"
-    assert entry("wh", "q", canvas_id="gone") is None, "a canvas that cannot be read holds nothing (fail-open)"
+    with pytest.raises(KeyError, match="Canvas unavailable"):
+        entry("wh", "q", canvas_id="gone")
     assert held() is None
 
 

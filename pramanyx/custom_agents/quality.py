@@ -278,14 +278,15 @@ def evaluate_agent(agent: UserAgent, db=None,
         record_eval(agent.id, result)
         return result
 
-    if db is None:
-        from pramanyx.db.connection import open_connection_for
+    owns_db = db is None
+    if owns_db:
+        from pramanyx.db.connection import open_connection_for_with_schema
         from pramanyx.db.registry import BUILTIN_ID
-        db = open_connection_for(agent.connection_id or BUILTIN_ID)
+        db = open_connection_for_with_schema(agent.connection_id or BUILTIN_ID, schema_name=agent.schema_scope or None)
     gen = generate or _frame_on_production_path(agent)
     schema = ""
     try:
-        schema = db.get_schema()
+        schema = db.get_schema() if generate is not None else ""
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "schema introspection for agent eval is best-effort",
@@ -347,6 +348,8 @@ def evaluate_agent(agent: UserAgent, db=None,
     finally:
         release_agent(token)
         _run.__exit__(None, None, None)
+        if owns_db:
+            db.close()
 
     result["duration_ms"] = round((time.monotonic() - started) * 1000, 1)
     # AO-6/AO-7d — what changed since the last stamp rides on the result: the goldens that

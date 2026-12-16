@@ -12,6 +12,8 @@ connection type. Both schema paths call apply_glossary() at the end.
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 import hashlib
 import logging
 import os
@@ -863,7 +865,7 @@ def apply_glossary(schema_str: str, path: Path | None = None, schema: str | None
 
     for line in lines:
         # Detect TABLE: header
-        table_match = re.match(r"^TABLE:\s+([\w.]+)", line)
+        table_match = TABLE_HEADER.match(line)
         if table_match:
             current_table = table_match.group(1)
             out.append(line)

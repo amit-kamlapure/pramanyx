@@ -1,6 +1,8 @@
 """Schema introspection — builds the context string fed to the LLM."""
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER, COUNTED_TABLE
+
 import re
 from typing import TYPE_CHECKING
 
@@ -421,7 +423,7 @@ def build_mermaid_er(schema_str: str) -> str:
         if ends_column_block(line):
             current = None
             continue
-        m = re.match(r"^TABLE:\s+([\w.]+)", line)
+        m = TABLE_HEADER.match(line)
         if m:
             current = m.group(1)
             table_col_types[current] = []
@@ -487,7 +489,7 @@ def build_rich_schema(schema_str: str, declared: list[dict] | None = None) -> di
         if ends_column_block(line):
             current = None
             continue
-        m = re.match(r"^TABLE:\s+([\w.]+)\s*\(([\d,?]+|\?)?\s*rows?\)?", line)
+        m = COUNTED_TABLE.match(line)
         if m:
             current = m.group(1)
             if current not in table_col_types:
@@ -664,7 +666,7 @@ def inject_value_annotations(
     current_table: str | None = None
 
     for line in lines:
-        tm = re.match(r'^TABLE:\s+([\w.]+)', line)
+        tm = TABLE_HEADER.match(line)
         if tm:
             current_table = tm.group(1)
             result.append(line)
@@ -815,7 +817,7 @@ def apply_schema_enrichment(
     # references columns absent here (another connection's metric) doesn't leak
     # a wrong formula into the prompt.
     with _stage("enrich.metrics"):
-        metrics_block = build_metrics_block(schema_text=enriched, connection_id=connection_id or "")
+        metrics_block = build_metrics_block(schema_text=enriched, connection_id=connection_id or "", schema_name=schema_name)
     if metrics_block:
         enriched += "\n\n" + metrics_block
     if profile_annotation:
@@ -855,6 +857,33 @@ def build_schema_context(
 
 # ── Canvas-scoped schema helpers ──────────────────────────────────────────────
 
+def measurement_context(full_schema: str, selected: list[str], cap: int = 6) -> str:
+    """Keep a transaction table up to two joins from the dimension a question names.
+
+    Only expand inside the already policy-filtered schema. A short, curated source
+    fits as-is. For larger sources, preserve the selected order and bound fan-out.
+    """
+    available = parse_schema_tables(full_schema)
+    if not available:
+        return table_blocks(full_schema, selected)
+    if len(available) <= cap:
+        small = table_blocks(full_schema, list(available))
+        if small and len(small) <= 12000:
+            return small
+    first = fk_neighbor_expand(full_schema, selected, cap=cap)
+    linked = fk_neighbor_expand(full_schema, first, cap=cap)
+    blocks = table_blocks(full_schema, linked)
+    # A question may name only the dimension. Include a bounded column index
+    # for the rest, without sample values, before declaring evidence missing.
+    if len(available) <= 24:
+        extras = [f"TABLE: {t} [{', '.join(cols)}]" for t, cols in available.items()
+                  if t not in linked and cols]
+        index = "\n".join(extras)
+        if index and len(index) <= 4096:
+            return (blocks + "\n\n" + index).strip()
+    return blocks
+
+
 def table_blocks(full_schema: str, tables: list[str]) -> str:
     """Only the TABLE blocks of ``tables`` — none of what follows them (join hints, the metrics catalog, profiles,
     relationships). A request that already carries the statement it is to change needs the columns, not the warehouse's
@@ -893,7 +922,7 @@ def get_schema_for_tables(full_schema: str, tables: list[str]) -> str:
         return full_schema
 
     include = {t.lower() for t in tables}
-    # Also build a set of bare-only names for cross-matching qualified <-> bare
+    # Only cross-match a leaf when at least one side is unqualified.
     include_bare = {bare(t) for t in tables}
     lines = full_schema.splitlines(keepends=True)
     out: list[str] = []
@@ -906,9 +935,10 @@ def get_schema_for_tables(full_schema: str, tables: list[str]) -> str:
             past_tables = True
             in_table_block = True
             # Extract table name from "TABLE: orders  (99,441 rows)" or "TABLE: ecommerce.orders"
-            raw_name = line.split()[1].lower() if len(line.split()) > 1 else ""
+            header = TABLE_HEADER.match(line)
+            raw_name = header.group(1).lower() if header else ""
             bare_name = bare(raw_name)
-            keep_block = raw_name in include or bare_name in include or raw_name in include_bare or bare_name in include_bare
+            keep_block = raw_name in include or bare_name in include or raw_name in include_bare
             if keep_block:
                 out.append(line)
         elif in_table_block:
@@ -937,8 +967,7 @@ def build_canvas_schema_context(canvas: "Canvas") -> str:  # type: ignore[name-d
     then filters it down to the Canvas's selected tables (if any).
     The connection's get_schema() handles profiling and glossary enrichment.
 
-    Falls back to the full schema if the Canvas has no table filter or if
-    anything goes wrong — never raises.
+    An unreadable source returns no context. Only unfiltered canvases use the full schema.
     """
     from pramanyx.db.connection import open_connection_for_with_schema
 
@@ -948,7 +977,10 @@ def build_canvas_schema_context(canvas: "Canvas") -> str:  # type: ignore[name-d
     scope = canvas.scopes[0]
     try:
         db = open_connection_for_with_schema(scope.connection_id, schema_name=scope.schema_name)
-        full_schema = db.get_schema()
+        try:
+            full_schema = db.get_schema()
+        finally:
+            db.close()
     except Exception:
         return ""
 

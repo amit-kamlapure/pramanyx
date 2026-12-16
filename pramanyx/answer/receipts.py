@@ -15,6 +15,8 @@ from __future__ import annotations
 #: the outcome. An unknown guard falls back to its id, spaced, so a new guard is visible before
 #: this map learns its name.
 GUARD_LABEL: dict[str, str] = {
+    "canvas_scope": "Canvas scope",
+    "semantic_plan": "Metric execution plan",
     "fanout_defan": "Join over-count prevented",
     "preflight_repair": "SQL repaired before execution",
     "sql_repair": "SQL repaired after its first run",

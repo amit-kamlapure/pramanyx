@@ -48,6 +48,8 @@ them went with every flag on 2026-10-28, ROADMAP §3.65):
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -476,7 +478,7 @@ def load_index_disabled(conn: str) -> set[tuple[str, str]]:
 # two spaces + name + 2+ spaces + type; a value enumeration is `  -- col  [v, …]`.
 _COL_LINE = re.compile(r"^\s{2}(.+?)\s{2,}\S")
 _VALUES_LINE = re.compile(r"^\s{2}--\s+(\S+)\s+\[")
-_TABLE_LINE = re.compile(r"^TABLE:\s+([\w.]+)")
+_TABLE_LINE = TABLE_HEADER
 _STOP_LINE = re.compile(
     r"^(DETECTED JOIN|NO DIRECT JOIN|METRICS CATALOG|Date range|GLOSSARY|JOIN HINTS"
     r"|RELEVANT|ENTITY RELATIONSHIPS)"

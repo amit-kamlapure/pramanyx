@@ -43,6 +43,7 @@ def _dsn_to_path(dsn: str) -> str:
 class SQLiteConnection(Connector):
     connector_category = "file"
     dialect = "sqlite"
+    reads_one_schema = True
 
     def __init__(
         self,
@@ -189,18 +190,28 @@ class SQLiteConnection(Connector):
     # ── schema introspection ────────────────────────────────────────────────────
 
     def _list_tables(self) -> list[str]:
-        try:
-            rows = self._conn.execute(
-                "SELECT name FROM sqlite_master "
-                "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ).fetchall()
-            return [r[0] for r in rows]
-        except Exception:
-            return []
+        # An unreadable file must never reconcile as an empty catalog.
+        rows = self._conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name"
+        ).fetchall()
+        return [r[0] for r in rows]
+
+    def table_info(self, table: str):
+        return self._conn.execute("SELECT * FROM pragma_table_info(?)", (table,)).fetchall()
+
+    def catalog_tables(self):
+        for table in self._list_tables():
+            identifier = '"' + table.replace('"', '""') + '"'
+            try:
+                count = self._conn.execute(f'SELECT COUNT(*) FROM {identifier}').fetchone()[0]
+            except sqlite3.DatabaseError:
+                count = None
+            yield "main", table, count
 
     def _schema_string(self) -> str:
         """Structural schema in the house 'TABLE: x (n rows)\\n  col type' format."""
-        tables = self._list_tables()
+        tables = list(self.catalog_tables())
         if not tables:
             return f"No tables found in '{self._path}'."
 
@@ -208,18 +219,14 @@ class SQLiteConnection(Connector):
         _ann = load_annotations(self._connection_id or "sqlite")
 
         parts: list[str] = []
-        for i, table in enumerate(tables):
+        for i, (_, table, count) in enumerate(tables):
             if i:
                 parts.append("")
-            try:
-                count = self._conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
-                count_str = f"{count:,}"
-            except Exception:
-                count_str = "?"
+            count_str = f"{count:,}" if count is not None else "?"
             parts.append(f"TABLE: {table}  ({count_str} rows)")
             inject_into_schema_parts(parts, table, None, _ann)
             try:
-                cols = self._conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+                cols = self.table_info(table)
             except Exception:
                 cols = []
             # A2: one head scan makes every column self-describing (what it HOLDS,

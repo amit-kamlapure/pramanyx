@@ -39,6 +39,7 @@ import logging
 import re
 import threading
 import shutil
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -178,6 +179,9 @@ _TRANSCODE_LOCK = threading.Lock()
 # upload-backed connections, and a stale one is dropped the moment its files change.
 _BASE_DBS: dict[str, tuple[tuple, "duckdb.DuckDBPyConnection"]] = {}
 _BASE_LOCK = threading.Lock()
+# Bound lock count independently of the number of tenants. Serialize publication
+# with opens of the same workspace, without blocking unrelated readers globally.
+_UPLOAD_LOCKS = tuple(threading.RLock() for _ in range(64))
 
 
 def _shared_base(conn_id: str, upload_dir: Path, signature: tuple, *, build):
@@ -697,8 +701,9 @@ class LocalUploadConnection(Connector):
         # `search_path` — which this class sets differently per schema scope and which
         # exists to stop one schema's query resolving to a sibling's same-named table —
         # stays per-connection. Closing a cursor leaves the base and its siblings alive.
-        base = _shared_base(self._connection_id, self._upload_dir, self._seed_signature(),
-                            build=self._materialize)
+        with _UPLOAD_LOCKS[hash(self._upload_dir) % len(_UPLOAD_LOCKS)]:
+            base = _shared_base(self._connection_id, self._upload_dir, self._seed_signature(),
+                                build=self._materialize)
         self._duckdb = base.cursor()
         # Alias the handle under the name the DuckDB intelligence-build path expects
         # (build_intelligence / profilers read ._conn). LocalUpload is DuckDB-backed,
@@ -724,12 +729,18 @@ class LocalUploadConnection(Connector):
                     st = f.stat()
                 except OSError:
                     continue
-                parts.append((str(f.relative_to(self._upload_dir)), st.st_size, int(st.st_mtime)))
+                sidecar = f.with_name(f.name + _SIDECAR_SUFFIX)
+                try:
+                    meta_stamp = sidecar.stat().st_mtime_ns
+                except FileNotFoundError:
+                    meta_stamp = 0
+                parts.append((str(f.relative_to(self._upload_dir)), st.st_size,
+                              st.st_mtime_ns, st.st_ino, meta_stamp))
         except OSError:
             logger.debug("upload dir scan failed; treating as empty", exc_info=True)
         tomb = self._upload_dir / _TOMBSTONE_FILE
-        tomb_stamp = int(tomb.stat().st_mtime) if tomb.exists() else 0
-        return (str(self._seed_path or ""), tomb_stamp, tuple(parts))
+        tomb_stamp = tomb.stat().st_mtime_ns if tomb.exists() else 0
+        return (str(self._upload_dir.resolve()), str(self._seed_path or ""), tomb_stamp, tuple(parts))
 
     def _materialize(self) -> "duckdb.DuckDBPyConnection":
         """Build the database this connection reads from — the expensive path."""
@@ -1096,11 +1107,57 @@ class LocalUploadConnection(Connector):
         sdir = self._schema_dir(schema)
         sdir.mkdir(parents=True, exist_ok=True)
 
-        dest = sdir / file_path.name
-        if file_path.resolve() != dest.resolve():
-            shutil.copy2(file_path, dest)
-
         table_name = _safe_ident(table_name or file_path.stem)
+        with _UPLOAD_LOCKS[hash(self._upload_dir) % len(_UPLOAD_LOCKS)]:
+            self._publish_upload(file_path, sdir, schema, table_name, column_types)
+            key = f"{schema}.{table_name}"
+            if schema in self._removed_seed_schemas or key in self._removed_seed_tables:
+                self._removed_seed_schemas.discard(schema)
+                self._removed_seed_tables.discard(key)
+                self._save_tombstone()
+            self._persist_uploads()
+        return table_name
+
+    def _publish_upload(self, source, sdir, schema, table_name, column_types):
+        """Validate off the reload path. Undo published files if either rename or COMMIT fails.
+
+        This handles ordinary failures in a local writer. The filesystem and DuckDB
+        do not share a crash transaction, nor does this coordinate independent hosts.
+        """
+        with tempfile.TemporaryDirectory(dir=self._upload_dir.parent, prefix=".ingest-") as tmp:
+            stage = Path(tmp)
+            candidate = stage / source.name
+            shutil.copy2(source, candidate)
+            published = []
+            self._duckdb.execute("BEGIN TRANSACTION")
+            try:
+                self._stage_table(candidate, schema, table_name, column_types)
+                backup = stage / "previous"
+                backup.mkdir()
+                for incoming in (candidate, stage / (source.name + _SIDECAR_SUFFIX)):
+                    target = sdir / incoming.name
+                    old = backup / incoming.name
+                    if target.exists():
+                        try:
+                            old.hardlink_to(target)
+                        except OSError:
+                            shutil.copy2(target, old)
+                    incoming.replace(target)
+                    published.append((target, old))
+                self._duckdb.execute("COMMIT")
+            except BaseException:
+                try:
+                    for target, old in reversed(published):
+                        if old.exists():
+                            old.replace(target)
+                        else:
+                            target.unlink(missing_ok=True)
+                finally:
+                    self._duckdb.rollback()
+                raise
+
+    def _stage_table(self, file_path, schema, table_name, column_types):
+        ext = file_path.suffix.lower()
         clean_types = self._clean_types(column_types)
 
         # Decorated numbers ('₹1,099', '64%') are re-typed automatically. Nothing else
@@ -1115,21 +1172,23 @@ class LocalUploadConnection(Connector):
         # one-click chip — fell through to a plain TRY_CAST over '₹1,099' and emptied
         # the column at ingest. The one action the UI recommends must not be the one
         # that destroys the data.
-        transforms = self._reconcile_transforms(self._detect_costumes(dest), clean_types)
+        transforms = self._reconcile_transforms(self._detect_costumes(file_path), clean_types)
 
         # Materialize the table first (applying any user overrides), THEN pin the
         # result: DESCRIBE the created table to capture the full effective
         # {column: type} contract — a pinned schema hint. On reload we
         # reproduce these exact types instead of re-sniffing the file, which can
         # drift across DuckDB versions / sampling and silently re-type a column.
-        self._register_file(dest, table_name, schema, clean_types,
+        self._register_file(file_path, table_name, schema, clean_types,
                             column_transforms=transforms)
         contract = self._describe_contract(schema, table_name)
+        if not contract:
+            raise RuntimeError("Could not record the uploaded table's schema")
 
         # Persist the import config + the pinned contract + provenance, so reload
         # is deterministic and the table's origin is inspectable (surfaced by
         # list_files → the ontology / Hub).
-        (sdir / f"{file_path.name}{_SIDECAR_SUFFIX}").write_text(
+        file_path.with_name(file_path.name + _SIDECAR_SUFFIX).write_text(
             json.dumps({
                 "table_name": table_name,
                 "schema": schema,
@@ -1142,16 +1201,6 @@ class LocalUploadConnection(Connector):
                 "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             }, indent=2)
         )
-        # Ingesting is an explicit "bring it back" — lift any tombstone on this schema/table
-        # so `_reload_existing_files` (which now honors tombstones) re-materializes it on the
-        # next construction. Without this, a re-upload after a delete would vanish on restart.
-        key = f"{schema}.{table_name}"
-        if schema in self._removed_seed_schemas or key in self._removed_seed_tables:
-            self._removed_seed_schemas.discard(schema)
-            self._removed_seed_tables.discard(key)
-            self._save_tombstone()
-        self._persist_uploads()   # the staged file + sidecar just became the truth
-        return table_name
 
     def _describe_contract(self, schema: str, table_name: str) -> dict:
         """The effective ``{column: duckdb_type}`` of a just-created table — the
@@ -1250,7 +1299,13 @@ class LocalUploadConnection(Connector):
         # would mangle is read as text on its own. Same regimes as `_build_select`.
         pin = schema_contract if schema_contract else (column_types or {})
         pinned_text = {c for c, t in pin.items() if str(t).upper().startswith("VARCHAR")}
-        src, kept = text_safe_source(self._duckdb, path, pinned_text)
+        # A failed UTF-8 probe aborts a DuckDB transaction, even when the
+        # fallback decoder succeeds. Isolate sniffing from the table swap.
+        probe = self._duckdb.cursor()
+        try:
+            src, kept = text_safe_source(probe, path, pinned_text)
+        finally:
+            probe.close()
         if kept:
             logger.info("%s: read as text — %s", path.name,
                         ", ".join(f"{c} ({why})" for c, why in sorted(kept.items())))

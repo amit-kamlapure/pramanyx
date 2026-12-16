@@ -25,6 +25,7 @@ Tables:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -180,6 +181,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs(state);
 CREATE INDEX IF NOT EXISTS jobs_scope ON jobs(conn_id, canvas_id);
+CREATE INDEX IF NOT EXISTS jobs_key_state ON jobs(idempotency_key, state)
+  WHERE idempotency_key IS NOT NULL;
 CREATE TABLE IF NOT EXISTS claims (
   scope       TEXT PRIMARY KEY,
   owner       TEXT NOT NULL,
@@ -640,7 +643,6 @@ class Ledger:
     def __init__(self, path: Path | str):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.RLock()
         self._session_event_writes = 0  # drives amortised session-log retention
         self._event_writes = 0          # drives amortised journal retention
         # Through the backend seam: sqlite gets exactly the old inline PRAGMAs (they
@@ -648,6 +650,7 @@ class Ledger:
         # everything riding it, KeyedJsonStore included — onto shared Postgres.
         from pramanyx.db.backend import connect_store
         self._conn = connect_store(self.path, check_same_thread=False)
+        self._lock = getattr(self._conn, "transaction_lock", None) or threading.RLock()
         # Startup integrity probe — the guard the 2026-08-14 corruption post-mortem
         # named and nobody built: every writer on this store is tolerate()-wrapped,
         # so a damaged file failed SILENTLY for a day (swallowed receipts, obs
@@ -1033,6 +1036,7 @@ class Ledger:
         org_id: Optional[str] = None,
         limit: int = 200,
         offset: int = 0,
+        include_history: bool = False,
     ) -> list[dict]:
         """Current (non-superseded) artifacts of one or more kinds, newest first; ``offset`` pages further back.
 
@@ -1044,19 +1048,21 @@ class Ledger:
 
         Scoped to the tenant (``org_id`` defaults to the current context) and, when
         given, to one connection. Superseded versions are excluded, so a re-answered
-        question contributes one node, not one per revision.
+        question contributes one node, not one per revision. Answer comparison
+        opts into prior versions to retain the exact evidence seen at each turn.
         """
         ks = [kinds] if isinstance(kinds, str) else list(kinds)
         if not ks:
             return []
         oid = org_id or current_org_id()
-        sql = ("SELECT * FROM artifacts WHERE superseded_by IS NULL AND org_id=? "
+        current = "" if include_history else "superseded_by IS NULL AND "
+        sql = (f"SELECT * FROM artifacts WHERE {current}org_id=? "
                f"AND kind IN ({','.join('?' * len(ks))})")
         params: list[Any] = [oid, *ks]
         if conn_id:
             sql += " AND conn_id=?"
             params.append(conn_id)
-        sql += " ORDER BY created_at DESC, natural_key LIMIT ? OFFSET ?"
+        sql += " ORDER BY created_at DESC, natural_key, version DESC LIMIT ? OFFSET ?"
         params.extend([int(limit), max(0, int(offset))])
         with self._lock:
             cur = self._conn.execute(sql, tuple(params))
@@ -1187,12 +1193,30 @@ class Ledger:
 
     # ── jobs: rows for the K1 job kernel (state machine lives in jobs.py) ────
 
-    def job_insert(self, row: dict) -> None:
+    def job_insert(self, row: dict, *, deduplicate_states: tuple[str, ...] = ()) -> str:
+        """Return the winning id. Serialize keyed lookup and insert in one transaction."""
         cols = ("id", "kind", "conn_id", "canvas_id", "org_id", "state", "payload", "error",
                 "idempotency_key", "attempt", "created_at", "started_at",
                 "heartbeat_at", "finished_at", "auth")
         row = {**row, "org_id": row.get("org_id") or current_org_id()}
         with self._lock, self._conn:
+            key = row.get("idempotency_key")
+            if key and deduplicate_states:
+                if isinstance(self._conn, sqlite3.Connection):
+                    self._conn.execute("BEGIN IMMEDIATE")
+                else:
+                    # A transaction-scoped lock also protects the absent-row case.
+                    # A hash collision only serializes two unrelated submissions.
+                    self._conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))",
+                                       (json.dumps([row["org_id"], key]),))
+                existing = self._conn.execute(
+                    "SELECT id FROM jobs WHERE org_id=? AND idempotency_key=? "
+                    f"AND state IN ({','.join('?' * len(deduplicate_states))}) "
+                    "ORDER BY created_at DESC LIMIT 1",
+                    (row["org_id"], key, *deduplicate_states),
+                ).fetchone()
+                if existing:
+                    return existing[0]
             self._conn.execute(
                 f"INSERT INTO jobs ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                 tuple(
@@ -1202,18 +1226,32 @@ class Ledger:
                 ),
             )
 
-    def job_update(self, job_id: str, **fields) -> None:
+        return row["id"]
+
+    def job_update(self, job_id: str, *, expected_state: Optional[str] = None,
+                   lease: Optional[dict] = None, **fields) -> bool:
         if not fields:
-            return
+            return False
         if "auth" in fields:
             # Track C1: the authority a job runs on is written once, at submit. A retry, a resume or a
             # transition never widens or rewrites it; a different authority is a different job.
             raise ValueError("a job's authority is written once, at submit, and never updated")
         sets = ", ".join(f"{k}=?" for k in fields)
+        where = "id=?"
+        args = [*fields.values(), job_id]
+        if expected_state is not None:
+            where += " AND state=?"
+            args.append(expected_state)
+        if lease is not None:
+            if lease.get("heartbeat_at") is None:
+                where += " AND heartbeat_at IS NULL"
+            else:
+                where += " AND heartbeat_at=?"
+                args.append(lease["heartbeat_at"])
         with self._lock, self._conn:
-            self._conn.execute(
-                f"UPDATE jobs SET {sets} WHERE id=?", (*fields.values(), job_id)
-            )
+            return self._conn.execute(
+                f"UPDATE jobs SET {sets} WHERE {where}", tuple(args)
+            ).rowcount == 1
 
     def job_get(self, job_id: str) -> Optional[dict]:
         with self._lock:
@@ -1250,7 +1288,19 @@ class Ledger:
             rows = self._conn.execute(q, args).fetchall()
         return [r[0] for r in rows if r[0]]
 
+    def active_jobs(self, states, *, conn_id=None, canvas_id=None):
+        """Visit every matching job, even when earlier pages leave the active set."""
+        after = ""
+        while True:
+            page = self.jobs_where(states=states, conn_id=conn_id, canvas_id=canvas_id,
+                                   after_id=after, limit=500)
+            yield from page
+            if len(page) < 500:
+                return
+            after = page[-1]["id"]
+
     def jobs_where(self, *, states: Optional[list[str]] = None,
+                   after_id: Optional[str] = None,
                    conn_id: Optional[str] = None, canvas_id: Optional[str] = None,
                    idempotency_key: Optional[str] = None,
                    kinds: Optional[list[str]] = None,
@@ -1278,7 +1328,12 @@ class Ledger:
             q += " AND created_at>=?"; args.append(since)
         if until:
             q += " AND created_at<?"; args.append(until)
-        q += " ORDER BY created_at DESC LIMIT ?"; args.append(int(limit))
+        if after_id is not None:
+            q += " AND id>? ORDER BY id LIMIT ?"
+            args.append(after_id)
+        else:
+            q += " ORDER BY created_at DESC LIMIT ?"
+        args.append(int(limit))
         with self._lock:
             cur = self._conn.execute(q, args)
             cols = [d[0] for d in cur.description]
@@ -1777,6 +1832,15 @@ class Ledger:
             return {}
         out: dict[str, int] = {}
         with self._lock, self._conn:
+            # Encrypted versions are shared between answers on one connection.
+            # Their connection suffix survives eviction of the individual answer.
+            suffix = hashlib.sha256(conn_id.encode()).hexdigest()
+            out["metric_versions"] = self._conn.execute(
+                "DELETE FROM kv WHERE substr(store, 1, 16)='metric_versions_' AND key LIKE ?",
+                ("%." + suffix,)).rowcount
+            out["answer_values"] = self._conn.execute(
+                "DELETE FROM kv WHERE substr(store, 1, 14)='answer_values_' "
+                "AND key IN (SELECT id FROM artifacts WHERE conn_id=?)", (conn_id,)).rowcount
             ids = [r[0] for r in self._conn.execute(
                 "SELECT id FROM artifacts WHERE conn_id=?", (conn_id,)).fetchall()]
             if ids:

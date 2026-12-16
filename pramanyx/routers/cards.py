@@ -369,14 +369,13 @@ def card_field_route(card_id: str, body: CardField) -> dict:
     """What a click on a card's chart stands for: the table and column its ``column`` is read from, traced off the
     card's own statement — or why a click on it filters nothing (`dashboards.focus.field_of`)."""
     from pramanyx.dashboards import focus as F
-    from pramanyx.db.connection import open_connection_for
-
     card = get_card(card_id)
     if not card:
         raise HTTPException(status_code=404, detail="Card not found")
-    sql = _metric_statement(_governed_metric_of(card)) or card.sql or ""
+    metric = _governed_metric_of(card)
+    sql = _metric_statement(metric) or card.sql or ""
     try:
-        db = open_connection_for(card.connection_id)
+        db = _open_card_connection(card, metric)
     except Exception as e:
         raise HTTPException(status_code=404, detail=f"Connection not found: {e}")
     try:
@@ -419,7 +418,6 @@ def run_card_route(card_id: str, preset: Optional[str] = None, start: Optional[s
     an as-of the way a metric's own measurement does, so before then part of any difference is
     age, and `previous` says so."""
     from pramanyx.dashboards import focus as F
-    from pramanyx.db.connection import open_connection_for
     from pramanyx.sql.executor import execute_guarded
 
     card = get_card(card_id)
@@ -439,7 +437,7 @@ def run_card_route(card_id: str, preset: Optional[str] = None, start: Optional[s
         if measured is not None:
             return measured
     try:
-        db = open_connection_for(card.connection_id)
+        db = _open_card_connection(card, metric)
     except Exception as e:
         raise HTTPException(status_code=404, detail=f"Connection not found: {e}")
     # A card made from a metric runs the metric's CURRENT definition — the copy taken when the card
@@ -626,14 +624,36 @@ def _run_shown(db, card, shown, unread: str, sql: str, scoped, *, values: Option
             "scoped": scoped, "shown": ran["shown"], "duration_ms": ran["duration_ms"], "ran": as_ran}
 
 
+def _open_card_connection(card, metric):
+    from pramanyx.db.connection import open_connection_for, open_connection_for_with_schema
+    schema = getattr(metric, "schema_name", None)
+    if schema and schema != "*":
+        return open_connection_for_with_schema(card.connection_id, schema)
+    return open_connection_for(card.connection_id)
+
+
 def _governed_metric_of(card):
     """The definition a card was made from, as it reads NOW, or None (a card of its own SQL)."""
     name = str(getattr(card.provenance, "metric", "") or "").strip() if card.provenance else ""
     if not name:
         return None
     try:
-        from pramanyx.semantic.metrics import get_metric
-        return get_metric(name, connection_id=card.connection_id)
+        from pramanyx.canvas.scope import resolve_execution_scope
+        from pramanyx.routers.metrics import metric_for_read
+        schema = None
+        if card.scope == "canvas" and card.scope_ref:
+            scope = resolve_execution_scope(card.connection_id, card.scope_ref)
+            if scope.connection_id != card.connection_id:
+                raise HTTPException(status_code=409, detail="The canvas connection changed. Review this card.")
+            schema = scope.eff_schema
+        metric = metric_for_read(name, card.connection_id, schema)
+        if schema:
+            if metric is None:
+                raise HTTPException(status_code=409, detail=f"Review '{name}' for dataset '{schema}'.")
+            return metric.model_copy(update={"schema_name": schema})
+        return metric
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001 — the card keeps its own SQL and says nothing new
         tolerate(exc, "a card's metric could not be read; it runs the SQL it was made with",
                  counter="dashboard.card_metric")
@@ -675,7 +695,7 @@ def _metric_card_for_range(card, metric, spec, compare: bool, focus: Optional[li
     elsewhere = [f for f in focus or [] if F.bare(f.table) != grain or f.op != "eq"] if focus else []
     statement = None
     try:
-        with period_brief.connection_runner(card.connection_id) as (run_sql, dialect):
+        with period_brief.connection_runner(card.connection_id, schema_name=getattr(metric, "schema_name", None)) as (run_sql, dialect):
             # the metric's own measurement, as it ran
             statement, why = mt.measure_sql(metric, spec.windows(), dialect=dialect, by=by, part=part)
             rows: list = []

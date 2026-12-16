@@ -1443,6 +1443,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/answer-comparisons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Comparison Choices
+         * @description Search the caller's visible answers, newest first.
+         */
+        get: operations["comparison_choices_answer_comparisons_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/answer-comparisons/difference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Explain Difference
+         * @description Compare exact saved receipt versions without rerunning their SQL.
+         */
+        get: operations["explain_difference_answer_comparisons_difference_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/answer/{connection_id}/{inv_id}/receipt": {
         parameters: {
             query?: never;
@@ -2821,6 +2861,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/automations/schedule-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Schedule
+         * @description Next five trigger instants. Does not create a job, run a step or contact a destination.
+         */
+        post: operations["preview_schedule_automations_schedule_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/automations/tools": {
         parameters: {
             query?: never;
@@ -3724,6 +3784,40 @@ export interface paths {
         /** Put Canvas Instructions */
         put: operations["put_canvas_instructions_canvases__canvas_id__instructions_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/canvases/{canvas_id}/quick-reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Canvas Quick Reads */
+        get: operations["canvas_quick_reads_canvases__canvas_id__quick_reads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/canvases/{canvas_id}/quick-reads/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Canvas Quick Read */
+        post: operations["run_canvas_quick_read_canvases__canvas_id__quick_reads_run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13673,9 +13767,8 @@ export interface paths {
          *     for a formula the caller never asked about. The promise in the docstring above — "the exact
          *     governed number, not an LLM re-derivation" — was the thing being broken.
          *
-         *     Passing the connection is the whole fix. A strict `metric.connection == conn_id` check would
-         *     also close it and would break `"*"`, which is how a house-wide definition reaches every
-         *     connection; the resolver already shadows a global row with a scoped one.
+         *     Resolve the dataset before running the statement. Organisation and global defaults
+         *     remain available when the dataset has no override.
          */
         get: operations["get_metric_value_metrics__name__value_get"];
         put?: never;
@@ -16071,6 +16164,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ontology/links/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Ontology Link
+         * @description Count the proposed join without writing a declaration or exposing individual keys.
+         */
+        post: operations["preview_ontology_link_ontology_links_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ontology/links/{relationship_id}": {
         parameters: {
             query?: never;
@@ -16487,6 +16600,26 @@ export interface paths {
         get: operations["get_ontology_release_ontology_release_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ontology/release/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Ontology Release
+         * @description Recheck exactly the reviewed draft. Never publish through this endpoint.
+         */
+        post: operations["check_ontology_release_ontology_release_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -21629,6 +21762,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/traces/{trace_id}/baselines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Trace Baseline */
+        post: operations["save_trace_baseline_traces__trace_id__baselines_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/traces/{trace_id}/evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trace Evaluations */
+        get: operations["trace_evaluations_traces__trace_id__evaluations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/traces/{trace_id}/evaluations/{baseline_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Trace Evaluation */
+        post: operations["run_trace_evaluation_traces__trace_id__evaluations__baseline_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/traces/{trace_id}/feedback": {
         parameters: {
             query?: never;
@@ -22579,6 +22763,43 @@ export interface components {
              */
             source: string;
         };
+        /** Baseline */
+        Baseline: {
+            /** Created At */
+            created_at: string;
+            /** Id */
+            id: string;
+            settings: components["schemas"]["BaselineSettings"];
+            source: components["schemas"]["Observation"];
+            /** Version */
+            version: number;
+        };
+        /** BaselineSettings */
+        BaselineSettings: {
+            /**
+             * Match Sql Rows
+             * @default false
+             */
+            match_sql_rows: boolean;
+            /**
+             * Match Tools
+             * @default true
+             */
+            match_tools: boolean;
+            /**
+             * Match Values
+             * @default false
+             */
+            match_values: boolean;
+            /** Max Ms */
+            max_ms?: number | null;
+            /** Max Tokens */
+            max_tokens?: number | null;
+            /** Name */
+            name: string;
+            /** Previous Id */
+            previous_id?: string | null;
+        };
         /** BenchmarkCaseIn */
         BenchmarkCaseIn: {
             /**
@@ -23191,6 +23412,20 @@ export interface components {
              */
             surface: string;
         };
+        /** Check */
+        Check: {
+            /** Actual */
+            actual: string;
+            /** Expected */
+            expected: string;
+            /** Label */
+            label: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "passed" | "failed" | "unknown";
+        };
         /** ClaimIn */
         ClaimIn: {
             about?: components["schemas"]["AboutIn"];
@@ -23339,6 +23574,27 @@ export interface components {
         CommentRequest: {
             /** Text */
             text: string;
+        };
+        /** Comparison */
+        Comparison: {
+            /** Baseline Id */
+            baseline_id: string;
+            candidate: components["schemas"]["Observation"];
+            /** Checks */
+            checks: components["schemas"]["Check"][];
+            /** Created At */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "passed" | "failed" | "unknown";
+            /** Version */
+            version: number;
         };
         /**
          * Condition
@@ -23766,6 +24022,11 @@ export interface components {
              * @default false
              */
             reanchor_window: boolean;
+            /**
+             * Schema Name
+             * @default
+             */
+            schema_name: string;
             /**
              * Sigma Threshold
              * @default 2.5
@@ -24471,6 +24732,19 @@ export interface components {
             connection_id: string;
             /** Schema */
             schema?: string | null;
+        };
+        /** EvaluationView */
+        EvaluationView: {
+            /** Baselines */
+            baselines: components["schemas"]["Baseline"][];
+            current: components["schemas"]["Observation"];
+            /** History */
+            history: components["schemas"]["Comparison"][];
+            /**
+             * Values Available
+             * @default false
+             */
+            values_available: boolean;
         };
         /** EvidenceFeedbackRequest */
         EvidenceFeedbackRequest: {
@@ -26029,6 +26303,35 @@ export interface components {
              */
             unit: string;
         };
+        /** Observation */
+        Observation: {
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Errors */
+            errors: number;
+            /** Incomplete */
+            incomplete: number;
+            /** Null Projections */
+            null_projections?: number | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "passed" | "failed" | "unknown";
+            /**
+             * Sql Calls
+             * @default 0
+             */
+            sql_calls: number;
+            /** Sql Rows */
+            sql_rows?: number | null;
+            /** Tokens */
+            tokens: number | null;
+            /** Tools */
+            tools: string[];
+            /** Trace Id */
+            trace_id: string;
+        };
         /** OffRequest */
         OffRequest: {
             /**
@@ -26980,6 +27283,11 @@ export interface components {
             /** Rhythm */
             rhythm: string;
         };
+        /** QuickRead */
+        QuickRead: {
+            /** Choice Id */
+            choice_id: string;
+        };
         /** ReaderIn */
         ReaderIn: {
             /** Check Ids */
@@ -27274,6 +27582,21 @@ export interface components {
             unit: string;
             /** Varied */
             varied?: string[];
+        };
+        /** SchedulePreview */
+        SchedulePreview: {
+            /** Instants */
+            instants: string[];
+        };
+        /** SchedulePreviewRequest */
+        SchedulePreviewRequest: {
+            /** Expression */
+            expression: string;
+            /**
+             * Timezone
+             * @default UTC
+             */
+            timezone: string;
         };
         /**
          * ServerRequest
@@ -28177,6 +28500,8 @@ export interface components {
             name?: string | null;
             /** Notification Channel */
             notification_channel?: string | null;
+            /** Schema Name */
+            schema_name?: string | null;
             /** Sigma Threshold */
             sigma_threshold?: number | null;
             /** Threshold Direction */
@@ -29365,6 +29690,29 @@ export interface components {
         _LinkName: {
             /** Name */
             name: string;
+        };
+        /** _LinkPreview */
+        _LinkPreview: {
+            /** Cardinality */
+            cardinality?: ("1:1" | "1:N" | "N:1" | "N:N") | null;
+            /** From Column */
+            from_column: string;
+            /** From Entity */
+            from_entity: string;
+            /** Measure */
+            measure?: string | null;
+            /** Name */
+            name: string;
+            /** Origin */
+            origin?: ("human" | "model") | null;
+            /** Provenance */
+            provenance?: string | null;
+            /** Reverse Name */
+            reverse_name?: string | null;
+            /** To Column */
+            to_column: string;
+            /** To Entity */
+            to_entity: string;
         };
         /** _Make */
         _Make: {
@@ -32966,6 +33314,70 @@ export interface operations {
             };
         };
     };
+    comparison_choices_answer_comparisons_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    explain_difference_answer_comparisons_difference_get: {
+        parameters: {
+            query: {
+                left: string;
+                right: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_answer_receipt_answer__connection_id___inv_id__receipt_get: {
         parameters: {
             query?: never;
@@ -35156,6 +35568,39 @@ export interface operations {
             };
         };
     };
+    preview_schedule_automations_schedule_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchedulePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     exposed_tools_automations_tools_get: {
         parameters: {
             query?: {
@@ -36874,6 +37319,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CanvasInstructionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    canvas_quick_reads_canvases__canvas_id__quick_reads_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                canvas_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_canvas_quick_read_canvases__canvas_id__quick_reads_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                canvas_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuickRead"];
             };
         };
         responses: {
@@ -39195,7 +39706,9 @@ export interface operations {
     };
     connection_schema_rich_connections__conn_id__schema_rich_get: {
         parameters: {
-            query?: never;
+            query?: {
+                schema_name?: string | null;
+            };
             header?: never;
             path: {
                 conn_id: string;
@@ -52177,6 +52690,7 @@ export interface operations {
         parameters: {
             query?: {
                 connection_id?: string | null;
+                schema?: string | null;
             };
             header?: never;
             path?: never;
@@ -53225,6 +53739,7 @@ export interface operations {
         parameters: {
             query: {
                 conn_id: string;
+                schema?: string | null;
             };
             header?: never;
             path: {
@@ -57422,6 +57937,44 @@ export interface operations {
             };
         };
     };
+    preview_ontology_link_ontology_links_preview_post: {
+        parameters: {
+            query?: {
+                connection_id?: string | null;
+                schema_name?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["_LinkPreview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     name_ontology_link_ontology_links__relationship_id__put: {
         parameters: {
             query?: {
@@ -58149,11 +58702,45 @@ export interface operations {
             };
         };
     };
+    check_ontology_release_ontology_release_check_post: {
+        parameters: {
+            query: {
+                review_id: string;
+                connection_id?: string | null;
+                schema_name?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     discard_ontology_draft_ontology_release_discard_post: {
         parameters: {
             query?: {
                 connection_id?: string | null;
                 schema_name?: string | null;
+                review_id?: string | null;
                 /** @description with target_id, discard one change; without, all of them */
                 kind?: string | null;
                 target_id?: string | null;
@@ -58189,6 +58776,7 @@ export interface operations {
             query?: {
                 connection_id?: string | null;
                 schema_name?: string | null;
+                review_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -67502,6 +68090,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_trace_baseline_traces__trace_id__baselines_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BaselineSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Baseline"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trace_evaluations_traces__trace_id__evaluations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_trace_evaluation_traces__trace_id__evaluations__baseline_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+                baseline_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
                 };
             };
             /** @description Validation Error */

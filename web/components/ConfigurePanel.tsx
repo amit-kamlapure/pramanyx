@@ -283,17 +283,19 @@ function TableDetail({
 function DataTab({
   canvas,
   connId,
+  schemaName,
   onCanvasUpdate,
 }: {
   canvas: Canvas;
   connId: string;
+  schemaName?: string | null;
   onCanvasUpdate?: (c: Canvas) => void;
   /** Open the global document corpus. Documents are not canvas-scoped, so this tab
    *  points at their real home instead of hosting an uploader that would imply they are. */
   onOpenDocuments?: () => void;
 }) {
   // The canvas's OWN connection's tables — not the page's selected connection, which may be another one.
-  const { schema, loading: schemaLoading, error: schemaError } = useRichSchema(connId);
+  const { schema, loading: schemaLoading, error: schemaError } = useRichSchema(connId, schemaName);
   const allTables: SchemaTable[] = (schema?.tables ?? []) as SchemaTable[];
   const [selected, setSelected] = useState<SchemaTable | null>(null);
   const [filter, setFilter] = useState("");
@@ -304,19 +306,18 @@ function DataTab({
   const [noneChosen, setNoneChosen] = useState(false);
 
   const scope = canvas.scopes[0];
-  const scopeTables = scope?.tables ?? [];
+  const scopeTables = useMemo(() => scope?.tables ?? [], [scope]);
 
-  // Membership as a set of leaf names. Empty scope = ALL tables included.
-  const allLeaves = useMemo(() => allTables.map((t) => leaf(t.name)), [allTables]);
+  // Keep distinct same-named tables distinct. A legacy bare name maps only when unambiguous.
+  const allLeaves = useMemo(() => (schema?.tables ?? []).map(t => t.name.toLowerCase()), [schema]);
+  const saved = useMemo(() => new Set(scopeTables.length === 0 ? allLeaves : scopeTables.map(name => {
+    const key = name.toLowerCase();
+    if (allLeaves.includes(key)) return key;
+    const matches = allLeaves.filter(t => leaf(t) === leaf(key) && (!key.includes(".") || !t.includes(".")));
+    return matches.length === 1 ? matches[0] : key;
+  })), [scopeTables, allLeaves]);
   const [included, setIncluded] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    setIncluded(
-      scopeTables.length === 0
-        ? new Set(allLeaves)
-        : new Set(scopeTables.map(leaf)),
-    );
-    // Re-sync when the canvas or the available table set changes.
-  }, [canvas.id, scopeTables.length, allLeaves.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setIncluded(saved); setNoneChosen(false); }, [canvas.id, saved]);
 
   const persist = (next: Set<string>) => {
     if (!scope) return;
@@ -326,18 +327,21 @@ function DataTab({
     const coversAll = allLeaves.length > 0 && allLeaves.every((l) => next.has(l));
     const tables = coversAll
       ? []                                   // all tables → store empty (means "all")
-      : allTables.filter((t) => next.has(leaf(t.name))).map((t) => t.name);
+      : allTables.filter((t) => next.has(t.name.toLowerCase())).map((t) => t.name);
     setSaving(true);
     updateCanvas(canvas.id, {
       scopes: [{ connection_id: scope.connection_id, schema_name: scope.schema_name ?? null, tables }],
     })
       .then((updated) => onCanvasUpdate?.(updated))
-      .catch((e) => setSaveError(`Not saved: ${e instanceof Error ? e.message : "the change did not reach the server"}. The canvas reads what it read before.`))
+      .catch((e) => {
+        setIncluded(saved);
+        setSaveError(e instanceof Error ? e.message : "Could not save the selection.");
+      })
       .finally(() => setSaving(false));
   };
 
   const toggle = (name: string) => {
-    const l = leaf(name);
+    const l = name.toLowerCase();
     const next = new Set(included);
     if (next.has(l)) next.delete(l);
     else next.add(l);
@@ -417,7 +421,7 @@ function DataTab({
           </div>
         )}
         {filtered.map((t) => {
-          const on = included.has(leaf(t.name));
+          const on = included.has(t.name.toLowerCase());
           return (
           <div
             key={t.name}
@@ -653,7 +657,9 @@ export function ConfigurePanel({ canvas, connections, onClose, onCanvasUpdate, o
             <AboutTab canvas={canvas} connection={connection} onCanvasUpdate={onCanvasUpdate} />
           )}
           {tab === "data" && (
-            <DataTab canvas={canvas} connId={connectionId} onCanvasUpdate={onCanvasUpdate} />
+            <DataTab canvas={canvas} connId={connectionId} onCanvasUpdate={onCanvasUpdate}
+              schemaName={connection?.conn_type === "duckdb" || connection?.conn_type === "postgres"
+                ? canvas.scopes[0]?.schema_name : undefined} />
           )}
           {tab === "instructions" && (
             <InstructionsTab canvasId={canvas.id} connectionId={connectionId} />

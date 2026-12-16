@@ -71,6 +71,7 @@ def ensure_fixture_db() -> Path:
         import duckdb
 
         from pramanyx.demo.scenario import seed_scenario
+        from pramanyx.demo.thelook import seed_thelook
         conn = duckdb.connect(str(FIXTURE_PATH))
         try:
             logger.info("Seeding fixture DB (pramanyx.duckdb) — SaaS outage-scenario demo…")
@@ -78,6 +79,7 @@ def ensure_fixture_db() -> Path:
             # herring) — NOT uniform noise. The old noise seed made the first-run
             # Briefing narrate a non-finding (W14).
             seed_scenario(conn)
+            seed_thelook(conn)
         finally:
             conn.close()
     except Exception as exc:

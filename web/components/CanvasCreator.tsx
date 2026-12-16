@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useRichSchema } from "@/lib/schema-context";
 import {
   createCanvas,
@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Icon as Glyph, type IconName } from "@/components/ui/icon";
+import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -50,8 +51,10 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
   const [connId, setConnId] = useState<string | null>(null);
   const selectedConn = connections.find(c => c.id === connId);
 
-  const [allTables, setAllTables] = useState<string[]>([]);
-  const [loadingTables, setLoadingTables] = useState(false);
+  const [schemaName, setSchemaName] = useState("");
+  const [canvasName, setCanvasName] = useState("");
+  const [revision, setRevision] = useState(0);
+  const generation = useRef(0);
   const [search, setSearch] = useState("");
 
   // Selection is committed per connection; switching connections resets it.
@@ -65,37 +68,40 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
   const [proposing, setProposing] = useState(false);
   const [proposal, setProposal] = useState("");
 
-  // The rich schema comes from the shared per-connection cache; the catalog-tree
-  // fallback below is unchanged, because an EMPTY schema (not just a failed one) is
-  // still the case it exists to cover.
-  const { schema: sharedSchema, error: schemaError } = useRichSchema(connId);
+  const scoped = selectedConn?.conn_type === "duckdb" || selectedConn?.conn_type === "postgres";
+  const { schema, loading, error: schemaError, refresh } = useRichSchema(connId, schemaName || undefined);
+  const [catalog, setCatalog] = useState<import("@/lib/api").CatalogEntry | null | undefined>();
+  const needCatalog = !!connId && (scoped || (!loading && !schema?.tables.length));
   useEffect(() => {
-    if (!connId) return;
-    setLoadingTables(true);
-    setAllTables([]);
-    // Still reading: stay "loading" — settling here drew "No tables found" over a connection with tables while its
-    // schema was in flight (audit 2026-12-08, R7a: theLook's 7 tables read as none for a few seconds).
-    if (!schemaError && !sharedSchema) return;
-    Promise.resolve()
-      .then(() => {
-        if (schemaError || !sharedSchema) throw new Error("schema unavailable");
-        if (sharedSchema.tables.length > 0) {
-          setAllTables(sharedSchema.tables.map((t: { name: string }) => t.name));
-        } else {
-          throw new Error("empty schema");
-        }
-      })
-      .catch(() => {
-        getCatalogTree()
-          .then(tree => {
-            const entry = tree.sections.flatMap(s => s.entries).find(e => e.conn_id === connId);
-            const names = entry?.schemas.flatMap(sch => sch.tables.map(t => t.name)) ?? [];
-            setAllTables(names);
-          })
-          .catch(() => setAllTables([]));
-      })
-      .finally(() => setLoadingTables(false));
-  }, [connId, sharedSchema, schemaError]);
+    if (!needCatalog) return;
+    let current = true;
+    getCatalogTree().then(tree => {
+      const entry = tree.sections.flatMap(s => s.entries).find(e => e.conn_id === connId);
+      if (current) setCatalog(entry ?? null);
+    }).catch(() => { if (current) setCatalog(null); });
+    return () => { current = false; };
+  }, [connId, needCatalog, revision]);
+
+  const schemas = scoped ? catalog?.schemas.filter(s => /^[a-zA-Z0-9_]+$/.test(s.name)) ?? [] : [];
+  const allTables = useMemo(() => {
+    if (schema?.tables.length) return schema.tables.map(t => t.name);
+    if (scoped || schemaName) return [];
+    return catalog?.schemas.flatMap(s => s.tables.map(t =>
+      s.name && !t.name.includes(".") && (catalog.schemas.length > 1 || s.name !== "main") ? `${s.name}.${t.name}` : t.name,
+    )) ?? [];
+  }, [schema, catalog, scoped, schemaName]);
+  const loadingTables = loading || (!schemaName && !allTables.length && needCatalog && catalog === undefined);
+  const unreadable = !loadingTables && !allTables.length && (schemaError || catalog === null || catalog?.read === "failed");
+  const matching = connections.filter(c => `${c.name} ${c.conn_type}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const resetTables = (name: string) => {
+    generation.current++;
+    setSchemaName(name);
+    setSelection(null);
+    setProposing(false);
+    setProposal("");
+    setError("");
+    setSearch("");
+  };
 
   const filteredTables = useMemo(
     () => allTables.filter(t => t.toLowerCase().includes(search.toLowerCase())),
@@ -116,20 +122,20 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
   const multiSchema = schemaGroups.some(([name]) => name !== "") && schemaGroups.length > 1;
 
   const openConnection = (id: string) => {
+    setCatalog(undefined);
+    resetTables("");
     setConnId(id);
-    setSearch("");
-    setSelection(null);
-    setError("");
-    setProposal("");
   };
 
   const proposeTables = async () => {
     const words = described.trim();
     if (!connId || !words || proposing) return;
+    const version = generation.current;
     setProposing(true);
     setProposal("");
     try {
       const got = await suggestCanvasTables(connId, words, allTables);
+      if (version !== generation.current) return;
       if (got.tables.length) {
         setSearch("");
         setSelection({ kind: "tables", tables: new Set(got.tables) });
@@ -138,15 +144,17 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
         setProposal(got.said);
       }
     } catch (e) {
+      if (version !== generation.current) return;
       setProposal(e instanceof Error ? e.message : "The tables could not be proposed");
     } finally {
-      setProposing(false);
+      if (version === generation.current) setProposing(false);
     }
   };
 
   const backToCatalog = () => {
+    resetTables("");
+    setDescribed("");
     setConnId(null);
-    setSearch("");
   };
 
   const toggleAll = () => {
@@ -173,28 +181,29 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
     });
   };
 
-  const canCreate = !!connId && selection !== null && !saving;
+  const missing = selection?.kind === "tables" && [...selection.tables].some(t => !allTables.includes(t));
+  const canCreate = !!connId && selection !== null && !missing && allTables.length > 0 && !loadingTables && !saving && !proposing;
 
   const selectedTablesList =
     selection?.kind === "tables" ? [...selection.tables] : [];
 
   const handleCreate = async () => {
-    if (!connId || !selection) return;
+    if (!canCreate || !connId || !selection) return;
     setError("");
     setSaving(true);
     try {
       const tables = selection.kind === "all" ? [] : selectedTablesList;
-      // Derive a human name + description from the schema via the LLM.
-      let name = selectedConn?.name ?? "New Data Canvas";
+      let name = canvasName.trim() || selectedConn?.name || "New Data Canvas";
       let description = described.trim();
-      try {
-        const s = await suggestCanvasName(connId, tables);
-        if (s.name) name = s.name;
-        // what the person said the canvas is for stays in their words
-        description ||= s.description ?? "";
-      } catch { /* fall back to connection name */ }
+      if (!canvasName.trim()) {
+        try {
+          const s = await suggestCanvasName(connId, tables);
+          if (s.name) name = s.name;
+          description ||= s.description ?? "";
+        } catch { /* fall back to connection name */ }
+      }
       const canvas = await createCanvas(name.trim(), description.trim(), [
-        { connection_id: connId, schema_name: null, tables },
+        { connection_id: connId, schema_name: schemaName || null, tables },
       ]);
       onCreated(canvas);
     } catch (e) {
@@ -212,33 +221,34 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
         position: "fixed", inset: 0, zIndex: 70,
         background: "rgba(0,0,0,.5)", display: "flex", alignItems: "center", justifyContent: "center",
       }}
-      onClick={onCancel}
+      onClick={saving ? undefined : onCancel}
     >
       <div
+        role="dialog" aria-modal="true" aria-labelledby="new-canvas-title"
+        onKeyDown={e => { if (e.key === "Escape" && !saving) onCancel(); }}
         onClick={e => e.stopPropagation()}
         style={{
           background: "var(--bg-1)", border: "1px solid var(--b2)",
-          borderRadius: "var(--r3)", width: 560,
+          borderRadius: "var(--r3)", width: "min(560px, 96vw)",
           display: "flex", flexDirection: "column",
           boxShadow: "var(--shadow-xl)",
-          height: "76vh", maxHeight: 720,
+          height: connId ? "min(86vh, 720px)" : "min(65vh, 460px)",
         }}
       >
         {/* Header */}
         <div style={{ padding: "20px 24px 0", flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
-            <h2 style={{ fontSize: 22, fontWeight: 700, color: "var(--t1)", margin: 0 }}>
-              Connect your data
+            <h2 id="new-canvas-title" style={{ fontSize: 18, fontWeight: 700, color: "var(--t1)", margin: 0 }}>
+              {connId ? "Choose tables" : "Choose a connection"}
             </h2>
-            <Button variant="plain" size="xs" onClick={onCancel} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--t3)", padding: 4 }}>
+            <Button variant="plain" size="xs" aria-label="Close" disabled={saving} onClick={saving ? undefined : onCancel} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--t3)", padding: 4 }}>
               <Icon name={CLOSE_ICON} size={16} />
             </Button>
           </div>
-          <p style={{ fontSize: 13, color: "var(--t3)", lineHeight: 1.55, margin: "10px 0 16px", maxWidth: 460 }}>
-            Canvases let you uncover meaningful insights from your data. Pick a connection,
-            scope it to the tables that matter, and start asking questions — we&rsquo;ll name it for you.
-          </p>
-
+          {connId && <Input aria-label="Canvas name" maxLength={100}
+            placeholder="Canvas name (leave blank to auto-name)" value={canvasName}
+            disabled={saving} onChange={e => setCanvasName(e.target.value)} style={{ width: "100%", marginTop: 12 }} />}
+          <div style={{ height: 12 }} />
           {/* Search bar */}
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <div style={{
@@ -247,15 +257,15 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
               padding: "0 12px", height: 40, background: "var(--gray-a3)",
             }}>
               <Icon name={SEARCH_ICON} size={14} color="var(--t3)" />
-              <Input aria-label="Search tables"
-                placeholder="Search"
+              <Input autoFocus aria-label={connId ? "Search tables" : "Search connections"}
+                placeholder={connId ? "Search tables" : "Search connections"}
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 style={{ flex: 1 }}
               />
             </div>
-            <Button variant="plain" size="xs"
-              onClick={() => { if (connId) openConnection(connId); }}
+            {connId && <Button variant="plain" size="xs" disabled={loadingTables || saving}
+              onClick={() => { refresh(); setRevision(n => n + 1); }}
               title="Refresh"
               style={{
                 width: 40, height: 40, borderRadius: "var(--r2)",
@@ -264,13 +274,13 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
               }}
             >
               <Icon name={REFRESH_ICON} size={15} />
-            </Button>
+            </Button>}
           </div>
 
           {/* Breadcrumb */}
-          <div style={{ display: "flex", alignItems: "center", gap: 6, margin: "16px 0 6px", fontSize: 13 }}>
+          {connId && <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, margin: "12px 0 6px", fontSize: 13 }}>
             <Button variant="plain" size="xs"
-              onClick={backToCatalog}
+              disabled={saving} onClick={backToCatalog}
               style={{
                 background: "none", border: "none", cursor: connId ? "pointer" : "default",
                 color: connId ? "var(--blue4)" : "var(--t1)", fontWeight: 600, padding: 0,
@@ -284,19 +294,26 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
                 <span style={{ color: "var(--t1)", fontWeight: 600 }}>{selectedConn.name}</span>
               </>
             )}
-          </div>
+            {(schemas.length > 0 || schemaName) && (
+              <SelectField aria-label="Canvas schema" value={schemaName} disabled={saving}
+                onChange={e => resetTables(e.target.value)} style={{ marginLeft: "auto", maxWidth: 190 }}>
+                <option value="">Default schema</option>
+                {schemas.map(s => <option value={s.name} key={s.name}>{s.name} ({s.tables.length})</option>)}
+              </SelectField>
+            )}
+          </div>}
         </div>
 
         {/* Body — catalog list OR table list */}
         <div style={{ flex: 1, overflowY: "auto", padding: "4px 24px 8px" }}>
           {!connId ? (
             // ── Catalog: choose a connection ──
-            connections.length === 0 ? (
+            matching.length === 0 ? (
               <div style={{ padding: "32px 0", textAlign: "center", fontSize: 13, color: "var(--t3)" }}>
-                No connections available.
+                {search ? "No matching connections" : "No connections available."}
               </div>
             ) : (
-              connections.map(c => (
+              matching.map(c => (
                 <Button variant="plain" size="xs"
                   key={c.id}
                   onClick={() => openConnection(c.id)}
@@ -322,7 +339,8 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
           ) : (
             // ── Table list with multi-select ──
             <>
-              {/* Start by describing it; the list below stays the way to choose by hand */}
+              <details style={{ padding: "6px 0" }}>
+                <summary className="aug-fs-sm" style={{ cursor: "pointer", color: "var(--t2)" }}>Suggest tables from a description</summary>
               <div data-testid="canvas-describe" style={{ display: "flex", flexDirection: "column", gap: 8, padding: "6px 8px 18px" }}>
                 <label htmlFor="canvas-describe-words" className="aug-fs-ui" style={{ color: "var(--t1)", fontWeight: 600 }}>What should this canvas do?</label>
                 <Textarea id="canvas-describe-words" rows={2} maxLength={600} value={described} onChange={e => setDescribed(e.target.value)}
@@ -334,9 +352,10 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
                   {proposal && <span role="status" data-testid="canvas-proposal" className="aug-fs-sm" style={{ color: "var(--t2)", paddingTop: 4 }}>{proposal}</span>}
                 </div>
               </div>
+              </details>
               {/* All tables pseudo-row */}
               <Button variant="plain" size="xs"
-                onClick={toggleAll}
+                disabled={!allTables.length || saving} aria-pressed={selection?.kind === "all"} onClick={toggleAll}
                 style={{
                   width: "100%", display: "flex", alignItems: "center", gap: 12,
                   padding: "10px 8px", background: "transparent", border: "none",
@@ -354,7 +373,7 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
 
               {filteredTables.length === 0 ? (
                 <div style={{ padding: "24px 0", textAlign: "center", fontSize: 13, color: "var(--t3)" }}>
-                  {search ? "No matching tables" : "No tables found"}
+                  {unreadable ? "Could not read tables. Refresh to retry." : search ? "No matching tables" : "No tables found"}
                 </div>
               ) : (
                 schemaGroups.flatMap(([schemaName, names]) => {
@@ -364,7 +383,7 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
                     return (
                       <Button variant="plain" size="xs"
                         key={t}
-                        onClick={() => toggleTable(t)}
+                        aria-pressed={checked} disabled={saving} onClick={() => toggleTable(t)}
                         style={{
                           width: "100%", display: "flex", alignItems: "center", gap: 12,
                           padding: "10px 8px", background: "transparent", border: "none",
@@ -386,7 +405,7 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
                   return [
                     <Button variant="plain" size="xs"
                       key={`schema:${schemaName}`}
-                      onClick={() => toggleSchema(names)}
+                      aria-pressed={!!allIn} disabled={saving} onClick={() => toggleSchema(names)}
                       title={`${allIn ? "Untick" : "Tick"} every table in ${schemaName}`}
                       style={{
                         width: "100%", display: "flex", alignItems: "center", gap: 12,
@@ -431,17 +450,17 @@ export function CanvasCreator({ connections, onCreated, onCancel }: Props) {
             )}
           </div>
 
-          {error && <span style={{ fontSize: 11, color: "var(--red4)" }}>{error}</span>}
+          {(error || missing) && !loadingTables && <span role="alert" style={{ fontSize: 12, color: "var(--red4)" }}>{error || "Remove unavailable tables to continue."}</span>}
 
-          <Button onClick={onCancel} variant="ghost" size="sm">Cancel</Button>
-          <Button
+          <Button disabled={saving} onClick={onCancel} variant="ghost" size="sm">Cancel</Button>
+          {connId && <Button
             onClick={handleCreate}
             disabled={!canCreate}
             variant="default" size="sm"
             style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
           >
             {saving ? "Creating…" : "Create"}
-          </Button>
+          </Button>}
         </div>
       </div>
     </div>

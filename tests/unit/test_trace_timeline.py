@@ -61,9 +61,10 @@ def test_idle_is_the_interval_union_not_a_sum_of_gaps():
     why it is written this way now.)
     """
     tl = build_timeline([
-        _ev(1, "llm_call", T.format(0), duration_ms=10000),  # 0 → 10000, still running
-        _ev(2, "llm_call", T.format(1), duration_ms=100),    # 1000 → 1100, inside it
-        _ev(3, "llm_call", T.format(2), duration_ms=100),    # 2000 → 2100, inside it
+        # Model records are stamped at completion, in completion order.
+        _ev(1, "llm_call", T.format(1), duration_ms=100),
+        _ev(2, "llm_call", T.format(2), duration_ms=100),
+        _ev(3, "llm_call", T.format(10), duration_ms=10000),
     ])
     assert tl["concurrent_nodes"] == 2, "the overlaps must be detected and named"
     assert tl["wall_ms"] == 10000
@@ -96,7 +97,8 @@ def test_offsets_are_relative_to_the_first_event():
         _ev(2, "llm_call", T.format(3), duration_ms=100),
     ])
     assert tl["nodes"][0]["offset_ms"] == 0
-    assert tl["nodes"][1]["offset_ms"] == 3000
+    assert tl["nodes"][1]["offset_ms"] == 2900
+    assert tl["nodes"][1]["ended_at"] == T.format(3)
 
 
 def test_a_tool_call_and_its_result_are_ONE_node():
@@ -143,8 +145,8 @@ def test_flow_edges_carry_the_latency_between_nodes():
     """The reference renders that number ON the edge; it is what turns boxes-and-arrows
     into a reading of where the time went."""
     tl = build_timeline([
-        _ev(1, "llm_call", T.format(0), duration_ms=1000),
-        _ev(2, "llm_call", T.format(3), duration_ms=500),
+        _ev(1, "llm_call", T.format(1), duration_ms=1000),
+        _ev(2, "llm_call", T.format(4), duration_ms=1000),
     ])
     edges = flow_edges(tl)
     assert len(edges) == 1 and edges[0]["latency_ms"] == 2000
@@ -211,8 +213,8 @@ def test_a_child_edge_reports_no_latency():
 def test_root_level_flow_still_chains_and_still_carries_the_gap():
     """The top-level reading — where the run's dead time went — must survive."""
     tl = build_timeline([
-        _ev(1, "llm_call", T.format(0), duration_ms=1000),
-        _ev(2, "llm_call", T.format(3), duration_ms=500),
+        _ev(1, "llm_call", T.format(1), duration_ms=1000),
+        _ev(2, "llm_call", T.format(4), duration_ms=1000),
     ])
     nxt = [e for e in flow_edges(tl) if e["kind"] == "next"]
     assert len(nxt) == 1 and nxt[0]["latency_ms"] == 2000

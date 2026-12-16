@@ -53,6 +53,7 @@ class Reference:
     #: what the platform filtered it by beyond its own definition — declared rules the question names and a fiscal
     #: year it says — each with the words that asked for it, so a reading counts those words as read
     narrowed: list[tuple[str, str]] = field(default_factory=list)
+    semantic_plan: object = None
 
     def prompt(self) -> str:
         cut = ", ".join(x for x in (f"by {', '.join(self.by)}" if self.by else "", f"by {self.grain}" if self.grain else "",
@@ -158,30 +159,33 @@ def grain_asked(question: str) -> Optional[str]:
 
 
 def reference(question: str, connection_id: str, *, schema_scope: Optional[str] = None, dialect: str = "duckdb",
-              clock: str = "") -> Optional[Reference]:
+              clock: str = "", selected=None) -> Optional[Reference]:
     """The governed metric ``question`` names, compiled for it — or None: no governed
     metric named, one not written as parts, or one the engine does not compile as asked."""
     from pramanyx.kernel.clock import period_named, person_clock
     from pramanyx.routers.ontology import served_ontology_graph
     from pramanyx.semantic import metric_engine as E
+    from pramanyx.semantic.execution_plan import compile_plan
     from pramanyx.semantic.metric_structure import structured
-    from pramanyx.semantic.metrics import get_metric, metrics_named_in
-    named = [m for m in metrics_named_in(question, connection_id) if getattr(m, "status", "") == "approved"]
-    if not named:
+    from pramanyx.semantic.metrics import ambiguous_dataset, approved_dependency, metrics_named_in
+    named = [selected] if selected is not None else metrics_named_in(question, connection_id, schema_scope)
+    named = [m for m in named if getattr(m, "status", "") == "approved"]
+    if not named or ambiguous_dataset(named):
         return None
     m = named[0]
     # the metric's own name is not the question's breakdown or grain: "Daily Active Users" is not asked by day
     question = _without_name(question, m)
     plain = plain_ask(question)
     if not structured(m):
-        ref = _statement_reference(m, question, dialect=dialect, clock=clock or person_clock())
+        ref = _statement_reference(m, question, dialect=dialect, clock=clock or person_clock(),
+                                   connection_id=connection_id, schema=schema_scope)
         if ref is not None:
-            ref.plain, ref.quality = plain, _quality_or_none(m, connection_id)
+            ref.plain, ref.quality = plain, _quality_or_none(m, connection_id, schema_scope)
         return ref
     graph = served_ontology_graph(connection_id, schema_scope)
     if graph is None:
         return None
-    resolve = lambda ref: get_metric(ref, connection_id=connection_id)  # noqa: E731
+    resolve = lambda ref: approved_dependency(ref, connection_id, schema_scope)  # noqa: E731
     by = dimensions_asked(question, E.dimensions(m, graph, resolve))
     grain = grain_asked(question)
     span = period_named(question, clock or person_clock())
@@ -193,27 +197,33 @@ def reference(question: str, connection_id: str, *, schema_scope: Optional[str] 
     from pramanyx.semantic.metric_structure import composed
     # a metric built from metrics combines its parts after each is limited: a top N there is the model's to write
     top = _top_asked(question) if by and not grain and not composed(m) else None
+    from pramanyx.actions.overlay import accepted_object_edits
+    overlay = accepted_object_edits(connection_id)
+
+    def compile_cut(limit, conditions):
+        return compile_plan(m, connection_id, schema_scope, graph, dialect, resolve=resolve, overlay=overlay,
+                            by=by, grain=grain, start=start, end=end, limit=limit, filters=conditions)
+
     try:
-        compiled = E.compile_metric(m, graph, dialect=dialect, resolve=resolve, by=by, grain=grain, start=start, end=end,
-                                    limit=top[0] if top else 1000, **({"filters": filters} if filters else {}))
+        compiled = compile_cut(top[0] if top else 1000, filters)
     except E.NotCompiled:
         if not filters:
             return None
         try:                                    # the definition alone still stands; what it could not take stays words
             filters, narrowed = [], []
-            compiled = E.compile_metric(m, graph, dialect=dialect, resolve=resolve, by=by, grain=grain, start=start,
-                                        end=end, limit=1000)
+            compiled = compile_cut(1000, [])
         except E.NotCompiled:
             return None
     if top:
         narrowed = [*narrowed, (f"the top {top[0]}", top[1])]
-    return Reference(metric=m.name, label=m.label or m.name, sql=_named(compiled, m.name, dialect), by=by, grain=grain,
+    return Reference(metric=m.name, label=m.label or m.name, sql=compiled.sql, by=by, grain=grain,
+                     semantic_plan=compiled.semantic_plan,
                      start=start, end=end, caveats=list(compiled.caveats), measure=str(m.measure or ""),
                      filters=[str(f) for f in (m.filters or [])],
                      means=" ".join(str(m.caveats or "").split("\n\n")[0].split())[:300], unit=str(m.unit or ""),
                      dated_by=str(m.time_column or "") if start else "",
                      plain=plain and not by and not grain and not narrowed,
-                     quality=_quality_or_none(m, connection_id), narrowed=narrowed)
+                     quality=_quality_or_none(m, connection_id, schema_scope), narrowed=narrowed)
 
 
 _FISCAL = re.compile(r"\bfiscal year (\d{4})\b|\bfy ?(\d{4})\b", re.I)
@@ -279,9 +289,9 @@ def _narrowing(question: str, m, graph) -> tuple[list[dict], list[tuple[str, str
     return filters, narrowed
 
 
-def _quality_or_none(m, connection_id: str) -> list[str]:
+def _quality_or_none(m, connection_id: str, schema_scope=None) -> list[str]:
     try:
-        return quality_said(m, connection_id)
+        return quality_said(m, connection_id, schema_scope)
     except Exception as exc:  # noqa: BLE001 — tests that could not run are said as not run, never as passed
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "governed metric: its quality tests could not be run", counter="governed.quality")
@@ -291,7 +301,7 @@ def _quality_or_none(m, connection_id: str) -> list[str]:
 QUALITY_KIND = "metric_quality"
 
 
-def quality_said(m, connection_id: str) -> list[str]:
+def quality_said(m, connection_id: str, schema_scope=None) -> list[str]:
     """A governed metric's quality tests that fail, run at most once a day when an answer uses it — each in a sentence
     (the grounding audit, 2026-11-26: tests ran only at the departure gate and on a person's click, and a metric failing
     them was used as if sound). [] when it has none, or they pass."""
@@ -301,14 +311,22 @@ def quality_said(m, connection_id: str) -> list[str]:
     from datetime import date
 
     from pramanyx.kernel.ledger import Ledger
-    key, today = f"{QUALITY_KIND}:{connection_id}/{m.name}", date.today().isoformat()
+    from hashlib import sha256
+
+    scope = schema_scope or getattr(m, "schema_name", None)
+    fingerprint = sha256(repr((scope, getattr(m, "sql", ""), tests)).encode()).hexdigest()
+    key, today = f"{QUALITY_KIND}:{connection_id}/{m.name}/{fingerprint}", date.today().isoformat()
     led = Ledger.default()
     kept = led.kv_get(QUALITY_KIND, key)
     if isinstance(kept, dict) and kept.get("day") == today:
         return list(kept.get("failed") or [])
     from pramanyx.db.connection import open_connection_for
     from pramanyx.semantic.metrics import validate_metric
-    db = open_connection_for(connection_id)
+    if scope and scope != "*":
+        from pramanyx.db.connection import open_connection_for_with_schema
+        db = open_connection_for_with_schema(connection_id, scope)
+    else:
+        db = open_connection_for(connection_id)
     try:
         got = validate_metric(m, db)
     finally:
@@ -349,37 +367,21 @@ def plain_ask(rest: str) -> bool:
     return all(w in _PLAIN for w in words)
 
 
-def _statement_reference(m, question: str, *, dialect: str, clock: str) -> Optional[Reference]:
+def _statement_reference(m, question: str, *, dialect: str, clock: str, connection_id: str, schema) -> Optional[Reference]:
     """A governed metric kept as a statement (its joins not split into parts): its own statement as the starting point —
     over the period the question names, cut by the same window the Briefing measures it in (`metric_time.measure_sql`),
     or whole when no period is named. Never for a breakdown or a grain: a statement is one figure (2026-11-26:
     LuxExperience's email rates were answered from other tables while their statements sat unused)."""
     from pramanyx.kernel.clock import period_named
-    from pramanyx.semantic import metric_time as mt
+    from pramanyx.semantic.execution_plan import statement_plan
     if _GROUPING.search(question or "") or grain_asked(question):
         return None
     span = period_named(question, clock)
-    statement = str(m.sql or "").strip().rstrip(";")
-    if not statement:
+    start, end = (span[0].isoformat(), span[1].isoformat()) if span else (None, None)
+    try:
+        plan = statement_plan(m, connection_id, schema, dialect, start=start, end=end)
+    except ValueError:
         return None
-    start = end = None
-    if span:
-        if not mt.declared(m):
-            return None
-        cut, _why = mt.measure_sql(m, [mt.Window("current", span[0], span[1])], dialect=dialect)
-        if not cut:
-            return None
-        statement = f"SELECT _v AS {m.name} FROM ({cut}) AS governed"
-        start, end = span[0].isoformat(), span[1].isoformat()
-    return Reference(metric=m.name, label=m.label or m.name, sql=statement, start=start, end=end,
+    return Reference(metric=m.name, label=m.label or m.name, sql=plan.sql, semantic_plan=plan, start=start, end=end,
                      means=" ".join(str(m.caveats or "").split("\n\n")[0].split())[:300], unit=str(m.unit or ""),
                      dated_by=str(m.time_column or "") if start else "")
-
-
-def _named(compiled, name: str, dialect: str) -> str:
-    """The engine's statement with its figure's column named for the metric, so the answer's table reads as the metric."""
-    import sqlglot
-    from sqlglot import exp
-    cols = [exp.alias_(exp.column(c), name) if c == compiled.value else exp.column(c) for c in compiled.columns]
-    return exp.select(*cols).from_(exp.Subquery(this=sqlglot.parse_one(compiled.sql, read=dialect),
-                                                alias=exp.TableAlias(this=exp.to_identifier("governed")))).sql(dialect=dialect)

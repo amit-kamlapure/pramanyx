@@ -27,7 +27,7 @@ def canvas_owner_guard(request: Request) -> None:
         canvas = get_canvas(canvas_id)
         if canvas is None:
             return                                   # each route says 404 in its own words
-        reads = request.method in ("GET", "HEAD") or request.url.path.endswith("/clone")
+        reads = request.method in ("GET", "HEAD") or request.url.path.endswith(("/clone", "/quick-reads/run"))
         try:
             sharing.require(canvas, _who(request), sharing.VIEW if reads else sharing.EDIT,
                             curator=sharing.is_curator(get_principal(request)))
@@ -412,6 +412,22 @@ def _existing_canvas(canvas_id: str):
     if canvas is None:
         raise HTTPException(status_code=404, detail="Canvas not found")
     return canvas
+
+
+class QuickRead(BaseModel):
+    choice_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.get("/canvases/{canvas_id}/quick-reads")
+def canvas_quick_reads(canvas_id: str):
+    from pramanyx.routers.canvas_reads import choices
+    return choices(_existing_canvas(canvas_id))
+
+
+@router.post("/canvases/{canvas_id}/quick-reads/run")
+def run_canvas_quick_read(canvas_id: str, body: QuickRead):
+    from pramanyx.routers.canvas_reads import read
+    return read(_existing_canvas(canvas_id), body.choice_id)
 
 
 @router.get("/canvases/{canvas_id}/instructions")

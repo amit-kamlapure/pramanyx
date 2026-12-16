@@ -60,6 +60,11 @@ function Row({ r }: { r: ScheduledThing }) {
 }
 
 export function SchedulesPage({ workspaceId }: { workspaceId?: string }) {
+  // A slow or failed switch must never leave the previous workspace's rows actionable.
+  return <WorkspaceSchedules key={workspaceId} workspaceId={workspaceId} />;
+}
+
+function WorkspaceSchedules({ workspaceId }: { workspaceId?: string }) {
   const [got, setGot] = useState<Schedules | null>(null);
   const [failed, setFailed] = useState("");
   const [tries, setTries] = useState(0);
@@ -79,11 +84,11 @@ export function SchedulesPage({ workspaceId }: { workspaceId?: string }) {
   return (
     <Page testId="schedules">
       <p className="aug-fs-ui" data-testid="schedules-head" style={{ margin: 0, color: "var(--t2)" }}>
-        {`${formatCount(total)} things run by themselves · ${formatCount(got.on)} on · ${formatCount(got.failed)} failed at their last run`}
-        <span style={MUTED}>{" — monitors, automations (the coworker's among them), Briefing schedules, app subscriptions and Delivery triggers. Each is changed where it lives: Edit opens that page."}</span>
+        {total ? `${formatCount(total)} total · ${formatCount(got.on)} on · ${formatCount(got.failed)} failed last run`
+          : got.not_read.length ? "Some schedules could not be loaded" : "No schedules or alerts yet"}
       </p>
       {got.not_read.length > 0 && <Said lines={[`Not read: ${got.not_read.map((k) => got.kind_words[k as ScheduleKind] ?? k).join(", ")}.`]} />}
-      <div role="tablist" aria-label="Kinds" style={{ ...ROW, gap: 4 }}>
+      {total > 0 && <div role="tablist" aria-label="Kinds" style={{ ...ROW, gap: 4, flexWrap: "wrap" }}>
         <Button role="tab" size="xs" variant={kind === "" ? "secondary" : "ghost"} aria-selected={kind === ""} onClick={() => setKind("")}>
           {`All ${formatCount(total)}`}
         </Button>
@@ -93,14 +98,17 @@ export function SchedulesPage({ workspaceId }: { workspaceId?: string }) {
             {`${got.kind_words[k]}s ${formatCount(got.counts[k] ?? 0)}`}
           </Button>
         ))}
-      </div>
-      <section aria-label="What runs by itself">
+      </div>}
+      {total === 0 ? <div style={{ ...ROW, gap: 8, flexWrap: "wrap" }}>
+        <Button size="sm" onClick={() => openInApp("/?tab=agentic-ops&layer=automations")}>Set up an automation</Button>
+        <Button size="sm" variant="outline" onClick={() => openInApp("/?tab=monitors")}>Open monitors</Button>
+      </div> : <section aria-label="What runs by itself">
         {rows.length === 0
-          ? <Empty>{kind === "delivery_trigger"
-            ? "No Delivery trigger exists. A schedule that posts through a Slack bot or sends an email needs none; to send to a webhook, Slack channel or Jira, add one in Admin ▸ Delivery."
-            : "Nothing of this kind runs here."}</Empty>
+          ? <Empty>{kind && got.not_read.includes(kind) ? "This list could not be loaded."
+            : kind === "delivery_trigger" ? "No Delivery trigger exists. Add one in Admin → Delivery."
+            : "No schedules match this filter."}</Empty>
           : rows.map((r) => <Row key={`${r.kind}:${r.id}`} r={r} />)}
-      </section>
+      </section>}
     </Page>
   );
 }

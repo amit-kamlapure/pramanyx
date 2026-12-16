@@ -29,7 +29,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
 import { SkeletonRows } from "@/components/ui/motion";
 import { TabStrip } from "@/components/ui/tab-strip";
-import { countNoun, endedDay, formatCount, utcDayWords } from "@/lib/format";
+import { countNoun, endedDay, formatCount, formatPreciseNumber, utcDayWords } from "@/lib/format";
 import { getOntologyKeys, getTableColumns, keyVocabularyEntry, type TableColumn, type VocabularyKey } from "@/lib/api";
 import { ColumnTypeSquare } from "@/components/icons/columnType";
 import { declaredActionsHref } from "@/lib/objectLinks";
@@ -39,6 +39,8 @@ import {
   confirmProposals,
   declareDisplayProperty, setEntityKey,
   declareLink,
+  previewLink,
+  type JoinPreview,
   declareProcess,
   declareRule,
   deleteEntity,
@@ -2106,20 +2108,50 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
       .catch(() => { /* its column is typed */ });
     return () => { live = false; };
   }, [target, connectionId, schema, detail]);
-  const ready = !!target && /^[a-z][a-z0-9_]{0,79}$/.test(name.trim()) && !!fromColumn.trim() && !!toColumn.trim();
+  const [reverseName, setReverseName] = useState("");
+  const validVerb = /^[a-z][a-z0-9_]{0,79}$/;
+  const ready = !!target && validVerb.test(name.trim()) && !!fromColumn.trim() && !!toColumn.trim()
+    && (!reverseName.trim() || validVerb.test(reverseName.trim()));
   const row = others.find((t) => t.object_type === target);
   const already = detail.links.filter((l) => l.to === target || l.to_type === row?.id);
+  const [check, setCheck] = useState<{ key: string; result: JoinPreview } | null>(null);
+  const [measuring, setMeasuring] = useState(false);
+  const spec: DeclaredLinkSpec = { from_entity: detail.id, to_entity: row?.id ?? target, name: name.trim(),
+    reverse_name: reverseName.trim() || (already.length && name.trim() ? `inverse_${name.trim()}`.slice(0, 80) : undefined),
+    from_column: fromColumn.trim(), to_column: toColumn.trim() };
+  const [measure, setMeasure] = useState("");
+  const columns = new Set(ownColumns(detail));
+  const amounts = detail.properties.filter(p => columns.has(p.name) && !/(^|_)id$/i.test(p.name) &&
+    /^(?:U?(?:BIG|SMALL|TINY|HUGE)?INT|DECIMAL|NUMERIC|REAL|DOUBLE|FLOAT|NUMBER)/i.test(p.data_type));
+  const key = JSON.stringify([connectionId, schema, spec.from_entity, spec.to_entity, spec.from_column, spec.to_column, measure]);
+  const simulation = check?.key === key ? check.result : null;
+  const totals = simulation?.totals;
+  const amountText = (v: number | null) => v == null ? "No value" : formatPreciseNumber(Number(v), { maximumFractionDigits: 6 });
+  useEffect(() => { setCheck(null); setProblem(""); }, [key]);
+  const simulate = async () => {
+    setMeasuring(true);
+    setCheck(null);
+    setProblem("");
+    try {
+      const result = await previewLink(connectionId, { ...spec, name: "preview", measure: measure || undefined }, schema);
+      setCheck({ key, result });
+    } catch (e) {
+      setProblem(errorText(e));
+    } finally {
+      setMeasuring(false);
+    }
+  };
   const declare = async () => {
     setBusy(true);
     setProblem("");
-    const spec: DeclaredLinkSpec = { from_entity: detail.id, to_entity: row?.id ?? target, name: name.trim(),
-      from_column: fromColumn.trim(), to_column: toColumn.trim() };
     try {
       await declareLink(connectionId, spec, schema);
       savedToDraft("New link");
       onDone();
     } catch (e) {
-      setProblem(errorText(e));
+      const message = errorText(e);
+      setProblem(message.includes("already joins") ?
+        "These columns are already linked. Open the entity’s Links tab to rename the existing link." : message);
     } finally {
       setBusy(false);
     }
@@ -2148,7 +2180,7 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
           <Input value={detail.display_name} disabled aria-label="Link from" />
         </Field>
         <Field label="To" style={{ flex: 1, minWidth: 150 }}>
-          <SelectField value={target} aria-label="Link target type" onChange={(e) => setTo(e.target.value)}>
+          <SelectField value={target} aria-label="Link target type" onChange={(e) => { setTo(e.target.value); setReverseName(""); }}>
             {others.map((t) => <option key={t.object_type} value={t.object_type}>{t.display_name}</option>)}
           </SelectField>
         </Field>
@@ -2164,20 +2196,51 @@ export function LinkForm({ detail, types, to: given, connectionId, schema, onDon
       </div>
       {suggested && (
         <p className="aug-fs-xs" style={{ margin: 0, color: "var(--t3)" }} data-testid="link-suggested">
-          Suggested from the column names. Both sides are counted on the data when you save.
+          Suggested from column names. Preview before saving.
         </p>
       )}
-      <Field label={`In words: one ${detail.display_name} is … one ${row?.display_name ?? "of them"}`}
-        hint="lower case, words joined by _ — how the link is read aloud">
-        <Input style={MONO} value={name} placeholder="placed_by" aria-label="Link verb" onChange={(e) => setName(e.target.value)} />
-      </Field>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <Field label={`From ${detail.display_name}`} style={{ flex: 1, minWidth: 150 }}>
+          <Input style={MONO} value={name} placeholder="placed_by" aria-label="Link verb" onChange={(e) => { setName(e.target.value); setProblem(""); }} />
+        </Field>
+        <Field label={`Reverse from ${row?.display_name ?? target}`} style={{ flex: 1, minWidth: 150 }}>
+          <Input style={MONO} value={reverseName} placeholder={spec.reverse_name || "Automatic"} aria-label="Reverse link verb"
+            onChange={(e) => { setReverseName(e.target.value); setProblem(""); }} />
+        </Field>
+      </div>
+      {((name && !validVerb.test(name.trim())) || (reverseName && !validVerb.test(reverseName.trim()))) &&
+        <span className="aug-fs-xs">Use up to 80 lowercase letters, digits or underscores. Start with a letter.</span>}
       {already.length > 0 && (
         <p className="aug-fs-xs" style={{ margin: 0, color: "var(--amb4)", lineHeight: 1.45 }} data-testid="link-already">
-          They are linked already: {already.map((l) => `${l.verb || l.name} (${l.cardinality})`).join(", ")}. A second link is
-          for when it means something else.
+          Existing links · {already.map(l => l.on || l.verb || l.name).join(", ")}
         </p>
       )}
-      <FormFoot busy={busy} ready={ready} onSave={() => void declare()} onCancel={onCancel} problem={problem} />
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        {amounts.length > 0 && <SelectField aria-label="Measure to check" value={measure}
+          style={{ flex: 1, minWidth: 155 }} onChange={e => setMeasure(e.target.value)}>
+          <option value="">Row counts only</option>
+          {amounts.map(p => <option key={p.name} value={p.name}>Sum of {p.name}</option>)}
+        </SelectField>}
+        <Button variant="outline" size="xs" disabled={!target || !fromColumn.trim() || !toColumn.trim() || busy || measuring}
+          onClick={() => void simulate()}>{measuring ? "Counting…" : "Preview join"}</Button>
+      </div>
+      {simulation && <section role="status" aria-label="Join preview" className="aug-fs-sm"
+        style={{ display: "grid", gap: 5, padding: 12, borderRadius: 8, background: "var(--bg-2)" }}>
+        <strong>{simulation.cardinality} · {formatCount(simulation.rows)} source rows → {formatCount(simulation.joined)} inner join rows</strong>
+        {totals && <>
+          <strong>Sum of {totals.column} · {amountText(totals.before)} → {amountText(totals.after)}</strong>
+          <span>Repeated · {amountText(totals.added)} &nbsp; Dropped · {amountText(totals.lost)}</span>
+        </>}
+        <span>{formatCount(simulation.extra)} extra rows from repeated matches · {formatCount(simulation.orphans)} unmatched rows · {formatCount(simulation.nulls)} null keys</span>
+        {simulation.blocked ? <strong style={{ color: "var(--red5)" }}>{simulation.blocked}</strong>
+          : (simulation.extra > 0 || simulation.orphans + simulation.nulls > 0) &&
+            <strong style={{ color: "var(--amb4)" }}>This join {simulation.extra ? "repeats" : "drops"}{simulation.extra && simulation.orphans + simulation.nulls ? " and drops" : ""} source rows. Review totals before publishing.</strong>}
+        <details><summary>Key counts</summary>
+          <p>{detail.display_name} · {formatCount(simulation.duplicates)} rows beyond the first per non-null key</p>
+          <p>{row?.display_name} · {formatCount(simulation.target_duplicates)} rows beyond the first per non-null key · {formatCount(simulation.target_nulls)} nulls in {formatCount(simulation.targets)} rows</p>
+        </details>
+      </section>}
+      <FormFoot busy={busy} ready={ready && !measuring && !!simulation && !simulation.blocked} onSave={() => void declare()} onCancel={onCancel} problem={problem} />
     </div>
   );
 }
@@ -2504,7 +2567,7 @@ function LinksSection({ detail, types, connectionId, schema, onOpen, onChanged, 
 }) {
   const editing = useEditing();
   return (
-    <Section title="Links" count={detail.links.length} aside={`${detail.counts.traversable_links} of ${detail.counts.links} followed by the compiler`}
+    <Section title="Links" count={detail.links.length} aside={`${detail.counts.traversable_links} of ${detail.counts.links} usable`}
       action={editing && <AddRelationship detail={detail} types={types} connectionId={connectionId} schema={schema} onChanged={onChanged} />}>
       {detail.links.length === 0 && <EmptyState variant="inline" title={`No link reaches out from ${detail.display_name}.`} />}
       {detail.links.map((link, i) => (
@@ -2546,8 +2609,8 @@ function LinksSection({ detail, types, connectionId, schema, onOpen, onChanged, 
             </span>
           </div>
           <div className="aug-fs-sm" style={{ ...MONO, color: "var(--t3)", marginTop: 3, overflowWrap: "anywhere" }}>
-            {link.business_name && <>{link.business_name}{link.business_name_source === "human" ? " (declared)" : ""} · </>}
-            {link.name} · {link.on}
+            <span title={[link.business_name, link.name].filter(Boolean).join(" · ")}>{link.on}</span>
+            {link.business_name_source === "human" && link.business_name && <> · {link.business_name}</>}
           </div>
           {link.why_not && <p className="aug-fs-sm" style={{ margin: "3px 0 0", color: "var(--t3)", lineHeight: 1.45 }}>{link.why_not}</p>}
           {!!link.carries?.length && (
@@ -2796,7 +2859,7 @@ function PathFinder({ detail, types, connectionId, schema, onOpen }: {
   };
 
   return (
-    <Section title="Path to" aside="how this type reaches another, hop by hop">
+    <Section title="Path to" aside="through measured links">
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
         <SelectField style={SELECT} value={chosen} aria-label="Target entity type"
           onChange={(e) => { setTarget(e.target.value); setFound(null); }}>
@@ -2814,8 +2877,7 @@ function PathFinder({ detail, types, connectionId, schema, onOpen }: {
         ) : (
           <>
             <p className="aug-fs-xs" style={{ margin: "8px 0 2px", color: "var(--t3)" }}>
-              {countNoun(found.found, "path")}{found.truncated ? `, the first ${found.paths.length} shown` : ""} · the
-              compiler crosses at most {found.compiler_max_hops} links in one path
+              {countNoun(found.found, "path")}{found.truncated ? `, the first ${found.paths.length} shown` : ""} · up to {found.compiler_max_hops} hops
             </p>
             {found.paths.map((p) => <PathRow key={p.path} path={p} onOpen={onOpen} />)}
           </>
@@ -2853,7 +2915,7 @@ function PathRow({ path, onOpen }: { path: TypePath; onOpen: (objectType: string
               </Button>
               <span style={{ ...MONO, color: "var(--t3)" }}>{hop.cardinality}</span>
             </div>
-            <div className="aug-fs-sm" style={{ ...MONO, color: "var(--t3)", paddingLeft: 17 }}>{hop.link}</div>
+            {!hop.traversable && <div className="aug-fs-sm" style={{ ...MONO, color: "var(--t3)", paddingLeft: 17 }}>{hop.link}</div>}
             {hop.why_not && <div className="aug-fs-sm" style={{ color: "var(--t3)", paddingLeft: 17, lineHeight: 1.45 }}>{hop.why_not}</div>}
           </li>
         ))}
@@ -2941,8 +3003,8 @@ export interface AuthoringAsk {
 
 const ASK_TITLE: Record<AuthoringAsk["kind"], string> = { link: "New link", rule: "New rule", change: "Change an entity" };
 const ASK_SAYS: Record<AuthoringAsk["kind"], string> = {
-  link: "Which two entities belong together, and the columns that match. How many of one belong to the other is counted, never typed.",
-  rule: "A named set of one entity's rows, so that people and metrics mean the same rows by the same word.",
+  link: "Choose matching columns and preview the join before saving.",
+  rule: "Define a reusable filter for an entity.",
   change: "Its name, the sentence that says what it is, its key and what names one. Each waits in the draft.",
 };
 

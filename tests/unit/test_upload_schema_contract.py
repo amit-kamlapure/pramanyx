@@ -33,6 +33,51 @@ def _sidecar(c, schema, filename):
     return c._upload_dir / schema / f"{filename}{'.import.json'}"
 
 
+def test_bad_replacement_survives_restart(tmp_path):
+    from pramanyx.connectors.file.local_upload import evict_base
+
+    src = tmp_path / "orders.parquet"
+    c = _conn()
+    c._duckdb.execute("COPY (SELECT i AS id, i % 100 AS amount FROM range(1000000) t(i)) TO ? (FORMAT PARQUET)",
+                      [str(src)])
+    c.ingest_file(src)
+    query = "SELECT count(*), sum(amount) FROM orders"
+    expected = (1_000_000, 49_500_000)
+    assert c._duckdb.execute(query).fetchone() == expected
+    src.write_bytes(b"incomplete parquet")
+    with pytest.raises(Exception, match="(?i)parquet"):
+        c.ingest_file(src)
+    assert c._duckdb.execute(query).fetchone() == expected
+    c.close()
+    evict_base("ws")
+    assert _conn()._duckdb.execute(query).fetchone() == expected
+
+
+def test_metadata_failure_preserves_file_contract_and_live_table(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    src = tmp_path / "orders.csv"
+    src.write_text("id\n1\n")
+    c = _conn()
+    c.ingest_file(src)
+    sidecar = _sidecar(c, "main", src.name)
+    original = sidecar.read_bytes()
+    src.write_text("id\n2\n")
+    write = Path.write_text
+
+    def fail_metadata(path, *args, **kwargs):
+        if path.name.endswith(".import.json"):
+            raise OSError("disk full")
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_metadata)
+    with pytest.raises(OSError, match="disk full"):
+        c.ingest_file(src)
+    assert c._duckdb.execute("SELECT id FROM orders").fetchone() == (1,)
+    assert sidecar.with_name(src.name).read_text() == "id\n1\n"
+    assert sidecar.read_bytes() == original
+
+
 def test_ingest_pins_full_contract_and_provenance(tmp_path):
     src = tmp_path / "sales.csv"
     src.write_text("sku,price,qty\nA,1.5,3\nB,2.0,4\n")

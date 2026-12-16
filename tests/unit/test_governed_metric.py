@@ -168,7 +168,7 @@ def test_a_whole_statement_metric_answers_its_one_figure_for_a_period_on_a_canva
 
     from fastapi import HTTPException
 
-    from pramanyx.knowledge import period_brief
+    from pramanyx.semantic import execution_plan
     from pramanyx.routers.metrics import answer_metric
     save_metric(MetricDefinition(name="click_rate", label="Email click rate", connection=conn, status="approved",
                                  sql="SELECT SUM(e.clicked) * 1.0 / NULLIF(SUM(e.sent), 0) FROM consent c JOIN email e ON "
@@ -176,10 +176,12 @@ def test_a_whole_statement_metric_answers_its_one_figure_for_a_period_on_a_canva
                                  tables=["consent", "email"]))
     ran: list[str] = []
 
-    def run_sql(sql: str):
-        ran.append(sql)
-        return ["_w", "_v", "_first", "_last", "_n"], [("current", 0.25, "2026-11-01", "2026-11-30", 40)], None
-    monkeypatch.setattr(period_brief, "connection_runner", lambda conn_id, **kw: contextlib.nullcontext((run_sql, "duckdb")))
+    def read(metric, connection_id, schema, **period):
+        plan = execution_plan.statement_plan(metric, connection_id, schema, "duckdb", **period)
+        ran.append(plan.sql)
+        assert "AS click_rate" in plan.sql
+        return plan, [[0.25]]
+    monkeypatch.setattr(execution_plan, "read_statement", read)
     got = answer_metric("click_rate", conn, start="2026-11-01", end="2026-12-01")
     assert got["columns"] == ["click_rate"] and got["rows"] == [[0.25]]
     assert len(ran) == 1 and "2026-11-01" in ran[0] and "2026-12-01" in ran[0], "measured for the period asked, once"
@@ -187,7 +189,7 @@ def test_a_whole_statement_metric_answers_its_one_figure_for_a_period_on_a_canva
     from pramanyx.semantic import metric_engine as E
 
     @contextlib.contextmanager
-    def engine(cid, schema, graph):   # the engine as it compiles, no warehouse behind it
+    def engine(cid, schema, graph, *, snapshot=None):   # the engine as it compiles, no warehouse behind it
         yield lambda m, **ask: E.plan(m, graph)
     monkeypatch.setattr(E, "runner", engine)
     for asked in ({"by": ["country"]}, {"grain": "month"}, {"filters": [{"path": "x", "op": "=", "value": 1}]}):

@@ -13,10 +13,33 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["receipt"])
+
+
+@router.get("/answer-comparisons")
+def comparison_choices(q: str = Query("", max_length=250), offset: int = Query(0, ge=0)):
+    """Search the caller's visible answers, newest first."""
+    from pramanyx.semantic.answer_comparison import choices
+    return choices(q, offset)
+
+
+@router.get("/answer-comparisons/difference")
+def explain_difference(left: str, right: str):
+    """Compare exact saved receipt versions without rerunning their SQL."""
+    from pramanyx.semantic.answer_comparison import compare
+    try:
+        result = compare(left, right)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Answer unavailable") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result["left"]["metric"] or result["right"]["metric"]:
+        from pramanyx.automations.schedules_view import metric_impact
+        result["impact"] = metric_impact(result["left"], result["right"])
+    return result
 
 
 def _connection_view(conn_id: Optional[str]) -> dict:

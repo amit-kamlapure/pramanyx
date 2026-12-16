@@ -701,13 +701,14 @@ type DetailTab = "overview" | "approval" | "dates" | "measures" | "grouped" | "w
 
 // ── Component ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
+export function MetricsPanel({ connId, schema, datasets = [], canScope = false, focus = null }: {
   connId?: string;
   /** The dataset whose metrics to list; "*" — every dataset of the connection at once, each row saying which (the
    *  user, 2026-10-07). */
   schema?: string;
   /** The connection's datasets — what a definition can belong to. */
   datasets?: string[];
+  canScope?: boolean;
   /** A metric a link named (Discover's, 2026-11-23): opened on its overview and brought into view once the list holds it;
    *  `n` tells one asking from the next, so the same metric asked for again opens again. */
   focus?: { name: string; n: number } | null;
@@ -726,16 +727,18 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
   const [detailTab, setDetailTab] = useState<DetailTab>("overview");
   // M1 — a metric written as parts names its source among this connection's tables, read when the form asks for one
   const [sourceRead, setSourceRead] = useState<{ conn: string; tables: string[] }>({ conn: "", tables: [] });
-  const sourceTables = sourceRead.conn === connId ? sourceRead.tables : [];
-  const wantsSource = form.written === "parts" && (adding || detailTab === "edit") && !!connId && sourceRead.conn !== connId;
+  const sourceSchema = canScope && form.schema_name && form.schema_name !== ALL ? form.schema_name : undefined;
+  const sourceKey = JSON.stringify([connId, sourceSchema]);
+  const sourceTables = sourceRead.conn === sourceKey ? sourceRead.tables : [];
+  const wantsSource = form.written === "parts" && (adding || detailTab === "edit") && !!connId && sourceRead.conn !== sourceKey;
   useEffect(() => {
     if (!wantsSource || !connId) return;
     let alive = true;
-    getSchemaRich(connId)
-      .then((r) => { if (alive) setSourceRead({ conn: connId, tables: (r.tables ?? []).map((t) => t.name) }); })
-      .catch(() => { if (alive) setSourceRead({ conn: connId, tables: [] }); });   // the field is typed in instead
+    const read = sourceSchema ? getSchemaRich(connId, sourceSchema) : getSchemaRich(connId);
+    read.then(r => { if (alive) setSourceRead({ conn: sourceKey, tables: r.tables.map(t => t.name) }); })
+      .catch(() => { if (alive) setSourceRead({ conn: sourceKey, tables: [] }); });
     return () => { alive = false; };
-  }, [wantsSource, connId]);
+  }, [wantsSource, connId, sourceSchema, sourceKey]);
   // Binding a package's roles, here rather than in Settings (2026-10-13): the package and the metrics that read it.
   const [binding, setBinding] = useState<{ packId: string; rows: Placed[] } | null>(null);
   /** Opened from "To review, fix or bind" to set a date: the Dates view opens on its form. */
@@ -875,7 +878,7 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
 
   const startAdd = () => {
     setAdding(true); setSelected(null); setExpanded(null);
-    setForm(EMPTY_FORM); setError(""); setWritten(null); setWriteError("");
+    setForm({ ...EMPTY_FORM, schema_name: schema && schema !== ALL ? schema : "" }); setError(""); setWritten(null); setWriteError("");
     setValidationResult(null); setFreshnessResult(null);
   };
 
@@ -1076,9 +1079,9 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
           <Input placeholder="Monthly Recurring Revenue" value={form.label} onChange={set("label")} aria-label="Label" />
         </Field>
         {datasets.length > 1 && (
-          <Field label="Dataset" hint="which dataset's metric this is">
+          <Field label="Dataset">
             <SelectField value={form.schema_name} aria-label="Dataset"
-              onChange={(e) => setForm({ ...form, schema_name: e.target.value })}>
+              onChange={(e) => setForm({ ...form, schema_name: e.target.value, source: canScope && form.written === "parts" ? "" : form.source })}>
               {adding && <option value="">The one its SQL reads</option>}
               <option value={ALL}>Every dataset of this connection</option>
               {datasets.map((d) => <option key={d} value={d}>{d}</option>)}
@@ -1087,9 +1090,7 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
         )}
       </div>
 
-      <Field label="How it is written" hint={form.written === "parts"
-        ? "a source, a measure and filters — it can be grouped by any dimension"
-        : "one whole query — it cannot be grouped by a dimension"}>
+      <Field label="How it is written" hint={form.written === "parts" ? "Supports breakdowns" : "Returns one figure"}>
         <Segmented<"parts" | "statement"> label="How it is written" value={form.written}
           onChange={(w) => setForm({ ...form, written: w })}
           options={[{ value: "parts", label: <span data-testid="metric-written-parts">Parts</span> },
@@ -1111,12 +1112,12 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
                 <Input style={mono} placeholder="order_items" value={form.source} onChange={set("source")} aria-label="Source" />
               )}
             </Field>
-            <Field label="Measure" required hint="one aggregate over its rows — or built from metrics: MEASURE(revenue) / MEASURE(orders)">
+            <Field label="Measure" required hint="aggregate or MEASURE(a) / MEASURE(b)">
               <Input style={mono} placeholder="SUM(sale_price)" value={form.measure} onChange={set("measure")} aria-label="Measure" />
             </Field>
           </div>
           <div style={PAIR2}>
-            <Field label="Window" hint="how its figure runs across periods, when one is asked">
+            <Field label="Window" hint="calculation across periods">
               <SelectField value={form.window} aria-label="Window" onChange={(e) => setForm({ ...form, window: e.target.value })}>
                 {WINDOW_CHOICES.map(([v, l]) => <option key={v || "none"} value={v}>{l}</option>)}
               </SelectField>
@@ -1189,6 +1190,10 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
       </Field>
       )}
 
+      <details>
+        <summary className="aug-fs-ui" style={{ cursor: "pointer", color: "var(--t2)" }}>
+          {form.written === "statement" ? "Tables, units and dimensions" : "Units, dimensions and caveats"}
+        </summary>
       <div style={PAIR2}>
         {form.written === "statement" && (
           <Field label="Tables" hint="comma-separated">
@@ -1221,7 +1226,9 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
         </Field>
       </div>
 
-      <Label>Health scorecard</Label>
+      </details>
+      <details>
+        <summary className="aug-fs-ui" style={{ cursor: "pointer", color: "var(--t2)" }}>Targets and thresholds</summary>
       <div style={PAIR2}>
         <Field label="Target value" hint="green">
           <Input type="number" placeholder="e.g. 0.28" value={form.target_value} onChange={set("target_value")} aria-label="Target value" />
@@ -1249,7 +1256,9 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
       </div>
 
       {/* Who approved it, and when, are not typed: the approve transition stamps the person signed in. */}
-      <Label>Ownership and checks</Label>
+      </details>
+      <details>
+        <summary className="aug-fs-ui" style={{ cursor: "pointer", color: "var(--t2)" }}>Ownership and checks</summary>
       <div style={PAIR2}>
         <Field label="Owner" hint="the team or person who answers for it">
           <Input placeholder="Revenue team" value={form.owner} onChange={set("owner")} aria-label="Owner" />
@@ -1279,6 +1288,7 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
           placeholder={"SELECT COUNT(*) > 0 FROM orders\nSELECT SUM(amount) > 0 FROM orders WHERE status = 'paid'"}
           value={form.quality_tests} onChange={set("quality_tests")} aria-label="Quality tests" />
       </Field>
+      </details>
 
       {error && <p className="aug-fs-sm" style={ERROR}>{error}</p>}
       <div style={ROW}>
@@ -1356,7 +1366,8 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
                 ...(sm.name_check?.length ? [["Name and formula", <span key="nc" data-testid="metric-name-check" style={{ ...ROW, gap: 6 }}>
                   <Chip tone="amber">disagree</Chip>{`Its formula does not do what its name says: ${sm.name_check.join("; ")}.`}</span>] as [string, ReactNode]] : []),
                 ["Id", <span key="id" title="What SQL, agents and the API call it" style={{ fontFamily: "var(--font-mono)", color: "var(--t1)" }}>{sm.name}</span>],
-                ["Definition", p.row.definition?.trim() || <NotSet key="d" word="Not written" what="No definition is written for it" />],
+                ...(p.row.definition?.trim() ? [["Definition", p.row.definition] as [string, ReactNode]] : []),
+                ...(sm.filters?.length ? [["Filters", sm.filters.join(" AND ")] as [string, ReactNode]] : []),
                 // its caveats, where they say something the definition does not (a catalogue row's definition is often
                 // the stored caveats themselves)
                 ...(sm.caveats?.trim() && sm.caveats.trim() !== p.row.definition?.trim()
@@ -1373,17 +1384,15 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
                 // read, and no month of its data has a figure: said here, where its definition is read (2026-12-08)
                 ...(p.standing === "no_figure" ? [["Figure", <span key="nf" data-testid="metric-no-figure" style={{ color: "var(--amb4)" }}>
                   {`None — ${sm.figure_check?.why || "no period of its data has one"}.`}</span>] as [string, ReactNode]] : []),
-                ["Unit", sm.unit?.trim() || <NotSet key="u" what="No unit is set" />],
-                ["Additivity", sm.additivity ? (sm.additivity === "additive" ? "additive — its figures may be summed, across groups and periods" : "non-additive — its figures may not be summed, across groups or periods")
-                  : <NotSet key="a" what="Whether its figures may be summed is not set" />],
-                ["Owner", sm.owner?.trim() || <NotSet key="o" what="No owner is recorded" />],
+                ...(sm.unit?.trim() ? [["Unit", sm.unit] as [string, ReactNode]] : []),
+                ...(sm.additivity ? [["Additivity", sm.additivity === "additive" ? "Summable" : "Non-additive"] as [string, ReactNode]] : []),
+                ...(sm.owner?.trim() ? [["Owner", sm.owner] as [string, ReactNode]] : []),
                 ...(keyed ? [["Measures", sm.entity ? `${sm.entity}` : <NotSet key="e" word="Not linked" what="Not linked to a business object — Measures" />] as [string, ReactNode]] : []),
                 ...((datasets.length > 1 || home === ALL) ? [["Dataset", <span key="ds" data-testid="metric-dataset">
                   {home === ALL ? "every dataset of this connection" : `belongs to ${home}`}</span>] as [string, ReactNode]] : []),
                 ["Reads", sm.tables.length ? <span key="r" style={{ fontFamily: "var(--font-mono)" }}>{sm.tables.join(", ")}</span>
                   : <NotSet key="r" word="Not declared" what="No table is declared — the Catalog's lineage reads it from here" />],
                 ...(sm.dimensions.length ? [["Sliced by", sm.dimensions.join(", ")] as [string, ReactNode]] : []),
-                ...(sm.filters.length ? [["Always filtered", sm.filters.join(" and ")] as [string, ReactNode]] : []),
                 ["Tests", sm.quality_tests.length ? `${countNoun(sm.quality_tests.length, "quality test")} — Tools ▾ › Validate now runs them`
                   : <NotSet key="t" what="No quality test is written — Edit" />],
                 ...(sm.freshness_sla ? [["Freshness", `expected within ${sm.freshness_sla}`] as [string, ReactNode]] : []),
@@ -1504,31 +1513,26 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
         {editorForm}
       </FormDialog>
 
-      {/* Arc MC — the areas a business like this one is read by, and how far its metrics cover them. */}
-      {connId && !every && <CoverageCard connId={connId} schema={schema || undefined} rows={rows} onAdopted={() => { load(); }}
-        onFiguresRead={() => { load(); }} />}
-
       {/* The proposals, adopted as a set: dated, proposed and approved together, approved once (2026-10-23). */}
       {connId && !every && <AdoptProposals connId={connId} schema={schema || undefined} rows={rows} onDone={() => { load(); }} />}
 
       <Card label="Metrics" testId="metrics-list" right={<>
-        {rows.length > 0 && <span style={NUM}>{`${formatCount(counts.total ?? rows.length)} apply${every ? " · every dataset" : ""}`}</span>}
+        {rows.length > 0 && <span style={NUM}>{`${formatCount(counts.total ?? rows.length)}${every ? " · all datasets" : ""}`}</span>}
         {connId && !every && <SplitIntoParts connId={connId} onDone={() => { load(); }} />}
         {connId && !every && <ExportMetricView connId={connId} />}
-        <Button size="xs" variant="ghost" onClick={startAdd} disabled={adding}><Icon name="plus" size={12} />Add metric</Button>
+        <Button size="xs" variant="default" onClick={startAdd} disabled={adding}><Icon name="plus" size={12} />Add metric</Button>
       </>}>
         {rows.length === 0 ? (
           <Empty>
-            Nothing applies to this connection yet. The explorer proposes metrics as it profiles the data, and an industry
-            package adds its own once its roles are bound here.
+            No metrics yet. Add a metric to define a figure for this data.
           </Empty>
         ) : (
           <div style={{ overflowX: "auto" }}>
-            <div style={{ minWidth: 980 }}>
+            <div style={{ minWidth: 0, containerType: "inline-size", containerName: "metric-list" }}>
               {/* The register, as the Evidence → Action study draws it (§11.2: "a precise table, not cards"): what each
                   metric is, where it stands, its grain and date, unit, owner, the tables it reads, its tests and when it
                   was last approved. A row still opens in place to read and edit (the user, 2026-09-18). */}
-              <div className="aug-fs-xs" style={{ ...LIST_GRID, ...MUTED, padding: "0 6px 6px" }}
+              <div className="aug-fs-xs metric-register-grid" style={{ ...LIST_GRID, ...MUTED, padding: "0 6px 6px" }}
                 data-testid="metrics-register-head">
                 <span>Metric</span><span>State</span><span>Grain · dated by</span><span>Unit</span><span>Owner</span>
                 <span>Reads</span><span style={{ textAlign: "right" }}>Tests</span><span>Verified</span><span />
@@ -1570,6 +1574,8 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
         {removed.length > 0 && <RemovedList removed={removed} onRestore={restore} />}
         {!adding && error && !selected && <p className="aug-fs-sm" style={{ ...ERROR, marginTop: 8 }}>{error}</p>}
       </Card>
+      {connId && !every && <CoverageCard connId={connId} schema={schema || undefined} rows={rows} onAdopted={() => { load(); }}
+        onFiguresRead={() => { load(); }} />}
       {binding && connId && (
         <BindRolesDialog open onClose={() => setBinding(null)} connId={connId}
           schema={schema && schema !== "*" ? schema : (binding.rows[0]?.row.schema !== "*" ? binding.rows[0]?.row.schema : undefined)}
@@ -1590,8 +1596,8 @@ export function MetricsPanel({ connId, schema, datasets = [], focus = null }: {
 
 const LIST_GRID: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "minmax(220px, 2.2fr) minmax(140px, 1fr) minmax(190px, 1.5fr) minmax(60px, .5fr) minmax(80px, .7fr) minmax(110px, 1fr) 44px minmax(64px, .5fr) 20px",
-  columnGap: 14,
+  gridTemplateColumns: "minmax(0, 2fr) 140px minmax(0, 1.6fr) minmax(0, .6fr) minmax(0, .8fr) minmax(0, 1.4fr) 42px 68px 16px",
+  columnGap: 10,
 };
 
 /** One metric's row in the register: its name and what it is (its definition, and its dataset in the every-dataset
@@ -1614,7 +1620,7 @@ function MetricRow({ p, every, open, onToggle, children }: {
   const none = <span style={MUTED}>—</span>;
   return (
     <div id={`metric-row-${p.key}`} data-testid="metric-row">
-      <Button variant="plain" onClick={onToggle} aria-expanded={open} style={rowButtonStyle(open, LIST_GRID)}>
+      <Button variant="plain" className="metric-register-grid" onClick={onToggle} aria-expanded={open} style={rowButtonStyle(open, LIST_GRID)}>
         <span style={{ minWidth: 0 }} title={r.name}>
           <span className="aug-fs-chrome" style={{ ...ONE_LINE, display: "block", color: "var(--t1)", fontWeight: 500 }}>{r.label}</span>
           {meta && (

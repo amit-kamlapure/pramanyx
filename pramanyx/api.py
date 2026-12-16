@@ -95,6 +95,7 @@ from pramanyx.db.errors import ConnectionUnreachable
 from pramanyx.db.registry import ConnectionKeyMismatch
 from pramanyx.llm.provider import NoModelConfigured
 from pramanyx.ontology.overrides import OverrideWriteFailed
+from pramanyx.web_origins import DEFAULT_WEB_ORIGINS as _DEFAULT_WEB_ORIGINS
 
 # Shared mutable state — imported here so startup events can populate the dicts
 
@@ -578,10 +579,8 @@ app.add_middleware(_RenamedPathMiddleware)
 # ── CORS ──────────────────────────────────────────────────────────────────────
 # Defaults cover the dev web UI (:3000/:3001) and the prod-preview server (:3210);
 # PRAMANYX_CORS_ORIGINS overrides the whole list.
-_cors_raw = os.environ.get(
-    "PRAMANYX_CORS_ORIGINS",
-    "http://localhost:3000,http://localhost:3001,http://localhost:3210",
-)
+
+_cors_raw = os.environ.get("PRAMANYX_CORS_ORIGINS", _DEFAULT_WEB_ORIGINS)
 
 
 def cors_policy(raw: str) -> tuple[list[str], bool]:
@@ -663,6 +662,15 @@ async def _connection_unreachable_handler(request: "Request", exc: ConnectionUnr
 # for a declaration that was never written. It raises now; the catch-all would call that "internal_error", hiding the
 # one fact the person needs — it was NOT saved — and the cause they can fix (a full disk, a read-only volume). The
 # message names the declaration and the operating system's reason, and no path.
+from pramanyx.ontology.release import ReleaseRefused
+
+
+@app.exception_handler(ReleaseRefused)
+async def _release_refused_handler(request: "Request", exc: ReleaseRefused):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 @app.exception_handler(OverrideWriteFailed)
 async def _override_write_failed_handler(request: "Request", exc: OverrideWriteFailed):
     from fastapi.responses import JSONResponse

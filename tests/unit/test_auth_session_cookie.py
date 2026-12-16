@@ -98,6 +98,17 @@ def test_without_an_issuer_there_is_nothing_to_sign_in_to(client, monkeypatch):
     assert client.post("/auth/session").status_code == 404
 
 
+def test_default_browser_origins_cover_only_local_web_ports():
+    from pramanyx.api import _DEFAULT_WEB_ORIGINS, cors_policy
+
+    origins, credentials = cors_policy(_DEFAULT_WEB_ORIGINS)
+    assert credentials
+    assert set(origins) == {
+        f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
+        for port in (3000, 3001, 3210)
+    }
+
+
 def test_credentials_ride_only_when_every_origin_is_named():
     """Starlette with `*` + credentials echoes ANY origin beside allow-credentials: true — the combination the
     browser is told to refuse, and the one that would hand a signed-in person's cookie to any site. The suite

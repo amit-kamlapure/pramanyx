@@ -1163,8 +1163,8 @@ td, [role="gridcell"][role="gridcell"], [role="cell"][role="cell"] { font-size: 
 .aug-kbd { font-family: var(--font-mono); font-size: 11px; line-height: 16px; padding: 0 2px; margin-left: 4px; opacity: .7; }
 /* The editor's foot: the cursor, the dialect, the statements, what ⌘↵ runs, the problems. */
 /* A quiet line on the editor's own surface, not a toolbar of its own (2026-11-20). */
-.aug-editor-foot { display: flex; align-items: center; gap: 16px; padding: 4px 14px; min-height: 24px; flex-shrink: 0;
-  color: var(--t3); white-space: nowrap; overflow: hidden; }
+.aug-editor-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 14px; padding: 4px 12px;
+  min-height: 24px; flex-shrink: 0; color: var(--t2); overflow-wrap: anywhere; }
 /* The results' views: Results · Chart · Profile · Execution · Logs, underlined when open. */
 .aug-rtabs { display: flex; align-items: center; gap: 4px; padding: 0 10px; min-height: 36px; flex-shrink: 0; flex-wrap: wrap; }
 /* Tabs, not buttons: no edge at rest (the outline every other action wears), an underline under the open one. */
@@ -1202,3 +1202,16 @@ td, [role="gridcell"][role="gridcell"], [role="cell"][role="cell"] { font-size: 
 /* A dashboard whose cards are being read again: the cards dim and wait, the filters beside them stay in reach (BriefingDashboards). */
 [data-reading] [data-testid="dashboard-card"] { opacity: .45; pointer-events: none; transition: opacity 120ms ease-out; }
 
+
+@container metric-list (max-width: 990px) {
+  .metric-register-grid {
+    grid-template-columns: minmax(0,1.6fr) 140px minmax(0,1.3fr) minmax(0,1.5fr) 68px 16px !important;
+  }
+  .metric-register-grid > :is(:nth-child(4), :nth-child(5), :nth-child(7)) { display: none !important; }
+}
+@container metric-list (max-width: 700px) {
+  .metric-register-grid {
+    grid-template-columns: minmax(0,1fr) minmax(100px, 140px) 16px !important;
+  }
+  .metric-register-grid > :is(:nth-child(3), :nth-child(6), :nth-child(8)) { display: none !important; }
+}

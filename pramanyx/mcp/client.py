@@ -413,6 +413,7 @@ class PramanyxClient:
         canvas: Optional[str] = None,
         history: Optional[list] = None,
         with_receipt: bool = True,
+        schema: Optional[str] = None,
     ) -> dict:
         """Drive ``/ask`` — the one door, where the router reads the question — to completion and fold the stream into
         one governed answer + its Trust Receipt. Until 2026-11-27 this drove ``/chat``: the bare question-to-SQL core,
@@ -428,7 +429,9 @@ class PramanyxClient:
             "canvas_id": canvas,
             "history": history or [],
             "session_id": "",
+            **({"schema": schema} if schema and not canvas else {}),
             "depth": "quick" if in_flight else "auto",
+            "surface": "coworker",
             "allow_clarify": False,
         }
         acc: dict[str, Any] = {
@@ -460,6 +463,8 @@ class PramanyxClient:
                 acc["investigation_id"] = ev.get("investigation_id") or acc["investigation_id"]
             elif t == "sql":
                 acc["sql"] = ev.get("sql")
+                if acc.get("semantic_plan", {}).get("sql") != acc["sql"]:
+                    acc.pop("semantic_plan", None)
             elif t == "columns":
                 acc["columns"] = ev.get("columns")
             elif t == "rows":
@@ -474,6 +479,10 @@ class PramanyxClient:
                 acc["analysis"] = {"intent": ev.get("intent"), "steps": ev.get("steps")}
             elif t == "trusted":
                 acc["trusted_metrics"] = ev.get("items")
+            elif t == "guard_receipt" and ev.get("semantic_plan"):
+                acc["semantic_plan"] = ev["semantic_plan"]
+            elif t == "receipt_id":
+                acc["receipt_id"] = ev.get("receipt_id")
             elif t == "tables_used":
                 acc["tables_used"] = ev.get("tables")
             elif t == "chart_config":
@@ -694,11 +703,14 @@ class PramanyxClient:
 
     async def get_metric(self, *, connection: Optional[str] = None, name: Optional[str] = None,
                          by: Optional[list] = None, grain: Optional[str] = None, window: Optional[dict] = None,
-                         start: Optional[str] = None, end: Optional[str] = None) -> dict:
+                         start: Optional[str] = None, end: Optional[str] = None, schema: Optional[str] = None) -> dict:
         # The connection's metrics — its own, its organisation's and the install's — as `/metrics?connection_id=` scopes
         # them. Until 2026-11-26 the whole registry was read and the first of the name taken, whatever connection was
         # given: two connections define `units_sold` their own way (the metric-views plan's M0, §6.2).
-        listed = (await self._get("/metrics", params={"connection_id": connection} if connection else None)) or []
+        if schema and not connection:
+            raise PramanyxError("get_metric: supply a connection with the dataset")
+        scope = {"schema": schema} if schema else {}
+        listed = (await self._get("/metrics", params={"connection_id": connection, **scope} if connection else None)) or []
         if not name:
             return {"metrics": listed}
         found = [m for m in listed if m.get("name") == name]
@@ -706,27 +718,45 @@ class PramanyxClient:
             raise PramanyxError(f"get_metric: no governed metric named '{name}'"
                                 + (f" on connection {connection}" if connection else ""))
         if len(found) > 1:
-            # only without a connection: the name is defined more than once — said, never settled by the list's order
+            if connection:
+                raise PramanyxError(f"get_metric: select a dataset with schema for '{name}' on {connection}")
             where = sorted({str(m.get("connection") or "*") for m in found})
             raise PramanyxError(f"get_metric: '{name}' is defined on more than one connection ({', '.join(where)}), "
                                 "each its own way — name the connection")
         definition = found[0]
+
+        def checked_plan(response):
+            plan = response.get("semantic_plan")
+            fingerprint = definition.get("definition_digest")
+            if fingerprint and (not plan or plan.get("definition_digest") != fingerprint):
+                raise PramanyxError("The approved definition changed or could not be verified. Refresh the metric.")
+            return plan
+
         result: dict[str, Any] = {"name": name, "definition": definition}
-        if connection and (by or grain or window or start or end):
+        if connection and definition.get("status") != "approved":
+            raise PramanyxError(f"get_metric: '{name}' is not approved for execution")
+        grouped = bool(by or grain or window or start or end)
+        if connection and (grouped or definition.get("structured")):
             # the metric-views plan's M5 — grouped, by a period, across periods: the figure the platform computes (its
             # metric engine), never a formula the coworker re-derives; one the engine does not compile says why
             try:
                 read = await self._post("/metrics/query", json_body={
                     "metric": name, "connection_id": connection, "by": list(by or []), "grain": grain,
-                    "window": window, "start": start, "end": end})
+                    "window": window, "start": start, "end": end, **({"schema_name": schema} if schema else {})})
+                result["semantic_plan"] = checked_plan(read)
+                result["receipt_id"] = read.get("receipt_id")
                 result.update({"columns": read.get("columns"), "rows": read.get("rows"), "sql": read.get("sql"),
                                "unit": read.get("unit"), "format": read.get("format"), "said": read.get("caveats")})
+                if not grouped:
+                    result["value"] = read["rows"][0][-1] if read.get("rows") else None
             except PramanyxError as e:
                 result["grouped_error"] = str(e)
             return result
         if connection:
             try:
-                val = await self._get(f"/metrics/{name}/value", params={"conn_id": connection})
+                val = await self._get(f"/metrics/{name}/value", params={"conn_id": connection, **scope})
+                result["semantic_plan"] = checked_plan(val)
+                result["receipt_id"] = val.get("receipt_id")
                 result.update({"value": val.get("value"), "unit": val.get("unit"), "sql": val.get("sql")})
             except PramanyxError as e:
                 result["value_error"] = str(e)

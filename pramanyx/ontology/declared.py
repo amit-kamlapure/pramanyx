@@ -282,7 +282,7 @@ def link_fields(spec: dict) -> dict:
     return out
 
 
-def _has_column(entity: OntologyEntity, column: str) -> Optional[str]:
+def has_column(entity: OntologyEntity, column: str) -> Optional[str]:
     low = column.lower()
     return next((k for k in (entity.properties or {}) if k.lower() == low), None)
 
@@ -300,7 +300,7 @@ def link_problem_on_graph(graph: OntologyGraph, fields: dict) -> str:
         missing = fields["from_entity"] if a is None else fields["to_entity"]
         return f"no object type '{missing}' in this ontology"
     for entity, column, side in ((a, fields["from_column"], "from"), (b, fields["to_column"], "to")):
-        if _has_column(entity, column) is None:
+        if has_column(entity, column) is None:
             return (f"{entity.id} has no property '{column}' to join on ({side}_column) — its properties: "
                     f"{', '.join(sorted(entity.properties or {}))[:200]}")
     for r in graph.relationships.values():
@@ -318,7 +318,7 @@ def link_problem_on_graph(graph: OntologyGraph, fields: dict) -> str:
 
 
 def _count_side(db: Any, entity: OntologyEntity, column: str) -> Optional[tuple[int, int, int]]:
-    col = quote_ident(_has_column(entity, column) or column)
+    col = quote_ident(has_column(entity, column) or column)
     sql = f"SELECT COUNT(*), COUNT(o.{col}), COUNT(DISTINCT o.{col}) FROM {object_from(entity, 'o')}"
     try:
         result = db.execute("__link_probe__", sql, sql_dialect="duckdb", internal=True)
@@ -342,7 +342,7 @@ def measure_declared_link(db: Any, graph: OntologyGraph, fields: dict, *, to_db:
     connection and the keys that meet are intersected in memory (`_overlap_across`), so the label and the overlap
     mean what they mean on one connection."""
     a, b = graph.entities[fields["from_entity"]], graph.entities[fields["to_entity"]]
-    fa, tb = _has_column(a, fields["from_column"]) or fields["from_column"], _has_column(b, fields["to_column"]) or fields["to_column"]
+    fa, tb = has_column(a, fields["from_column"]) or fields["from_column"], has_column(b, fields["to_column"]) or fields["to_column"]
     from_table = (a.backing.table if a.backing is not None and a.backing.kind == "table" and a.backing.table
                   else (a.source_tables[0] if a.source_tables else "")) or ""
     to_table = (b.backing.table if b.backing is not None and b.backing.kind == "table" and b.backing.table

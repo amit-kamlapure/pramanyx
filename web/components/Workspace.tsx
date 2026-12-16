@@ -1,5 +1,6 @@
 "use client";
 
+import { DropdownMenu } from "@radix-ui/themes";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LayerVisibleContext } from "@/lib/useVisiblePoll";
@@ -10,7 +11,7 @@ import { ChromeToolbar, useInShell, usePageChromeSpec } from "@/components/shell
  * One perspective layer of a `<Workspace>` — an id, a switcher icon, a label,
  * and a one-line blurb shown in the switcher tooltip.
  */
-export type WorkspaceLayer<L extends string> = { id: L; icon: string; label: string; blurb: string };
+export type WorkspaceLayer<L extends string> = { id: L; icon: string; label: string; blurb: string; secondary?: boolean };
 
 type WorkspaceProps<L extends string> = {
   /** The perspective layers, in switcher order. */
@@ -70,16 +71,33 @@ export function Workspace<L extends string>({
   }, [layer]);
   const inShell = useInShell();
   const { noScope } = usePageChromeSpec();
+  const more = layers.filter(l => l.secondary && l.id !== layer);
+  const pending = more.reduce((sum, item) => sum + (badges?.[item.id] ?? 0), 0);
   const tabRow = !hideTabs && (
     <TabStrip label={ariaLabel} value={layer} onChange={onLayerChange} className="aug-layer-tabs"
-      tabs={layers.map(l => ({ id: l.id, label: l.label, title: l.blurb, badge: badges?.[l.id] }))}
-      trailing={help && (
+      tabs={layers.filter(l => !l.secondary || l.id === layer).map(l => ({ id: l.id, label: l.label, title: l.blurb, badge: badges?.[l.id] }))}
+      trailing={<>
+        {more.length > 0 && (
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger>
+              <Button variant="ghost" size="xs">More{pending ? ` (${pending})` : ""} ▾</Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end" size="2">
+              {more.map(item => (
+                <DropdownMenu.Item key={item.id} title={item.blurb} onSelect={() => onLayerChange(item.id)}>
+                  {item.label}{badges?.[item.id] ? ` (${badges[item.id]})` : ""}
+                </DropdownMenu.Item>
+              ))}
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+        )}
+        {help && (
         <Button variant="ghost" size="xs" aria-label="What is this layer?"
           title={`What the ${layers.find(l => l.id === layer)?.label ?? "current"} layer is for, and what to do here`}
           onClick={() => help(layer)}>
           ?
         </Button>
-      )} />
+      )}</>} />
   );
 
   return (

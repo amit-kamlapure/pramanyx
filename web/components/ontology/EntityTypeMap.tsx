@@ -151,6 +151,7 @@ function nameOf(sources: Record<string, string>, connectionId: string | undefine
 /** What the map holds, for the figures row above it: every entity it reads (parts included), its links, its declared
  *  processes and rules, and how many of an explorer's proposals wait for a person to confirm them. */
 export interface MapSummary {
+  measuredLinks: number;
   entities: number;
   links: number;
   processes: number;
@@ -162,9 +163,10 @@ export interface MapSummary {
 export interface NewAsk { kind: "entity" | "link" | "process" | "rule" | "action"; n: number }
 
 export function EntityTypeMap({ connectionId, schema, onReleaseChanged, onSummary, reviewDraft = 0, view = "map", onView,
-  page = null, onPage, newAsk }: {
+  page = null, onPage, newAsk, onNewHandled }: {
   /** The "New" menu's ask: a form opens over whichever view is drawn, or a designer takes the page. */
   newAsk?: NewAsk;
+  onNewHandled?: () => void;
   connectionId: string;
   schema?: string;
   /** Which of the Ontology's views is drawn (2026-11-10, the user's "Yes, build it" to the redesign mockup): the
@@ -209,7 +211,8 @@ export function EntityTypeMap({ connectionId, schema, onReleaseChanged, onSummar
     if (askedKind === "entity") setEntityAsk((n) => n + 1);
     else if (askedKind === "process" || askedKind === "action") setDesigning({ kind: askedKind });
     else setAsking({ kind: askedKind, n: asked });
-  }, [asked, askedKind]);
+    onNewHandled?.();
+  }, [asked, askedKind, onNewHandled]);
   // ON-8 — the organisation's ontology is a map over several connections: every type and binding names its own, and
   // the rail, the cards and the panel say which by name.
   const domain = scopeDomain(connectionId);
@@ -265,6 +268,7 @@ export function EntityTypeMap({ connectionId, schema, onReleaseChanged, onSummar
     if (!map || !onSummary) return;
     onSummary({
       entities: map.object_types.length, links: map.links.length, processes: (map.processes ?? []).length,
+      measuredLinks: map.links.filter(link => link.measured).length,
       rules: (map.rules ?? []).length, proposed: draft?.counts.proposed ?? 0,
     });
   }, [map, draft, onSummary]);

@@ -11,6 +11,8 @@ exploration) is layered on top via the schema-annotator registry and
 """
 from __future__ import annotations
 
+from pramanyx.db.schema_headers import TABLE_HEADER
+
 import re
 
 import duckdb
@@ -398,7 +400,7 @@ def _parse_schema_typed(schema_str: str) -> dict[str, list[tuple[str, str]]]:
         if ends_column_block(line):
             current = None
             continue
-        m = re.match(r"^TABLE:\s+([\w.]+)", line)
+        m = TABLE_HEADER.match(line)
         if m:
             current = m.group(1)
             table_cols[current] = []
@@ -421,7 +423,11 @@ def schema_block(schema_str: str, table: str) -> str:
     lines = schema_str.splitlines()
     head = re.compile(rf"^(?:TABLE:|##)\s+{re.escape(table)}(?:\s|\[|\(|$)")
     for i, line in enumerate(lines):
-        if not head.match(line):
+        if line.startswith("TABLE:"):
+            match = TABLE_HEADER.match(line)
+            if not match or match.group(1) != table:
+                continue
+        elif not head.match(line):
             continue
         block = [line]
         catalog = line.startswith("##")
@@ -443,7 +449,7 @@ def parse_schema_tables(schema_str: str) -> dict[str, list[str]]:
 
 
 #: A table header's row count as the renderer writes it: ``TABLE: orders  (5,210 rows)``.
-_HEADER_ROWS_RE = re.compile(r"^(?:TABLE:|##)\s+([\w.]+)\s*\(([^)]*?rows?)\)", re.M)
+_HEADER_ROWS_RE = re.compile(r"^(?:TABLE:|##)[ \t]+([^\r\n]+?)[ \t]*\(([^)\r\n]*?rows?)\)", re.M)
 
 
 def schema_manifest(schema_str: str) -> str:
@@ -477,7 +483,7 @@ def without_tables(schema_str: str, is_off) -> str:
     off_names: list[str] = []
     skipping, catalog = False, False
     for line in schema_str.splitlines(keepends=True):
-        m = re.match(r"^TABLE:\s+([\w.]+)", line) or _CATALOG_TABLE.match(line.rstrip("\n"))
+        m = TABLE_HEADER.match(line) or _CATALOG_TABLE.match(line.rstrip("\n"))
         if m:
             catalog = line.startswith("##")
             skipping = bool(is_off(m.group(1)))
