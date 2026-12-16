@@ -1,6 +1,7 @@
 """Read-only chain simulation. The warehouse returns grouped multiplicities, never join keys."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import datetime, timezone
@@ -151,36 +152,67 @@ def _scope(connection, schema):
     from pramanyx.db.connection import result_cache_tenancy
     from pramanyx.semantic.answer_comparison import receipt_owner
     from pramanyx.workspace.context import current_workspace_id
-    return source_fingerprint([receipt_owner(), current_workspace_id(), connection, schema, result_cache_tenancy()])
+    scope = source_fingerprint([receipt_owner(), current_workspace_id(), connection, schema, result_cache_tenancy()])
+    # A connection-wide purge must cover every owner and policy revision.
+    return scope + "." + hashlib.sha256(connection.encode()).hexdigest()
 
 
-def _history(scope, binding, buckets, version, operation, selected):
-    from pramanyx.secretvault import decrypt_secret, encrypt_secret, is_encrypted
+def _records(scope):
+    from pramanyx.secretvault import decrypt_secret, is_encrypted
 
-    ledger = Ledger.default()
     store = "join_versions_" + scope
+    for key, sealed in reversed(list(Ledger.default().kv_load_all(store).items())):
+        try:
+            record = json.loads(decrypt_secret(sealed)) if is_encrypted(sealed) else {}
+            if record.get("scope") != scope:
+                continue
+            if source_fingerprint([scope, record["binding"], record["buckets"]]) == key:
+                yield key, record
+        except Exception as exc:
+            tolerate(exc, "unreadable path snapshot", counter="ontology.path_snapshot")
+
+
+def _saved_paths(scope, graph, start, metrics):
+    """Show only recipes still selectable on this source. Values require a fresh read."""
+    paths = {}
+    for _, record in _records(scope):
+        recipe = record.get("recipe")
+        if not recipe or recipe["source"] != start or record["binding"] in paths:
+            continue
+        if record["schema"] != graph.schema_fingerprint:
+            continue
+        if recipe["metric"] and not any(m["id"] == recipe["metric"] for m in metrics):
+            continue
+        if recipe["column"] and not has_column(graph.entities[start], recipe["column"]):
+            continue
+        try:
+            _path(graph, start, recipe["links"])
+        except Unmeasured:
+            continue
+        paths[record["binding"]] = recipe
+    return list(paths.values())
+
+
+def _history(scope, binding, buckets, version, spec, schema_fingerprint):
+    from pramanyx.secretvault import encrypt_secret, is_encrypted
+
+    operation, selected = spec["operation"], spec["version"]
     if operation == "save":
         if selected != version:
             raise Unmeasured("The source changed since the preview. Run the simulation again.")
-        record = {"scope": scope, "binding": binding, "buckets": buckets,
+        record = {"scope": scope, "binding": binding, "buckets": buckets, "schema": schema_fingerprint,
+                  "recipe": {k: spec[k] for k in ("source", "links", "metric", "column")},
                   "captured": datetime.now(timezone.utc).isoformat()}
         sealed = encrypt_secret(json.dumps(record))
         if not is_encrypted(sealed):
             raise Unmeasured("Snapshot encryption is unavailable.")
-        ledger.kv_put_if_absent(store, version, sealed, max_entries=MAX_VERSIONS)
+        Ledger.default().kv_put_if_absent("join_versions_" + scope, version, sealed, max_entries=MAX_VERSIONS)
     versions, frozen = [], None
-    for key, sealed in reversed(list(ledger.kv_load_all(store).items())):
-        try:
-            record = json.loads(decrypt_secret(sealed)) if is_encrypted(sealed) else {}
-            if record.get("binding") != binding or record.get("scope") != scope:
-                continue
-            if source_fingerprint([scope, binding, record["buckets"]]) != key:
-                continue
+    for key, record in _records(scope):
+        if record["binding"] == binding:
             versions.append({"id": key, "captured": record["captured"]})
-            if key == selected:
+            if operation != "preview" and key == selected:
                 frozen = record["buckets"]
-        except Exception as exc:
-            tolerate(exc, "unreadable path snapshot", counter="ontology.path_snapshot")
     if operation in ("replay", "save") and frozen is None:
         raise Unmeasured("This snapshot expired or your scope changed. Run a new simulation.")
     return versions, frozen
@@ -196,7 +228,7 @@ def simulate(connection, schema, graph, spec):
     entity = graph.entities[start]
     metrics = list(_measurements(connection, schema, entity))
     if spec["operation"] == "options":
-        return {"metrics": metrics}
+        return {"metrics": metrics, "paths": _saved_paths(_scope(connection, schema), graph, start, metrics)}
     edges = _path(graph, start, spec["links"])
     aggregate, predicate, schedules = "COUNT(*)", "", []
     metric = None
@@ -224,9 +256,17 @@ def simulate(connection, schema, graph, spec):
         db.close()
     binding = source_fingerprint([sql, dialect, edges, metric, graph.schema_fingerprint])
     version = source_fingerprint([scope, binding, buckets])
-    versions, frozen = _history(scope, binding, buckets, version, spec["operation"], spec["version"])
+    versions, frozen = _history(scope, binding, buckets, version, spec, graph.schema_fingerprint)
     counting = aggregate == "COUNT(*)"
     stages = summarize(buckets, len(edges), counting)
+    snapshot = summarize(frozen, len(edges), counting) if frozen is not None else None
+    if snapshot:
+        for live, saved in zip(stages, snapshot):
+            for field in ("value", "once"):
+                live[field + "_delta"] = (
+                    exact(Fraction(live[field]) - Fraction(saved[field]))
+                    if live[field] is not None and saved[field] is not None else None
+                )
     return {"engine": dialect, "version": version, "versions": versions, "edges": edges, "stages": stages,
-            "snapshot": summarize(frozen, len(edges), counting) if frozen is not None else None,
+            "snapshot": snapshot,
             "groups": len(buckets), "aggregate": aggregate, "predicate": predicate, "schedules": schedules}

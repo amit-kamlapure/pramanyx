@@ -89,7 +89,7 @@ def cache_path():
 PROFILE_LOGIC_VERSION = "v10-text-dates-2000"
 
 
-def compute_schema_fingerprint(table_col_counts: dict[str, int]) -> str:
+def compute_schema_fingerprint(table_col_counts: dict[str, int], *, schema: str = "") -> str:
     """
     Stable fingerprint of a schema.
     table_col_counts: {table_name: column_count}
@@ -97,6 +97,9 @@ def compute_schema_fingerprint(table_col_counts: dict[str, int]) -> str:
     acceptable; profile staleness is harmless (old interpretation stays until
     the next explicit re-profile). Adding/removing tables will invalidate.
     """
+    # Warehouse schemas can share the same bare names and column counts.
+    if isinstance(schema, str) and schema:
+        table_col_counts = {f"{schema}.{t}": n for t, n in table_col_counts.items()}
     parts = sorted(f"{t}:{n}" for t, n in table_col_counts.items())
     raw = f"{PROFILE_LOGIC_VERSION}|" + "|".join(parts)
     return hashlib.md5(raw.encode()).hexdigest()[:16]
@@ -426,14 +429,6 @@ def invalidate(connection_id: str) -> None:
     _store.invalidate_prefix(f"{connection_id}:")
 
 
-def profile_fingerprint(conn, col_counts: dict[str, int]) -> str:
-    """Scope bare names to the warehouse schema on both cache reads and writes."""
-    scope = getattr(conn, "_schema_name", None)
-    if isinstance(scope, str) and scope:
-        return compute_schema_fingerprint({f"{scope}.{name}": n for name, n in col_counts.items()})
-    return compute_schema_fingerprint(col_counts)
-
-
 def get_or_build_profiles(
     conn,  # DatabaseConnection
     connection_id: str,
@@ -472,7 +467,7 @@ def get_or_build_profiles(
 
     scope = getattr(conn, "_schema_name", None)
     scope = scope if isinstance(scope, str) else ""
-    fingerprint = profile_fingerprint(conn, col_counts)
+    fingerprint = compute_schema_fingerprint(col_counts, schema=scope)
 
     # Cache hit
     from pramanyx.ontology.store import rebuild_forced

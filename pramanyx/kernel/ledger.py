@@ -1838,6 +1838,9 @@ class Ledger:
             out["metric_versions"] = self._conn.execute(
                 "DELETE FROM kv WHERE substr(store, 1, 16)='metric_versions_' AND key LIKE ?",
                 ("%." + suffix,)).rowcount
+            out["join_versions"] = self._conn.execute(
+                "DELETE FROM kv WHERE substr(store, 1, 14)='join_versions_' AND store LIKE ?",
+                ("%." + suffix,)).rowcount
             out["answer_values"] = self._conn.execute(
                 "DELETE FROM kv WHERE substr(store, 1, 14)='answer_values_' "
                 "AND key IN (SELECT id FROM artifacts WHERE conn_id=?)", (conn_id,)).rowcount

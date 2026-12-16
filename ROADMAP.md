@@ -213,8 +213,8 @@ The path is a read-only scenario. Nothing is published or sent.
 **Save snapshot** rechecks the preview against the warehouse. One governed read groups
 source rows by their match counts through each step, with a total for each group.
 The encrypted snapshot retains those aggregates only. Up to 32 versions are kept
-per user, organisation, workspace, connection, schema and policy scope. Reopen the same
-path and measure, simulate, select a version and choose **Replay vs live**. A fresh
+per user, organisation, workspace, connection, schema and policy scope. Select the source, use
+**Reuse saved path**, simulate, select a version and choose **Replay vs live**. A fresh
 authorized read is required. The snapshot can reproduce both counting modes for that
 path. Data changes that preserve every group and total are invisible. Warehouse history
 and arbitrary query replay are outside this snapshot's scope. Paths with more than

@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
 
 type Link = { target: string; left: string; right: string; relationship: string };
+type Recipe = { links: Link[]; column: string; metric: string };
 type Measure = { id: string; label: string; version: number; unit?: string };
-type Stage = { rows: string; dropped: string; extra: string; repeated: string | null; lost: string | null; value: string | null; once: string | null };
+type Stage = { value_delta?: string | null; once_delta?: string | null; rows: string; dropped: string; extra: string; repeated: string | null; lost: string | null; value: string | null; once: string | null };
 type Result = {
   engine: string; version: string; versions: {id: string; captured: string}[];
   stages: Stage[]; snapshot: Stage[] | null; groups: number; aggregate: string;
@@ -56,6 +57,7 @@ export function PathImpact({ graph, connection, schema }: {
   const [links, setLinks] = useState<Link[]>([]);
   const [measure, setMeasure] = useState("rows");
   const [options, setOptions] = useState<Measure[]>([]);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [result, setResult] = useState<Result>();
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
@@ -68,8 +70,9 @@ export function PathImpact({ graph, connection, schema }: {
   useEffect(() => {
     const control = new AbortController();
     setOptions([]);
+    setRecipes([]);
     if (source) request(connection, schema, {operation:"options", source}, control.signal)
-      .then(data => { if (!control.signal.aborted) setOptions(data.metrics); })
+      .then(data => { if (!control.signal.aborted) { setOptions(data.metrics); setRecipes(data.paths || []); } })
       .catch(() => { if (!control.signal.aborted) setError("Approved metrics could not be loaded."); });
     return () => control.abort();
   }, [connection, schema, source]);
@@ -88,9 +91,14 @@ export function PathImpact({ graph, connection, schema }: {
     setError("");
     try {
       const version = operation === "save" ? result?.version : selected;
-      const data: Result = await request(connection, schema, {operation, source, links,
+      const recipe = {links,
         column: measure.startsWith("sum:") ? measure.slice(4) : "",
-        metric: measure.startsWith("metric:") ? measure.slice(7) : "", version});
+        metric: measure.startsWith("metric:") ? measure.slice(7) : ""};
+      const data: Result = await request(connection, schema, {operation, source, ...recipe, version});
+      if (operation === "save") setRecipes(prev => [recipe, ...prev.filter(p =>
+        p.column !== recipe.column || p.metric !== recipe.metric || p.links.length !== links.length ||
+        p.links.some((l,i) => l.target !== links[i].target || l.left !== links[i].left ||
+          l.right !== links[i].right || l.relationship !== links[i].relationship))]);
       setResult(data);
       setSelected(operation === "preview" ? data.versions[0]?.id || "" : version || "");
     } catch (e) {
@@ -100,6 +108,11 @@ export function PathImpact({ graph, connection, schema }: {
   }
   const stages = result?.stages || [];
   const value = (s: Stage) => num(once ? s.once : s.value);
+  const different = !!result?.snapshot && selected !== result.version;
+  const delta = (s: Stage) => {
+    const d = once ? s.once_delta : s.value_delta;
+    return d == null ? "—" : (d === "0" || d.startsWith("-") ? "" : "+") + num(d);
+  };
   const last = stages[stages.length-1];
   const firstChange = stages.findIndex(s => s.dropped !== "0" || s.extra !== "0");
   const metric = options.find(m => measure === "metric:" + m.id);
@@ -117,6 +130,19 @@ export function PathImpact({ graph, connection, schema }: {
             setSource(e.target.value); setMeasure("rows"); change([]);
           }}>{names.map(n => <option key={n} value={n}>{n}</option>)}</SelectField>
         </label>
+        {recipes.length > 0 && <SelectField aria-label="Saved paths" value="none" onChange={e=>{
+          const recipe = recipes[Number(e.target.value)];
+          if (!recipe) return;
+          change(recipe.links);
+          setMeasure(recipe.metric ? "metric:"+recipe.metric : recipe.column ? "sum:"+recipe.column : "rows");
+        }}>
+          <option value="none">{"Reuse saved path ("+recipes.length+")"}</option>
+          {recipes.map((r,i)=>{
+            const label = r.metric ? options.find(m=>m.id===r.metric)?.label : r.column ? "Sum of "+r.column : "Count rows";
+            const route = r.links.map(l=>l.target+(l.relationship ? "" : " ("+l.left+" = "+l.right+")")).join(" → ");
+            return <option key={i} value={String(i)}>{label+" · "+route}</option>;
+          })}
+        </SelectField>}
         <label className="grid gap-1">Measure
           <SelectField aria-label="Impact measure" value={measure} onChange={e => {reset();setMeasure(e.target.value);}}>
             <option value="rows">Count rows</option>
@@ -177,19 +203,22 @@ export function PathImpact({ graph, connection, schema }: {
               </Button>
             </div>
             <p role="status" className="my-2" style={subdued}>
-              {once ? "Each matching source row contributes once. Unmatched rows still drop." :
+              {stages[0].rows === "0" ? "No source rows matched this measure." :
+                last.rows === "0" ? "No rows matched through " + path[stages.findIndex(s => s.rows === "0")] + ". All source rows dropped." :
+                once ? "Each matching source row contributes once. Unmatched rows still drop." :
                 firstChange > 0 ? <strong style={{color:"var(--amb4)"}}>
                   First change at {path[firstChange]}. Final impact · Repeated {num(last.repeated)} · Dropped {num(last.lost)}
-                </strong> : stages[0].rows === "0" ? "No source rows matched this measure." : "Every step preserves the source rows."}
+                </strong> : "Every step preserves the source rows."}
             </p>
             <div className="overflow-auto">
               <table className="w-full text-right" aria-label="Impact by relationship">
-                <thead><tr>{["Through","Dropped","Extra",...(result.snapshot && selected !== result.version ? ["Saved"] : []),"Value"].map((n,i)=><th key={n} className={i?"py-2":"text-left"}>{n}</th>)}</tr></thead>
+                <thead><tr>{["Through","Dropped","Extra",...(different ? ["Saved","Live","Change"] : ["Value"])].map((n,i)=><th key={n} className={i?"py-2":"text-left"}>{n}</th>)}</tr></thead>
                 <tbody>{stages.map((s,i)=><tr key={i} style={{borderTop:"1px solid var(--b1)"}}>
                   <th className="py-2 text-left font-normal">{path[i]}</th>
                   <td>{num(s.dropped)}</td><td>{num(s.extra)}</td>
-                  {result.snapshot && selected !== result.version && <td>{value(result.snapshot[i])}</td>}
+                  {different && result.snapshot && <td>{value(result.snapshot[i])}</td>}
                   <td className="font-semibold">{value(s)}</td>
+                  {different && <td>{delta(s)}</td>}
                 </tr>)}</tbody>
               </table>
             </div>
@@ -213,7 +242,8 @@ export function PathImpact({ graph, connection, schema }: {
           </div>}
           {result.snapshot && <div role="status">
             <strong>{selected===result.version?"Snapshot matches live":"Source distribution changed"}</strong>
-            <div>Saved {value(result.snapshot[path.length-1])} · Live {value(last)}</div>
+            <div>{different ? <>Source {delta(stages[0])} · After joins {delta(last)}</> :
+              <>Saved {value(result.snapshot[path.length-1])} · Live {value(last)}</>}</div>
           </div>}
         </section>}
       </div>
