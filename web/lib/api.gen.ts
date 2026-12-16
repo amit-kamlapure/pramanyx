@@ -16552,6 +16552,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ontology/release/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Ontology Release
+         * @description Recheck exactly the reviewed draft. Never publish through this endpoint.
+         */
+        post: operations["check_ontology_release_ontology_release_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ontology/release/discard": {
         parameters: {
             query?: never;
@@ -58314,6 +58334,39 @@ export interface operations {
         parameters: {
             query?: {
                 connection_id?: string;
+                schema_name?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_ontology_release_ontology_release_check_post: {
+        parameters: {
+            query: {
+                review_id: string;
+                connection_id?: string | null;
                 schema_name?: string | null;
             };
             header?: never;

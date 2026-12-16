@@ -728,12 +728,19 @@ def get_ontology_release(
     by field, and the automations, claims and dashboard cards it touches."""
     from pramanyx.ontology import release as R
     effective = _served_scope(connection_id, schema_name)
-    releases = R.releases(connection_id, effective)[:50]
-    published = releases[0] if releases else None
-    draft = R.changes(connection_id, effective)
-    return {"connection_id": connection_id, "schema_name": effective,
-            "published": published, "releases": releases, "draft": draft,
-            "review_id": R.review_id(connection_id, effective, published, draft)}
+    return R.review(connection_id, effective)
+
+
+@router.post("/ontology/release/check", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
+def check_ontology_release(review_id: str, connection_id: str = BUILTIN_ID,
+                           schema_name: Optional[str] = Query(default=None)):
+    """Recheck exactly the reviewed draft. Never publish through this endpoint."""
+    from pramanyx import govern
+    from pramanyx.ontology import release as R
+    from pramanyx.org.context import current_actor
+    govern.guard("ontology.override", connection_id)
+    return R.publish(connection_id, _served_scope(connection_id, schema_name), by=current_actor(),
+                     reviewed=review_id, prepare=True)
 
 
 @router.post("/ontology/release/publish", dependencies=[gate(Capability.ONTOLOGY_EDIT)])

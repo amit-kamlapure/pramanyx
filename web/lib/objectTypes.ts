@@ -1584,6 +1584,7 @@ export interface ReleaseChange {
 }
 
 export interface ReleaseRow {
+  integrity?: { matched: boolean; count: number; differences: { element: string; reason: string }[] };
   changes?: { element: string; target_id?: string; change: string; class: ChangeClass; join_check?: JoinPreview }[];
   number: number;
   id: string;
@@ -1594,6 +1595,7 @@ export interface ReleaseRow {
 }
 
 export interface ReleaseState {
+  checkpoint?: { phase: "prepared" | "applying"; by: string; at: string; committed: boolean } | null;
   review_id?: string;
   connection_id: string;
   schema_name: string;
@@ -1607,6 +1609,12 @@ export async function getRelease(connectionId: string, schemaName?: string): Pro
   const res = await fetch(`${getApiBase()}/ontology/release?${scope(connectionId, schemaName)}`);
   if (!res.ok) throw new Error(await detailOf(res));
   return res.json();
+}
+
+export async function prepareRelease(connectionId: string, schema: string | undefined, reviewId: string): Promise<void> {
+  const query = scope(connectionId, schema, { review_id: reviewId });
+  const res = await fetch(`${getApiBase()}/ontology/release/check?${query}`, { method: "POST" });
+  if (!res.ok) throw new Error(await detailOf(res));
 }
 
 /** Publish the draft as the next release. Refused with every reason while a change would break something, a model's

@@ -18,6 +18,7 @@ import { dayMonth } from "@/lib/home";
 import {
   discardDraft,
   getRelease,
+  prepareRelease,
   publishRelease,
   type ChangeClass,
   type JoinPreview,
@@ -126,6 +127,10 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   const changes = state.draft;
   const breaking = changes.filter(c => c.class === "ERR").length;
   const published = state.published;
+  const checkpoint = state.checkpoint;
+  const recovering = checkpoint?.phase === "applying";
+  const integrity = published?.integrity;
+  const canProceed = !busy && !breaking && open && !error && integrity?.matched !== false;
   const reads = published ? `release ${published.number}` : "what was declared before releases";
 
   const act = async (run: () => Promise<string>) => {
@@ -141,6 +146,18 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
     }
   };
 
+  const prepare = async () => {
+    if (!state.review_id) return;
+    setBusy(true); setSaid(null);
+    try {
+      await prepareRelease(connectionId, schema, state.review_id);
+      read();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const publish = () => act(async () => {
     const made = await publishRelease(connectionId, schema, state.review_id);
     const restated = made.restated_claims.length;
@@ -165,7 +182,8 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
       ) : (
         <Button variant="ghost" size="xs" data-testid="release-chip" aria-expanded={shown} onClick={() => setShown(v => !v)}
           style={changes.length ? { background: "var(--amb1)", color: "var(--amb4)" } : undefined} title={readsWords}>
-          {name}{changes.length ? ` · ${changes.length} to publish` : " · History"}
+          {name}{recovering ? " · Resume publication" : integrity?.matched === false ? " · Review differences" :
+            changes.length ? ` · ${changes.length} to publish` : " · History"}
         </Button>
       )}
       {said && !shown && <span className="aug-fs-xs" role="status" style={{ color: "var(--t2)" }}>{said}</span>}
@@ -174,17 +192,23 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
         <section style={{ flexBasis: "100%", padding: "8px 0 4px" }} aria-label="Ontology release"
           data-testid="release-strip">
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{readsWords}</span>
+            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+              {recovering ? checkpoint?.committed ? "Release recorded. Resume to finish cleanup." :
+                "Publication interrupted. Readers still see the prior release." : readsWords}
+            </span>
             <span style={{ flex: 1 }} />
             {changes.length > 0 && (
               <>
                 <Button variant="ghost" size="xs" onClick={() => setOpen(v => !v)} aria-expanded={open}>
                   {open ? "Hide the changes" : "Review the changes"}
                 </Button>
-                <Button variant="outline" size="xs" disabled={busy || !open || !!error} onClick={discardAll}>Discard all</Button>
-                <Button size="xs" disabled={busy || breaking > 0 || !open || !!error} onClick={publish}
+                {!recovering && <Button variant="outline" size="xs" disabled={busy || !open || !!error} onClick={discardAll}>Discard all</Button>}
+                {!recovering && state.review_id && <Button variant="outline" size="xs" disabled={!canProceed} onClick={prepare}>
+                  {checkpoint ? "Recheck release" : "Check release"}
+                </Button>}
+                <Button size="xs" disabled={!canProceed} onClick={publish}
                   title={breaking ? `${countNoun(breaking, "change")} would break something — discard or fix first` : undefined}>
-                  Publish
+                  {recovering ? "Resume publication" : "Publish"}
                 </Button>
               </>
             )}
@@ -192,6 +216,16 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
               <Button variant="ghost" size="xs" onClick={() => setShown(false)}>Close</Button>
             )}
           </div>
+          {integrity && (integrity.matched ? <p className="aug-fs-xs">
+            {countNoun(integrity.count, "declaration")} verified against release {published?.number}
+          </p> : <div role="alert" style={{color:"var(--red5)"}}>
+            Publication paused. The published declarations differ from the release record.
+            {integrity.differences.map(d => <div key={d.element}>{d.element} · {d.reason}</div>)}
+            <Button size="xs" variant="outline" onClick={() => { setOpen(false); read(); }}>Verify again</Button>
+          </div>)}
+          {!error && integrity?.matched !== false && checkpoint?.phase === "prepared" && <p role="status" className="aug-fs-xs">
+            Checks passed {formatTimestamp(checkpoint.at, "short")}{checkpoint.by && ` · ${checkpoint.by}`}. Publishing checks again.
+          </p>}
           {said && <p className="aug-fs-xs" role="status" style={{ margin: "4px 0 0", color: "var(--t2)" }}>{said}</p>}
           {error && <div role="alert" style={{ color: "var(--red5)" }}>{error}
             <Button size="xs" variant="outline" onClick={() => { setOpen(false); read(); }}>Refresh draft</Button>
@@ -199,7 +233,7 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
           {open && changes.length > 0 && (
             <ul style={{ margin: "8px 0 0", padding: 0 }}>
               {changes.map(c => (
-                <ChangeRow key={c.element} change={c} busy={busy || !!error} onDiscard={() => discardOne(c)} />
+                <ChangeRow key={c.element} change={c} busy={busy || !!error || recovering} onDiscard={() => discardOne(c)} />
               ))}
             </ul>
           )}

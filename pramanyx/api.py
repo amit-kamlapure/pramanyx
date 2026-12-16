@@ -665,6 +665,15 @@ async def _connection_unreachable_handler(request: "Request", exc: ConnectionUnr
 # for a declaration that was never written. It raises now; the catch-all would call that "internal_error", hiding the
 # one fact the person needs — it was NOT saved — and the cause they can fix (a full disk, a read-only volume). The
 # message names the declaration and the operating system's reason, and no path.
+from pramanyx.ontology.release import ReleaseRefused
+
+
+@app.exception_handler(ReleaseRefused)
+async def _release_refused_handler(request: "Request", exc: ReleaseRefused):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
 @app.exception_handler(OverrideWriteFailed)
 async def _override_write_failed_handler(request: "Request", exc: OverrideWriteFailed):
     from fastapi.responses import JSONResponse

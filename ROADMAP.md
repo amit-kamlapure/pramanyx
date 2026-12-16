@@ -227,9 +227,34 @@ refuse to publish or discard the outdated draft. Reload and open History to
 inspect the release counts. Switch to main and back to check scope isolation.
 
 These timestamp links demonstrate sparse matches on controlled data. Use
-order_id for real order attribution. Review IDs protect clients that supply
-them. The writer lock is local to one server process. Multi-worker coordination
-and atomic recovery after interrupted publication remain open.
+order_id for real order attribution. Review IDs protect clients that supply them.
+
+#### Release checks and recovery
+
+Open the release chip and review the changes. **Check release** repeats the
+publication checks without publishing. The check time and reviewer survive
+reload for the same draft. Publishing repeats the checks. History compares
+the current declaration contents against the published manifest. Counts
+and edit timestamps can change independently of that comparison.
+
+Workers sharing the same override tree, draft directory and release ledger
+coordinate through a per-schema file lock. The storage must support process
+locks and atomic file replacement. Keep the draft directory with the
+published tree and ledger in backups. A publication checkpoint contains the
+previous declarations, the approved edits and their impact. Protect it like
+the underlying ontology.
+
+If publication stops midway, refresh and review the checkpoint, then use
+**Resume publication**. The release ID recorded with the batch distinguishes
+an unfinished write from a committed release awaiting cleanup. The saved
+draft remains until the release record commits.
+
+UI checks on the synthetic retail fixture with two configured workers covered
+two concurrent Publish actions on the same draft, one new release, a stale
+review refusal, a clean worker restart, a subsequent rule release and an
+independent history on main. Still open are a worker crash during a write,
+failure after the ledger commit, storage failures, deliberate manifest drift
+and multi-host filesystem validation.
 
 #### Competitive release checks
 

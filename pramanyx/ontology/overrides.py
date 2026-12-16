@@ -506,6 +506,9 @@ def _write(conn: str, schema: str, ov: OntologyOverride, *, publish: bool = Fals
     """Write one declaration: into the draft when it is a change (`_route`), else into the tree.
     ``publish`` is the release's own door: straight into the tree."""
     _refuse_seed_root()
+    if not publish:
+        from pramanyx.ontology.release_journal import require_idle
+        require_idle(conn, schema)
     drafted, put_back = (False, False) if publish else _route(conn, schema, ov)
     if put_back:
         clear_draft_entry(conn, schema, ov.target_kind, ov.target_id)
@@ -676,6 +679,8 @@ def delete_override(conn: str, schema: str, kind: TargetKind, target_id: str) ->
     if organisation_scope(conn):
         raise ValueError(f"'{conn}' is an organisation's ontology, not a connection's — a declaration is withdrawn "
                          "from it by delete_organisation_override")
+    from pramanyx.ontology.release_journal import require_idle
+    require_idle(conn, schema)
     return _unlink(conn, schema, kind, target_id)
 
 
@@ -770,6 +775,22 @@ def hide_seeds(conn: str, schema: str) -> bool:
 def load_overrides(conn: str, schema: str) -> list[OntologyOverride]:
     """Read every override under {conn}/{schema} — this install's over the shipped seed — sorted for
     deterministic apply."""
+    from pramanyx.ontology.edit_lock import holds, exclusive, location
+    from pramanyx.ontology.release_journal import previous_view
+    if holds(conn, schema):
+        return _read_tree(conn, schema)
+    # Readers of the published tree must not observe half an applied batch.
+    lock = location(conn, schema).with_suffix(".lock")
+    if not lock.exists():
+        result = _read_tree(conn, schema)
+        if not lock.exists():
+            return result
+    with exclusive(conn, schema):
+        prior = previous_view(conn, schema)
+        return prior if prior is not None else _read_tree(conn, schema)
+
+
+def _read_tree(conn, schema):
     out: list[OntologyOverride] = []
     for f in _visible(Path(_safe(conn)) / _safe(schema), "*.yaml", recursive=True):
         try:
