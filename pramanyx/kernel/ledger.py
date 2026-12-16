@@ -1035,6 +1035,7 @@ class Ledger:
         org_id: Optional[str] = None,
         limit: int = 200,
         offset: int = 0,
+        include_history: bool = False,
     ) -> list[dict]:
         """Current (non-superseded) artifacts of one or more kinds, newest first; ``offset`` pages further back.
 
@@ -1046,19 +1047,21 @@ class Ledger:
 
         Scoped to the tenant (``org_id`` defaults to the current context) and, when
         given, to one connection. Superseded versions are excluded, so a re-answered
-        question contributes one node, not one per revision.
+        question contributes one node, not one per revision. Answer comparison
+        opts into prior versions to retain the exact evidence seen at each turn.
         """
         ks = [kinds] if isinstance(kinds, str) else list(kinds)
         if not ks:
             return []
         oid = org_id or current_org_id()
-        sql = ("SELECT * FROM artifacts WHERE superseded_by IS NULL AND org_id=? "
+        current = "" if include_history else "superseded_by IS NULL AND "
+        sql = (f"SELECT * FROM artifacts WHERE {current}org_id=? "
                f"AND kind IN ({','.join('?' * len(ks))})")
         params: list[Any] = [oid, *ks]
         if conn_id:
             sql += " AND conn_id=?"
             params.append(conn_id)
-        sql += " ORDER BY created_at DESC, natural_key LIMIT ? OFFSET ?"
+        sql += " ORDER BY created_at DESC, natural_key, version DESC LIMIT ? OFFSET ?"
         params.extend([int(limit), max(0, int(offset))])
         with self._lock:
             cur = self._conn.execute(sql, tuple(params))

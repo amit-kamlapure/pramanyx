@@ -1,0 +1,41 @@
+.trigger, .dialog button {
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--t1);
+  cursor: pointer;
+  font: inherit;
+  padding: 5px 8px;
+}
+.trigger { font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.trigger:hover, .dialog button:hover, .dialog pre { background: var(--bg-2); }
+.dialog {
+  margin: auto;
+  width: min(760px, 96vw);
+  max-height: 88dvh;
+  overflow: auto;
+  border: 1px solid var(--bg-2);
+  border-radius: 14px;
+  padding: 20px;
+  background: var(--bg-1);
+  color: var(--t1);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dialog::backdrop { background: var(--scrim, #0006); }
+.dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.dialog h2 { font-size: 18px; font-weight: 600; }
+.dialog input { width: 100%; display: block; background: var(--bg-0); color: inherit; margin: 6px 0; padding: 10px; border: 1px solid var(--t3); border-radius: 8px; }
+.dialog span, .dialog small { display: block; }
+.dialog small { color: var(--t2); }
+.options button { width: 100%; display: block; height: auto; white-space: normal; text-align: left; padding: 10px; border-bottom: 1px solid var(--bg-2); }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.pair section { background: var(--bg-0); border-radius: 8px; padding: 10px; }
+.pair button { display: block; padding: 0; text-decoration: underline; margin-bottom: 6px; }
+.dialog table { width: 100%; table-layout: fixed; font-variant-numeric: tabular-nums; margin: 10px 0; }
+.dialog th, .dialog td { text-align: left; padding: 8px; border-bottom: 1px solid var(--bg-2); vertical-align: top; white-space: pre-wrap; }
+.dialog thead { background: var(--bg-2); }
+.dialog summary { cursor: pointer; padding: 10px 0; }
+.dialog pre { padding: 12px; white-space: pre-wrap; }
+.dialog p { margin: 10px 0; }

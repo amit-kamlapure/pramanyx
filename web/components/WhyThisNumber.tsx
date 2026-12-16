@@ -12,6 +12,7 @@
  * briefing figures once those stamp one).
  */
 import { useEffect, useState } from "react";
+import { AnswerComparison } from "./AnswerComparison";
 import {
   getAnswerTrace, getPublicReceipt,
   type AnswerTrace, type PublicReceipt, type PublicReceiptGuard, type TracedNode,
@@ -258,6 +259,7 @@ function Drawer({ receiptId, preloaded, onClose, asPage = false }: {
           {state === "missing" && <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>No receipt is available for this answer.</div>}
           {rec && (
             <>
+              <AnswerComparison initialId={receiptId} />
               {rec.headline && (
                 <div style={{ fontSize: 13, color: "var(--t1)", fontWeight: 500, lineHeight: 1.5 }}>{renderEmphasis(rec.headline)}</div>
               )}

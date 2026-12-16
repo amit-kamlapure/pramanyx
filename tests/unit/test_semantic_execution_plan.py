@@ -107,6 +107,78 @@ def test_grouped_ontology_plan(warehouse, tmp_path):
         assert {key: float(value) for key, value in r["rows"]} == {"paid": 120, "pending": 20}
         assert r["semantic_plan"] == ask["semantic_plan"]
     assert ask["semantic_plan"]["ontology"] == graph.schema_fingerprint
+    from pramanyx.semantic.answer_comparison import compare
+    token = set_actor(local_operator())
+    try:
+        for result in (ask, board, coworker):
+            diff = compare(result["receipt_id"], agent["receipt_id"])
+            assert diff["same_plan"] and not diff["rows"] and "agree" in diff["note"]
+            assert diff["left"]["count"] == diff["right"]["count"] == 2
+    finally:
+        reset_actor(token)
+
+
+def test_explain_difference(warehouse, tmp_path):
+    # Keep the warehouse read-only while a producer publishes a new partition.
+    source = tmp_path / "orders.parquet"
+    with duckdb.connect(str(tmp_path / "sales.duckdb")) as db:
+        db.execute("COPY finance.orders TO ? (FORMAT PARQUET)", [str(source)])
+        db.execute("DROP TABLE finance.orders")
+        db.execute(f"CREATE VIEW finance.orders AS SELECT * FROM read_parquet('{source}')")
+    asyncio.run(_compare_surfaces(warehouse, source))
+
+
+async def _compare_surfaces(warehouse, source):
+    from itertools import permutations
+
+    from pramanyx.agent.metric_tools import metric_tools
+    from pramanyx.api import app
+    from pramanyx.mcp.client import PramanyxClient
+    from pramanyx.org.context import reset_actor, set_actor
+    from pramanyx.security.authz import local_operator
+
+    conn, boards = warehouse
+    transport = httpx.ASGITransport(app=app)
+    client = PramanyxClient(base_url="http://testserver", transport=transport)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as api:
+        async def ask(**kwargs):
+            res = await api.post("/ask", json=dict(question="What is Revenue?", connection_id=conn,
+                                                  depth="quick", allow_clarify=False, **kwargs))
+            res.raise_for_status()
+            frames = [json.loads(s[5:]) for s in res.text.splitlines() if s.startswith("data:") and "receipt_id" in s]
+            return next(f["receipt_id"] for f in frames if f.get("type") == "receipt_id")
+
+        ids = {"Ask": await ask(schema="finance"), "Data Canvas": await ask(canvas_id=boards["staging"])}
+        result = await client.get_metric(connection=conn, schema="staging", name="revenue")
+        ids["Coworker"] = result["receipt_id"]
+        token = set_actor(local_operator())
+        try:
+            ids["Agent"] = metric_tools(conn, schema_scope="finance")[0].run({"metric": "revenue"})["receipt_id"]
+        finally:
+            reset_actor(token)
+        root = "/answer-comparisons"
+        listing = (await api.get(root, params={"q": conn})).raise_for_status().json()["items"]
+        assert {r["surface"]: r["id"] for r in listing} == ids
+        values = {"Ask": 90, "Agent": 90, "Data Canvas": 120, "Coworker": 120}
+        for a, b in permutations(ids, 2):
+            diff = (await api.get(root + "/difference", params=dict(left=ids[a], right=ids[b]))).raise_for_status().json()
+            delta = values[b] - values[a]
+            print(a, b, diff["rows"], [c["field"] for c in diff["changes"]])
+            assert float(diff["rows"][0]["delta"]) == delta
+            assert diff["same_plan"] == (delta == 0)
+            if delta:
+                assert {"Dataset", "Formula", "SQL"} <= {c["field"] for c in diff["changes"]}
+                assert all(term in diff["explanation"].lower() for term in ("net", "gross", "finance", "staging"))
+        with duckdb.connect() as producer:
+            producer.execute("CREATE TABLE orders AS SELECT * FROM read_parquet(?)", [str(source)])
+            producer.execute("UPDATE orders SET net = net + 5 WHERE paid")
+            producer.execute("COPY orders TO ? (FORMAT PARQUET)", [str(source)])
+        again = await ask(schema="finance")
+        change = (await api.get(root + "/difference", params=dict(left=ids["Ask"], right=again))).raise_for_status().json()
+        assert change["same_plan"] and float(change["rows"][0]["delta"]) == 10
+        assert "without snapshots" in change["note"]
+        for right, code in [(ids["Ask"], 422), ("missing", 404)]:
+            assert (await api.get(root + "/difference", params=dict(left=ids["Ask"], right=right))).status_code == code
 
 
 def test_configured_agent(warehouse):

@@ -1,0 +1,156 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { getApiBase } from "@/lib/config";
+import { formatTimestamp } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import styles from "./AnswerComparison.module.css";
+
+type Answer = {
+  id: string; question: string; surface: string; time: string; connection: string;
+  schema?: string; agent?: string; metric?: string; unit?: string; value?: string | null; sql?: string; headline?: string;
+};
+type Page = { items: Answer[]; next: number | null };
+type Diff = {
+  left: Answer; right: Answer; note: string; explanation: string; same_plan: boolean;
+  changes: { field: string; left: unknown; right: unknown }[];
+  rows: { group: unknown[]; state: string; left: string | null; right: string | null; delta: string | null }[];
+};
+
+function display(value: unknown): string {
+  if (value == null) return "—";
+  if (Array.isArray(value)) return value.length ? value.map(display).join(", ") : "None";
+  return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+}
+
+function Summary({ answer }: { answer: Answer }) {
+  return <>
+    <strong>{answer.surface} {answer.agent} {answer.value != null && <>· {answer.value} {answer.unit}</>}</strong>
+    <span>{answer.question}</span>
+    <small>{[answer.connection, answer.schema, formatTimestamp(answer.time), answer.id.slice(0, 8)].filter(Boolean).join(" · ")}</small>
+  </>;
+}
+
+function Difference({ diff }: { diff: Diff }) {
+  const [limit, setLimit] = useState(20);
+  const details = diff.changes.filter(c => c.field !== "SQL");
+  const primary = details.filter(c => !/fingerprint|Answer path|Model|Agent|Ontology/.test(c.field));
+  const secondary = details.filter(c => !primary.includes(c));
+  const fields = (changes: Diff["changes"]) => <table>
+    <thead><tr><th>What changed</th><th>A</th><th>B</th></tr></thead>
+    <tbody>{changes.map(c => <tr key={c.field}><th>{c.field}</th><td>{display(c.left)}</td><td>{display(c.right)}</td></tr>)}</tbody>
+  </table>;
+  return <>
+    {diff.rows.length > 0 && <table>
+      <thead><tr><th>{diff.rows[0].group.length ? "Group" : diff.left.metric}</th><th>A</th><th>B</th><th>B − A {diff.left.unit}</th></tr></thead>
+      <tbody>{diff.rows.slice(0, limit).map(row => <tr key={JSON.stringify(row.group)}>
+        <th>{row.group.length ? row.group.map(v => v ?? "NULL").join(" / ") : "Total"}</th>
+        <td>{row.state === "added" ? "Absent" : row.left ?? "NULL"}</td>
+        <td>{row.state === "removed" ? "Absent" : row.right ?? "NULL"}</td>
+        <td><strong>{row.delta == null ? row.state === "matched" ? "—" : row.state : (Number(row.delta) > 0 ? "+" : "") + row.delta}</strong></td>
+      </tr>)}</tbody>
+    </table>}
+    {diff.rows.length > limit && <Button variant="ghost" onClick={() => setLimit(limit + 20)}>More groups ({diff.rows.length - limit})</Button>}
+    {diff.explanation && <p><strong>{diff.explanation}</strong></p>}
+    <p role="status">{diff.same_plan && <strong>Same governed plan. </strong>}{diff.note}</p>
+    {primary.length > 0 && fields(primary)}
+    {secondary.length > 0 && <details><summary>Provenance changes ({secondary.length})</summary>{fields(secondary)}</details>}
+    <details><summary>Recorded answers and SQL</summary>
+      {[diff.left, diff.right].map((a, i) => <section key={a.id}>
+        <a target="_blank" rel="noreferrer" href={"/receipt/" + encodeURIComponent(a.id)}>{i ? "B" : "A"} · Open receipt ↗</a>
+        <p>{a.headline}</p><pre>{a.sql || "SQL unavailable"}</pre>
+      </section>)}
+    </details>
+  </>;
+}
+
+function ComparisonDialog({ initialId, close }: { initialId?: string; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [pair, setPair] = useState<Answer[]>([]);
+  const [replaceFirst, setReplaceFirst] = useState(false);
+  const [query, setQuery] = useState(initialId || "");
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<Page>();
+  const [diff, setDiff] = useState<Diff>();
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const comparison = pair.length === 2;
+  const path = comparison ? "/difference?" + new URLSearchParams({ left: pair[0].id, right: pair[1].id })
+    : "?" + new URLSearchParams({ q: query, offset: String(offset) });
+
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setError("");
+    setDiff(undefined);
+    if (!offset) setPage(undefined);
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(getApiBase() + "/answer-comparisons" + path, { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) throw new Error(response.status === 404 ? "An answer is unavailable. Choose another." : "Could not load answers.");
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        if (comparison) setDiff(data);
+        else {
+          const selected = initialId && query === initialId && !pair.length && data.items.find((a: Answer) => a.id === initialId);
+          if (selected) {
+            setPair([selected]);
+            setQuery("");
+          } else setPage(prev => offset && prev ? { items: [...prev.items, ...data.items], next: data.next } : data);
+        }
+      } catch (e) {
+        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Could not load answers.");
+      }
+    }, query && !comparison ? 180 : 0);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [path, retry, comparison, offset, initialId, query, pair.length]);
+
+  function select(answers: Answer[]) {
+    setPair(answers);
+    setDiff(undefined);
+    setQuery("");
+    setOffset(0);
+  }
+
+  return <dialog className={styles.dialog} ref={ref} onClose={close} onKeyDown={e => e.stopPropagation()} aria-label="Explain the difference">
+    <header><h2>Explain the difference</h2><Button variant="ghost" onClick={close}>Close</Button></header>
+    <div className={styles.pair}>{pair.map((a, i) => <section key={a.id}>
+      <Button variant="ghost" onClick={() => { setReplaceFirst(comparison && i === 0); select(pair.filter(x => x.id !== a.id)); }}>
+        Change {i || replaceFirst ? "B" : "A"}
+      </Button>
+      <Summary answer={a} />
+    </section>)}</div>
+    {comparison ? <Button variant="ghost" onClick={() => select([pair[1], pair[0]])}>Swap A and B</Button> : <>
+      <label>Choose answer {pair.length && !replaceFirst ? "B" : "A"}
+        <Input type="search" maxLength={250} placeholder="Search questions, metrics, datasets, surfaces or IDs"
+          value={query} onChange={e => { setQuery(e.target.value); setOffset(0); }} />
+      </label>
+      {page && <div className={styles.options}>
+        {page.items.filter(a => a.id !== pair[0]?.id).map(a => <Button variant="ghost" style={{ justifyContent: "flex-start" }} key={a.id} onClick={() => {
+          select(replaceFirst ? [a, ...pair] : [...pair, a]);
+          setReplaceFirst(false);
+        }}>
+          <Summary answer={a} />
+        </Button>)}
+        {!page.items.some(a => a.id !== pair[0]?.id) && <p>No matching answers here.</p>}
+        {page.next != null && <Button variant="ghost" onClick={() => setOffset(page.next!)}>Load more</Button>}
+      </div>}
+    </>}
+    {error ? <p role="alert">{error} <Button variant="ghost" onClick={() => setRetry(retry + 1)}>Retry</Button></p>
+      : comparison ? diff ? <Difference diff={diff} /> : <p role="status">Comparing…</p>
+      : !page && <p role="status">Loading answers…</p>}
+  </dialog>;
+}
+
+export function AnswerComparison({ initialId }: { initialId?: string }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button variant="ghost" type="button" className={styles.trigger} onClick={() => setOpen(true)} aria-haspopup="dialog"
+      title="Explain the difference">{initialId ? "Explain the difference" : "Compare"}</Button>
+    {open && <ComparisonDialog initialId={initialId} close={() => setOpen(false)} />}
+  </>;
+}

@@ -493,6 +493,7 @@ CORRECTION_STATE_SAID = {
 def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
                           sqls: list[str], headline: str, schema: str,
                           connection_id: str, canvas_id: str = "", schema_name: Optional[str] = None,
+                          surface: str = "", result_rows: list | None = None,
                           guard_edges: list | None = None,
                           payload_extra: dict | None = None,
                           deep_findings: list | None = None) -> dict:
@@ -698,6 +699,7 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
             _agent = answer_stamp(current_agent())
         except Exception:
             _agent = None
+        from pramanyx.semantic.answer_comparison import attribution, capture
         _receipt_id = Ledger.default().artifact_write(
             kind, natural_key,
             {"question": question, "headline": headline or question,
@@ -712,9 +714,10 @@ def _write_answer_receipt(*, kind: str, natural_key: str, question: str,
              **({"activations": _activations} if _activations else {}),
              **({"given": _given_summary(_given)} if _given else {}),
              **({"path": _path} if (_path := _answer_path()) else {}),
-             **(payload_extra or {})},
+             **(payload_extra or {}), **attribution(_agent, canvas_id, surface)},
             conn_id=connection_id, canvas_id=canvas_id or None, lineage=lineage,
         )
+        capture(_receipt_id, (payload_extra or {}).get("semantic_plan"), result_rows)
         # A1 — each thing picked for this question, and each governed metric its SQL used, is used in one more answer
         # (Discover's "used in N answers"): counted once the answer stands on a receipt, never for one that failed.
         try:
@@ -4333,6 +4336,7 @@ def _answer_core(
                 question=question, sqls=[final_sql], headline=_grounded_headline or question,
                 schema=schema, connection_id=connection_id, canvas_id=canvas_id,
                 schema_name=canvas_scope_eff_schema, guard_edges=_guards,
+                surface=surface, result_rows=result.rows,
                 payload_extra={**answer_chart_payload(
                     answer.chart_type, answer.chart_config, len(result.rows), _cx.tier),
                     **({"semantic_plan": _plan.explain()} if _plan else {}),
@@ -6779,6 +6783,7 @@ async def _stream_documents_answer(req: "AskRequest", conn_id: str, found: dict)
                 kind="chat_answer", natural_key=f"chat:{conn_id}:{inv}", question=req.question, sqls=[],
                 headline=answer, schema="", connection_id=conn_id, canvas_id=req.canvas_id or "",
                 schema_name=req.schema_name,
+                surface=req.surface,
                 guard_edges=[("document_cited", f"document:{d}", n or None) for d, n in cited.items() if d],
                 payload_extra={"answered_from": "documents"}))
         if written.get("receipt_id"):

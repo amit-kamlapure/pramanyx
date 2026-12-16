@@ -9,6 +9,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DropdownMenu } from "@radix-ui/themes";
+import { AnswerComparison } from "../AnswerComparison";
 
 import { BrandSpark } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
@@ -197,6 +198,7 @@ export function AskPanelHost({ connectionId, canvas = null, hidden = false }: {
           <Icon name="plus" size={15} />
         </Button>
         <History connectionId={connectionId} />
+        <AnswerComparison />
         <Button variant="ghost" size="icon-xs" aria-label="Hide Ask" title="Hide · the conversations stay" data-testid="ask-panel-hide" onClick={hideAskPanel}>
           <Icon name="close" size={15} />
         </Button>

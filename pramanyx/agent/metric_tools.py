@@ -95,11 +95,15 @@ def _answer(m, compiled, columns, rows, connection_id, emit, user_question, reso
         surface_primitive_answer(emit, connection_id, compiled.sql,
                                  SimpleNamespace(columns=shown, rows=rows[:ROWS_HANDED], row_count=len(rows), doors=[]),
                                  [plan.receipt()] if plan else [], user_question=user_question, body="converse.query_metric")
-    return {"metric": m.name, "label": m.label, "unit": unit, "unit_note": unit_why,
+    answer = {"metric": m.name, "label": m.label, "unit": unit, "unit_note": unit_why,
             "columns": shown, "rows": rows[:ROWS_HANDED],
             "sql": compiled.sql, "said": compiled.caveats,
             **({"semantic_plan": plan.explain()} if plan else {}),
             "joined_through": [f"{ln.get('link')} ({ln.get('cardinality')})" for ln in compiled.links]}
+    if plan and emit is None:
+        from pramanyx.semantic.answer_comparison import record_metric
+        return record_metric(answer, "agent")
+    return answer
 
 
 def metric_tools(connection_id: str, *, schema_scope: Optional[str] = None, emit=None,

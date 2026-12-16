@@ -1370,11 +1370,23 @@ def _whole_statement_figure(m: Any, req: "_MetricQuery") -> dict:
 
 
 @router.post("/metrics/query")
-def query_metric(req: _MetricQuery):
+def query_metric(req: _MetricQuery, request: Request = None):
     """A metric grouped by any dimension, by a grain, over a period (M2, §4.2): compiled by the object compiler — joins
     from the ontology's links only, to-many pre-aggregated, unmeasured or ambiguous links refused with why — and run
     through the object door, as `POST /objects/query` runs, so the same row policies and guards hold. A metric that
     cannot be compiled is a 422 saying why, so a caller can fall back to the path it had."""
+    return _record_coworker(request, _query_metric(req))
+
+
+def _record_coworker(request, result):
+    from pramanyx.rbac.agent_gate import is_agent_request
+    from pramanyx.semantic.answer_comparison import record_metric
+    if request is not None and is_agent_request(request):
+        return record_metric(result, "coworker")
+    return result
+
+
+def _query_metric(req):
     from pramanyx.semantic import metric_engine as E
     from pramanyx.semantic.object_query import ObjectQueryRefused
     m, graph = _engine_inputs(req.metric, req.connection_id, req.schema_name)
@@ -1990,7 +2002,7 @@ async def get_metric_freshness(name: str, conn_id: str):
 
 
 @router.get("/metrics/{name}/value")
-async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None):
+async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None, request: Request = None):
     """Compute a governed metric's CURRENT value by running its registered SQL
     against a connection — the exact governed number, not an LLM re-derivation.
     This is what the MCP `get_metric` tool returns so an external agent binds to
@@ -2056,7 +2068,7 @@ async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None
         # no value is an answer, and it is said (2026-12-08): a bare null read as a fault, or as nothing at all
         out["note"] = (f"{metric.label or metric.name} has no figure: its definition matches no rows in this data. "
                        "Check the values its filters name against the data's own.")
-    return out
+    return await asyncio.to_thread(_record_coworker, request, out)
 
 
 @router.get("/connections/{conn_id}/health-scorecard")

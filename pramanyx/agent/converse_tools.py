@@ -450,6 +450,7 @@ def surface_primitive_answer(emit: Emit, connection_id: str, sql: str, result: A
             question=user_question or "", sqls=[sql], headline=user_question or sql,
             schema="", connection_id=connection_id, canvas_id=canvas_id or "",
             schema_name=plan["schema"] if plan else None,
+            surface="agent", result_rows=result.rows,
             guard_edges=guards,
             payload_extra=extra,
         )

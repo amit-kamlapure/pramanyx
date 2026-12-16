@@ -431,6 +431,7 @@ class PramanyxClient:
             "session_id": "",
             **({"schema": schema} if schema and not canvas else {}),
             "depth": "quick" if in_flight else "auto",
+            "surface": "coworker",
             "allow_clarify": False,
         }
         acc: dict[str, Any] = {
@@ -480,6 +481,8 @@ class PramanyxClient:
                 acc["trusted_metrics"] = ev.get("items")
             elif t == "guard_receipt" and ev.get("semantic_plan"):
                 acc["semantic_plan"] = ev["semantic_plan"]
+            elif t == "receipt_id":
+                acc["receipt_id"] = ev.get("receipt_id")
             elif t == "tables_used":
                 acc["tables_used"] = ev.get("tables")
             elif t == "chart_config":
@@ -741,6 +744,7 @@ class PramanyxClient:
                     "metric": name, "connection_id": connection, "by": list(by or []), "grain": grain,
                     "window": window, "start": start, "end": end, **({"schema_name": schema} if schema else {})})
                 result["semantic_plan"] = checked_plan(read)
+                result["receipt_id"] = read.get("receipt_id")
                 result.update({"columns": read.get("columns"), "rows": read.get("rows"), "sql": read.get("sql"),
                                "unit": read.get("unit"), "format": read.get("format"), "said": read.get("caveats")})
                 if not grouped:
@@ -752,6 +756,7 @@ class PramanyxClient:
             try:
                 val = await self._get(f"/metrics/{name}/value", params={"conn_id": connection, **scope})
                 result["semantic_plan"] = checked_plan(val)
+                result["receipt_id"] = val.get("receipt_id")
                 result.update({"value": val.get("value"), "unit": val.get("unit"), "sql": val.get("sql")})
             except PramanyxError as e:
                 result["value_error"] = str(e)
