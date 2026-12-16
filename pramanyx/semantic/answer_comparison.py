@@ -149,6 +149,13 @@ def choices(query="", offset=0, limit=40):
     ledger, visible = Ledger.default(), visibility()
     items = []
     store = "answer_values_" + _owner()
+    # A run history link addresses one receipt directly, even after the search
+    # window rolls over. Use exactly the same visibility checks as comparisons.
+    if not offset and query.strip():
+        artifact = ledger.artifact_by_id(query.strip())
+        if artifact and visible(artifact):
+            evidence, _ = _evidence(artifact)
+            return {"items": [evidence], "next": None}
     for _ in range(10):
         batch = ledger.artifacts_of_kind(list(RECEIPT_KINDS), limit=100, offset=offset, include_history=True)
         for a in batch:
@@ -180,6 +187,28 @@ def _evidence(a):
     return {**_summary(a, saved), "headline": p.get("headline"), "plan_id": plan.get("id"),
             "source_version": (saved or {}).get("version"), "snapshot_reason": (saved or {}).get("reason"),
             "sql": p.get("sql"), "count": saved.get("count") if saved else p.get("row_count")}, saved
+
+
+def saved_metric_sources(connection, schema, wanted, limit=250):
+    """Most recent visible, exact statement per approved definition in the review window."""
+    ledger, visible = Ledger.default(), visibility()
+    found = {}
+    for a in ledger.artifacts_of_kind(list(RECEIPT_KINDS), limit=limit, include_history=True):
+        if a.get("conn_id") != connection or not visible(a):
+            continue
+        plan = a["payload"].get("semantic_plan") or {}
+        key = plan.get("definition_digest")
+        if (key not in wanted or key in found or plan.get("sql") != wanted[key]
+                or (plan.get("schema") or "").casefold() != schema.casefold()):
+            continue
+        item, _ = _evidence(a)
+        found[key] = item
+    return found
+
+
+def frozen_source(item):
+    from pramanyx.db.metric_snapshot import load
+    return load(_owner(), item["source_version"]) if item.get("source_version") else None
 
 
 def _facts(a):

@@ -2142,7 +2142,13 @@ def _dispatch_metric_value(effect: Effect, automation: Automation) -> EffectOutc
     except KeyError:
         return EffectOutcome(kind=effect.kind, target=name, status="dispatch_error",
                              message=f"unknown connection: {automation.conn_id}")
+    if len(rows) != 1 or len(rows[0]) != 1:
+        return EffectOutcome(kind=effect.kind, target=name, status="failed",
+                             message="A scheduled metric must return exactly one row and one column.")
     receipt = record_metric({"semantic_plan": plan.explain(), "rows": rows}, "schedule", plan.snapshot)
+    if not receipt.get("receipt_id"):
+        return EffectOutcome(kind=effect.kind, target=name, status="failed",
+                             message="Could not record the metric receipt. Review the run before retrying.")
     unit = metric.unit or ""
     shown = "no value" if computed.value is None else f"{computed.value:g}{unit}"
     return EffectOutcome(
@@ -3234,6 +3240,12 @@ def _walk_automation(
             conditions_fired=details, effects=outcomes, fallback_used=fallback_used))
     # Audit R6 (2026-12-09) — a chain it ran that failed is this run failing: the child's run says `failed`, and its
     # parent read `fired`. The child's own reason travels with it.
+    failed_metric = next((o for o in outcomes if o.kind == "metric_value" and o.status in DELIVERY_FAILED), None)
+    if failed_metric and not partial and not dry_run:
+        return _finish(AutomationRun(
+            **base, outcome="failed",
+            reason=f"{reason} — metric unavailable: {failed_metric.message[:300]}",
+            conditions_fired=details, effects=outcomes, fallback_used=fallback_used))
     broken = [o for o in outcomes if o.kind == "subchain" and o.status in DELIVERY_FAILED]
     if broken and not partial and not dry_run:
         return _finish(AutomationRun(

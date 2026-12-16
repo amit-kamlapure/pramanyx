@@ -7518,6 +7518,8 @@ export interface Automation {
 }
 
 export interface EffectOutcome {
+  data?: Record<string, unknown>;
+  fan_count?: number;
   kind: string;
   target: string;
   status: string;      // executed | failed | skipped | criterion_failed | approval_required | invalid_params | dispatch_error

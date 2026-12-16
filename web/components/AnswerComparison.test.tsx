@@ -80,3 +80,15 @@ it("supports pagination, text search and recovery from an unavailable answer", a
   expect(await screen.findByText("+30")).toBeInTheDocument();
   expect(fetch.mock.calls[2][0]).toContain("q=Gross");
 });
+
+it("opens a schedule comparison with the older receipt first and handles access changes", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(reply({}, 404)).mockResolvedValueOnce(result());
+  vi.stubGlobal("fetch", fetch);
+  render(<AnswerComparison initialId={b.id} previousId={a.id} />);
+  fireEvent.click(screen.getByRole("button", { name: "Compare previous" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("unavailable");
+  expect(screen.queryByText("Gross sales")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("+30")).toBeTruthy();
+  expect(fetch.mock.calls[0][0]).toContain("difference?left=abc&right=xyz");
+});

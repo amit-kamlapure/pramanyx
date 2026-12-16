@@ -899,7 +899,7 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
    *  the main workflow is getting out of focus" — the user, 2026-09-02). */
   header?: {
     name: string; enabled?: boolean; onBack: () => void;
-    onRunNow?: () => void; running?: boolean;
+    onRunNow?: () => void; running?: boolean; onHistory?: () => void; muted?: boolean;
     /** Present ⇒ the name is editable in place (create mode). */
     onName?: (name: string) => void;
   };
@@ -1785,6 +1785,10 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
         <DeployMenu automationId={automationId}
           onChanged={() => { setReloadKey(k => k + 1); onSaved?.(); }} />
       )}
+      {header?.onHistory && <>
+        {header.enabled && header.muted && <span className="aug-fs-xs">Muted · unmute in Automations</span>}
+        <Button size="xs" variant="outline" onClick={header.onHistory}>Run history</Button>
+      </>}
       {header?.onRunNow && (
         <Button variant="ghost" size="sm" className="aug-fs-xs" style={{ flexShrink: 0 }}
           disabled={header.running} onClick={header.onRunNow}>

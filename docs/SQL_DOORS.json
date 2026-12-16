@@ -1,6 +1,8 @@
 {
  "about": "GM-2's census of every door call in pramanyx/ — how each statement's dialect is handled. Held to the code by tests/unit/test_sql_door_census.py, which also defines each class; see ROADMAP §3.49.",
  "sites": {
+  "pramanyx/ontology/link_impact.py::_live::execute::ontology.metric_impact": {"dialect": "declared", "author": "platform", "audited": "Editors request the before and after values for an approved metric."},
+  "pramanyx/ontology/link_impact.py::_target_keys::execute_bounded::ontology.impact_keys": {"dialect": "declared", "author": "platform", "audited": "A local reviewer requests a saved calculation against current relationship keys."},
   "pramanyx/routers/canvas_reads.py::_count::execute_guarded::canvas.rule_count": {"dialect": "generated", "author": "platform", "note": "Object query compiled for the scoped connection dialect", "audited": "A reader requests the rule count on a canvas and sees both the matching count and the total in their current scope."},
   "pramanyx/ontology/join_preview.py::measure::execute::ontology.join_preview": {"dialect": "declared", "author": "platform", "audited": "The ontology editor sees warehouse row counts and optional measure totals when previewing or checking a proposed relationship."},
   "pramanyx/semantic/execution_plan.py::run_statement::execute_guarded::metrics.statement": {"dialect": "native", "author": "stored", "note": "Approved metric SQL bound to its own dataset and dialect"},

@@ -332,7 +332,8 @@ def review(conn: str, schema: str) -> dict:
 
 
 @serialized_edit
-def publish(conn: str, schema: str, *, by: str, reviewed: Optional[str] = None, prepare: bool = False) -> dict:
+def publish(conn: str, schema: str, *, by: str, reviewed: Optional[str] = None, prepare: bool = False,
+            impact_review: str = "") -> dict:
     """Publish the scope's draft as its next release. Refused (ReleaseRefused) when the draft is empty, or while an ERR
     stands — with every reason."""
     from datetime import datetime, timezone
@@ -361,7 +362,16 @@ def publish(conn: str, schema: str, *, by: str, reviewed: Optional[str] = None, 
     if latest and not latest[0]["integrity"]["matched"]:
         raise ReleaseRefused("Published declarations differ from release history. Resolve the differences before publishing.")
     from pramanyx.ontology.join_preview import check_release
-    verified = check_release(conn, schema, entries)
+    # Keep only an opaque challenge and the result hash in the checkpoint.
+    # Re-simulate under the same editor's access before applying any edits.
+    needs_impact = any(r.get("join_check") for r in rows)
+    verified = check_release(conn, schema, entries, simulate=needs_impact)
+    impacts = {name: check.pop("impact") for name, check in verified.items() if "impact" in check}
+    if needs_impact and not prepare:
+        if (not reviewed or not job or job["phase"] != "prepared" or job["review"] != reviewed
+                or job["by"] != by or not impact_review or job["id"] != impact_review
+                or job.get("impact_hash") != _hash([verified, impacts])):
+            raise ReleaseRefused("The impact review is missing or has changed. Check the release again before publishing.")
     if reviewed is not None and reviewed != review_id(conn, schema, current(conn, schema), changes(conn, schema)):
         raise ReleaseRefused("The draft changed during verification. Refresh and review the changes again.")
     if not prepare:
@@ -374,8 +384,11 @@ def publish(conn: str, schema: str, *, by: str, reviewed: Optional[str] = None, 
            "review": review_id(conn, schema, current(conn, schema), rows),
            "phase": "prepared" if prepare else "applying"}
     if prepare:
+        if needs_impact:
+            job["impact_hash"] = _hash([verified, impacts])
         journal.write(conn, schema, job)
-        return {"prepared": True, "at": job["at"]}
+        return {"prepared": True, "at": job["at"], "impacts": impacts,
+                "impact_review": job["id"] if needs_impact else None}
     job.update(rows=rows, summary=summary, before=[ov.model_dump(mode="json") for ov in _published(conn, schema)],
                entries=[{"kind": kind, "target": target, "value": ov.model_dump(mode="json") if ov else None}
                         for kind, target, ov, _ in entries])

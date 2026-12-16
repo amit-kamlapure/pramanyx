@@ -12,6 +12,7 @@
  */
 import React, { useCallback, useEffect, useState } from "react";
 
+import { ImpactResults } from "./ImpactResults";
 import { Button } from "@/components/ui/button";
 import { countNoun, formatCount, formatTimestamp } from "@/lib/format";
 import { dayMonth } from "@/lib/home";
@@ -22,6 +23,7 @@ import {
   publishRelease,
   type ChangeClass,
   type JoinPreview,
+  type LinkImpact,
   type ReleaseChange,
   type ReleaseState,
 } from "@/lib/objectTypes";
@@ -111,6 +113,8 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
 
+  const [simulation, setSimulation] = useState<{ review: string; token?: string; impacts: Record<string, LinkImpact> }>();
+  const [accepted, setAccepted] = useState(false);
   const request = React.useRef(0);
   const read = useCallback(() => {
     const id = ++request.current;
@@ -120,7 +124,7 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   }, [connectionId, schema, version]);
 
   useEffect(() => { setState(null); setShown(false); setOpen(false); setSaid(null); setError(null); }, [connectionId, schema]);
-  useEffect(() => { setOpen(false); read(); return () => { request.current++; }; }, [read]);
+  useEffect(() => { setOpen(false); setSimulation(undefined); setAccepted(false); read(); return () => { request.current++; }; }, [read]);
 
   if (!state) return error ? <Button size="xs" variant="outline" onClick={read}>Retry loading release</Button> : null;
 
@@ -130,6 +134,10 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   const checkpoint = state.checkpoint;
   const recovering = checkpoint?.phase === "applying";
   const integrity = published?.integrity;
+  const needsCheck = !recovering && changes.some(c => c.kind === "link" && c.join_check);
+  const checked = !!simulation?.token && simulation.review === state.review_id;
+  const needsReview = checked && simulation && Object.values(simulation.impacts).some(i =>
+    i.notes.length > 0 || i.items.some(m => m.reason || m.delta !== "0"));
   const canProceed = !busy && !breaking && open && !error && integrity?.matched !== false;
   const reads = published ? `release ${published.number}` : "what was declared before releases";
 
@@ -148,9 +156,12 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
 
   const prepare = async () => {
     if (!state.review_id) return;
-    setBusy(true); setSaid(null);
+    setBusy(true); setSaid(null); setSimulation(undefined); setAccepted(false);
+    const id = request.current;
     try {
-      await prepareRelease(connectionId, schema, state.review_id);
+      const checked = await prepareRelease(connectionId, schema, state.review_id);
+      if (id !== request.current) return;
+      setSimulation({ review: state.review_id, token: checked?.impact_review, impacts: checked?.impacts || {} });
       read();
     } catch (e) {
       setError(errorText(e));
@@ -159,7 +170,7 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
     }
   };
   const publish = () => act(async () => {
-    const made = await publishRelease(connectionId, schema, state.review_id);
+    const made = await publishRelease(connectionId, schema, state.review_id, checked ? simulation?.token : undefined);
     const restated = made.restated_claims.length;
     return `Published release ${made.number}` + (restated ? ` — ${countNoun(restated, "claim")} restated` : "");
   });
@@ -206,7 +217,7 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
                 {!recovering && state.review_id && <Button variant="outline" size="xs" disabled={!canProceed} onClick={prepare}>
                   {checkpoint ? "Recheck release" : "Check release"}
                 </Button>}
-                <Button size="xs" disabled={!canProceed} onClick={publish}
+                <Button size="xs" disabled={!canProceed || (needsCheck && (!checked || (needsReview && !accepted)))} onClick={publish}
                   title={breaking ? `${countNoun(breaking, "change")} would break something — discard or fix first` : undefined}>
                   {recovering ? "Resume publication" : "Publish"}
                 </Button>
@@ -226,6 +237,12 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
           {!error && integrity?.matched !== false && checkpoint?.phase === "prepared" && <p role="status" className="aug-fs-xs">
             Checks passed {formatTimestamp(checkpoint.at, "short")}{checkpoint.by && ` · ${checkpoint.by}`}. Publishing checks again.
           </p>}
+          {open && simulation && simulation.review === state.review_id &&
+            Object.entries(simulation.impacts).map(([name, impact]) =>
+              <ImpactResults key={name} impact={impact} linkName={name} />)}
+          {open && needsCheck && !checked && <p className="aug-fs-sm">Check the release to preview metric impact before publishing.</p>}
+          {open && needsCheck && needsReview && <Button size="xs" variant="outline" aria-pressed={accepted}
+            onClick={() => setAccepted(!accepted)}>{accepted ? "Impact reviewed ✓" : "Acknowledge changes and gaps"}</Button>}
           {said && <p className="aug-fs-xs" role="status" style={{ margin: "4px 0 0", color: "var(--t2)" }}>{said}</p>}
           {error && <div role="alert" style={{ color: "var(--red5)" }}>{error}
             <Button size="xs" variant="outline" onClick={() => { setOpen(false); read(); }}>Refresh draft</Button>
