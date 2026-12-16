@@ -314,6 +314,7 @@ function Measure({
 }
 
 export function Answers({
+  active,
   conn,
   initial,
   inspectChat,
@@ -322,6 +323,7 @@ export function Answers({
 }: {
   conn: string;
   initial: string;
+  active: boolean;
   inspectChat?: () => void;
   ask?: Ask;
   suggest: (q: string) => void;
@@ -382,7 +384,8 @@ export function Answers({
         )}
         {error && <p role="alert">{error}</p>}
       </aside>
-      {answer ? (
+      {/* Keep search and selection, but reload approval and protection after Assurance edits. */}
+      {!active ? null : answer ? (
         <Evidence key={answer.id} answer={answer} ask={ask} suggest={suggest} />
       ) : (
         <div className={s.detail}>

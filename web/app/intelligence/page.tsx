@@ -322,6 +322,7 @@ function Centre({
                 <Impact conn={conn} />
               ) : t === "Answers" ? (
                 <Answers
+                  active={tab === t}
                   key={receipt + ":" + revision}
                   conn={id}
                   initial={receipt}

@@ -50,8 +50,9 @@ def test_the_deletion_lands_in_the_same_trail_as_every_other_transition(metrics_
     from pramanyx.semantic.metrics import MetricDefinition, save_metric
 
     emitted: list[tuple] = []
-    monkeypatch.setattr("pramanyx.kernel.ledger.Ledger.default",
-                        lambda: type("L", (), {"emit": lambda self, k, p, **kw: emitted.append((k, p))})())
+    # Capture emissions without disabling the protection registry read before deletion.
+    monkeypatch.setattr("pramanyx.kernel.ledger.Ledger.emit",
+                        lambda self, kind, payload=None, **kw: emitted.append((kind, payload)))
     monkeypatch.setattr("pramanyx.govern.guard", lambda *a, **k: None)
 
     save_metric(MetricDefinition(name="revenue", label="Revenue", sql="SUM(x)",

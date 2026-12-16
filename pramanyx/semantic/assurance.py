@@ -250,7 +250,7 @@ def retire(conn, receipt, reason):
         raise ReleaseRefused("Select a protected answer and provide a removal reason.")
     ledger = Ledger.default()
     ledger.emit("answer.protection_removed", {"connection": conn, "receipt": receipt,
-                                             "by": receipt_owner(), "reason": reason.strip()})
+                                             "by": receipt_owner(), "reason": reason.strip()}, conn_id=conn)
     ledger.kv_put(STORE, _key(conn), [e for e in entries if e != match])
     return {"removed": True}
 
@@ -336,7 +336,7 @@ def link_agent(conn, receipt, agent_id, question):
     entry["agent_id"] = agent_id
     ledger = Ledger.default()
     ledger.emit("answer.agent_protection", {"connection": conn, "receipt": receipt, "by": receipt_owner(),
-                                          "agent": agent_id, "reason": "" if agent_id else question.strip()})
+                                          "agent": agent_id, "reason": "" if agent_id else question.strip()}, conn_id=conn)
     ledger.kv_put(STORE, _key(conn), entries)
     return {"linked": bool(agent_id)}
 

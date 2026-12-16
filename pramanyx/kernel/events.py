@@ -47,6 +47,8 @@ CATALOGUE: dict[str, dict[str, Any]] = {
     "govern.tag": {"what": "a securable's governance tags changed", "payload": ["action"], "emitted_by": "govern/tag_store"},
     "govern.cap": {"what": "a usage cap was set, changed or fired", "payload": ["action"], "emitted_by": "govern/cap_store"},
     "budget.exceeded": {"what": "a job was cancelled for exceeding a governed cap", "payload": ["agent", "reason"], "emitted_by": "kernel/jobs"},
+    "answer.protection_removed": {"what": "a protected answer was retired", "payload": ["connection", "receipt", "by", "reason"], "emitted_by": "semantic/assurance"},
+    "answer.agent_protection": {"what": "an agent was linked to or disconnected from a protected answer", "payload": ["connection", "receipt", "by", "agent", "reason"], "emitted_by": "semantic/assurance"},
     "metric.governance": {"what": "a governed metric was created, changed or deleted", "payload": ["metric", "action", "at"], "emitted_by": "routers/metrics"},
     "metric.enforcement": {"what": "a governed metric definition was enforced on an answer", "payload": ["metric", "enforced"], "emitted_by": "routers/investigations"},
     "trusted_query.governance": {"what": "a trusted query was created, approved or changed", "payload": ["trusted_query", "connection_id", "action", "actor", "from", "to"], "emitted_by": "semantic/trusted_verify, routers/learning"},
