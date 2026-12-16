@@ -263,21 +263,18 @@ export function QueryStart({
   return (
     <div data-testid="query-start" style={{ flex: 1, minHeight: 0, overflowY: "auto", background: "var(--bg-0)",
       padding: "20px 22px 28px" }}>
-      <h2 className="aug-fs-h2" style={HEADING}>Create new</h2>
-      {/* A tile with a soft fill, at rest: the one way to begin, as the strip's + ▸ New query begins (2026-11-20: a fill,
-          not an outline — borders are the exception). */}
-      <Button variant="soft" data-testid="query-start-new" onClick={onNewQuery} disabled={!connId}
+      <Button variant="default" data-testid="query-start-new" onClick={onNewQuery} disabled={!connId}
         title={connId ? "Opens an empty query tab" : "Choose a connection first"}
         className="aug-fs-ui h-auto justify-start"
-        style={{ gap: 10, padding: "14px 18px", minWidth: 220, borderRadius: "var(--r3)" }}>
+        style={{ gap: 10, padding: "9px 14px", borderRadius: "var(--r3)" }}>
         <Icon name="sql" size={18} />
-        SQL query
+        New SQL query
       </Button>
 
       {/* Quick access, and the catalog beside it — under it where the pane is narrow */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "28px 32px", marginTop: 28, alignItems: "flex-start" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "28px 32px", marginTop: 18, alignItems: "flex-start" }}>
         <div style={{ flex: "2 1 520px", minWidth: 0 }}>
-          <h2 className="aug-fs-h2" style={HEADING}>Quick access</h2>
+
           {!connId ? (
             <EmptyState icon="db" title="Choose a connection to start">
               The statements run on it and the queries saved for it show up here.

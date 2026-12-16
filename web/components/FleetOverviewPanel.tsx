@@ -128,11 +128,12 @@ export function foldRuns(runs: FleetJob[], connections: ReadonlyArray<Connection
   return [...groups.values()];
 }
 
-export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, connections = [], traceFocus = null }: {
+export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, connections = [], onOpenTrace, traceFocus = null }: {
   /** The workspace's connections, so a run on one is named by its name rather than its id. */
   connections?: ReadonlyArray<ConnectionName>;
   /** A trace opened from another layer: the "Every trace" fold opens on it and scrolls into view. */
   traceFocus?: TraceFocus | null;
+  onOpenTrace?: (traceId: string) => void;
   onOpenAgent?: (id: string, kind: "charter" | "persona") => void;
   range: TimeRange;
   onBrush: (since: string, until: string) => void;
@@ -226,7 +227,7 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
         setEventCount({ total, checks: d.kinds.guardrail ?? 0 });
       })
       .catch(e => { if (alive) setCountError(c => ({ ...c, events: String(e?.message || e) })); });
-    getTraces({ limit: 1 })
+    if (!onOpenTrace) getTraces({ limit: 1 })
       // `total` is what matched over the scanned window; without it there is no count to say — never the page's length.
       .then(d => { if (alive) setTraceCount({ total: d.total ?? null, scanned: d.scanned_events ?? null }); })
       .catch(e => { if (alive) setCountError(c => ({ ...c, traces: String(e?.message || e) })); });
@@ -340,6 +341,7 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
     eventsRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
   };
   const openTrace = (traceId: string) => {
+    if (onOpenTrace) return onOpenTrace(traceId);
     setTraceSel({ traceId, investigationId: null });
     setTracesOpen(true);
     tracesRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
@@ -590,7 +592,7 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
             )}>
             <ActivityStreamPanel onOpenTrace={openTrace} filter={eventsFilter} range={range} />
           </Fold>
-          <Fold title="Every trace" testId="ao-fold-traces" sectionRef={tracesRef} height={640}
+          {!onOpenTrace && <Fold title="Every trace" testId="ao-fold-traces" sectionRef={tracesRef} height={640}
             open={tracesOpen} onOpenChange={setTracesOpen}
             meta={<>
               {traceCount?.total != null
@@ -607,7 +609,7 @@ export function FleetOverviewPanel({ onOpenAgent, range, onBrush, onClearBrush, 
               </Button>
             )}>
             <TraceExplorerPanel focusInvestigationId={traceSel.investigationId} focusTraceId={traceSel.traceId} />
-          </Fold>
+          </Fold>}
         </div>
       </div>
 

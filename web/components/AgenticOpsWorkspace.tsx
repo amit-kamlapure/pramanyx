@@ -75,33 +75,35 @@ function Icon({ name, size = 14, color = "currentColor" }: { name: string; size?
 // inner layer stops being "Agents" now that the workspace is called Agent Ops (a workspace
 // containing a tab of the same name is the collision the glossary row exists to prevent),
 // and "Run graphs" becomes "Runs". The layer IDS are unchanged, so every deep link holds.
+const TraceExplorer = dynamic(() => import("@/components/TraceExplorerPanel").then(m => m.TraceExplorerPanel), { ssr: false, loading });
 const LAYERS: WorkspaceLayer<AgentOpsLayer>[] = [
   { id: "fleet",     icon: "gauge",    label: "Overview",  blurb: "What's wrong · what's running · what it cost" },
-  { id: "agents",    icon: "spark",    label: "Roster",    blurb: "One agent, fully: health, runs, spend, config" },
-  { id: "attention", icon: "hand",     label: "Attention", blurb: "What needs a human, and for how long" },
+  { id: "agents",    icon: "spark",    label: "Agents",    blurb: "One agent, fully: health, runs, spend, config" },
+  { id: "traces", icon: "flow", label: "Traces", blurb: "Inspect runs and evaluate recorded steps" },
+  { id: "attention", icon: "hand",     label: "Needs review", blurb: "What needs a human, and for how long" },
   // Moved here from Operations 2026-08-29 (user-decided). An automation IS an agent
   // operating on a schedule — since VA-9b it names the agent it runs as, every step
   // inherits that agent, and its governed writes are attributed to `agent:<id>` rather
   // than to a cron. Filing it under Monitors said the opposite: that it was a metric
   // watch with side effects, next to the agent plane instead of part of it.
-  { id: "automations", icon: "gear",   label: "Automations", blurb: "Scheduled agent work · the proposal queue" },
+  { id: "automations", icon: "gear",   label: "Schedules", blurb: "Scheduled agent work · the proposal queue" },
   // HB-6 — the hub-wide map. The Roster's Map answers "what does THIS agent touch";
   // this layer answers the hub-wide question the roadmap words exactly: every
   // automation on one screen — trigger, destinations, grant, owner, last run, cost,
   // probation state.
-  { id: "hub",       icon: "flow",     label: "Hub",       blurb: "Every automation on one screen — where it sends, what it earned" },
+  { id: "hub",       icon: "flow",     secondary: true, label: "Automation map",       blurb: "Every automation on one screen — where it sends, what it earned" },
   // HB-2 — the departures ledger: what left the platform, what the departure gate held
   // and why, and the two things a person owes it (a probation mark, an owner's answer).
-  { id: "departures", icon: "send",    label: "Departures", blurb: "What left, what was held and why — and what needs a person" },
+  { id: "departures", icon: "send",    secondary: true, label: "Outbound deliveries", blurb: "What left, what was held and why — and what needs a person" },
   // The 2027 study's screen 8 — the same estate read by DUTY rather than by agent: what each of
   // the seven duties booked this week, how its runs ended by type, and every principal with what
   // became of its entries. Last in the row, so every layer that was here keeps its place.
-  { id: "duties",    icon: "gauge",    label: "By duty",   blurb: "The week by duty: what was booked, what failed and how, what it cost" },
+  { id: "duties",    icon: "gauge",    secondary: true, label: "Weekly usage",   blurb: "The week by duty: what was booked, what failed and how, what it cost" },
   // Screens 11 and 13: what an action may do on its record, and what an outside agent or a pack
   // author works with. Here rather than as rail rows of their own — the rail keeps every row it
   // had above the fold, and this row scrolls rather than clips.
-  { id: "action-centre", icon: "hand", label: "Action centre", blurb: "Every declared action, the level it may run at, and its record" },
-  { id: "developer", icon: "gear",     label: "Developer", blurb: "Packs, doors, service principals, kits and the agent contract" },
+  { id: "action-centre", icon: "hand", secondary: true, label: "Actions", blurb: "Every declared action, the level it may run at, and its record" },
+  { id: "developer", icon: "gear",     secondary: true, label: "Developer", blurb: "Packs, doors, service principals, kits and the agent contract" },
 ];
 
 type Props = {
@@ -219,7 +221,7 @@ export function AgenticOpsWorkspace({
   // A new object every time, so the same trace opened twice still opens its fold and scrolls to it.
   const openAnalysisTrace = useCallback((invId: string) => {
     setTraceFocus({ investigationId: invId });
-    onLayerChange(OVERVIEW_LAYER);
+    onLayerChange("traces");
   }, [onLayerChange]);
 
   const inShell = useInShell();
@@ -244,7 +246,7 @@ export function AgenticOpsWorkspace({
       // AO-4 — the "?" opens Spotlight on the arc's own help topic: what the layers are,
       // what each number means, what to do here. Deterministic platform help, not a model call.
       help={() => askSpotlight("help ao")}
-      headerControls={onSelectConnection && connections && connections.length > 0 ? (
+      headerControls={layer !== "traces" && onSelectConnection && connections && connections.length > 0 ? (
         // What the picker scopes is said on hover, not as a sentence beside it on every layer (CLARITY).
         <label className="aug-fs-xs" style={{ display: "inline-flex", alignItems: "center", gap: 6,
           color: "var(--t2)" }}
@@ -258,13 +260,23 @@ export function AgenticOpsWorkspace({
         </label>
       ) : undefined}
       toolbar={<>
-        <RangePicker range={range} onKey={setKey} onClearBrush={clearBrush} />
+        {(layer === OVERVIEW_LAYER || layer === "agents") && <RangePicker range={range} onKey={setKey} onClearBrush={clearBrush} />}
         {/* The one action: inside the app, with the page's actions in the title row (2026-11-10, ROADMAP §6 item 64);
             outside it, at the right end of the filter row. */}
         {inShell ? <ChromeActions>{createAgent}</ChromeActions> : createAgent}
       </>}
       renderIcon={(name, size, color) => <Icon name={name} size={size} color={color} />}
       renderLayer={id => {
+        if (id === "traces") return (
+          <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+            {traceFocus?.investigationId && (
+              <Button size="xs" variant="soft" style={{ alignSelf: "flex-start" }} onClick={() => setTraceFocus(null)}>
+                Filtered to one investigation · Show all
+              </Button>
+            )}
+            <TraceExplorer focusInvestigationId={traceFocus?.investigationId} focusTraceId={traceFocus?.traceId} />
+          </div>
+        );
         if (id === "agents") return (
           <AgenticAgentsPanel workspaceId={workspaceId} workspaceName={workspaceName}
             focusAgent={agentFocus} onOpenTrace={openAnalysisTrace} range={range}
@@ -319,7 +331,7 @@ export function AgenticOpsWorkspace({
         return (
           <FleetOverviewPanel
             range={range} onBrush={setBrush} onClearBrush={clearBrush} connections={connections ?? []}
-            onOpenAgent={(id, kind) => openAgent(id, kind)} traceFocus={traceFocus} />
+            onOpenAgent={(id, kind) => openAgent(id, kind)} onOpenTrace={traceId => { setTraceFocus({ traceId }); onLayerChange("traces"); }} />
         );
       }}
     />

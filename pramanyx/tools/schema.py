@@ -893,7 +893,7 @@ def get_schema_for_tables(full_schema: str, tables: list[str]) -> str:
         return full_schema
 
     include = {t.lower() for t in tables}
-    # Also build a set of bare-only names for cross-matching qualified <-> bare
+    # Only cross-match a leaf when at least one side is unqualified.
     include_bare = {bare(t) for t in tables}
     lines = full_schema.splitlines(keepends=True)
     out: list[str] = []
@@ -908,7 +908,7 @@ def get_schema_for_tables(full_schema: str, tables: list[str]) -> str:
             # Extract table name from "TABLE: orders  (99,441 rows)" or "TABLE: ecommerce.orders"
             raw_name = line.split()[1].lower() if len(line.split()) > 1 else ""
             bare_name = bare(raw_name)
-            keep_block = raw_name in include or bare_name in include or raw_name in include_bare or bare_name in include_bare
+            keep_block = raw_name in include or bare_name in include or raw_name in include_bare
             if keep_block:
                 out.append(line)
         elif in_table_block:

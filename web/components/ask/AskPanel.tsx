@@ -46,11 +46,11 @@ export function AskPanelToggle({ connectionId }: { connectionId: string }) {
 /** The page beside the panel. While the panel is open the page keeps the width it had without it and moves left, under the
  *  rail, scrolling sideways back to what it hid, rather than squeezing every page into what is
  *  left (the user, 2026-11-19). On a screen too narrow for both the panel covers the page instead, so nothing moves. */
-export function AskPushedPage({ hidden = false, children }: { hidden?: boolean; children: React.ReactNode }) {
+export function AskPushedPage({ hidden = false, reflow = false, children }: { hidden?: boolean; reflow?: boolean; children: React.ReactNode }) {
   const { open, tabs } = useAskPanel();
   const narrow = useNarrowScreen();
   const width = useAskPanelWidth();
-  const pushed = open && tabs.length > 0 && !hidden && !narrow;
+  const pushed = open && tabs.length > 0 && !hidden && !narrow && !reflow;
   const scroller = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement>(null);
   // how far the page is moved, as `--ask-pushed`: what must stay in reach — a dashboard's filters — stands that far in

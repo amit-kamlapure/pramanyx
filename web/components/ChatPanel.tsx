@@ -65,6 +65,7 @@ type Starter = { text: string; mode: "ask" | "investigate"; requestMode?: "inves
 interface Props {
   connectionId: string;
   canvasId?: string | null;
+  quickReads?: React.ReactNode;
   restoreSessionId?: string | null;
   /** A past run asked outside any conversation, opened as a conversation of that turn (`lib/pastRun`): drawn as a
    *  restored thread is, and a follow-up continues it — its history is these messages. */
@@ -794,7 +795,7 @@ function AgentLandingBlock({ agent, connectionName }: { agent: UserAgent; connec
   );
 }
 
-export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMessages, initialQuestion, initialMode, initialInsightId, capabilities, initialAgentId, beside = false, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
+export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, initialInsightId, capabilities, initialAgentId, beside = false, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
   // Read during the first render, into a ref, because both this component and page.tsx's
   // URL-sync effect rewrite the query string — whichever ran first would erase the id
   // before the restore below could read it. A ref initializer is safe here specifically
@@ -833,7 +834,7 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   } = usePramanyxChat({
     connectionId,
     sessionId,
-    body: canvasId ? { canvas_id: canvasId } : undefined,
+    body: { ...(canvasId ? { canvas_id: canvasId } : {}), ...(beside ? { surface: "ask_panel" } : {}) },
     onData: (part) => {
       const payload = (part as { data: unknown }).data;
       eventLogRef.current = [...eventLogRef.current.slice(-(MAX_LOG - 1)), {
@@ -1448,8 +1449,8 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
   // Said under the generic greeting, and under a landing a page brings (a Data Canvas's).
   const howInPanel = (
     <p data-testid="chat-empty-how" className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>
-      {inputBoxProps.changes ? "Ask a question or describe a change: nothing changes until you allow it. " : "Answers a figure straight away and goes in depth when a question needs it. "}
-      Type <span className="font-bold" style={{ color: "var(--t2)" }}>/agent</span> to always investigate in depth.
+      {inputBoxProps.changes ? "Changes require your approval. " : ""}
+      Use <span className="font-bold" style={{ color: "var(--t2)" }}>/agent</span> for a deeper investigation.
     </p>
   );
 
@@ -1553,7 +1554,7 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
           <div className="w-full max-w-[var(--measure-chat)] px-[var(--chat-gutter)] my-auto flex flex-col gap-5">
 
             {capabilities}
-            {capabilities && inPanel && howInPanel}
+            {capabilities && inPanel && !canvasId && howInPanel}
 
             {/* Order matters: a canvas's own landing block wins (you are IN that
                 canvas), then the agent you came here to talk to, and only then the
@@ -1572,18 +1573,21 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
             {sheetDoors && <SheetGrounding doors={sheetDoors} />}
             <InputBox {...inputBoxProps} multiline />
 
-            <p className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>Always review the accuracy of responses.</p>
+            {quickReads}
+            {!canvasId && <p className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>Always review the accuracy of responses.</p>}
 
             {/* Suggestions — the reference form: a plain list, hairline-separated, one
                 colour, left aligned. The cards this replaced carried a two-column grid, a
                 border per item, an icon per item and three colour treatments (blue for the
                 overview starter, green for investigate, grey otherwise), which made a list
                 of questions read as a control panel. A question is a line of text. */}
-            {!beside && <div className="pt-1">
+            {!beside && !loadingStarters && suggestionsMissing ? (
+              <details className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+                <summary style={{ cursor: "pointer" }}>Suggested questions unavailable</summary>
+                <p className="mt-1" style={{ overflowWrap: "anywhere" }}>{suggestionsMissing}</p>
+              </details>
+            ) : !beside && <div className="pt-1">
               <p className="aug-label mb-1">Suggested questions</p>
-              {suggestionsMissing && !loadingStarters && (
-                <p className="aug-fs-xs mb-1" style={{ color: "var(--t3)" }}>{suggestionsMissing}</p>
-              )}
               {loadingStarters ? (
                 <div className="flex flex-col">
                   {Array.from({ length: 4 }).map((_, i) => (
@@ -1774,7 +1778,8 @@ export function ChatPanel({ connectionId, canvasId, restoreSessionId, initialMes
               <div className="w-full max-w-[var(--measure-chat)] px-[var(--chat-gutter)] mx-auto space-y-2" style={{ pointerEvents: "all" }}>
                 {sheetDoors && <SheetGrounding doors={sheetDoors} />}
                 <InputBox {...inputBoxProps} />
-                <p className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>Always review the accuracy of responses.</p>
+                {quickReads}
+            {!canvasId && <p className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>Always review the accuracy of responses.</p>}
               </div>
             </div>
 

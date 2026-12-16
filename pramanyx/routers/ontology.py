@@ -736,11 +736,40 @@ def check_ontology_release(review_id: str, connection_id: str = BUILTIN_ID,
                            schema_name: Optional[str] = Query(default=None)):
     """Recheck exactly the reviewed draft. Never publish through this endpoint."""
     from pramanyx import govern
+    govern.guard("ontology.override", connection_id)
+    return _reviewed_release(connection_id, _served_scope(connection_id, schema_name),
+                             review_id, prepare=True)
+
+
+def _reviewed_release(connection: str, schema: str, review: Optional[str], *, prepare: bool) -> dict:
+    """Record the operation without copying the draft, data, review token or exception text."""
+    from time import perf_counter
+    from uuid import uuid4
+
+    from pramanyx.obs import session_log as log
     from pramanyx.ontology import release as R
     from pramanyx.org.context import current_actor
-    govern.guard("ontology.override", connection_id)
-    return R.publish(connection_id, _served_scope(connection_id, schema_name), by=current_actor(),
-                     reviewed=review_id, prepare=True)
+
+    action = "check" if prepare else "publish"
+    title = "Check ontology release" if prepare else "Publish ontology release"
+    trace = {"trace_id": uuid4().hex, "conn_id": connection}
+    span = {"span_id": uuid4().hex, "name": f"ontology.{action}_release"}
+    log.emit(log.USER_REQUEST, **trace, payload={"question": title})
+    log.emit(log.TOOL_CALL, **trace, **span)
+    start = perf_counter()
+    failure = None
+    try:
+        return R.publish(connection, schema, by=current_actor(), reviewed=review, prepare=prepare)
+    except R.ReleaseRefused as exc:
+        failure = type(exc).__name__
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except Exception as exc:
+        failure = type(exc).__name__
+        raise
+    finally:
+        outcome = {"ok": failure is None, "error_class": failure, "duration_ms": (perf_counter() - start) * 1000}
+        log.emit(log.TOOL_CALL_RESULT, **trace, **span, **outcome)
+        log.emit(log.FINAL_RESPONSE, **trace, **outcome)
 
 
 @router.post("/ontology/release/publish", dependencies=[gate(Capability.ONTOLOGY_EDIT)])
@@ -755,13 +784,8 @@ def publish_ontology_release(
     draft is empty."""
     from pramanyx import govern
     govern.guard("ontology.override", connection_id)  # P4: mutating the semantic layer
-    from pramanyx.ontology import release as R
-    from pramanyx.org.context import current_actor
-    effective = _served_scope(connection_id, schema_name)
-    try:
-        return R.publish(connection_id, effective, by=current_actor(), reviewed=review_id)
-    except R.ReleaseRefused as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return _reviewed_release(connection_id, _served_scope(connection_id, schema_name),
+                             review_id, prepare=False)
 
 
 @router.post("/ontology/release/discard", dependencies=[gate(Capability.ONTOLOGY_EDIT)])

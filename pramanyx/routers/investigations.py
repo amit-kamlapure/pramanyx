@@ -5738,8 +5738,9 @@ def _resolve_conn(req) -> str:
     if req.canvas_id:
         from pramanyx.canvas.store import resolve_connection_id
         resolved = resolve_connection_id(req.canvas_id)
-        if resolved:
-            conn_id = resolved
+        if not resolved:
+            raise HTTPException(404, "Canvas unavailable. Reopen it before asking a question.")
+        conn_id = resolved
     return conn_id
 
 
@@ -6171,7 +6172,7 @@ def _property_words(entities) -> set[str]:
     return {w for e in entities or [] for prop in (getattr(e, "properties", None) or {}) for w in _w(prop)}
 
 
-def _read_completely(req, conn_id: str) -> bool:
+def _read_completely(req, conn_id: str, *, require_plan: bool = False) -> bool:
     """Whether a plain question is read into the platform's structure (`agent/structured_reading`) well enough for the
     core: completely, or with at most a few words left for its model to add and none of them asking why, what changed
     or how two things compare. An active agent can take this path only for a complete governed plan.
@@ -6188,7 +6189,13 @@ def _read_completely(req, conn_id: str) -> bool:
             return False
         from pramanyx.agent.grounding import dialect_of
         from pramanyx.agent.structured_reading import read
+        if require_plan:
+            from pramanyx.semantic.metrics import metrics_named_in
+            if not any(m.status == "approved" for m in metrics_named_in(req.question, conn_id, req.schema_name)):
+                return False
         r = read(req.question, conn_id, schema_scope=req.schema_name, dialect=dialect_of(conn_id))
+        if require_plan and not (r and r.complete and getattr(r.reference, "semantic_plan", None)):
+            return False
         if req.agent_id:
             from pramanyx.custom_agents.context import current_agent
             agent = current_agent()
@@ -6904,21 +6911,28 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
             return
 
     has_deep = has_capability(Capability.DEEP_ANALYSIS, conn_id=conn_id)
-    # decide_ask_route may consult the LLM intent classifier on borderline questions,
-    # so run it off the event loop.
-    route = await asyncio.to_thread(
-        decide_ask_route, req.question,
-        depth_override=req.depth, deep_flag=req.escalate,
-        insight_id=req.insight_id, has_deep=has_deep,
-        mode_override=req.mode,   # R13 — a named starter's declared path
-    )
+    # A fully compiled governed figure already has an execution plan. A
+    # classifier must not turn it into an open-ended investigation. Retain
+    # explicit depth, clarification, page focus and agent bindings.
+    planned = (req.depth == "auto" and not req.escalate and not req.seed_context
+               and not req.clarify_reading and not req.brief_period
+               and await asyncio.to_thread(_read_completely, req, conn_id, require_plan=True))
+    if planned:
+        from pramanyx.agent.ask_router import AskRoute
+        route = AskRoute(depth="quick", mode="direct", tier="simple", score=0, confidence=1,
+                         ambiguous=False, why="An approved metric answers this question in full.")
+    else:
+        route = await asyncio.to_thread(
+            decide_ask_route, req.question, depth_override=req.depth, deep_flag=req.escalate,
+            insight_id=req.insight_id, has_deep=has_deep, mode_override=req.mode,
+        )
     # Decided BEFORE the receipt is emitted, so the receipt can say which body served the
     # turn — that key is Wave 6's population-level converse/fast-path ratio. It is a KEY on
     # an existing frame, not a new frame: the dispatcher reads named keys, so an extra one
     # is inert, and minting a second routing frame for the same decision would be exactly
     # the parallel vocabulary this wave is trying not to create.
-    _use_converse = _converse_eligible(req, route)
-    _use_analyst = _analyst_eligible(req, route)   # CA-3 — deep/escalate take the analyst door
+    _use_converse = not planned and _converse_eligible(req, route)
+    _use_analyst = not planned and _analyst_eligible(req, route)   # CA-3 — deep/escalate take the analyst door
     # Agent on a dashboard the person keeps: the conversation decides between a deep analysis and a change, and the
     # receipt says the conversation served the turn (its depth is the conversation's, so the answer renders as one).
     _decides = _use_analyst and _conversation_decides(req, request)
@@ -7264,7 +7278,23 @@ def build_ask_stream(req: "AskRequest", request: "Request | None") -> AsyncGener
         conn_id = _apply_agent_bindings(req, agent, conn_id)
     if req.canvas_id:
         from pramanyx.canvas.scope import resolve_execution_scope
+        from pramanyx.canvas import sharing
+        from pramanyx.canvas.store import get_canvas
+        from pramanyx.security.authz import acting_person
+        canvas = get_canvas(req.canvas_id)
+        if not canvas or len(canvas.scopes) != 1 or not canvas.primary_connection_id:
+            raise HTTPException(404, "Canvas unavailable. Reopen it before asking a question.")
+        if request is not None:
+            principal = get_principal(request)
+            try:
+                sharing.require(canvas, acting_person(principal), sharing.VIEW, curator=sharing.is_curator(principal))
+            except sharing.NotShared as exc:
+                raise HTTPException(403, str(exc)) from None
         scope = resolve_execution_scope(conn_id, req.canvas_id)
+        saved = canvas.scopes[0]
+        if (scope.connection_id != saved.connection_id or scope.declared_schema != saved.schema_name
+                or scope.tables != tuple(saved.tables) or scope.canvas_name != canvas.name):
+            raise HTTPException(409, "Canvas scope changed. Reopen it before asking a question.")
         if agent is not None and (
             (agent.connection_id and scope.connection_id != agent.connection_id)
             or (agent.schema_scope and scope.eff_schema != agent.schema_scope)

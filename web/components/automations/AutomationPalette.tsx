@@ -153,6 +153,10 @@ function PaletteRowWithReason({ entry, onAdd }: RowProps) {
           data-testid={`palette-reason-${entry.kind}`}
         >
           {entry.reason}
+          {entry.kind === "integration_call" && (
+            <div><a href="?tab=integrations" target="_blank" rel="noopener noreferrer"
+              style={{ color: "var(--blue4)", textDecoration: "underline" }}>Open integrations ↗</a></div>
+          )}
         </div>
       )}
     </>
@@ -198,7 +202,10 @@ function PaletteRow({ entry, onAdd }: RowProps) {
             the canvas otherwise. */}
         {!!gives && usable && (
           <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>
-            gives {gives}
+            <details>
+              <summary style={{ cursor: "pointer" }}>Outputs</summary>
+              <span style={{ overflowWrap: "anywhere" }}>{gives}</span>
+            </details>
           </div>
         )}
       </div>
@@ -239,6 +246,7 @@ export function AutomationPalette({ connId, only, bindFilter, onClearBindFilter,
                                     onAdd, onClose }: AutomationPaletteProps) {
   const [entries, setEntries] = React.useState<AutomationPaletteEntry[] | null>(null);
   const [failed, setFailed] = React.useState(false);
+  const [revision, refresh] = React.useReducer(n => n + 1, 0);
   const [query, setQuery] = React.useState("");
   /** DS-17b — which groups have their "needs setup" fold open. Per group, because
    *  triggers and actions are two lists and one shared flag would open a fold the
@@ -256,7 +264,7 @@ export function AutomationPalette({ connId, only, bindFilter, onClearBindFilter,
       .then(rows => { if (live) { setEntries(rows); setFailed(false); } })
       .catch(() => { if (live) { setEntries([]); setFailed(true); } });
     return () => { live = false; };
-  }, [connId]);
+  }, [connId, revision]);
 
   React.useEffect(() => { searchRef.current?.focus(); }, []);
 
@@ -383,6 +391,9 @@ export function AutomationPalette({ connId, only, bindFilter, onClearBindFilter,
                         {gated.length} {gated.length === 1 ? "step needs" : "steps need"} setup
                       </span>
                     </button>
+                    {open && <Button size="xs" variant="ghost" onClick={refresh}>
+                      Refresh availability
+                    </Button>}
                     {open && gated.map(entry => (
                       <PaletteRowWithReason key={entry.kind} entry={entry} onAdd={onAdd} />
                     ))}

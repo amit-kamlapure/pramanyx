@@ -68,6 +68,22 @@ def _connect() -> sqlite3.Connection:
 
 def _ensure_schema(c: sqlite3.Connection) -> None:
     c.executescript("""
+        CREATE TABLE IF NOT EXISTS trace_baselines (
+            org_id TEXT NOT NULL, workspace_id TEXT NOT NULL, owner_id TEXT NOT NULL,
+            id TEXT NOT NULL, name_key TEXT NOT NULL, version INTEGER NOT NULL,
+            created_at TEXT NOT NULL, record TEXT NOT NULL,
+            PRIMARY KEY (org_id, workspace_id, owner_id, id),
+            UNIQUE (org_id, workspace_id, owner_id, name_key, version)
+        );
+        CREATE TABLE IF NOT EXISTS trace_comparisons (
+            org_id TEXT NOT NULL, workspace_id TEXT NOT NULL, owner_id TEXT NOT NULL,
+            id TEXT NOT NULL, baseline_id TEXT NOT NULL, trace_id TEXT NOT NULL,
+            created_at TEXT NOT NULL, record TEXT NOT NULL,
+            PRIMARY KEY (org_id, workspace_id, owner_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_trace_comparisons_history
+            ON trace_comparisons(org_id, workspace_id, owner_id, trace_id, created_at);
+
         CREATE TABLE IF NOT EXISTS eval_suites (
             id            TEXT PRIMARY KEY,
             org_id        TEXT NOT NULL,

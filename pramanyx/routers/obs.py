@@ -31,6 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from pramanyx.evals import trace_checks
 from pramanyx.kernel.ledger import Ledger
 from pramanyx.obs import prompt_window, session_log
 from pramanyx.obs.timeseries import JOB_READ_LIMIT, resolve_window
@@ -337,6 +338,33 @@ def get_trace(trace_id: str, reason: Optional[str] = None):
         "timeline": timeline,
         "flow_edges": flow_edges(timeline),
     }
+
+
+def _evaluate_recording(operation, *args):
+    # Metadata only, under the same admin permission as the trace summary.
+    try:
+        return operation(*args)
+    except trace_checks.Unavailable as exc:
+        raise HTTPException(404, str(exc)) from None
+    except trace_checks.Conflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@router.get("/traces/{trace_id}/evaluations")
+def trace_evaluations(trace_id: str) -> trace_checks.EvaluationView:
+    return _evaluate_recording(trace_checks.view, trace_id)
+
+
+@router.post("/traces/{trace_id}/baselines")
+def save_trace_baseline(trace_id: str, settings: trace_checks.BaselineSettings) -> trace_checks.Baseline:
+    return _evaluate_recording(trace_checks.save, trace_id, settings)
+
+
+@router.post("/traces/{trace_id}/evaluations/{baseline_id}")
+def run_trace_evaluation(trace_id: str, baseline_id: str) -> trace_checks.Comparison:
+    return _evaluate_recording(trace_checks.evaluate, trace_id, baseline_id)
 
 
 @router.get("/traces/{trace_id}/summary")

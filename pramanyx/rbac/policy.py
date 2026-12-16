@@ -114,6 +114,9 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # The control-room AGGREGATES (/control-room/*) stay at the floor like /jobs.
     ("GET", "/traces"): P.ADMIN_MANAGE_ORG,
     ("GET", "/traces/{trace_id}"): P.ADMIN_MANAGE_ORG,
+    ("GET", "/traces/{trace_id}/evaluations"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/traces/{trace_id}/baselines"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/traces/{trace_id}/evaluations/{baseline_id}"): P.ADMIN_MANAGE_ORG,
     # The same run's summary, spans, logs and trajectory carry the same query text and figures as the trace itself, so
     # they sit beside it — they were open reads while the trace was admin-only (found by TC-5; the user's call,
     # 2026-10-27). A run's feedback stays open: it holds judgements, not the run's content.
@@ -195,6 +198,7 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     # SE-0 — user SQL and its siblings run analysis against the warehouse, same tier
     # as /ask (they execute; the pure helpers build-sql/decompile/postproc stay at
     # the write floor). Object-level org scoping is separate (query.py DATA-06).
+    ("POST", "/canvases/{canvas_id}/quick-reads/run"): P.ANALYSIS_RUN,
     ("POST", "/query/run"): P.ANALYSIS_RUN,
     # DE-5d — the count and the next page of a cut result run the person's statement again.
     ("POST", "/query/count"): P.ANALYSIS_RUN,

@@ -59,10 +59,17 @@ export function ApprovalModal() {
     setBusy(true); setError(null);
     try {
       await approveAction(info.action, info.scope);
-      setApproved(true);
+      if (open.current !== info) return;
       info.settle?.(true);
+      if (info.replays) {
+        // The caller displays the actual outcome, including any validation refusal.
+        open.current = null;
+        setInfo(null);
+      } else {
+        setApproved(true);
+      }
     } catch (e) {
-      setError((e as Error)?.message ?? "Approval failed");
+      if (open.current === info) setError((e as Error)?.message ?? "Approval failed");
     } finally {
       setBusy(false);
     }
@@ -93,7 +100,7 @@ export function ApprovalModal() {
         {!approved ? (
           <>
             <p style={{ fontSize: 12, color: "var(--t3)", lineHeight: 1.5, margin: 0 }}>
-              Approving allowlists this action for this scope; every attempt is recorded in
+              This grants permission for this scope. Validation still applies. Attempts appear in
               Security &amp; Audit.
             </p>
             {error && <p style={{ fontSize: 12, color: "var(--red4)", margin: 0 }}>{error}</p>}
@@ -113,7 +120,7 @@ export function ApprovalModal() {
         ) : (
           <>
             <p style={{ fontSize: 13, color: "var(--grn4)", margin: 0 }}>
-              {info.replays ? "✓ Approved — it is running now." : "✓ Approved. Retry the action — it will now proceed."}
+              Permission granted for this scope. Retry the action to run its checks.
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <Button onClick={close} className="font-semibold">

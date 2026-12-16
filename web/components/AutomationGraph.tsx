@@ -47,7 +47,8 @@ import {
   blankDraft, DesignControls, StepInspector, updatePayload, type Draft, type DraftKeeps,
 } from "@/components/automations/AutomationAuthor";
 import { DeployMenu } from "@/components/automations/DeployMenu";
-import { cronWords, isRecurrence } from "@/components/automations/ScheduleEditor";
+import { useThemeStamp } from "@/lib/useThemeStamp";
+import { cronWords } from "@/components/automations/ScheduleEditor";
 import {
   AutomationPalette, PALETTE_DRAG_TYPE, readPaletteDrag,
   type PaletteGroup, type PalettePlacement,
@@ -283,10 +284,10 @@ function TriggerNode({ data }: { data: Record<string, unknown> }) {
       </div>
       {Array.isArray(data.fired) && (data.fired as string[]).length > 0 && (
         <div className="aug-fs-xs" style={{ color: "var(--chart-2)", marginTop: 3 }}>
-          fired · {(data.fired as string[]).join(", ")}
+          {data.dryRun ? "Simulated trigger" : `Fired · ${(data.fired as string[]).join(", ")}`}
         </div>
       )}
-      {!!data.at && (
+      {!data.dryRun && !!data.at && (
         <div className="aug-fs-xs" style={{ color: "var(--t3)", marginTop: 2 }}>
           {String(data.at).replace("T", " ").slice(0, 19)}
           {typeof data.duration_ms === "number" && (data.duration_ms as number) > 0
@@ -503,7 +504,7 @@ const PRIMARY_FIELDS: Record<string, { field: string; placeholder: string }[]> =
   // and putting the email on the canvas is the spill `effect_detail` refuses.
   integration_call: [{ field: "operation", placeholder: "pick one in the rail" }],
   metric_value:   [{ field: "metric", placeholder: "metric name" }],
-  trusted_query:  [{ field: "query_id", placeholder: "trusted query id" }],
+  trusted_query:  [],
   // DS-18 — the bound input first, then what to make of it: the node reads as the
   // sentence the step performs. `context` is on the card rather than rail-only because it
   // is the one field that makes two synthesis steps different from each other.
@@ -626,6 +627,13 @@ function DesignStepNodeInner({ data, selected }: { data: DesignNodeData; selecte
 
       {/* fields — each row owns its input port, dot centred ON the row it binds */}
       <div style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 9 }}>
+        {data.kind === "trusted_query" && <Button variant="soft" size="xs" className="nodrag"
+          style={{ maxWidth: "100%", textAlign: "left" }} onClick={() => handlers?.edit(data.alias)}>
+          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {String(data.config.question || (data.config.sql !== undefined ? "Finish writing SQL" :
+              data.config.authored_query_id ? "Saved private query" : data.config.query_id ? "Approved query" : "Choose query or write SQL"))}
+          </span>
+        </Button>}
         {fields.map(({ field, placeholder }) => {
           const bound = boundOf(field);
           const bindable = bindableSet.has(field);
@@ -789,11 +797,7 @@ function DesignStepNodeInner({ data, selected }: { data: DesignNodeData; selecte
  *  in front of it are for scanning, not a translation layer that could drift. */
 function conditionLine(c: { kind: string; config: Record<string, unknown> }, timezone = ""): string {
   if (c.kind === "schedule") {
-    // A cron stays as written. A recurrence (once, every N from a start) is two lines of notation, which is not a
-    // label: it is said in words here — in the chain's own clock, which its start is read in — and its text is one
-    // click away in the trigger's editor.
-    const cron = String(c.config.cron ?? "");
-    return `on schedule · ${isRecurrence(cron) ? cronWords(cron, timezone) : cron}`;
+    return cronWords(String(c.config.cron ?? ""), timezone) || "Set schedule";
   }
   if (c.kind === "metric") return `monitor ${c.config.monitor_id ?? ""} fires`;
   if (c.kind === "source_change") return `${c.config.table ?? "a table"} changes`;
@@ -810,6 +814,7 @@ function DesignTriggerNode({ data }: {
   data: { conditions: { kind: string; config: Record<string, unknown> }[]; logic: string;
           scheduling?: string; timezone?: string };
 }) {
+  const handlers = useContext(NodeHandlersContext);
   return (
     <div style={{
       width: 210, borderRadius: "var(--r3)", background: "var(--bg-2)",
@@ -824,6 +829,8 @@ function DesignTriggerNode({ data }: {
           <Icon name="bolt" size={13} />
         </span>
         <span className="aug-fs-chrome" style={{ fontWeight: 600 }}>Trigger</span>
+        {handlers && <Button variant="ghost" className="nodrag" size="xs" style={{ marginLeft: "auto" }}
+          aria-label="Edit trigger" onClick={() => handlers.edit("__trigger")}>Edit</Button>}
         {data.conditions.length > 1 && (
           <span className="aug-fs-xs" style={{ marginLeft: "auto", color: "var(--t3)" }}>
             {data.logic === "all" ? "all match" : "any match"}
@@ -916,6 +923,8 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
   const [preview, setPreview] = useState<AutomationGraphData | null>(null);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  // Preview replaces the design toolbar. Keep activation intent for the entire draft.
+  const [createDisabled, setCreateDisabled] = useState(false);
   // What the automation is for, as the person is writing it in the strip; undefined while untouched, so the stored
   // sentence shows and a save sends it back unchanged (2026-12-15: a renamed channel stayed named in a description
   // nothing in the app could edit).
@@ -951,6 +960,7 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
     positions: {},
   }));
   const draft = history.present.draft;
+  const scheduleZone = draft.timezone ?? (automation?.timezone || create?.keeps?.timezone || "UTC");
   const positions = history.present.positions;
 
   /** Record an edit. Keeps `useState`'s signature — value or updater — so the sixteen
@@ -1370,6 +1380,8 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
   // Captured from `onInit` rather than `useReactFlow`, which would need this canvas
   // wrapped in a provider it does not otherwise want.
   const rf = useRef<ReactFlowInstance | null>(null);
+  const colorMode = useThemeStamp().startsWith("light|") ? "light" : "dark";
+  const pendingFit = useRef<string | null>(null);
   const paneRef = useRef<HTMLDivElement>(null);
 
   /**
@@ -1395,14 +1407,14 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
       // The alias the new step WILL have — `aliasFor`'s rule, one step ahead of it, so
       // the position is filed under the same name the node is about to be drawn with.
       const alias = `step${draft.effects.length + 1}`;
-      const pane = paneRef.current?.getBoundingClientRect();
-      // DS-1 P1 — a pre-bound add prefers WHERE THE EDGE WAS RELEASED: the reader
-      // already pointed at the place; the viewport centre is for adds with no gesture.
-      const at = position ?? edgeDrop?.at
-        ?? (rf.current && pane
-          ? viewportCenter(rf.current.getViewport(),
-                           { width: pane.width, height: pane.height }, NODE_W)
-          : null);
+      // An explicit drop owns its position. A click appends beyond the rightmost
+      // measured node, including a trigger someone moved by hand.
+      const previous = rf.current?.getNodes() ?? [];
+      const at = position ?? edgeDrop?.at ?? {
+        x: Math.max(260, ...previous.map(n =>
+          n.position.x + (n.measured?.width ?? n.width ?? NODE_W) + 60)),
+        y: previous.at(-1)?.position.y ?? 60,
+      };
       // DS-1 P1 — landing from an edge drop appends AND wires in one act (and so one
       // undo). Computed against the same draft the alias was, outside the updater —
       // React may run updaters twice, and `landPrebound` is not free to run twice
@@ -1436,9 +1448,13 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
       if (landed && !landed.error && edgeDrop?.key === "*" && landed.field) {
         setPendingBind({ from: edgeDrop.from, to: landed.alias, field: landed.field });
       }
+      if (!position && !edgeDrop) {
+        pendingFit.current = alias;
+        setPalette(null);
+      }
       setEdgeDrop(null);
     },
-    [draft, edgeDrop, vocab, persistLayout],
+    [draft, edgeDrop, vocab, persistLayout, setDraft],
   );
 
   const patchField = useCallback((alias: string, field: string, value: unknown) => {
@@ -1509,7 +1525,7 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
       data: { conditions: draft.conditions,
               logic: automation?.condition_logic ?? "all",
               scheduling: automation?.scheduling ?? "ordered",
-              timezone: automation?.timezone || create?.keeps?.timezone || "" },
+              timezone: scheduleZone },
     }, ...steps.map((s, i) => ({
       id: s.alias,
       type: "designStep" as const,
@@ -1586,7 +1602,17 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
       })),
     ];
     return { nodes, edges: rfEdges };
-  }, [draft, positions, livePos, vocab, automation, sizes, runningTo, selectedAlias]);
+  }, [draft, positions, livePos, vocab, automation, sizes, runningTo, selectedAlias, scheduleZone]);
+
+  useEffect(() => {
+    const target = pendingFit.current;
+    if (!target || !sizes[target] || !design.nodes.some(n => n.id === target)) return;
+    const frame = requestAnimationFrame(() => {
+      pendingFit.current = null;
+      void rf.current?.fitView({ nodes: design.nodes.slice(-3), padding: 0.18, maxZoom: 1 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [design.nodes, sizes]);
 
   /** Edges are handed over ONE FRAME after the nodes that carry their handles.
    *  ReactFlow drops an edge whose named handle is not yet registered, and on the
@@ -1736,6 +1762,7 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
     <>
       {(automation || create) && mode === "design" && (
         <DesignControls
+          createDisabled={createDisabled} onCreateDisabled={setCreateDisabled}
           automation={automation ?? null}
           connId={create?.connId ?? automation?.conn_id ?? ""}
           keeps={create?.keeps}
@@ -1896,6 +1923,8 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
           {mode === "design" ? (
             <NodeHandlersContext.Provider value={nodeHandlers}>
             <ReactFlow
+              style={{ background: "var(--bg-0)" }}
+              colorMode={colorMode}
               onInit={(instance) => { rf.current = instance; }}
               onSelectionChange={({ nodes }) => setSelectedAlias(nodes[0]?.id ?? null)}
               nodes={design.nodes}
@@ -1955,13 +1984,13 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
                   instead of appending a kind nobody chose. Same two words, and the
                   reader picks what lands. */}
               {authoring && (
-                <Panel position="top-left" style={{ display: "flex", gap: 6 }}>
-                  <Button variant={palette === "trigger" ? "default" : "secondary"} size="xs"
+                <Panel position="top-left" style={{ display: "flex", flexWrap: "wrap", gap: 6, color: "var(--t1)" }}>
+                  <Button variant={palette === "trigger" ? "default" : "soft"} size="xs"
                     aria-expanded={palette === "trigger"}
                     onClick={() => setPalette(p => (p === "trigger" ? null : "trigger"))}>
                     <Icon name="bolt" size={11} /> Add Trigger
                   </Button>
-                  <Button variant={palette === "action" ? "default" : "secondary"} size="xs"
+                  <Button variant={palette === "action" ? "default" : "soft"} size="xs"
                     aria-expanded={palette === "action"}
                     onClick={() => setPalette(p => (p === "action" ? null : "action"))}>
                     <Icon name="plus" size={11} /> Add Action
@@ -1969,12 +1998,22 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
                   {/* The keyboard is the way this gets used; the buttons are how it gets
                       FOUND, and how their disabled state says whether there is anything
                       to walk back to. */}
-                  <Button variant="secondary" size="xs" disabled={!canUndo(history)}
+                  {design.nodes.length > 1 && <Button variant="soft" size="xs"
+                    title="Arrange steps left to right. Undo restores the previous layout."
+                    onClick={() => {
+                      const arranged = Object.fromEntries(design.nodes.map((n, i) =>
+                        [n.id, { x: i * (NODE_W + 70), y: 60 }]));
+                      setLivePos({});
+                      setHistory(h => pushHistory(h, { ...h.present, positions: arranged }));
+                      persistLayout(arranged, new Set(Object.keys(arranged)));
+                      requestAnimationFrame(() => void rf.current?.fitView({ padding: 0.16, maxZoom: 1 }));
+                    }}>Arrange</Button>}
+                  <Button variant="soft" size="xs" disabled={!canUndo(history)}
                     aria-label="Undo" title="Undo (⌘Z)"
                     onClick={() => walk("undo")}>
                     <Icon name="back" size={11} />
                   </Button>
-                  <Button variant="secondary" size="xs" disabled={!canRedo(history)}
+                  <Button variant="soft" size="xs" disabled={!canRedo(history)}
                     aria-label="Redo" title="Redo (⌘⇧Z)"
                     onClick={() => walk("redo")}>
                     <Icon name="next" size={11} />
@@ -2003,11 +2042,12 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
                 </Panel>
               )}
               <Panel position="bottom-center">
-                <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-                  double-click a step to open its editor · drag a <span style={{ color: "var(--chart-2)" }}>gives</span> dot
-                  onto an input dot to bind · double-click an edge to unbind · ⌘D duplicates a
-                  selected step, ⌘C / ⌘V move one between chains
-                </span>
+                <details className="aug-fs-xs" style={{ color: "var(--t2)", padding: 8, background: "var(--bg-1)" }}>
+                  <summary style={{ cursor: "pointer" }}>Canvas shortcuts</summary>
+                  Double-click to edit a step or remove a link.<br />
+                  Drag an output to an input to connect them.<br />
+                  ⌘D duplicate · ⌘C copy · ⌘V paste
+                </details>
               </Panel>
             </ReactFlow>
             </NodeHandlersContext.Provider>
@@ -2019,6 +2059,8 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
             <Loading what="the run" style={{ padding: 16 }} />
           ) : (
             <ReactFlow
+              style={{ background: "var(--bg-0)" }}
+              colorMode={colorMode}
               nodes={execution!.nodes}
               edges={execution!.edges}
               nodeTypes={NODE_TYPES}
@@ -2050,7 +2092,7 @@ export function AutomationGraph({ automationId, automation, create, onCreated, h
             <StepInspector
               draft={draft}
               onDraft={d => setDraft(d)}
-              timezone={automation?.timezone || undefined}
+              timezone={scheduleZone}
               selection={editingAlias}
               logicLabel={(automation?.condition_logic ?? "all") === "all"
                 ? "all match" : "any match"}

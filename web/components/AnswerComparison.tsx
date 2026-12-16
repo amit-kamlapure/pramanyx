@@ -90,7 +90,7 @@ function Difference({ diff }: { diff: Diff }) {
   </table>;
   return <>
     {diff.rows.length > 0 && <table>
-      <thead><tr><th>{diff.rows[0].group.length ? "Group" : diff.left.metric}</th><th>A</th><th>B</th><th>B − A {diff.left.unit}</th></tr></thead>
+      <thead><tr><th>{diff.rows[0].group.length ? "Group" : diff.left.metric !== diff.right.metric ? "Row count" : diff.left.metric}</th><th>A</th><th>B</th><th>B − A {diff.left.unit}</th></tr></thead>
       <tbody>{diff.rows.slice(0, limit).map(row => <tr key={JSON.stringify(row.group)}>
         <th>{row.group.length ? row.group.map(v => v ?? "NULL").join(" / ") : "Total"}</th>
         <td>{row.state === "added" ? "Absent" : row.left ?? "NULL"}</td>
@@ -102,7 +102,7 @@ function Difference({ diff }: { diff: Diff }) {
     {diff.attribution ? <Contributions result={diff.attribution} unit={diff.left.unit} />
       : diff.explanation && <p><strong>{diff.explanation}</strong></p>}
     <p role="status">{diff.same_plan && <strong>Same governed plan. </strong>}{diff.note}</p>
-    {diff.impact && <details>
+    {diff.impact && (diff.impact.items.length > 0 || diff.impact.not_read.length > 0) && <details>
       <summary>Related schedules and alerts ({diff.impact.items.length}){diff.impact.not_read.length > 0 && " · Incomplete"}</summary>
       <p>Explicit metric and monitor references only. Free-text questions and custom SQL are excluded.</p>
       {diff.impact.not_read.length > 0 && <p>Unavailable · {diff.impact.not_read.join(", ")}</p>}

@@ -1377,7 +1377,8 @@ def query_metric(req: _MetricQuery, request: Request = None):
     from the ontology's links only, to-many pre-aggregated, unmeasured or ambiguous links refused with why — and run
     through the object door, as `POST /objects/query` runs, so the same row policies and guards hold. A metric that
     cannot be compiled is a 422 saying why, so a caller can fall back to the path it had."""
-    snapshot = {}
+    from pramanyx.rbac.agent_gate import is_agent_request
+    snapshot = {} if request is not None and is_agent_request(request) else None
     return _record_coworker(request, _query_metric(req, snapshot), snapshot)
 
 
@@ -1413,7 +1414,7 @@ def _query_metric(req, snapshot=None):
         if start and len(req.by) == 1:
             by_column = paths.column_of(start, req.by[0])      # what a click on one of its groups filters the dashboard by
     try:
-        with E.runner(req.connection_id, req.schema_name, graph) as run:
+        with E.runner(req.connection_id, req.schema_name, graph, snapshot=snapshot) as run:
             compiled, columns, rows = run(m, resolve=resolve, window=req.window, by=req.by, grain=req.grain,
                                           start=req.start, end=req.end, filters=filters, limit=req.limit,
                                           **({"as_of": req.as_of} if req.as_of else {}))

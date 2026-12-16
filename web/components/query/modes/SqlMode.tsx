@@ -56,6 +56,7 @@ import { cmDialect, engineFamily, engineWord, explainPrefix, quoteIdentifier, ty
 import {
   DEFAULT_FORMAT_PREFS, formatSql, readFormatPrefs, writeFormatPrefs, type FormatPrefs,
 } from "@/lib/query/format";
+import { QuerySchedule } from "@/components/query/QuerySchedule";
 import { QueryStart } from "@/components/query/QueryStart";
 import { resolveParamValue, type ParamDef, type ParamValue } from "@/lib/query/paramDefs";
 import {
@@ -267,6 +268,7 @@ export function SqlMode({
   // Format's preferences and the keyboard sheet, each opened from Tools ▾ ("Open existing" became the recent-runs search).
   const [showFormatMenu, setShowFormatMenu] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [schedule, setSchedule] = useState<{ sql: string; name: string; connection: string; issue: string }>();
   // Storage read in an EFFECT, never a useState initializer (hydration rule).
   const [fmtPrefs, setFmtPrefs] = useState<FormatPrefs>(DEFAULT_FORMAT_PREFS);
   useEffect(() => { setFmtPrefs(readFormatPrefs()); }, []);
@@ -279,6 +281,7 @@ export function SqlMode({
   }, []);
 
   // SE-4 H — the `:name` parameters of the CURRENT document, and this tab's values.
+  useEffect(() => { setSchedule(undefined); }, [connId]);
   const paramNames = useMemo(() => findParams(sqlText), [sqlText]);
 
   // The parser runs in a worker, so the count arrives asynchronously; it only drives
@@ -752,6 +755,16 @@ export function SqlMode({
         shortcuts: () => setShowShortcuts(true),
       },
     }),
+    {
+      label: "Schedule query…", title: "Schedule the selection or current statement", hidden: !connId || !savable || running,
+      onSelect: async () => {
+        const sql = await statementToRun();
+        const parts = await splitStatements(sql);
+        const issue = !sql || parts.length !== 1 ? "Select a single SQL statement to schedule."
+          : findParams(sql).length ? "Replace query parameters with fixed values before scheduling." : "";
+        setSchedule({ sql, name: nameRef.current(), connection: connId, issue });
+      },
+    },
     ...(sharedTools ?? []),
   ];
   const verdictView = verdict ? verdictChip(verdict) : null;
@@ -860,13 +873,12 @@ export function SqlMode({
                 {runAllPref ? <span style={{ color: "var(--t3)" }}>· all statements</span> : null}
                 <Icon name="chevd" size={12} />
               </Button>
-              <Button variant="soft" size="xs" className="aug-fs-ui" data-testid="sql-cancel"
-                disabled={!running}
-                title={running ? "Stop this query — the engine is interrupted, not just the wait" : "Nothing is running"}
-                onClick={cancel}>
-                <Icon name="stop" size={12} /> Cancel
-                {running && elapsed && <span style={{ marginLeft: 4, fontVariantNumeric: "tabular-nums" }}>{elapsed}</span>}
-              </Button>
+              {running && (
+                <Button variant="soft" size="xs" className="aug-fs-ui" data-testid="sql-cancel"
+                  title="Stop the running query" onClick={cancel}>
+                  <Icon name="stop" size={12} /> Cancel {elapsed}
+                </Button>
+              )}
               {showRunMenu && (
                 <>
                   <div style={{ position: "fixed", inset: 0, zIndex: 40 }} onClick={() => setShowRunMenu(false)} />
@@ -988,6 +1000,9 @@ export function SqlMode({
             )}
           </div>
           {/* SE-6 — the keys, listed: opened from Tools ▾, or by Esc then H. */}
+          {schedule && schedule.connection === connId && (
+            <QuerySchedule {...schedule} connectionName={connectionName || connId} close={() => setSchedule(undefined)} />
+          )}
           <ShortcutSheet open={showShortcuts} onOpenChange={setShowShortcuts} />
         </div>
 
@@ -1042,10 +1057,11 @@ export function SqlMode({
                   {connectionName ?? "No connection"}{defaultSchema ? ` · ${defaultSchema}` : ""}
                 </span>
                 {engineWord(engine) !== connectionName && <span>{engineWord(engine)}</span>}
-                <span>{statementCount === 1 ? "One statement" : `${formatCount(statementCount)} statements`}</span>
-                <span>{runAllPref && statementCount > 1
-                  ? `⌘↵ runs all ${formatCount(statementCount)} in order · ⌘⇧↵ the one at the cursor`
-                  : "⌘↵ runs the statement at the cursor, or the selection"}</span>
+                {statementCount > 1 && (
+                  <span title={runAllPref ? "⌘⇧↵ runs only the current statement" : "Select SQL to run just the selection"}>
+                    {runAllPref ? `⌘↵ all ${formatCount(statementCount)} statements` : `⌘↵ current · ${formatCount(statementCount)} statements`}
+                  </span>
+                )}
                 <span style={{ marginLeft: "auto", color: edStatus.problems ? "var(--amb4)" : undefined }}>
                   {edStatus.problems ? countNoun(edStatus.problems, "problem") : "No problems"}
                 </span>

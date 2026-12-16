@@ -86,6 +86,7 @@ export function CoverageCard({ connId, schema, rows, onAdopted, onFiguresRead }:
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState<"" | "run" | "write">("");
   const [declaring, setDeclaring] = useState(false);
+  const [showEmpty, setShowEmpty] = useState(false);
   const [note, setNote] = useState("");
   // The organisation's word on its areas — owners, places, its own areas (2026-11-17); unread, the map stands alone.
   const [declared, setDeclared] = useState<BusinessArea[]>([]);
@@ -173,9 +174,12 @@ export function CoverageCard({ connId, schema, rows, onAdopted, onFiguresRead }:
       </div>
       <DeclareArea connId={connId} schema={schema} areas={declared} onSaved={savedAreas} open={declaring} onOpenChange={setDeclaring} />
       <p className="aug-fs-sm" style={{ ...MUTED, margin: "0 0 10px" }}>
-        The areas a business like this one is read by, in the order it reads them. An area is covered by an approved
-        metric whose figures move{c.open_patterns ? `; ${countNoun(c.open_patterns, "pattern")} of the knowledge base no metric computes yet` : ""}.
-        {reading ? " Reading the approved metrics' figures…" : ""}
+        Coverage requires an approved metric with changing values.
+        {coverage.areas.some(a => a.state === "no_data") && (
+          <Button variant="ghost" size="xs" aria-pressed={showEmpty} onClick={() => setShowEmpty(v => !v)}>
+            {showEmpty ? "Hide areas without data" : `Show ${coverage.areas.filter(a => a.state === "no_data").length} areas without data`}
+          </Button>
+        )}
       </p>
       <SuggestedAreas connId={connId} schema={schema} areas={declared} onSaved={savedAreas} />
       <div style={{ overflowX: "auto" }}>
@@ -183,7 +187,7 @@ export function CoverageCard({ connId, schema, rows, onAdopted, onFiguresRead }:
           <div className="aug-fs-xs" style={{ ...GRID, ...MUTED, padding: "0 6px 6px" }}>
             <span>Area</span><span>Data</span><span>Metrics</span><span>Proposals</span><span />
           </div>
-          {coverage.areas.map(a => {
+          {coverage.areas.filter(a => showEmpty || a.state !== "no_data").map(a => {
             const isOpen = open === a.id;
             const working = a.metrics.filter(m => m.status === "approved" && m.moves?.ok === true).length;
             const state = STATE[a.state];

@@ -2861,6 +2861,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/automations/schedule-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Schedule
+         * @description Next five trigger instants. Does not create a job, run a step or contact a destination.
+         */
+        post: operations["preview_schedule_automations_schedule_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/automations/tools": {
         parameters: {
             query?: never;
@@ -3764,6 +3784,40 @@ export interface paths {
         /** Put Canvas Instructions */
         put: operations["put_canvas_instructions_canvases__canvas_id__instructions_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/canvases/{canvas_id}/quick-reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Canvas Quick Reads */
+        get: operations["canvas_quick_reads_canvases__canvas_id__quick_reads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/canvases/{canvas_id}/quick-reads/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Canvas Quick Read */
+        post: operations["run_canvas_quick_read_canvases__canvas_id__quick_reads_run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -21708,6 +21762,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/traces/{trace_id}/baselines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Trace Baseline */
+        post: operations["save_trace_baseline_traces__trace_id__baselines_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/traces/{trace_id}/evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trace Evaluations */
+        get: operations["trace_evaluations_traces__trace_id__evaluations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/traces/{trace_id}/evaluations/{baseline_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Trace Evaluation */
+        post: operations["run_trace_evaluation_traces__trace_id__evaluations__baseline_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/traces/{trace_id}/feedback": {
         parameters: {
             query?: never;
@@ -22658,6 +22763,33 @@ export interface components {
              */
             source: string;
         };
+        /** Baseline */
+        Baseline: {
+            /** Created At */
+            created_at: string;
+            /** Id */
+            id: string;
+            settings: components["schemas"]["BaselineSettings"];
+            source: components["schemas"]["Observation"];
+            /** Version */
+            version: number;
+        };
+        /** BaselineSettings */
+        BaselineSettings: {
+            /**
+             * Match Tools
+             * @default true
+             */
+            match_tools: boolean;
+            /** Max Ms */
+            max_ms?: number | null;
+            /** Max Tokens */
+            max_tokens?: number | null;
+            /** Name */
+            name: string;
+            /** Previous Id */
+            previous_id?: string | null;
+        };
         /** BenchmarkCaseIn */
         BenchmarkCaseIn: {
             /**
@@ -23270,6 +23402,20 @@ export interface components {
              */
             surface: string;
         };
+        /** Check */
+        Check: {
+            /** Actual */
+            actual: string;
+            /** Expected */
+            expected: string;
+            /** Label */
+            label: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "passed" | "failed" | "unknown";
+        };
         /** ClaimIn */
         ClaimIn: {
             about?: components["schemas"]["AboutIn"];
@@ -23418,6 +23564,27 @@ export interface components {
         CommentRequest: {
             /** Text */
             text: string;
+        };
+        /** Comparison */
+        Comparison: {
+            /** Baseline Id */
+            baseline_id: string;
+            candidate: components["schemas"]["Observation"];
+            /** Checks */
+            checks: components["schemas"]["Check"][];
+            /** Created At */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "passed" | "failed" | "unknown";
+            /** Version */
+            version: number;
         };
         /**
          * Condition
@@ -24555,6 +24722,14 @@ export interface components {
             connection_id: string;
             /** Schema */
             schema?: string | null;
+        };
+        /** EvaluationView */
+        EvaluationView: {
+            /** Baselines */
+            baselines: components["schemas"]["Baseline"][];
+            current: components["schemas"]["Observation"];
+            /** History */
+            history: components["schemas"]["Comparison"][];
         };
         /** EvidenceFeedbackRequest */
         EvidenceFeedbackRequest: {
@@ -26113,6 +26288,26 @@ export interface components {
              */
             unit: string;
         };
+        /** Observation */
+        Observation: {
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Errors */
+            errors: number;
+            /** Incomplete */
+            incomplete: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "passed" | "failed" | "unknown";
+            /** Tokens */
+            tokens: number | null;
+            /** Tools */
+            tools: string[];
+            /** Trace Id */
+            trace_id: string;
+        };
         /** OffRequest */
         OffRequest: {
             /**
@@ -27064,6 +27259,11 @@ export interface components {
             /** Rhythm */
             rhythm: string;
         };
+        /** QuickRead */
+        QuickRead: {
+            /** Choice Id */
+            choice_id: string;
+        };
         /** ReaderIn */
         ReaderIn: {
             /** Check Ids */
@@ -27358,6 +27558,21 @@ export interface components {
             unit: string;
             /** Varied */
             varied?: string[];
+        };
+        /** SchedulePreview */
+        SchedulePreview: {
+            /** Instants */
+            instants: string[];
+        };
+        /** SchedulePreviewRequest */
+        SchedulePreviewRequest: {
+            /** Expression */
+            expression: string;
+            /**
+             * Timezone
+             * @default UTC
+             */
+            timezone: string;
         };
         /**
          * ServerRequest
@@ -35329,6 +35544,39 @@ export interface operations {
             };
         };
     };
+    preview_schedule_automations_schedule_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchedulePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     exposed_tools_automations_tools_get: {
         parameters: {
             query?: {
@@ -37047,6 +37295,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CanvasInstructionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    canvas_quick_reads_canvases__canvas_id__quick_reads_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                canvas_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_canvas_quick_read_canvases__canvas_id__quick_reads_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                canvas_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuickRead"];
             };
         };
         responses: {
@@ -39368,7 +39682,9 @@ export interface operations {
     };
     connection_schema_rich_connections__conn_id__schema_rich_get: {
         parameters: {
-            query?: never;
+            query?: {
+                schema_name?: string | null;
+            };
             header?: never;
             path: {
                 conn_id: string;
@@ -67750,6 +68066,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_trace_baseline_traces__trace_id__baselines_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BaselineSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Baseline"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trace_evaluations_traces__trace_id__evaluations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_trace_evaluation_traces__trace_id__evaluations__baseline_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trace_id: string;
+                baseline_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
                 };
             };
             /** @description Validation Error */

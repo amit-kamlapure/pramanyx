@@ -62,16 +62,23 @@ def recent_figures(m: Any, run_sql: Callable[[str], tuple], dialect: str,
 
     if not mt.declared(m):
         return None, [], "its dates are not set"
-    _first, last = data_span(m, run_sql, dialect)
+    first, last = data_span(m, run_sql, dialect)
     if last is None:
         return None, [], "the last day of its data could not be read"
-    windows = complete_months(last + timedelta(days=1), months)
+    until = last + timedelta(days=1)
+    windows = complete_months(until, months)
+    # When the source starts after every complete window, those windows say
+    # nothing about its formula. Measure the actual span once. One observation
+    # cannot establish movement and an empty read must still fail.
+    partial = bool(first and windows and first >= windows[-1].end)
+    if partial:
+        windows = [mt.Window("observed", first, until, as_of=until)]
     rows, why = mt.run_measure(m, windows, run_sql, dialect=dialect)
     if why:
         return None, [], why
     got = {r["window"]: r for r in rows}
     return ([read_value(got.get(w.label)) for w in windows],
-            [w.start.strftime("%b %Y") for w in windows], "")
+            [w.start.strftime("%b %Y") + (" (partial)" if partial else "") for w in windows], "")
 
 
 def moves(figures: Optional[list], why: str = "") -> dict:
@@ -84,10 +91,12 @@ def moves(figures: Optional[list], why: str = "") -> dict:
         # filtered event_type = 'add_to_cart' where the data says 'cart', read NULL for every period, and wore
         # "measured". "Too few to say" is for a metric with a month or two of figures, not for one with none.
         return {"ok": False, "reason": NO_FIGURES,
-                "why": (f"it has no figure in any of the last {len(figures)} months of its own data — its formula "
-                        "counts no rows (a filter on a value the data does not hold, or a column that is always "
-                        "empty), so no period can be measured")}
+                "why": ("the available period has no measurable rows. Check the filter and date column"
+                        if len(figures) == 1 else
+                        f"none of the last {len(figures)} complete months has a figure. Check the filter and date column")}
     if len(have) < MIN_MONTHS:
+        if len(figures) == 1:
+            return {"ok": None, "why": "only one period has data. Movement needs at least three monthly figures"}
         return {"ok": None, "why": f"only {len(have)} of the last {len(figures)} months have a figure — too few to say "
                                    "whether it moves"}
     if all(_same(v, have[0]) for v in have):
@@ -284,7 +293,8 @@ _TTL = 3600.0
 
 
 def _key(m: Any, connection_id: str) -> tuple:
-    return (connection_id, getattr(m, "name", ""), int(getattr(m, "version", 0) or 0), str(getattr(m, "sql", "") or ""),
+    from pramanyx.db.connection import result_cache_tenancy
+    return (connection_id, result_cache_tenancy(), getattr(m, "schema_name", ""), getattr(m, "name", ""), int(getattr(m, "version", 0) or 0), str(getattr(m, "sql", "") or ""),
             str(getattr(m, "time_column", "") or ""), str(getattr(m, "time_kind", "") or ""))
 
 
@@ -303,7 +313,7 @@ def check(m: Any, connection_id: str, *, run_sql: Optional[Callable[[str], tuple
     if run_sql is None:
         from pramanyx.knowledge import period_brief
         try:
-            with period_brief.connection_runner(connection_id) as (run, dia):
+            with period_brief.connection_runner(connection_id, cached=False, schema_name=schema) as (run, dia):
                 return check(m, connection_id, run_sql=run, dialect=dia, schema_name=schema)
         except Exception as exc:  # noqa: BLE001 — not known is said, never taken for a pass
             from pramanyx.kernel.errors import tolerate

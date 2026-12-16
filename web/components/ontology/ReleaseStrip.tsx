@@ -75,7 +75,7 @@ function ChangeRow({ change, busy, onDiscard }: {
         <Button variant="ghost" size="xs" disabled={busy} onClick={onDiscard}>Discard</Button>
       </div>
       <ul style={{ margin: "4px 0 0", padding: 0 }}>
-        {change.reasons.filter(r => r.class !== "SAFE" || change.class === "SAFE").map((r, i) => (
+        {change.reasons.filter(r => r.class !== "SAFE" || (change.class === "SAFE" && r.why !== `it is ${change.change}`)).map((r, i) => (
           <li key={`${change.element}-reason-${i}`} className="aug-fs-sm"
             style={{ listStyle: "none", color: r.class === "ERR" ? "var(--red5)" : "var(--t2)" }}>
             {r.why}
@@ -172,8 +172,8 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   // The release as a chip in the ontology's bar (the approved mockup, 2026-10-10): which one everyone reads, and — in
   // amber, because a person publishes — how many changes wait. The chip opens the changes, with Publish and Discard.
   const readsWords = changes.length === 0
-    ? `Everyone reads ${reads}${published?.at && published.number > 1 ? `, published ${formatTimestamp(published.at, "short")}` : ""}.`
-    : `${countNoun(changes.length, "change")} waiting to be published — the agent, the Briefing and automations still read ${reads}.`;
+    ? `Live · ${reads}${published?.at && published.number > 1 ? `, published ${formatTimestamp(published.at, "short")}` : ""}.`
+    : `${countNoun(changes.length, "change")} pending · ${reads} is live.`;
   const name = published ? `Release ${published.number}${published.at ? ` · ${dayMonth(published.at)}` : ""}` : "No release yet";
   return (
     <>
@@ -239,13 +239,16 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
           )}
           {state.releases.length > 0 && <details open={!changes.length} style={{ marginTop: 8 }}>
             <summary>Release history</summary>
-            {state.releases.map(r => <div key={r.id} style={{ borderTop: RULE, padding: "8px 0", overflowWrap: "anywhere" }}>
-              <strong>Release {r.number}</strong> · {formatTimestamp(r.at, "short")} {r.by && ` · ${r.by}`}
+            {state.releases.map((r, i) => <details key={r.id} open={i === 0} style={{ borderTop: RULE, padding: "7px 0", overflowWrap: "anywhere" }}>
+              <summary style={{ cursor: "pointer", color: "var(--t2)" }}>
+                <strong>Release {r.number}</strong> · {formatTimestamp(r.at, "short")} {r.by && ` · ${r.by}`}
+                {r.changes?.length ? ` · ${countNoun(r.changes.length, "change")}` : ""}
+              </summary>
               {r.changes?.length ? r.changes.map(c => <div key={c.element} className="aug-fs-sm">
                 {c.target_id || c.element} · {c.change}
                 {c.join_check && <JoinEvidence check={c.join_check} />}
               </div>) : <div>{r.note}</div>}
-            </div>)}
+            </details>)}
           </details>}
         </section>
       )}

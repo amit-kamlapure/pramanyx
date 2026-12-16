@@ -45,13 +45,13 @@ export interface RichSchemaResult {
  * Passing null/empty disables the query rather than fetching nothing — a component
  * rendering before its connection resolves should not issue a request.
  */
-export function useRichSchema(connId: string | null | undefined): RichSchemaResult {
+export function useRichSchema(connId: string | null | undefined, schemaName?: string | null): RichSchemaResult {
   const qc = useQueryClient();
   const enabled = !!connId;
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: richSchemaKey(connId),
-    queryFn: () => getSchemaRich(connId as string),
+    queryKey: schemaName ? [...richSchemaKey(connId), schemaName] : richSchemaKey(connId),
+    queryFn: () => schemaName ? getSchemaRich(connId as string, schemaName) : getSchemaRich(connId as string),
     enabled,
   });
 

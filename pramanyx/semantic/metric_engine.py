@@ -418,7 +418,7 @@ def unit_of(metric: Any, resolve: Optional[Callable[[str], Any]] = None) -> tupl
 
 
 @contextmanager
-def runner(connection_id: str, schema_name: Optional[str], graph: Any) -> Iterator[Callable[..., tuple]]:
+def runner(connection_id: str, schema_name: Optional[str], graph: Any, *, snapshot: dict | None = None) -> Iterator[Callable[..., tuple]]:
     """``run(metric, resolve=…, **ask) -> (Compiled, columns, rows)`` over the connection, through the object door as
     `POST /objects/query` reads: the accepted edits read as properties, row policies applied by the compiler, the guard
     battery on the statement."""
@@ -439,8 +439,13 @@ def runner(connection_id: str, schema_name: Optional[str], graph: Any) -> Iterat
                                     resolve=resolve, overlay=overlay, **ask)
         else:
             compiled = compile_metric(metric, graph, dialect=dialect, resolve=resolve, overlay=overlay, **ask)
-        with object_door():
+        from pramanyx.db.metric_snapshot import pin
+        from contextlib import nullcontext
+        capture = pin(compiled.semantic_plan) if snapshot is not None else nullcontext()
+        with object_door(), capture as evidence:
             result = execute_guarded(db, compiled.sql, query_id="metrics.query")
+        if snapshot is not None and evidence:
+            snapshot.update(evidence)
         if result.error:
             raise RuntimeError(result.error)
         if compiled.semantic_plan and not compiled.semantic_plan.matches(result):

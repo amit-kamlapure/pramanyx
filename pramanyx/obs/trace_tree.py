@@ -32,7 +32,7 @@ What a laid-out node carries beyond the raw row:
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Iterable, Optional
 
 #: Event kinds that are model calls. They carry duration and usage but no span id.
@@ -119,6 +119,17 @@ def build_timeline(events: Iterable[dict]) -> dict:
 
     t0 = next((_parse(r.get("at")) for r in rows if _parse(r.get("at"))), None)
 
+    # Model calls are logged at completion. A trace consisting only of calls
+    # can start before its first ledger timestamp.
+    def start_at(row: dict) -> Optional[datetime]:
+        recorded = _parse(row.get("at"))
+        if recorded and row.get("kind") in _MODEL_KINDS and row.get("duration_ms") is not None:
+            return recorded - timedelta(milliseconds=max(0, float(row["duration_ms"])))
+        return recorded
+
+    if t0 and rows[0].get("kind") != "user_request":
+        t0 = min((at for row in rows if (at := start_at(row)) is not None), default=t0)
+
     by_span: dict[str, dict] = {}
     nodes: list[dict] = []
 
@@ -132,7 +143,8 @@ def build_timeline(events: Iterable[dict]) -> dict:
             node["ok"] = r.get("ok")
             node["error_class"] = r.get("error_class")
             node["row_count"] = r.get("row_count")
-            node["duration_ms"] = r.get("duration_ms") or node.get("duration_ms")
+            if r.get("duration_ms") is not None:
+                node["duration_ms"] = r["duration_ms"]
             node["ended_at"] = r.get("at")
             if node.get("usage") is None:
                 node["usage"] = _usage(r)
@@ -140,7 +152,13 @@ def build_timeline(events: Iterable[dict]) -> dict:
                 node["delegation"] = _delegation(r)
             continue
 
-        at = _parse(r.get("at"))
+        at = start_at(r)
+        if at and t0 and at < t0:
+            at = t0
+        # A final response reports elapsed time for the whole request. It is
+        # an endpoint, never an additional interval of work after that request.
+        frame = kind in _FRAME_KINDS
+        model = kind in _MODEL_KINDS
         node = {
             "id": sid or f"seq-{r.get('seq')}",
             "seq": r.get("seq"),
@@ -149,10 +167,10 @@ def build_timeline(events: Iterable[dict]) -> dict:
             "name": r.get("name") or kind,
             "event_kind": kind,
             "kind": _node_kind(r),
-            "at": r.get("at"),
-            "ended_at": None,
+            "at": at.isoformat() if model and at else r.get("at"),
+            "ended_at": r.get("at") if model else None,
             "offset_ms": _ms_between(t0, at) if t0 else None,
-            "duration_ms": r.get("duration_ms"),
+            "duration_ms": None if frame else r.get("duration_ms"),
             "ok": r.get("ok"),
             "error_class": r.get("error_class"),
             "row_count": r.get("row_count"),
@@ -202,7 +220,7 @@ def build_timeline(events: Iterable[dict]) -> dict:
     concurrent = 0
     running_end: Optional[float] = None
     for start, end in spans_iv:
-        if running_end is not None and start < running_end - 1e-6:
+        if end > start and running_end is not None and start < running_end - 1e-6:
             concurrent += 1
         running_end = max(running_end or 0.0, end)
         if merged and start <= merged[-1][1]:
@@ -229,7 +247,7 @@ def build_timeline(events: Iterable[dict]) -> dict:
 
     return {
         "nodes": nodes,
-        "started_at": rows[0].get("at"),
+        "started_at": t0.isoformat() if t0 and t0 != _parse(rows[0].get("at")) else rows[0].get("at"),
         "total_ms": round(max(ends), 3) if ends else None,
         "span_count": len(nodes),
         "model_calls": sum(1 for n in nodes if n["kind"] == "model"),

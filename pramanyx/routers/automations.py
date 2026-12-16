@@ -76,7 +76,7 @@ class CreateAutomationRequest(BaseModel):
     #: (SP-7's rule, which the inbox's accepted draft already follows). A new cron has no previous run to be due
     #: since, so the heartbeat fires it on its next tick: "every Monday at nine", asked for on a Wednesday, ran that
     #: Wednesday. The door that makes a schedule from a person's words (the coworker's `schedule`) sends this; the canvas,
-    #: where a person presses Create and may want the run that proves it, does not. Read on create only.
+    #: like other scheduling surfaces, can opt in. Read on create only.
     start_at_first_run: bool = False
 
 
@@ -106,6 +106,43 @@ class PauseRequest(BaseModel):
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
+
+class SchedulePreviewRequest(BaseModel):
+    expression: str = Field(min_length=1, max_length=1024)
+    timezone: str = Field(default="UTC", max_length=80)
+
+
+class SchedulePreview(BaseModel):
+    instants: list[str]
+
+
+@router.post("/automations/schedule-preview")
+def preview_schedule(body: SchedulePreviewRequest) -> SchedulePreview:
+    """Next five trigger instants. Does not create a job, run a step or contact a destination."""
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    from pramanyx.automations.engine import cron_trigger
+
+    cursor = datetime.now(timezone.utc)
+    instants = []
+    try:
+        clock = body.timezone or "UTC"
+        ZoneInfo(clock)
+        trigger = cron_trigger(body.expression.strip(), clock)
+        for _ in range(5):
+            next_run = trigger.get_next_fire_time(None, cursor)
+            if next_run is None:
+                break
+            utc = next_run.astimezone(timezone.utc)
+            if utc < cursor:
+                raise ValueError("Non-advancing trigger")
+            instants.append(utc.isoformat())
+            cursor = utc + timedelta(microseconds=1)
+    except (ValueError, KeyError, OverflowError, TypeError):
+        raise HTTPException(422, "Check the schedule expression and time zone.") from None
+    return SchedulePreview(instants=instants)
+
 
 @router.get("/automations/vocabulary")
 def vocabulary():

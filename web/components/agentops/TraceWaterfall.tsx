@@ -89,8 +89,7 @@ export function TraceWaterfall({ timeline, onSelect }: {
         <Stat label="wall" value={ms(timeline.wall_ms)} />
         <Stat label="working" value={ms(timeline.busy_ms)}
               note={busyShare != null ? `${Math.round(busyShare * 100)}% of wall` : undefined} />
-        <Stat label="waiting" value={ms(timeline.idle_ms)}
-              note={timeline.concurrent_nodes > 0 ? "union, not a sum of gaps" : undefined} />
+        <Stat label="unattributed" value={ms(timeline.idle_ms)} />
         <Stat label="nodes" value={formatCount(timeline.span_count)}
               note={`${formatCount(timeline.model_calls)} model calls`} />
         {timeline.usage?.total_tokens != null && (
@@ -103,10 +102,7 @@ export function TraceWaterfall({ timeline, onSelect }: {
       {timeline.concurrent_nodes > 0 && (
         <div className="aug-fs-xs"
              style={{ color: "var(--t3)", padding: "0 2px 10px", lineHeight: 1.5 }}>
-          {formatCount(timeline.concurrent_nodes)} of {formatCount(timeline.span_count)} nodes
-          start before the previous one ends — this run did work in parallel, so the gaps
-          between bars are not a sequential reading of where the time went. The waiting
-          figure above is the union of intervals and is the one to trust.
+          {formatCount(timeline.concurrent_nodes)} overlapping steps. Working time counts each interval once.
         </div>
       )}
 

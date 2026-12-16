@@ -52,6 +52,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 interface ChatBody {
+  expected_api?: string;
   question?: string;
   messages?: PramanyxUIMessage[];
   connection_id?: string;
@@ -305,6 +306,18 @@ async function recoverAfterDrop(
 
 export async function POST(req: Request): Promise<Response> {
   const body = (await req.json()) as ChatBody;
+  // A runtime override is a consistency check only. Never route requests or
+  // server credentials to a client-supplied address.
+  const address = (value: string) => {
+    try {
+      const url = new URL(value);
+      if (url.hostname === "localhost") url.hostname = "127.0.0.1";
+      return url.href.replace(/\/+$/, "");
+    } catch { return ""; }
+  };
+  if (body.expected_api && (!address(body.expected_api) || address(body.expected_api) !== address(backendBase()))) {
+    return new Response("Ask and the workspace use different backends. Check Settings → System → Backend.", { status: 409 });
+  }
   const { url, payload } = upstreamRequest(body);
 
   const upstream = await fetch(url, {

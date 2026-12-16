@@ -22,6 +22,8 @@
  */
 
 import React from "react";
+import { getApiBase } from "@/lib/config";
+import type { components } from "@/lib/api.gen";
 
 import { Button } from "@/components/ui/button";
 import { inputStyle } from "@/components/automations/AutomationRows";
@@ -111,7 +113,7 @@ export function parseCron(cron: string): ScheduleShape {
   if (!ok(mi, 59) || !ok(hi, 23) || mon !== "*") return base;
   const time = `${two(hi)}:${two(mi)}`;
   if (dom === "*" && dow === "*") return { ...base, occurrence: "daily", time };
-  if (dom === "*" && /^\d(,\d)*$/.test(dow.replace(/7/g, "0"))) {
+  if (dom === "*" && /^[0-7](,[0-7])*$/.test(dow)) {
     const days = [...new Set(dow.split(",").map(d => Number(d) % 7))].sort();
     if (days.every(d => d >= 0 && d <= 6)) {
       return { ...base, occurrence: "weekly", time, weekdays: days };
@@ -153,7 +155,7 @@ export function cronWords(cron: string, tz = ""): string {
       const on = s.unit === "weeks" ? ` on ${dayWords(s.date).split(" ")[0]}` : "";
       return `${every}${on} at ${s.time} ${clock}${s.every > 1 ? since : ""}`;
     }
-    case "hourly": return `Every hour at minute ${s.minute}`;
+    case "hourly": return `Every hour at minute ${s.minute} ${clock}`;
     case "daily": return `Every day at ${s.time} ${clock}`;
     case "weekly": {
       const days = s.weekdays.map(d => DAY_WORDS[d]).join(", ");
@@ -161,6 +163,10 @@ export function cronWords(cron: string, tz = ""): string {
     }
     case "monthly": return `Monthly on day ${s.dayOfMonth} at ${s.time} ${clock}`;
     default:
+      if (/^([0-5]?\d) ([01]?\d|2[0-3]) \* \* 1-5$/.test(cron.trim())) {
+        const [minutes, hours] = cron.trim().split(" ");
+        return `Weekdays at ${hours.padStart(2, "0")}:${minutes.padStart(2, "0")} ${clock}`;
+      }
       if (isRecurrence(cron)) return `On the recurrence ${cron.trim().split(/\s*\n\s*/)[1] ?? cron.trim()} (${clock})`;
       return cron ? `On the cron schedule ${cron} (${clock})` : "";
   }
@@ -174,9 +180,63 @@ function dayWords(date: string): string {
 }
 
 /** A day from now, as "YYYY-MM-DD" — module scope, because reading the clock inside a component is impure. */
-function dayFromNow(days: number): string {
-  const t = new Date(Date.now() + days * 86_400_000);
-  return `${t.getUTCFullYear()}-${two(t.getUTCMonth() + 1)}-${two(t.getUTCDate())}`;
+function dayFromNow(days: number, clock: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: clock, day: "2-digit", month: "2-digit", year: "numeric",
+  }).formatToParts(new Date());
+  const part = (type: string) => Number(parts.find(p => p.type === type)?.value);
+  return new Date(Date.UTC(part("year"), part("month") - 1, part("day") + days)).toISOString().slice(0, 10);
+}
+
+function TriggerPreview({ expression, clock }: { expression: string; clock: string }) {
+  const [times, setTimes] = React.useState<string[]>();
+  const [error, setError] = React.useState("");
+  const [loading, setLoading] = React.useState(false);
+  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const canonical = new Intl.DateTimeFormat("en", { timeZone: clock }).resolvedOptions().timeZone;
+  const other = local === canonical ? "UTC" : local;
+  function format(at: string, zone: string) {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric",
+      month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset" }).format(new Date(at));
+  }
+  async function preview() {
+    setLoading(true);
+    setError("");
+    setTimes(undefined);
+    try {
+      const res = await fetch(getApiBase() + "/automations/schedule-preview", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expression, timezone: clock }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(typeof data?.detail === "string" ? data.detail : "Could not preview schedule.");
+      const schedule: components["schemas"]["SchedulePreview"] = data;
+      setTimes(schedule.instants);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not preview schedule.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <div className="aug-fs-sm">
+      <Button variant="outline" size="xs" type="button" disabled={!expression.trim() || loading} onClick={preview}>
+        {loading ? "Checking…" : "Preview next triggers"}
+      </Button>
+      {error && <p role="alert" style={{ color: "var(--red4)" }}>{error}</p>}
+      {times && <div role="status" style={{ marginTop: 8 }}>
+        {!times.length ? <p style={{ color: "var(--amb4)" }}>No future triggers. Check the dates.</p> : <>
+          <table style={{ textAlign: "left", width: "100%", fontVariantNumeric: "tabular-nums" }}>
+            <thead><tr><th>{clock}</th>{clock !== other && <th>{other}</th>}</tr></thead>
+            <tbody>{times.map(at => <tr key={at}>
+              <td>{format(at, clock)}</td>{clock !== other && <td>{format(at, other)}</td>}
+            </tr>)}</tbody>
+          </table>
+          <span className="aug-fs-xs" style={{ color: "var(--t2)" }}>Trigger times only. Other conditions can prevent a run.</span>
+        </>}
+      </div>}
+    </div>
+  );
 }
 
 /** The next fire, computed only for the shapes whose next fire is trivial arithmetic —
@@ -243,6 +303,19 @@ function DayChips({ value, onChange }: { value: number[]; onChange: (d: number[]
   );
 }
 
+export function ScheduleClock({ value, onChange }: { value: string; onChange: (zone: string) => void }) {
+  const zones = React.useMemo(() => Array.from(new Set(["UTC", Intl.DateTimeFormat().resolvedOptions().timeZone,
+    value || "UTC", "Asia/Kolkata", ...(Intl.supportedValuesOf?.("timeZone") ?? [])])), [value]);
+  return (
+    <label className="aug-fs-sm" style={{ display: "grid", gap: 4, marginBottom: 10 }}>
+      Schedule time zone
+      <SelectField aria-label="Schedule time zone" value={value || "UTC"} onChange={event => onChange(event.target.value)}>
+        {zones.map(zone => <option key={zone} value={zone}>{zone}</option>)}
+      </SelectField>
+    </label>
+  );
+}
+
 export function ScheduleEditor({ cron, onCron, timezone = "" }: {
   cron: string;
   onCron: (cron: string) => void;
@@ -250,19 +323,14 @@ export function ScheduleEditor({ cron, onCron, timezone = "" }: {
    *  only: the editor labels honestly and leaves DST arithmetic to the server. */
   timezone?: string;
 }) {
-  const s = parseCron(cron);
-  // A fresh schedule trigger arrives with no expression at all. Seed the default the
-  // rest of the platform already uses (daily at 09:00 UTC) so the editor never shows
-  // controls describing a schedule that is not there.
+  const [custom, setCustom] = React.useState(false);
+  const parsed = parseCron(cron);
+  const s = custom ? { ...parsed, occurrence: "custom" as const } : parsed;
   React.useEffect(() => {
-    if (!cron.trim()) onCron("0 9 * * *");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cron]);
+    if (!custom && !cron.trim()) onCron("0 9 * * *");
+  }, [custom, cron, onCron]);
 
   const put = (patch: Partial<ScheduleShape>) => onCron(toCron({ ...s, ...patch }));
-  // The next-run guess is EXACT arithmetic only — a zoned cron crosses DST, which is
-  // the server's trigger to compute, so a non-UTC chain states no client guess.
-  const next = timezone && timezone !== "UTC" ? null : nextFireUtc(cron);
   const clock = timezone || "UTC";
 
   return (
@@ -273,10 +341,11 @@ export function ScheduleEditor({ cron, onCron, timezone = "" }: {
           <SelectField value={s.occurrence} aria-label="How often"
             onChange={e => {
               const occurrence = e.target.value as Occurrence;
-              if (occurrence === "custom") onCron(s.cron || toCron(s));
+              setCustom(occurrence === "custom");
+              if (occurrence === "custom") return;
               // Once is tomorrow until a day is chosen; Every N starts today. Both keep the time already set.
-              else if (occurrence === "once") put({ occurrence, date: s.date || dayFromNow(1) });
-              else if (occurrence === "every") put({ occurrence, date: s.date || dayFromNow(0) });
+              else if (occurrence === "once") put({ occurrence, date: s.date || dayFromNow(1, clock) });
+              else if (occurrence === "every") put({ occurrence, date: s.date || dayFromNow(0, clock) });
               else put({ occurrence });
             }}
             style={inputStyle}>
@@ -372,14 +441,10 @@ export function ScheduleEditor({ cron, onCron, timezone = "" }: {
         </div>
       )}
 
-      {/* The schedule read back in words — what a person can check at a glance, with
-          the clock named. The next run is stated only when its arithmetic is exact. */}
-      <div className="aug-fs-xs" style={{ color: "var(--t3)", lineHeight: 1.5 }}>
+      {s.occurrence !== "custom" && <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
         {cronWords(cron, timezone)}
-        {next && (
-          <> · next run {`${DAY_WORDS[next.getUTCDay()]} ${next.getUTCDate()} ${MONTH_WORDS[next.getUTCMonth()]}, ${two(next.getUTCHours())}:${two(next.getUTCMinutes())} UTC`}</>
-        )}
-      </div>
+      </div>}
+      <TriggerPreview key={JSON.stringify([clock, cron])} clock={clock} expression={cron} />
     </div>
   );
 }

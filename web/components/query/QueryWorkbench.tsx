@@ -46,7 +46,7 @@ import { getCatalogTree, listSavedQueries, type CatalogTree, type Canvas, type C
 import { toast } from "@/components/ui/toast";
 import { useRichSchema } from "@/lib/schema-context";
 import { SelectField } from "@/components/ui/select";
-import { Segmented } from "@/components/ui/segmented";
+
 import { Chip } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -55,11 +55,6 @@ import { ToolsMenu } from "@/components/catalog/CatalogTools";
 import { sharedTools as workbenchTools, tableStarter } from "@/lib/query/workbench";
 
 export type QueryMode = "visual" | "sql";
-
-const MODES: Array<{ value: QueryMode; label: string; title: string }> = [
-  { value: "visual", label: "Visual", title: "Compose a query without writing SQL" },
-  { value: "sql",    label: "SQL",    title: "Write SQL with completion and guards" },
-];
 
 /** Read/write `?mode=` without a router round-trip — matches page.tsx's tab sync. */
 function modeFromUrl(): QueryMode | null {
@@ -509,11 +504,11 @@ function WorkbenchInner({
     },
   });
 
+  // Keep visual drafts and saved visual queries available without using tab space.
   const modeControl = (
-    <>
-      {/* A choice between two values, so it is segmented (INSTRUMENT §5) — not two buttons. */}
-      <Segmented label="Query mode" value={mode} onChange={chooseMode} options={MODES} />
-    </>
+    <Button variant="ghost" size="xs" onClick={() => chooseMode(mode === "sql" ? "visual" : "sql")}>
+      {mode === "sql" ? "Visual builder" : "Back to SQL"}
+    </Button>
   );
   const connControl = (
     <SelectField bespoke
@@ -564,10 +559,10 @@ function WorkbenchInner({
   const sharedControls = (
     <>
       {stateChip}
-      {modeControl}
+      {(mode === "visual" || !somethingOpen) && modeControl}
       {mode === "visual" && connControl}
       {savedControl}
-      {shareControl}
+      {activeSaved && shareControl}
     </>
   );
   const inShell = useInShell();
@@ -617,7 +612,7 @@ function WorkbenchInner({
         left={
       <ResizableSplit
         storageKey="workbench.catalog"
-        initial={280}
+        initial={238}
         min={200}
         max={560}
         collapsed={!showCatalog}
@@ -662,7 +657,7 @@ function WorkbenchInner({
                 shown={mode === "sql"}
                 onTitle={setSqlTitle}
                 catalogOpen={showCatalog}
-                sharedTools={shared}
+                sharedTools={[...shared, { label: "Visual builder", apart: true, onSelect: () => chooseMode("visual") }]}
                 connectionName={(connections ?? []).find(c => c.id === connId)?.name}
                 saved={savedList}
                 onOpenSaved={openFromStart}

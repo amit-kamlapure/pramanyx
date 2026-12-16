@@ -29,6 +29,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { ScheduleClock } from "@/components/automations/ScheduleEditor";
 import { FormDialog } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icon";
 import { WhatGetsPosted } from "@/components/automations/WhatGetsPosted";
@@ -43,6 +44,7 @@ import {
 
 /** A pending draft, and whether it differs from what is stored. */
 export interface Draft {
+  timezone?: string;
   conditions: AutoCondition[];
   effects: AutoEffect[];
 }
@@ -78,6 +80,7 @@ export function sameDraft(a: Draft, b: Draft): boolean {
 export function updatePayload(a: Automation, draft: Draft, description?: string): NewAutomation {
   return {
     conn_id: a.conn_id,
+    ...(draft.timezone !== undefined ? { timezone: draft.timezone } : {}),
     name: a.name,
     // What the automation is for, as the person last wrote it in the strip; untouched, the stored one (2026-12-15:
     // a description said "post to #aughor_canvas" after its channel was renamed, and nothing in the app could edit it).
@@ -106,7 +109,8 @@ export interface DraftKeeps { timezone?: string; agent_id?: string }
 export function createPayload(connId: string, name: string, draft: Draft,
                               keeps: DraftKeeps = {}, description = ""): NewAutomation {
   return {
-    ...(keeps.timezone ? { timezone: keeps.timezone } : {}),
+    timezone: draft.timezone ?? keeps.timezone ?? "UTC",
+    start_at_first_run: true,
     ...(keeps.agent_id ? { agent_id: keeps.agent_id } : {}),
     conn_id: connId,
     name,
@@ -150,8 +154,10 @@ export function incompleteOf(draft: Draft): string[] {
  * and Dry run walks the same unsaved payload — `POST /automations/dry-run` has taken an
  * unsaved chain since B2, which is what made "try it before it exists" free here.
  */
-export function DesignControls({ automation, connId, name, description, onDescription, draft, keeps, onDraft, onSaved, onPreview }: {
+export function DesignControls({ automation, connId, createDisabled = false, onCreateDisabled, name, description, onDescription, draft, keeps, onDraft, onSaved, onPreview }: {
   automation: Automation | null;
+  createDisabled?: boolean;
+  onCreateDisabled?: (value: boolean) => void;
   /** Create mode: the connection the new automation belongs to. */
   connId: string;
   /** Create mode: what the draft carries besides its steps (its clock, its run-as agent). */
@@ -187,7 +193,7 @@ export function DesignControls({ automation, connId, name, description, onDescri
 
   const payload = (): NewAutomation =>
     automation ? updatePayload(automation, draft, description?.trim())
-               : createPayload(connId, name.trim() || "Untitled automation", draft, keeps, description ?? "");
+               : { ...createPayload(connId, name.trim() || "Untitled automation", draft, keeps, description ?? ""), enabled: !createDisabled };
 
   /** B2 — walk the DRAFT, dispatching nothing. The payload is exactly what Save would
    *  send — a second assembly here could preview a design the save does not make.
@@ -238,7 +244,10 @@ export function DesignControls({ automation, connId, name, description, onDescri
           {error || incomplete[0]}{!error && incomplete.length > 1 ? ` · +${incomplete.length - 1}` : ""}
         </span>
       )}
-      {dirty && !automation && null /* create mode is always "dirty"; no chip needed */}
+      {!automation && onCreateDisabled && <label className="aug-fs-xs" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <input type="checkbox" checked={createDisabled} onChange={e => onCreateDisabled(e.target.checked)} disabled={saving || previewing} />
+        Create disabled
+      </label>}
       {dirty && automation && (
         <span className="aug-fs-xs" style={{ color: "var(--amb4)" }}>unsaved</span>
       )}
@@ -259,7 +268,7 @@ export function DesignControls({ automation, connId, name, description, onDescri
           disabled={saving || previewing || incomplete.length > 0}
           title={incomplete.length ? incomplete.join(" · ") : undefined}
           onClick={save}>
-          {saving ? "Saving…" : automation ? "Save design" : "Create automation"}
+          {saving ? "Saving…" : automation ? "Save design" : createDisabled ? "Save disabled" : "Create automation"}
         </Button>
       )}
     </div>
@@ -322,6 +331,9 @@ export function StepInspector({ draft, onDraft, selection, logicLabel, onClose,
       <div>
         {selection === "__trigger" ? (
           <>
+            {draft.conditions.some(c => c.kind === "schedule") && (
+              <ScheduleClock value={timezone || "UTC"} onChange={zone => onDraft({ ...draft, timezone: zone })} />
+            )}
             {draft.conditions.map((c, i) => (
               <ConditionRow key={i} c={c} timezone={timezone} onChange={cc => setCond(i, cc)}
                 // The model requires at least one, so the last row has no remove

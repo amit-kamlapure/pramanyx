@@ -2094,7 +2094,7 @@ export default function Home() {
 
         {/* Content — beside the open Ask panel it keeps its width and moves left, scrolling sideways (`AskPushedPage`) */}
         <SchemaProvider connId={selectedConn}>
-          <AskPushedPage hidden={tab === "chat"}>
+          <AskPushedPage hidden={tab === "chat"} reflow={tab === "canvas-workspace"}>
           <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
             <PageHeader place={chrome.place} fallbackTitle={chrome.title} />
 

@@ -1049,8 +1049,9 @@ export interface RichSchema {
   warnings: SchemaWarning[];
 }
 
-export async function getSchemaRich(id: string): Promise<RichSchema> {
-  const res = await fetch(`${getApiBase()}/connections/${id}/schema/rich`);
+export async function getSchemaRich(id: string, schemaName?: string | null): Promise<RichSchema> {
+  const query = schemaName ? `?schema_name=${encodeURIComponent(schemaName)}` : "";
+  const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(id)}/schema/rich${query}`);
   if (!res.ok) throw new Error("Failed to fetch rich schema");
   return res.json();
 }
@@ -7577,6 +7578,7 @@ export async function getAutomationVersions(id: string): Promise<AutomationVersi
 }
 
 export type NewAutomation = {
+  start_at_first_run?: boolean;
   conn_id: string;
   name: string;
   description?: string;

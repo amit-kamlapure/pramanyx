@@ -40,6 +40,19 @@ Runs and Inbox. Schedules showed six zero-count filters. Evals offered “Answer
 several disabled Google actions before the shared app was configured. This review used synthetic data.
 Live model quality, third-party delivery, hosted failover and large warehouse performance remain unverified.
 
+### What changed in the December 16 UI walkthrough
+
+The walkthrough used the local, synthetic thelook dataset on Fixture DB. It covered a 1,079-pixel
+wide browser in dark mode. These checks describe the examples exercised, with no production traffic.
+
+| Workflow | Observed in the interface | Remaining evidence |
+|---|---|---|
+| Data Canvas and Ask | A new canvas retained only `thelook.order_items` after reload. Its verified rules counted 60 returned and 480 completed items out of 600. The approved return count, SQL Editor and a fresh automatic Ask question all gave 60. The two governed receipts had the same plan. | Confirm Coworker and scheduled agent receipts on the same fixture with distinct identities and policies. |
+| Explain the Difference | Both endpoints reproduced. Eight combinations of formula, predicate and source assigned +420 to the status filter and zero to the other factors. Swapping answers gave −420. | Exercise changed source data, schema evolution, retention expiry and distributed warehouse snapshots. Local capture remains bounded and restricted to eligible scalar reads. |
+| Metric publication | The editor inherited thelook, displayed its source tables and kept optional fields folded. A pending definition stayed out of Quick answers. A source whose rows all postdate the last complete month now uses its observed span for the empty-result check. One partial month leaves movement unknown. | Verify the refusal path for empty filters, constants, changed policies and stale concurrent edits across hosted tenants. |
+| SQL and schedules | Selection and cursor boundaries chose one SQL statement. Multiple statements and unbound parameters were blocked. Both demo schedules remained disabled after reload. The New York preview crossed the spring daylight saving change. | Verify real dispatch, overlap recovery and provider receipts on an authorized test destination. |
+| Agent Ops | Two baseline versions survived reload. Batch checks separated a matching release check from a publish action. The waterfall reported 548 ms elapsed for 546 ms of tool work. | Add reviewed answer expectations, retention controls and load measurements. This check scores execution metadata. |
+
 ### Simplify the product
 
 | Surface | Change to try next | How to decide |
@@ -53,21 +66,17 @@ Live model quality, third-party delivery, hosted failover and large warehouse pe
 
 ### Build the operational loop
 
-1. **Trace evaluations.** The trace viewer now checks recorded failures, unmatched tool calls, retries
-   and missing token totals locally. Extend the existing `AddToEvalSuite`, `evals/from_receipts.py`
-   and evaluator registry. From an event, save a redacted trace reference, a versioned expectation and
-   the reviewer. Offer assertions for required or forbidden tools, ordering by parent span, maximum
-   retries, deadlines, cost and approved data sources. Missing evidence yields unknown. Compare a
-   candidate with a baseline on frozen inputs, block external side effects during replay and link
-   every regression to its first differing step. Score consistency separately from correctness.
-   Require a reviewed expected result before calling a case an accuracy test.
+1. **Trace evaluations.** Agent Ops → Traces → Evaluate saves versioned expectations for tool order,
+   completion, elapsed time and tokens. It compares recorded traces individually or in a batch
+   without executing tools. Extend the existing evaluator registry with parent spans, forbidden tools,
+   maximum retries, cost and approved sources. Require a reviewed expected result for accuracy scoring.
 2. **Trace operations.** Index run summaries by organization, workspace, agent version, time and
    outcome. Keep raw payloads behind the existing reason-to-read check. Provide saved searches,
    a trace permalink, side-by-side waterfalls, retention controls and export with redaction.
    Make the scan window explicit. A search over the newest 4,000 events cannot establish an all-time
    failure rate. Test late events, partially recorded spans and concurrent children.
-3. **Scheduling.** Use Schedules as the single entry for creation and repair. Show owner, time zone,
-   next three occurrences, last delivery receipt and a test preview before enabling. Extend the current
+3. **Scheduling.** The editor and the schedule graph share a time zone and preview of up to five
+   occurrences. Both support saving disabled. Add owner and delivery receipts. Extend the current
    heartbeat and checkpoint engine with an occurrence key per tenant, schedule and intended UTC instant.
    Expose overlap and missed-run policies. Separate computation from delivery so retrying a refused post
    does not pay for the analysis again. Test clock changes, downtime and two schedulers claiming one tick.

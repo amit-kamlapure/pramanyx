@@ -41,7 +41,7 @@ import { ChromeToolbar, useInShell } from "@/components/shell/PageChrome";
 import { Textarea } from "@/components/ui/textarea";
 import { DefinitionView } from "@/components/definitions/DefinitionView";
 import { useFromAddress } from "@/lib/addressOnce";
-import { type RichSchema } from "@/lib/api";
+import { getCatalogTree, type CatalogEntry } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { countNoun, formatCount } from "@/lib/format";
 import { useRichSchema } from "@/lib/schema-context";
@@ -819,16 +819,17 @@ export function SemanticLayerPanel({ connectionId, connName, connections = [] }:
   // on Workspace's sixteen rows, and the scope's picker blank because its connection was no longer in the list.
   useEffect(() => { if (connectionId) setActiveConn(connectionId); }, [connectionId]);
 
-  // Fetch the rich schema for whichever connection is active in this panel.
-  const [schema, setSchema] = useState<RichSchema | null>(null);
-  const [schemaLoading, setSchemaLoading] = useState(false);
-  const { schema: sharedSchema, loading: sharedLoading } = useRichSchema(activeConn);
+  const [catalog, setCatalog] = useState<CatalogEntry>();
   useEffect(() => {
-    // Mirrors the shared per-connection cache into this panel's existing state, so every consumer below is untouched.
-    // The cancelled-flag dance is gone with the fetch that needed it — the cache owns request lifecycle now.
-    setSchema(sharedSchema);
-    setSchemaLoading(sharedLoading);
-  }, [activeConn, sharedSchema, sharedLoading]);
+    let current = true;
+    setCatalog(undefined);
+    if (activeConn) getCatalogTree().then(tree => {
+      if (current) setCatalog(tree.sections.flatMap(s => s.entries).find(e => e.conn_id === activeConn));
+    }).catch(() => { /* the connection's own schema remains available */ });
+    return () => { current = false; };
+  }, [activeConn]);
+  const canScope = catalog?.conn_id === activeConn && (catalog.conn_type === "duckdb" || catalog.conn_type === "postgres");
+  const { schema, loading: schemaLoading } = useRichSchema(activeConn, canScope && scopeSchema ? scopeSchema : undefined);
 
   // Reset table/schema scope whenever the connection changes
   useEffect(() => { setScopeSchema(""); setScopeTable(""); }, [activeConn]);
@@ -837,14 +838,14 @@ export function SemanticLayerPanel({ connectionId, connName, connections = [] }:
   // selectable.
   const { schemas, tables } = useMemo(() => {
     const names = (schema?.tables ?? []).map(t => t.name);
-    const schemaSet = new Set<string>();
+    const schemaSet = new Set<string>(canScope ? catalog?.schemas.map(s => s.name).filter(n => /^[a-zA-Z0-9_]+$/.test(n)) : []);
     for (const n of names) { if (n.includes(".")) schemaSet.add(n.split(".")[0]); }
     const sortedSchemas = [...schemaSet].sort();
     const filtered = scopeSchema
-      ? names.filter(n => n.startsWith(`${scopeSchema}.`))
+      ? names.filter(n => (canScope && !n.includes(".")) || n.startsWith(`${scopeSchema}.`))
       : names;
     return { schemas: sortedSchemas, tables: [...filtered].sort() };
-  }, [schema, scopeSchema]);
+  }, [schema, scopeSchema, catalog, canScope]);
 
   // Reset table selection if it falls outside the chosen schema
   useEffect(() => {
@@ -899,7 +900,7 @@ export function SemanticLayerPanel({ connectionId, connName, connections = [] }:
 
       {/* Content — keyed on activeConn so each tab reloads when the scope changes */}
       <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }} key={activeConn}>
-        {activeTab === "Metrics"     && <MetricsPanel connId={activeConn} schema={metricsSchema || undefined} datasets={schemas} focus={focusMetric} />}
+        {activeTab === "Metrics"     && <MetricsPanel connId={activeConn} schema={metricsSchema || undefined} datasets={schemas} canScope={canScope} focus={focusMetric} />}
         {activeTab === "Annotations" && <AnnotationsTab connId={activeConn} scopeTable={scopeTable} />}
         {activeTab === "Definitions" && <KnowledgeTab   connId={activeConn} openDef={openDef}
           onOpenDef={(term, area) => setOpenDef({ term, area })} onCloseDef={() => setOpenDef(null)} />}

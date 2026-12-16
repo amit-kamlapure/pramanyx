@@ -3005,7 +3005,7 @@ export interface AuthoringAsk {
 const ASK_TITLE: Record<AuthoringAsk["kind"], string> = { link: "New link", rule: "New rule", change: "Change an entity" };
 const ASK_SAYS: Record<AuthoringAsk["kind"], string> = {
   link: "Choose matching columns and preview the join before saving.",
-  rule: "A named set of one entity's rows, so that people and metrics mean the same rows by the same word.",
+  rule: "Define a reusable filter for an entity.",
   change: "Its name, the sentence that says what it is, its key and what names one. Each waits in the draft.",
 };
 

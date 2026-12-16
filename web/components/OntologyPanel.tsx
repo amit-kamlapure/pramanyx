@@ -686,12 +686,12 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
         // retired by the user on 2026-11-25 ("Remove Atlas entirely").
         { value: "register", label: <span data-testid="ontology-view-register">Register</span>,
           title: "Every entity, process and rule — its key, its source, its links and what uses it; an entity opens as its own page" },
-        { value: "map", label: <span data-testid="ontology-view-map">Map</span>, title: "The types drawn as a map, with the rail and the panel" },
+        { value: "map", label: <span data-testid="ontology-view-map">Map</span>, title: "Explore entities and links on a map" },
         // what was the Graph page (A6, 2026-11-26): a connection's, so not on the organisation's view
         ...(domainMode ? [] : [{ value: "relationships" as const, label: <span data-testid="ontology-view-relationships">Relationships</span>,
           title: "Connection knowledge graph: how its tables, metrics, findings and terms link — one thing and its neighbours, a reading order, what waits" }]),
         { value: "review", label: <span data-testid="ontology-view-review">{`Review${facts && facts.proposed > 0 ? ` ${facts.proposed}` : ""}`}</span>,
-          title: "Everything that waits for a person: the explorer's proposals, keys not counted, links said twice" },
+          title: "Review proposals, unchecked keys and duplicate links" },
       ]} />
   ) : null;
   const barFacts = page ? null : (
@@ -723,7 +723,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   const barState = (
     <>
       {!areasMode && !domainMode && graph && !graph.enriched && (
-        <span className="aug-tag aug-tag-gray">not yet described in business terms</span>
+        <span className="aug-tag aug-tag-gray" title="Business descriptions are missing for this schema">No descriptions</span>
       )}
 
       {/* CB-5 — how much of the business the platform can see here, and the one definition holding sends back. */}

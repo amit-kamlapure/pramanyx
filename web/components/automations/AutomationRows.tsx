@@ -17,6 +17,7 @@
  * `GET /slack-bots` client and the picker below.
  */
 import React from "react";
+import { listTrustedQueries, type TrustedQueryRow } from "@/lib/api";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -124,6 +125,13 @@ export function newEffect(): AutoEffect {
  *  is carrying it. The requirements themselves live at the wire boundary
  *  (`AUTOMATION_REQUIRED_KEYS`) and are asserted against the Python source. */
 export function missingKeys(row: AutoCondition | AutoEffect): string[] {
+  if (row.kind === "trusted_query") {
+    if (row.config.sql !== undefined) {
+      return ["question", "sql"].filter(k => !String(row.config[k] ?? "").trim())
+        .map(k => k === "sql" ? "SQL" : "a question");
+    }
+    return String(row.config.query_id ?? "").trim() ? [] : ["an approved query or SQL"];
+  }
   return (AUTOMATION_REQUIRED_KEYS[row.kind] ?? [])
     .filter(k => !String(row.config[k] ?? "").trim());
 }
@@ -342,35 +350,65 @@ function ExpectationRows({ e, set }: {
   );
 }
 
-function TrustedQueryRows({ e, set }: {
-  e: AutoEffect; set: (patch: Record<string, unknown>) => void;
+function ApprovedQueryPicker({ connectionId, value, onChange }: {
+  connectionId: string; value: string; onChange: (id: string) => void;
 }) {
-  // Authored when there is SQL to show, or when this step's query was authored here
-  // before (the id the save path hands back), so re-opening the rail lands on the mode
-  // the author last used rather than on a box holding an id they never typed.
-  const authored = e.config.sql !== undefined || Boolean(e.config.authored_query_id);
+  const [queries, setQueries] = React.useState<TrustedQueryRow[]>();
+  const [failed, setFailed] = React.useState(false);
+  const [revision, retry] = React.useReducer(n => n + 1, 0);
+  React.useEffect(() => {
+    if (!connectionId) return;
+    let live = true;
+    setFailed(false);
+    listTrustedQueries(connectionId).then(rows => {
+      if (live) setQueries(rows.filter(q => q.status === "approved" && q.connection_id === connectionId && !q.owner_automation));
+    }).catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [connectionId, revision]);
+  if (!connectionId) return <div>Select a connection to browse approved queries.</div>;
+  if (failed) return <div role="alert">Couldn’t load queries. <Button size="xs" onClick={retry}>Retry</Button></div>;
+  if (!queries) return <div>Loading approved queries…</div>;
+  const active = queries.find(q => q.id === value);
+  return <>
+    {queries.length > 0 && <SelectField aria-label="Approved query" style={inputStyle}
+      value={active?.id ?? ""} onChange={event => onChange(event.target.value)}>
+      <option value="">Select an approved query</option>
+      {queries.map(q => <option key={q.id} value={q.id}>{q.question} · v{q.version}</option>)}
+    </SelectField>}
+    {value && !active && <div role="alert">The selected query is unavailable on this connection.</div>}
+    {!queries.length && <div className="aug-fs-sm">No approved queries here. Choose Write SQL to create one.</div>}
+    {active && <details><summary>View SQL</summary><pre style={{ whiteSpace: "pre-wrap" }}>{active.sql}</pre></details>}
+  </>;
+}
 
+function TrustedQueryRows({ e, set, connectionId = "" }: {
+  e: AutoEffect; set: (patch: Record<string, unknown>) => void; connectionId?: string;
+}) {
+  const authored = e.config.sql !== undefined;
+  const saved = !!e.config.authored_query_id && !authored;
   return (
     <>
       <div style={{ display: "flex", gap: 4, marginBottom: 4 }}>
-        <Button variant={authored ? "ghost" : "secondary"} aria-pressed={!(authored)} size="sm"
+        <Button variant={authored ? "ghost" : "secondary"} aria-pressed={!authored && !saved} size="sm"
           className="h-auto font-normal" style={{ ...ghostBtn, padding: "3px 8px" }}
-          onClick={() => set({ sql: undefined, question: undefined })}>
+          onClick={() => set({ sql: undefined, question: undefined, authored_query_id: undefined, query_id: saved ? undefined : e.config.query_id })}>
           Pick a query
         </Button>
         <Button variant={authored ? "secondary" : "ghost"} aria-pressed={authored} size="sm"
           className="h-auto font-normal" style={{ ...ghostBtn, padding: "3px 8px" }}
           onClick={() => set({ query_id: undefined, sql: String(e.config.sql ?? ""),
                                question: String(e.config.question ?? "") })}>
-          Write SQL
+          {saved ? "Replace SQL" : "Write SQL"}
         </Button>
       </div>
-      {authored ? (
+      {saved ? (
+        <p className="aug-fs-sm">This step uses its saved private query. Replacing it requires verification.</p>
+      ) : authored ? (
         <>
           <Input aria-label="What this query answers" style={inputStyle} value={String(e.config.question ?? "")}
             onChange={ev => set({ question: ev.target.value })}
             placeholder="what this query answers, in a sentence" />
-          <Textarea style={{ ...inputStyle,
+          <Textarea aria-label="Query SQL" style={{ ...inputStyle,
                              minHeight: 88,
                              marginTop: 4 }}
             value={String(e.config.sql ?? "")}
@@ -386,9 +424,8 @@ function TrustedQueryRows({ e, set }: {
           </div>
         </>
       ) : (
-        <Input aria-label="Trusted query id" style={inputStyle} value={String(e.config.query_id ?? "")}
-          onChange={ev => set({ query_id: ev.target.value })}
-          placeholder="trusted query id" />
+        <ApprovedQueryPicker key={connectionId} connectionId={connectionId} value={String(e.config.query_id ?? "")}
+          onChange={query_id => set({ query_id })} />
       )}
     </>
   );
@@ -1046,7 +1083,7 @@ export function EffectRow({ e, agents, bots = [], siblings, index = 0, onChange,
             is an authoring affordance over the governance door — not a bypass of it, and
             not a code node: what gets stored is still a query id. */}
         {e.kind === "trusted_query" && (
-          <TrustedQueryRows e={e} set={set} />
+          <TrustedQueryRows e={e} set={set} connectionId={connectionId} />
         )}
         {e.kind === "expectations" && (
           <ExpectationRows e={e} set={set} />

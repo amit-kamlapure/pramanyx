@@ -22,7 +22,7 @@ def _owner():
 def attribution(agent, canvas, surface):
     from pramanyx.db.connection import result_cache_tenancy
     from pramanyx.workspace.context import current_workspace_id
-    origin = ("Schedule" if surface == "schedule" else "Agent" if agent or surface == "agent" else "Data Canvas" if canvas else
+    origin = ("Schedule" if surface == "schedule" else "Agent" if agent or surface == "agent" else "Ask" if surface == "ask_panel" else "Data Canvas" if canvas else
               "Coworker" if surface == "coworker" or (current_session_id() or "").startswith("coworker:") else "Ask")
     return {"answer_owner": _owner(), "answer_surface": origin, "answer_workspace": current_workspace_id(),
             "answer_policy": result_cache_tenancy()}
@@ -75,7 +75,7 @@ def capture(receipt_id, plan, rows, snapshot=None):
         tolerate(exc, "answer comparison values unavailable", counter="comparison.capture")
 
 
-def record_metric(result, surface, snapshot=None):
+def record_metric(result, surface, snapshot=None, *, canvas_id=""):
     """Direct tool reads have no chat turn. Give them the same stable receipt as streamed answers."""
     import uuid
 
@@ -94,7 +94,7 @@ def record_metric(result, surface, snapshot=None):
         sqls=[plan["sql"]], headline=plan["why"], schema="", connection_id=conn, schema_name=plan["schema"],
         guard_edges=[("validated_by", "guard:semantic_plan", plan["why"])],
         payload_extra={"semantic_plan": plan, "row_count": len(rows)}, surface=surface, result_rows=rows,
-        source_snapshot=snapshot)
+        source_snapshot=snapshot, canvas_id=canvas_id)
     return {**result, "receipt_id": written.get("receipt_id")}
 
 
@@ -244,7 +244,28 @@ def compare(left, right):
         before[k] == after[k] for k in ("Unit", "Group by", "Grain")))
     rows = []
     attribution_result = None
-    if not old or not new:
+    # Distinct business labels are usually incomparable. A narrow exception
+    # is two scalar row counts over the identical governed source: the
+    # replay itself must confirm the same relation and both original values.
+    if (old and new and x["metric"] and y["metric"] and x["metric"] != y["metric"]
+            and x["source_version"] and y["source_version"]
+            and set(old["groups"]) == set(new["groups"]) == {"[]"}
+            and not old.get("partial") and not new.get("partial")
+            and all(before[k] == after[k] for k in (
+                "Connection", "Dataset", "Unit", "SQL dialect", "Tables", "Ontology", "Policy fingerprint"))
+            and not any(side[k] for side in (before, after) for k in (
+                "Group by", "Grain", "Joins", "Window", "Dependencies"))):
+        candidate, explanation = replay(_owner(), x, y, [a["payload"]["semantic_plan"], b["payload"]["semantic_plan"]])
+        if candidate:
+            left_input, right_input = candidate["inputs"]
+            if (left_input["definition"] == right_input["definition"] == "COUNT(*)"
+                    and left_input["source"] == right_input["source"]):
+                rows.append({"group": [], "left": x["value"], "right": y["value"],
+                             "state": "matched", "delta": candidate["total"]})
+                attribution_result = candidate
+    if attribution_result is not None:
+        note = "Both metrics count rows of the same source. " + explanation
+    elif not old or not new:
         note = "Original values are unavailable for at least one answer. Only recorded evidence can be compared."
     elif not x["metric"] or not y["metric"]:
         note = "At least one answer has no governed metric. Check the recorded SQL before comparing values."

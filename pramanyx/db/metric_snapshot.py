@@ -58,6 +58,29 @@ def parts(sql, *, period=False):
     q = statements[0]
     if len(statements) != 1 or not isinstance(q, exp.Select) or len(q.expressions) != 1:
         raise ValueError("Expected a scalar")
+    # compile_plan wraps a scalar in one direct column rename. The original
+    # query still executes intact during capture. For replay unwrap ONLY
+    # that shape, with no outer filter, distinct, offset, join or expression.
+    outer = q.args.get("from_") or q.args.get("from")
+    relation = outer.this if outer else None
+    if isinstance(relation, exp.Subquery) and relation.alias == "governed":
+        projected = q.expressions[0].unalias()
+        inner = relation.this
+        if (not isinstance(projected, exp.Column) or len(projected.parts) != 1
+                or not isinstance(inner, exp.Select) or len(inner.expressions) != 1
+                or not inner.expressions[0].alias or projected.name != inner.expressions[0].alias
+                or any(v and k not in ("expressions", "from_", "from") for k, v in q.args.items())
+                or any(v and k not in ("this", "alias") for k, v in relation.args.items())
+                or relation.args["alias"].columns):
+            raise ValueError("Unsupported governed projection")
+        q = inner
+        # An ungrouped aggregate yields one row. A positive constant limit
+        # without an offset preserves it. Reject every other limit form.
+        limit = q.args.get("limit")
+        if limit is not None:
+            if not re.fullmatch(r"LIMIT [1-9][0-9]*", limit.sql("duckdb")):
+                raise ValueError("Unsupported governed limit")
+            q.set("limit", None)
     # statement_plan selects just _v from the platform's one-window report.
     # Ignore its unused freshness projections, retaining the scoped predicate.
     if period and q.expressions[0].unalias() == exp.column("_v"):

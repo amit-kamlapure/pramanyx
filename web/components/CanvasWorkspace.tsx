@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { DropdownMenu } from "@radix-ui/themes";
 
 import { Card, Chip, Empty, MUTED, NUM, ONE_LINE, Page, ROW, RULE } from "@/components/clarity/kit";
+import { CanvasQuickReads } from "./CanvasQuickReads";
 import { ChatPanel } from "@/components/ChatPanel";
 import { ConfigurePanel } from "@/components/ConfigurePanel";
 import { CertificationMark } from "@/components/govern/CertificationMark";
@@ -217,10 +218,10 @@ function CanvasLanding({ canvas, connection, gone }: { canvas: Canvas; connectio
       )}
       <p data-testid="canvas-landing-reads" className="aug-fs-sm" style={{ margin: 0, color: "var(--t3)", lineHeight: 1.7 }}>
         {gone ? "The connection this canvas reads is gone from this workspace."
-          : names.length === 0 ? `Reads every table of ${connection?.name ?? "its connection"}.`
+          : names.length === 0 ? `Reads every table in ${canvas.scopes[0]?.schema_name || connection?.name || "its connection"}.`
           : <>
               <span style={{ color: "var(--t2)" }}>Reads {countNoun(names.length, "table")}</span>
-              {" · "}{shown.join(" · ")}
+              {" · "}{canvas.scopes[0]?.schema_name && `${canvas.scopes[0].schema_name} · `}{shown.join(" · ")}
               {names.length > TABLES_NAMED && (
                 <Button variant="outline" size="xs" onClick={() => setAll(v => !v)} data-testid="canvas-landing-all"
                   style={{ marginLeft: 6, verticalAlign: "baseline" }}>
@@ -587,6 +588,7 @@ export function CanvasWorkspace({ canvas, connections, allConnections, onClose, 
             initialMessages={runMessages}
             initialQuestion={chatInitialQuestion}
             initialMode={chatInitialMode}
+            quickReads={!gone && <CanvasQuickReads key={JSON.stringify(canvas.scopes)} canvasId={canvas.id} scope={JSON.stringify(canvas.scopes)} />}
             capabilities={<CanvasLanding canvas={canvas} connection={connection} gone={gone} />}
             onSession={() => setBegunKey(chatKey)}
           />
