@@ -836,7 +836,14 @@ function RunsView({ automations, runsFor, runs, versions, onPick, historyStatus 
               {r.outcome === "fired" && (r.reason ?? "").startsWith(NOTHING_SENT)
                 ? <Badge variant="secondary">Nothing to post</Badge>
                 : <Badge variant={OUTCOME_BADGE[r.outcome] ?? "secondary"}>{sentenceCase(r.outcome.replace("_", " "))}</Badge>}
-              <span className="aug-fs-chrome" style={{ color: "var(--t2)" }}>{r.reason}</span>
+              <div className="aug-fs-chrome" style={{ color: "var(--t2)" }}>
+                {r.outcome === "fired" && r.effects.some(e => e.kind === "metric_value") &&
+                  (r.trigger_via === "tick" || r.trigger_via === "hand")
+                  ? <details><summary style={{cursor: "pointer"}}>
+                      {r.trigger_via === "tick" ? "Scheduled run" : "Manual run"}
+                    </summary>{r.reason}</details>
+                  : r.reason}
+              </div>
               <div style={{ flex: 1 }} />
               <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
                 {relTime(r.started_at)} · {r.duration_ms}ms{runVersionLabel(r) ? ` · ${runVersionLabel(r)}` : ""}

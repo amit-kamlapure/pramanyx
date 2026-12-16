@@ -7528,6 +7528,7 @@ export interface EffectOutcome {
 }
 
 export interface AutomationRun {
+  trigger_via?: string | null;
   id: string;
   automation_id: string;
   automation_name: string;

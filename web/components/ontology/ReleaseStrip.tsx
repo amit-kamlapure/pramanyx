@@ -136,8 +136,9 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
   const integrity = published?.integrity;
   const needsCheck = !recovering && changes.some(c => c.kind === "link" && c.join_check);
   const checked = !!simulation?.token && simulation.review === state.review_id;
-  const needsReview = checked && simulation && Object.values(simulation.impacts).some(i =>
-    i.notes.length > 0 || i.items.some(m => m.reason || m.delta !== "0"));
+  const needsReview = checked && simulation && (changes.some(c => c.join_check?.extra) ||
+    Object.values(simulation.impacts).some(i => i.notes.length > 0 ||
+      i.items.some(m => m.reason || m.delta !== "0")));
   const canProceed = !busy && !breaking && open && !error && integrity?.matched !== false;
   const reads = published ? `release ${published.number}` : "what was declared before releases";
 
@@ -148,6 +149,8 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
       read();
       onChanged();
     } catch (e) {
+      setSimulation(undefined);
+      setAccepted(false);
       setError(errorText(e));
     } finally {
       setBusy(false);
@@ -164,6 +167,8 @@ export function ReleaseStrip({ connectionId, schema, onChanged, version = 0 }: {
       setSimulation({ review: state.review_id, token: checked?.impact_review, impacts: checked?.impacts || {} });
       read();
     } catch (e) {
+      setSimulation(undefined);
+      setAccepted(false);
       setError(errorText(e));
     } finally {
       setBusy(false);
