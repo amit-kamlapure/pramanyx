@@ -187,7 +187,8 @@ def _saved_paths(scope, graph, start, metrics):
             continue
         try:
             _path(graph, start, recipe["links"])
-        except Unmeasured:
+        except Unmeasured as exc:
+            tolerate(exc, "saved path no longer matches the draft", counter="ontology.path_outdated")
             continue
         paths[record["binding"]] = recipe
     return list(paths.values())
