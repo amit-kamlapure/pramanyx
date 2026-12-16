@@ -13,10 +13,12 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from pramanyx.security.authz import connection_owner_guard
 
 logger = logging.getLogger(__name__)
-router = APIRouter(tags=["receipt"])
+router = APIRouter(tags=["receipt"], dependencies=[Depends(connection_owner_guard)])
 
 
 @router.get("/answer-comparisons")

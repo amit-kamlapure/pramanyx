@@ -50,7 +50,8 @@ def _tokens(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", (text or "").lower())
 
 
-def _named(question: str, name: str, kinds: frozenset[str] | set[str] = frozenset()) -> Optional[str]:
+def _named(question: str, name: str, kinds: frozenset[str] | set[str] = frozenset(),
+           current: frozenset[str] = frozenset()) -> Optional[str]:
     """``name`` as the question wrote it, when it says it as whole words — joined or spaced ("LuxExperience",
     "Lux Experience") — else None."""
     want = _tokens(name)
@@ -66,6 +67,14 @@ def _named(question: str, name: str, kinds: frozenset[str] | set[str] = frozense
         for j in range(i, min(i + 4, len(low))):
             acc += low[j]
             if acc == joined:
+                # A shorter schema alias can occur inside the active connection's full name.
+                # Ignore only that occurrence. In "Northwind Retail vs Northwind", the second
+                # mention still names a separate source. Never strip a longer foreign name.
+                if any("".join(low[start:stop]) in current
+                       for start in range(max(0, j - 3), i + 1)
+                       for stop in range(j + 1, min(len(low), start + 4) + 1)
+                       if start < i or stop > j + 1):
+                    break
                 return (question or "")[words[i].start():words[j].end()]
             if not joined.startswith(acc):
                 break
@@ -96,7 +105,8 @@ def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
     here = next((c for c in conns if c.get("id") == connection_id), None)
     if here is None:
         return []
-    mine = {"".join(_tokens(n)) for n in names_of(here)}
+    current = frozenset("".join(_tokens(n)) for n in names_of(here))
+    mine = set(current)
     my_spaces = [w for w in spaces if connection_id in (w.get("connection_ids") or [])]
     mine |= {"".join(_tokens(str(w.get("name") or ""))) for w in my_spaces}
     out: list[Unreachable] = []
@@ -110,7 +120,7 @@ def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
         for name in names_of(c) + [str(w.get("name") or "") for w in theirs]:
             if "".join(_tokens(name)) in mine:
                 continue
-            said = _named(question, name, kinds)
+            said = _named(question, name, kinds, current)
             if said and cid not in seen:
                 seen.add(cid)
                 out.append(Unreachable(said=said, connection=str(c.get("name") or cid), connection_id=cid,
