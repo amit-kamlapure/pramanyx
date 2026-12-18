@@ -29017,7 +29017,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "choose" | "personalize" | "reset" | "visit";
+            action: "choose" | "customize" | "reset" | "visit";
             /**
              * Key
              * @default

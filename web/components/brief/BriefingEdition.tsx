@@ -259,7 +259,7 @@ function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnal
   // An edition read from a server that says nothing of storylines is drawn as it always was: its blocks, in order.
   const account = !!edition?.built && !!edition.storylines;
   const figures = useMemo(() => period?.measured ?? [], [period]);
-  // Personalize the reading order only. Preserve the selected reader, written claims and source ids.
+  // Adjust the reading order only. Preserve the selected reader, written claims and source ids.
   const rank = useMemo(() => focusRank(profile.focus), [profile.focus]);
   const stories = useMemo(() => {
     const ordered = forReader(edition?.storylines ?? [], readerTeam);

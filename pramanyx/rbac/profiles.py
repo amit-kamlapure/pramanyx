@@ -32,7 +32,7 @@ def _normalized(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFKC", text).casefold() if ch.isalnum())
 
 
-# Reserve canonical product names even for destinations omitted from this layout.
+# Reserve canonical navigation labels even for destinations omitted from this layout.
 _RESERVED = {_normalized(key): key for key in TOOLS | {"settings"}}
 _RESERVED.update({_normalized(name): key for key, names in {
     "intelligence": ["Briefing", "Scorecard"], "intel-hub": ["Business profile"],
@@ -171,7 +171,7 @@ def database():
     return db
 
 
-def rows(db, org):
+def load_profiles(db, org):
     result = {k: dict(id=k, published=p, draft=None, retired=False, revision=0) for k, p in TEMPLATES.items()}
     for row in db.execute("SELECT * FROM navigation_profiles WHERE org=?", (org,)).fetchall():
         key = row["pid"]

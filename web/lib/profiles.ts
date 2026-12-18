@@ -71,8 +71,8 @@ export function manage(workspace:string,action:"list"|"save"|"publish"|"retire"|
   return call<AdminData & {impact?:{count:number;added:string[];removed:string[];warnings:string[]};saved?:string}>(
     "manage",{workspace,action,value,version});
 }
-export async function personalize(workspace:string,value:Profile,reset=false):Promise<void>{
-  await call("preferences",{workspace,action:reset?"reset":"personalize",value});
+export async function customize(workspace:string,value:Profile,reset=false):Promise<void>{
+  await call("preferences",{workspace,action:reset?"reset":"customize",value});
 }
 const broadcast = "pramanyx.profiles.refresh";
 export function useResolvedExperience(workspace:string, enabled=true):Experience {

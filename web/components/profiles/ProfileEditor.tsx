@@ -116,8 +116,8 @@ export default function ProfileEditor({ value, onChange, groups, workspace, usag
         <Input maxLength={160} aria-label="Profile name" value={value.name} placeholder="Profile name"
           onChange={e => update({ name: e.target.value })} />
       </Field>
-      <Field label="Personalization">
-        <Segmented<Profile["mode"]> label="Personalization" size="2" options={modes} value={value.mode}
+      <Field label="Shortcut controls">
+        <Segmented<Profile["mode"]> label="Shortcut controls" size="2" options={modes} value={value.mode}
           onChange={mode => update({ mode })} />
         <span className={s.muted}>{hints[value.mode]}</span>
       </Field>

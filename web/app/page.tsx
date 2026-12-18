@@ -620,7 +620,7 @@ function HomeScreen({
 // Agent runs, redone to CLARITY, is its own file: one row per question, repeats folded into ×N.
 const RecentsScreen = dynamic(() => import("@/components/runs/AgentRuns").then(m => ({ default: m.AgentRuns })), { ssr: false, loading });
 
-// ── Fleet screen — the agents working your data (R2) ────────────────────────────
+// ── Agent overview ────────────────────────────────────────────────────────────
 
 // ── Settings screen ────────────────────────────────────────────────────────────
 
@@ -1435,7 +1435,7 @@ export default function Home() {
   const [showSearch, setShowSearch] = useState(false);
   const [searchDraft, setSearchDraft] = useState("");
   useEffect(() => { if (!showSearch) setSearchDraft(""); }, [showSearch]);
-  const [traceSeed, setTraceSeed] = useState<{ workspace: string; investigationId: string; traceId?: string }>();
+  const [traceSeed, setTraceSeed] = useState<{ workspace: string; runId: string; traceId?: string }>();
   useEffect(() => { if (tab !== "agentic-ops") setTraceSeed(undefined); }, [tab]);
   const [showAddConn, setShowAddConn] = useState(false);
   // ⌘K ▸ "Add a data source" opens the CATALOG'S Add data page — the full-page
@@ -1917,7 +1917,7 @@ export default function Home() {
       setTab("record");
       return;
     }
-    // Fleet / Agents / Control Room deep-links open Agentic Ops at the matching layer.
+    // Open legacy links at the corresponding Agent Ops layer.
     const agentic = LEGACY_AGENTIC_LAYER[t];
     if (agentic) {
       setAgentsLayer(agentic);
@@ -2388,8 +2388,8 @@ export default function Home() {
             {tab === "recents" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
                 <RecentsScreen key={selectedWorkspace} onGoToChat={(q, conn) => goToChat(q, undefined, undefined, undefined, conn)} onOpenRun={openPastRun}
-                  onOpenMachineView={(investigationId, traceId) => {
-                    setTraceSeed(investigationId ? { workspace: selectedWorkspace, investigationId, traceId } : undefined);
+                  onOpenMachineView={(runId, traceId) => {
+                    setTraceSeed(runId ? { workspace: selectedWorkspace, runId, traceId } : undefined);
                     setAgentsLayer("traces");
                     setTab("agentic-ops");
                   }}
@@ -2397,7 +2397,6 @@ export default function Home() {
               </div>
             )}
 
-            {/* Fleet renders as the operations layer of the Agent workspace below. */}
 
             {/* ── INTELLIGENCE (unified, multi-layered) ── */}
             {tab === "intelligence" && (
@@ -2454,7 +2453,7 @@ export default function Home() {
               </ErrorBoundary>
             )}
 
-            {/* ── AGENTIC OPS (Control Room + Agents + Fleet, merged) ── */}
+            {/* ── Agent Ops ── */}
             {tab === "agentic-ops" && (
               <ErrorBoundary label="The Agents workspace hit an error.">
                 <AgenticOpsWorkspace

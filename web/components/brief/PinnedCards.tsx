@@ -113,7 +113,7 @@ export function PinnedCards({ connectionId, schema, refreshKey, suggestions, onP
   // ── ⌘K "Tidy dashboard" command — offered only while the dashboard has cards ──
   const tidyCommands = useMemo<Command[]>(() =>
     cards.length > 0
-      ? [{ id: "cockpit-tidy", label: "Tidy dashboard", sublabel: "Re-pack the dashboard into a clean, gap-free grid", icon: "canvas", accent: "var(--grn3)", keywords: "tidy dashboard arrange pack grid layout reset", run: () => tidyRef.current?.() }]
+      ? [{ id: "dashboard-tidy", label: "Tidy dashboard", sublabel: "Re-pack the dashboard into a clean, gap-free grid", icon: "canvas", accent: "var(--grn3)", keywords: "tidy dashboard arrange pack grid layout reset", run: () => tidyRef.current?.() }]
       : [],
   [cards.length]);
   useRegisterCommands("cockpit", tidyCommands);

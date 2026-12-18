@@ -16,7 +16,7 @@ import { toast } from "@/components/ui/toast";
 import { formatTimestamp } from "@/lib/format";
 import { proposeProfile } from "@/lib/profileIntelligence";
 import {
-  catalog, makeProfile, manage, personalize, templates, useExperience, type AdminData, type Profile,
+  catalog, makeProfile, manage, customize, templates, useExperience, type AdminData, type Profile,
 } from "@/lib/profiles";
 import { downloadText } from "@/lib/query/csv";
 import ProfileEditor from "./ProfileEditor";
@@ -67,7 +67,7 @@ function Shortcuts() {
     if (reset && !await askConfirm({ title: "Reset your shortcuts?", body: `Restore the shortcuts from ${base.name}.`, confirm: "Reset" })) return;
     setBusy(true);
     try {
-      await personalize(workspace, reset ? base : value, reset);
+      await customize(workspace, reset ? base : value, reset);
       if (reset) setValue(base);
       toast.success(reset ? "Shortcuts reset" : "Shortcuts saved");
       refresh();

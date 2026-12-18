@@ -1,6 +1,6 @@
 # Profiles
 
-Open **Settings → Profiles**. The Manage tab requires `admin.manage_profiles`. The **Profile administrator** role pairs this permission with viewer access. Use **My shortcuts** to personalize your current assignment.
+Open **Settings → Profiles**. The Manage tab requires `admin.manage_profiles`. The **Profile administrator** role pairs this permission with viewer access. Use **My shortcuts** to customize your current assignment.
 
 ## Roll out a team layout
 

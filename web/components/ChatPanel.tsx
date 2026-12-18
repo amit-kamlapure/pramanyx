@@ -1146,7 +1146,10 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
     let afterEnd = 3;
     const readThread = async (part: "messages" | "running") => {
       const scope = canvasId ? "?canvas_id=" + encodeURIComponent(canvasId) : "";
-      const response = await fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(resumeId)}/${part}${scope}`);
+      const id = encodeURIComponent(resumeId);
+      const response = await fetch(part === "messages"
+        ? `${getApiBase()}/chat-sessions/${id}/messages${scope}`
+        : `${getApiBase()}/chat-sessions/${id}/running${scope}`);
       if (!cancelled && response.status === 409) {
         cancelled = true;
         dropChatFromAddress();

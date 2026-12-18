@@ -5,7 +5,7 @@
  *
  * Fuzzy-searches across:
  *   • Nav actions   — static destinations within the app
- *   • Investigations — recent history (fetched from /investigations)
+ *   • Recent answers — scoped to this workspace
  *   • Tables         — schema tables for the selected connection
  *   • Objects        — FA-1: an object by the name it goes by, across entities, fetched from
  *                      the server as you type — outside the Fuse index, like the Spotlight row
@@ -35,7 +35,7 @@ import { getMetrics, type Metric } from "@/lib/api";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-type ItemType = "command" | "action" | "investigation" | "metric" | "saved" | "table" | "canvas" | "object" | "spotlight";
+type ItemType = "command" | "action" | "recent" | "metric" | "saved" | "table" | "canvas" | "object" | "spotlight";
 
 interface PaletteItem {
   id: string;
@@ -55,11 +55,11 @@ interface PaletteItem {
 }
 
 // Section header order and display names
-const SECTION_ORDER: ItemType[] = ["action", "command", "investigation", "metric", "saved", "table", "canvas", "object", "spotlight"];
+const SECTION_ORDER: ItemType[] = ["action", "command", "recent", "metric", "saved", "table", "canvas", "object", "spotlight"];
 const SECTION_LABELS: Record<ItemType, string> = {
   command:       "Commands",
   action:        "Navigation",
-  investigation: "Recent answers",
+  recent: "Recent answers",
   metric:        "Metrics",
   saved:         "Saved queries",
   table:         "Tables",
@@ -191,7 +191,7 @@ const commandTools = new Map<string, string[]>([
   ["cmd-add-source", ["catalog"]], ["query-run", ["builder"]],
   ["query-pin", ["builder", "intelligence", "dashboards"]],
   ["brief-regen", ["intelligence"]], ["brief-explore", ["intelligence"]],
-  ["cockpit-tidy", ["intelligence", "dashboards"]],
+  ["dashboard-tidy", ["intelligence", "dashboards"]],
 ]);
 
 const shortcuts = [
@@ -285,7 +285,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       onClose();
     }
   }, [busyId, onClose]);
-  const [investigations, setInvestigations] = useState<Array<{ id: string; question: string; started_at: string; status: string;
+  const [recentAnswers, setRecentAnswers] = useState<Array<{ id: string; question: string; started_at: string; status: string;
     kind?: string; connection_id?: string; canvas_id?: string | null; handed_to?: string }>>([]);
   // Audit R9: a query saved in the SQL Editor is found here by its name — it was not, even by its exact name.
   const [saved, setSaved] = useState<Array<{ id: string; name: string; connection_id: string; updated_at: string }>>([]);
@@ -312,7 +312,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
 
     if (chat) fetch(`${getApiBase()}/investigations${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`, { signal })
       .then(r => r.ok ? r.json() : [])
-      .then(d => { if (!signal.aborted && Array.isArray(d)) setInvestigations(d.slice(0, 20)); })
+      .then(d => { if (!signal.aborted && Array.isArray(d)) setRecentAnswers(d.slice(0, 20)); })
       .catch(() => {});
 
     return () => { mounted.current = false; controller.abort(); clearTimeout(focus); };
@@ -401,12 +401,12 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
         keepOpen: c.keepOpen, onSelect: c.run,
       }));
 
-    const invItems: PaletteItem[] = investigations.filter(inv =>
+    const invItems: PaletteItem[] = recentAnswers.filter(inv =>
       chat && (!inv.canvas_id || can("canvases")) && !blocked(inv.question)).map(inv => ({
       id: `inv-${inv.id}`,
       label: inv.question,
       sublabel: `${timeAgo(inv.started_at)} ago · ${inv.status}`,
-      type: "investigation" as ItemType,
+      type: "recent" as ItemType,
       icon: "spark",
       accent: inv.status === "complete" ? "var(--grn3)" : inv.status === "failed" ? "var(--red3)" : "var(--t3)",
       // OPENS the run. Until 2026-12-09 this asked its question again — choosing a run that was still running
@@ -448,7 +448,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
     }));
 
     return [...cmdItems, ...navItems, ...invItems, ...metricItems, ...savedItems, ...tableItems];
-  }, [commands, investigations, paletteSchema, saved, metrics, selectedConn, onNavigate, onGoToChat,
+  }, [commands, recentAnswers, paletteSchema, saved, metrics, selectedConn, onNavigate, onGoToChat,
     onOpenRun, profile, can, chat, blocked, savedAllowed, tablesAllowed, metricsAllowed]);
 
   // ── Fuse fuzzy search ─────────────────────────────────────────────────────
@@ -464,7 +464,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       const defaults = [
         ...allItems.filter(i => i.type === "command"),
         ...allItems.filter(i => i.type === "action").slice(0, 5),
-        ...allItems.filter(i => i.type === "investigation").slice(0, 4),
+        ...allItems.filter(i => i.type === "recent").slice(0, 4),
         ...allItems.filter(i => i.type === "table").slice(0, 4),
       ];
       return defaults.map(item => ({ item, refIndex: 0, matches: [] }));

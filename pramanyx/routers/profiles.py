@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from pramanyx.org.context import current_org_id
 from pramanyx.rbac import groups, store
 from pramanyx.rbac.permissions import Permission
-from pramanyx.rbac.profiles import ADMIN, TEMPLATES, TOOLS, Profile, change, database, rows
+from pramanyx.rbac.profiles import ADMIN, TEMPLATES, TOOLS, Profile, change, database, load_profiles
 from pramanyx.rbac.resolver import permissions_for, resolve_roles
 from pramanyx.security.authz import caller, get_principal
 from pramanyx.workspace.context import current_workspace_id
@@ -63,7 +63,7 @@ def _eligible(records, user, memberships, workspace, principal, perms):
 
 def _resolve(request, workspace, db, choose=""):
     org, user, principal = _identity(request)
-    records = rows(db, org)
+    records = load_profiles(db, org)
     perms = permissions_for(principal)
     memberships = set(groups.groups_of(org, "user:" + user)) | set(resolve_roles(principal))
     if principal and principal.profile_groups:
@@ -107,7 +107,7 @@ def effective(request: Request, response: Response, workspace: str = ""):
 
 class Preference(BaseModel):
     workspace: str = ""
-    action: Literal["choose", "personalize", "reset", "visit"]
+    action: Literal["choose", "customize", "reset", "visit"]
     key: str = ""
     value: Profile | None = None
     tool: str = ""
@@ -169,7 +169,7 @@ def manage(body: Manage, request: Request):
         roster[g] = {p[5:] for p in groups.list_members(org, g) if p.startswith("user:")}
         people.update(roster[g])
     with closing(database()) as db:
-        records = rows(db, org)
+        records = load_profiles(db, org)
         saved, impact = None, None
         if body.action != "list":
             value = body.value
@@ -220,7 +220,7 @@ def manage(body: Manage, request: Request):
                               removed=sorted(old - value.items()), warnings=warnings)
             else:
                 saved = change(db, org, user, body.action, value, previous)
-                records = rows(db, org)
+                records = load_profiles(db, org)
         history = [dict(id=r["pid"], revision=r["revision"], at=r["stamp"], actor=r["actor"],
                         action=r["operation"], value=json.loads(r["snapshot"])) for r in db.execute(
                             "SELECT * FROM navigation_history WHERE org=? ORDER BY stamp DESC,revision DESC",
