@@ -83,12 +83,10 @@ def test_prune_treats_an_empty_registry_as_unreadable(isolated_store, monkeypatc
 def test_prune_never_touches_another_orgs_workspace(isolated_store, monkeypatch) -> None:
     """The safety argument for the whole repair.
 
-    `list_workspaces()` returns EVERY org's workspaces while `list_connections()`
-    returns only the current org's, so comparing them directly would read another
-    tenant's valid members as ghosts and delete them — worse than the bug being
-    fixed. Only workspaces belonging to the org whose connections were listed may
-    be rewritten.
+    Membership maintenance must preserve workspace rows outside the active org.
     """
+    from pramanyx.org.context import using_org
+
     mine = ws_store.create_workspace("mine", connection_ids=["live1", "ghost"])
     theirs = ws_store.create_workspace("theirs", connection_ids=["their-conn"])
     # Force the other workspace onto a different tenant.
@@ -102,8 +100,10 @@ def test_prune_never_touches_another_orgs_workspace(isolated_store, monkeypatch)
     removed = ws_store.prune_dangling_members()
 
     assert theirs.id not in removed, "another org's membership was rewritten"
-    assert ws_store.get_workspace(theirs.id).connection_ids == ["their-conn"], (
-        "another tenant's valid connection was deleted as a ghost")
+    assert ws_store.get_workspace(theirs.id) is None
+    assert theirs.id not in {w.id for w in ws_store.list_workspaces()}
+    with using_org("other-org"):
+        assert ws_store.get_workspace(theirs.id).connection_ids == ["their-conn"]
     assert ws_store.get_workspace(mine.id).connection_ids == ["live1"]
 
 

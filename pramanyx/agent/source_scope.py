@@ -81,12 +81,35 @@ def _named(question: str, name: str, kinds: frozenset[str] | set[str] = frozense
     return None
 
 
-def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
+def active_shorthand(question: str, here: dict) -> str:
+    """A single 'in Northwind' can refer to the selected 'Northwind Retail'.
+
+    Only a secondary alias may be shadowed. A full connection name, another
+    explicit source, or comparison language still requires disambiguation.
+    """
+    words = _tokens(here.get("name") or "")
+    if len(words) < 2 or len(words[0]) < 4 or words[0] in _GENERIC:
+        return ""
+    alias = words[0]
+    if re.search(r"\b(?:vs|versus|compar\w*|across|between|both|against|reconcile|other|sources?|"
+                 r"canvases|databases?|warehouses?|datasets?|connections?)\b", question, re.I):
+        return ""
+    if _tokens(question).count(alias) == 1 and re.search(
+        r"\b(?:in|from|for|on)\s+" + re.escape(alias) + r"(?=\s*([,?.!]|$))", question, re.I
+    ):
+        return alias
+    return ""
+
+
+def unreachable_sources(question: str, connection_id: str, *, strict: bool = False,
+                        allow_shorthand: bool = True) -> list[Unreachable]:
     """The other sources of this install that ``question`` names and an answer on ``connection_id`` cannot read."""
     try:
         from pramanyx.db.registry import list_connections
         conns = list(list_connections())
     except Exception as exc:  # noqa: BLE001 — unknown is not refused
+        if strict:
+            raise
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "source scope: the connections could not be listed", counter="ask.source_scope")
         return []
@@ -95,6 +118,8 @@ def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
         from pramanyx.workspace.store import list_workspaces
         spaces = [w if isinstance(w, dict) else w.model_dump() for w in list_workspaces()]
     except Exception as exc:  # noqa: BLE001 — a source is still named by its connection and dataset
+        if strict:
+            raise
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "source scope: the workspaces could not be listed", counter="ask.source_scope")
 
@@ -104,6 +129,8 @@ def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
 
     here = next((c for c in conns if c.get("id") == connection_id), None)
     if here is None:
+        if strict:
+            raise ValueError("Unavailable source")
         return []
     current = frozenset("".join(_tokens(n)) for n in names_of(here))
     mine = set(current)
@@ -112,6 +139,10 @@ def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
     out: list[Unreachable] = []
     seen: set[str] = set()
     kinds = _kinds(conns)
+    shorthand = active_shorthand(question, here) if allow_shorthand else ""
+    # A shorter source alias inside an approved local metric is not a
+    # second connection. Keep checking all other occurrences independently.
+    metric_names = None
     for c in conns:
         cid = str(c.get("id") or "")
         if cid == connection_id or c.get("builtin"):
@@ -121,6 +152,20 @@ def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
             if "".join(_tokens(name)) in mine:
                 continue
             said = _named(question, name, kinds, current)
+            if (said and shorthand and _tokens(name) == [shorthand]
+                    and _tokens(name) != _tokens(c.get("name") or "")):
+                continue
+            if said and any("".join(_tokens(name)) in local for local in current):
+                if metric_names is None:
+                    metric_names = set()
+                    try:
+                        from pramanyx.semantic.metrics import list_metrics
+                        metric_names = {"".join(_tokens(s)) for m in list_metrics(connection_id=connection_id)
+                                        if m.status == "approved" for s in (m.name, m.label) if s}
+                    except Exception as exc:
+                        from pramanyx.kernel.errors import tolerate
+                        tolerate(exc, "Keeping source restriction", counter="ask.source_metric_alias")
+                said = _named(question, name, kinds, current | metric_names)
             if said and cid not in seen:
                 seen.add(cid)
                 out.append(Unreachable(said=said, connection=str(c.get("name") or cid), connection_id=cid,
@@ -149,5 +194,5 @@ def said(question: str, connection_id: str) -> str:
     names = " and ".join(distinct or mentions)
     spaces = list(dict.fromkeys(w for u in found if u.said in distinct for w in u.workspaces))
     where = f" in {', '.join(spaces)}" if spaces else ""
-    return (f"{names} can't be reached from here. This question reads {here} only and was not answered as a comparison. "
-            f"Open the other source{where} and ask separately.")
+    return (f"{names} can't be reached from here. This was not answered as a comparison. "
+            f"Ask separately in {here} and the other source{where}.")

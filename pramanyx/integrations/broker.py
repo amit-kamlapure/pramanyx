@@ -142,6 +142,14 @@ def complete(state: str, code: str) -> Connection:
         raise BrokerError(
             "this authorization is unknown, already used, or expired — start again "
             "from the catalog")
+    from pramanyx.org.context import DEFAULT_ORG_ID, using_org
+    # The redirect has no user session. Only the single-use flow carries the
+    # initiating organization. Never accept it from the callback query.
+    with using_org(pending.get("org_id", DEFAULT_ORG_ID)):
+        return _complete_pending(pending, code)
+
+
+def _complete_pending(pending: dict, code: str) -> Connection:
     provider = get_provider(str(pending.get("provider", "")))
     if provider is None:  # a provider removed mid-flight; refuse rather than guess
         raise BrokerError("the provider for this authorization no longer exists")

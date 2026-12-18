@@ -20,10 +20,10 @@ import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
 import { Find, type Destination } from "./find";
 import { Assurance } from "./assurance";
-import { Answers, Measures } from "./answers";
+import { Answers, Measures, DraftAnswer } from "./answers";
 import { Knowledge, type Proposal } from "./knowledge";
 import { Review } from "./review";
-import { type Ask } from "./data";
+import { type Receipt, type Ask } from "./data";
 import s from "./workspace.module.css";
 
 if (typeof window !== "undefined") {
@@ -31,9 +31,9 @@ if (typeof window !== "undefined") {
   installWorkspaceHeader();
 }
 
-function Impact({ conn }: { conn: Connection }) {
+function Impact({ conn, answer }: { conn: Connection; answer?: Receipt }) {
   const [schemas, setSchemas] = useState<string[]>([]);
-  const [schema, select] = useState(conn.schema_name || "");
+  const [schema, select] = useState(answer?.schema || conn.schema_name || "");
   const [graph, setGraph] = useState<OntologyGraph>();
   const [error, fail] = useState("");
   useEffect(() => {
@@ -88,10 +88,15 @@ function Impact({ conn }: { conn: Connection }) {
         </SelectField>
       </div>
       {error && <p role="alert">{error}</p>}
+      {answer && <p className={s.quiet}>Current data · {answer.cut?.filters || answer.cut?.start || answer.cut?.end
+        ? "Only definition filters apply. The extra filters on this answer are excluded."
+        : "Uses the selected measure’s filters."}</p>}
       {graph ? (
         <PathImpact
           schemas={schemas}
           key={schema}
+          initialTables={schema === (answer?.schema || conn.schema_name || "") ? answer?.tables : undefined}
+          initialMetric={schema === answer?.schema && answer?.plan_verified ? answer.definition_digest : undefined}
           graph={graph}
           connection={conn.id}
           schema={schema || undefined}
@@ -183,7 +188,9 @@ function Centre({
   const shell = shellOrigin(q.shell);
   const [all, setAll] = useState<Connection[]>([]);
   const [id, setId] = useState(q.conn || "");
-  const [card, setCard] = useState(q.receipt || "");
+  const [baseline, setBaseline] = useState("");
+  const card = q.receipt;
+  const [impact, setImpact] = useState<Receipt>();
   const [receipt, inspect] = useState(q.receipt || "");
   const [tab, setTab] = useState<Tab>(receipt ? "Answers" : "Areas");
   const [seen, setSeen] = useState<Set<Tab>>(() => new Set([tab]));
@@ -201,6 +208,7 @@ function Centre({
     find(false);
     route(undefined);
     setId(next);
+    setBaseline("");
     inspect(ref);
     setDraft(undefined);
     setSeen(new Set([t]));
@@ -216,7 +224,7 @@ function Centre({
         );
         setAll(xs);
         if (!xs.length) fail("No connections available.");
-        else if (!xs.some((c) => c.id === q.conn) && !q.receipt) setId(xs[0].id);
+        else if (!xs.some((c) => c.id === q.conn) && !q.receipt && !shell) setId(xs[0].id);
       })
       .catch((e) => {
         if (live) fail(e.message);
@@ -224,30 +232,29 @@ function Centre({
     return () => {
       live = false;
     };
-  }, [q.conn, q.receipt, workspace]);
-  useEffect(() => {
-    function listen(e: MessageEvent) {
-      if (!shell || e.origin !== shell || e.source !== window.parent || e.data?.type !== "pramanyx:inspect")
-        return;
-      const { connection, receipt: ref } = e.data;
-      if (typeof ref !== "string" || ref.length > 250 || !ref) return;
-      setCard(ref);
-      if (connection === id) {
-        inspect(ref);
-        show("Answers");
-      } else if (typeof connection === "string") switchTo(connection, "Answers", ref);
-    }
-    window.addEventListener("message", listen);
-    return () => window.removeEventListener("message", listen);
-  }, [id, shell]);
-  const ask: Ask | undefined = shell
-    ? (text, connection) =>
-        window.parent.postMessage({ type: "pramanyx:ask-about", text: text.slice(0, 400), connection }, shell)
+  }, [q.conn, q.receipt, workspace, shell]);
+  const ask: Ask | undefined = shell && card === receipt
+    ? (text, connection) => {
+        if (connection === q.conn)
+          window.parent.postMessage({ type: "pramanyx:follow-up", receipt: card, text: text.slice(0, 400), connection }, shell);
+      }
     : undefined;
   const conn = all.find((c) => c.id === id);
+  if (shell && q.composer === "1" && q.conn)
+    return conn ? <DraftAnswer conn={id} shell={shell} /> :
+      <p role="status">{error || (all.length ? "This source is unavailable." : "Checking access…")}</p>;
+  if (shell && (!q.conn || !card))
+    return <main className={s.workspace}><p className={s.detail}>Open a source from a conversation to see its evidence.</p></main>;
   return (
     <main className={s.workspace}>
-      <header className={s.bar}>
+      {shell ? (
+        (tab !== "Answers" || receipt !== card) && (
+          <header className={s.bar}>
+            <Button variant="ghost" size="sm" onClick={() => switchTo(q.conn, "Answers", card)}>Back to answer</Button>
+            <span>{tab === "Areas" ? "Business areas" : tab === "Impact" ? "Relationship impact" : tab === "Assurance" ? "Protected answer" : tab === "Review" ? "Review wording" : "Related answer"}</span>
+          </header>
+        )
+      ) : <header className={s.bar}>
         <strong>Intelligence</strong>
         {picker}
         <nav aria-label="Intelligence">
@@ -279,7 +286,7 @@ function Centre({
             ))}
           </SelectField>
         )}
-      </header>
+      </header>}
       {finding && conn && (
         <Find
           key={id}
@@ -299,12 +306,12 @@ function Centre({
       {error && <p role="alert">{error}</p>}
       {seen.has("Areas") && (
         <div hidden={tab !== "Areas"} className={s.body}>
-          <AreaMap connectionId={id} ask={ask} />
+          <AreaMap connectionId={id} ask={shell ? undefined : ask} />
         </div>
       )}
       {!conn && tab !== "Areas" && (
         <p className={s.detail}>
-          {all.length ? "Select an available connection." : "Looking up connections…"}
+          {all.length ? shell ? "You no longer have access to this answer’s source." : "Select an available connection." : "Looking up connections…"}
         </p>
       )}
       {conn &&
@@ -313,15 +320,17 @@ function Centre({
           .map((t) => (
             <div key={t + id} hidden={tab !== t} className={s.body}>
               {t === "Assurance" ? (
-                tab === t && <Assurance conn={id} inspect={(r) => {
+                tab === t && <Assurance focused={!!shell} initial={baseline} conn={id} inspect={(r) => {
                   revisit(n => n + 1);
                   inspect(r);
                   show("Answers");
                 }} />
               ) : t === "Impact" ? (
-                <Impact conn={conn} />
+                <Impact conn={conn} answer={impact} />
               ) : t === "Answers" ? (
                 <Answers
+                  context={shell ? { explore: () => show("Areas"), simulate: a => { setImpact(a); show("Impact"); } } : undefined}
+                  assurance={ref => {setBaseline(ref); show("Assurance");}}
                   active={tab === t}
                   key={receipt + ":" + revision}
                   conn={id}
@@ -336,8 +345,8 @@ function Centre({
                       : undefined
                   }
                   ask={ask}
-                  suggest={(question) => {
-                    setDraft({ term: "", area: "", reason: question, example: question });
+                  suggest={(question, term) => {
+                    setDraft({ term, area: "", reason: question, example: question });
                     show("Review");
                   }}
                 />
@@ -366,6 +375,7 @@ function Centre({
                 />
               ) : (
                 <Review
+                  focused={!!shell}
                   changed={() => update((n) => n + 1)}
                   conn={id}
                   key={JSON.stringify(draft)}

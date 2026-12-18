@@ -17,7 +17,8 @@ export const DOES = {
   search_the_web: ["Searched the web", ["query"]],
   explore: ["Explored", ["question", "topic", "focus"]],
   explain: ["Asked how an answer was reached", ["investigation_id"]],
-  get_metric: ["Read the definition of the metric", ["name", "metric", "metric_name"]],
+  compare_metric_answers: ["Compared two saved answers", []],
+  get_metric: ["Checked the approved metric", ["name", "metric", "metric_name"]],
   describe_entity: ["Read the object", ["entity", "name", "entity_id"]],
   // the Atlas plan's A8 (2026-11-25): the Areas of the business, the organisation's map
   list_areas: ["Read the Areas of the business", []],
@@ -65,6 +66,8 @@ export const DOES = {
   forget_for_me: ["Forgot one thing you asked me to remember", []],
   forget_everything_about_me: ["Forgot everything I held about you", []],
   deck_of_answers: ["Made a deck of answers", ["title"]],
+  connected_sources: ["Checked connected sources", []],
+  search_connected_source: ["Searched a connected source", ["words"]],
   search_my_drive: ["Searched your Drive", ["words"]],
   what_if: ["Drew a what-if you can adjust", ["label"]],
   cancel_job: ["Stopped the work in progress", ["job_id", "id"]],
@@ -91,6 +94,9 @@ export const STAGED = new Set([
 
 /** What a tool that changes something is about to do: its words until it has done it. */
 export const ABOUT_TO = {
+  get_metric: "Checking the metric",
+  compare_metric_answers: "Comparing saved answers",
+  search_connected_source: "Search a connected source",
   // a deep analysis still going is said as going: "Ran a deep analysis" sat over a run for minutes (the 2026-12-10 audit)
   deep_analysis: "Running a deep analysis",
   get_investigation: "Waiting on the deep analysis",
@@ -119,6 +125,10 @@ export const ABOUT_TO = {
 /** A step in words: what it did once it has, what it is about to do until then. */
 export function saidOf(toolName, args, finished = true) {
   const short = toolName.startsWith(PREFIX) ? toolName.slice(PREFIX.length) : toolName;
+  if (short === "get_metric" && !args.name) return finished ? "Listed available metrics" : "Looking up metrics";
+  if (short === "get_metric" && args.dimensions_only) {
+    return (finished ? "Read available fields for " : "Looking up fields for ") + args.name;
+  }
   const [does, whichKeys] = DOES[short] ?? [short.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), []];
   const which = whichKeys.map((key) => args[key]).find((value) => typeof value === "string" && value.trim());
   const words = finished ? does : (ABOUT_TO[short] ?? does);

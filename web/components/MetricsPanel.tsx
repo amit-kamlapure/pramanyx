@@ -487,7 +487,7 @@ function GovernanceSection({ metric, onChanged }: { metric: Metric; onChanged: (
   const [reportErr, setReportErr] = useState("");
 
   const status = metric.status ?? "draft";
-  const actions = NEXT_ACTIONS[status] ?? [];
+  const actions = me?.signed_in && !me.permissions.includes("resource.write") ? [] : NEXT_ACTIONS[status] ?? [];
 
   useEffect(() => {
     let alive = true;
@@ -1478,11 +1478,11 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
               title="Proposed, not yet approved or rejected"
               sub={f.review
                 ? (proposedAt.length ? `proposed ${dayWords(proposedAt[0])}` : "proposed")
-                : f.drafts ? `${countNoun(f.drafts, "draft")} not yet proposed` : "nothing proposed"} />
+                : f.drafts ? `${countNoun(f.drafts, "draft")} not yet proposed` : ""} />
             <Figure label="Can't be measured" value={formatCount(unmeasured)} tone={unmeasured ? "amber" : undefined} testId="fig-unmeasured"
               title="Approved, but with no SQL, no date column, or a formula that matches no rows — so no figure for a period"
               sub={registryError ? "the definitions could not be read"
-                : unmeasured === 0 ? (f.approved ? "every approved one has SQL and a date" : "nothing approved yet")
+                : unmeasured === 0 ? ""
                 : [f.noDate ? `${unmeasured > f.noDate ? `${formatCount(f.noDate)} ` : ""}no date column` : "",
                    f.dateUnread ? `${unmeasured > f.dateUnread ? `${formatCount(f.dateUnread)} ` : ""}date on a table the SQL doesn't read` : "",
                    f.noSql ? `${unmeasured > f.noSql ? `${formatCount(f.noSql)} ` : ""}no SQL` : "",
@@ -1520,7 +1520,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
         {rows.length > 0 && <span style={NUM}>{`${formatCount(counts.total ?? rows.length)}${every ? " · all datasets" : ""}`}</span>}
         {connId && !every && <SplitIntoParts connId={connId} onDone={() => { load(); }} />}
         {connId && !every && <ExportMetricView connId={connId} />}
-        <Button size="xs" variant="default" onClick={startAdd} disabled={adding}><Icon name="plus" size={12} />Add metric</Button>
+        {(!me?.signed_in || me.permissions.includes("resource.write")) && <Button size="xs" variant="default" onClick={startAdd} disabled={adding}><Icon name="plus" size={12} />Add metric</Button>}
       </>}>
         {rows.length === 0 ? (
           <Empty>
@@ -1777,7 +1777,7 @@ function ValidationResultBlock({ result }: { result: MetricValidationResult }) {
   return (
     <div style={{ ...STACK, gap: 4 }} data-testid="metric-validation">
       <div style={ROW}>
-        <Chip tone={result.passed ? "up" : "down"}>{result.passed ? "✓ all tests passed" : "✕ tests failed"}</Chip>
+        <Chip tone={result.passed ? "up" : "down"}>{result.passed ? "Tests passed" : "Tests failed"}</Chip>
         <span className="aug-fs-sm" style={SUPPORT}>{result.message}</span>
       </div>
       {result.results.map((r, i) => (

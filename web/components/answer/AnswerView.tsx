@@ -72,6 +72,7 @@ export interface AnswerViewProps {
   onward?: ReactNode;
   /** The answer's foot: thumbs, copy, its PDF, its source. */
   foot?: ReactNode;
+  sourceInFooter?: boolean;
   connectionId?: string;
   onShowSource?: ShowSource;
   onFollowUp?: (question: string) => void;
@@ -89,7 +90,7 @@ function Lead({ answer, live, animate }: Pick<AnswerViewProps, "answer" | "live"
   if (streaming != null && streaming !== "") {
     return readsAsProse(streaming)
       ? <AnswerProse className="aug-stream-in" text={safePartial(streaming)} caret />
-      : <BriefHeadline animate={false} className="aug-stream-in">{safePartial(streaming)}</BriefHeadline>;
+      : <BriefHeadline conversational animate={false} className="aug-stream-in">{safePartial(streaming)}</BriefHeadline>;
   }
   return live?.pending ? <HeadlineSkeleton /> : null;
 }
@@ -105,7 +106,8 @@ function Body({ text, streaming }: { text: string; streaming: boolean }) {
 
 /** The one grid an answer rests on: one record is its figures in a line (only those its words leave out), anything more
  *  its chart or table, said as computed from the executed query. */
-function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEdit, chartSettings }: {
+function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEdit, chartSettings, sourceInFooter }: {
+  sourceInFooter?: boolean;
   answer: AnswerEnvelope; pending: boolean; said: string; connectionId?: string; onShowSource?: ShowSource; note: string[];
   chartEdit?: (() => void) | null; chartSettings?: VizConfig | null;
 }) {
@@ -118,7 +120,7 @@ function Grid({ answer, pending, said, connectionId, onShowSource, note, chartEd
   const sql = answer.provenance.sql[answer.provenance.sql.length - 1] ?? null;
   return (
     <div data-testid="answer-exhibit" className="flex flex-col gap-1.5" style={{ minWidth: 0 }}>
-      <ResultFigure question={answer.question} columns={grid.columns} rows={grid.rows} sql={sql}
+      <ResultFigure sourceInFooter={sourceInFooter} question={answer.question} columns={grid.columns} rows={grid.rows} sql={sql}
         chartType={answer.chart?.chart_type ?? null} chartConfig={answer.chart?.chart_config} shape={answer.provenance.path.kind}
         streaming={pending} connectionId={connectionId} onShowSource={onShowSource}
         chartEdit={chartEdit} chartSettings={chartSettings} key={chartSettings ? JSON.stringify(chartSettings) : undefined} />
@@ -177,7 +179,7 @@ export function AnswerOnward({ followups, onFollowUp, children }: {
 
 export function AnswerView({
   answer, layout = "compact", live, animate = false, findings, resultsTotal, standsOut = [], showGrid = true, gridNote = [],
-  alert, bodyNote, meta, drawn, evidence, how, onward, foot, connectionId, onShowSource, onFollowUp, chartEdit, chartSettings, testId,
+  alert, bodyNote, meta, drawn, evidence, how, onward, foot, sourceInFooter, connectionId, onShowSource, onFollowUp, chartEdit, chartSettings, testId,
 }: AnswerViewProps) {
   const pending = !!live?.pending;
   const bodyStreaming = !answer.body && live?.body != null && live.body !== "";
@@ -234,7 +236,7 @@ export function AnswerView({
                   ))}
               </BriefSection>
             ) : showGrid && (
-              <Grid answer={answer} pending={pending} said={said} connectionId={connectionId} onShowSource={onShowSource} note={gridNote}
+              <Grid sourceInFooter={sourceInFooter} answer={answer} pending={pending} said={said} connectionId={connectionId} onShowSource={onShowSource} note={gridNote}
                 chartEdit={chartEdit} chartSettings={chartSettings} />
             )}
           </>

@@ -3570,6 +3570,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+cloud = [
+    { name = "boto3" },
+]
 crm = [
     { name = "requests" },
 ]
@@ -3635,6 +3638,7 @@ requires-dist = [
     { name = "anthropic", specifier = ">=0.40.0,<1" },
     { name = "apscheduler", specifier = ">=3.10.0" },
     { name = "atlassian-python-api", marker = "extra == 'knowledge-sync'", specifier = ">=3.41.0" },
+    { name = "boto3", marker = "extra == 'cloud'", specifier = ">=1.36,<2" },
     { name = "click", specifier = ">=8.1.0" },
     { name = "clickhouse-connect", marker = "extra == 'warehouse'", specifier = ">=0.8.0" },
     { name = "connectorx", marker = "extra == 'warehouse'", specifier = ">=0.3.3" },
@@ -3695,7 +3699,7 @@ requires-dist = [
     { name = "trino", marker = "extra == 'warehouse'", specifier = ">=0.330.0" },
     { name = "uvicorn", specifier = ">=0.46.0" },
 ]
-provides-extras = ["train", "fastread", "shared-state", "semantic", "export", "docs", "warehouse", "crm", "knowledge-sync", "dev", "observability"]
+provides-extras = ["cloud", "train", "fastread", "shared-state", "semantic", "export", "docs", "warehouse", "crm", "knowledge-sync", "dev", "observability"]
 
 [[package]]
 name = "propcache"

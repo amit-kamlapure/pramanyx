@@ -25,6 +25,15 @@ from pramanyx.db.store_pool import ensure_once
 _DB_PATH = resolve_db_path("PRAMANYX_WORKSPACES_DB", Path(__file__).parent.parent.parent / "data" / "workspaces.db")
 DEFAULT_WORKSPACE_ID = "default"
 
+
+def _default_id() -> str:
+    """Keep existing single-org links and give each additional org its own default."""
+    org = current_org_id()
+    if org == DEFAULT_ORG_ID:
+        return DEFAULT_WORKSPACE_ID
+    return f"default-{uuid.uuid5(uuid.NAMESPACE_URL, 'pramanyx/workspaces/' + org).hex}"
+
+
 logger = logging.getLogger(__name__)
 
 # Schema evolution (DATA-05). The `workspaces` base table is v1; changes are Migration(v>=2).
@@ -120,7 +129,8 @@ def create_workspace(
 def get_workspace(workspace_id: str) -> Optional[Workspace]:
     c = _conn()
     ensure_once(c, _ensure_schema)
-    row = c.execute("SELECT * FROM workspaces WHERE id = ?", (workspace_id,)).fetchone()
+    row = c.execute("SELECT * FROM workspaces WHERE id = ? AND org_id = ?",
+                    (workspace_id, current_org_id())).fetchone()
     return _row_to_workspace(row) if row else None
 
 
@@ -129,7 +139,8 @@ def list_workspaces() -> List[Workspace]:
     ensure_once(c, _ensure_schema)
     # Default workspace sorts first, then most-recently updated.
     rows = c.execute(
-        "SELECT * FROM workspaces ORDER BY is_default DESC, updated_at DESC"
+        "SELECT * FROM workspaces WHERE org_id = ? ORDER BY is_default DESC, updated_at DESC",
+        (current_org_id(),)
     ).fetchall()
     return [_row_to_workspace(r) for r in rows]
 
@@ -152,8 +163,8 @@ def update_workspace(
     c = _conn()
     ensure_once(c, _ensure_schema)
     c.execute(
-        "UPDATE workspaces SET name=?, description=?, connection_ids_json=?, settings_override_json=?, updated_at=? WHERE id=?",
-        (new_name, new_desc, json.dumps(new_ids), json.dumps(new_override or {}), now, workspace_id),
+        "UPDATE workspaces SET name=?, description=?, connection_ids_json=?, settings_override_json=?, updated_at=? WHERE id=? AND org_id=?",
+        (new_name, new_desc, json.dumps(new_ids), json.dumps(new_override or {}), now, workspace_id, current_org_id()),
     )
     c.commit()
     return get_workspace(workspace_id)
@@ -166,7 +177,8 @@ def delete_workspace(workspace_id: str) -> bool:
         return False
     c = _conn()
     ensure_once(c, _ensure_schema)
-    affected = c.execute("DELETE FROM workspaces WHERE id = ?", (workspace_id,)).rowcount
+    affected = c.execute("DELETE FROM workspaces WHERE id = ? AND org_id = ?",
+                         (workspace_id, current_org_id())).rowcount
     c.commit()
     return affected > 0
 
@@ -217,14 +229,14 @@ def join_connection(conn_id: str, workspace_id: Optional[str] = None) -> Optiona
 
     Returns the workspace joined, or None when there was nothing to join.
     """
-    target = workspace_id or DEFAULT_WORKSPACE_ID
+    target = workspace_id or _default_id()
     ws = get_workspace(target)
     if ws is None:
         if workspace_id:
             return None            # caller named a workspace that does not exist
         # No default yet: the bootstrap creates it AND folds in every untracked id.
         ensure_default_workspace()
-        return DEFAULT_WORKSPACE_ID if get_workspace(DEFAULT_WORKSPACE_ID) else None
+        return target if get_workspace(target) else None
     if conn_id in (ws.connection_ids or []):
         return ws.id               # already a member
     if workspace_id is None:
@@ -245,12 +257,8 @@ def prune_dangling_members() -> dict[str, list[str]]:
     stays correct if a connection disappears by some path that never calls
     `delete_connection`. Runs at startup beside `ensure_default_workspace`.
 
-    SCOPED TO ONE ORG, and that is the whole safety argument. `list_workspaces()`
-    returns every org's workspaces, while `list_connections()` returns only the
-    CURRENT org's (plus shared builtins). Comparing the two directly would read
-    another tenant's perfectly valid members as ghosts and delete them — a far worse
-    outcome than the bug being fixed. So only workspaces belonging to the org whose
-    connections were just listed are touched.
+    Both stores scope to the current org. Keep the explicit check below as a
+    safeguard for maintenance jobs which supply their own workspace lists.
 
     Best-effort by construction — the registry lookup is the only thing that can
     fail here, and a membership list that cannot be verified must be left ALONE
@@ -335,14 +343,15 @@ def ensure_default_workspace() -> bool:
     except Exception:
         all_ids = []
 
-    existing = get_workspace(DEFAULT_WORKSPACE_ID)
+    default_id = _default_id()
+    existing = get_workspace(default_id)
     if existing is None:
         create_workspace(
             name="Default",
             connection_ids=all_ids,
             description="All connections",
             is_default=True,
-            workspace_id=DEFAULT_WORKSPACE_ID,
+            workspace_id=default_id,
         )
         return True
 
@@ -354,6 +363,6 @@ def ensure_default_workspace() -> bool:
     untracked = [cid for cid in all_ids if cid not in tracked]
     if untracked:
         merged = list(dict.fromkeys([*existing.connection_ids, *untracked]))
-        update_workspace(DEFAULT_WORKSPACE_ID, connection_ids=merged)
+        update_workspace(default_id, connection_ids=merged)
         return True
     return False

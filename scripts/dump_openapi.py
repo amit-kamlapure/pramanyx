@@ -48,7 +48,7 @@ def _isolate_stores() -> None:
     # function and the conftest in fresh interpreters and fails on any store the suite
     # isolates that this does not.
     for name in (
-        "HISTORY", "METASTORE", "WORKSPACES", "AUDIT", "CANVAS", "ARTIFACTS",
+        "HISTORY", "ADMISSION", "METASTORE", "WORKSPACES", "AUDIT", "CANVAS", "ARTIFACTS",
         "EVIDENCE", "MONITORS", "SAVEDQUERY", "VOLUMES",
         "VERDICTS", "PACK_DELTAS", "PACK_BINDINGS",
         "IDEMPOTENCY", "RBAC", "AUTOMATIONS", "KINETIC_INBOX", "KINETIC_GRANTS",
@@ -144,6 +144,9 @@ def _isolate_stores() -> None:
 
 def main() -> None:
     _isolate_stores()
+    # A shared virtualenv may have a different checkout installed in editable mode.
+    # Generate the contract for the tree containing this script.
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
     from pramanyx.api import app  # import AFTER isolation
 
     spec = app.openapi()

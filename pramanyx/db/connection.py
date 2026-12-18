@@ -68,6 +68,14 @@ def _security_pre(connection_id: str, hypothesis_id: str, sql: str) -> QueryResu
         _passed("internal")
         _count_internal(connection_id)
         return None  # platform plumbing — never block or audit; counted, so the audit page can say it ran
+    from pramanyx.cloud.releases import production, refusal
+    try:
+        blocked = refusal(sql, dialect, production())
+    except Exception:
+        blocked = "Query policy unavailable. Ask an administrator to check the policy store."
+    if blocked:
+        _passed("blocked:policy")
+        return QueryResult(hypothesis_id=hypothesis_id, sql=sql, columns=[], rows=[], row_count=0, error=blocked)
     # The user, 2026-11-23 — a turn on a Data Canvas reads only the canvas's tables (`doors.Held`). The platform's own
     # probes above (a schema read, a sample) are not the data a turn answers from; outside a turn nothing is held.
     canvas = _held()
@@ -276,9 +284,9 @@ def _security_post(
     if statement_is_internal():
         return result  # platform plumbing — skip PII/audit, but still return rows (the trail already says "internal")
     read_from = list(dict.fromkeys([connection_id, *(c for c in also_read if c)]))
+    protected = False
     try:
         from pramanyx.security.pii     import PiiScanner
-        from pramanyx.security.audit   import AuditLogger
         from pramanyx.security.sandbox import get_budget
 
         # 1. Row budget — truncate silently. Carry caveats/annotations through the
@@ -308,6 +316,8 @@ def _security_post(
         _agent_id, _policy = guardrails.active_policy()
         pii_count = 0
         pii_blocked = 0
+        if result.rows and (not result.columns or any(len(r) != len(result.columns) for r in result.rows)):
+            raise ValueError("Cannot match result cells to their columns")
         if result.columns and result.rows and _policy.pii != "off":
             _pre_scan_rows = result.rows
             scan = PiiScanner.scan_and_redact(result.columns, result.rows,
@@ -370,7 +380,9 @@ def _security_post(
             else:
                 _passed("pii-checked")
 
-        # 3. Audit log — one record on every connection the answer read
+        # Only the audit is best effort. Never hand an unchecked result to typed capture or post-execute hooks.
+        protected = True
+        from pramanyx.security.audit import AuditLogger
         for read_id in read_from:
             AuditLogger.log(
                 connection_id=read_id,
@@ -384,11 +396,13 @@ def _security_post(
             )
         _passed("audited")
     except Exception as exc:
-        # Post-exec (PII redaction / budget / audit) stays best-effort: it must
-        # NOT drop already-safe rows on a hiccup. But make the swallow observable
-        # per K4 instead of a bare pass.
         from pramanyx.kernel.errors import tolerate
-        tolerate(exc, "post-exec security best-effort (PII/budget/audit)", counter="security.post_error")
+        if not protected:
+            tolerate(exc, "result policy check failed; withholding rows", counter="security.post_error")
+            _passed("blocked:result-policy")
+            return QueryResult(hypothesis_id=hypothesis_id, sql=sql, columns=[], rows=[], row_count=0,
+                               error="[RESULT POLICY] Result withheld because its access checks could not finish.")
+        tolerate(exc, "post-execution audit unavailable", counter="security.post_error")
     # Per-run compute metering — best-effort, no-op outside a metered run.
     try:
         from pramanyx.kernel import metering
@@ -430,10 +444,7 @@ def offer_typed_rows(rows, *, truncated: bool, types: list[str]) -> None:
 
 def _row_policy_principal() -> "tuple[str, str, list[str]] | None":
     """``(org_id, user_id, roles)`` the RBAC row policy applies to for THIS request, or ``None`` when the
-    policy is inert *beyond the flag itself* — identity is not required, or there is no identified user
-    (internal / background / localhost query). The org's tier was a third condition until Track A3
-    (2026-11-05): a row filter a plan could switch off is not a row filter. Callers MUST have already
-    checked ``flag_enabled('rbac.row_policy')``.
+    policy is inert because identity is optional or there is no identified user.
 
     Shared by ``enforce_row_policy`` (which injects the filters) and ``result_cache_tenancy`` (which
     fingerprints them) so the two can never drift on *whether a request is scoped* and *by whom*. May raise
@@ -450,44 +461,55 @@ def _row_policy_principal() -> "tuple[str, str, list[str]] | None":
     return org, user, resolve_roles(Principal(user_id=user, org_id=org))
 
 
+def rbac_filtered_tables() -> set[tuple[str, ...]]:
+    """Table names whose whole-table counts the current role must not receive in the catalog."""
+    principal = _row_policy_principal()
+    if principal is None:
+        return set()
+    from pramanyx.rbac.row_policy import resolve_row_filters
+    from pramanyx.sql.rls import bare_name
+    org, user, roles = principal
+    # As in inject_row_filters, a bare rule matches the table in every schema.
+    return {tuple(bare_name(p) for p in name.split(".")[-2:]) for name in resolve_row_filters(roles, org, user)}
+
+
 def enforce_row_policy(conn: "DatabaseConnection", hypothesis_id: str,
                        sql: str) -> "tuple[str, QueryResult | None]":
     """RBAC row-level policy (Rec 7): AND the caller's per-role row filters into ``sql`` before execution.
 
     Returns ``(sql, None)`` to proceed with the (possibly rewritten) SQL, or ``(sql, blocked_result)`` to
-    refuse. Double-gated — no-op unless identity is required AND the org has the RBAC_SSO
-    capability — and applies ONLY to an identified caller's request (a set ``current_user_id``), so
-    internal/background/localhost queries (no user context) are never filtered. Fails CLOSED: if a policy
-    applies but can't be compiled in, the query is blocked rather than run unfiltered.
+    refuse. Check object policies against the authored projections before injecting RBAC's internal
+    SELECT * wrappers. This lets readers select permitted columns when both policies cover one table.
+    A failure in either check blocks execution.
 
     Injects on the DuckDB-form SQL these transpile-from-DuckDB engines receive (before translate/normalize),
     so the wrapped subqueries transpile with the rest of the statement.
-
-    Arc ED, ED-1 — then the released ontology's own declarations: the reader's objects and masked properties, as the
-    object doors apply them (`_enforce_object_policies`).
 
     Punch list 96 — the policies read the statement without its stamp of who asked (`db.doors.stamp_asker`), which is
     put back on what they hand on: a rewrite never loses it, and never reads it as part of the query."""
     from pramanyx.db.doors import split_stamp
     sql, stamp = split_stamp(sql)
 
-    def onward(statement: str) -> "tuple[str, QueryResult | None]":
-        out, blocked = _enforce_object_policies(conn, hypothesis_id, statement)
-        return (out + stamp if stamp and blocked is None else out), blocked
+    scoped, blocked = _enforce_object_policies(conn, hypothesis_id, sql)
+    if blocked is not None:
+        return sql, blocked
 
     try:
         ctx = _row_policy_principal()
         if ctx is None:
-            return onward(sql)
+            return scoped + stamp, None
         org, user, roles = ctx
         from pramanyx.rbac.row_policy import resolve_row_filters
         filters = resolve_row_filters(roles, org, user)
         if not filters:
-            return onward(sql)
+            return scoped + stamp, None
         from pramanyx.sql.rls import inject_row_filters
         from pramanyx.db.dialects import authored_dialect
-        filtered = inject_row_filters(sql, filters, authored_dialect(conn))
-        _passed("row-policy")
+        filtered = inject_row_filters(scoped, filters, authored_dialect(conn))
+        if filtered != scoped:
+            from pramanyx.db.doors import say
+            _passed("row-policy")
+            say("A row access policy limited the rows available to this query.")
     except Exception as exc:  # noqa: BLE001 — fail CLOSED: an un-appliable policy blocks, never leaks
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "row-policy injection failed; blocking the query (fail-closed)",
@@ -496,7 +518,7 @@ def enforce_row_policy(conn: "DatabaseConnection", hypothesis_id: str,
         return sql, QueryResult(
             hypothesis_id=hypothesis_id, sql=sql, columns=[], rows=[], row_count=0,
             error="[ROW POLICY] query blocked — the row-level access policy could not be safely applied")
-    return onward(filtered)
+    return filtered + stamp, None
 
 
 def _enforce_object_policies(conn: "DatabaseConnection", hypothesis_id: str,
@@ -524,6 +546,33 @@ def _enforce_object_policies(conn: "DatabaseConnection", hypothesis_id: str,
                                 error=f"[OBJECT POLICY] refused — {reason}")
 
 
+def result_replay_allowed(connection_id: str, sql: str, tenancy: str | None) -> bool:
+    """Recheck the current reader before serving materialized rows.
+
+    Group membership alone does not version an entity's predicates or masks.
+    A newly refused read, or one requiring a rewrite, must go back through
+    execution. A missing policy provider or unreadable dialect is a cache miss.
+    """
+    from types import SimpleNamespace
+    from pramanyx.db.dialects import authored_dialect
+    from pramanyx.db.registry import get_conn_type
+    from pramanyx.govern.guardrails import active_policy
+    from pramanyx.kernel.registries import object_policies
+
+    if active_policy()[1].pii != "redact" or _held() is not None:
+        return False
+    live = result_cache_tenancy()
+    if live is not None and live != tenancy:
+        return False
+    if not object_policies.applies():
+        return True
+    traits = connection_traits(get_conn_type(connection_id))
+    if not traits["dialect"] or not live:
+        return False
+    dialect = authored_dialect(SimpleNamespace(**traits))
+    return object_policies.apply(connection_id, sql, dialect) == sql
+
+
 def result_cache_tenancy() -> "str | None":
     """Cache-partition fingerprint for RESULT caches (see ``pramanyx/db/matcache.py``) under the RBAC row policy.
 
@@ -549,6 +598,12 @@ def result_cache_tenancy() -> "str | None":
         ctx = _row_policy_principal()
         from pramanyx.kernel.registries.object_policies import tenancy
         reader = tenancy()
+        # Keep old results out of reach when a restricted column is published,
+        # including during the gap between a cache lookup and the next read.
+        from pramanyx.cloud.releases import production
+        restricted = production().get("denied")
+        if restricted:
+            reader = json.dumps([reader, restricted], separators=(",", ":"))
         if ctx is None and reader is None:
             return None
         if ctx is None:

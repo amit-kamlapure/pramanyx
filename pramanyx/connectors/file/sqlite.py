@@ -30,7 +30,7 @@ from pramanyx.db.connection import MAX_ROWS, QueryResult
 from pramanyx.kernel.errors import tolerate
 
 
-def _dsn_to_path(dsn: str) -> str:
+def dsn_to_path(dsn: str) -> str:
     """Normalise a DSN to a filesystem path (or ':memory:')."""
     d = (dsn or "").strip()
     for prefix in ("sqlite:///", "sqlite://", "file:"):
@@ -53,7 +53,7 @@ class SQLiteConnection(Connector):
         meta: dict | None = None,
     ) -> None:
         self._dsn = dsn
-        self._path = _dsn_to_path(dsn)
+        self._path = dsn_to_path(dsn)
         # SQLite's only real namespace is the attached-database name ('main').
         self._schema_name = schema_name or "main"
         self._connection_id = connection_id
@@ -100,6 +100,17 @@ class SQLiteConnection(Connector):
         # sqlite3 does not expose column types on the cursor description.
         types = ["" for _ in columns]
         return columns, rows, types
+
+    def translate(self, sql: str) -> str:
+        # SQLite takes the format first. Reading native strftime() as
+        # DuckDB reverses these arguments and can silently yield NULL.
+        # Keep native statements intact, including date modifiers. The
+        # read-only check, parameter binding and row limits still apply.
+        import re
+
+        if re.search(r"\bstrftime\s*\(\s*'[^']*%", sql, re.I):
+            return sql
+        return super().translate(sql)
 
     def dry_run(self, sql: str) -> tuple[bool, str]:
         """Validate via EXPLAIN — SQLite prepares the statement, so bad table/

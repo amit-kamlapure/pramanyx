@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { parseQuestion } from "./questionMatch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatTimestamp } from "@/lib/format";
@@ -77,7 +78,7 @@ export function Find({
       "m-" + m.definition_digest,
       [m.name, m.description].join(" "),
       () => open({ tab: "Metrics", id: m.definition_digest, question }),
-      4,
+      parseQuestion(question, [m.label, m.name]) ? 10000 : 4,
     );
   }
   for (const d of definitions.data || []) {
@@ -122,6 +123,9 @@ export function Find({
     );
   }
   rows.sort((a, b) => b.score - a.score);
+  const best = rows[0];
+  const recommended =
+    question && best && best.score >= 10000 && (!rows[1] || rows[1].score < 10000) ? best : undefined;
   const sources = [metrics, definitions, history, ...(ask ? [agents] : [])];
   const loading = sources.some((source) => !source.data && !source.error);
   return (
@@ -139,6 +143,9 @@ export function Find({
         maxLength={350}
         placeholder="Ask a question or find a metric"
         onChange={(e) => edit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing && !loading) recommended?.choose();
+        }}
       />
       <small role="status">
         {loading
@@ -148,6 +155,12 @@ export function Find({
             : "Matched words · " + rows.length + " results"}
         {sources.some((source) => source.error) && " · Some sources unavailable"}
       </small>
+      {recommended && !loading && (
+        <div className={s.tools}>
+          <Button onClick={recommended.choose}>Review matched metric</Button>
+          <small>{recommended.label} · Exact name · Enter</small>
+        </div>
+      )}
       <div className={s.list}>
         {rows.map((row) => (
           <Button key={row.id} variant="ghost" onClick={row.choose}>

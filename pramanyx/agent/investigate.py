@@ -6624,6 +6624,7 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
     if _loss_sig:
         prompt = directive_from_signals(_loss_sig) + "\n" + prompt
     intake_error = ""
+    setup_error = ""
     # One more ask on an empty reply. The provider returned no content in 0.6 s twice in
     # five runs (2026-09-29), and an intake with nothing in it stops the run, or — worse —
     # leaves the analyst to anchor on CURRENT_DATE and report a month still filling.
@@ -6646,6 +6647,11 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
         except Exception as e:
             intake = None
             intake_error = str(e)
+            from pramanyx.agent.answer_errors import classify
+            reason = classify(e)
+            if reason in {"bad_key", "wrong_endpoint", "model_not_found", "config", "tools_unsupported"}:
+                setup_error = reason
+                break  # Repeating the same request cannot repair provider setup.
             if _attempt == 1:
                 from pramanyx.stats import stats as _istats
                 _istats.inc("deep_analysis.intake_retry_empty")
@@ -7120,6 +7126,7 @@ def ada_intake(state: AgentState, conn: "DatabaseConnection" = None) -> dict:
         return {
             "investigation_phases": [phase],
             "answer_report": None,
+            "_intake_setup_error": setup_error,
             "_intake_failed": intake_error or "the model returned no investigation specification",
         }
 

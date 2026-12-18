@@ -79,7 +79,7 @@ def test_one_rule_says_how_each_is_allowed():
     # what spends or changes otherwise asks once, unless a reason a reader can check says it goes ahead
     assert {n for n, how in by.items() if how == "asks_once"} == {
         "explore", "post_claim", "schedule", "cancel_job", "draft_definition", "remember_for_me", "forget_for_me",
-        "forget_everything_about_me"}
+        "forget_everything_about_me", "search_connected_source"}
     for name, why in A.GOES_AHEAD_BECAUSE.items():
         assert A.ABILITIES[name].needs in ("run", "act") and why, f"{name}: a reason for a read is a stale reason"
     assert A.allowed_of("an_automation_nobody_listed") == "asks_once"
@@ -105,6 +105,8 @@ def test_the_coworker_goes_ahead_with_what_it_did_and_now_also_to_a_staged_card(
                          "more_tools",
                          # a what-if drawn as a control (audit R10, 2026-12-09): a read of the person's own answers
                          "what_if",
+                         # Listing sources and comparing saved answers are reads. Searching a source asks once.
+                         "connected_sources", "compare_metric_answers",
                          # Arc CA — a custom app: two reads, and the person's own draft kept, tested first
                          "app_build"}
     assert was - now == set()

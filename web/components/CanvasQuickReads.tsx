@@ -19,6 +19,8 @@ type Answer = {
 function display(value: unknown) {
   if (value == null) return "No value";
   if (typeof value === "number") return formatPreciseNumber(value, { maximumSignificantDigits: 15 });
+  if (typeof value === "string" && String(Number(value)) === value && Number.isFinite(Number(value)))
+    return formatPreciseNumber(Number(value), { maximumSignificantDigits: 17 });
   return String(value);
 }
 

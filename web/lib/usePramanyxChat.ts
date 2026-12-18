@@ -31,6 +31,7 @@ import type { DataUIPart } from "ai";
 import type { PramanyxUIDataTypes } from "./pramanyxUIDataTypes";
 import { getApiBase, getApiBaseSource } from "./config";
 import type { PramanyxUIMessage } from "./chatTurn";
+import { useKnowledgeLookup } from "./useKnowledgeLookup";
 
 export type { PramanyxUIMessage };
 
@@ -122,5 +123,7 @@ export function usePramanyxChat({
   // in-flight run to reattach to (GET /api/chat/{id}/stream → the frame hub's
   // snapshot-then-tail). A 204 — flag off, nothing running, or a different
   // serverless instance — resolves to "no stream" and costs one request.
-  return useChat({ chat, resume });
+  const sdk = useChat({ chat, resume });
+  const display = useKnowledgeLookup(sdk.sendMessage, sdk.messages, sessionId, connectionId, String(body?.canvas_id ?? ""));
+  return { ...sdk, ...display };
 }

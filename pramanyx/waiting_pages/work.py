@@ -378,7 +378,7 @@ def factory_rows(unconfirmed: int, environments: list[dict]) -> list[dict]:
     if sql is not None:
         tasks, need = int(sql.get("tasks") or 0), int(sql.get("need") or 1000)
         if tasks < need:
-            out.append(row("ai_factory", "sql", "The SQL writer has nothing to learn from yet", tab="ai-factory",
+            out.append(row("ai_factory", "sql", "Add training examples for the SQL writer", tab="ai-factory",
                            detail=f"{tasks:,} of {need:,} checked question → SQL pairs"))
     return out
 
@@ -458,7 +458,7 @@ def monitor_rows(monitors: list, proofs: dict[str, Optional[dict]], allowed: set
         out.append(row("monitor_unproven", f"never:{set_key(m.id for m in never)}",
                        f"{_plural(len(never), 'monitor has', 'monitors have')} never been proven to fire",
                        tab="monitors", count=len(never), since=_oldest(m.created_at for m in never),
-                       detail="Checking feeds each rule a made-up outlier — no query runs and nothing is sent"))
+                       detail="Test with sample data without sending alerts"))
     for m in mine:
         state = proof_state(proofs.get(m.id))
         if state not in ("silent", "undelivered"):
@@ -607,6 +607,18 @@ def entity_needs(graph, entity) -> list[str]:
     return out
 
 
+def _entity_summary(needs: list[str]) -> str:
+    # Existing read receipts use the original descriptions in their keys.
+    labels = {
+        "its title is not checked": "Check title",
+        "its title does not name objects": "Fix title",
+        "its key is not unique": "Duplicate key",
+        "its key is not counted": "Check key",
+        "proposed, not confirmed": "Review suggestion",
+    }
+    return " · ".join(labels.get(item, item.removesuffix(" on its sources and links")) for item in needs)
+
+
 def entity_rows(cid: str, graph) -> list[dict]:
     waiting = []
     for e in sorted(graph.entities.values(), key=lambda x: (x.display_name or x.id).lower()):
@@ -620,7 +632,7 @@ def entity_rows(cid: str, graph) -> list[dict]:
     return _few_or_one(
         waiting,
         lambda w: row("entity_type", f"{cid}:{w[0].id}:{set_key(w[1])}", f"{w[0].display_name or w[0].id}",
-                      tab="ontology", connection_id=cid, detail=" · ".join(w[1]), conn=cid),
+                      tab="ontology", connection_id=cid, detail=_entity_summary(w[1]), conn=cid),
         lambda ws: row("entity_type", f"{cid}:{set_key(f'{e.id}:{n}' for e, n in ws)}",
                        f"{len(ws)} entity types wait for a person", tab="ontology", connection_id=cid, count=len(ws),
                        detail=", ".join(e.display_name or e.id for e, _ in ws[:3]) + (" …" if len(ws) > 3 else ""),

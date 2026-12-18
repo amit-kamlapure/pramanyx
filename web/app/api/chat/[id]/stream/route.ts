@@ -16,7 +16,7 @@
 
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 
-import { backendBase, backendHeaders } from "@/lib/chatProxy";
+import { backendBase, backendHeaders, chatAccessError } from "@/lib/chatProxy";
 import { PramanyxToUIMessage } from "@/lib/uiMessageAdapter";
 import { readFrames } from "@/lib/sseFrames";
 
@@ -28,12 +28,14 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
+  const denied = chatAccessError(req);
+  if (denied) return denied;
   const { id } = await params; // Next 16 hands `params` as a PROMISE
   if (!id) return new Response(null, { status: 204 });
 
   const upstream = await fetch(
     `${backendBase()}/ask/stream/${encodeURIComponent(id)}`,
-    { headers: backendHeaders(req), signal: req.signal },
+    { headers: backendHeaders(req), redirect: "error", signal: req.signal },
   ).catch(() => null);
 
   const ctype = upstream?.headers.get("content-type") ?? "";

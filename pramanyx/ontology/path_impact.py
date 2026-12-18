@@ -13,7 +13,7 @@ from pramanyx.kernel.ledger import Ledger
 from pramanyx.ontology.backing import object_from
 from pramanyx.ontology.cardinality import quote_ident
 from pramanyx.ontology.declared import has_column
-from pramanyx.ontology.join_preview import Unmeasured
+from pramanyx.ontology.join_preview import Unmeasured, measure
 from pramanyx.ontology.link_impact import table_identity
 from pramanyx.semantic.counterfactual import exact
 from pramanyx.semantic.execution_plan import definition_digest
@@ -149,12 +149,40 @@ def _read(db, sql, hops):
     return sorted(buckets)
 
 
+def _key_evidence(db, graph, edge):
+    """Measure one directed equality over both backings, independent of path filters."""
+    try:
+        check = measure(db, graph, {
+            "from_entity": edge["from"], "from_column": edge["left"],
+            "to_entity": edge["to"], "to_column": edge["right"],
+        })
+    except Unmeasured as exc:
+        return {"unavailable": str(exc)}
+    except Exception as exc:
+        from fastapi import HTTPException
+        if isinstance(exc, HTTPException):
+            raise
+        tolerate(exc, "key diagnostics unavailable", counter="ontology.path_keys")
+        return {"unavailable": "Could not measure these keys separately."}
+
+    left = check["rows"] - check["nulls"]
+    right = check["targets"] - check["target_nulls"]
+    # Zero non-null keys cannot establish a one side. Return aggregates only.
+    return {
+        "cardinality": check["cardinality"] if left and right else None,
+        "leftDistinct": str(left - check["duplicates"]),
+        "rightDistinct": str(right - check["target_duplicates"]),
+        "matched": str(left - check["orphans"]),
+        **{k: str(check[k]) for k in ("rows", "targets", "nulls", "target_nulls", "orphans", "extra")},
+    }
+
+
 def summarize(buckets, depth, counting):
     """Recompute per-stage effects for the inner join and a source-grain semi join."""
     stages = []
     population = sum(b[1] for b in buckets)
     for i in range(-1, depth):
-        matched = rows = 0
+        matched = rows = multiple = peak = 0
         total = retained = Fraction(0)
         numeric = counting
         for weights, count, amount in buckets:
@@ -163,12 +191,16 @@ def summarize(buckets, depth, counting):
                 continue
             matched += count
             rows += count * copies
+            peak = max(peak, copies)
+            if copies > 1:
+                multiple += count
             if amount is not None:
                 numeric = True
                 retained += Fraction(amount)
                 total += Fraction(amount) * copies
         baseline = stages[0]["value"] if stages else None
         stages.append({"rows": str(rows), "dropped": str(population - matched), "extra": str(rows - matched),
+                       "multiple": str(multiple), "peak": str(peak), "matched": str(matched),
                        "lost": exact(Fraction(baseline) - retained) if baseline is not None else None,
                        "repeated": exact(total - retained) if numeric else None,
                        "value": exact(total) if numeric else None, "once": exact(retained) if numeric else None})
@@ -289,6 +321,10 @@ def simulate(connection, schema, graph, spec):
             scope = _scope(connection, schema)
             buckets = _read(db, sql, len(edges))
             dialect = db.dialect
+            # At most four grouped probes, only on an explicit live preview.
+            # They are never persisted or attributed to a historical snapshot.
+            evidence = ([_key_evidence(db, graph, edge) for edge in edges]
+                        if spec["operation"] == "preview" else [])
         finally:
             db.close()
     except Unmeasured:
@@ -313,5 +349,6 @@ def simulate(connection, schema, graph, spec):
                     if live[field] is not None and saved[field] is not None else None
                 )
     return {"engine": dialect, "version": version, "versions": versions, "edges": edges, "stages": stages,
+            "evidence": evidence,
             "snapshot": snapshot, "compared": spec.get("compare_version") if other is not None else "",
             "groups": len(buckets), "aggregate": aggregate, "predicate": predicate, "schedules": schedules}

@@ -1,4 +1,6 @@
 "use client";
+
+import { useMe } from "@/lib/useMe";
 /**
  * Integrations — redone to `pramanyx-v2/CLARITY.md` (2026-10-13): figures (connected, not connected, Slack bots, the
  * supervisor), then what needs a person — a provider set up with nothing connected, a grant to renew, a bot whose
@@ -141,6 +143,8 @@ function ConnectMenu({ p, label, busy, onConnect }: {
 }
 
 export function IntegrationsPanel() {
+  const me = useMe();
+  const canManage = me?.org_id === "default" && me.permissions.includes("admin.manage_org");
   const [tab, setTab] = useState<"providers" | "slack" | "mcp">("providers");
   const [providers, setProviders] = useState<IntegrationProvider[]>([]);
   const [redirectUri, setRedirectUri] = useState("");
@@ -196,7 +200,7 @@ export function IntegrationsPanel() {
       setError("");
       // Only when a provider actually routes to that door — an install with no Slack
       // provider should not be asking about Slack bots on every load.
-      if (d.providers.some(p => p.alt_door === "slack_app")) {
+      if (canManage && d.providers.some(p => p.alt_door === "slack_app")) {
         const [b, a, c] = await Promise.all([
           getSlackBotList().catch(() => ({ bots: [], elsewhere: { bots: 0, listening: 0 } })),
           listUserAgents().catch(() => []),
@@ -216,7 +220,7 @@ export function IntegrationsPanel() {
     } finally {
       setLoaded(true);
     }
-  }, []);
+  }, [canManage]);
   useEffect(() => { load(); }, [load]);
 
   // A finished consent lands on the API's own "Connected" page in the OAuth tab; this
@@ -518,7 +522,7 @@ export function IntegrationsPanel() {
             {/* A provider whose OAuth cannot complete HERE routes to the door that can. Slack refuses `http://`, a
                 laptop has nothing else, and its app + Socket Mode path needs no callback at all. OAuth comes back on
                 its own the moment the callback is https (a tunnel, or a real deployment). */}
-            {app ? (
+            {app ? canManage && (
               <Button variant="default" size="xs" aria-expanded={doorFor === p.id}
                 onClick={() => setDoorFor(cur => cur === p.id ? null : p.id)}>
                 {doorFor === p.id ? "Close" : "Add Slack app"}
@@ -526,7 +530,7 @@ export function IntegrationsPanel() {
             ) : (<>
               {/* Set up is never a one-way door: a stored client can be replaced (a typo, a rotated secret, another
                   app). The credentials are never READ back — the form replaces them. */}
-              {p.configured ? (
+              {!canManage ? null : p.configured ? (
                 <Button variant="ghost" size="xs" disabled={busy === p.id} title={`Replace the ${p.name} OAuth client`}
                   aria-expanded={setupFor === p.id} onClick={() => openSetup(p)}>
                   {setupFor === p.id ? "Close" : "Edit app"}
@@ -985,11 +989,11 @@ export function IntegrationsPanel() {
     <Page testId="integrations">
       {error && <ErrorState kind="Integration failed" what={error} />}
 
-      <Figures testId="integration-figures">
+      {(connected.length > 0 || bots.length > 0 || supervisorShown) && <Figures testId="integration-figures">
         <Figure label="Connected" testId="fig-connected"
           value={`${formatCount(connected.length)} of ${formatCount(providers.length)}`}
           sub={connected.length ? connected.map(p => viaApp(p) ? `${p.name}, by its app` : p.name).join(" · ") : "nothing yet"} />
-        {slack && (
+        {canManage && slack && (
           <Figure label="Slack bots" testId="fig-bots" value={formatCount(bots.length)}
             tone={enabledBots.length > listening ? "amber" : undefined}
             sub={!bots.length ? "none added"
@@ -1008,7 +1012,7 @@ export function IntegrationsPanel() {
               : supervisor.state === "waiting" ? "its setup is missing"
               : supervisor.last_error ? supervisor.last_error.slice(0, 60) : "no reason recorded"} />
         )}
-      </Figures>
+      </Figures>}
 
       {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule — all but the revoke
           note, which only this tab knows) and opens this page; here they are with their buttons (audit R9). */}
@@ -1016,8 +1020,8 @@ export function IntegrationsPanel() {
 
       <TabStrip label="Integrations" value={tab} onChange={setTab} tabs={[
         { id: "providers", label: "Providers" },
-        ...(slack ? [{ id: "slack" as const, label: "Slack bots" }] : []),
-        { id: "mcp", label: "MCP servers" },
+        ...(slack ? [{ id: "slack" as const, label: canManage ? "Slack bots" : "Slack" }] : []),
+        ...(canManage ? [{ id: "mcp" as const, label: "MCP servers" }] : []),
       ]} />
 
       {tab === "providers" && (
@@ -1032,9 +1036,9 @@ export function IntegrationsPanel() {
       {/* 2026-11-26 — the person's own Slack account, linked by the bot's one-time code: where `@me` reaches them. */}
       {tab === "slack" && slack && <YourSlackAccount />}
 
-      {tab === "slack" && slack && (
+      {canManage && tab === "slack" && slack && (
         <Card label="Slack bots" testId="slack-bots">
-          {bots.length === 0 && <Empty>A bot is added with Add Slack app, on the Slack row under Providers.</Empty>}
+          {bots.length === 0 && <Button variant="outline" size="sm" onClick={() => setTab("providers")}>View providers</Button>}
           {bots.map(botRow)}
           {elsewhere.bots > 0 && (
             <div data-testid="slack-bots-elsewhere" className="aug-fs-sm" style={{ ...(bots.length ? RULE : {}), ...MUTED, padding: "9px 2px" }}>
@@ -1049,7 +1053,7 @@ export function IntegrationsPanel() {
 
       {/* VA-9d: its own tab, because everything else here is "connect as me", an account a user grants us; this is "call
           out to them", a third party an operator writes down. */}
-      {tab === "mcp" && <McpServersSection />}
+      {canManage && tab === "mcp" && <McpServersSection />}
     </Page>
   );
 }

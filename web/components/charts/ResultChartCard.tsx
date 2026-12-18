@@ -24,7 +24,7 @@
 
 import { portalRoot } from "@/lib/hostRoot";
 import { unitsOf } from "@/lib/columnUnits";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/ui/icon";
 import { Button } from "@/components/ui/button";
@@ -168,6 +168,8 @@ interface Props {
   columns: string[];
   rows: unknown[][];
   title?: string;
+  /** Answer captions follow the rendered fields when the grid contains several measures. */
+  answerCaption?: boolean;
   /** Backend-suggested chart hint, respected until the user changes Display. */
   chartType?: string | null;
   chartConfig?: Record<string, unknown> | null;
@@ -214,7 +216,7 @@ interface Props {
 const OWN = new Set(["bar", "line", "area", "scatter"]);
 
 export function ResultChartCard({
-  columns, rows, title, chartType, chartConfig, custom, exhibit: exhibitProp,
+  columns, rows, title: suppliedTitle, answerCaption, chartType, chartConfig, custom, exhibit: exhibitProp,
   columnUnits: columnUnitsGiven, defaultShowLabels, heightScale, fillHeight, onSelect, onPick, editorKey, pencil = true, onEdit,
   config, onConfigChange, onViewChange, onChartReady,
   liveMap = false,
@@ -258,7 +260,9 @@ export function ResultChartCard({
   const legacyHint = seed.type && seed.type !== "auto" ? (TYPE_TO_HINT[seed.type] ?? "auto") : (chartType ?? "auto");
   // The backend chart config re-plots its OWN field + type, so it yields the moment a type, a transform or a reshape was chosen.
   const userChoseChart = touched || (!!seed.type && seed.type !== "auto") || (!!seed.transform && seed.transform !== "none");
-  const legacyConfig = userChoseChart ? (chartConfig?.names ? { names: chartConfig.names } : null) : chartConfig ?? null;
+  const legacyConfig = useMemo(() => userChoseChart
+    ? (chartConfig?.names ? { names: chartConfig.names } : null)
+    : chartConfig ?? null, [userChoseChart, chartConfig]);
   const legacyColor: ExhibitColor | null = useMemo(() => {
     if (!seed.colorField) return null;
     const scale = seed.colorScale || (metricCols.includes(seed.colorField) ? "continuous" : "categorical");
@@ -290,8 +294,8 @@ export function ResultChartCard({
     else openVizEditor(cardId);
   };
 
-  // Only an open editor, or a chart set up in it, reads what is drawn: a chart nobody edits resolves once, as before.
-  const needs = editorOpen || !!draft;
+  const editing = editorOpen || !!draft;
+  const needs = editing || (!!answerCaption && (numericIdxs.length > 1 || touched));
   // What the chart as answered draws — its type and its fields, read off the very spec <Chart> renders.
   const asDrawn = useMemo(() => (needs ? resolveChart({
     columns: data.columns, rows: data.rows, chartType: legacyHint, chartConfig: legacyConfig, showLabels: seedLabels,
@@ -312,9 +316,9 @@ export function ResultChartCard({
     return { type: type as ChartType | null, across: d.across,
       fields: { x: has(named.x), measures: named.measures.filter((m) => columns.includes(m)), color: has(named.color) } };
   }, [needs, asDrawn, legacyType, columns, offeredTypes, data]);
-  const opening = useMemo<QueryDraft | null>(() => (drawnAs ? openingDraft({
+  const opening = useMemo<QueryDraft | null>(() => (editing && drawnAs ? openingDraft({
     columns: typed, view: legacyView, type: drawnAs.type, across: drawnAs.across, fields: drawnAs.fields, seed, labels: seedLabels,
-  }) : null), [typed, legacyView, drawnAs, seed, seedLabels]);
+  }) : null), [editing, typed, legacyView, drawnAs, seed, seedLabels]);
   const current = draft ?? opening;
   // A setup that only DRESSES the chart — its labels, number format, titles, legend, tooltip, colours of its series,
   // reference lines, the value axis's range — keeps the chart's own drawing with that dress on (2026-11-30, the user:
@@ -345,7 +349,7 @@ export function ResultChartCard({
   const view: "chart" | "table" | "pivot" = draft
     ? (draft.viz.view === "pivot" ? "pivot" : draft.shown.as === "table" ? "table" : "chart") : legacyView;
   const viewChanged = useRef(onViewChange);
-  viewChanged.current = onViewChange;
+  useEffect(() => { viewChanged.current = onViewChange; }, [onViewChange]);
   useEffect(() => { viewChanged.current?.(view); }, [view]);
 
   // The answer's rows shaped as a dashboard card's run: what the shared drawing draws, and what the editor reads.
@@ -354,19 +358,26 @@ export function ResultChartCard({
 
   // Live chart instance (for the panel's Download PNG on a chromeless chart), engine-neutral.
   const instRef = useRef<ChartInstance | null>(null);
-  const handleDownload = () => { void downloadChartPng(instRef.current, title || "chart"); };
   const ready = (inst: ChartInstance) => { instRef.current = inst; onChartReady?.(inst); };
 
   const kind = current ? kindOfDraft(current) : legacyType;
   const isMap = kind === "choropleth" || kind === "point-map";
+  const fields = draft && !dressOnly
+    ? { measures: draft.shown.series.map(s => s.column), x: draft.shown.x }
+    : drawnAs?.fields;
+  const measures = fields?.measures.filter(Boolean) ?? [];
+  const title = answerCaption && view === "chart" && !isMap && measures.length && measures.length <= 2
+    ? measures.map(m => cleanLabel(m)).join(" & ") + (fields?.x ? " by " + cleanLabel(fields.x) : "")
+    : suppliedTitle;
+  const handleDownload = useCallback(() => {
+    void downloadChartPng(instRef.current, title || "chart");
+  }, [title]);
   const model = current && queryEditorModel({
     title, draft: current, columns: typed, shaped, commit,
     texts, setText: (which, text) => setTexts((x) => ({ ...x, [which]: text })),
-    rowsOnly: {
-      otherKinds: offeredTypes, canPivot, label: cleanLabel,
-      onDownload: view === "chart" && !(liveMap && isMap) && kind !== "figure" ? handleDownload : null,
-    },
+    rowsOnly: { otherKinds: offeredTypes, canPivot, label: cleanLabel },
   });
+  const onDownload = view === "chart" && !(liveMap && isMap) && kind !== "figure" ? handleDownload : null;
 
   // ── What is drawn ──
   const keptColors = useValueColors();
@@ -414,11 +425,12 @@ export function ResultChartCard({
         <Icon name="edit" size={13} />
       </Button>}
 
+      {answerCaption && title && <div className="aug-fs-xs text-zinc-500 mb-2 pr-6">{title}</div>}
       {/* Body — clean chart / table / pivot / figure */}
       {body}
 
       {editorOpen && model && typeof document !== "undefined" &&
-        createPortal(<VizEditorPanel model={model} docked={!!dock} onClose={() => closeVizEditor(cardId)} />, dock ?? portalRoot() ?? document.body)}
+        createPortal(<VizEditorPanel model={{ ...model, onDownload }} docked={!!dock} onClose={() => closeVizEditor(cardId)} />, dock ?? portalRoot() ?? document.body)}
     </div>
   );
 }

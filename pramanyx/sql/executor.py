@@ -403,6 +403,28 @@ def execute_guarded(
                                           "dialect": getattr(conn, "dialect", "")}):
         result = conn.execute(query_id, sql)
 
+    def _policy_stop(res):
+        # A refusal is final. For narrowed reads, the domain probes use internal
+        # samples and persisted values that can describe rows outside the reader's
+        # scope. Neither those values nor a repair based on them may reach the user.
+        doors = getattr(res, "doors", None) or []
+        if (any(d.startswith("blocked:") or d == "pii-blocked" for d in doors)
+                or (res.error or "").startswith(("[ROW POLICY]", "[OBJECT POLICY]", "[RESULT POLICY]", "[BLOCKED]"))):
+            return True
+        if any(d == "row-policy" or d.startswith("object-policy:") for d in doors):
+            _steps.extend(["unchecked:join-domain", "unchecked:filter-domain"])
+            res.caveats = list(dict.fromkeys([*res.caveats, *_declared_caveats,
+                "Join and filter checks skipped because their samples may include rows outside your access."]))
+            return True
+        return False
+
+    def _finish_policy(res):
+        _add_doors(res, _before, first=True)
+        return _add_doors(res, _steps)
+
+    if _policy_stop(result):
+        return _finish_policy(result)
+
     # Determine whether to retry: hard error OR suspicious zero-row result
     _zero_diag = None
     if not result.error and result.row_count == 0:
@@ -594,6 +616,8 @@ def execute_guarded(
                                       {"query_id": query_id, "sql": _fixed,
                                        "dialect": getattr(conn, "dialect", "")}):
                     _det_retry = conn.execute(query_id, _fixed)
+                if _policy_stop(_det_retry):
+                    return _finish_policy(_det_retry if _det_retry.error else result)
                 # A repair the guard could not re-check is not a repair it confirmed (GM-4).
                 if (not _det_retry.error and (_det_retry.row_count > 0 or not _zero_diag)
                         and _holds_det(_frun, _fdc_det(conn, _fixed))):
@@ -712,6 +736,8 @@ def execute_guarded(
                                   {"query_id": query_id, "sql": fix.fixed_sql,
                                    "dialect": getattr(conn, "dialect", "")}):
                 retry = conn.execute(query_id, fix.fixed_sql)
+            if _policy_stop(retry):
+                return _finish_policy(retry if retry.error else result)
             # Accept the fix if: hard error resolved, OR zero-row and fix got rows.
             # For a domain-mismatch retry, additionally require the regeneration to
             # actually CLEAR the mismatch — never replace a query with one that still

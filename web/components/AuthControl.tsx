@@ -3,18 +3,18 @@
    Renders from the SERVED auth config (/auth/config — public by construction):
 
      · OIDC not configured  → the static avatar the topbar always had
-     · configured, no token → Sign in with Google (Google Identity Services;
-                              the widget is provider-shaped, verification is not)
+     · hosted OIDC          → redirect through the API for code + PKCE
+     · other providers      → Google Identity Services or manual token exchange
      · signed in            → initials chip; click for email + sign out
 
-   The credential GIS hands back is Google's ID token; it goes into the fetch
-   wrapper (lib/auth.ts) and the SERVER verifies it on every call — nothing
-   here trusts a claim beyond painting initials. */
+   The API verifies credentials and issues an HttpOnly session cookie. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getApiBase } from "@/lib/config";
 import {
-  AUTH_EXPIRED_EVENT, signIn, signOut, signedInEmail,
+  AUTH_EXPIRED_EVENT, rememberHostedUser, signIn, signOut, signedInEmail, startHostedLogin,
 } from "@/lib/auth";
+import { FormDialog } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 
 interface AuthConfig {
@@ -23,6 +23,7 @@ interface AuthConfig {
   issuer?: string;
   client_id?: string;
   provider?: string;
+  signed_in_user?: string | null;
 }
 
 declare global {
@@ -38,6 +39,42 @@ declare global {
 
 const GSI_SRC = "https://accounts.google.com/gsi/client";
 
+function IdentitySignIn({ issuer }: { issuer?: string }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const endpoint = getApiBase();
+  const target = new URL(endpoint, window.location.href);
+  const secure = window.isSecureContext && (target.protocol === "https:" ||
+    ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname));
+  return <>
+    <Button size="sm" variant="secondary" onClick={() => { setError(""); setOpen(true); }}>Sign in</Button>
+    <FormDialog title="Sign in" open={open} onOpenChange={setOpen} busy={busy} width={440}
+      description={secure ? `Use an ID token from ${issuer} to sign in to ${target.origin}.` : "Use HTTPS to sign in."}>
+      {secure && <form className="grid gap-3" autoComplete="off" onSubmit={async e => {
+        e.preventDefault();
+        if (busy) return;
+        const field = e.currentTarget.elements.namedItem("credential") as HTMLInputElement;
+        const value = field.value.trim();
+        field.value = "";
+        if (!value || endpoint !== getApiBase()) { setError("Check the server and try again."); return; }
+        setBusy(true);
+        setError("");
+        try {
+          if (await signIn(endpoint, value)) { window.location.reload(); return; }
+          setError("Sign-in failed. Check your organization and use a current token.");
+        } catch { setError("Could not reach the sign-in service."); }
+        setBusy(false);
+      }}>
+        <Input aria-label="ID token" name="credential" placeholder="ID token" type="password"
+          autoComplete="off" spellCheck={false} disabled={busy} required />
+        {error && <span role="alert">{error}</span>}
+        <Button type="submit" variant="secondary" disabled={busy}>{busy ? "Signing in…" : "Continue"}</Button>
+      </form>}
+    </FormDialog>
+  </>;
+}
+
 function StaticAvatar() {
   // No identity is configured, so there is no one to name — the avatar alone, in the
   // user-menu frame the signed-in state wears.
@@ -52,17 +89,38 @@ export function AuthControl() {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [who, setWho] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [loginFailed, setLoginFailed] = useState(false);
   const buttonHost = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setWho(signedInEmail());
-    fetch(`${getApiBase()}/auth/config`)
+    const controller = new AbortController();
+    fetch(`${getApiBase()}/auth/config`, {
+      cache: "no-store", credentials: "include", signal: controller.signal,
+    })
       .then(r => (r.ok ? r.json() : null))
-      .then(setConfig)
-      .catch(() => setConfig(null));
+      .then((next: AuthConfig | null) => {
+        if (controller.signal.aborted) return;
+        if (next?.provider === "oidc") {
+          const email = next.signed_in_user || null;
+          rememberHostedUser(email);
+          setWho(email);
+          const url = new URL(window.location.href);
+          if (url.searchParams.get("signin") === "failed") {
+            setLoginFailed(true);
+            url.searchParams.delete("signin");
+            window.history.replaceState(window.history.state, "", url);
+          }
+        }
+        setConfig(next);
+      })
+      .catch(() => { if (!controller.signal.aborted) setConfig(null); });
     const expired = () => setWho(null);
     window.addEventListener(AUTH_EXPIRED_EVENT, expired);
-    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, expired);
+    return () => {
+      controller.abort();
+      window.removeEventListener(AUTH_EXPIRED_EVENT, expired);
+    };
   }, []);
 
   const onCredential = useCallback((resp: { credential?: string }) => {
@@ -107,11 +165,13 @@ export function AuthControl() {
     return (
       <div style={{ display: "flex", alignItems: "center" }}>
         <div ref={buttonHost} data-testid="gsi-button-host" />
-        {config.provider !== "google" && (
-          <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-            OIDC configured — supply a bearer token
-          </span>
-        )}
+        {config.provider === "oidc" && <>
+          {loginFailed && <span role="alert" className="aug-fs-xs mr-2">Sign-in failed. Check your organization account.</span>}
+          <Button size="sm" variant="secondary" onClick={() => startHostedLogin(getApiBase())}>
+            Sign in with SSO
+          </Button>
+        </>}
+        {config.provider === "generic" && <IdentitySignIn issuer={config.issuer} />}
       </div>
     );
   }
@@ -138,11 +198,15 @@ export function AuthControl() {
         }}>
           <span className="aug-fs-sm" style={{ color: "var(--t1)", overflowWrap: "anywhere" }}>{email}</span>
           <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>verified by the server on every call</span>
-          <Button variant="plain" size="xs" className="h-auto px-2 py-1 aug-fs-xs font-normal"
+          {config.provider === "oidc" ? (
+            <form method="post" action={`${getApiBase()}/auth/oidc/logout`}>
+              <Button type="submit" variant="secondary" size="xs">Sign out</Button>
+            </form>
+          ) : <Button variant="plain" size="xs" className="h-auto px-2 py-1 aug-fs-xs font-normal"
             style={{ background: "var(--gray-a3)", alignSelf: "flex-start" }}
             onClick={() => { setMenuOpen(false); signOut(getApiBase()).then(() => { setWho(null); window.location.reload(); }); }}>
             Sign out
-          </Button>
+          </Button>}
         </div>
       )}
     </div>

@@ -97,6 +97,7 @@ const splitArgs = (line: string): string[] =>
 export function McpServersSection() {
   const [servers, setServers] = useState<McpServerRow[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [adding, setAdding] = useState(false);
@@ -123,8 +124,10 @@ export function McpServersSection() {
   const load = useCallback(async () => {
     try {
       setServers((await listMcpServers()).servers);
+      setLoadFailed(false);
       setError("");
     } catch (e) {
+      setLoadFailed(true);
       setError(e instanceof Error ? e.message : "Could not load MCP servers");
     } finally {
       setLoaded(true);
@@ -415,7 +418,7 @@ export function McpServersSection() {
 
   /** One server, one row: a dot, its name, its state, one muted line; its one next step, Manage and Details on the row. */
   const row = ({ key, testId, name, chip, reach, about, s, primary, manageable, first }: {
-    key: string; testId: string; name: string; chip: { tone: Tone; text: string };
+    key: string; testId: string; name: string; chip: { tone: Tone; text: string } | null;
     reach: string; about: string; s: McpServerRow | undefined; primary: React.ReactNode; manageable: boolean; first: boolean;
   }) => {
     const meta = [reach, ...(s ? serverFacts(s) : [])].filter(Boolean).join(" · ");
@@ -430,7 +433,7 @@ export function McpServersSection() {
               <span className="aug-fs-chrome" title={about || undefined} style={{ ...ONE_LINE, fontWeight: 600, color: "var(--t1)" }}>
                 {name}
               </span>
-              <Chip tone={chip.tone}>{chip.text}</Chip>
+              {chip && <Chip tone={chip.tone}>{chip.text}</Chip>}
             </div>
             {meta && <div className="aug-fs-sm" title={meta} style={{ ...MUTED, ...ONE_LINE }}>{meta}</div>}
           </div>
@@ -466,6 +469,7 @@ export function McpServersSection() {
       {error && (
         <div role="alert" className="aug-fs-sm" style={{ color: "var(--red4)", marginBottom: 6 }}>
           {error}
+          {loadFailed && <Button size="xs" variant="ghost" onClick={() => void load()}>Retry</Button>}
         </div>
       )}
 
@@ -481,11 +485,11 @@ export function McpServersSection() {
           // Loading looks like loading (audit R11): before the list is read nothing is known, and "not connected" was
           // said over a server that was signed in.
           chip: !loaded ? { tone: "plain", text: "reading…" }
-            : error && servers.length === 0 ? { tone: "amber", text: "could not be read" }
+            : loadFailed ? null
             : signedIn ? { tone: "up", text: "connected" } : byKey ? { tone: "plain", text: "added with a key" }
-            : pending ? { tone: "plain", text: "waiting for the sign-in" } : { tone: "plain", text: "not connected" },
+            : pending ? { tone: "plain", text: "waiting for the sign-in" } : s ? { tone: "plain", text: "Sign-in required" } : null,
           reach: card.reach, about: card.blurb, s, manageable: !!s,
-          primary: loaded && !signedIn && !byKey ? (
+          primary: loaded && !loadFailed && !signedIn && !byKey ? (
             <Button variant="default" size="xs" disabled={busy === card.id} onClick={() => connect(card)}>
               {busy === card.id ? "…" : pending ? "Sign in again" : s ? "Sign in" : "Connect"}
             </Button>
@@ -516,10 +520,9 @@ export function McpServersSection() {
       })}
 
       {/* The emptiness is the design, so it is stated as one. */}
-      {loaded && servers.length === 0 && !adding && (
+      {loaded && !loadFailed && servers.length === 0 && !adding && (
         <div className="aug-fs-sm" style={{ ...MUTED, paddingTop: 6 }}>
-          Nothing is registered, so this deployment can call no MCP server at all — a server&apos;s
-          {" "}<strong>read-only</strong> tools become steps once one is added and discovered.
+          Connect a server to discover its read-only tools.
         </div>
       )}
     </Card>

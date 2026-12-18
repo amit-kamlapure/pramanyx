@@ -359,6 +359,7 @@ def classify(columns: list[str], rows: list[list], sources_of: Optional[Callable
              ) -> dict[int, Masked]:
     """Which of a result's columns are a person's, by index — the decision `scan_and_redact` masks by."""
     found: dict[int, tuple[str, str]] = {}
+    coordinate_names: dict[int, str] = {}
     pending: list[int] = []
     for i, col in enumerate(columns):
         kind = kind_by_name(col)
@@ -373,20 +374,20 @@ def classify(columns: list[str], rows: list[list], sources_of: Optional[Callable
             if not values:
                 continue
             numeric = _all_numeric(values)
-            if traced is None and sources_of is not None and not numeric:
-                try:
-                    traced = sources_of() or {}
-                except Exception:  # noqa: BLE001 — lineage is a reading, never the gate: the name and values remain
-                    traced = {}
+            # A renamed phone, government ID or coordinate can be entirely numeric.
+            if traced is None and sources_of is not None and (not numeric or any(len(v) >= 4 for v in values)):
+                traced = sources_of() or {}
             src = (traced or {}).get(columns[i]) or (traced or {}).get(str(columns[i]).lower())
-            if src and not numeric:
+            if src:
                 names, direct = src
                 for source in names:
                     kind = kind_by_name(source)
                     if not kind:
                         continue
-                    if direct or KINDS[kind][1] == DIRECT:
+                    if direct or (not numeric and KINDS[kind][1] == DIRECT):
                         found[i] = (kind, f"read from {source}" if direct else f"computed from {source}")
+                        if kind == "precise location":
+                            coordinate_names[i] = source
                         break
                 if i in found:
                     continue
@@ -398,8 +399,8 @@ def classify(columns: list[str], rows: list[list], sources_of: Optional[Callable
     has_direct = any(KINDS[k][1] == DIRECT for k, _ in found.values())
     # a coordinate is a column named like one AND holding numbers a coordinate can be (`long_description` is not)
     coords = {i for i, (k, _) in found.items() if k == "precise location" and _coordinates(_distinct_text(rows, i, 50))}
-    lat = any(_is_lat(columns[i]) for i in coords)
-    lon = any(_is_lon(columns[i]) for i in coords)
+    lat = any(_is_lat(coordinate_names.get(i, columns[i])) for i in coords)
+    lon = any(_is_lon(coordinate_names.get(i, columns[i])) for i in coords)
     out: dict[int, Masked] = {}
     for i, (kind, why) in found.items():
         if kind == "postal code":
@@ -527,7 +528,7 @@ class PiiScanner:
         for row in rows:
             new_row = list(row)
             for i, val in enumerate(new_row):
-                if not isinstance(val, str) or val in ("NULL", "None", ""):
+                if val is None or val in ("NULL", "None", ""):
                     continue
 
                 if i in masked_whole:
@@ -537,8 +538,8 @@ class PiiScanner:
                         changed_columns.add(i)
                     continue
                 if i in rounded:
-                    coarse = _rounded(val)
-                    if coarse != val:
+                    coarse = _rounded(str(val))
+                    if coarse != str(val):
                         new_row[i] = coarse
                         redacted_count += 1
                         changed_columns.add(i)
@@ -547,7 +548,7 @@ class PiiScanner:
                 # A standalone decimal/scientific number is an aggregate or
                 # measurement, never PII — skip it so long fractional digit runs
                 # aren't misread as a credit-card number ("3.40128…" → "3.[CARD]").
-                if _is_decimal_number(val):
+                if not isinstance(val, str) or _is_decimal_number(val):
                     continue
 
                 # Pattern-based: replace within cell (may be partial match)
@@ -577,8 +578,7 @@ class PiiScanner:
 
 
 def mask_rows(columns: list[str], rows: list[list]) -> tuple[list[list], str]:
-    """The masking for a door that hands rows to a reader outside the connection's own post-pass — a table's sample,
-    a column's distinct values, the sample values a schema carries: the same classification, the same sentence. A
+    """The masking for rows outside the connection's own post-pass, such as the samples a schema carries. A
     cell's ``None`` stays ``None``; every other value comes back as the text it is shown as."""
     text = [[None if v is None else str(v) for v in row] for row in rows or []]
     scan = PiiScanner.scan_and_redact(list(columns or []), text)

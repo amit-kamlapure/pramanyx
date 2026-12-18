@@ -216,7 +216,7 @@ describe("MonitorsPanel", () => {
     panel();
     await waitFor(() => expect(screen.getByTestId("fig-proven")).toHaveTextContent("2 of 2"));
     expect(screen.queryByTestId("monitor-needs")).toBeNull();
-    expect(screen.getByTestId("fig-open")).toHaveTextContent("none has fired here yet");
+    expect(screen.getByTestId("fig-open-value")).toHaveTextContent("0");
     // nothing to picture: the figure already says it
     expect(screen.queryByTestId("monitor-alert-weeks")).toBeNull();
   });

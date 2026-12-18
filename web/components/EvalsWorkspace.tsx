@@ -15,6 +15,7 @@ const loading = () => (
   </div>
 );
 
+const Enterprise = dynamic(() => import("@/components/evals/Enterprise"), { ssr: false, loading });
 const EvalSuitesPanel      = dynamic(() => import("@/components/EvalSuitesPanel").then(m => ({ default: m.EvalSuitesPanel })),           { ssr: false, loading });
 const EvalRunPanel         = dynamic(() => import("@/components/EvalRunPanel").then(m => ({ default: m.EvalRunPanel })),                 { ssr: false, loading });
 // Decision 3 (2026-11-26): the context layer — does what was defined reach the answers? — is the first view.
@@ -45,11 +46,12 @@ function Icon({ name, size = 14, color = "currentColor" }: { name: string; size?
   );
 }
 
-export type EvalsLayer = "context" | "pairs" | "suites" | "runs" | "experiments";
+export type EvalsLayer = "context" | "pairs" | "enterprise" | "suites" | "runs" | "experiments";
 
 const LAYERS: WorkspaceLayer<EvalsLayer>[] = [
   { id: "context",     icon: "layers",   label: "Context layer", blurb: "Does what was defined reach the answers?" },
   { id: "pairs",       icon: "pairs",    label: "Answer pairs", blurb: "Every kind at every door beside a plain model, and whether each figure held" },
+  { id: "enterprise", icon: "compare", label: "Simulation", blurb: "Evaluate business missions" },
   { id: "suites",      icon: "check",    label: "Suites",      blurb: "What is measured, and how each suite last did" },
   { id: "runs",        icon: "activity", label: "Runs",        blurb: "Each set-up's score as a band, with its trend" },
   { id: "experiments", icon: "compare",  label: "Experiments", blurb: "A against B, and whether the gap clears the noise" },
@@ -81,6 +83,7 @@ export function EvalsWorkspace({ connId, workspaceId, layer, onLayerChange }: Pr
       renderLayer={id => {
         if (id === "context") return <ContextEvalsPanel connId={connId} />;
         if (id === "pairs") return <AnswerPairsPanel connId={connId} />;
+        if (id === "enterprise") return <Enterprise key={workspaceId} />;
         if (id === "runs") return <EvalRunPanel connId={connId} workspaceId={workspaceId} />;
         if (id === "experiments") return <EvalExperimentsPanel connId={connId} workspaceId={workspaceId} />;
         return <EvalSuitesPanel connId={connId} workspaceId={workspaceId} onLayerChange={onLayerChange} />; // "suites"

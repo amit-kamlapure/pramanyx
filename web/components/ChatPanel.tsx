@@ -1,8 +1,9 @@
 "use client";
 
+import { continuesReview, workRoute } from "@/lib/workRoute";
 import { COMPOSER_TEXT } from "@/lib/typeRoles";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { answerableRun, DEEP_ANALYSIS_MODE, getConnections, getMetrics, listCards, listDashboards, listUserAgents, recordOverviewDrill, cancelActiveDeepRun, standingDashboards, type UserAgent } from "@/lib/api";
+import { answerableRun, DEEP_ANALYSIS_MODE, getCanvases, getConnections, getMetrics, listCards, listDashboards, listUserAgents, recordOverviewDrill, cancelActiveDeepRun, standingDashboards, type UserAgent } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { askedBefore, assistAt, historyStep, mentionIn, mentionOffers, withoutCommand, type Offer } from "@/lib/composerAssist";
 import { useRichSchema } from "@/lib/schema-context";
@@ -32,7 +33,8 @@ function askedByWords(askedBy: string | undefined, people: People | null): strin
 }
 import { ErrorBoundary } from "./ErrorBoundary";
 import { AnswerNow } from "@/components/chat/AnswerNow";
-import { SourceBeside } from "@/components/chat/AnswerSources";
+import { useNarrowScreen } from "@/lib/useNarrowScreen";
+import { AnswerSources, SourceBeside } from "@/components/chat/AnswerSources";
 import { HarnessContext, type HarnessLook } from "@/components/chat/harnessLook";
 import { ConversationOf } from "@/components/chat/ContinueInCoworker";
 import type { AnswerSource } from "@/lib/answerSources";
@@ -72,6 +74,7 @@ interface Props {
   initialMessages?: PramanyxUIMessage[] | null;
   initialQuestion?: string;
   initialMode?: "ask" | "investigate";
+  coworkerSubmit?: boolean;
   /** When the seeded question is a drill into a known finding, its insight id —
    *  routes the first turn to the Tier-0 Finding Dossier instead of a fresh deep analysis. */
   initialInsightId?: string;
@@ -130,14 +133,20 @@ function MentionObjects({ connectionId, onObjects }: { connectionId: string; onO
       return { dashboards: mine, cards: cards.map(c => ({ title: c.title, on: on.get(c.id) ?? "" })) };
     },
   });
+  const { data: canvases } = useQuery({
+    queryKey: ["ask-mention-canvases", connectionId], queryFn: () => getCanvases(), enabled: !!connectionId,
+  });
   useEffect(() => {
-    onObjects(mentionOffers(schema?.tables ?? [], metrics ?? [], boards ?? { dashboards: [], cards: [] }));
-  }, [schema, metrics, boards, onObjects]);
+    const peers = (canvases ?? []).filter(c => !c.is_legacy && !c.refusal && c.scopes[0]?.connection_id !== connectionId)
+      .map(c => ({ value: c.name, label: c.name, hint: "compare Data Canvas" }));
+    onObjects([...peers, ...mentionOffers(schema?.tables ?? [], metrics ?? [], boards ?? { dashboards: [], cards: [] })]);
+  }, [schema, metrics, boards, canvases, connectionId, onObjects]);
   return null;
 }
 
 /* ── Input box — module-level so React never remounts it on parent re-render ── */
 interface InputBoxProps {
+  quickNext?: boolean;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   multiline?: boolean;
   input: string;
@@ -166,6 +175,7 @@ interface InputBoxProps {
    *  so"): no way to choose how it answers or as whom — the conversation decides, a deep analysis being one of its tools. */
   plain?: boolean;
   /** What the composer offers while a person writes (`lib/composerAssist.ts`): @ objects, / commands, ↑↓ history. */
+  priorReview?: boolean;
   assist?: ComposerAssistSources;
   /** Beside a sheet: what the composer says it takes, the files it takes (a sheet is made of one), and that a file alone
    *  may be sent. */
@@ -184,7 +194,7 @@ interface ComposerAssistSources {
   onWantObjects: () => void;
 }
 
-function InputBox({ textareaRef, multiline, input, setInput, streaming, mode, setMode, onSend, onStop, onClear, attachedFile, onAttach, agents, agentId, setAgentId, subject, onDropSubject, changes = false, harness = false, plain = false, assist, sheet = false, newSheets = false }: InputBoxProps) {
+function InputBox({ textareaRef, quickNext, multiline, input, setInput, streaming, mode, setMode, onSend, onStop, onClear, attachedFile, onAttach, agents, agentId, setAgentId, subject, onDropSubject, changes = false, harness = false, plain = false, priorReview = false, assist, sheet = false, newSheets = false }: InputBoxProps) {
   const [focused, setFocused] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // what the composer offers at the caret, and where a walk through the questions already asked stands
@@ -192,6 +202,7 @@ function InputBox({ textareaRef, multiline, input, setInput, streaming, mode, se
   const [pick, setPick] = useState(0);
   const [shut, setShut] = useState<number | null>(null);
   const [walk, setWalk] = useState<{ at: number; draft: string }>({ at: -1, draft: "" });
+  const draftRoute = workRoute(input, priorReview);
   const found = assist ? assistAt(input, caret, assist.objects, assist.commands) : null;
   const offered = found && shut !== found.start ? found : null;
   const offeredKey = offered ? `${offered.kind}:${offered.start}:${offered.query}` : "";
@@ -351,7 +362,12 @@ function InputBox({ textareaRef, multiline, input, setInput, streaming, mode, se
         {/* Mode toggle — Quick answers, Agent runs a deep analysis. Agent is the default. The one conversation's composer has none:
             the conversation decides, and a typed /agent is said here until it is let go (the user, 2026-11-23 — it stayed on
             for the rest of the conversation with nothing on screen saying so). */}
-        {plain ? (mode === DEEP_ANALYSIS_MODE ? (
+        {plain && !sheet && !agentId && !subject && !attachedFile && (draftRoute.route === "teams" ||
+          (!quickNext && mode !== DEEP_ANALYSIS_MODE && draftRoute.route === "candidate")) ? (
+          <span className="aug-fs-xs" style={{color:"var(--t2)"}} title="The model receives your question and approved metric names. Use /agent to run a deep analysis with one agent.">
+            {draftRoute.explicit ? "Team" : "May use a team"} · up to 7 calls
+          </span>
+        ) : plain ? (mode === DEEP_ANALYSIS_MODE ? (
           <span data-testid="composer-depth" className="aug-fs-xs"
             style={{ marginRight: 8, display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 2px 2px 8px",
               borderRadius: "var(--r2)", background: "var(--gray-a3)", color: "var(--t1)" }}>
@@ -543,7 +559,7 @@ function DepthBanner({ turn, onRerun }: { turn: ChatTurn; onRerun: (depth: "quic
   // decided already chose its depth, and asking again at the other would reach the same conversation
   const change = turn.stagedProposals.length > 0;
   // …and a turn the uploaded documents answered (R7b) is the documents' answer at either depth: asking again would say it again
-  const rerun = done && !overview && !change && !r.conversationDecided && r.engine !== "documents";
+  const rerun = done && !overview && !change && !r.conversationDecided && r.engine !== "documents" && r.engine !== "team";
   // Why the router chose this depth ("answering directly, as you asked") is the receipt's, under the answer's source —
   // never a line over the turn (the user, 2026-12-01, of the same words under the answer: "unnecessary & stupid").
   if (!r.subject && !r.downgradedFrom && !rerun) return null;
@@ -795,7 +811,7 @@ function AgentLandingBlock({ agent, connectionName }: { agent: UserAgent; connec
   );
 }
 
-export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, initialInsightId, capabilities, initialAgentId, beside = false, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
+export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
   // Read during the first render, into a ref, because both this component and page.tsx's
   // URL-sync effect rewrite the query string — whichever ran first would erase the id
   // before the restore below could read it. A ref initializer is safe here specifically
@@ -960,9 +976,14 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
    *  under the starters rather than leaving a shorter list to look complete. */
   const [suggestionsMissing, setSuggestionsMissing] = useState("");
   const [showDebug, setShowDebug]   = useState(false);
+  const narrowSource = useNarrowScreen();
   const [sourcePanel, setSourcePanel] = useState<SourcePanelData | null>(null);
   // A Data Canvas: the page of what an answer stood on, beside the conversation. One panel at a time on that side.
   const [sourcePage, setSourcePage] = useState<AnswerSource | null>(null);
+  useEffect(() => {
+    setSourcePanel(null);
+    setSourcePage(null);
+  }, [connectionId, sessionId]);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   // CA-5 — attachments land NOW, not at send: a file whose upload is deferred to the
   // next question can fail silently after the question has already gone. `pending` is
@@ -1170,7 +1191,28 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
   const sheetAssist = useSheetEntries(sheetHere?.id ?? null);
   const [sheetAsked, setSheetAsked] = useState<ReadonlySet<number>>(() => new Set());
 
-  const sendQuestion = useCallback((question: string, m: RouteMode = "investigate", opts: AskOpts = {}) => {
+  // Reference the user's instructions only. Never put another source's rows into chat memory.
+  const priorReview = useMemo(() => {
+    const goals: string[] = [];
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const t = turns[i].turn;
+      if (t.status !== "done" || t.route?.engine !== "team" || t.columns[3] !== "Source") return "";
+      goals.unshift(t.question);
+      if (!continuesReview(t.question)) return goals.join("\nThen: ");
+      if (goals.length >= 4) break;
+    }
+    return "";
+  }, [turns]);
+
+  const sendQuestion = useCallback((question: string, m: RouteMode = "investigate", opts: AskOpts = {}, interactive = false) => {
+    const choice = interactive && isPlainSend(opts) ? workRoute(question, !!priorReview) : null;
+    const automatic = inPanel && m !== DEEP_ANALYSIS_MODE && !quickOnce.current && !opts.depth && !agentId && !subject && !sheetHere;
+    const workMode = choice?.route === "teams" ? "teams" : automatic && choice?.route === "candidate" ? "candidate" : undefined;
+    if (choice?.explicit && choice.question) question = choice.question;
+    if (choice?.route === "quick") { m = "ask"; quickOnce.current = true; }
+    if (choice?.route === "agent" || (automatic && choice?.route === DEEP_ANALYSIS_MODE)) m = DEEP_ANALYSIS_MODE;
+    if (workMode) m = "auto";
+    const agentMode = choice && m === DEEP_ANALYSIS_MODE && !agentId && !subject && !sheetHere ? "agent" : undefined;
     // An interrupt — the user sent this while a turn was still streaming. The SDK
     // abort settles the outgoing turn with whatever it produced (the projection
     // reads a non-streaming message as done), and the new send is its own turn.
@@ -1196,6 +1238,8 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
       { body: {
         mode: door.mode,
         depth: door.depth,
+        ...(workMode || agentMode ? {work_mode: workMode || agentMode} : {}),
+        ...(workMode === "candidate" && priorReview && continuesReview(question) ? { work_context: priorReview } : {}),
         schema: opts.schema ?? null,
         agent_id: agentId || null,
         skip_clarify: opts.skipClarify ?? false,
@@ -1215,7 +1259,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
         ...(about ? subjectBody(about) : {}),
       } },
     );
-  }, [busy, status, sdkStop, cancelActiveRun, clearError, sendMessage, agentId, subject, inPanel]);
+  }, [busy, status, sdkStop, cancelActiveRun, clearError, sendMessage, agentId, subject, inPanel, sheetHere, priorReview]);
 
   // A question asked again — edited, or "Ask again" — goes through the door a typed one does, at the conversation's depth
   // and about what the page shows (2026-11-23: both went to `/ask` at depth auto with no subject, so a question about a
@@ -1305,7 +1349,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     // would make the second setup bail — auto-submit would never fire in dev.
     const t = setTimeout(() => {
       initialFiredRef.current = true;
-      sendQuestionRef.current(initialQuestion, initialMode ?? "investigate", { insightId: initialInsightId });
+      sendQuestionRef.current(initialQuestion, initialMode ?? "investigate", { insightId: initialInsightId }, coworkerSubmit);
     }, 80);
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1355,7 +1399,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     // running on for a client that has moved on. Refusing here (as this did) made an
     // enabled input worse than a disabled one: it accepted the text and silently
     // dropped it.
-    if (!question) return;
+    if (!question || (q === undefined && /^\/(?:teams?|quick|agent)$/i.test(question))) return;
     setInput("");
     // A file still sitting in the composer goes through the SAME door a dropped one
     // does — and its outcome is rendered rather than swallowed. The old path caught
@@ -1363,9 +1407,9 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     // came back was about whatever else was in scope, with nothing on screen saying
     // the file never arrived.
     if (attachedFile) await takeFile(attachedFile);
-    sendQuestion(question, m ?? mode, opts ?? {});
+    sendQuestion(question, m ?? mode, opts ?? {}, q === undefined && !attachedFile && !sheetHere);
     textareaRef.current?.focus();
-  }, [input, sendQuestion, mode, attachedFile, takeFile]);
+  }, [input, sendQuestion, mode, attachedFile, takeFile, sheetHere]);
 
   /** The composer's send. Beside a sheet, a file goes to a proposal for a new sheet and a change asked for to a proposal on
    *  the sheet; a question is asked, and remembered as asked about the sheet. */
@@ -1405,13 +1449,15 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     if (!harness) return undefined;
     const commands: Offer[] = [
       { value: "quick", label: "/quick", hint: "answer quickly" },
-      { value: "agent", label: "/agent", hint: "investigate in depth" },
+      { value: "agent", label: "/agent", hint: "run a deep analysis" },
+      { value: "teams", label: "/teams", hint: "check independent measures" },
       ...(onNew ? [{ value: "new", label: "/new", hint: "a new conversation" }] : []),
       { value: "clear", label: "/clear", hint: "clear this conversation" },
     ];
     const onCommand = (value: string) => {
       if (value === "quick") { setMode("ask"); quickOnce.current = true; }
-      else if (value === "agent") setMode("investigate");
+      else if (value === "agent") { quickOnce.current = false; setMode(DEEP_ANALYSIS_MODE); }
+      else if (value === "teams") { quickOnce.current = false; setMode("ask"); setInput("/teams "); requestAnimationFrame(() => textareaRef.current?.setSelectionRange(7,7)); }
       else if (value === "new") onNew?.();
       else if (value === "clear") clear();
     };
@@ -1419,6 +1465,8 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
   }, [harness, objects, onNew, clear, turns]);
 
   const inputBoxProps: InputBoxProps = {
+    priorReview: !!priorReview,
+    quickNext: quickOnce.current,
     harness,
     plain: inPanel,
     textareaRef,
@@ -1449,8 +1497,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
   // Said under the generic greeting, and under a landing a page brings (a Data Canvas's).
   const howInPanel = (
     <p data-testid="chat-empty-how" className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>
-      {inputBoxProps.changes ? "Changes require your approval. " : ""}
-      Use <span className="font-bold" style={{ color: "var(--t2)" }}>/agent</span> for a deeper investigation.
+      {inputBoxProps.changes ? "Changes require your approval." : "Simple questions get a direct answer. Independent checks can run in parallel."}
     </p>
   );
 
@@ -1634,11 +1681,11 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
         <div className="flex flex-1 min-h-0 overflow-hidden">
 
           {/* ── Chat column (scroll + floating input) ── */}
-          <div className="flex-1 min-h-0 overflow-hidden" style={{ position: "relative" }}>
+          <div className="flex-1 min-h-0 overflow-hidden max-md:flex max-md:flex-col" style={{ position: "relative" }}>
 
             {/* Scrollable messages */}
             <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0 h-full">
-              <div className="py-8 w-full max-w-[var(--measure-chat)] px-[var(--chat-gutter)] mx-auto">
+              <div className="py-3 md:py-8 w-full max-w-[var(--measure-chat)] px-[var(--chat-gutter)] mx-auto">
                 {people && turns.length > 0 && (
                   <ThreadPeople sessionId={sessionId} people={people} onChange={setPeople} onLeft={() => clear()} />
                 )}
@@ -1653,7 +1700,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
                     }}
                   >
                     {/* turns read apart by the space between them, no rule (2026-11-20, borders are the exception) */}
-                    {i > 0 && <div aria-hidden className="h-16" />}
+                    {i > 0 && <div aria-hidden className="h-6 md:h-16" />}
                     {shared && (
                       <div className="aug-fs-xs" data-testid="turn-asked-by" style={{ color: "var(--t3)", marginBottom: 6 }}>
                         {askedByWords((userMsg?.metadata as { asked_by?: string } | undefined)?.asked_by, people)}
@@ -1732,49 +1779,49 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
                   </div>
                 ))}
                 {/* Spacer so last message clears the floating input — and, beside a sheet, the line of what it reads */}
-                <div style={{ height: sheetDoors ? 196 : 172 }} />
+                <div className="max-md:hidden" style={{ height: sheetDoors ? 196 : 172 }} />
               </div>
             </div>
 
             {/* Gradient fade — blends messages into the float */}
-            <div style={{
+            <div className="max-md:hidden" style={{
               position: "absolute", bottom: 0, left: 0, right: 0,
               height: 200, pointerEvents: "none", zIndex: 1,
               background: "linear-gradient(to bottom, transparent 0%, var(--bg-3) 68%)",
             }} />
 
-            {/* ── Jump to latest — shown only when the user has scrolled up off
-                 the newest content (stick-to-bottom released). ── */}
-            {!pinned && (
-              <div style={{
-                position: "absolute", bottom: 96, left: 0, right: 0,
-                zIndex: 3, display: "flex", justifyContent: "center", pointerEvents: "none",
-              }}>
-                <Button
-                  variant="plain"
-                  size="sm"
-                  onClick={() => scrollToBottom()}
-                  title="Jump to latest"
-                  className="aug-pressable aug-anim-fade gap-1.5 rounded-[var(--r1)] h-auto"
-                  style={{
-                    pointerEvents: "all", padding: "5px 12px 5px 9px",
-                    fontSize: 12, fontWeight: 500, fontFamily: "var(--font-ui)",
-                    color: "var(--t2)", background: "var(--bg-3)", border: "1px solid var(--b2)",
-                  }}
-                  onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = "var(--t1)"; (e.currentTarget as HTMLElement).style.borderColor = "var(--b3)"; }}
-                  onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = "var(--t2)"; (e.currentTarget as HTMLElement).style.borderColor = "var(--b2)"; }}
-                >
-                  <Icon name="chevd" size={16} />
-                  Jump to latest
-                </Button>
-              </div>
-            )}
-
-            {/* ── Floating input ── */}
-            <div style={{
-              position: "absolute", bottom: 20, left: 0, right: 0,
+            {/* Reserve the composer's actual height on phones so it never covers the reply. */}
+            <div className="relative shrink-0 py-2 md:absolute md:bottom-5 md:py-0" style={{
+              left: 0, right: 0,
               zIndex: 2, pointerEvents: "none",
             }}>
+              {/* ── Jump to latest — shown only when the user has scrolled up off
+                   the newest content (stick-to-bottom released). ── */}
+              {!pinned && (
+                <div style={{
+                  position: "absolute", bottom: "calc(100% + 8px)", left: 0, right: 0,
+                  zIndex: 3, display: "flex", justifyContent: "center", pointerEvents: "none",
+                }}>
+                  <Button
+                    variant="plain"
+                    size="sm"
+                    onClick={() => scrollToBottom()}
+                    title="Jump to latest"
+                    className="aug-pressable aug-anim-fade gap-1.5 rounded-[var(--r1)] h-auto"
+                    style={{
+                      pointerEvents: "all", padding: "5px 12px 5px 9px",
+                      fontSize: 12, fontWeight: 500, fontFamily: "var(--font-ui)",
+                      color: "var(--t2)", background: "var(--bg-3)", border: "1px solid var(--b2)",
+                    }}
+                    onMouseEnter={e => { (e.currentTarget as HTMLElement).style.color = "var(--t1)"; (e.currentTarget as HTMLElement).style.borderColor = "var(--b3)"; }}
+                    onMouseLeave={e => { (e.currentTarget as HTMLElement).style.color = "var(--t2)"; (e.currentTarget as HTMLElement).style.borderColor = "var(--b2)"; }}
+                  >
+                    <Icon name="chevd" size={16} />
+                    Jump to latest
+                  </Button>
+                </div>
+              )}
+
               <div className="w-full max-w-[var(--measure-chat)] px-[var(--chat-gutter)] mx-auto space-y-2" style={{ pointerEvents: "all" }}>
                 {sheetDoors && <SheetGrounding doors={sheetDoors} />}
                 <InputBox {...inputBoxProps} />
@@ -1787,13 +1834,13 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
 
           {/* Agent trace now renders inline within each assistant turn (ChatMessage). */}
 
-          {sourcePage && <SourceBeside source={sourcePage} cover={harness && beside} onClose={() => setSourcePage(null)} />}
+          {sourcePage && <SourceBeside source={sourcePage} cover={narrowSource || (harness && beside)} onClose={() => setSourcePage(null)} />}
 
           {/* ── Source panel drawer (right side, pushes chat left) ── */}
-          {sourcePanel && (
-            <div
+          {sourcePanel && !sourcePage && (
+            <div data-testid="result-source"
               className="flex-shrink-0 flex flex-col border-l border-[var(--divide)]"
-              style={harness && beside ? { position: "absolute", inset: 0, zIndex: 30, background: "var(--blue1)" } : { width: 380, background: "var(--blue1)" }}
+              style={narrowSource || (harness && beside) ? { position: "absolute", inset: 0, zIndex: 30 } : { width: 380 }}
             >
               <SourcePanel
                 columns={sourcePanel.columns}
@@ -1802,7 +1849,12 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
                 title={sourcePanel.title}
                 connectionId={connectionId}
                 onClose={() => setSourcePanel(null)}
-                foot={sourcePanel.turn ? <SourceFoot turn={sourcePanel.turn} connectionId={connectionId} /> : undefined}
+                foot={sourcePanel.turn ? <div key={sourcePanel.turn.publicReceiptId} className="flex flex-col gap-2">
+                  {sourcePanel.turn.publicReceiptId && connectionId && (
+                    <AnswerSources receiptId={sourcePanel.turn.publicReceiptId} connectionId={connectionId} onOpen={setSourcePage} />
+                  )}
+                  <SourceFoot turn={sourcePanel.turn} connectionId={connectionId} />
+                </div> : undefined}
               />
             </div>
           )}

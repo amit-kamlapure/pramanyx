@@ -510,7 +510,7 @@ function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, che
         <Figure label="Monitors" value={formatCount(monitors.length)} testId="fig-monitors"
           sub={on.length === monitors.length ? "all on" : `${on.length} on · ${monitors.length - on.length} off`} />
         <Figure label="Open alerts" value={formatCount(openAlerts.length)} tone={openAlerts.length ? "amber" : undefined} testId="fig-open"
-          sub={fired.length === 0 ? "none has fired here yet"
+          sub={fired.length === 0 ? ""
             : `${formatCount(acked)} acknowledged${closed ? ` · ${formatCount(closed)} closed by a recovery` : ""} · last ${dayMonth(lastAlert.triggered_at)}${removed ? ` · ${removed}` : ""}`} />
         <Figure label="Proven to fire" testId="fig-proven"
           value={read.length < monitors.length ? "—" : `${fires.length} of ${monitors.length}`}
@@ -539,7 +539,7 @@ function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, che
           never.length > 0 && (
             <NeedsRow key="never" testId="needs-never"
               title={`${never.length === 1 ? "1 monitor has" : `${never.length} monitors have`} never been proven to fire`}
-              detail="Checking feeds each rule a made-up outlier — no query runs and nothing is sent"
+              detail="Uses sample values. No queries or notifications."
               actions={<Button size="xs" variant="secondary" disabled={checking} onClick={() => onCheckRules(never)}>
                 {checking ? "Checking…" : never.length === 1 ? "Check its rule" : "Check their rules"}
               </Button>} />

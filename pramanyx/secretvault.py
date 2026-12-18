@@ -21,7 +21,13 @@ from cryptography.fernet import Fernet, InvalidToken
 _PREFIX = "enc:v1:"
 
 
-def _fernet() -> Fernet:
+def vault_cipher(*, inference_file: bool = False) -> Fernet:
+    # A local operator can reuse their existing inference file in a separate
+    # workspace without using the model vault key for the workspace's data.
+    if inference_file and os.getenv("PRAMANYX_INFERENCE_SECRET_KEY"):
+        if os.getenv("PRAMANYX_HOSTED") == "1" or not os.getenv("PRAMANYX_LLM_CONFIG_PATH"):
+            raise RuntimeError("An independent model vault requires an explicit local inference file.")
+        return Fernet(os.environ["PRAMANYX_INFERENCE_SECRET_KEY"].encode())
     key_env = os.getenv("PRAMANYX_SECRET_KEY")
     if key_env:
         return Fernet(key_env.encode())
@@ -36,12 +42,12 @@ def is_encrypted(value: object) -> bool:
     return isinstance(value, str) and value.startswith(_PREFIX)
 
 
-def encrypt_secret(plain: str | None) -> str | None:
+def encrypt_secret(plain: str | None, *, inference_file: bool = False) -> str | None:
     """Encrypt `plain` (idempotent — an already-encrypted or empty value is returned
     unchanged, so re-saving a record never double-encrypts)."""
     if not plain or is_encrypted(plain):
         return plain
-    return _PREFIX + _fernet().encrypt(plain.encode()).decode()
+    return _PREFIX + vault_cipher(inference_file=inference_file).encrypt(plain.encode()).decode()
 
 
 #: Stored secrets this process could not decrypt — the deployment's key (`PRAMANYX_SECRET_KEY`, or
@@ -52,7 +58,7 @@ _unreadable_said = False
 _unreadable_lock = threading.Lock()
 
 
-def decrypt_secret(value: str | None) -> str | None:
+def decrypt_secret(value: str | None, *, inference_file: bool = False) -> str | None:
     """Decrypt a value. A non-prefixed (legacy plaintext) value round-trips unchanged.
 
     A value that cannot be decrypted (wrong key / corrupt) comes back EMPTY rather than
@@ -65,19 +71,19 @@ def decrypt_secret(value: str | None) -> str | None:
     if not is_encrypted(value):
         return value
     try:
-        return _fernet().decrypt(value[len(_PREFIX):].encode()).decode()
+        return vault_cipher(inference_file=inference_file).decrypt(value[len(_PREFIX):].encode()).decode()
     except InvalidToken:
         _note_unreadable()
         return ""
 
 
-def readable(value: object) -> bool:
+def readable(value: object, *, inference_file: bool = False) -> bool:
     """False only for an encrypted value this deployment's key cannot decrypt — for a caller
     that must say "unreadable" rather than "unset" (the key-state views, the model doors)."""
     if not is_encrypted(value):
         return True
     try:
-        _fernet().decrypt(str(value)[len(_PREFIX):].encode())
+        vault_cipher(inference_file=inference_file).decrypt(str(value)[len(_PREFIX):].encode())
     except InvalidToken:
         return False
     return True

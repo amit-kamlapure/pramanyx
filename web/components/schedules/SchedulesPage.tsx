@@ -1,5 +1,7 @@
 "use client";
 
+import { useMe } from "@/lib/useMe";
+
 /**
  * Schedules & alerts — everything that runs by itself, on one page in the rail (audit R9, 2026-12-09; the owner: "one
  * Schedules & alerts page — yes").
@@ -36,7 +38,7 @@ function edit(r: ScheduledThing) {
   openInApp(`/${r.edit}`);
 }
 
-function Row({ r }: { r: ScheduledThing }) {
+function Row({ r, canWrite }: { r: ScheduledThing; canWrite: boolean }) {
   const next = nextRunWords(r.next_run);
   const last = r.last_run_at ? `last ${relTime(r.last_run_at)} ago${r.last_status ? ` · ${r.last_status}` : ""}` : "";
   const line = [r.kind_words, r.connection_name, r.said, next, last].filter(Boolean).join(" · ");
@@ -54,7 +56,7 @@ function Row({ r }: { r: ScheduledThing }) {
           <Chip tone={STATE_TONE[r.state] ?? "plain"} title={r.state_words}>{r.state_words}</Chip>
         </span>
       </a>
-      <Button size="xs" variant="outline" title={r.edit_words} onClick={() => edit(r)}>{r.edit_words}</Button>
+      {canWrite && <Button size="xs" variant="outline" title={r.edit_words} onClick={() => edit(r)}>{r.edit_words}</Button>}
     </div>
   );
 }
@@ -65,6 +67,7 @@ export function SchedulesPage({ workspaceId }: { workspaceId?: string }) {
 }
 
 function WorkspaceSchedules({ workspaceId }: { workspaceId?: string }) {
+  const canWrite = !!useMe()?.permissions.includes("resource.write");
   const [got, setGot] = useState<Schedules | null>(null);
   const [failed, setFailed] = useState("");
   const [tries, setTries] = useState(0);
@@ -84,7 +87,7 @@ function WorkspaceSchedules({ workspaceId }: { workspaceId?: string }) {
   return (
     <Page testId="schedules">
       <p className="aug-fs-ui" data-testid="schedules-head" style={{ margin: 0, color: "var(--t2)" }}>
-        {total ? `${formatCount(total)} total · ${formatCount(got.on)} on · ${formatCount(got.failed)} failed last run`
+        {total ? [got.on ? `${formatCount(got.on)} on` : "None enabled", got.failed ? `${formatCount(got.failed)} failed last run` : ""].filter(Boolean).join(" · ")
           : got.not_read.length ? "Some schedules could not be loaded" : "No schedules or alerts yet"}
       </p>
       {got.not_read.length > 0 && <Said lines={[`Not read: ${got.not_read.map((k) => got.kind_words[k as ScheduleKind] ?? k).join(", ")}.`]} />}
@@ -95,19 +98,19 @@ function WorkspaceSchedules({ workspaceId }: { workspaceId?: string }) {
         {ORDER.map((k) => (
           <Button key={k} role="tab" size="xs" variant={kind === k ? "secondary" : "ghost"} aria-selected={kind === k}
             data-testid={`schedules-kind-${k}`} onClick={() => setKind(k)}>
-            {`${got.kind_words[k]}s ${formatCount(got.counts[k] ?? 0)}`}
+            {`${got.kind_words[k]}s${got.counts[k] ? ` ${formatCount(got.counts[k])}` : ""}`}
           </Button>
         ))}
       </div>}
       {total === 0 ? <div style={{ ...ROW, gap: 8, flexWrap: "wrap" }}>
-        <Button size="sm" onClick={() => openInApp("/?tab=agentic-ops&layer=automations")}>Set up an automation</Button>
+        {canWrite && <Button size="sm" onClick={() => openInApp("/?tab=agentic-ops&layer=automations")}>Set up an automation</Button>}
         <Button size="sm" variant="outline" onClick={() => openInApp("/?tab=monitors")}>Open monitors</Button>
       </div> : <section aria-label="What runs by itself">
         {rows.length === 0
           ? <Empty>{kind && got.not_read.includes(kind) ? "This list could not be loaded."
-            : kind === "delivery_trigger" ? "No Delivery trigger exists. Add one in Admin → Delivery."
+            : kind === "delivery_trigger" ? <Button size="sm" variant="outline" onClick={() => openInApp("/?tab=operations&layer=actions")}>Open Delivery</Button>
             : "No schedules match this filter."}</Empty>
-          : rows.map((r) => <Row key={`${r.kind}:${r.id}`} r={r} />)}
+          : rows.map((r) => <Row canWrite={canWrite} key={`${r.kind}:${r.id}`} r={r} />)}
       </section>}
     </Page>
   );

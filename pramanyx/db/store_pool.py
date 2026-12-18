@@ -79,8 +79,8 @@ And the arithmetic does not fit:
        far more than the ~60 connection ceiling on a small Postgres
 
 Holding connections is the whole point of a pool and is exactly what cannot be
-afforded here. `_MAX_PER_THREAD` bounds ONE thread; nothing bounds the process, and
-nothing can bound the fleet. A failed boot spawns more instances, which open more
+afforded here. `_MAX_PER_THREAD` bounds one thread. The process retention cap also leaves
+room for active connections, but cannot bound the entire fleet. A failed boot spawns more instances, which open more
 connections, which is self-reinforcing.
 
 **Do not "fix" this by raising the cap.** The lever that works on this deployment is
@@ -99,6 +99,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import weakref
 import time
 from typing import Any, Callable, Optional
 
@@ -136,6 +137,11 @@ _DISABLED = _resolve_disabled()
 _TTL = float(os.getenv("PRAMANYX_STORE_POOL_TTL", "300"))
 _MAX_PER_THREAD = max(1, int(os.getenv("PRAMANYX_STORE_POOL_MAX", "8")))
 
+# Bound retained sockets across all threads, including sleeping executors and
+# scheduler threads. Never wait for a permit while another store is checked
+# out, because nested opens would deadlock. Overflow connections have their
+# ordinary close semantics. Reserve database headroom for these active calls.
+_RETAINED = threading.BoundedSemaphore(max(0, int(os.getenv("PRAMANYX_STORE_POOL_RETAINED", "16"))))
 _local = threading.local()
 
 
@@ -193,6 +199,10 @@ def _close_now(conn: Any) -> None:
         getattr(conn, "_real_close", conn.close)()
     except Exception:
         logger.debug("store pool: physical close failed", exc_info=True)
+    finally:
+        release = getattr(conn, "_release_retained", None)
+        if release is not None:
+            release()
 
 
 def _drop(bucket: dict, stamps: dict, key: str) -> None:
@@ -263,7 +273,14 @@ def _neutralize_close(conn: Any) -> None:
     if getattr(conn, "_pooled", False):
         return
     conn._pooled = True
-    conn._real_close = conn.close
+    # A bound method stored on its own instance delays socket disposal past
+    # thread exit until cyclic collection. Keep only a weak method here.
+    original = weakref.WeakMethod(conn.close)
+    def close_physical():
+        close = original()
+        if close is not None:
+            close()
+    conn._real_close = close_physical
     conn.close = lambda: None       # noqa: E731 — deliberate lifetime override
 
 
@@ -298,8 +315,16 @@ def acquire(key: str, factory: Callable[[], Any]) -> Any:
             return conn
         _drop(bucket, stamps, key)
 
-    conn = factory()
-    _neutralize_close(conn)
+    if not _RETAINED.acquire(blocking=False):
+        _count("overflow", "store.pool")
+        return factory()
+    try:
+        conn = factory()
+        _neutralize_close(conn)
+        conn._release_retained = weakref.finalize(conn, _RETAINED.release)
+    except BaseException:
+        _RETAINED.release()
+        raise
     bucket[key] = conn
     stamps[key] = now
     _trim(bucket, stamps)

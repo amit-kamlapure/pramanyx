@@ -8,7 +8,7 @@
  * lists in the Ontology and the Inbox do too, a row there opening its page beside the list (`onOpen`) while ⌘-click
  * still opens it in a tab of the browser.
  */
-import type { MouseEvent, ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 
 import { Chip, MUTED } from "@/components/clarity/kit";
 import { useDiscoverHost } from "@/components/discover/host";
@@ -17,6 +17,25 @@ import { Icon } from "@/components/ui/icon";
 import { openInApp } from "@/lib/addressOnce";
 import { askAbout } from "@/lib/askSubject";
 import { KIND_ICON, KIND_WORDS, askSubjectOf, markOf, secondLine, type DiscoverItem } from "@/lib/discover";
+import { formatCount, formatTimestamp } from "@/lib/format";
+
+function CopyCitation({ item, source }: { item: DiscoverItem; source: string }) {
+  const [status, setStatus] = useState("");
+  const copy = async () => {
+    const cite = item.citation;
+    if (!cite) return;
+    try {
+      const link = new URL(cite.href, window.location.origin).href;
+      await navigator.clipboard.writeText([cite.title, source, link].join(" · "));
+      setStatus("Copied");
+    } catch {
+      setStatus("Copy failed");
+    }
+  };
+  return <Button size="xs" variant="ghost" aria-label={`Copy citation for ${item.name}`} onClick={() => void copy()}>
+    <span aria-live="polite">{status || "Copy citation"}</span>
+  </Button>;
+}
 
 /** A click that opens in place; one with a modifier is the browser's (a new tab, a new window). */
 export function inPlace(e: MouseEvent, open: () => void) {
@@ -44,14 +63,20 @@ export function ItemRow({ item, areaName, many, how = false, actions, onOpen, to
   const also = item.also_on?.length ? `also on ${item.also_on.join(", ")}` : "";
   const homes = item.workspaces?.length ? `in ${item.workspaces.join(", ")}` : "";
   const line = [secondLine(item, many || !!item.workspaces), also, homes].filter(Boolean).join(" · ");
+  const cite = item.citation;
+  const source = cite ? [KIND_WORDS[cite.kind][0], item.connection_name, homes,
+    cite.chunk_index != null ? `Passage ${formatCount(cite.chunk_index + 1)}` : "",
+    cite.updated_at && formatTimestamp(cite.updated_at)].filter(Boolean).join(" · ") : "";
   return (
-    <div className="aug-discover-row" data-testid="discover-row">
+    <div className={cite ? "aug-discover-row has-citation" : "aug-discover-row"} data-testid="discover-row">
       <a href={item.href} title={`${KIND_WORDS[item.kind][0]} · ${item.name}`}
         onClick={e => inPlace(e, () => (onOpen ? onOpen(item) : host ? host.open(item.href) : openInApp(item.href)))}>
         <span className="k" style={tone ? { color: tone } : undefined}><Icon name={KIND_ICON[item.kind]} size={15} /></span>
         <span className="main">
           <span className="n aug-fs-chrome">{item.name}</span>
-          {line && <span className="d aug-fs-sm">{line}</span>}
+          {line && !cite?.excerpt && <span className="d aug-fs-sm">{line}</span>}
+          {cite?.excerpt && <span className="aug-fs-sm" style={{ overflowWrap: "anywhere" }}>“{cite.excerpt}”</span>}
+          {cite && <span className="aug-fs-xs" style={{ ...MUTED, overflowWrap: "anywhere" }}>{source}</span>}
         </span>
         <span className="meta aug-fs-xs">
           {item.matched?.length ? <span className="how" style={MUTED} title={item.matched.join(" · ")}>{item.matched.join(" · ")}</span> : null}
@@ -61,6 +86,7 @@ export function ItemRow({ item, areaName, many, how = false, actions, onOpen, to
             : areaName && <Chip title={item.area_how || undefined}>{areaName}</Chip>}
         </span>
       </a>
+      {cite && <CopyCitation item={item} source={source} />}
       {ask && (
         <Button className="ask" size="icon-xs" variant="ghost" aria-label={`Ask about ${item.name}`} title="Ask about it"
           onClick={ask}>

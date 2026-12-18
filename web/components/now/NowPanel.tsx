@@ -181,19 +181,19 @@ export function NowPanel({ connections, contextReady, doors, workspaceId }: {
               sub={readState(week, "the ledger") ?? (week.data!.noLedger
                 ? <Chip tone="amber">this API serves no departures ledger</Chip>
                 : <>
-                    <span style={NUM}>{slots ? `${used} of ${slots} slots used` : "no place has slots yet"}</span>
+                    <span style={NUM}>{slots ? `${used} of ${slots} slots used` : "No delivery limits set"}</span>
                     {week.data!.capped && <Chip tone="amber" title={`The newest ${DEPARTURES_READ} departures are all this week's — more may have left`}>a floor</Chip>}
                   </>)} />
             <Figure testId="now-fig-waiting" label="Needs you"
-              title="The one Needs you list's count — the rail's badge: what waits on you that you have not opened"
+              title="Unread inbox items"
               value={one ? formatCount(one.badge) : "—"}
               tone={one && one.badge > 0 ? "amber" : undefined}
-              sub={one ? [`not opened · ${formatCount(one.waiting)} waiting`,
+              sub={one ? [one.waiting !== one.badge ? `${formatCount(one.waiting)} total` : "Unread",
                 aside.data?.active.length ? `${aside.data.active.length} set aside` : ""].filter(Boolean).join(" · ") : "reading…"} />
             <Figure testId="now-fig-held" label="Held this week"
               title="What competed for a place's slot and lost — listed below with its score when there is any, never dropped silently"
               value={week.data ? formatCount(week.data.held.length) : "—"}
-              sub={readState(week, "the holds") ?? (week.data!.held.length ? "lost a slot to something stronger" : "nothing lost a slot")} />
+              sub={readState(week, "the holds") ?? (week.data!.held.length ? "Deferred by priority" : "")} />
             <Figure testId="now-fig-corrected" label="Corrected" value={restated ? formatCount(restated.shown.length) : "—"}
               title="Restated, refuted, missed or outside its band — what you were told that changed"
               sub={readState(corrections, "the corrections") ?? sinceWords} />

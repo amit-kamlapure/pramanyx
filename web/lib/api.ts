@@ -38,8 +38,11 @@ export interface TestResult {
   message: string;
 }
 
+export class SignInRequired extends Error {}
+
 export async function getConnections(): Promise<Connection[]> {
   const res = await fetch(`${getApiBase()}/connections`);
+  if (res.status === 401) throw new SignInRequired("Sign in to view connections.");
   if (!res.ok) throw new Error("Failed to fetch connections");
   return res.json();
 }
@@ -180,9 +183,17 @@ export interface Workspace {
   updated_at: string;
 }
 
+export async function getWorkspaceMembershipOptions(): Promise<Pick<Connection, "id" | "name">[]> {
+  const res = await fetch(`${getApiBase()}/workspace-membership-options`);
+  if (!res.ok) throw await refused(res, "Loading workspace connections");
+  return res.json();
+}
+
 export async function getWorkspaces(): Promise<Workspace[]> {
   const res = await fetch(`${getApiBase()}/workspaces`);
-  if (!res.ok) throw new Error("Failed to fetch workspaces");
+  if (res.status === 401) throw new SignInRequired("Sign in to open your workspaces.");
+  if (res.status === 403) throw new Error("Ask a workspace owner for access.");
+  if (!res.ok) throw new Error("Could not load workspaces. Check the server connection.");
   return res.json();
 }
 
@@ -2253,7 +2264,8 @@ export interface OntologyRelationship {
   from_col: string;
   to_table: string;
   to_col: string;
-  join_confidence: "exact" | "inferred" | "verified";
+  join_confidence: "exact" | "inferred" | "verified" | "declared";
+  value_overlap?: number | null;
   nullable: boolean;
 }
 
@@ -10572,6 +10584,7 @@ export interface AnswerTrace {
 
 /** What one answer stood on, for a person to open beside it. */
 export interface ReceiptSources {
+  schema_name?: string;
   receipt_id: string;
   connection_id: string | null;
   metrics: { name: string; departed: boolean }[];
@@ -11578,7 +11591,7 @@ export async function getMetricProvenance(
   if (schemaName) q.set("schema_name", schemaName);
   const res = await fetch(
     `${getApiBase()}/ontology/metrics/${encodeURIComponent(metricId)}/provenance?${q}`);
-  if (!res.ok) throw new Error((await res.text()) || `provenance failed (${res.status})`);
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), "Could not load this definition."));
   return res.json();
 }
 
@@ -11610,6 +11623,7 @@ export async function createUserAgentFromTemplate(body: {
 }
 
 export async function patchUserAgent(agentId: string, body: {
+  expected_rev?: string;
   name?: string; instructions?: string; purpose?: string; connection_id?: string;
   schema_scope?: string; doc_ids?: string[]; pack_ids?: string[]; tool_grants?: string[];
   enabled?: boolean;
@@ -11618,7 +11632,7 @@ export async function patchUserAgent(agentId: string, body: {
     method: "PATCH", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error((await res.text()) || `update agent failed (${res.status})`);
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => null), `Update failed (${res.status})`));
   return res.json();
 }
 

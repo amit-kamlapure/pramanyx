@@ -1,0 +1,221 @@
+.page {
+  height: 100dvh;
+  overflow: auto;
+  color: var(--t1);
+  background: var(--bg-0);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 1040px;
+  margin: auto;
+  padding: clamp(16px, 3vw, 36px);
+}
+.row,
+.metric {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.title {
+  font-size: 18px;
+  margin-right: auto;
+}
+.spacer {
+  flex: 1;
+}
+.page h1 {
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 500;
+  margin: 0;
+}
+.page p,
+.page small,
+.name,
+.metric span,
+.log,
+.status {
+  color: var(--t2);
+  font-size: 13px;
+  margin: 0;
+}
+.page .warn {
+  color: var(--amb4);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 12px;
+}
+.grid article {
+  border: 1px solid var(--b1);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: var(--r3);
+  min-width: 0;
+}
+.index {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  width: 24px;
+  border-radius: 50%;
+  background: var(--bg-2);
+  color: var(--accent);
+  font-size: 13px;
+}
+.status {
+  margin-left: auto;
+  font-size: 12px;
+}
+.grid [data-state="done"] .status {
+  color: var(--grn4);
+}
+.grid [data-state="running"] {
+  border-color: var(--accent);
+}
+.grid [data-state="held"] {
+  border-color: var(--amb4);
+}
+.name {
+  margin-top: 10px;
+}
+.value,
+.answer {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 22px;
+}
+.value {
+  margin: 6px 0;
+}
+.answer {
+  font-size: 28px;
+  line-height: 1.4;
+}
+.result {
+  border-left: 3px solid var(--grn4);
+  padding: 12px 18px;
+  background: var(--bg-1);
+}
+.result strong {
+  font-size: 13px;
+  color: var(--grn4);
+}
+.page summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+.page summary:hover {
+  text-decoration: underline;
+}
+.page details[open] summary {
+  margin-bottom: 10px;
+}
+.grid details {
+  margin-top: auto;
+  padding-top: 8px;
+}
+.page pre,
+.page code {
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.page pre {
+  background: var(--bg-2);
+  padding: 8px;
+}
+.metric,
+.log .row {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--b1);
+}
+.metric span {
+  margin-left: auto;
+}
+.log {
+  border-top: 1px solid var(--b1);
+  padding-top: 12px;
+}
+.log summary {
+  color: var(--t2);
+}
+@media (max-width: 560px) {
+  .spacer {
+    display: none;
+  }
+  .answer {
+    font-size: 22px;
+  }
+  .metric span {
+    margin-left: 0;
+  }
+}
+
+.role {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+}
+.role strong {
+  line-height: 1.2;
+}
+.status {
+  grid-column: 2;
+  margin: 0;
+}
+.finding {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 14px;
+}
+.finding span {
+  color: var(--t2);
+  font-size: 13px;
+}
+.finding span b {
+  font-size: 18px;
+  color: var(--t1);
+  padding-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.grid[data-size="4"] .role strong {
+  min-height: 2.4em;
+}
+@media (min-width: 500px) and (max-width: 930px) {
+  .grid[data-size="4"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .wrap {
+    gap: 12px;
+  }
+  .role {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .grid[data-size="4"] .role strong {
+    min-height: 0;
+  }
+  .status {
+    grid-column: auto;
+  }
+  .finding {
+    gap: 2px;
+  }
+}

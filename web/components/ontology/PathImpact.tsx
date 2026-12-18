@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { OntologyGraph } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { formatPreciseNumber, formatTimestamp } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
 
-type Link = { target: string; left: string; right: string; relationship: string };
+import { adjacency, JoinSuggestions, type Link } from "./JoinSuggestions";
+import { JoinEvidence, type KeyEvidence } from "./JoinEvidence";
 type Recipe = { links: Link[]; column: string; metric: string };
 type Measure = { id: string; label: string; version: number; unit?: string };
-type Stage = { value_delta?: string | null; once_delta?: string | null; rows: string; dropped: string; extra: string; repeated: string | null; lost: string | null; value: string | null; once: string | null };
+type Stage = { multiple: string; peak: string; matched: string; value_delta?: string | null; once_delta?: string | null; rows: string; dropped: string; extra: string; repeated: string | null; lost: string | null; value: string | null; once: string | null };
 type Result = {
+  evidence?: KeyEvidence[];
   replayed?: string; compared?: string; engine: string; version: string; versions: {id: string; captured: string}[];
   stages: Stage[]; snapshot: Stage[] | null; groups: number; aggregate: string;
   schedules: string[]; predicate: string;
@@ -25,19 +27,6 @@ function num(s: string | null) {
   return String(Number(s)) === s ? formatPreciseNumber(Number(s), { maximumSignificantDigits: 17 }) : s;
 }
 
-function choices(graph: OntologyGraph, source: string, visited: string[]) {
-  const links: Link[] = [];
-  for (const [id, rel] of Object.entries(graph.relationships)) {
-    if (rel.from_entity !== source && rel.to_entity !== source) continue;
-    const reverse = rel.to_entity === source;
-    const target = reverse ? rel.from_entity : rel.to_entity;
-    if (!graph.entities[target] || visited.includes(target) || rel.via || (rel.traversal && rel.traversal !== "join")) continue;
-    links.push({ target, relationship: id, left: reverse ? rel.to_col : rel.from_col,
-      right: reverse ? rel.from_col : rel.to_col });
-  }
-  return links;
-}
-
 async function request(connection: string, schema: string | undefined, body: object, signal?: AbortSignal) {
   const params = new URLSearchParams({ connection_id: connection });
   if (schema) params.set("schema_name", schema);
@@ -48,7 +37,9 @@ async function request(connection: string, schema: string | undefined, body: obj
   return data;
 }
 
-export function PathImpact({ graph, connection, schema, schemas=[] }: {
+export function PathImpact({ graph, connection, schema, schemas=[], initialTables, initialMetric }: {
+  initialTables?: string[];
+  initialMetric?: string;
   schemas?: string[];
   graph: OntologyGraph; connection: string; schema?: string;
 }) {
@@ -59,19 +50,35 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
   const others = schemas.filter(s=>s!==graph.schema_name && s!=="default");
   const columns = (name: string) => targets[name] ? Object.keys(targets[name]) : Object.keys(graph.entities[name]?.properties || {});
   const dataType=(table:string,column:string)=>targets[table]?.[column]||graph.entities[table]?.properties[column]?.data_type||"";
-  const [source, setSource] = useState(names[0] || "");
+  const [source, setSource] = useState(() => {
+    for (const table of initialTables || []) {
+      const parts = table.toLowerCase().split(".");
+      const last = parts.pop();
+      if (parts.length && parts.at(-1) !== graph.schema_name.toLowerCase()) continue;
+      const matches = names.filter(n => graph.entities[n].source_tables?.some(t => {
+        const physical = t.toLowerCase();
+        return physical === table.toLowerCase() || physical === last ||
+          physical === graph.schema_name.toLowerCase() + "." + last;
+      }));
+      if (matches.length === 1) return matches[0];
+    }
+    return initialTables?.length ? "" : names[0] || "";
+  });
   const [links, setLinks] = useState<Link[]>([]);
   const [measure, setMeasure] = useState("rows");
+  const pendingMetric = useRef(initialMetric);
   const [options, setOptions] = useState<Measure[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [result, setResult] = useState<Result>();
+  const [previous, setPrevious] = useState<{ keys: string; stage: Stage }>();
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [once, setOnce] = useState(false);
-  const path = [source, ...links.map(l => l.target)];
+  const path = useMemo(() => [source, ...links.map(l => l.target)], [source, links]);
   const current = path[path.length - 1];
-  const available = choices(graph, current, path);
+  const edges = useMemo(() => adjacency(graph), [graph]);
+  const available = (edges.get(current) || []).filter(l => !path.includes(l.target));
   const missing = [...names,...Object.keys(targets)].filter(n => !path.includes(n));
   useEffect(() => {
     const control = new AbortController();
@@ -79,12 +86,19 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
     setTargets({});
     setRecipes([]);
     if (source) request(connection, schema, {operation:"options", source, additional_schema:additional}, control.signal)
-      .then(data => { if (!control.signal.aborted) { setTargets(data.targets||{}); setOptions(data.metrics); setRecipes(data.paths || []); } })
+      .then(data => {
+        if (control.signal.aborted) return;
+        setTargets(data.targets||{}); setOptions(data.metrics); setRecipes(data.paths || []);
+        if (pendingMetric.current && data.metrics.some((m: Measure) => m.id === pendingMetric.current))
+          setMeasure("metric:" + pendingMetric.current);
+        pendingMetric.current = undefined;
+      })
       .catch(e => { if (!control.signal.aborted) setError(e.message); });
     return () => control.abort();
   }, [connection, schema, source, additional]);
   function reset() {
     setResult(undefined);
+    setPrevious(undefined);
     setSelected("");
     setCompare("");
     setError("");
@@ -93,6 +107,13 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
   function change(next: Link[]) {
     reset();
     setLinks(next);
+  }
+  function switchKeys(next: Link[]) {
+    change(next);
+    const i = next.findIndex((link, j) => link !== links[j]);
+    if (i >= 0 && result?.evidence?.length && last) {
+      setPrevious({ keys: path[i] + "." + links[i].left + " = " + links[i].target + "." + links[i].right, stage: last });
+    }
   }
   async function run(operation: "preview" | "save" | "replay") {
     setBusy(true);
@@ -108,6 +129,7 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
         p.links.some((l,i) => l.target !== links[i].target || l.left !== links[i].left ||
           l.right !== links[i].right || l.relationship !== links[i].relationship))]);
       if(operation!=="replay") setCompare("");
+      if(operation!=="preview") setPrevious(undefined);
       setResult({...data,replayed:version});
       setSelected(operation === "preview" ? data.versions[0]?.id || "" : version || "");
     } catch (e) {
@@ -126,20 +148,24 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
   const firstChange = stages.findIndex(s => s.dropped !== "0" || s.extra !== "0");
   const metric = options.find(m => measure === "metric:" + m.id);
   const connected = result?.versions.some(v => v.id === result.version);
-  if (!source || (names.length < 2 && !others.length)) return <p>Build an ontology with at least two entities to simulate a join.</p>;
+  if (!names.length || (names.length < 2 && !others.length)) return <p>Build an ontology with at least two entities to simulate a join.</p>;
   return <div className="flex-1 overflow-auto p-4 aug-fs-sm" style={{fontVariantNumeric:"tabular-nums"}}>
     <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
       <h2 className="aug-fs-h2 font-semibold">Relationship impact</h2>
       <span style={subdued}>Read only · {schema || graph.schema_name} · Up to 4 joins</span>
     </div>
+    {initialMetric && measure !== "metric:" + initialMetric && !pendingMetric.current &&
+      <p role="status">The selected measure differs from the original answer.</p>}
+    {initialTables?.length && !source ? <p role="status">Select the source entity for {initialTables.join(", ")}.</p> : null}
     <div className="flex flex-wrap items-start gap-4">
       <fieldset disabled={busy} className="grid gap-3 min-w-0" style={{...card, flex:"1 1 240px"}}>
         <label className="grid gap-1">Start from
           <SelectField aria-label="Source entity" value={source} onChange={e => {
-            setSource(e.target.value); setMeasure("rows"); change([]);
-          }}>{names.map(n => <option key={n} value={n}>{n}</option>)}</SelectField>
+            pendingMetric.current = undefined; setSource(e.target.value); setMeasure("rows"); change([]);
+          }}>{!source && <option value="">Select the source entity</option>}{names.map(n => <option key={n} value={n}>{n}</option>)}</SelectField>
         </label>
-        {!!others.length&&<label>Include targets from
+        {source && <>
+        {!!others.length&&<label className="grid gap-1">Include targets from
           <SelectField aria-label="Additional schema" value={additional||"__single"} onChange={e=>{
             const next=e.target.value;chooseSchema(next==="__single"?"":next);setTargets({});change([]);setMeasure("rows");
           }}>
@@ -200,8 +226,9 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
           </SelectField>
         </label>}
         <Button disabled={busy||!links.length||links.some(l=>!l.left||!l.right)} onClick={()=>run("preview")}>{busy?"Checking…":"Simulate impact"}</Button>
+        </>}
       </fieldset>
-      <div className="grid gap-3 min-w-0" style={{flex:"3 1 440px"}}>
+      <div hidden={!source} className="grid gap-3 min-w-0" style={{flex:"3 1 440px"}}>
         {error && <div role="alert" style={{color:"var(--red5)"}}>{error}</div>}
         <div style={card}>
           <div className="flex flex-wrap gap-2 items-center" aria-label="Join path">
@@ -213,7 +240,7 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
               </div>
             </div>)}
           </div>
-          {!result && <p className="mt-4" style={subdued}>Follow a relationship or try different keys. Each step shows how an inner join changes the source measure.</p>}
+          {!result && <p className="mt-4" style={subdued}>Choose a destination or add a join. Simulate to see which rows repeat or drop.</p>}
           {result && <>
             <div className="flex flex-wrap gap-3 mt-4 justify-between items-center">
               <div><span style={subdued}>{metric?.label || result.aggregate}</span>
@@ -231,6 +258,12 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
                   First change at {path[firstChange]}. Final impact · Repeated {num(last.repeated)} · Dropped {num(last.lost)}
                 </strong> : "Every step preserves the source rows."}
             </p>
+            {last.multiple != null && <p className="my-2">
+              {num(last.matched)} of {num(stages[0].rows)} source rows matched · {num(last.multiple)} matched more than once · Peak {num(last.peak)} matches per source row
+            </p>}
+            {previous && <p className="my-2" style={subdued}>
+              Previous simulation with {previous.keys} · {num(previous.stage.matched)} source rows matched · Final value {value(previous.stage)}
+            </p>}
             <div className="overflow-auto">
               <table className="w-full text-right" aria-label="Impact by relationship">
                 <thead><tr>{["Through","Dropped","Extra",...(different ? ["Saved",result.compared?"Compared":"Live","Change"] : ["Value"])].map((n,i)=><th key={n} className={i?"py-2":"text-left"}>{n}</th>)}</tr></thead>
@@ -248,6 +281,13 @@ export function PathImpact({ graph, connection, schema, schemas=[] }: {
             {!!result.schedules.length && <div className="mt-2">Related schedules · {result.schedules.join(", ")}</div>}
           </>}
         </div>
+        {!!links.length && <div style={card}>
+          <JoinEvidence graph={graph} path={path} links={links} edges={edges} evidence={result?.evidence} change={switchKeys} busy={busy} />
+        </div>}
+        {links.length < 4 && available.length > 0 && <fieldset style={card} disabled={busy}>
+          <JoinSuggestions key={JSON.stringify([connection,schema,additional,path])} graph={graph} edges={edges} path={path} incoming={links.at(-1)?.right}
+            apply={steps => change([...links,...steps])} />
+        </fieldset>}
         {result && <section style={card} className="grid gap-2" aria-label="Warehouse snapshots">
           <div className="flex justify-between gap-2 items-center">
             <strong>Snapshots · {result.versions.length}</strong>

@@ -183,8 +183,8 @@ describe("IntelligenceWorkspace — the Dashboards tab, beside the Briefing (Arc
 });
 
 describe("the scope bar's maturity", () => {
-  it("is said on the other layers, and leaves the dashboards their room (the user, 2026-11-18)", async () => {
-    const first = render(shell("graph", "public"));
+  it("shows maturity on Business profile and keeps operational pages focused", async () => {
+    const first = render(shell("hub", "public"));
     await settle();
     expect(screen.queryByTestId("scope-maturity")).not.toBeNull();
     first.unmount();

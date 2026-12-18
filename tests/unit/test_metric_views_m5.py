@@ -105,7 +105,9 @@ def test_the_tool_reads_the_engine_and_says_why_it_cannot(monkeypatch, tmp_path)
     asked = []
 
     @contextmanager
-    def runner(c, s, g):
+    def runner(c, s, g, *, snapshot):
+        assert isinstance(snapshot, dict)
+
         def run(metric, *, resolve=None, **ask):
             asked.append(ask)
             if metric.name == "whole":
@@ -160,12 +162,15 @@ def test_the_coworkers_get_metric_reads_it_grouped():
     posted = []
 
     async def _get(path, params=None):
-        return [{"name": "revenue", "connection": "c1", "sql": "SELECT 1", "status": "approved"}]
+        return [{"name": "revenue", "connection": "c1", "sql": "SELECT 1", "status": "approved",
+                 "definition_digest": "rev-v1"}]
 
     async def _post(path, json_body=None, params=None):
         posted.append((path, json_body))
         return {"columns": ["country", "revenue"], "rows": [["CN", 3]], "sql": "SELECT …", "unit": "$", "format": None,
-                "caveats": []}
+                "caveats": [], "semantic_plan": {"id": "plan-1", "metric": "revenue", "connection_id": "c1",
+                                                 "definition_digest": "rev-v1", "sql": "SELECT …",
+                                                 "cut": {"by": ["user.country"], "grain": "month"}}}
     c._get, c._post = _get, _post
     got = asyncio.run(c.get_metric(connection="c1", name="revenue", by=["user.country"], grain="month"))
     assert got["rows"] == [["CN", 3]] and got["unit"] == "$"

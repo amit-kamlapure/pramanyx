@@ -35,6 +35,7 @@ TOOL_LEVELS: dict[str, Level] = {
     "deep_analysis": "run",
     "get_investigation": "read",
     "get_metric": "read",
+    "compare_metric_answers": "read",
     "get_definitions": "read",
     "read_learned": "read",
     # 2026-11-17 — a file the person attached becomes their own private sheet or document: a write the person asked
@@ -51,6 +52,7 @@ TOOL_LEVELS: dict[str, Level] = {
     # 2026-11-18 (punch list 92) — a conversation's answers as one deck, built from their stored reports: a read.
     "deck_of_answers": "read",
     # 2026-11-18 (punch list 91) — the person's own Drive, by file names, through their own Google grant: a read.
+    "connected_sources": "read", "search_connected_source": "run",
     "search_my_drive": "read",
     # 2026-12-09 (audit R10) — a what-if a person moves: figures answers gave, checked, under a formula; stores nothing.
     "what_if": "read",
@@ -95,6 +97,7 @@ TOOL_LEVELS: dict[str, Level] = {
 #: only reads, a POST that spends, a POST that changes). Everything else: GET/HEAD/OPTIONS
 #: are `read`; any other method is `act` — the conservative reading of an unmapped write.
 ROUTE_LEVELS: dict[tuple[str, str], Level] = {
+    ("POST", "/coworker/source-search"): "run",
     ("POST", "/chat"): "run",
     ("POST", "/ask"): "run",        # the one conversational door — where a custom agent's tool lands (AO-5a)
     ("POST", "/investigate"): "run",
@@ -165,6 +168,7 @@ def tool_level(name: str) -> Level:
 #: hides what it may not call from `tools/list`. A tool added at start-up is placed by its registrar (`DYNAMIC_AREAS`).
 TOOL_AREAS: dict[str, str] = {
     "list_connections": "catalog:read", "get_investigation": "catalog:read", "get_metric": "catalog:read",
+    "compare_metric_answers": "catalog:read",
     "get_definitions": "catalog:read", "read_learned": "catalog:read", "bring_in_file": "analysis:run",
     "draft_definition": "ledger:write",
     # A person's own memory is theirs, as a file they bring in is: no one else's catalog or ledger.
@@ -173,6 +177,7 @@ TOOL_AREAS: dict[str, str] = {
     # A person's own answers, read back as a deck: what `get_investigation` reads.
     "deck_of_answers": "catalog:read",
     # The person's own Drive through their own grant, as their memory is theirs: no one else's catalog.
+    "connected_sources": "analysis:run", "search_connected_source": "analysis:run",
     "search_my_drive": "analysis:run",
     # A what-if reads the person's own answers back, as a deck does.
     "what_if": "catalog:read",

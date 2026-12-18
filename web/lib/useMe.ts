@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { getMyAccess, type MyAccess } from "./api";
 import { signedInEmail } from "./auth";
+import { getApiBase } from "./config";
 
 /**
  * Who the person reading is, as the server records them (`GET /rbac/me`): the signed-in person,
@@ -16,7 +17,7 @@ import { signedInEmail } from "./auth";
 let cached: { token: string | null; me: Promise<MyAccess | null> } | null = null;
 
 function token(): string | null {
-  try { return signedInEmail(); } catch { return null; }
+  try { return JSON.stringify([getApiBase(), signedInEmail()]); } catch { return null; }
 }
 
 export function readMe(): Promise<MyAccess | null> {

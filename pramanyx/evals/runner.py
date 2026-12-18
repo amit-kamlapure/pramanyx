@@ -110,7 +110,7 @@ class RunSummary:
         }
 
 
-def _run_config() -> dict:
+def run_config() -> dict:
     """What this run ran UNDER — model, backend, active flags.
 
     Recorded because the ratchet's five historical runs have no model column, so
@@ -167,7 +167,7 @@ def run_suite(suite_id: str, target: Target, *, iterations: int = 1,
     perturbations, so it is opt-in rather than on by default.
     """
     cases = store.list_cases(suite_id)
-    config = _run_config()
+    config = run_config()
     config["iterations"] = iterations
     config["evaluators"] = evaluators or "all"
     if config_extra:

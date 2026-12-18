@@ -1,4 +1,6 @@
 "use client";
+
+import { useMe } from "@/lib/useMe";
 /**
  * Delivery (Notifications until 2026-11-25: where messages go, not a list of them) — redone to `pramanyx-v2/CLARITY.md` (2026-10-13): three figures (triggers, delivered, failed among the
  * latest sends), then the triggers as rows — a live one whose last sends failed says how many on its row — and the
@@ -168,6 +170,7 @@ function TriggerForm({
 type RowNote = { tone: Tone; text: string };
 
 export function ActionHubPanel() {
+  const canWrite = !!useMe()?.permissions.includes("resource.write");
   const [triggers,  setTriggers]  = useState<Trigger[]>([]);
   const [logs,      setLogs]      = useState<DeliveryLog[]>([]);
   const [loaded,    setLoaded]    = useState(false);
@@ -270,7 +273,7 @@ export function ActionHubPanel() {
   const windowFull = logs.length >= LOG_LIMIT;
 
 
-  const failedSub = failedLogs.length === 0 ? (logs.length ? "none failed" : "nothing sent yet")
+  const failedSub = failedLogs.length === 0 ? ""
     : !triggersKnown ? `from ${plural(new Set(failedLogs.map(l => l.trigger_id)).size, "trigger")}`
     : failedLive.length === 0 ? `all from ${plural(removedTriggers.size, "trigger")} since removed`
     : removedTriggers.size ? `${formatCount(failedLive.length)} from live triggers · the rest from removed ones`
@@ -281,42 +284,42 @@ export function ActionHubPanel() {
       {!loaded && <Loading what="notifications" />}
       {loaded && (
         <>
-          <Tally testId="notification-figures">
+          {(triggers.length > 0 || logs.length > 0 || readFailed.triggers || readFailed.logs) && <Tally testId="notification-figures">
             <Figure label="Triggers" value={readFailed.triggers ? "—" : formatCount(triggers.length)} testId="fig-triggers"
               sub={readFailed.triggers ? "could not be read" : triggers.length === 0 ? "none set up"
                 : on === triggers.length ? "all on" : `${on} on · ${triggers.length - on} off`} />
             <Figure label="Delivered" value={readFailed.logs ? "—" : formatCount(sent)} testId="fig-delivered"
-              sub={readFailed.logs ? "could not be read" : logs.length === 0 ? "nothing sent yet"
+              sub={readFailed.logs ? "could not be read" : logs.length === 0 ? ""
                 : `of the latest ${plural(logs.length, "send")}${skipped ? ` · ${formatCount(skipped)} skipped` : ""}`} />
             <Figure label="Failed" value={readFailed.logs ? "—" : formatCount(failedLogs.length)} testId="fig-failed"
               tone={failedLive.length ? "red" : undefined} sub={readFailed.logs ? "could not be read" : failedSub} />
-          </Tally>
+          </Tally>}
 
           {/* A live trigger whose latest send failed is in the one "Needs you" list (`waiting_pages/install.py`,
               the same rule), which opens this page: its row below carries the last outcome, Test and Edit (audit R9). */}
 
           <section aria-label="Triggers" data-testid="trigger-list" style={CARD}>
-            <Label right={
+            <Label right={canWrite &&
               <Button size="xs" variant="ghost" disabled={formFor === "new"} onClick={() => setFormFor("new")}>
                 <Icon name="plus" size={12} />New trigger
               </Button>
             }>Triggers</Label>
-            {formFor === "new" && (
+            {canWrite && formFor === "new" && (
               <TriggerForm onSave={handleSave} onCancel={() => setFormFor(null)} />
             )}
             {readFailed.triggers ? <ReadFailed what="the triggers" error={readFailed.triggers} onRetry={() => void reload()} />
               : triggers.length === 0 ? (
                 formFor !== "new" && (
-                  <Empty>A trigger sends to Slack, a webhook or Jira when a recommendation, a monitor or an automation fires it.</Empty>
+                  <Empty>{canWrite ? "Add a trigger to send updates to Slack, a webhook or Jira." : "No triggers."}</Empty>
                 )
               ) : triggers.map((t, i) => (
-                <TriggerRow key={t.id} t={t} first={i === 0 && formFor !== "new"} last={latest.get(t.id)}
+                <TriggerRow canWrite={canWrite} key={t.id} t={t} first={i === 0 && formFor !== "new"} last={latest.get(t.id)}
                   streak={failingStreak(logs, t.id)}
                   sources={[...new Set(logs.filter(l => l.trigger_id === t.id).map(sourceWords))]}
                   windowFull={windowFull} note={notes[t.id]} testing={testing === t.id} editing={formFor === t.id}
                   onTest={() => void handleTest(t.id)} onToggle={() => void handleToggle(t)}
                   onEdit={() => setFormFor(formFor === t.id ? null : t.id)} onDelete={() => void handleDelete(t)}
-                  form={formFor === t.id
+                  form={canWrite && formFor === t.id
                     ? <TriggerForm initial={t} onSave={handleSave} onCancel={() => setFormFor(null)} /> : null} />
               ))}
           </section>
@@ -326,7 +329,7 @@ export function ActionHubPanel() {
                 neither again. */}
             <Label>Delivery log</Label>
             {readFailed.logs ? <ReadFailed what="the delivery log" error={readFailed.logs} onRetry={() => void reload()} />
-              : groups.length === 0 ? <Empty>A trigger&apos;s sends show here, a test fire among them.</Empty>
+              : groups.length === 0 ? <Empty>No deliveries yet.</Empty>
               : groups.map((g, i) => (
                 <DeliveryRow key={g.key} g={g} first={i === 0} open={openRows.has(g.key)}
                   onToggle={() => setOpenRows(p => { const n = new Set(p); if (n.has(g.key)) n.delete(g.key); else n.add(g.key); return n; })} />
@@ -340,7 +343,7 @@ export function ActionHubPanel() {
 
 // ── A trigger, one row ────────────────────────────────────────────────────────
 
-function TriggerRow({ t, first, last, streak = 0, sources, windowFull, note, testing, editing, onTest, onToggle, onEdit, onDelete, form }: {
+function TriggerRow({ canWrite, t, first, last, streak = 0, sources, windowFull, note, testing, editing, onTest, onToggle, onEdit, onDelete, form }: {
   t: Trigger;
   first: boolean;
   last?: DeliveryLog;
@@ -351,6 +354,7 @@ function TriggerRow({ t, first, last, streak = 0, sources, windowFull, note, tes
   note?: RowNote;
   testing: boolean;
   editing: boolean;
+  canWrite: boolean;
   onTest: () => void;
   onToggle: () => void;
   onEdit: () => void;
@@ -364,7 +368,7 @@ function TriggerRow({ t, first, last, streak = 0, sources, windowFull, note, tes
   return (
     <div data-testid="trigger-row" style={{ ...(first ? {} : RULE), padding: "9px 2px" }}>
       <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) auto", gap: 12, alignItems: "center" }}>
-        <Switch checked={t.enabled} onChange={onToggle} title={t.enabled ? "Turn off" : "Turn on"}
+        <Switch disabled={!canWrite} checked={t.enabled} onChange={onToggle} title={t.enabled ? "Turn off" : "Turn on"}
           aria-label={`${t.enabled ? "Turn off" : "Turn on"} ${t.name}`} />
         <div style={{ minWidth: 0 }}>
           <div style={{ ...ROW, flexWrap: "nowrap", minWidth: 0 }}>
@@ -380,7 +384,7 @@ function TriggerRow({ t, first, last, streak = 0, sources, windowFull, note, tes
           </div>
           <div className="aug-fs-sm" title={meta} style={{ ...MUTED, ...ONE_LINE }}>{meta}</div>
         </div>
-        <div style={{ ...ROW, flexWrap: "nowrap", gap: 4 }}>
+        {canWrite && <div style={{ ...ROW, flexWrap: "nowrap", gap: 4 }}>
           <Button size="xs" variant="outline" disabled={testing} onClick={onTest} title="Send a test message through this trigger">
             {testing ? "Testing…" : "Test"}
           </Button>
@@ -389,7 +393,7 @@ function TriggerRow({ t, first, last, streak = 0, sources, windowFull, note, tes
             style={{ color: "var(--red4)" }}>
             <Icon name="trash" size={12} />
           </Button>
-        </div>
+        </div>}
       </div>
       {form}
     </div>

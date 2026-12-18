@@ -19,11 +19,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from pramanyx.kernel.agents import agent_for
 from pramanyx.kernel.jobs import JobState, kernel
 from pramanyx.kernel.ledger import Ledger
+from pramanyx.pipeline.incremental import router as incremental_router
 from pramanyx.security.authz import connection_owner_guard
 
 logger = logging.getLogger(__name__)
 #: DATA-06 — every connection a door of this router names belongs to the caller's org (identity on).
 router = APIRouter(dependencies=[Depends(connection_owner_guard)])
+router.include_router(incremental_router)
 
 
 def _duration_ms(job: dict) -> Optional[float]:

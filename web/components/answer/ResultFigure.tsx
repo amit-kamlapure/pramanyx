@@ -36,7 +36,8 @@ export function inferSourceTitle(columns: string[], rows: unknown[][]): string {
   const numColNames = columns.filter((c, i) =>  isNumeric(firstNonNull(rows, i)) && !ORDINAL_COL.test(c) && !isIdLike(c));
   const catColNames = columns.filter((c, i) => !isNumeric(firstNonNull(rows, i)) && i !== dateColIdx && !DATE_COL.test(c));
 
-  const measure = numColNames[0] ? cleanLabel(numColNames[0]) : "";
+  const measure = numColNames.length === 2 ? numColNames.map(c => cleanLabel(c)).join(" & ")
+    : numColNames[0] ? cleanLabel(numColNames[0]) : "";
   const dim     = catColNames[0] ? cleanLabel(catColNames[0]) : "";
   const hasDate = dateColIdx >= 0;
   // Use the actual time grain ("Weekly"/"Daily"/…) instead of assuming monthly — when there is one. Two periods compared
@@ -136,8 +137,9 @@ export function FigureSkeleton() {
 
 export function ResultFigure({
   question, columns, rows, sql, chartType: askedChart, chartConfig, shape, onShowSource, streaming = false, connectionId,
-  chartEdit, chartSettings,
+  chartEdit, chartSettings, sourceInFooter,
 }: {
+  sourceInFooter?: boolean;
   /** The question asked — a map hint reads it. */
   question: string;
   columns: string[];
@@ -166,7 +168,7 @@ export function ResultFigure({
   // zero-row result at done still renders its empty table, unchanged.)
   if (rows.length === 0 && streaming) return <FigureSkeleton />;
 
-  const source = deriveFigureSource(sql, columns, rows);
+  const source = sourceInFooter ? undefined : deriveFigureSource(sql, columns, rows);
   const isSingleRow = rows.length === 1;
   const hasDate = columns.some((c) => DATE_COL.test(c));
   const hasCat  = columns.some((c, i) => !isNumeric(rows[0]?.[i]));
@@ -207,11 +209,11 @@ export function ResultFigure({
   if (showChart) {
     return (
       <div className="flex flex-col gap-1.5">
-        <BriefFigure caption={sourceTitle} source={source} className="aug-hover-frame">
-          <ResultChartCard liveMap columns={columns} rows={rows} chartType={isCheck ? "bar" : chartType} chartConfig={chartConfig} title={sourceTitle}
+        <BriefFigure source={source} className="aug-hover-frame">
+          <ResultChartCard answerCaption liveMap columns={columns} rows={rows} chartType={isCheck ? "bar" : chartType} chartConfig={chartConfig} title={sourceTitle}
             pencil={chartEdit !== null} onEdit={chartEdit ?? undefined} config={chartSettings ?? undefined} />
         </BriefFigure>
-        {onShowSource && (
+        {onShowSource && !sourceInFooter && (
           <Button
             variant="ghost"
             size="xs"

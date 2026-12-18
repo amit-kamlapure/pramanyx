@@ -113,7 +113,14 @@ def get_receipt_sources(receipt_id: str) -> dict:
     visible = org_visible_conn_ids()
     if visible is not None and (conn_id is None or conn_id not in visible):
         raise HTTPException(status_code=404, detail="No such receipt")
-    return {"receipt_id": receipt_id, "connection_id": conn_id, **sources_from_lineage(raw.get("lineage") or [])}
+    payload = raw["artifact"].get("payload") or {}
+    plan = payload.get("semantic_plan") if isinstance(payload, dict) else None
+    scope = None
+    if isinstance(plan, dict) and plan.get("connection_id") == conn_id and plan.get("dialect") != "sqlite":
+        scope = plan.get("schema")
+    return {"receipt_id": receipt_id, "connection_id": conn_id,
+            **({"schema_name": scope} if isinstance(scope, str) and scope and scope != "*" else {}),
+            **sources_from_lineage(raw.get("lineage") or [])}
 
 
 @router.get("/receipt/{receipt_id}/trace")

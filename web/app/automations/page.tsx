@@ -67,12 +67,13 @@ export default function AutomationsRoute({ searchParams }: {
   return (
     <main style={{ display: "flex", flexDirection: "column", height: "100vh", minHeight: 0, background: "var(--bg-0)" }}>
       {!beside && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 20px 0", flexShrink: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "12px 20px 0", flexShrink: 0 }}>
           <label htmlFor="automations-connection" className="aug-fs-sm" style={{ color: "var(--t3)" }}>Schedules and automations on</label>
           <SelectField id="automations-connection" value={chosen} aria-label="Connection"
             onChange={(e) => setChosen(e.target.value)} style={{ width: 280 }}>
             {connections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </SelectField>
+          <a className="aug-fs-sm" href={`/pipelines?conn=${encodeURIComponent(chosen)}`}>Incremental pipelines</a>
         </div>
       )}
       <div style={{ flex: "1 1 auto", minHeight: 0 }}>

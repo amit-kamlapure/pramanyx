@@ -393,6 +393,7 @@ export interface InvestigationState {
   humanFeedback: string | null;
   queryMode: "direct" | "investigate" | "explore" | null;
   routeReasoning: string | null;
+  teamProgress?: string;
   routeConfidence: number | null;
   // Explore mode
   subQuestions: SubQuestion[];

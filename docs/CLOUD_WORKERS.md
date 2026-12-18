@@ -1,0 +1,55 @@
+# Durable metric workers
+
+Open **Workers** at `/workers`. The page accepts the existing `conn` and `workspace_id` search parameters. It shows the current person's last 30 jobs for the selected connection in that workspace. Online worker count describes the installation. Hourly reservations are shared by the organisation.
+
+## Worker lifecycle
+
+The API registers the worker router at startup. Use **Local load validation** on loopback to compare two to eight copies of one approved metric. The report compares exact sample values and measures the time until the browser observes completion. Review the read budget, including retries, before starting. Changing connections clears the report.
+
+The router lifespan runs one background consumer per long-lived scheduler-enabled API process. It honours `PRAMANYX_DISABLE_SCHEDULERS` and stays off on Vercel. An API with schedulers disabled can still enqueue and inspect jobs. No separate network port, worker credential, task broker or new package is required. Use the application's existing PostgreSQL driver for shared state.
+
+## Safe setup
+
+1. Start with one local API process and an isolated state directory. SQLite keeps the queue in `cloud_workers.db` under the state directory. Use SQLite only on local disk with one server. Leave sign-in off only on a trusted single-operator loopback installation.
+2. In Metrics, use a reviewed, approved numeric aggregate on a registered DuckDB, SQLite or PostgreSQL connection. A simple count or sum on one physical table is suitable. Use a read-only database role, trusted tables, a restricted search path and warehouse-native statement timeouts and billing controls. Avoid views or functions with external effects. For multiple hosts use a shared PostgreSQL source. Local files on different hosts can contain different data.
+3. For a distributed deployment, initialize the installation from one API before adding workers. Use the same release, `PRAMANYX_DB_URL`, state path, organisation boundary, authentication settings, registry, encryption key, metric catalogue and ontology state on all processes. PostgreSQL shares the queue. File-backed definitions and policies also need a consistent authoritative deployment. A redirected state path can change the PostgreSQL schema name. Never share SQLite or its WAL across hosts.
+4. Enforce identity with `PRAMANYX_REQUIRE_IDENTITY=1` and the installation's configured identity provider. Provision settings through the same protected service environment as the API. Standalone workers inherit environment variables from their supervisor. Each job runs under the submitter's current permissions. Personal read, analysis and write permissions are required. Service principals and delegated agent requests cannot schedule work.
+5. Start one or more supervised processes from the project root using `python -m pramanyx.cloud_workers`. The standalone command requires PostgreSQL state and configured sign-in. Each process provides one slot. To dedicate capacity, disable in-process schedulers on the API and keep any other required schedules running separately. A replacement or surviving consumer must be online for recovery.
+6. Protect the state store and backups like the underlying results. History includes authority metadata, numeric values, timestamps, job IDs and opaque plan IDs. It retains submissions for idempotency with no automatic job deletion. Only hourly cost reservations and stale worker announcements expire automatically. Define retention and backup procedures before production use.
+
+## Local PostgreSQL failover with independent processes
+
+Use a disposable checkout with a fresh state directory, private home, no developer dotenv files and one PostgreSQL 16 container published only on loopback. Install the locked Python dependencies with the `shared-state` extra. Use a separate database owner for the queue and a limited reader for the demonstration database. The reader needs only connection, schema usage and table SELECT privileges. Set a statement timeout and default read-only transactions on that role.
+
+Configure all three backend processes with the same absolute paths, `PRAMANYX_DB_URL`, `PRAMANYX_SECRET_KEY`, `PRAMANYX_DEFAULT_POSTGRES_DSN` for the reader, `PRAMANYX_SKIP_DOTENV=1`, `PRAMANYX_DISABLE_SCHEDULERS=1` and `PRAMANYX_REQUIRE_IDENTITY=1`. Pin the organisation, OIDC issuer, audience and signed organisation claim. Use a dedicated HTTPS test issuer with process-local CA trust. Do not enable proxy identity. This exercises generic OIDC and role checks. Hosted PKCE and SCIM require their normal separate configuration.
+
+1. Start discovery and JWKS, then one API on loopback. Start the UI with the dedicated API URL and allow only that UI origin through CORS. Use a fresh browser profile because session cookies are shared across ports on a host.
+2. Sign in with the intended owner first. On a fresh installation, normal first-user bootstrap grants this verified account the owner role. Open `/?tab=metrics&conn=mydb`, check **mydb (default)** and use **Add metric**. For the synthetic orders example, choose dataset `public` and use `SELECT SUM(freight) AS freight FROM public.orders`. Save, propose and complete approval in the UI. Respect any additional approval requirements.
+3. Start `python -m pramanyx.cloud_workers` twice in independent terminals after API initialization. Match the first ten characters in the startup log to the worker ID in `/workers?conn=mydb`. The embedded development button is unavailable here.
+4. Follow the failover steps below. For actual process loss, stop the terminal matching **Running selected job** after the first sample. Leave the other terminal and API running. A stopped process cannot renew. Its replacement can resume after expiry and backoff. Restart the stopped process for a new worker ID. Check the saved values, attempt history and reservation count in the UI.
+
+## Development with two workers inside one API
+
+Use a trusted, single-operator development installation on local disk. Start a single loopback API with `PRAMANYX_DISABLE_SCHEDULERS=1`, sign-in off and `PRAMANYX_DB_URL` unset. Keep the API's existing isolated state directory. Never open a second process against the serving SQLite directory, even for reads. The standalone command requires PostgreSQL and enforced sign-in.
+
+Open `/workers` on localhost as the local owner in the default organisation. Click **Start local workers** and wait for **2 workers online**. The API must own the serving directory. Vercel, hosted deployments, hosted volumes and pinned organisations are excluded. Concurrent clicks share two consumer threads. Other schedulers stay off. Shutdown signals and joins the workers. After restarting the API, click again to resume queued work within its deadline.
+
+SQLite **sources** are independent of the queue backend. Each sample opens a fresh read-only file connection, enables query-only mode, disables trusted schema and restricts the driver to reads from the approved main table and allowed functions. In-memory databases, URI parameters and attached schemas are unavailable.
+
+For the Northwind development installation, open `/workers?conn=cd6cb72a`. Confirm **Northwind Retail** and select **Northwind order freight**. An unavailable link keeps the queue closed until **Retry connection** succeeds or you select a source. **Retry job** starts a new budgeted job for unsaved samples after a terminal failure.
+
+## Operation and cost
+
+- Submission accepts only a plan ID returned by the board, sampling settings and a request ID. The worker rebuilds the approved statement and checks plan identity, access and source scope. A changed definition, excluded table, denied column, policy rewrite, caveat or nonnumeric scalar can withhold a read. There is no general SQL or code submission endpoint.
+- Choose 1–5 live samples, 0–3 additional attempts and 10–90 seconds per attempt including admission time. Allow at least ten seconds plus five seconds per gap. Changes to data between samples are expected. A recovered attempt resumes at the first unsaved sample and does not reconstruct missed historical observations.
+- At most 12 jobs can be active per organisation. Each claim reserves its remaining sample count against 120 reservations in a rolling hour. There are no refunds on cancellation, interruption or early failure. Five samples with two retries reserve at most 15 reads. The shared admission path also enforces the active daily read and estimated cost policy. A price of zero means unpriced. Estimates use the current configured per-read rate. A metric can incur additional internal guard queries. These limits cannot cap provider invoices.
+- Workers renew a 15-second lease every four seconds during a run. Expiry, cancellation and superseding attempts prevent late commits. The worker requests driver interruption if it loses its lease. A disconnected or blocked driver may keep running. A read can execute again after a crash before publication. Each saved sample has one durable position, and the final sample completes the job in the same transaction.
+- Transient loss, connection errors, timeouts and admission congestion retry after 2, 4 and 8 seconds within the configured allowance. A job older than 15 minutes cannot start another attempt. Revocation, invalid plans, failed validation and exhausted budgets require review. A pending job stays visible until a consumer checks it. Losing every process requires external supervision to bring one back.
+- Retrying a submission with the same scoped request ID and settings returns the same job. Changed settings with that ID conflict. The browser retains an unconfirmed request ID in session storage for unchanged settings. After acknowledgement, **Queue job** requests a new measurement.
+
+## UI verification on a disposable installation
+
+1. Select a connection and approved metric. Queue five samples with a 60-second attempt and two retries. Inspect the worker, heartbeat, lease expiry, cost reservations and saved samples. Reload after the first sample and check that the job continues.
+2. With two workers online, click **Drain for 90s** on the row marked **Running selected job** while samples remain. This deployment-admin action affects the worker across the installation. The job should show **Draining**, with a frozen heartbeat and no new samples from that attempt. After the 15-second lease expires and a two-second retry delay, look for a different worker ID on attempt 2. Confirm earlier samples retain their original attempt, five slots complete once, and the second claim reserves only the remainder. The first worker should return automatically after 90 seconds. This demonstrates lease takeover within one process. Both local workers stop if the API exits.
+3. Cancel a second series during a gap. Refresh after the lease interval. Check that no additional samples were published. Repeat the worker-loss check with zero retries and verify failure after expiry.
+4. Review a completed job after retiring its metric. Previously saved values should be withheld. Confirm the job is inaccessible from a different workspace or identity.

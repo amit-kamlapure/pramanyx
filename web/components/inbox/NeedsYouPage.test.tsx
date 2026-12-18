@@ -155,7 +155,7 @@ describe("the Inbox: what waits on you", () => {
     serve();
     shell();
     const lanes = await screen.findByRole("tablist", { name: "Lanes" });
-    expect(within(lanes).getAllByRole("tab").map((t) => t.textContent)).toEqual(["For you0", "To decide1", "Alerts1", "To look after1",
+    expect(within(lanes).getAllByRole("tab").map((t) => t.textContent)).toEqual(["For you", "To decide1", "Alerts1", "To look after1",
       "Recommendations", "Knowledge review1"]);
     // the one count, in the words Home and Now say it — its first number is the rail's badge (R9)
     expect(screen.getByTestId("needs-count")).toHaveTextContent("Needs you · 4 not opened · 6 waiting");
@@ -163,7 +163,7 @@ describe("the Inbox: what waits on you", () => {
       "send_report: the weekly reportStaged change · theLook · waiting 5 h",
       "Why did revenue fall?Paused deep analysis · theLook",
     ]);
-    expect(screen.getByTestId("needs-card-decide")).toHaveTextContent("2 waiting · 1 not opened");
+    expect(screen.getByTestId("needs-card-decide")).toHaveTextContent("2 waiting · 1 unread");
     fireEvent.click(screen.getByTestId("needs-lane-recommendations"));
     expect(screen.getByTestId("recommendations-stub")).toBeTruthy();       // the recommendations keep their own page, whole
   });
@@ -194,7 +194,7 @@ describe("the Inbox: what waits on you", () => {
     const calls = serve();
     shell();
     fireEvent.click(await screen.findByTestId("needs-lane-review"));
-    expect(screen.getByTestId("needs-review-summary")).toHaveTextContent("2 are in the Areas you answer for — 1 not opened.");
+    expect(screen.getByTestId("needs-review-summary")).toHaveTextContent("2 in your areas (1 unread)");
     const areas = screen.getAllByTestId(/^needs-area-/).map((a) => a.textContent);
     expect(areas).toEqual(["Orders & sales2", "Marketing1"]);                 // yours first
     fireEvent.click(screen.getByTestId("needs-area-orders_sales"));

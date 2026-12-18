@@ -122,6 +122,14 @@ def _cache_key(conn_id: str, sql: str, tenancy: str | None = None,
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
+def _result_key(conn_id: str, sql: str, tenancy: str | None, variant: str | None) -> str | None:
+    # Separate old entries that predate the mask checks and did not retain notices.
+    from pramanyx.db.connection import result_replay_allowed
+    if not result_replay_allowed(conn_id, sql, tenancy):
+        return None
+    return _cache_key(conn_id, sql, tenancy, variant="protected-v1:" + (variant or ""))
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def get_cached_entry(
@@ -156,7 +164,9 @@ def get_cached_entry(
     if _never_cached(conn_id) or refusal_for(conn_id, "", sql, None):
         return None
     try:
-        key = _cache_key(conn_id, sql, tenancy, variant)
+        key = _result_key(conn_id, sql, tenancy, variant)
+        if key is None:
+            return None
         with _LOCK:
             c = _db()
             row = c.execute(
@@ -177,12 +187,8 @@ def get_cached_entry(
             rows=json.loads(rows_json),
             row_count=row_count,
         )
-        extras: dict = {}
-        if extra_json:
-            try:
-                extras = json.loads(extra_json) or {}
-            except Exception:
-                extras = {}
+        extras = json.loads(extra_json) if extra_json else {}
+        res.caveats = extras.pop("_caveats", [])
         return res, extras
     except Exception:
         return None
@@ -211,12 +217,15 @@ def put_cache(conn_id: str, sql: str, result: QueryResult, *, tenancy: str | Non
     ``tenancy`` and ``variant`` MUST match the values used for the paired ``get_cached`` so a
     caller reads back exactly what it wrote. ``extra`` carries format-specific payload (typed
     columns, truncation) alongside the rows. See the module docstring."""
-    if _never_cached(conn_id):
+    if _never_cached(conn_id) or result.error:
         return
     try:
-        key = _cache_key(conn_id, sql, tenancy, variant)
+        key = _result_key(conn_id, sql, tenancy, variant)
+        if key is None:
+            return
+        payload = {**(extra or {}), "_caveats": result.caveats}
         params = [key, conn_id, json.dumps(result.columns), json.dumps(result.rows), result.row_count,
-                  time.time(), json.dumps(extra) if extra else None]
+                  time.time(), json.dumps(payload)]
         with _LOCK:
             _db().execute(
                 """

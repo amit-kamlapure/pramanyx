@@ -16,6 +16,8 @@ from __future__ import annotations
 #: this map learns its name.
 GUARD_LABEL: dict[str, str] = {
     "canvas_scope": "Canvas scope",
+    "agent_scope": "Measure excluded by the agent's instructions",
+    "approved_measures": "Answer unavailable from approved metrics",
     "semantic_plan": "Metric execution plan",
     "fanout_defan": "Join over-count prevented",
     "preflight_repair": "SQL repaired before execution",

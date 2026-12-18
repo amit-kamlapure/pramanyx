@@ -75,7 +75,7 @@ def _retry_after(resp, attempt: int) -> float:
 
 def _post(url: str, headers: dict, payload: dict,
           timeout: int = _TIMEOUT_S) -> tuple[int, str, bool, str]:
-    """POST through the outbound seam (VA-9a), retrying per :func:`_post_attempts`.
+    """POST through the outbound seam (VA-9a), retrying per :func:`post_attempts`.
 
     ONE span per logical send, with every retry inside it, and the cap checked once
     before the first attempt. A span per attempt would make a rate-limited delivery look
@@ -85,7 +85,7 @@ def _post(url: str, headers: dict, payload: dict,
     from pramanyx.govern.outbound import OutboundBlocked, external_call
     try:
         with external_call("webhook", "post", attributes={"attempts_max": _MAX_ATTEMPTS}):
-            return _post_attempts(url, headers, payload, timeout)
+            return post_attempts(url, headers, payload, timeout)
     except OutboundBlocked as blocked:
         # Nothing left the machine, so this is NOT uncertain — a retry once the window
         # rolls over is legitimate, and marking it uncertain would suppress a send that
@@ -93,7 +93,7 @@ def _post(url: str, headers: dict, payload: dict,
         return 0, f"blocked by a usage cap: {blocked.reason}", False, ""
 
 
-def _post_attempts(url: str, headers: dict, payload: dict,
+def post_attempts(url: str, headers: dict, payload: dict,
                    timeout: int = _TIMEOUT_S) -> tuple[int, str, bool, str]:
     """POST with a retry policy that matches what each failure MEANS.
 
@@ -111,7 +111,8 @@ def _post_attempts(url: str, headers: dict, payload: dict,
     and a burst of alerts silently lost the tail of itself.
 
     So, by cause:
-      * connect error / connect timeout — nothing left the machine. Retry.
+      * confirmed connect failure / connect timeout — nothing left the machine. Retry.
+      * disconnect after transmission — the response was lost. Hold for review.
       * read timeout — it arrived and we did not hear back. NEVER retry; report uncertain
         and let the caller decide, which upstream already knows how to do.
       * 429 — retry on the provider's `Retry-After`, not on ours.
@@ -119,6 +120,7 @@ def _post_attempts(url: str, headers: dict, payload: dict,
       * other 4xx — a malformed or unauthorised request fails identically next time. Stop.
     """
     import requests
+    from urllib3.exceptions import MaxRetryError, NewConnectionError
 
     last_status, last_err = 0, ""
     for attempt in range(_MAX_ATTEMPTS):
@@ -130,8 +132,19 @@ def _post_attempts(url: str, headers: dict, payload: dict,
             last_status, last_err, wait = 0, f"connect timeout: {exc}", 1.5 ** attempt
         except requests.exceptions.Timeout as exc:
             return 0, f"read timeout after {timeout}s: {exc}", True, ""
-        except Exception as exc:            # noqa: BLE001 — connection-level, safe to retry
+        except requests.exceptions.ConnectionError as exc:
+            # requests also raises ConnectionError when the peer accepted
+            # the POST and disconnected without returning a response.
+            cause = exc.args[0] if exc.args else None
+            if isinstance(cause, MaxRetryError):
+                cause = cause.reason
+            if not isinstance(cause, NewConnectionError):
+                return 0, "connection lost before delivery was confirmed", True, ""
             last_status, last_err, wait = 0, str(exc), 1.5 ** attempt
+        except requests.exceptions.RequestException:
+            return 0, "could not confirm the delivery response", True, ""
+        except Exception as exc:  # Unknown transport errors cannot prove non-delivery.
+            return 0, type(exc).__name__, True, ""
         else:
             if resp.ok:
                 return resp.status_code, "", False, (resp.text or "")[:2000]

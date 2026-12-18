@@ -25,6 +25,7 @@
  */
 import { blankAskLines } from "@/components/query/editor/ask";
 import { linter, type Diagnostic } from "@codemirror/lint";
+import { syntaxTree } from "@codemirror/language";
 import { StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { validateSql, isMetadataStatement } from "@/lib/query/parserClient";
@@ -159,6 +160,21 @@ export function sqlDiagnostics(opts: {
       if (!sql.trim()) {
         inFlight = null;
         return [];
+      }
+
+      // Guards inspect semantics. A successful guard response cannot validate
+      // an unfinished clause. Only flag unquoted terminal keywords in a SELECT.
+      const end = /\b(from|join|where|having|group\s+by|order\s+by)\s*;?\s*$/i.exec(sql);
+      if (end && /^\s*(select|with)\b/i.test(sql)) {
+        const token = syntaxTree(view.state).resolveInner(end.index, 1);
+        if (token.name === "Keyword" && token.from === end.index) {
+          inFlight = null;
+          const clause = end[1].toUpperCase();
+          const subject = /^(FROM|JOIN)$/.test(clause) ? "a table or subquery" :
+            /^(WHERE|HAVING)$/.test(clause) ? "a condition" : "an expression";
+          return [{ from: end.index, to: end.index + clause.length, severity: "error",
+            source: "SQL", message: `Add ${subject} after ${clause}.` }];
+        }
       }
 
       // Tier 1 — always, and always fast. Except for a metadata statement: the

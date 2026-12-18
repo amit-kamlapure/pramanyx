@@ -72,9 +72,9 @@ export function DeveloperPanel({ onOpenPacks, onOpenIntegrations, onOpenDeclared
     { head: "Pack", cell: p => p.name || p.id },
     { head: "Status", cell: p => <StatusChip hue={STATUS_HUE[p.status] ?? "muted"}>{p.status}</StatusChip>, width: 110 },
     { head: "Layer", cell: p => p.layer || "—", width: 110 },
-    { head: "Claims that held", cell: p => (p.claims.held_share != null ? `${pct(p.claims.held_share)} of ${p.claims.measured}` : "not measured on an install"), width: 220 },
+    { head: "Claims that held", cell: p => (p.claims.held_share != null ? `${pct(p.claims.held_share)} of ${p.claims.measured}` : "Unmeasured"), width: 220 },
     { head: "Installs", cell: p => p.claims.connections, num: true, width: 80 },
-    { head: "Measured on", cell: p => (p.gates.length ? p.gates.map(g => `${g.dataset}: ${g.in_range} of ${g.metrics} in range`).join("; ") : "no public dataset") },
+    { head: "Measured on", cell: p => (p.gates.length ? p.gates.map(g => `${g.dataset}: ${g.in_range} of ${g.metrics} in range`).join("; ") : "—") },
     { head: "Demotion", cell: p => (p.demotion_due ? <StatusChip hue="negative">due</StatusChip> : "—"), width: 100 },
   ];
 
@@ -95,7 +95,7 @@ export function DeveloperPanel({ onOpenPacks, onOpenIntegrations, onOpenDeclared
 
   return (
     <Page wide>
-      <Section label="Packs" meta={packs.data ? countNoun(packs.data.packs.length, "pack") : undefined}
+      <Section collapsible label="Packs" meta={packs.data ? countNoun(packs.data.packs.length, "pack") : undefined}
         action={<Button size="xs" variant="ghost" onClick={onOpenPacks} title="Bind a pack to a connection, measure it, activate or demote it">Manage packs</Button>}>
         <Gate load={packs} what="the packs">
           {p => (
@@ -108,25 +108,25 @@ export function DeveloperPanel({ onOpenPacks, onOpenIntegrations, onOpenDeclared
         <PackUpload onUploaded={packs.reload} />
       </Section>
 
-      <Section label="Doors" action={<Button size="xs" variant="ghost" onClick={onOpenIntegrations}>Integrations</Button>}>
+      <Section collapsible label="Doors" action={<Button size="xs" variant="ghost" onClick={onOpenIntegrations}>Integrations</Button>}>
         <Gate load={contract} what="the doors">
           {c => <Doors contract={c} />}
         </Gate>
       </Section>
 
-      <Section label="Events out" meta={events.data ? countNoun(events.data.kinds.length, "kind") : undefined}>
+      <Section collapsible label="Events out" meta={events.data ? countNoun(events.data.kinds.length, "kind") : undefined}>
         <Gate load={events} what="the event catalogue">
           {e => <Ledger name="event-catalogue" columns={eventColumns} rows={e.kinds} rowKey={k => k.kind} empty="No event kind is declared." />}
         </Gate>
       </Section>
 
-      <Section label="Principals and keys" meta={principals.data ? countNoun(principals.data.principals.length, "service principal") : undefined}>
+      <Section collapsible label="Principals and keys" meta={principals.data ? countNoun(principals.data.principals.length, "service principal") : undefined}>
         <Gate load={principals} what="service principals">
           {p => <Principals principals={p.principals} onChanged={principals.reload} />}
         </Gate>
       </Section>
 
-      <Section label="The kits">
+      <Section collapsible label="The kits">
         <Gate load={kit} what="the pack kit">
           {k => (
             <>
@@ -144,20 +144,20 @@ export function DeveloperPanel({ onOpenPacks, onOpenIntegrations, onOpenDeclared
         </Gate>
       </Section>
 
-      <Section label="Projection methods" meta={methods.data ? `${countNoun(methods.data.builtin.length, "built-in method")} · ${methods.data.registered.length} registered` : undefined}>
+      <Section collapsible label="Projection methods" meta={methods.data ? `${countNoun(methods.data.builtin.length, "built-in method")} · ${methods.data.registered.length} registered` : undefined}>
         <Gate load={methods} what="the methods">
           {m => <Methods builtin={m.builtin} registered={m.registered} rule={m.rule} onChanged={methods.reload} />}
         </Gate>
       </Section>
 
-      <Section label="Declared actions">
+      <Section collapsible label="Declared actions">
         <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <Absent>An action is declared on a connection&apos;s object model, with the read that verifies it and how it is undone.</Absent>
           <Button size="xs" variant="outline" onClick={onOpenDeclared}>Declare an action</Button>
         </div>
       </Section>
 
-      <Section label="The agent contract" meta={contract.data ? `version ${contract.data.version}` : undefined}>
+      <Section collapsible label="The agent contract" meta={contract.data ? `version ${contract.data.version}` : undefined}>
         <Gate load={contract} what="the agent contract">
           {c => (
             <>
@@ -450,7 +450,7 @@ export function Principals({ principals, onChanged }: { principals: ServicePrinc
   return (
     <>
       {principals.length === 0 ? (
-        <Absent>No outside agent has a principal. One is minted by a person; it is then held to the organisation&apos;s agent policy and scored in the same rows as the built-in agents.</Absent>
+        <Absent>No service principals yet.</Absent>
       ) : withUniqueKeys(principals, p => p.name).map(([key, p]) => (
         <div className="aug-item" key={key}>
           <div className="aug-fs-chrome" style={{ color: "var(--t1)" }}>{p.name}{p.note ? ` — ${String(p.note)}` : ""}</div>

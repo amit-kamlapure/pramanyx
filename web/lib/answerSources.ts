@@ -16,7 +16,7 @@ export interface AnswerSource {
   /** The app's own page for it; none for a table the ontology does not model, whose columns are shown instead. */
   page: string;
   /** The table to show, when there is no page. */
-  table?: { connection: string; name: string };
+  table?: { connection: string; name: string; schemaName?: string };
 }
 
 export const OBJECTS_SHOWN = 4;
@@ -31,12 +31,13 @@ const entityOf = (name: string, entities: readonly string[]) => {
 
 export function answerSources(read: ReceiptSources, connection: string, sheets: ReadonlyMap<string, { id: string; name: string }> = new Map(),
   entities: readonly string[] = []): AnswerSource[] {
+  const scoped = on(connection) + (read.schema_name ? `&schema=${encodeURIComponent(read.schema_name)}` : "");
   const overSheets = connection === SHEETS_CONNECTION;
   const out: AnswerSource[] = [
     ...read.metrics.map((m): AnswerSource => ({
       key: `metric:${m.name}`, kind: "metric", label: m.departed ? `${m.name} · not used as approved` : m.name,
       title: m.departed ? "The answer did not use this metric as approved. Opens its definition." : "The approved metric this answer was held to. Opens its definition.",
-      page: `/metrics/${encodeURIComponent(m.name)}${on(connection)}`,
+      page: `/metrics/${encodeURIComponent(m.name)}${scoped}`,
     })),
     ...read.definitions.map((term): AnswerSource => ({
       key: `definition:${term}`, kind: "definition", label: term, title: "A Definition this answer was given. Opens it.",
@@ -56,9 +57,9 @@ export function answerSources(read: ReceiptSources, connection: string, sheets: 
         page: `/sheets/${encodeURIComponent(sheet.id)}?name=${encodeURIComponent(sheet.name)}` });
     } else if (entity) {
       out.push({ key: `object:${entity}`, kind: "object", label: entity, title: "An object of the ontology this answer read. Opens it.",
-        page: `/ontology/${encodeURIComponent(entity)}${on(connection)}` });
+        page: `/ontology/${encodeURIComponent(entity)}${scoped}` });
     } else {
-      out.push({ key: `table:${name}`, kind: "table", label: name, title: "A table this answer read. Shows its columns.", page: "", table: { connection, name } });
+      out.push({ key: `table:${name}`, kind: "table", label: name, title: "A table this answer read. Shows its columns.", page: "", table: { connection, name, schemaName: read.schema_name } });
     }
   }
   return out;

@@ -47,6 +47,7 @@ export const DEMO_API_BASE = "/demo-api";
 export type ApiBaseSource = "user" | "env" | "default" | "demo";
 
 function readStored(): string | null {
+  if (process.env.NEXT_PUBLIC_PRAMANYX_HOSTED === "1") return null;
   // Guarded for SSR and for browsers that throw on localStorage (Safari private mode).
   if (typeof window === "undefined") return null;
   try {
@@ -117,6 +118,7 @@ export function onApiBaseChange(fn: Listener): () => void {
  * Returns the value now in force, so a caller can render it without re-reading.
  */
 export function setApiBase(raw: string | null): string {
+  if (process.env.NEXT_PUBLIC_PRAMANYX_HOSTED === "1") return API_BASE_DEFAULT;
   if (typeof window !== "undefined") {
     try {
       if (raw === null) {

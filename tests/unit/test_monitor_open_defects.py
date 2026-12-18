@@ -183,7 +183,11 @@ def test_a_metric_condition_is_checked_on_its_monitors_cron(monitors, monkeypatc
 
     last = SimpleNamespace(started_at="2026-10-24T10:00:30Z")
     monkeypatch.setattr(engine, "last_run", lambda _id: last)
-    monkeypatch.setattr(engine, "last_delivery_claim", lambda _id: None)
+    def no_delivery_claim(automation_id, *, required):
+        assert automation_id == auto.id and required is True
+        return ""
+
+    monkeypatch.setattr(engine, "last_delivery_claim", no_delivery_claim)
     quiet = datetime(2026, 10, 24, 10, 31, tzinfo=timezone.utc)
     fired, _details, reason = engine.evaluate_conditions(auto, now=quiet, probe=probe)
     assert not fired and probed == [] and "not checked on this tick" in reason

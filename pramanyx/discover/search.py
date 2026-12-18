@@ -6,7 +6,8 @@ every connection's context graph (its word rank and the nodes near enough in mea
 the graph's tables, metrics and columns stand for Discover's tables and metrics. The words of the question are matched
 against every item's name and description, which reaches the kinds no graph holds (dashboards, canvases, agents,
 schedules, documents, spreadsheets, Definitions, trusted queries). The two ranks are fused (Reciprocal Rank Fusion, as the
-graph fuses its own), one table read twice on two connections is said once, and the person's filters apply.
+graph fuses its own), alongside scoped document passages ranked by BM25 and the full text of Definitions.
+One table read twice on two connections is said once. The person's filters apply before passage ranking.
 
 What may be listed is what Discover lists — each kind's own rule — and a graph hit is trimmed by clearance as an agent's
 is (`trim_graph_by_clearance`), counted, never dropped in silence. A graph is read, never built here (a read never
@@ -15,10 +16,12 @@ builds); an embedder that cannot be reached leaves the words, and says so.
 from __future__ import annotations
 
 import re
-from typing import Optional
+from collections import Counter
+from typing import Callable, Optional
 
 from pramanyx.discover.items import Item, Scope, who_of
-from pramanyx.discover.service import all_items, gather, order_key
+from pramanyx.discover.knowledge import excerpt, passages
+from pramanyx.discover.service import all_items, gather_live as gather, order_key
 
 #: Reciprocal Rank Fusion's constant, the graph search's own.
 _RRF_K = 60
@@ -188,15 +191,37 @@ def _same_table(i: Item) -> Optional[tuple]:
 
 
 def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: bool = False, mine: bool = False,
-           limit: int = 50) -> dict:
+           limit: int = 50, connection_id: Optional[str] = None,
+           eligible: Optional[Callable[[Item], bool]] = None, by_meaning: bool = True) -> dict:
+    # Search is a fresh authorization boundary, including when the same words are asked twice.
     found = gather(scope)
-    items = all_items(found)
+    me = who_of(scope.person).lower()
+    candidates = all_items(found)
+    homes = {}
+    if scope.homes is not None and any(i.workspace_id for i in candidates):
+        # Workspace-owned agents and schedules belong only to their owner, even on a shared catalog.
+        from pramanyx.workspace.store import list_workspaces
+        homes = {w.id: w.name for w in list_workspaces()}
+    items = [i for i in candidates
+             if (not connection_id or i.connection_id == connection_id)
+             and (eligible is None or eligible(i))
+             and (scope.homes is None or not i.workspace_id or i.workspace_id in homes)
+             and (not kind or i.kind == kind) and (not area or i.area == area)
+             and (not certified or (i.certification or {}).get("status") == "certified")
+             and (not mine or (me and who_of(i.owner).lower() == me))]
     by_key = {_key(i): i for i in items}
     asked = words_of(q)
 
     scored = []
+    evidence: dict[str, dict] = {}
     for i in items:
         score, why = words_score(i, asked)
+        if i.kind == "definition" and i.body and asked:
+            body_score, _ = words_score(Item(i.kind, i.id, "", line=i.body), asked)
+            if body_score:
+                evidence[_key(i)] = {"excerpt": excerpt(i.body, asked)}
+                if body_score > score:
+                    score, why = body_score, "its definition"
         if score:
             scored.append((score, i, why))
     scored.sort(key=lambda t: (-t[0], order_key(t[1])))
@@ -206,11 +231,18 @@ def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: b
     named = sorted((i for _s, i, _w in scored if _named_by_all(i, asked)), key=lambda i: (len(i.name), order_key(i)))
     name_rank = [(_key(i), "its name") for i in named]
 
-    graph_rank, meaning, said, graph_withheld, similarity = _graph_hits(scope, q, items) if asked else ([], False, [], 0, {})
+    # Only the table and metric readers have a corresponding graph rank.
+    graph_rank, meaning, said, graph_withheld, similarity = (
+        _graph_hits(scope, q, items) if by_meaning and asked and kind in ("", "table", "metric") else ([], False, [], 0, {}))
+    doc_rank = []
+    for doc_id, citation in passages(items, asked, said).items():
+        key = f"document:{doc_id}"
+        evidence[key] = citation
+        doc_rank.append((key, "document text"))
 
     fused: dict[str, float] = {}
     why_of: dict[str, list[str]] = {}
-    for ranked in (graph_rank, words_rank, name_rank):
+    for ranked in (graph_rank, words_rank, name_rank, doc_rank):
         # a key's rank in a list is where it first stands; a later appearance (a table found by two of its columns)
         # only adds why
         placed: set[str] = set()
@@ -222,33 +254,28 @@ def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: b
             fused[key] = fused.get(key, 0.0) + 1.0 / (_RRF_K + len(placed) + 1)
             placed.add(key)
 
-    me = who_of(scope.person).lower()
     out: list[dict] = []
     said_once: dict[tuple, dict] = {}
     for key, score in sorted(fused.items(), key=lambda kv: (-kv[1], kv[0])):
         i = by_key.get(key)
         if i is None:
             continue
-        if kind and i.kind != kind:
-            continue
-        if area and i.area != area:
-            continue
-        if certified and (i.certification or {}).get("status") != "certified":
-            continue
-        if mine and not (me and who_of(i.owner).lower() == me):
-            continue
         same = _same_table(i)
         if same and same in said_once:
             said_once[same]["also_on"].append(i.connection_name)
             continue
         view = {**i.view(), "matched": why_words(why_of.get(key, [])), "score": round(score, 5), "also_on": [],
+                "citation": {"kind": i.kind, "id": i.id, "title": i.name, "href": i.href,
+                             "connection_id": i.connection_id, "updated_at": i.updated_at, **evidence.get(key, {})},
                 "similarity": similarity.get(key, 0.0),
-                **({"workspaces": scope.homes.get(i.connection_id, [])} if scope.homes is not None else {})}
+                **({"workspaces": [homes[i.workspace_id]] if i.workspace_id else scope.homes.get(i.connection_id, [])}
+                   if scope.homes is not None else {})}
         if same:
             said_once[same] = view
         out.append(view)
     return {
         "items": out[:limit], "total": len(out), "by_meaning": meaning,
+        "counts": dict(Counter(i["kind"] for i in out)),
         "withheld": {**{k: f.withheld for k, f in found.items() if f.withheld}, **({"graph": graph_withheld} if graph_withheld else {})},
         "said": [s for f in found.values() for s in f.all_said()] + said,
     }
