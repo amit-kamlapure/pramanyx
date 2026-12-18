@@ -1,4 +1,4 @@
-"""The weekly dependency audit (Track A7) audits every dependency, and both audits always run.
+"""The dependency workflow checks the entire lock, even after one scan fails.
 
 Found 2026-11-08: from its first run on 2026-11-05, `pip-audit --strict` stopped on the project's own `-e .` line
 (`pramanyx 0.1.0`, not on PyPI) before auditing anything, and the npm audit after it was skipped — red on every push
@@ -25,6 +25,18 @@ def test_the_python_audit_leaves_out_the_project_itself():
     assert "--no-emit-project" in export, (
         "uv export writes the project's own `-e .`; pip-audit --strict fails on it and audits nothing")
     assert "--strict" in run                      # an unauditable dependency is still a failure, said
+
+
+def test_dependency_prs_also_audit_versions_not_selected_on_the_runner():
+    # A Python patch-level marker hid a vulnerable Soup Sieve from the single-interpreter audit.
+    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    paths = workflow["on"]["pull_request"]["paths"]
+    for folder in ("web", "bots/slack"):
+        assert {f"{folder}/package.json", f"{folder}/package-lock.json"} <= set(paths)
+    assert {"pyproject.toml", "uv.lock"} <= set(paths)
+    step = _steps()["Audit all locked Python variants"]
+    assert step["run"] == "uv audit --locked"
+    assert "!cancelled()" in step["if"]
 
 
 def test_the_npm_audit_runs_whatever_the_python_audit_found():

@@ -4,7 +4,7 @@ DSN format:  trino://host:8080
 Meta fields: {"user": "...", "password": "...", "catalog": "...", "schema_name": "..."}
 
 Optional dep:
-  uv pip install 'trino>=0.330.0'
+  uv pip install 'trino>=0.335.0,<0.336'
 
 Declared once in `pramanyx/connectors/declarations.py` (dialect `trino`, native SQL, no bind style,
 the writer rules, the refused constructs, the picker's label and badge); this module is the
@@ -43,7 +43,7 @@ class TrinoConnection(Connector):
         connection_id: str = "",
         meta: dict | None = None,
     ) -> None:
-        self.dep_check("trino", "trino>=0.330.0")
+        self.dep_check("trino", "trino>=0.335.0,<0.336")
         import trino
 
         meta = meta or {}
