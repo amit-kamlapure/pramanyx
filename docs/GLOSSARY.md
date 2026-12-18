@@ -311,7 +311,7 @@ tell Profile, Health or Record from their names).
 
 | Row | What it is | Don't use |
 |---|---|---|
-| **Home** | Where you start: ask a question, see what needs you, and get back to your recent work. | — |
+| **Home** | See what needs you and return to recent work. | — |
 | **Briefing** | The periodic narrative of what changed in your data, every number citing its source. | — |
 | **Now** | Your week: what was sent, what was held back, what was corrected, and what needs you. | — |
 | **Inbox** | The one list of what waits on you — to decide, alerts, and things to look after. | a "Needs you" box of a page's own (one list, one count — audit R9) |
@@ -319,7 +319,7 @@ tell Profile, Health or Record from their names).
 | **Catalog** | Your connected data — catalogs, schemas, tables and their columns; add a connection here. | — |
 | **Business profile** | What the platform has learned about the business behind a connection: its industry, currency and areas. | "Profile" (it is the business's, not the person's) |
 | **Documents** | The files the platform reads to answer questions; upload and search them here. | — |
-| **Conversations** | Your conversations on this connection, the ones answering now first. | — |
+| **Answer history** | Browse this connection’s conversations and inspect runs across the workspace. | — |
 | **Data Canvas** | A named working space over chosen tables, where questions are asked within that scope. | — |
 | **Apps** | The dashboards and custom apps you keep watching, each built from pieces on one canvas. | — |
 | **SQL Editor** | Write and run SQL, or build a query visually, and save it to find again. | "Query Builder" (the same page, by an older name) |

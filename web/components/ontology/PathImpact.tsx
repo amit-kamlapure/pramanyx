@@ -37,7 +37,8 @@ async function request(connection: string, schema: string | undefined, body: obj
   return data;
 }
 
-export function PathImpact({ graph, connection, schema, schemas=[], initialTables, initialMetric }: {
+export function PathImpact({ graph, connection, schema, schemas=[], initialTables, initialMetric, embedded = false }: {
+  embedded?: boolean;
   initialTables?: string[];
   initialMetric?: string;
   schemas?: string[];
@@ -151,7 +152,7 @@ export function PathImpact({ graph, connection, schema, schemas=[], initialTable
   if (!names.length || (names.length < 2 && !others.length)) return <p>Build an ontology with at least two entities to simulate a join.</p>;
   return <div className="flex-1 overflow-auto p-4 aug-fs-sm" style={{fontVariantNumeric:"tabular-nums"}}>
     <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-      <h2 className="aug-fs-h2 font-semibold">Relationship impact</h2>
+      {!embedded && <h2 className="aug-fs-h2 font-semibold">Relationship impact</h2>}
       <span style={subdued}>Read only · {schema || graph.schema_name} · Up to 4 joins</span>
     </div>
     {initialMetric && measure !== "metric:" + initialMetric && !pendingMetric.current &&

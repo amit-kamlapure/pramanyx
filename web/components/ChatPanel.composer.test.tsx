@@ -20,7 +20,7 @@ const prior = vi.hoisted(() => ({ messages: [] as unknown[] }));
 vi.mock("@/lib/usePramanyxChat", () => ({
   usePramanyxChat: () => ({
     messages: prior.messages,
-    sendMessage: (m: { text: string }, o: { body: Record<string, unknown> }) => { sent.push({ text: m.text, body: o.body }); return Promise.resolve(); },
+    sendMessage: (m: { text: string }, o: { body: Record<string, unknown> }) => { sent.push({ ...m, body: o.body }); return Promise.resolve(); },
     setMessages: vi.fn(), regenerate: vi.fn(), stop: vi.fn(), status: "ready", error: undefined, clearError: vi.fn(),
   }),
 }));
@@ -212,15 +212,27 @@ describe("the Ask composer", () => {
     expect(api.getSchemaRich).toHaveBeenCalledTimes(1);
   });
 
-  it("brings back what was asked with ↑ in an empty box, and the draft with ↓", async () => {
+  it("keeps earlier and latest questions read-only when a recalled draft is changed and sent", async () => {
     prior.messages = [
+      { id: "u0", role: "user", parts: [{ type: "text", text: "how many customers?" }] },
+      { id: "a0", role: "assistant", parts: [{ type: "text", text: "Eight.", state: "done", providerMetadata: { pramanyx: { channel: "headline" } } }] },
       { id: "u1", role: "user", parts: [{ type: "text", text: "how many orders?" }] },
       { id: "a1", role: "assistant", parts: [{ type: "text", text: "Twelve.", state: "done", providerMetadata: { pramanyx: { channel: "headline" } } }] },
     ];
     const { box } = await panel();
+    const questions = () => screen.getAllByTestId("question-bubble").map(el => el.textContent);
+    expect(questions()).toEqual(["how many customers?", "how many orders?"]);
+    expect(screen.queryByRole("button", { name: /^edit$/i })).toBeNull();
     fireEvent.keyDown(box, { key: "ArrowUp" });
     expect(box.value).toBe("how many orders?");
     fireEvent.keyDown(box, { key: "ArrowDown" });
     expect(box.value).toBe("");
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    type(box, "how many orders today?");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toBe("how many orders today?");
+    expect(sent[0]).not.toHaveProperty("messageId");
+    expect(questions()).toEqual(["how many customers?", "how many orders?"]);
   });
 });

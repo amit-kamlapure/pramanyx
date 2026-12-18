@@ -45,6 +45,7 @@ it("keeps every industry until only some are ticked, then saves those", async ()
 
   fireEvent.click(screen.getByRole("radio", { name: "Only these" }));
   expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+  expect(screen.getByText(/one model call per profile/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: "Airline" }));
   fireEvent.click(screen.getByRole("button", { name: "Save industries" }));
 
@@ -59,7 +60,7 @@ it("saves every industry as null, and none as an empty list", async () => {
   render(<OrgIndustriesSection />);
 
   fireEvent.click(await screen.findByRole("checkbox", { name: "Retail and e-commerce" }));
-  expect(screen.getByText("No industry package: every connection uses only the knowledge all industries share."))
+  expect(screen.getByText("All connections use shared knowledge only."))
     .toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Save industries" }));
   await waitFor(() => expect(api.updateIndustryChoice).toHaveBeenLastCalledWith([]));

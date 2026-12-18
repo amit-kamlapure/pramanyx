@@ -38,12 +38,12 @@ beforeEach(() => {
 
 describe("the sentence", () => {
   it("says the default was set by nobody, a saved one by whom, and what the environment narrowed", () => {
-    expect(describeEffective(view())).toBe("run · the default — set by nobody");
+    expect(describeEffective(view())).toBe("run · default");
     const saved = policy({ level: "act", set_by: "ada@example.com", updated_at: "2026-10-03T12:00:00+00:00", source: "saved" });
     expect(describeEffective(view({ effective: saved, saved }))).toMatch(/^act · set by ada@example.com on /);
     const narrowed = policy({ level: "read", source: "narrowed", narrowed_by: ["level"] });
     expect(describeEffective(view({ effective: narrowed, saved })))
-      .toMatch(/^read · set by ada@example.com on .*; the environment narrowed the level$/);
+      .toMatch(/^read · set by ada@example.com on .* · server limits the level$/);
   });
 
   it("reads a comma list, and blank as all", () => {
@@ -60,10 +60,10 @@ describe("the section", () => {
       return view({ effective: saved, saved });
     });
     render(<AgentPolicySection />);
-    await waitFor(() => expect(screen.getByTestId("agent-policy-effective")).toHaveTextContent("run · the default — set by nobody"));
+    await waitFor(() => expect(screen.getByTestId("agent-policy-effective")).toHaveTextContent("run · default"));
     expect(screen.queryByTestId("agent-policy-clear")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /Act/ }));
-    fireEvent.change(screen.getByLabelText("Connections the agent may touch"), { target: { value: "c1, c2" } });
+    fireEvent.change(screen.getByLabelText("Allowed connections"), { target: { value: "c1, c2" } });
     fireEvent.click(screen.getByTestId("agent-policy-save"));
     await waitFor(() => expect(api.updateAgentPolicy).toHaveBeenCalledWith({ level: "act", connections: ["c1", "c2"], tools: null }));
     await waitFor(() => expect(screen.getByTestId("agent-policy-effective")).toHaveTextContent("act · set by ada@example.com"));
@@ -72,7 +72,7 @@ describe("the section", () => {
     api.clearAgentPolicy.mockResolvedValue(view());
     fireEvent.click(screen.getByTestId("agent-policy-clear"));
     await waitFor(() => expect(api.clearAgentPolicy).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByTestId("agent-policy-effective")).toHaveTextContent("the default — set by nobody"));
+    await waitFor(() => expect(screen.getByTestId("agent-policy-effective")).toHaveTextContent("default"));
   });
 
   it("says what the environment pins, and shows the narrowed result in force", async () => {
@@ -83,15 +83,15 @@ describe("the section", () => {
     }));
     render(<AgentPolicySection />);
     await waitFor(() => expect(screen.getByTestId("agent-policy-environment"))
-      .toHaveTextContent("pins the level at read, 1 tool — a saved policy can only be narrower than that, never wider"));
-    expect(screen.getByTestId("agent-policy-effective")).toHaveTextContent("read · set by ada@example.com; the environment narrowed the level");
+      .toHaveTextContent("limits access to the read level, 1 tool. Saved policies can only restrict access further."));
+    expect(screen.getByTestId("agent-policy-effective")).toHaveTextContent("read · set by ada@example.com · server limits the level");
   });
 
   it("is disabled without admin.manage_org, and says so", async () => {
     api.getAgentPolicy.mockResolvedValue(view());
     api.getMyAccess.mockResolvedValue({ user_id: "u", org_id: "o", roles: ["viewer"], permissions: ["analysis.run"] });
     render(<AgentPolicySection />);
-    await waitFor(() => expect(screen.getByTestId("agent-policy-locked")).toHaveTextContent("needs the admin.manage_org permission"));
+    await waitFor(() => expect(screen.getByTestId("agent-policy-locked")).toHaveTextContent("Editing requires admin.manage_org"));
     expect(screen.getByTestId("agent-policy-save")).toBeDisabled();
     expect(screen.getByRole("radio", { name: /Read/ })).toBeDisabled();
   });

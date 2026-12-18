@@ -140,7 +140,8 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
     ...(real ? ["docs" as const] : []), "settings",
     ...((["profile", "volumes", "permissions"] as const).filter(t => t === tab))];
 
-  const scopeTabs = tabs.map(t => ({ id: t, label: t === "tables" ? `Tables · ${formatCount(summary.tables.length)}` : TAB_WORD[t] }));
+  const unavailable = !schema && (entry.read === "failed" || entry.read === "reading");
+  const scopeTabs = tabs.map(t => ({ id: t, label: t === "tables" && !unavailable ? `Tables · ${formatCount(summary.tables.length)}` : TAB_WORD[t] }));
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", background: "var(--bg-0)" }}>
       <PanelHead testId="catalog-scope-head" crumbs={schema ? [entry.name] : undefined} name={name}
@@ -175,7 +176,15 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
         : tab === "diagram" && diagramSchema ? <SchemaDiagram connId={connId} schema={diagramSchema} />
         : (
           <Page testId={`catalog-scope-${tab}`}>
-            {tab === "overview" && (
+            {unavailable && (tab === "overview" || tab === "tables") && (
+              entry.read === "reading" ? <Empty>Loading tables…</Empty> :
+                <Card label="Tables unavailable">
+                  {real && conn && onTest
+                    ? <Button size="xs" variant="outline" onClick={() => setTab("settings")}>Check connection</Button>
+                    : <Empty>Refresh the catalog to try again.</Empty>}
+                </Card>
+            )}
+            {tab === "overview" && !unavailable && (
               <Overview summary={summary} metricsRead={metrics} multi={multi}
                 needs={[
                   copy && (
@@ -214,7 +223,7 @@ export function CatalogScope({ entry, schema, view, conn, dups, status, label, o
                 onOpen={t => onOpenTable(t.schema, { name: t.name, row_count: t.rows })}
                 onAll={() => setTab("tables")} />
             )}
-            {tab === "tables" && (
+            {tab === "tables" && !unavailable && (
               <TablesTab summary={summary} schemas={multi ? entry.schemas : []} connId={connId}
                 onOpen={t => onOpenTable(t.schema, { name: t.name, row_count: t.rows })} onOpenSchema={onOpenSchema} />
             )}

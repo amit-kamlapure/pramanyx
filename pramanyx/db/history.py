@@ -1011,7 +1011,7 @@ def get_session_turns(session_id: str) -> list[dict]:
                  if require_identity_enabled() else ("", []))
     rows = c.execute(
         f"""SELECT id, question, headline, report_json, started_at, status, kind, trace_id, asked_by,
-                  COALESCE(handed_to, '') AS handed_to, COALESCE(error, '') AS error
+                  canvas_id, COALESCE(handed_to, '') AS handed_to, COALESCE(error, '') AS error
            FROM investigations
            WHERE session_id = ? AND {_THREAD_TURN_KINDS}{_org}
            ORDER BY started_at ASC""",
@@ -1020,7 +1020,7 @@ def get_session_turns(session_id: str) -> list[dict]:
     # Fallback: maybe the caller passed a row id directly (old single-turn items)
     if not rows:
         rows = c.execute(
-            f"""SELECT id, question, headline, report_json, started_at, status, kind, trace_id
+            f"""SELECT id, question, headline, report_json, started_at, status, kind, trace_id, canvas_id
                FROM investigations
                WHERE id = ? AND kind = 'chat'{_org}""",
             (session_id, *_op),
@@ -1946,8 +1946,8 @@ def _display_turn(row):
 
 
 def list_investigations(limit: int = 50, *, asked_by: str = "", offset: int = 0, kind: str = "", q: str = "",
-                        status: str = "", connection_ids: Optional[set] = None) -> list[dict]:
-    """Return summary rows newest-first, collapsing chat turns into one item per session. ``asked_by`` keeps the rows
+                        status: str = "", connection_ids: Optional[set] = None, run_id: str = "") -> list[dict]:
+    """Return summary rows newest-first, collapsing chat turns unless an exact turn is requested. ``asked_by`` keeps the rows
     one person asked (group conversations, 2026-11-17: a person's own coworker lists their own questions).
 
     Every run, not a window of them (R7b, 2026-12-09: the run list read the newest 50 of 1,930 and searched only those,
@@ -1975,6 +1975,9 @@ def list_investigations(limit: int = 50, *, asked_by: str = "", offset: int = 0,
     if connection_ids is not None:
         ids = sorted(connection_ids)
         _org, _op = _org + f" AND connection_id IN ({','.join('?' * len(ids))})", [*_op, *ids]
+    if run_id:
+        # Scope an answer link before grouping. Its own headline must survive newer turns.
+        _org, _op = _org + " AND id = ?", [*_op, run_id]
     _q, _qp = "", []
     if (q or "").strip():
         pat = _like(q)
@@ -2008,18 +2011,19 @@ def list_investigations(limit: int = 50, *, asked_by: str = "", offset: int = 0,
 
     # Choose the entire latest turn together. Lexical MIN(question) / MAX(headline)
     # could pair two different turns and credit a different agent or canvas.
-    session_rows = [] if not chats else _latest_chats(
+    session_rows = [] if not chats or run_id else _latest_chats(
         c, _org, _op, upto, match=_q, params=_qp,
     )
 
-    # Also pick up legacy chat rows without a session_id (treat each as own session)
+    # An exact lookup keeps the stored session as the way back to the full conversation.
+    standalone = "" if run_id else " AND (session_id IS NULL OR session_id = '')"
     legacy_rows = [] if not chats else c.execute(
         f"""SELECT id, question, connection_id, started_at, completed_at,
                   'complete' as status, 0 as hypothesis_count, 1 as query_count,
-                  headline, 'chat' as kind, id as session_id, canvas_id,
+                  headline, 'chat' as kind, COALESCE(NULLIF(session_id, ''), id) as session_id, canvas_id,
                   COALESCE(agent_id, '') as agent_id
            FROM investigations
-           WHERE kind = 'chat' AND (session_id IS NULL OR session_id = ''){_org}{_q}
+           WHERE kind = 'chat'{standalone}{_org}{_q}
            ORDER BY started_at DESC
            LIMIT ?""",
         (*_op, *_qp, upto),

@@ -72,7 +72,7 @@ const FOR_YOU: NeedsYou["lanes"][0] = { id: "for_you", title: "For you", count: 
     read: false, open: { kind: "definition", connection_id: "c1", term: "Repeat buyer", area: "customers" } },
 ] };
 
-function serve(view: NeedsYou = VIEW) {
+function serve(view: NeedsYou = VIEW, review = REVIEW) {
   const calls: { url: string; method: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -81,7 +81,7 @@ function serve(view: NeedsYou = VIEW) {
     if (url.includes("/needs-you/read")) return new Response(JSON.stringify({ marked: 1, read: 1 }));
     if (url.includes("/needs-you")) return new Response(JSON.stringify(view));
     if (url.includes("/access-requests/")) return new Response(JSON.stringify({ ...ASK, status: "executed" }));
-    if (url.includes("/discover/atlas/review")) return new Response(JSON.stringify(REVIEW));
+    if (url.includes("/discover/atlas/review")) return new Response(JSON.stringify(review));
     if (url.includes("/record/set-aside")) return new Response(JSON.stringify({ item_kind: "review" }), { status: 201 });
     if (url.includes("/record/claims/")) return new Response(JSON.stringify({}), { status: 201 });
     return new Response(JSON.stringify({}));
@@ -188,6 +188,33 @@ describe("the Inbox: what waits on you", () => {
     await waitFor(() => expect(calls.some((c) => c.url.includes("/needs-you/read") && JSON.stringify(c.body).includes("monitor_alert:a1"))).toBe(true));
     fireEvent.click(screen.getByTestId("needs-row").querySelector("a")!);
     expect(screen.getByRole("button", { name: "Acknowledge" })).toBeTruthy();
+  });
+
+  it("opens all areas once per connection and record, and filters definitions without a second list", async () => {
+    const [finding, definition] = REVIEW.items;
+    const calls = serve(VIEW, { ...REVIEW, items: [finding, definition, definition,
+      { ...definition, connection_id: "c2", connection_name: "Wholesale" }] });
+    shell();
+    fireEvent.click(await screen.findByTestId("needs-lane-review"));
+    expect(await screen.findAllByTestId("needs-review-row")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Definitions" }));
+    expect(screen.getAllByTestId("needs-review-row")).toHaveLength(2);
+    expect(screen.queryByText(finding.title)).toBeNull();
+    const reads = calls.filter(c => c.url.includes("/discover/atlas/review"));
+    expect(reads).toHaveLength(1);
+    expect(reads[0].url).not.toContain("area=");
+  });
+
+  it("opens approvals from a review link with the same card and read mark as To decide", async () => {
+    const calls = serve();
+    window.history.replaceState(null, "", "/?tab=inbox&lane=review&review=approvals");
+    shell();
+    const row = await screen.findByTestId("needs-row");
+    fireEvent.click(within(row).getByRole("link"));
+    expect(screen.getByTestId("proposal-stub")).toHaveTextContent("p1");
+    await waitFor(() => expect(calls.find(c => c.url.includes("/needs-you/read"))?.body)
+      .toEqual({ keys: [VIEW.lanes[1].rows[0].key], read: true }));
+    window.history.replaceState(null, "", "/");
   });
 
   it("reviews an Area's rows: each opens 'For review' with the doors that settle it, and Not now", async () => {

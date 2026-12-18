@@ -9,6 +9,7 @@
  * model wrote. A block of a type this page does not know is said, never silently skipped. Every part that says or draws
  * something has "Ask about this", which points the one ask under the page at it (ROADMAP §6 item 46).
  */
+import { useExperience } from "@/lib/profiles";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { Bridge, LineMark, Multiples, PairRows, ProgressBars, RangeBars } from "@/components/brief/EditionFigure";
@@ -114,6 +115,7 @@ type BodyProps = { block: EditionBlock; src?: EditionSource; ctx: Ctx };
 /** What the platform already knew, drawn as the work it is — a deep analysis (or one this edition started, still
  *  being looked into), an explorer finding, a decision in the record — with a way to open it. */
 function ContextBody({ block, src, ctx }: BodyProps) {
+  const { ready, allows } = useExperience();
   if (!src) return <Missing what="This block's source is not in the edition." />;
   const f = src.facts as Record<string, unknown>;
   const s = (k: string): string => (typeof f[k] === "string" ? (f[k] as string) : "");
@@ -141,7 +143,7 @@ function ContextBody({ block, src, ctx }: BodyProps) {
       {measuredBeforeWords(src) && (
         <p data-testid="edition-measured-before" className="aug-fs-sm" style={{ color: "var(--amb4)", margin: "8px 0 0" }}>{measuredBeforeWords(src)}</p>
       )}
-      {open && (
+      {open && ready && allows(src.kind === "analysis" ? "chat" : "record") && (
         <Button size="xs" variant="secondary" style={{ marginTop: 10 }} onClick={open}>
           {src.kind === "analysis" ? "Open the deep analysis" : src.kind === "discussion" ? "Open the decision it is about" : "Open the decision"}
         </Button>
@@ -157,13 +159,14 @@ const GIVEN_WORDS: Record<string, string> = { sent: "sent to its channel", held:
 /** A decision, and what a reader may do with it — offered by code on every decision: take it into deep analysis,
  *  give it to a team (posted to the channel its function group binds), or put it away. */
 function DecisionBody({ block, ctx }: BodyProps) {
+  const { ready, allows } = useExperience();
   const [picking, setPicking] = useState(false);
   const given = ctx.given.filter(g => g.block === block.id);
   return (
     <>
       <p className="aug-fs-h2" style={{ color: "var(--t1)", margin: 0 }}><CitedText text={block.text} onCite={ctx.onCite} /></p>
       <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-        <Button size="sm" onClick={() => ctx.onDecide("deep_analysis", block)}>Deep analysis</Button>
+        {ready && allows("chat") && <Button size="sm" onClick={() => ctx.onDecide("deep_analysis", block)}>Deep analysis</Button>}
         {ctx.onGive && (
           <Button size="sm" variant="secondary" aria-expanded={picking} onClick={() => setPicking(!picking)}>Give it to a team</Button>
         )}
@@ -479,7 +482,8 @@ export function EditionBlocks({ blocks, sources, figures, drillColumns, currency
   const setControls = shared ? undefined : setOwn;
   const every = shared?.all ?? blocks;
   const [keyTypes, setKeyTypes] = useState<Map<string, string>>(new Map());
-  const wantsLinks = blocks.some(b => b.type === "table" && b.link);
+  const { ready, allows } = useExperience();
+  const wantsLinks = ready && allows("ontology") && blocks.some(b => b.type === "table" && b.link);
   useEffect(() => {
     if (!wantsLinks) return;
     let alive = true;
@@ -490,9 +494,9 @@ export function EditionBlocks({ blocks, sources, figures, drillColumns, currency
   const ctx: Ctx = useMemo(() => ({
     sources, figures: Object.fromEntries(figures.map(f => [f.id, f])), drillColumns, controls,
     controlBlocks: Object.fromEntries(every.filter(b => b.type === "control").map(b => [b.id, b])),
-    setControl: (id, v) => (shared ? shared.setControl(id, v) : setControls?.(c => ({ ...c, [id]: v }))), currency, connectionId, schema, keyTypes,
+    setControl: (id, v) => (shared ? shared.setControl(id, v) : setControls?.(c => ({ ...c, [id]: v }))), currency, connectionId, schema, keyTypes: wantsLinks ? keyTypes : new Map(),
     onCite, onDrill, onDrillBack, onDecide, drilling, trails, teams, given, onGive, giving, onAsk, asking,
-  }), [sources, figures, drillColumns, controls, every, shared, setControls, currency, connectionId, schema, keyTypes, onCite, onDrill, onDrillBack, onDecide,
+  }), [sources, figures, drillColumns, controls, every, shared, setControls, currency, connectionId, schema, keyTypes, wantsLinks, onCite, onDrill, onDrillBack, onDecide,
        drilling, trails, teams, given, onGive, giving, onAsk, asking]);
   return <>{withUniqueKeys(blocks, b => b.id).map(([key, b]) => <BlockCard key={key} block={b} ctx={ctx} />)}</>;
 }

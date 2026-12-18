@@ -11,6 +11,7 @@ import { RemoveAsk } from "@/components/ontology/authoring";
 import { ReleaseStrip } from "@/components/ontology/ReleaseStrip";
 import { Segmented } from "@/components/ui/segmented";
 import { ChromeActions, ChromeFacts, ChromeToolbar, useInShell } from "@/components/shell/PageChrome";
+import { openInApp } from "@/lib/addressOnce";
 import { domainScope } from "@/lib/objectTypes";
 import { OverridesDrawer } from "@/components/ontology/OverridesDrawer";
 import { ReadsDrawer } from "@/components/ontology/ReadsDrawer";
@@ -363,7 +364,9 @@ const _PROPOSAL_KIND: Record<string, { label: string; tone: string }> = {
  *  staged with evidence (blast-radius rule: a table-level claim always waits here; a column
  *  note waits when confidence was not high or a human note already exists). Nothing changes
  *  the ontology until a person accepts it here. */
-function ProposalsDrawer({ connId, schema, onClose }: { connId: string; schema?: string; onClose: () => void }) {
+export function ProposalsDrawer({ connId, schema, onClose, onChanged }: {
+  connId: string; schema?: string; onClose?: () => void; onChanged?: () => void;
+}) {
   const [items,   setItems]   = useState<OntologyProposal[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy,    setBusy]    = useState<string | null>(null);
@@ -378,31 +381,30 @@ function ProposalsDrawer({ connId, schema, onClose }: { connId: string; schema?:
   }, [connId, schema]);
   useEffect(() => { load(); }, [load]);
 
-  const doAccept = async (id: string) => {
+  const decide = async (id: string, accept: boolean) => {
     setBusy(id); setError(null);
-    try { await acceptOntologyProposal(id, connId, schema); }
-    catch (e) { setError((e as Error).message || "Accept failed"); }
-    finally { setBusy(null); load(); }
-  };
-  const doDismiss = async (id: string) => {
-    setBusy(id); setError(null);
-    try { await dismissOntologyProposal(id, connId, schema); }
-    catch (e) { setError((e as Error).message || "Dismiss failed"); }
-    finally { setBusy(null); load(); }
+    try {
+      if (accept) await acceptOntologyProposal(id, connId, schema);
+      else await dismissOntologyProposal(id, connId, schema);
+      load();
+      onChanged?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not decide this proposal.");
+    } finally { setBusy(null); }
   };
 
   const pending = (items ?? []).filter(p => p.status === "pending");
 
   return (
-    <div className="w-[340px] shrink-0 border-l border-[var(--divide)] bg-zinc-900/40 flex flex-col overflow-hidden" data-testid="ontology-proposals-drawer">
+    <div className={onClose ? "w-[340px] shrink-0 border-l border-[var(--divide)] bg-zinc-900/40 flex flex-col overflow-hidden" : undefined} data-testid="ontology-proposals-drawer">
       <div className="flex items-center gap-2 px-3 pt-2.5 pb-1">
-        <p className="text-xs font-semibold text-zinc-300">Proposals</p>
+        <p className="text-xs font-semibold text-zinc-300">{onClose ? "Proposals" : "Metric gaps and notes"}</p>
         {pending.length > 0 && (
           <span className="aug-fs-xs text-zinc-500">{pending.length} awaiting review</span>
         )}
-        <Button variant="ghost" size="icon-xs" onClick={onClose} className="ml-auto text-zinc-500 hover:text-zinc-300" aria-label="Close">
+        {onClose && <Button variant="ghost" size="icon-xs" onClick={onClose} className="ml-auto text-zinc-500 hover:text-zinc-300" aria-label="Close">
           <Icon name="close" size={16} label="Close" />
-        </Button>
+        </Button>}
       </div>
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {loading && <Loading what="proposals" />}
@@ -441,8 +443,8 @@ function ProposalsDrawer({ connId, schema, onClose }: { connId: string; schema?:
               <div className="flex items-center gap-2 pt-0.5">
                 <Button
                   variant="outline" size="xs"
-                  onClick={() => doAccept(pr.id)}
-                  disabled={busy === pr.id}
+                  onClick={() => void decide(pr.id, true)}
+                  disabled={!!busy || loading}
                   className="aug-fs-xs bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
                   data-testid="ontology-proposal-accept"
                 >
@@ -450,8 +452,8 @@ function ProposalsDrawer({ connId, schema, onClose }: { connId: string; schema?:
                 </Button>
                 <Button
                   variant="ghost" size="xs"
-                  onClick={() => doDismiss(pr.id)}
-                  disabled={busy === pr.id}
+                  onClick={() => void decide(pr.id, false)}
+                  disabled={!!busy || loading}
                   className="aug-fs-xs text-zinc-400 hover:text-zinc-200"
                   data-testid="ontology-proposal-dismiss"
                 >
@@ -748,6 +750,12 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   );
   const barActions = (
     <>
+      {inShell && !areasMode && selectedConnId && (view === "review" || view === "impact") && (
+        <Button variant="link" size="xs" onClick={() => openInApp(`/?${new URLSearchParams({
+          tab: "inbox", lane: "review", review: view === "impact" ? "impact" : "ontology",
+          review_conn: selectedConnId, review_schema: schema ?? "",
+        })}`)}>Knowledge review</Button>
+      )}
       {facts && facts.proposed > 0 && (
         <Button variant="ghost" size="xs" data-testid="ontology-to-approve" onClick={() => { setView("review"); setPage(null); setReviewDraft(n => n + 1); }}
           style={{ background: "var(--amb1)", color: "var(--amb4)" }}
@@ -1007,7 +1015,8 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
           <SkillsDrawer connId={selectedConnId} schema={schema} onClose={close} />
         )}
         {drawer === "proposals" && (
-          <ProposalsDrawer connId={selectedConnId} schema={schema} onClose={close} />
+          <ProposalsDrawer key={JSON.stringify([selectedConnId, schema])} connId={selectedConnId} schema={schema}
+            onClose={close} onChanged={() => setReleaseVersion(v => v + 1)} />
         )}
         {drawer === "overrides" && (
           <OverridesDrawer connId={selectedConnId} schema={schema}

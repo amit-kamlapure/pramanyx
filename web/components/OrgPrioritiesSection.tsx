@@ -30,29 +30,29 @@ export function OrgPrioritiesSection({ value, onChange }: { value: Priority[]; o
         <Button size="xs" variant="ghost" onClick={() => onChange([...rows, { ...EMPTY_ROW }])}>Add a priority</Button>
       </>}>
       {rows.length === 0 && (
-        <Empty>A finding that bears on a priority ranks higher, and the Briefing says which goal it bears on.</Empty>
+        <Empty>Related findings rank higher in triage. The Briefing shows the goal they support.</Empty>
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {rows.map((r, i) => (
           // A priority has no id of its own until it is saved; its place in the list is what the editor addresses.
           <div key={i} data-testid="priority-row" style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
-            <div style={{ flex: "2 1 160px", minWidth: 0 }}><Field label="metric">
+            <div style={{ flex: "2 1 160px", minWidth: 0 }}><Field label="Metric">
               <Input aria-label={`Priority ${i + 1} metric`} value={r.metric} placeholder="return rate"
                 onChange={e => set(i, { metric: e.target.value })} />
             </Field></div>
-            <div style={{ flex: "1 1 90px", minWidth: 0 }}><Field label="target">
+            <div style={{ flex: "1 1 90px", minWidth: 0 }}><Field label="Target">
               <Input aria-label={`Priority ${i + 1} target`} value={r.target} placeholder="< 8%"
                 onChange={e => set(i, { target: e.target.value })} />
             </Field></div>
-            <div style={{ flex: "1 1 110px", minWidth: 0 }}><Field label="good when">
+            <div style={{ flex: "1 1 110px", minWidth: 0 }}><Field label="Better when">
               <SelectField aria-label={`Priority ${i + 1} direction`} value={r.direction}
                 onChange={e => set(i, { direction: e.target.value as Priority["direction"] })}>
-                <option value="">(unsaid)</option>
-                <option value="up">up</option>
-                <option value="down">down</option>
+                <option value="">Not set</option>
+                <option value="up">Higher</option>
+                <option value="down">Lower</option>
               </SelectField>
             </Field></div>
-            <div style={{ flex: "1 1 80px", minWidth: 0 }}><Field label="by">
+            <div style={{ flex: "1 1 80px", minWidth: 0 }}><Field label="Due">
               <Input aria-label={`Priority ${i + 1} by`} value={r.by} placeholder="Q4"
                 onChange={e => set(i, { by: e.target.value })} />
             </Field></div>

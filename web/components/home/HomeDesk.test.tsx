@@ -63,9 +63,9 @@ describe("HomeDesk", () => {
     expect(screen.getByTestId("home-question")).toHaveTextContent("Did the team do anything that explains it?");
     expect(screen.getByTestId("home-question")).toHaveTextContent("August 2026 Revenue Increased by 13.2%");
     expect(await screen.findByText("Email drives the most unique user activity.")).toBeInTheDocument();
-    // an empty section is one muted line
-    expect(screen.getByTestId("home-standing")).toHaveTextContent("No question asked three times yet.");
-    expect(screen.getByTestId("home-week")).toHaveTextContent("Nothing lands in the next seven days.");
+    // Empty cards leave room for actual work.
+    expect(screen.queryByTestId("home-standing")).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("home-week")).toBeNull());
   });
 
   it("leads with the figure when its analysis holds one: the value, its change and the baseline's verdict as chips", async () => {

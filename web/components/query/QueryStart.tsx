@@ -76,11 +76,12 @@ function CatalogFigures({ tables, joins, loading, where, onOpenTable }: {
     shape.columns
       ? `${countNoun(shape.columns, "column")}${shape.read < shape.tables ? ` in the ${formatCount(shape.read)} tables read` : ""}`
       : "",
-    `${compactNumber(shape.rows)} rows${shape.uncounted ? ` in the ${formatCount(shape.tables - shape.uncounted)} counted` : ""}`,
+    shape.uncounted === shape.tables ? "Row counts unavailable" :
+      `${compactNumber(shape.rows)} rows${shape.uncounted ? ` in the ${formatCount(shape.tables - shape.uncounted)} counted` : ""}`,
   ].filter(Boolean).join(" · ");
   const joined = [
     shape.joins ? `${formatCount(shape.joins)} ${shape.joins === 1 ? "pair" : "pairs"} of tables known to join` : "no joins known",
-    shape.isolated ? `${countNoun(shape.isolated, "table")} joining none` : "",
+    shape.joins && shape.isolated ? `${countNoun(shape.isolated, "table")} joining none` : "",
   ].filter(Boolean).join(" · ");
   return (
     <div style={{ display: "grid", gap: 14 }}>
@@ -132,7 +133,7 @@ function CatalogFigures({ tables, joins, loading, where, onOpenTable }: {
         </div>
         {shape.tables > top.length && (
           <div className="aug-fs-xs" style={{ ...MUTED, marginTop: 6 }}>
-            The largest {formatCount(top.length)} of {formatCount(shape.tables)} — the catalog at the left lists them all
+            Showing {formatCount(top.length)} of {formatCount(shape.tables)} tables
           </div>
         )}
       </div>
@@ -199,7 +200,7 @@ export function QueryStart({
     : failed !== null ? <ReadFailed what="the recent runs" error={failed} onRetry={load} />
     : runs.length === 0 ? (
       <EmptyState icon="history" title={`Nothing has run on ${where} yet`}>
-        The statements you run in the SQL editor show up here, newest first — each opens again in a new tab.
+        Run a query to see it here.
       </EmptyState>
     )
     : (

@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
-/**
- * A question asked again is asked as a typed one is (2026-11-23). A clicked follow-up carried `purpose`, which kept it off
- * the conversation's door: it went to the old `/chat` door, with no tools and no subject, so in the Ask panel beside a
- * dashboard a follow-up was answered about nothing in particular. "Ask again" and Edit went to `/ask` at depth auto with
- * no subject either. Each now takes the conversation's door, at its depth, about what the page shows.
- */
+/** Follow-ups and Ask again keep the active conversation's depth and page subject. */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -77,7 +72,8 @@ describe("a question asked again, in the Ask panel beside what a reader chose", 
   it("Ask again goes through the same door, about the same subject", async () => {
     await inThePanel();
     fireEvent.click(screen.getByText("↺ Ask again"));
-    expect(regenerate).toHaveBeenCalledTimes(1);
-    expect(regenerate.mock.calls[0][0]).toMatchObject({ body: { mode: "auto", depth: "auto", purpose: "ask_again", ...FOCUS } });
+    expect(regenerate).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ text: "How many orders were late?", body: { mode: "auto", depth: "auto", purpose: "ask_again", ...FOCUS } });
   });
 });

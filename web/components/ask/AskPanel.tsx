@@ -159,7 +159,8 @@ export function AskPanelHost({ connectionId, canvas = null, hidden = false }: {
   return (
     <aside aria-label="Ask" data-testid="ask-panel" hidden={!shown}
       style={{ display: shown ? "flex" : "none", flexDirection: "column", minHeight: 0, position: narrow ? "fixed" : "relative",
-        ...(narrow ? { inset: 0, zIndex: 40 } : { width, flexShrink: 0 }),
+        // Cover both the fixed top bar (70) and navigation (60) at phone/tablet widths.
+        ...(narrow ? { inset: 0, zIndex: 71 } : { width, flexShrink: 0 }),
         // the page | Ask split: the one rule kept, in --divide; its tab strip parts by space (2026-11-20, borders are the exception)
         background: "var(--bg-3)", borderLeft: "1px solid var(--divide)" }}>
       {!narrow && (

@@ -206,6 +206,14 @@ describe("one catalog", () => {
     return props;
   };
 
+  it("distinguishes a failed catalog read from an empty schema", () => {
+    scope({ entry: { ...THELOOK, read: "failed", schemas: [] }, view: null });
+    expect(screen.getByText("Tables unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Tables · 0")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+    expect(screen.getByTestId("catalog-scope-settings")).toBeInTheDocument();
+  });
+
   it("opens on its figures, the other listing under To look at, and its tables with their business objects", async () => {
     const p = scope();
     expect(screen.getByTestId("catalog-scope-head")).toHaveTextContent("BigQuery · thelook");

@@ -10,9 +10,10 @@ const doors = { onAddConnection: vi.fn(), onTryDemo: vi.fn(), demoLoading: false
 afterEach(() => localStorage.clear());
 
 describe("the welcome", () => {
-  it("is offered on a populated install, with its three doors, and Dismiss keeps it closed", async () => {
+  it("is offered on a populated install, without repeating Ask, and Dismiss keeps it closed", async () => {
     const { unmount } = render(<Welcome firstRun={false} {...doors} />);
-    expect(await screen.findByText("New here? Start with one of these")).toBeInTheDocument();
+    expect(await screen.findByText("New here?")).toBeInTheDocument();
+    expect(screen.queryByText("Ask now")).toBeNull();
     fireEvent.click(screen.getByText("Load the demo"));
     expect(doors.onTryDemo).toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("home-welcome-dismiss"));

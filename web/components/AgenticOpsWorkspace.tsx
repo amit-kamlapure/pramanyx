@@ -88,7 +88,7 @@ const LAYERS: WorkspaceLayer<AgentOpsLayer>[] = [
   // inherits that agent, and its governed writes are attributed to `agent:<id>` rather
   // than to a cron. Filing it under Monitors said the opposite: that it was a metric
   // watch with side effects, next to the agent plane instead of part of it.
-  { id: "automations", icon: "gear",   label: "Schedules", blurb: "Scheduled agent work · the proposal queue" },
+  { id: "automations", icon: "gear",   label: "Automations", blurb: "Schedule agent work and review proposals" },
   // HB-6 — the hub-wide map. The Roster's Map answers "what does THIS agent touch";
   // this layer answers the hub-wide question the roadmap words exactly: every
   // automation on one screen — trigger, destinations, grant, owner, last run, cost,
@@ -104,7 +104,7 @@ const LAYERS: WorkspaceLayer<AgentOpsLayer>[] = [
   // Screens 11 and 13: what an action may do on its record, and what an outside agent or a pack
   // author works with. Here rather than as rail rows of their own — the rail keeps every row it
   // had above the fold, and this row scrolls rather than clips.
-  { id: "action-centre", icon: "hand", secondary: true, label: "Actions", blurb: "Every declared action, the level it may run at, and its record" },
+  { id: "action-centre", icon: "hand", secondary: true, label: "Action permissions", blurb: "Execution limits, standing grants and action history" },
   { id: "developer", icon: "gear",     secondary: true, label: "Developer", blurb: "Packs, doors, service principals, kits and the agent contract" },
 ];
 
@@ -128,6 +128,7 @@ type Props = {
   /** Doors out of this workspace for its newer layers, when the shell has them: every run; the
    *  declared actions (Intelligence ▸ Actions); the approval trail (Security & Audit ▸ Approvals);
    *  Settings, where packs are managed. */
+  initialTrace?: { runId: string; traceId?: string };
   onOpenRuns?: () => void;
   onOpenDeclaredActions?: () => void;
   onOpenApprovals?: () => void;
@@ -144,12 +145,12 @@ export function AgenticOpsWorkspace({
   layer, onLayerChange, workspaceId, workspaceName,
   connId, onSelectConnection, onOpenInvestigation, onOpenAutomations,
   onOpenIntegrations, onOpenConnection, onChatWithAgent,
-  onOpenRuns, onOpenDeclaredActions, onOpenApprovals, onOpenSettings,
+  initialTrace, onOpenRuns, onOpenDeclaredActions, onOpenApprovals, onOpenSettings,
 }: Props) {
   // Cross-layer focus: a trace opened from the Roster or Departures lands in the
   // Overview's "Every trace" fold, open on it; an agent opened from the Overview lands
   // in the Roster.
-  const [traceFocus, setTraceFocus] = useState<{ traceId?: string; investigationId?: string } | null>(null);
+  const [traceFocus, setTraceFocus] = useState<{ traceId?: string; runId?: string } | null>(initialTrace ?? null);
   const [agentFocus, setAgentFocus] = useState<{ id: string; kind: typeof BUILT_IN_AGENT_KIND | typeof CUSTOM_AGENT_KIND } | null>(null);
   // `?agent=<built-in agent id>` opens one built-in agent's page on arrival — the chat's budget refusal links to the
   // Responder's this way; `&kind=custom` opens one of the workspace's own agents (Discover links to each, 2026-11-23).
@@ -223,7 +224,7 @@ export function AgenticOpsWorkspace({
 
   // A new object every time, so the same trace opened twice still opens its fold and scrolls to it.
   const openAnalysisTrace = useCallback((invId: string) => {
-    setTraceFocus({ investigationId: invId });
+    setTraceFocus({ runId: invId });
     onLayerChange("traces");
   }, [onLayerChange]);
 
@@ -272,12 +273,15 @@ export function AgenticOpsWorkspace({
       renderLayer={id => {
         if (id === "traces") return (
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-            {traceFocus?.investigationId && (
+            {onOpenRuns && <Button size="xs" variant="ghost" style={{ alignSelf: "flex-start" }} onClick={onOpenRuns}>
+              Back to workspace runs
+            </Button>}
+            {traceFocus?.runId && (
               <Button size="xs" variant="soft" style={{ alignSelf: "flex-start" }} onClick={() => setTraceFocus(null)}>
                 Filtered to one investigation · Show all
               </Button>
             )}
-            <TraceExplorer focusInvestigationId={traceFocus?.investigationId} focusTraceId={traceFocus?.traceId} />
+            <TraceExplorer focusInvestigationId={traceFocus?.runId} focusTraceId={traceFocus?.traceId} />
           </div>
         );
         if (id === "agents") return (

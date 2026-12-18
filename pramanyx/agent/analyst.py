@@ -2379,6 +2379,7 @@ def run_analyst(
     shape: Optional[str] = None,
     ask: Optional[Any] = None,
     run_id: str = "",
+    reader_note: str = "",
 ) -> AnalystResult:
     """One deep turn as the analyst: intake once, then the loop, then the narrator.
 
@@ -2408,7 +2409,7 @@ def run_analyst(
             connection_id, question, origin_finding=origin_finding, extra_context=extra_context,
             session_id=session_id, canvas_id=canvas_id, schema_scope=schema_scope, emit=emit, on_step=on_step,
             provider=provider, max_steps=max_steps, persist=persist, purpose=purpose, shape=shape, made=made,
-            ask=ask, run_id=run_id)
+            ask=ask, run_id=run_id, reader_note=reader_note)
     except BaseException as exc:
         if made.get("inv_id"):
             _say_how_it_stopped(made["inv_id"], exc, made.get("state"), emit)
@@ -2547,6 +2548,7 @@ def _run_analyst(
     made: Optional[dict] = None,
     ask: Optional[Any] = None,
     run_id: str = "",
+    reader_note: str = "",
 ) -> AnalystResult:
     """The turn itself (:func:`run_analyst`); ``made`` is told the run's id as soon as its row exists. ``ask`` — an
     agent's plain ask (`agent/one_run.Ask`) — is checked once the intake has resolved the question: a repeat of a run
@@ -2749,7 +2751,7 @@ def _run_analyst(
     report: Optional[dict] = None
     if turn.emitted_phases > 0:
         try:
-            synth = ada_synthesize(state)
+            synth = ada_synthesize(state, reader_note=reader_note) if reader_note else ada_synthesize(state)
             report = synth.get("answer_report")
             state.update(synth)
             if report is not None:

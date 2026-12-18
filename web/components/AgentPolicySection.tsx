@@ -26,9 +26,9 @@ import { FIELDS, Field, Note, SaveLine } from "./settings/parts";
 type Level = "read" | "run" | "act";
 
 const LEVELS: Array<{ key: Level; label: string; hint: string }> = [
-  { key: "read", label: "Read", hint: "look things up — connections, findings, metrics, the knowledge graph" },
-  { key: "run", label: "Run", hint: "also ask questions and start explorations, which spend model calls" },
-  { key: "act", label: "Act", hint: "also set up schedules, cancel jobs, run automations and Spotlight's staged acts" },
+  { key: "read", label: "Read", hint: "View connections, findings, metrics and the knowledge graph." },
+  { key: "run", label: "Run", hint: "Also ask questions and start explorations. Both use model calls." },
+  { key: "act", label: "Act", hint: "Also schedule work, cancel jobs, run automations and execute staged Spotlight actions." },
 ];
 
 /** A comma list as typed → the list the API takes; blank means "all". */
@@ -42,9 +42,9 @@ export function describeEffective(view: AgentPolicyView): string {
   const e = view.effective;
   const who = view.saved
     ? `set by ${view.saved.set_by || "a person"}${view.saved.updated_at ? ` on ${formatTimestamp(view.saved.updated_at, "short")}` : ""}`
-    : "the default — set by nobody";
+    : "default";
   const narrowed = e.source === "narrowed" && e.narrowed_by.length
-    ? `; the environment narrowed the ${e.narrowed_by.join(" and ")}`
+    ? ` · server limits the ${e.narrowed_by.join(" and ")}`
     : "";
   return `${e.level} · ${who}${narrowed}`;
 }
@@ -116,19 +116,19 @@ export function AgentPolicySection() {
     <Card label="Outside agents (MCP)" testId="agent-policy-section"
       right={view && (
         <span className="aug-fs-xs" data-testid="agent-policy-effective" style={{ color: "var(--t2)" }}>
-          In force: <strong>{describeEffective(view)}</strong>
+          Effective policy · <strong>{describeEffective(view)}</strong>
         </span>
       )}>
       <div className="aug-fs-sm" style={{ color: "var(--t3)", marginBottom: 10 }}>
-        What an MCP client acting for this organisation may do; every call is checked and audited.
+        Pramanyx checks and audits every MCP call.
       </div>
       {envPins && (
         <div className="aug-fs-sm" data-testid="agent-policy-environment" style={{ color: "var(--amb4)", marginBottom: 10 }}>
-          The server's environment pins {[
-            env.level ? `the level at ${env.level}` : "",
+          The server limits access to {[
+            env.level ? `the ${env.level} level` : "",
             env.connections ? `${env.connections.length} connection${env.connections.length === 1 ? "" : "s"}` : "",
             env.tools ? `${env.tools.length} tool${env.tools.length === 1 ? "" : "s"}` : "",
-          ].filter(Boolean).join(", ")} — a saved policy can only be narrower than that, never wider.
+          ].filter(Boolean).join(", ")}. Saved policies can only restrict access further.
         </div>
       )}
 
@@ -147,19 +147,21 @@ export function AgentPolicySection() {
       </div>
 
       <div style={FIELDS}>
-        <Field label="Connections the agent may touch" htmlFor="agent-policy-connections">
+        <Field label="Allowed connections" htmlFor="agent-policy-connections">
           <Input id="agent-policy-connections" value={connections} disabled={!canManage || saving}
-            onChange={e => setConnections(e.target.value)} placeholder="all — or connection ids, comma-separated" />
+            onChange={e => setConnections(e.target.value)} placeholder="All connections" />
         </Field>
-        <Field label="Tools the agent may call" htmlFor="agent-policy-tools">
+        <Field label="Allowed tools" htmlFor="agent-policy-tools">
           <Input id="agent-policy-tools" value={tools} disabled={!canManage || saving}
-            onChange={e => setTools(e.target.value)} placeholder="all — or tool names, comma-separated" />
+            onChange={e => setTools(e.target.value)} placeholder="All tools" />
         </Field>
       </div>
 
+      <Note>Enter comma-separated connection IDs or tool names. Blank allows all within server limits.</Note>
+
       {!canManage && (
         <Note testId="agent-policy-locked">
-          Changing this needs the <code>admin.manage_org</code> permission; the policy in force is shown above.
+          Editing requires <code>admin.manage_org</code>.
         </Note>
       )}
       <SaveLine saved={saved && !saving} error={error} errorTestId="agent-policy-error">

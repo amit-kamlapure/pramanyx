@@ -1,0 +1,131 @@
+"use client";
+
+import { Suspense, useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { AuthControl } from "@/components/AuthControl";
+import { Button } from "@/components/ui/button";
+import { Loading } from "@/components/ui/states";
+import { getWorkspaces, SignInRequired } from "@/lib/api";
+import { installAuthFetch } from "@/lib/auth";
+import { getApiBase } from "@/lib/config";
+import { ExperienceContext, useResolvedExperience } from "@/lib/profiles";
+import {
+  getActiveWorkspace, installWorkspaceHeader, setActiveWorkspace, workspaceHolding, WORKSPACE_EVENT,
+} from "@/lib/workspace";
+
+// Only standalone pages belonging to a rail tool. The root shell resolves its own
+// experience. Public embeds, sign-in and independent apps keep their own access rules.
+const owners = new Map<string, string>([
+  ["agents", "agentic-ops"], ["automations", "agentic-ops"], ["team", "agentic-ops"],
+  ["ontology", "ontology"], ["objects", "ontology"], ["skills", "ontology"],
+  ["definitions", "semantic"], ["metrics", "semantic"],
+  ["sheets", "spreadsheets"], ["questions", "dashboards"],
+  ["documents", "documents"], ["discover", "discover"], ["intelligence", "intelligence"],
+  ["chat", "conversations"], ["coworker", "conversations"], ["coworker-chat", "conversations"],
+  ["chart", "conversations"], ["report", "conversations"], ["receipt", "conversations"],
+]);
+
+type Children = { children: ReactNode };
+const loading = <Loading what="workspace" style={{ padding: 20 }} />;
+
+export function StandaloneGuard({ children }: Children) {
+  const pathname = usePathname();
+  const route = pathname.split("/")[1];
+  const owner = owners.get(route);
+  if (!owner) return children;
+  return (
+    <Suspense fallback={loading}>
+      <StandaloneRoute route={route} owner={owner}>{children}</StandaloneRoute>
+    </Suspense>
+  );
+}
+
+function StandaloneRoute({ route, owner, children }: Children & { route: string; owner: string }) {
+  const query = useSearchParams();
+  const conn = query.get("conn") || "";
+  const privateSearch = route === "coworker-chat" && query.get("private") === "1";
+  if (query.getAll("conn").length > 1) return <Notice>Choose one connection to open this page.</Notice>;
+  // A client-side navigation must never mount the next page under the previous scope.
+  return (
+    <WorkspaceGate key={JSON.stringify([route, conn])} conn={conn} owner={owner} privateSearch={privateSearch}>
+      {children}
+    </WorkspaceGate>
+  );
+}
+
+type GateProps = Children & { owner: string; privateSearch: boolean };
+
+function WorkspaceGate({ conn, ...props }: GateProps & { conn: string }) {
+  const { owner } = props;
+  const [workspace, select] = useState<string>();
+  const [failure, fail] = useState("");
+  const [attempt, retry] = useState(0);
+
+  useEffect(() => {
+    installAuthFetch(getApiBase());
+    installWorkspaceHeader();
+    let live = true;
+    const changed = () => {
+      const id = getActiveWorkspace();
+      if (!id) return; // A framed page clears its header on unmount.
+      // Intelligence has its own picker. Keep its choice on re-mount after the profile changes.
+      if (owner === "intelligence") {
+        try { localStorage.setItem("pramanyx_last_workspace", id); } catch { /* storage unavailable */ }
+      }
+      select(id);
+    };
+    getWorkspaces().then((spaces) => {
+      if (!live) return;
+      let saved = getActiveWorkspace();
+      try { saved ||= localStorage.getItem("pramanyx_last_workspace") || ""; } catch { /* private mode */ }
+      const preferred = spaces.find(w => w.id === saved) ?? spaces.find(w => w.is_default) ?? spaces[0];
+      // Empty means the backend's actual default. Never invent a workspace called "default".
+      const id = conn ? workspaceHolding(spaces, conn, preferred?.id ?? "") : preferred?.id ?? "";
+      if (id === null) {
+        fail("This connection is unavailable in your workspaces.");
+        return;
+      }
+      setActiveWorkspace(id);
+      select(id);
+      window.addEventListener(WORKSPACE_EVENT, changed);
+    }).catch(error => {
+      if (live) fail(error instanceof SignInRequired ? "Sign in to open your workspace." : "Couldn’t load your workspace.");
+    });
+    return () => {
+      live = false;
+      window.removeEventListener(WORKSPACE_EVENT, changed);
+      setActiveWorkspace(null);
+    };
+  }, [attempt, conn, owner]);
+
+  if (failure) return <Notice retry={() => { fail(""); retry(n => n + 1); }}>{failure}</Notice>;
+  return workspace === undefined ? loading : <ProfileGate key={workspace} workspace={workspace} {...props} />;
+}
+
+function ProfileGate({ workspace, owner, privateSearch, children }: GateProps & { workspace: string }) {
+  // The prior page may have cleared the transport in its effect cleanup.
+  useEffect(() => { setActiveWorkspace(workspace); }, [workspace]);
+  const value = useResolvedExperience(workspace);
+  // When the server chose the default, bind that real id before mounting readers.
+  useEffect(() => {
+    if (!workspace && value.ready && value.workspace) setActiveWorkspace(value.workspace);
+  }, [workspace, value.ready, value.workspace]);
+  if (value.error) return <Notice retry={value.refresh}>Couldn’t load your profile.</Notice>;
+  if (!value.ready || (!workspace && value.workspace)) return loading;
+  if (!value.allows(owner) || (privateSearch && !value.allows("discover"))) {
+    return <Notice>This page isn’t available in your profile.</Notice>;
+  }
+  return <ExperienceContext.Provider key={value.scope} value={value}>{children}</ExperienceContext.Provider>;
+}
+
+function Notice({ children, retry }: Children & { retry?: () => void }) {
+  return (
+    <main className="aug-fs-sm flex flex-wrap items-center gap-3 p-5">
+      <span role="status">{children}</span>
+      {retry && <Button size="xs" variant="outline" onClick={retry}>Retry</Button>}
+      <Link href="/?tab=home" target="_top">Go to Home</Link>
+      {retry && <AuthControl />}
+    </main>
+  );
+}

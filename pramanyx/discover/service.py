@@ -39,7 +39,7 @@ def _gather_key(scope: Scope, kinds: tuple) -> Optional[tuple]:
     try:
         homes = None if scope.homes is None else tuple(sorted((k, tuple(v)) for k, v in scope.homes.items()))
         return (scope.person, tuple(sorted(scope.connections.items())), scope.workspace_id, bool(scope.curator), homes,
-                tuple(kinds))
+                scope.tools, tuple(kinds))
     except Exception:  # noqa: BLE001
         return None
 
@@ -52,6 +52,7 @@ def forget_kept() -> None:
 def gather(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
     """Each kind's reader, side by side — or the same person's reading of a moment ago, when no write has been served
     since (`GATHER_KEPT_S`); a kept reading says when it was read. The caller gets its own copy."""
+    kinds = scope.visible_kinds(kinds)
     found, said = _KEPT.read(_gather_key(scope, kinds), lambda: gather_live(scope, kinds))
     if said and kinds:
         found[kinds[0]].said.append(said)
@@ -63,6 +64,10 @@ def gather_live(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
     (`LAST_TOOK`) and a slow one logged."""
     import logging
     import time
+
+    kinds = scope.visible_kinds(kinds)
+    if not kinds:
+        return {}
 
     def run(kind: str) -> Found:
         started = time.monotonic()
@@ -143,16 +148,18 @@ def area_view(a: dict, held: list[Item]) -> dict:
                               or (i.certification or {}).get("status") == "deprecated")}
 
 
-def _kind_view(kind: str, items: list[Item], withheld: int, shown: int = SHOWN, *, keep_order: bool = False) -> dict:
+def _kind_view(scope: Scope, kind: str, items: list[Item], withheld: int, shown: int = SHOWN, *, keep_order: bool = False) -> dict:
     """A kind's section; ``keep_order`` keeps the order it was handed (the most used first), else the page's own."""
     ordered = list(items) if keep_order else _order(items)
     return {"kind": kind, "title": TITLES[kind], "count": len(items), "withheld": withheld,
             "states": dict(Counter(i.state for i in items if i.state)),
-            "items": [i.view() for i in ordered[:shown]]}
+            "items": [i.view(scope) for i in ordered[:shown]]}
 
 
 def put_use(items: list[Item]) -> list[str]:
     """Each item's use this month put on it (D5); what could not be said, said."""
+    if not items:
+        return []
     from pramanyx.discover import usage
     try:
         use, said = usage.use_of(items)
@@ -177,6 +184,7 @@ def by_use(items: list[Item], measured: "str | tuple[str, ...]" = "") -> list[It
 def home(scope: Scope) -> dict:
     """The page: the Areas that hold something (and apart, those that hold nothing yet), what is certified, each kind
     with its first few, what the person may not open counted, and what could not be read said."""
+    scope.require_any("discover")
     found = gather(scope)
     items = all_items(found)
     areas = areas_in_view(scope)
@@ -190,7 +198,7 @@ def home(scope: Scope) -> dict:
     quiet = [{"id": a_id, "name": a["name"], "question": a.get("question", "")}
              for a_id, a in areas.items() if a_id != OTHER and not by_area.get(a_id)]
     suggested: list[dict] = []
-    if scope.curator:
+    if scope.curator and scope.allows("semantic", "catalog"):
         from pramanyx.semantic.areas import suggested_areas
         for conn, name in scope.connections.items():
             try:
@@ -207,23 +215,23 @@ def home(scope: Scope) -> dict:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "discover: what the person opened could not be read", counter="discover.recent")
         recent, use_said = [], [*use_said, "What you opened lately could not be read."]
-    by_kind: dict[str, list[Item]] = {k: [] for k in KINDS}
+    by_kind: dict[str, list[Item]] = {k: [] for k in found}
     for i in items:
         by_kind[i.kind].append(i)
     return {
         "connections": [{"id": c, "name": n} for c, n in scope.connections.items()],
         "areas": holding, "quiet_areas": quiet, "suggested": suggested,
-        "certified": [i.view() for i in certified[:SHOWN]], "certified_count": len(certified),
+        "certified": [i.view(scope) for i in certified[:SHOWN]], "certified_count": len(certified),
         # D5: read from what happened — a table's reads, the opens of what a person opens — never a model's guess
         # a person's own acts — what they opened, and the trusted queries that answered them — apart from table reads
-        "most_used": [i.view() for i in by_use(items, ("opens", "uses"))[:SHOWN]],
-        "most_read": [i.view() for i in by_use(items, "reads")[:SHOWN]],
-        "recent": [i.view() for i in recent],
+        "most_used": [i.view(scope) for i in by_use(items, ("opens", "uses"))[:SHOWN]],
+        "most_read": [i.view(scope) for i in by_use(items, "reads")[:SHOWN]],
+        "recent": [i.view(scope) for i in recent],
         "use_said": use_said,
-        "kinds": [_kind_view(k, by_kind[k], found[k].withheld) for k in KINDS],
-        "withheld": {k: found[k].withheld for k in KINDS if found[k].withheld},
-        "said": [s for k in KINDS for s in found[k].all_said()],
-        "took_ms": {k: LAST_TOOK.get(k, 0) for k in KINDS},
+        "kinds": [_kind_view(scope, k, by_kind[k], found[k].withheld) for k in found],
+        "withheld": {k: found[k].withheld for k in found if found[k].withheld},
+        "said": [s for k in found for s in found[k].all_said()],
+        "took_ms": {k: LAST_TOOK.get(k, 0) for k in found},
     }
 
 
@@ -239,8 +247,7 @@ def list_items(scope: Scope, *, kind: str = "", area: str = "", certified: bool 
     the person owns; ``q`` matches the words of a thing's name and line (the meaning search is D3's). ``sort="use"``
     puts the most used this month first (D5), the rest after in their usual order; ``"name"`` orders by name, and
     ``"recent"`` the newest changed first (the Areas' lists, 2026-11-25: "Most used", by name, recently changed)."""
-    kinds = (kind,) if kind else KINDS
-    found = gather_live(scope, kinds)
+    found = gather_live(scope, (kind,) if kind else KINDS)
     items = all_items(found)
     if area:
         items = [i for i in items if i.area == area]
@@ -263,9 +270,9 @@ def list_items(scope: Scope, *, kind: str = "", area: str = "", certified: bool 
         ordered = sorted(items, key=lambda i: (newest_first(i.updated_at), i.name.lower(), i.id))
     page = ordered[cursor:cursor + limit]
     nxt = cursor + limit if cursor + limit < len(ordered) else None
-    return {"items": [i.view() for i in page], "total": len(ordered), "next_cursor": nxt,
-            "withheld": {k: found[k].withheld for k in kinds if found[k].withheld},
-            "said": [s for k in kinds for s in found[k].all_said()], "use_said": use_said}
+    return {"items": [i.view(scope) for i in page], "total": len(ordered), "next_cursor": nxt,
+            "withheld": {k: found[k].withheld for k in found if found[k].withheld},
+            "said": [s for k in found for s in found[k].all_said()], "use_said": use_said}
 
 
 def area_page(scope: Scope, area_id: str, *, by_use_first: bool = False) -> Optional[dict]:
@@ -280,7 +287,7 @@ def area_page(scope: Scope, area_id: str, *, by_use_first: bool = False) -> Opti
     items = all_items(found)
     held = [i for i in items if i.area == area_id]
     use_said = put_use(held) if by_use_first else []
-    by_kind: dict[str, list[Item]] = {k: [] for k in KINDS}
+    by_kind: dict[str, list[Item]] = {k: [] for k in found}
     for i in held:
         by_kind[i.kind].append(i)
     if by_use_first:
@@ -294,17 +301,18 @@ def area_page(scope: Scope, area_id: str, *, by_use_first: bool = False) -> Opti
             children.append(area_view(c, [i for i in items if i.area == c_id]))
     # what its curators put first, in their order — one the person may not open, or one gone, is counted and said
     by_ref = {(i.kind, i.id): i for i in items}
-    wanted = a.get("featured") or []
+    wanted = [f for f in a.get("featured") or [] if f["kind"] in found]
     featured = [by_ref[(f["kind"], f["ref"])] for f in wanted if (f["kind"], f["ref"]) in by_ref]
     # only what is said of the connections that hold this Area
-    said = [s for k in KINDS for s in found[k].all_said(set(a.get("connections") or []))]
+    said = [s for k in found for s in found[k].all_said(set(a.get("connections") or []))]
     if len(featured) < len(wanted):
         gone = len(wanted) - len(featured)
         said.append(f"{gone} of the things put first here {'is' if gone == 1 else 'are'} not yours to open, or no longer there")
     from pramanyx.semantic.areas import curates
     return {"area": area_view(a, held), "children": children,
-            "featured": [i.view() for i in featured], "featured_refs": wanted,
-            "kinds": [_kind_view(k, by_kind[k], 0, shown=len(by_kind[k]), keep_order=by_use_first) for k in KINDS if by_kind[k]],
-            "empty_kinds": [k for k in KINDS if not by_kind[k]],
+            "featured": [i.view(scope) for i in featured], "featured_refs": wanted,
+            "kinds": [_kind_view(scope, k, by_kind[k], 0, shown=len(by_kind[k]), keep_order=by_use_first)
+                      for k in found if by_kind[k]],
+            "empty_kinds": [k for k in found if not by_kind[k]],
             "can_curate": area_id != OTHER and curates(a, scope.person, admin=scope.curator),
             "you": who_of(scope.person), "said": [*said, *use_said]}

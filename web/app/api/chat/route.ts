@@ -61,6 +61,8 @@ interface ChatBody {
   mode?: "auto" | "ask" | "investigate";
   depth?: string;
   work_context?: string;
+  // Presentation hints only. Keep the actual question, subject and scope intact.
+  answer_preferences?: { perspective: string; focus: string[] };
   work_mode?: "candidate" | "teams" | "agent";
   schema?: string | null;
   canvas_id?: string | null;
@@ -214,6 +216,7 @@ function upstreamRequest(body: ChatBody): { url: string; payload: Record<string,
       depth,
       ...(body.work_mode ? { work_mode: body.work_mode } : {}),
       ...(body.work_mode === "candidate" && body.work_context ? { work_context: body.work_context } : {}),
+      ...(body.answer_preferences ? { answer_preferences: body.answer_preferences } : {}),
       agent_id: body.agent_id ?? null,
       skip_clarify: body.skip_clarify ?? false,
       clarify_reading: body.clarify_reading ?? "",

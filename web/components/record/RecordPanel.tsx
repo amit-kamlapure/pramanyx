@@ -31,17 +31,11 @@ import {
 import {
   VERDICT_SHORT, breakdown, countBy, dateWords, figure, firstSentence, modeOf, predictionView, type PredictionVerdict,
 } from "@/components/record/words";
+import { ClaimEvidence } from "@/components/record/ClaimEvidence";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Callout } from "@/components/ui/callout";
-
-const WARRANT_WORDS: Record<string, string> = {
-  run: "a run measured it",
-  document: "a document states it",
-  attestation: "a person attested it",
-  claim: "it rests on another claim",
-};
 
 export function RecordPanel({ connections, selectedConn, openId, onOpen, onOpenDecision, onInspectClaim, onOpenRun, onOpenReceipt, onOpenDefinitions, onOpenMap }: {
   connections: Connection[];
@@ -449,23 +443,8 @@ function ClaimReader({ id, connections, onBack, onOpen, onInspectClaim, onOpenDe
               )}
             </Section>
 
-            <Section label="Why it is held" meta={countNoun(claim.warrants.length, "warrant")}>
-              {claim.warrants.length === 0 ? (
-                <Absent>{claim.tier === "said" ? "It was said, and nothing measured it: no run, document or attestation stands behind it." : "No warrant is recorded on this version."}</Absent>
-              ) : claim.warrants.map(w => (
-                <div className="aug-item" key={`${w.kind}:${w.ref}`}>
-                  <div className="aug-fs-ui" style={{ color: "var(--t1)" }}>{w.detail || WARRANT_WORDS[w.kind] || w.kind}</div>
-                  <div className="aug-item-foot aug-fs-sm">
-                    {w.detail && <span>{WARRANT_WORDS[w.kind] ?? w.kind}</span>}
-                    {w.kind === "attestation" && w.ref && <span>by {whoLabel(w.ref)}</span>}
-                    {w.reproducible === false && <span>cannot be re-run: {w.why_not || "no reason recorded"}</span>}
-                    <span style={{ flex: 1 }} />
-                    {w.kind === "run" && <Button size="xs" variant="ghost" onClick={() => onOpenRun(w.ref)}>Open the run</Button>}
-                    {w.kind === "run" && <Button size="xs" variant="ghost" onClick={() => onOpenReceipt(w.ref)}>Its receipt</Button>}
-                    {w.kind === "claim" && <Button size="xs" variant="ghost" onClick={() => onOpen(w.ref)}>Open that claim</Button>}
-                  </div>
-                </div>
-              ))}
+            <Section label="Evidence" meta={countNoun(claim.warrants.length, "warrant")}>
+              <ClaimEvidence claim={claim} onOpenClaim={onOpen} onOpenRun={onOpenRun} onOpenReceipt={onOpenReceipt} />
             </Section>
 
             <Section label="What would change it">

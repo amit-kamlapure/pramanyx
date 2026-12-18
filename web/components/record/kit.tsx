@@ -14,6 +14,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { StatusChip, type ChipHue } from "@/components/brief/StatusChip";
 import { CARD, Label, MUTED, NUM, ONE_LINE, ROW, RULE } from "@/components/clarity/kit";
 import { TableActions, tableFromElement } from "@/components/TableActions";
+import { ClaimEvidence } from "@/components/record/ClaimEvidence";
 import { Button } from "@/components/ui/button";
 import { ChromeActions, ChromeFacts, useChromeBack, useInShell, usePageChrome } from "@/components/shell/PageChrome";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -530,6 +531,7 @@ export function ClaimLine({ claim, onOpen, note, action }: {
   /** What a person can do to the claim from here. */
   action?: React.ReactNode;
 }) {
+  const [showEvidence, setShowEvidence] = useState(false);
   return (
     <div className="aug-claim-line">
       {/* A claim in a list is a row, 13 as every row is (2026-11-20). */}
@@ -544,8 +546,11 @@ export function ClaimLine({ claim, onOpen, note, action }: {
         <Counted claim={claim} />
         {claim.as_of && <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>as of {claim.as_of}</span>}
         {note && <span className="aug-fs-sm" style={{ color: "var(--amb4)" }}>{note}</span>}
+        {onOpen && <Button size="xs" variant="secondary" aria-expanded={showEvidence}
+          onClick={() => setShowEvidence(open => !open)}>Evidence</Button>}
         {action && <><span style={{ flex: 1 }} />{action}</>}
       </div>
+      {showEvidence && onOpen && <ClaimEvidence claim={claim} onOpenClaim={onOpen} />}
     </div>
   );
 }

@@ -39,6 +39,7 @@ class Permission(str, Enum):
     ANALYSIS_RUN      = "analysis.run"      # run chat / deep analysis / exploration
 
     # ── Governance / administration ──
+    ADMIN_MANAGE_PROFILES = "admin.manage_profiles"
     ADMIN_MANAGE_ROLES   = "admin.manage_roles"    # assign / revoke roles in the org
     ADMIN_MANAGE_ORG     = "admin.manage_org"      # org settings, agent governance
     ADMIN_MANAGE_BILLING = "admin.manage_billing"  # plan / tier / billing

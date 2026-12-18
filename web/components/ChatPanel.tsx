@@ -1,5 +1,6 @@
 "use client";
 
+import { toast } from "@/components/ui/toast";
 import { continuesReview, workRoute } from "@/lib/workRoute";
 import { COMPOSER_TEXT } from "@/lib/typeRoles";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
@@ -8,8 +9,11 @@ import { useQuery } from "@tanstack/react-query";
 import { askedBefore, assistAt, historyStep, mentionIn, mentionOffers, withoutCommand, type Offer } from "@/lib/composerAssist";
 import { useRichSchema } from "@/lib/schema-context";
 import { doorFor, isPlainSend } from "@/lib/chatDoors";
-import { uploadAttachment, type AttachmentResult } from "@/lib/attachments";
+import { attachmentKind, uploadAttachment, type AttachmentResult } from "@/lib/attachments";
 import { projectThread, newSessionId, type PramanyxUIMessage, type ChatTurn } from "@/lib/chatTurn";
+import { useExperience } from "@/lib/profiles";
+import { searchVisibility, useSearchVisibility } from "@/lib/searchVisibility";
+import { SelectField } from "@/components/ui/select";
 import { usePramanyxChat } from "@/lib/usePramanyxChat";
 import { takeQueuedAsk, useQueuedAsk } from "@/lib/askPanel";
 import { changeable, setAskSubject, subjectBody, subjectKey, subjectWords, useAskSubject, usePageSubject } from "@/lib/askSubject";
@@ -117,14 +121,16 @@ type RouteMode = ChatMode | "auto";
 /** The connection's tables and metrics a person can mention with @: read from the shared caches, and only once a mention
  *  has been started, so a conversation nobody mentions anything in reads neither. */
 function MentionObjects({ connectionId, onObjects }: { connectionId: string; onObjects: (objects: Offer[]) => void }) {
-  const { schema } = useRichSchema(connectionId || null);
+  const access = useSearchVisibility();
+  const tables = access.kind("table"), measures = access.kind("metric"), apps = access.kind("dashboard"), spaces = access.kind("canvas");
+  const { schema } = useRichSchema(tables ? connectionId : null);
   const { data: metrics } = useQuery({
-    queryKey: ["ask-mention-metrics", connectionId], queryFn: () => getMetrics(connectionId), enabled: !!connectionId, staleTime: 5 * 60_000,
+    queryKey: ["ask-mention-metrics", access.key, connectionId], queryFn: () => getMetrics(connectionId), enabled: measures && !!connectionId, staleTime: 5 * 60_000,
   });
   // Stage 2 — the person's own dashboards, and the cards placed on them (never another person's): a card is offered with
   // the dashboard it is on
   const { data: boards } = useQuery({
-    queryKey: ["ask-mention-dashboards", connectionId], enabled: !!connectionId, staleTime: 5 * 60_000,
+    queryKey: ["ask-mention-dashboards", access.key, connectionId], enabled: apps && !!connectionId, staleTime: 5 * 60_000,
     queryFn: async () => {
       const mine = standingDashboards(await listDashboards(connectionId));
       const on = new Map<string, string>();
@@ -134,13 +140,14 @@ function MentionObjects({ connectionId, onObjects }: { connectionId: string; onO
     },
   });
   const { data: canvases } = useQuery({
-    queryKey: ["ask-mention-canvases", connectionId], queryFn: () => getCanvases(), enabled: !!connectionId,
+    queryKey: ["ask-mention-canvases", access.key, connectionId], queryFn: () => getCanvases(), enabled: spaces && !!connectionId,
   });
   useEffect(() => {
-    const peers = (canvases ?? []).filter(c => !c.is_legacy && !c.refusal && c.scopes[0]?.connection_id !== connectionId)
+    const peers = (spaces ? canvases ?? [] : []).filter(c => !c.is_legacy && !c.refusal && c.scopes[0]?.connection_id !== connectionId)
       .map(c => ({ value: c.name, label: c.name, hint: "compare Data Canvas" }));
-    onObjects([...peers, ...mentionOffers(schema?.tables ?? [], metrics ?? [], boards ?? { dashboards: [], cards: [] })]);
-  }, [schema, metrics, boards, canvases, connectionId, onObjects]);
+    onObjects([...peers, ...mentionOffers(tables ? schema?.tables ?? [] : [], measures ? metrics ?? [] : [],
+      (apps && boards) || { dashboards: [], cards: [] })]);
+  }, [schema, metrics, boards, canvases, connectionId, onObjects, tables, measures, apps, spaces]);
   return null;
 }
 
@@ -159,6 +166,7 @@ interface InputBoxProps {
   onClear: () => void;
   attachedFile?: File | null;
   onAttach?: (f: File | null) => void;
+  fileTypes?: string;
   // User-defined agents — an empty roster hides the picker.
   agents?: UserAgent[];
   agentId?: string;
@@ -194,7 +202,7 @@ interface ComposerAssistSources {
   onWantObjects: () => void;
 }
 
-function InputBox({ textareaRef, quickNext, multiline, input, setInput, streaming, mode, setMode, onSend, onStop, onClear, attachedFile, onAttach, agents, agentId, setAgentId, subject, onDropSubject, changes = false, harness = false, plain = false, priorReview = false, assist, sheet = false, newSheets = false }: InputBoxProps) {
+function InputBox({ textareaRef, quickNext, multiline, input, setInput, streaming, mode, setMode, onSend, onStop, onClear, attachedFile, onAttach, fileTypes, agents, agentId, setAgentId, subject, onDropSubject, changes = false, harness = false, plain = false, priorReview = false, assist, sheet = false, newSheets = false }: InputBoxProps) {
   const [focused, setFocused] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // what the composer offers at the caret, and where a walk through the questions already asked stands
@@ -314,7 +322,7 @@ function InputBox({ textareaRef, quickNext, multiline, input, setInput, streamin
             if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) { e.preventDefault(); choose(offered.offers[Math.min(pick, n - 1)]); return; }
             if (e.key === "Escape") { e.preventDefault(); setShut(offered.start); return; }
           } else if (assist && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
-            // ↑ recalls what was asked when nothing is being written (or the walk has begun); ↓ comes back to the draft
+            // ↑ copies only the question text into a new draft. ↓ restores the draft we started with.
             const ta = e.currentTarget;
             const top = !input.slice(0, ta.selectionStart ?? 0).includes("\n");
             const bottom = !input.slice(ta.selectionEnd ?? input.length).includes("\n");
@@ -407,24 +415,25 @@ function InputBox({ textareaRef, quickNext, multiline, input, setInput, streamin
             </Button>
           )}
 
-          {/* Hidden file input */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept={sheet || newSheets ? SHEET_FILES : ".pdf,.csv,.txt,.md"}
-            style={{ display: "none" }}
-            onChange={handleFileChange}
-          />
+          {fileTypes && <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={fileTypes}
+              style={{ display: "none" }}
+              onChange={handleFileChange}
+            />
 
-          {/* Attach button */}
-          <Button
-            variant="ghost" size="icon-sm"
-            onClick={() => fileInputRef.current?.click()}
-            title={sheet || newSheets ? "Make a sheet from a file" : "Attach file (PDF, CSV)"}
-            style={{ color: attachedFile ? "var(--blue4)" : "var(--t3)" }}
-          >
-            <Icon name="attach" size={15} label="Attach a file" />
-          </Button>
+            {/* Attach button */}
+            <Button
+              variant="ghost" size="icon-sm"
+              onClick={() => fileInputRef.current?.click()}
+              title={sheet || newSheets ? "Make a sheet from a file" : "Attach file"}
+              style={{ color: attachedFile ? "var(--blue4)" : "var(--t3)" }}
+            >
+              <Icon name="attach" size={15} label="Attach a file" />
+            </Button>
+          </>}
 
           {/* Send ⇄ Stop — one solid circular button that morphs in place (CK-grade):
               a filled interactive-blue disc with an up-arrow while composing, a filled
@@ -811,7 +820,16 @@ function AgentLandingBlock({ agent, connectionName }: { agent: UserAgent; connec
   );
 }
 
-export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
+export function ChatPanel(props: Props) {
+  const { ready, allows, scope } = useExperience();
+  if (!ready) return null;
+  if (!allows("chat") || (props.canvasId && !allows("canvases")) || (props.initialAgentId && !allows("agentic-ops"))) {
+    return <p className="aug-fs-sm p-3" style={{ color: "var(--t3)" }}>This conversation is unavailable in your profile.</p>;
+  }
+  return <Conversation key={JSON.stringify([scope, props.canvasId, allows("agentic-ops"), allows("semantic")])} {...props} />;
+}
+
+function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
   // Read during the first render, into a ref, because both this component and page.tsx's
   // URL-sync effect rewrite the query string — whichever ran first would erase the id
   // before the restore below could read it. A ref initializer is safe here specifically
@@ -834,6 +852,16 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
   // mounted on an earlier conversation, was wiped from the screen by that conversation's turns landing a beat later).
   const [threadRead, setThreadRead] = useState(() => !resumeId);
 
+  const experience = useExperience();
+  const { profile, allows, scope } = experience;
+  const access = useMemo(() => searchVisibility(experience), [experience]);
+  const [override, choose] = useState<{ key: string; value: string }>();
+  const preferenceKey = JSON.stringify([scope, profile.id, profile.revision, sessionId]);
+  const choice = override?.key === preferenceKey ? override.value : "";
+  const perspective = (choice === "neutral" ? "" : choice || profile.perspective).trim().slice(0, 240);
+  const focus = choice ? [] : profile.focus.map(s => s.trim().slice(0, 80)).filter(Boolean).slice(0, 8);
+  const preferences = perspective || focus.length ? { perspective, focus } : undefined;
+
   // Debug event log — ring buffer, never triggers re-render; read on demand.
   const eventLogRef = useRef<DebugEvent[]>([]);
 
@@ -846,20 +874,24 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
   const [timings, setTimings] = useState<Map<string, { startedAt: number; elapsedMs: number | null }>>(new Map());
 
   const {
-    messages, sendMessage: sdkSend, setMessages, regenerate: sdkRegenerate, stop: sdkStop, status, error, clearError,
+    messages, sendMessage: sdkSend, setMessages, stop: sdkStop, status, error, clearError,
   } = usePramanyxChat({
     connectionId,
     sessionId,
-    body: { ...(canvasId ? { canvas_id: canvasId } : {}), ...(beside ? { surface: "ask_panel" } : {}) },
-    onData: (part) => {
-      const payload = (part as { data: unknown }).data;
+    body: {
+      ...(canvasId ? { canvas_id: canvasId } : {}),
+      ...(beside ? { surface: "ask_panel" } : {}),
+      ...(preferences ? { answer_preferences: preferences } : {}),
+    },
+    onData: useCallback((part: { type: string; data: unknown }) => {
+      const payload = part.data;
       eventLogRef.current = [...eventLogRef.current.slice(-(MAX_LOG - 1)), {
         ts: Date.now(),
         type: part.type.slice("data-".length),
         summary: JSON.stringify(payload ?? {}).slice(0, 80),
         payload,
       }];
-    },
+    }, []),
   });
 
   // When this panel last sent a turn (0: none since that turn's clock started) — the clock below starts only for a turn
@@ -869,10 +901,6 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     sentAtRef.current = Date.now();
     return sdkSend(...args);
   }, [sdkSend]);
-  const regenerate = useCallback((...args: Parameters<typeof sdkRegenerate>) => {
-    sentAtRef.current = Date.now();
-    return sdkRegenerate(...args);
-  }, [sdkRegenerate]);
 
   const busy = status === "submitted" || status === "streaming";
   // read by the reload's restore (below), which runs in timers: whether a reattached stream is still delivering
@@ -955,7 +983,12 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
   // User-defined agents: the roster + the picked persona.
   const [agents, setAgents]         = useState<UserAgent[]>([]);
   const [agentId, setAgentId]       = useState<string>(initialAgentId ?? "");
-  useEffect(() => { listUserAgents().then(setAgents).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!agentId) return;
+    let active = true;
+    listUserAgents().then(rows => { if (active) setAgents(rows); }).catch(() => {});
+    return () => { active = false; };
+  }, [agentId]);
   /** The agent this chat is aimed at, if any — drives the landing block. */
   const activeAgent = useMemo(
     () => agents.find(a => a.id === agentId) ?? null, [agents, agentId]);
@@ -1111,9 +1144,23 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     // every 3 s, for as long as the server says it is running (bounded at 15 minutes).
     let running = false;
     let afterEnd = 3;
+    const readThread = async (part: "messages" | "running") => {
+      const scope = canvasId ? "?canvas_id=" + encodeURIComponent(canvasId) : "";
+      const id = encodeURIComponent(resumeId);
+      const response = await fetch(part === "messages"
+        ? `${getApiBase()}/chat-sessions/${id}/messages${scope}`
+        : `${getApiBase()}/chat-sessions/${id}/running${scope}`);
+      if (!cancelled && response.status === 409) {
+        cancelled = true;
+        dropChatFromAddress();
+        setSessionId(newSessionId());
+        setThreadRead(true);
+        toast.info("Opened a new conversation. The saved thread belongs to another canvas.");
+      }
+      return response.ok ? response.json() : null;
+    };
     const showRunning = () =>
-      fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(resumeId)}/running`)
-        .then(r => (r.ok ? r.json() : null))
+      readThread("running")
         .then((got: { question?: string } | null) => {
           running = !!got?.question;
           if (cancelled || !got?.question) return;
@@ -1122,8 +1169,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
         })
         .catch(() => { running = false; });
     const attempt = (tries: number, waited = 0) => {
-      fetch(`${getApiBase()}/chat-sessions/${encodeURIComponent(resumeId)}/messages`)
-        .then(r => (r.ok ? r.json() : []))
+      readThread("messages")
         .then(async (msgs: PramanyxUIMessage[]) => {
           if (cancelled) return;
           if (!Array.isArray(msgs) || !msgs.length) {
@@ -1176,7 +1222,12 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
   const onPage = usePageSubject();
   const [droppedPage, setDroppedPage] = useState("");
   const pageHere = harness && onPage && onPage.connectionId === connectionId && subjectKey(onPage) !== droppedPage ? onPage : null;
-  const subject = (handed && handed.connectionId === connectionId ? handed : null) ?? pageHere;
+  const candidate = (handed && handed.connectionId === connectionId ? handed : null) ?? pageHere;
+  const subject = candidate && allows({
+    sheet: "spreadsheets", dashboard: "dashboards", set: "dashboards", objects: "ontology", segment: "ontology",
+    edition: "intelligence", editionPart: "intelligence", table: "catalog", query: "builder",
+    focus: candidate.kind === "focus" && candidate.focus.kind === "metric" ? "semantic" : "agentic-ops",
+  }[candidate.kind]) ? candidate : null;
   // Beside a sheet (Stage 1, 2026-11-19: the sheet's own chat folds in): its doors while it is on screen, the proposals
   // asked for here, and which turns were asked about it
   const sheetHere = subject?.kind === "sheet" ? subject : null;
@@ -1184,7 +1235,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
   // on the Spreadsheets home (2026-11-20, its "In the chat"): a file dropped or attached becomes a proposal for a new sheet,
   // and the sheet made opens there
   const homeDoors = useSheetsHome();
-  const sheetsHome = !sheetHere && !subject && homeDoors ? homeDoors : null;
+  const sheetsHome = allows("spreadsheets") && !sheetHere && !subject && homeDoors ? homeDoors : null;
   const makesSheets = !!sheetHere || !!sheetsHome;
   const entryDoors = useMemo(() => sheetDoors
     ?? (sheetsHome ? { applied: () => {}, openView: () => {}, openSheet: sheetsHome.openSheet } : null), [sheetDoors, sheetsHome]);
@@ -1261,19 +1312,16 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     );
   }, [busy, status, sdkStop, cancelActiveRun, clearError, sendMessage, agentId, subject, inPanel, sheetHere, priorReview]);
 
-  // A question asked again — edited, or "Ask again" — goes through the door a typed one does, at the conversation's depth
-  // and about what the page shows (2026-11-23: both went to `/ask` at depth auto with no subject, so a question about a
-  // dashboard asked again was answered about nothing in particular).
-  const plainBody = useCallback((): Record<string, unknown> => {
+  // Ask again keeps the current depth and page subject, and requests a fresh answer.
+  const askAgain = useCallback((question: string) => {
+    if (busy) sdkStop();
     const qd = inPanel ? "auto" as const : "quick" as const;
     const door = subject ? { mode: "auto" as const, depth: mode === "ask" ? qd : "deep" as const } : doorFor(mode, "auto", true, qd);
-    return { mode: door.mode, depth: door.depth, agent_id: agentId || null, ...(subject ? subjectBody(subject) : {}) };
-  }, [mode, subject, agentId, inPanel]);
-  const askAgain = useCallback(() => {
-    if (busy) sdkStop();
-    // said to be asked again, so the conversation runs it afresh rather than repeating what it already holds
-    void regenerate({ body: { ...plainBody(), purpose: "ask_again" } });
-  }, [busy, sdkStop, regenerate, plainBody]);
+    void sendMessage({ text: question, metadata: { mode } }, { body: {
+      mode: door.mode, depth: door.depth, agent_id: agentId || null, purpose: "ask_again",
+      ...(subject ? subjectBody(subject) : {}),
+    } });
+  }, [busy, sdkStop, sendMessage, mode, subject, agentId, inPanel]);
 
   const stop = useCallback(() => { cancelActiveRun(); sdkStop(); }, [cancelActiveRun, sdkStop]);
 
@@ -1373,14 +1421,23 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     return () => clearTimeout(t);
   }, [takesQueued, queued, threadRead, connectionId, subject]);
 
+  const fileTypes = makesSheets ? SHEET_FILES : [
+    allows("catalog") && ".csv", allows("documents") && ".pdf,.txt,.md",
+  ].filter(Boolean).join(",");
   /** Upload one attachment through the door its kind names, and SHOW the outcome. */
   const takeFile = useCallback(async (file: File) => {
     setAttachedFile(null);
+    const kind = attachmentKind(file);
+    if (!allows(kind === "data" ? "catalog" : "documents")) {
+      setUploads(prev => [...prev, { kind, filename: file.name, error: "This file type is unavailable in your profile." }]);
+      return false;
+    }
     setUploading(file.name);
     const res = await uploadAttachment(file, connectionId);
     setUploading(null);
     setUploads((prev) => [...prev, res]);
-  }, [connectionId]);
+    return true;
+  }, [connectionId, allows, setAttachedFile, setUploads]);
 
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -1389,7 +1446,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     // beside a sheet, a file dropped becomes one proposal for a new sheet, said with what was written
     if (makesSheets && files[0]) { sheetAssist.proposeFile(files[0], input.trim(), turns.length); setInput(""); return; }
     for (const f of files) void takeFile(f);
-  }, [takeFile, makesSheets, sheetAssist, input, turns.length]);
+  }, [takeFile, makesSheets, sheetAssist, input, turns.length, setDragging, setInput]);
 
   const handleSend = useCallback(async (q?: string, m?: RouteMode, opts?: { skipCache?: boolean; requestMode?: "investigate" | "explore"; purpose?: string }) => {
     const question = (q ?? input).trim();
@@ -1406,10 +1463,10 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     // and discarded upload errors, then asked the question anyway: the answer that
     // came back was about whatever else was in scope, with nothing on screen saying
     // the file never arrived.
-    if (attachedFile) await takeFile(attachedFile);
+    if (attachedFile && !await takeFile(attachedFile)) { setInput(question); return; }
     sendQuestion(question, m ?? mode, opts ?? {}, q === undefined && !attachedFile && !sheetHere);
     textareaRef.current?.focus();
-  }, [input, sendQuestion, mode, attachedFile, takeFile, sheetHere]);
+  }, [input, sendQuestion, mode, attachedFile, takeFile, sheetHere, setInput]);
 
   /** The composer's send. Beside a sheet, a file goes to a proposal for a new sheet and a change asked for to a proposal on
    *  the sheet; a question is asked, and remembered as asked about the sheet. */
@@ -1424,7 +1481,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
       if (words) setSheetAsked(s => new Set(s).add(turns.length));
     }
     void handleSend();
-  }, [sheetHere, sheetsHome, input, attachedFile, sheetAssist, turns.length, handleSend]);
+  }, [sheetHere, sheetsHome, input, attachedFile, sheetAssist, turns.length, handleSend, setInput, setAttachedFile]);
   const askOnSheet = (words: string) => { setSheetAsked(s => new Set(s).add(turns.length)); void handleSend(words); };
   const proposeOnSheet = (words: string) => sheetAssist.proposeChange(words, turns.length);
   const sheetEntriesAfter = (n: number) => sheetAssist.entries.filter(en => en.after === n).map(en => (
@@ -1439,12 +1496,17 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     on: harness,
     // an answer's sources open beside the conversation in either layout: the answer view draws them the same way
     openSource: (s: AnswerSource) => { setSourcePanel(null); setSourcePage(s); },
-  }), [harness]);
+  }), [harness, setSourcePanel, setSourcePage]);
 
   // What the composer offers while a person writes (the panel's layout): the connection's tables and metrics to mention,
   // read only once a mention is started; its commands; and the questions already asked here.
   const [wantsObjects, setWantsObjects] = useState(false);
-  const [objects, setObjects] = useState<Offer[]>([]);
+  const mentionKey = JSON.stringify([scope, access.key, connectionId]);
+  const [offers, setOffers] = useState<{ key: string; items: Offer[] }>();
+  const setObjects = useCallback((items: Offer[]) => setOffers({ key: mentionKey, items }), [mentionKey]);
+  const objects = useMemo(() => offers?.key === mentionKey
+    ? offers.items.filter(o => !access.blocked(o.label) && !access.blocked(o.value) && !access.blocked(o.hint)) : [],
+    [offers, mentionKey, access]);
   const assist = useMemo(() => {
     if (!harness) return undefined;
     const commands: Offer[] = [
@@ -1461,8 +1523,41 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
       else if (value === "new") onNew?.();
       else if (value === "clear") clear();
     };
-    return { objects, commands, onCommand, history: askedBefore(turns.map(t => t.turn.question)), onWantObjects: () => setWantsObjects(true) };
-  }, [harness, objects, onNew, clear, turns]);
+    return { objects, commands, onCommand, history: askedBefore(turns.map(t => t.turn.question)).filter(q => !access.blocked(q)),
+      onWantObjects: () => setWantsObjects(true) };
+  }, [harness, objects, onNew, clear, turns, access, setMode, setInput]);
+
+  // An override belongs to this conversation only. A recommendation fills the
+  // composer for review and never starts a run or selects a bound agent.
+  const metric = focus.find(s => !access.blocked(s));
+  const check = /finance|cfo|fp&a|controller/i.test(perspective) ? "Separate price, volume and mix where supported."
+    : /sales|territor/i.test(perspective) ? "Which regions contributed most?"
+    : "Which segments contributed most?";
+  const last = turns.at(-1)?.turn;
+  const customReading = /\b(?:perspective|lens|viewpoint|point of view|answer as|act as|ignore my profile)\b/i;
+  const suggested = metric && !last ? `What changed in ${metric} since the previous complete period? ${check}`
+    : !last && perspective ? `Which changes matter most for ${perspective}? ${check}`
+    : last?.status === "done" && last.rows.length && preferences && !customReading.test(last.question)
+      ? `What drove this result? ${check}` : "";
+  const reader = (profile.perspective.trim() || profile.focus.length > 0) && !sheetHere && !sheetsHome ? (
+    <div className="flex items-center gap-2 min-w-0">
+      <SelectField aria-label="Answer perspective for this conversation" bespoke value={choice}
+        title={[perspective, ...focus].filter(Boolean).join(" · ") || "No profile preferences"}
+        style={{ maxWidth: "50%", minWidth: 0 }} onChange={e => choose({ key: preferenceKey, value: e.target.value })}>
+        <option value="">{profile.perspective || profile.name} · Profile</option>
+        <option value="neutral">Neutral</option>
+        <option value="Finance">Finance</option>
+        <option value="Regional sales">Regional sales</option>
+        <option value="Operations">Operations</option>
+      </SelectField>
+      {!busy && !input && suggested && !access.blocked(suggested) && (
+        <Button size="xs" variant="ghost" title={suggested} className="min-w-0"
+          onClick={() => { setInput(suggested); textareaRef.current?.focus(); }}>
+          <span className="truncate">{last ? "Investigate drivers" : metric ? `Review ${metric}` : "Review changes"}</span>
+        </Button>
+      )}
+    </div>
+  ) : null;
 
   const inputBoxProps: InputBoxProps = {
     priorReview: !!priorReview,
@@ -1481,6 +1576,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     assist,
     attachedFile,
     onAttach: setAttachedFile,
+    fileTypes,
     agents,
     agentId,
     setAgentId,
@@ -1524,7 +1620,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     >
       {/* CA-5 — drop a file straight into the conversation. A data file becomes a
           queryable table on this connection; anything else becomes retrieval context. */}
-      {dragging && (
+      {dragging && fileTypes && (
         <div
           style={{
             position: "absolute", inset: 0, zIndex: 20,
@@ -1539,7 +1635,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
               Drop to add to this conversation
             </div>
             <div className="aug-fs-sm" style={{ color: "var(--t3)", marginTop: 4 }}>
-              A CSV or spreadsheet becomes a table you can ask about · other files become context
+              {makesSheets ? "Propose a new sheet" : "Supported attachments · " + fileTypes}
             </div>
           </div>
         </div>
@@ -1618,6 +1714,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
             )}
 
             {sheetDoors && <SheetGrounding doors={sheetDoors} />}
+            {reader}
             <InputBox {...inputBoxProps} multiline />
 
             {quickReads}
@@ -1646,6 +1743,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
                   {/* Four at most. A wall of suggestions is a menu to read rather than a
                       prompt to answer, and the composer sits directly above them. */}
                   {[OVERVIEW_STARTER, ...starters.filter(s => s.text !== OVERVIEW_STARTER.text)]
+                    .filter(s => !access.blocked(s.text) && !access.blocked(s.label ?? ""))
                     .slice(0, 4)
                     .map((s) => {
                     const isOverview = s.text === OVERVIEW_STARTER.text;
@@ -1710,7 +1808,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
                       turn={turn}
                       onRerun={(depth) => sendQuestion(turn.question, "auto", { depth })}
                     />
-                    <AgentBadge turn={turn} />
+                    {allows("agentic-ops") && <AgentBadge turn={turn} />}
                     {/* WP-2 — isolate a single answer's render: a throw here (a malformed
                         report, a recovered-report shape mismatch) must not white-screen the
                         conversation or kill the composer. */}
@@ -1726,7 +1824,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
                         // so this needs no new store.
                         onFollowUp={(q) => handleSend(q, undefined, { purpose: "followup" })}
                         onRegenerate={i === turns.length - 1 && turn.status !== "loading" && assistantMsg
-                          ? askAgain : undefined}
+                          ? () => askAgain(turn.question) : undefined}
                         onRunFresh={(q) => handleSend(q, "investigate", { skipCache: true })}
                         onShowSource={data => { setSourcePage(null); setSourcePanel(data); }}
                         onDeeper={(q, insightId) => sendQuestion(q, "investigate", { insightId: insightId ?? undefined, deep: true })}
@@ -1737,12 +1835,6 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
                         // place. That is what makes "never a dropped or duplicated turn" true
                         // by construction rather than by care.
                         onRetry={(q) => handleSend(q)}
-                        // CA-1 — edit-and-resend: replaces THIS user message and re-sends;
-                        // the SDK truncates the thread from here (branching, the cheap way).
-                        onEdit={(q) => void sendMessage(
-                          { text: q, messageId: userMsg.id, metadata: { mode: mode === DEEP_ANALYSIS_MODE ? DEEP_ANALYSIS_MODE : "ask" } },
-                          { body: plainBody() },
-                        )}
                       />
                     </ErrorBoundary>
                     <SheetTurnFoot turn={turn} doors={sheetDoors} asked={sheetAsked.has(i)} onPropose={proposeOnSheet} />
@@ -1824,6 +1916,7 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
 
               <div className="w-full max-w-[var(--measure-chat)] px-[var(--chat-gutter)] mx-auto space-y-2" style={{ pointerEvents: "all" }}>
                 {sheetDoors && <SheetGrounding doors={sheetDoors} />}
+                {reader}
                 <InputBox {...inputBoxProps} />
                 {quickReads}
             {!canvasId && <p className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>Always review the accuracy of responses.</p>}

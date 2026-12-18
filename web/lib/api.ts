@@ -6221,8 +6221,8 @@ export interface ClaimReviewWords {
 }
 
 export async function getEvidenceClaims(invId: string): Promise<EvidenceClaim[]> {
-  const res = await fetch(`${getApiBase()}/investigations/${invId}/evidence`);
-  if (!res.ok) return [];
+  const res = await fetch(`${getApiBase()}/investigations/${encodeURIComponent(invId)}/evidence`);
+  if (!res.ok) throw await refused(res, "Reading this run’s evidence");
   return res.json();
 }
 
@@ -12941,6 +12941,7 @@ export const DEEP_RUN_KIND = "investigation" as const;
 
 /** What the run list reads beside a page: which kind, the words searched, the workspace, how far in. */
 export interface RunListQuery {
+  runId?: string;
   kind?: "" | typeof DEEP_RUN_KIND | "chat";
   q?: string;
   workspaceId?: string;
@@ -12953,6 +12954,7 @@ export interface RunListQuery {
 export function runListParams(limit: number, o: RunListQuery = {}): string {
   const qs = new URLSearchParams({ limit: String(limit) });
   if (o.offset) qs.set("offset", String(o.offset));
+  if (o.runId) qs.set("run_id", o.runId);
   if (o.kind) qs.set("kind", o.kind);
   if (o.q?.trim()) qs.set("q", o.q.trim());
   if (o.status) qs.set("status", o.status);

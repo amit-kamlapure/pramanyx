@@ -153,6 +153,10 @@ def compile_plan(metric, connection_id, schema, graph, dialect, *, overlay, reso
     return compiled
 
 
+class MetricOntologyUnavailable(ValueError):
+    """A governed calculation cannot proceed without its scoped ontology."""
+
+
 def read_scalar(metric, connection_id, schema):
     """Use the interactive ontology compiler for structured scheduled answers."""
     from pramanyx.semantic.metric_structure import structured
@@ -171,7 +175,7 @@ def read_scalar(metric, connection_id, schema):
     except HTTPException as exc:
         raise ValueError("The metric ontology is unavailable for this schedule.") from exc
     if graph is None:
-        raise ValueError("This scheduled measure needs its ontology.")
+        raise MetricOntologyUnavailable("This measure needs an ontology for the selected data.")
 
     def resolve(ref):
         return approved_dependency(ref, connection_id, scope)

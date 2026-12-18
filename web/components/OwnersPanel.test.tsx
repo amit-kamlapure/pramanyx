@@ -26,7 +26,7 @@ describe("OwnersPanel", () => {
     expect(await screen.findByText("Ana (logistics)")).toBeTruthy();
     expect(screen.getByText("unresolved")).toBeTruthy();
     expect(screen.getAllByText("1 metric")).toHaveLength(2);
-    expect(screen.getAllByText("group:finance")).toHaveLength(2);   // the owner text and its principal badge
+    expect(screen.getByText("group:finance")).toBeTruthy();
     expect(screen.getByText("as written")).toBeTruthy();
     // The count once, at the card label's right end (CLARITY, 2026-10-12); the unresolved one is marked on its row
     // and sorted first, and Settings ▸ Organization's "Needs you" counts it.
@@ -35,6 +35,13 @@ describe("OwnersPanel", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toHaveTextContent("Ana (logistics)");
     expect(api.listOwners).toHaveBeenCalledWith("c1");
+  });
+
+  it("shows one empty message without a count or linking instructions", async () => {
+    vi.mocked(api.listOwners).mockResolvedValue({ owners: [], links: [] });
+    render(<OwnersPanel />);
+    expect(await screen.findByText("No owners assigned.")).toBeTruthy();
+    expect(screen.queryByText(/0 owners in use|Route questions/)).toBeNull();
   });
 
   it("links the typed principal, once, and reloads", async () => {

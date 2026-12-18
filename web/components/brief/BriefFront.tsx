@@ -14,18 +14,21 @@
  * A read that fails says so in its place, and a store the desk could not read is named — never an empty table that
  * reads as "nothing happened".
  */
+import { useExperience } from "@/lib/profiles";
 import { useEffect, useMemo, useState } from "react";
 
 import { Chip } from "@/components/clarity/kit";
+import { BriefTargets } from "@/components/brief/BriefTargets";
+import { byReason } from "@/components/brief/BriefRange";
 import { openDeskAction } from "@/components/brief/BriefPaper";
 import { Button } from "@/components/ui/button";
 import { ChromeStatus } from "@/components/shell/PageChrome";
 import { Freshness } from "@/components/ui/freshness";
 import {
   getBriefingDesk, measureRange,
-  type BriefingDesk, type BriefingRange, type BriefingRangeMeasure, type DeskItem, type RangeMeasuresResponse,
+  type BriefingDesk, type BriefingRange, type BriefingRangeBlock, type BriefingRangeMeasure, type DeskItem, type RangeMeasuresResponse,
 } from "@/lib/api";
-import { periodShort } from "@/lib/dashboards/figures";
+import { ownFigures, periodShort } from "@/lib/dashboards/figures";
 import { countNoun, formatCount, formatMetricValue, formatVariance, utcDayWords } from "@/lib/format";
 import { withUniqueKeys } from "@/lib/listKeys";
 
@@ -79,8 +82,26 @@ export function rankedBy(measured: BriefingRangeMeasure[], lead: BriefingRangeMe
     .map(x => x.m);
 }
 
-export type FrontPart = "alert" | "short" | "lead" | "ranked" | "desk";
-const EVERY_PART: FrontPart[] = ["alert", "short", "lead", "ranked", "desk"];
+/** A successful range read lists each approved metric, even when its measurement failed.
+ *  A missing value alone says nothing about approval or the dates the data covers. */
+function missingFigures(block: BriefingRangeBlock, live: boolean, semantic: boolean): string {
+  const range = block.covers || "this range";
+  const through = block.data_through;
+  if (block.no_data || (block.data_ended && through && through < block.start)) {
+    const date = through && !block.unmeasured.some(u => u.data_ends === through || u.reason.includes(through)) ? ` Data ended on ${through}.` : "";
+    return `No data for ${range}.${date} Choose an earlier range.`;
+  }
+  if (!block.measured.length && block.unmeasured.length && block.unmeasured.every(u => u.data_ends && u.data_ends < block.start)) {
+    return `Metric data ends before ${range}. Choose an earlier range.`;
+  }
+  if (live && !block.measured.length && !block.unmeasured.length) {
+    return `No approved metrics for ${range}.` + (semantic ? " Approve a metric in the Semantic Layer." : "");
+  }
+  return `No figures for ${range}.`;
+}
+
+export type FrontPart = "alert" | "short" | "lead" | "targets" | "ranked" | "desk";
+const EVERY_PART: FrontPart[] = ["alert", "short", "lead", "targets", "ranked", "desk"];
 export interface FrontReads {
   measures: { data: RangeMeasuresResponse | null; error?: string } | null;
   desk: { data: BriefingDesk | null; error?: string } | null;
@@ -89,31 +110,29 @@ export interface FrontReads {
 /** The front's two reads — the range's measured table and the desk — made once per range. ``off`` makes neither
  *  (a canvas, or a Briefing that is turned off). */
 export function useBriefFront(connectionId: string, range: BriefingRange, schema?: string, workspaceId?: string, off = false): FrontReads {
-  const [measures, setMeasures] = useState<{ data: RangeMeasuresResponse | null; error?: string } | null>(null);
-  const [desk, setDesk] = useState<{ data: BriefingDesk | null; error?: string } | null>(null);
-  const rangeKey = JSON.stringify(range);
+  const [measures, setMeasures] = useState<(FrontReads["measures"] & { scope: string }) | null>(null);
+  const [desk, setDesk] = useState<(FrontReads["desk"] & { scope: string }) | null>(null);
+  const scope = JSON.stringify([connectionId, schema, workspaceId, range]);
 
   useEffect(() => {
-    if (off) return;
+    if (off || !connectionId) return;
     let alive = true;
     setMeasures(null);
-    measureRange(connectionId, range, schema, workspaceId)
-      .then(d => { if (alive) setMeasures({ data: d }); })
-      .catch(e => { if (alive) setMeasures({ data: null, error: e instanceof Error ? e.message : "could not be read" }); });
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the range is read through its key
-  }, [connectionId, schema, workspaceId, rangeKey, off]);
-  useEffect(() => {
-    if (off) return;
-    let alive = true;
     setDesk(null);
+    measureRange(connectionId, range, schema, workspaceId)
+      .then(d => { if (alive) setMeasures({ scope, data: d }); })
+      .catch(e => { if (alive) setMeasures({ scope, data: null, error: e instanceof Error ? e.message : "could not be read" }); });
     getBriefingDesk(connectionId, range, schema, workspaceId)
-      .then(d => { if (alive) setDesk({ data: d }); })
-      .catch(e => { if (alive) setDesk({ data: null, error: e instanceof Error ? e.message : "could not be read" }); });
+      .then(d => { if (alive) setDesk({ scope, data: d }); })
+      .catch(e => { if (alive) setDesk({ scope, data: null, error: e instanceof Error ? e.message : "could not be read" }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the range is read through its key
-  }, [connectionId, schema, workspaceId, rangeKey, off]);
-  return { measures, desk };
+  }, [scope, off]);
+  // Never paint a previous range’s figures or verdicts while the new read starts.
+  return {
+    measures: !off && measures?.scope === scope ? measures : null,
+    desk: !off && desk?.scope === scope ? desk : null,
+  };
 }
 
 export function BriefFront({ connectionId, schema, workspaceId, range, leadMetric }: {
@@ -137,10 +156,12 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
   leadMetric?: string;
   parts?: FrontPart[];
 }) {
+  const { allows } = useExperience();
   const { measures, desk } = reads;
   const has = (p: FrontPart) => parts.includes(p);
 
-  const block = measures?.data?.period ?? null;
+  const period = measures?.data?.period;
+  const block = useMemo(() => period ? ownFigures(period) : null, [period]);
   // The range and the one before in their short words ("5–11 Oct"), the long ones on hover.
   const now = block ? periodShort(block.start, block.end, block.period) || block.covers : "";
   const before = block ? periodShort(block.previous_start, block.previous_end, block.period) || block.compared_with : "";
@@ -150,16 +171,24 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
   const waitingMore = (desk?.data?.gaps?.more ?? 0) + (desk?.data?.decide?.more ?? 0);
   const disputes = waiting.filter(w => w.kind === "disagree").length;
 
-  // In short — counted, never written: the lead's move, what was recorded, what waits. Said once both reads are in.
-  const short = measures && desk && !measures.error && !desk.error ? [
-    lead && lead.rel != null ? `${lead.name} ${formatVariance(lead.rel)} against ${before}.` : "",
-    desk.data?.trends ? `${countNoun((desk.data.trends.items.length) + desk.data.trends.more, "answer or finding", "answers and findings")} recorded in the last 30 days.` : "",
-    desk.data && (desk.data.gaps || desk.data.decide)
-      // The desk's own count for this connection, named as such (audit R11): "N things wait on a person" read as a
-      // third number for the one "Needs you" list, which counts every place and every connection.
-      ? `${countNoun(waiting.length + waitingMore, "gap or proposal", "gaps and proposals")} on this connection's desk${disputes ? `, ${countNoun(disputes, "dispute")} among them` : ""}.` : "",
-    ranked.length ? `${countNoun(ranked.filter(m => m.rel != null && Math.abs(m.rel) >= 0.1).length, "other metric")} moved 10% or more.` : "",
-  ].filter(Boolean).join(" ") : "";
+  const trends = desk?.data?.trends;
+  const unread = Object.entries(desk?.data?.unread ?? {});
+  const recorded = trends ? trends.items.length + trends.more : 0;
+  const pending = waiting.length + waitingMore;
+  const moved = ranked.filter(m => m.rel != null && Math.abs(m.rel) >= 0.1).length;
+  // A single comparison is already printed with its figure directly below.
+  const summarize = !has("lead") || moved > 0 || recorded > 0 || pending > 0;
+  const short = summarize && measures && desk && !measures.error && !desk.error ? [
+    lead && lead.rel != null ? `${lead.name} ${formatVariance(lead.rel)} vs ${before}` : "",
+    moved ? `${countNoun(moved, lead ? "other metric" : "metric")} moved 10% or more` : "",
+    recorded ? `${countNoun(recorded, "answer or finding", "answers and findings")} in the last 30 days` : "",
+    pending ? `${countNoun(pending, "gap or proposal", "gaps and proposals")} on this connection${disputes ? `, including ${countNoun(disputes, "dispute")}` : ""}` : "",
+  ].filter(Boolean).join(" · ") : "";
+  const freshness = <Freshness state={measures?.data?.from_briefing ? "cached" : "live"} at={measures?.data?.measured_at}
+    verb={measures?.data?.from_briefing ? "as the Briefing measured it," : "measured"} />;
+  const reasonsOnly = block && !block.unreachable && !block.measured.length && block.unmeasured.length > 0 && has("lead") && has("ranked");
+  const missing = (block?.unmeasured ?? []).map(u => u.data_ends && !u.reason.includes(u.data_ends)
+    ? { ...u, reason: `${u.reason} (data ends ${u.data_ends})` } : u);
 
   return (
     <div data-testid={parts === EVERY_PART ? "brief-front" : `brief-front-${parts.join("-")}`}>
@@ -172,9 +201,8 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
         <div role="status" data-testid="brief-redrawn" className="aug-fs-sm"
           style={{ background: "color-mix(in srgb, var(--amb3) 9%, transparent)",
             borderRadius: "var(--r3)", padding: "8px 12px", margin: "12px 0 0", color: "var(--t1)" }}>
-          <b style={{ fontWeight: 600 }}>Recent days are still being redrawn.</b>{" "}
-          {block.settling?.says || `${block.still_moving.join(", ") || "The data"} still changes for ${block.lag_days - 1} days after a day ends`}
-          {` — so the Briefing reads ${countNoun(block.lag_days, "day")} behind, and ${now} is the range it can stand behind.`}
+          {block.settling?.says || `${block.still_moving.join(", ") || "Data"} can change for ${countNoun(block.lag_days - 1, "day")} after each day ends.`}
+          {` · ${now} reflects a ${block.lag_days}-day lag.`}
         </div>
       )}
       {has("short") && short && (
@@ -187,14 +215,24 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
         padding: "12px 14px", margin: "12px 0 0" }}>
         {measures === null ? (
           <p className="aug-fs-sm" style={{ color: "var(--t3)", margin: 0 }}>Measuring the range…</p>
-        ) : measures.error ? (
-          <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: 0 }}>The range&apos;s figures could not be read — {measures.error}.</p>
-        ) : block?.unreachable ? (
-          <p className="aug-fs-sm" style={{ color: "var(--t2)", margin: 0 }}>The data could not be reached, so nothing was measured — {block.unreachable}.</p>
-        ) : !lead ? (
-          <p className="aug-fs-sm" style={{ color: "var(--t2)", margin: 0 }}>
-            No approved metric is measured for {block?.covers || "this range"} — approve one in the Semantic Layer and it leads here.
+        ) : measures.error || !block ? (
+          <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: 0 }}>
+            Could not read figures{measures.error ? ` — ${measures.error}` : "."}
           </p>
+        ) : block.unreachable ? (
+          <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: 0 }}>
+            Could not measure {block.covers || "this range"} — {block.unreachable}
+          </p>
+        ) : !lead ? (
+          <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+            <div style={HEAD}>
+              <strong>{missingFigures(block, measures.data?.from_briefing === false, allows("semantic"))}</strong>
+              {reasonsOnly && freshness}
+            </div>
+            {reasonsOnly && byReason(missing).map(([reason, names]) => (
+              <div key={reason} data-testid="brief-unmeasured-row">{names.join(", ")} — {reason}</div>
+            ))}
+          </div>
         ) : (
           <>
             <div className="aug-fs-chrome" style={{ color: "var(--t2)", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -217,18 +255,20 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
                 </span>
               )}
             </div>
-            <Freshness state={measures.data?.from_briefing ? "cached" : "live"} at={measures.data?.measured_at}
-              verb={measures.data?.from_briefing ? "as the Briefing measured it," : "measured"} />
+            {freshness}
           </>
         )}
       </section>}
 
+      {has("targets") && connectionId && (
+        <BriefTargets key={block?.key} block={block} connectionId={connectionId} failed={!!measures && !block} />
+      )}
+
       {/* every other figure, the largest change first */}
-      {has("ranked") && block && (ranked.length > 0 || block.unmeasured.length > 0) && (
-        <Part testid="brief-ranked" title="Changes, ranked"
-          kind={<span title={block.covers}>every approved metric for {now}, the largest change first</span>}
-          badges={<Freshness state={measures?.data?.from_briefing ? "cached" : "live"} at={measures?.data?.measured_at}
-            verb={measures?.data?.from_briefing ? "as the Briefing measured it," : "measured"} />}>
+      {has("ranked") && block && !reasonsOnly && (ranked.length > 0 || block.unmeasured.length > 0) && (
+        <Part testid="brief-ranked" title={ranked.length ? "Metric changes" : "Not measured"}
+          kind={ranked.length ? "Largest change first" : block.covers}
+          badges={!lead || !has("lead") ? freshness : undefined}>
           <table className="aug-fs-sm" style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr>
@@ -251,7 +291,7 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
                   <td style={TD}><Chip tone={STATUS[m.status]?.tone}>{STATUS[m.status]?.label ?? m.status}</Chip></td>
                 </tr>
               ))}
-              {withUniqueKeys(block.unmeasured, u => u.metric || u.name).map(([k, u]) => (
+              {withUniqueKeys(missing, u => u.metric || u.name).map(([k, u]) => (
                 <tr key={`u-${k}`} data-testid="brief-unmeasured-row">
                   <td style={{ ...TD, color: "var(--t1)" }}>{u.name}</td>
                   <td colSpan={4} style={{ ...TD, color: "var(--t3)" }}>not measured — {u.reason}</td>
@@ -269,68 +309,69 @@ export function BriefFrontView({ reads, connectionId, leadMetric, parts = EVERY_
         <p className="aug-fs-sm" style={{ color: "var(--amb4)", margin: "14px 0 0" }}>The desk could not be read — {desk.error}.</p>
       ) : desk.data && (
         <>
-          <DeskTable title="Recorded lately" sub="answers and findings from the last 30 days, newest first" testid="brief-trends"
-            items={desk.data.trends?.items ?? null} more={desk.data.trends?.more ?? 0} connectionId={connectionId}
-            empty="No answer or finding was recorded in the last 30 days." />
-          <DeskTable title="What waits on a person" sub="disputes, gaps and proposals, each with its next step" testid="brief-waiting"
-            items={desk.data.gaps === null && desk.data.decide === null ? null : waiting} more={waitingMore} connectionId={connectionId}
-            empty="Nothing waits on a person." kinds />
-          {Object.entries(desk.data.unread ?? {}).map(([store, why]) => (
+          {trends && recorded > 0 && <DeskTable title="Answers and findings" sub="Last 30 days" testid="brief-trends"
+            items={trends.items} more={trends.more} connectionId={connectionId} />}
+          {pending > 0 && <DeskTable title="Disputes, gaps and proposals" testid="brief-waiting"
+            items={waiting} more={waitingMore} connectionId={connectionId} kinds />}
+          {!recorded && !pending && trends && desk.data.gaps && desk.data.decide && !unread.length && (
+            <p className="aug-fs-sm" style={{ color: "var(--t2)", margin: "12px 0 0" }}>
+              No answers or findings in the last 30 days. No pending items.
+            </p>
+          )}
+          {!unread.length && (!trends || !desk.data.gaps || !desk.data.decide) && (
+            <p className="aug-fs-sm" style={{ color: "var(--amb4)" }}>Part of the desk could not be read.</p>
+          )}
+          {unread.map(([store, why]) => (
             <p key={store} className="aug-fs-xs" data-testid="brief-unread" style={{ color: "var(--t3)", margin: "4px 0 0" }}>
               Not read: {store} — {why}
             </p>
           ))}
-          <div style={{ margin: "6px 0 0" }}>
+          {!has("alert") && <div style={{ margin: "6px 0 0" }}>
             <Freshness state="live" at={desk.data.as_of} verb="desk read" />
-          </div>
+          </div>}
         </>
       )}
     </div>
   );
 }
 
-function DeskTable({ title, sub, items, more, connectionId, empty, testid, kinds }: {
-  title: string; sub: string; items: DeskItem[] | null; more: number; connectionId: string; empty: string; testid: string;
+function DeskTable({ title, sub, items, more, connectionId, testid, kinds }: {
+  title: string; sub?: string; items: DeskItem[]; more: number; connectionId: string; testid: string;
   /** Draw each item's kind — the queue mixes disputes, gaps and proposals. */
   kinds?: boolean;
 }) {
+  const { ready, allows } = useExperience();
   return (
     <Part testid={testid} title={title} kind={sub}>
-      {items === null ? (
-        <p className="aug-fs-sm" style={{ color: "var(--t3)", margin: 0 }}>Its store could not be read.</p>
-      ) : items.length === 0 ? (
-        <p className="aug-fs-sm" style={{ color: "var(--t3)", margin: 0 }}>{empty}</p>
-      ) : (
-        <table className="aug-fs-sm" style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead>
-            <tr>
-              <th style={TH}>{kinds ? "Issue" : "What was recorded"}</th>
-              {kinds ? <th style={TH}>Kind</th> : <th style={TH}>State</th>}
-              {!kinds && <th style={TH}>As of</th>}
-              <th style={{ ...TH, textAlign: "right" }}>{kinds ? "Next step" : ""}</th>
+      <table className="aug-fs-sm" style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr>
+            <th style={TH}>{kinds ? "Issue" : "What was recorded"}</th>
+            {kinds ? <th style={TH}>Kind</th> : <th style={TH}>State</th>}
+            {!kinds && <th style={TH}>As of</th>}
+            <th style={{ ...TH, textAlign: "right" }}>{kinds ? "Next step" : ""}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {withUniqueKeys(items, it => `${it.kind}:${it.source.ref}:${it.title}`).map(([k, it]) => (
+            <tr key={k}>
+              <td style={TD} title={it.source.label}>
+                <div style={{ color: "var(--t1)" }}>{it.title}</div>
+                {it.text && <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>{it.text}</div>}
+              </td>
+              {kinds
+                ? <td style={TD}>{KIND[it.kind] ?? it.kind.replace(/_/g, " ")}</td>
+                : <td style={TD}>{it.status ? <Chip tone={it.status === "Provisional" ? "amber" : undefined}>{it.status}</Chip> : "—"}</td>}
+              {!kinds && <td style={{ ...TD, whiteSpace: "nowrap" }}>{it.as_of || "—"}</td>}
+              <td style={{ ...TD, textAlign: "right" }}>
+                {it.action && ready && allows(it.action.kind === "inquiry" ? "record" : "semantic") && (
+                  <Button size="xs" variant="outline" onClick={() => openDeskAction(it.action!, connectionId)}>{it.action.verb}</Button>
+                )}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {withUniqueKeys(items, it => `${it.kind}:${it.source.ref}:${it.title}`).map(([k, it]) => (
-              <tr key={k}>
-                <td style={TD} title={it.source.label}>
-                  <div style={{ color: "var(--t1)" }}>{it.title}</div>
-                  {it.text && <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>{it.text}</div>}
-                </td>
-                {kinds
-                  ? <td style={TD}>{KIND[it.kind] ?? it.kind.replace(/_/g, " ")}</td>
-                  : <td style={TD}>{it.status ? <Chip tone={it.status === "Provisional" ? "amber" : undefined}>{it.status}</Chip> : "—"}</td>}
-                {!kinds && <td style={{ ...TD, whiteSpace: "nowrap" }}>{it.as_of || "—"}</td>}
-                <td style={{ ...TD, textAlign: "right" }}>
-                  {it.action && (
-                    <Button size="xs" variant="outline" onClick={() => openDeskAction(it.action!, connectionId)}>{it.action.verb}</Button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+          ))}
+        </tbody>
+      </table>
       {more > 0 && <p className="aug-fs-xs" style={{ color: "var(--t3)", margin: "4px 0 0" }}>{formatCount(more)} more on the desk, not shown here.</p>}
     </Part>
   );

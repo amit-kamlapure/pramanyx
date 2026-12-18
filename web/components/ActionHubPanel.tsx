@@ -1,5 +1,6 @@
 "use client";
 
+import { showWhenDrawn, useFromAddress } from "@/lib/addressOnce";
 import { useMe } from "@/lib/useMe";
 /**
  * Delivery (Notifications until 2026-11-25: where messages go, not a list of them) — redone to `pramanyx-v2/CLARITY.md` (2026-10-13): three figures (triggers, delivered, failed among the
@@ -105,7 +106,9 @@ function TriggerForm({
     setError("");
     setSaving(true);
     try {
-      await onSave({ name, type, url, channel: channel || undefined, project: project || undefined, issue_type: issueType || undefined });
+      // Keep masked headers only for the original destination.
+      await onSave({ name, type, url, enabled: initial?.enabled, headers: initial?.url === url ? initial.headers : undefined,
+        channel: channel || undefined, project: project || undefined, issue_type: issueType || undefined });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to save");
     } finally {
@@ -196,6 +199,12 @@ export function ActionHubPanel() {
   }, []);
 
   useEffect(() => { void reload(); }, [reload]);
+
+  useFromAddress(["newTrigger"], () => setFormFor("new"));
+  useFromAddress(["trigger"], ({ trigger }) => setFormFor(trigger));
+  useEffect(() => {
+    if (formFor && loaded && canWrite && !readFailed.triggers) showWhenDrawn('[data-testid="trigger-form"]');
+  }, [formFor, loaded, canWrite, readFailed.triggers]);
 
   const note = (id: string, n: RowNote) => setNotes(prev => ({ ...prev, [id]: n }));
 
@@ -304,6 +313,8 @@ export function ActionHubPanel() {
                 <Icon name="plus" size={12} />New trigger
               </Button>
             }>Triggers</Label>
+            {canWrite && formFor && formFor !== "new" && !readFailed.triggers && !liveIds.has(formFor) &&
+              <Empty>This trigger is no longer available.</Empty>}
             {canWrite && formFor === "new" && (
               <TriggerForm onSave={handleSave} onCancel={() => setFormFor(null)} />
             )}

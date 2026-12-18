@@ -97,7 +97,7 @@ function Overview({ entries, views, dups, label, status, onOpenCatalog, onRetryV
     <>
       <Figures testId="catalog-home-figures">
         <Figure label="Catalogs" value={formatCount(entries.length)} testId="fig-catalogs"
-          sub={<span title={f.catalogs.join(" · ")} style={ONE_LINE}>{f.catalogs.join(" · ")}</span>} />
+          sub={failed.length ? `${formatCount(failed.length)} unavailable` : undefined} />
         <Figure label="Tables" value={formatCount(f.tables)} testId="fig-tables"
           title={f.twice ? "Each table counted once: a second connection lists some of them again" : undefined}
           sub={f.twice ? <Chip tone="amber" testId="fig-tables-twice">{`+${formatCount(f.twice)} listed twice`}</Chip>
@@ -131,14 +131,14 @@ function Overview({ entries, views, dups, label, status, onOpenCatalog, onRetryV
           )),
           ...failed.map(e => (
             <NeedsRow key={`failed-${e.conn_id}`} testId="needs-unread"
-              title={`${e.name}: how far it is explored could not be read`}
+              title={`${e.name} · exploration unavailable`}
               actions={<Button size="xs" variant="ghost" onClick={() => onRetryViews(e.conn_id)}>Retry</Button>} />
           )),
         ]}
       </ToActOn>
       {status === null && (
         <div className="aug-fs-sm" data-testid="catalog-home-index-unread" style={MUTED}>
-          The search index&apos;s status could not be read, so documents that can&apos;t be searched are not said here
+          Search status unavailable. Some documents may be missing from results.
         </div>
       )}
 

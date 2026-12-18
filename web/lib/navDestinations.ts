@@ -51,7 +51,7 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
   // one kind of work. Discover is everything a person may open, by Area; Profile and Documents sit beside the Catalog.
   { id: "home", icon: "home", label: "Home", sections: [
     { id: "home",         label: "Home",      icon: "home",
-      help: "Where you start: ask a question, see what needs you, and get back to your recent work." },
+      help: "See what needs you and return to recent work." },
     { id: "intelligence", label: "Briefing",  icon: "brief", blurb: "Cross-domain synthesis",
       help: "The periodic narrative of what changed in your data, every number citing its source." },
     { id: "now",          label: "Now",       icon: "bell",
@@ -74,8 +74,8 @@ export const NAV_DESTINATIONS: readonly NavDestination[] = [
   { id: "analytics", icon: "chart", label: "Analytics", sections: [
     // Audit R9 (2026-12-09): the conversations a person had, with the ones answering now — they were reachable only from a
     // toggle inside the chat.
-    { id: "conversations", label: "Conversations", icon: "chat",
-      help: "Your conversations on this connection, the ones answering now first." },
+    { id: "conversations", label: "Answer history", icon: "chat",
+      help: "Browse this connection’s conversations and inspect runs across the workspace." },
     { id: "canvases",     label: "Data Canvas",  icon: "canvas",
       help: "A named working space over chosen tables, where questions are asked within that scope." },
     { id: "dashboards",   label: "Apps",         icon: "apps", blurb: "Your apps — the dashboards you keep watching, and custom apps written for you",

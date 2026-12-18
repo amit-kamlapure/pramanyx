@@ -128,7 +128,7 @@ export function RangeFigures({ block }: { block: BriefingRangeBlock }) {
 
 /** Unmeasured metrics grouped by why: eight north stars with no approved definition are one
  *  line, not eight (theLook, 2026-09-25). */
-function byReason(items: { name: string; reason: string }[]): [string, string[]][] {
+export function byReason(items: { name: string; reason: string }[]): [string, string[]][] {
   const out = new Map<string, string[]>();
   for (const u of items) out.set(u.reason, [...(out.get(u.reason) ?? []), u.name]);
   return [...out.entries()];

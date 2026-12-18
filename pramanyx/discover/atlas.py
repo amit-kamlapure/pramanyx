@@ -74,6 +74,9 @@ def answers(scope, items: list, *, now: Optional[datetime] = None) -> dict:
     knowledge, how many read a table placed in an Area, and how many drew on each Area."""
     from pramanyx.discover.service import OTHER
     from pramanyx.kernel.ledger import Ledger
+    tools = getattr(scope, "tools", None)
+    if tools is not None and "conversations" not in tools:
+        return {"answers": 0, "previous": 0, "governed": 0, "in_an_area": 0, "per_area": {}}
     table_area = {(i.connection_id, i.name.lower()): i.area for i in items
                   if i.kind == "table" and i.area and i.area != OTHER}
     approved_metric = {i.id for i in items if i.kind == "metric" and i.state == "approved"}
@@ -98,7 +101,7 @@ def answers(scope, items: list, *, now: Optional[datetime] = None) -> dict:
     for art_id, relation, ref, _detail in Ledger.default().lineage_of_many(
             list(conn_of), relations=["metric_used", "trusted", "given"]):
         ref = str(ref or "")
-        if relation == "trusted":
+        if relation == "trusted" and (tools is None or "memory" in tools):
             governed.add(art_id)
         elif relation == "metric_used" and f"{conn_of.get(art_id, '')}/{ref.removeprefix('metric:')}" in approved_metric:
             governed.add(art_id)
@@ -228,6 +231,39 @@ def slow_parts(scope, *, wait: bool = False) -> tuple[Optional[dict], list[str]]
     return kept[1], [f"Not read: {', '.join(kept[1]['unread'])}." ] if kept[1].get("unread") else []
 
 
+# Review rows carry titles, actions and deep links independently of the asset readers.
+# Filter the shared reading on the way out, including when the profile has changed.
+_REVIEW_TOOLS = {
+    "definition_draft": {"semantic"}, "definition_suggestion": {"semantic"},
+    "rival_meanings": {"semantic"}, "synonym": {"semantic"}, "import": {"semantic"},
+    "suggested_area": {"semantic", "catalog"}, "eval_failed": {"semantic", "evals", "memory"},
+    "finding": {"record"}, "usage": {"record", "catalog"},
+    "definition_edit": {"semantic", "memory", "record"}, "new_definition": {"semantic", "memory", "record"},
+    "framing_miss": {"semantic", "conversations"}, "verdict": {"semantic", "conversations", "record"},
+    "unhelpful": {"semantic", "conversations"}, "divergence": {"conversations"},
+    "unanswered": {"semantic", "conversations", "schedules"},
+}
+
+
+def _visible_slow(scope, slow: Optional[dict]) -> Optional[dict]:
+    tools = getattr(scope, "tools", None)
+    if slow is None or tools is None:
+        return slow
+    rows = [i for i in slow.get("review_items", []) if i.get("source") in _REVIEW_TOOLS
+            and _REVIEW_TOOLS[i["source"]] <= tools]
+    areas: dict[str, Counter] = {}
+    for row in rows:
+        for area in filter(None, (row.get("area") or "").split(",")):
+            areas.setdefault(area, Counter())[row["kind"]] += 1
+    # The kept learned totals combine claims, answers and trusted queries inseparably.
+    learned = {"record", "conversations", "memory"} <= tools
+    if learned:
+        for area, counts in slow.get("areas", {}).items():
+            areas.setdefault(area, Counter())["learned"] = counts.get("learned", 0)
+    return {**slow, "areas": areas, "review_items": rows, "review_total": len(rows),
+            "review_unplaced": sum(not i.get("area") for i in rows), "show_learned": learned}
+
+
 def _weight(i: dict) -> int:
     """A review row's weight, as the queue weighs it: how often asked, and twice each complaint."""
     return int(i.get("count") or 1) + 2 * int(i.get("complaints") or 0)
@@ -251,6 +287,7 @@ def review_in(scope, area_id: str = "") -> dict:
     the rows are as old as it (``read_at``), and a reading not landed yet is said."""
     from pramanyx.discover.service import areas_in_view, newest_first
     slow, said = slow_parts(scope)
+    slow = _visible_slow(scope, slow)
     if slow is None:
         return {"area": area_id, "items": [], "within": [], "by_source": {}, "total": 0, "set_aside": 0, "read_at": None, "said": said}
     areas = areas_in_view(scope)
@@ -304,6 +341,8 @@ def atlas(scope, *, wait: bool = False) -> dict:
     month = answers(scope, items)
     step("answers")
     slow, said = slow_parts(scope, wait=wait)
+    slow = _visible_slow(scope, slow)
+    show_learned = slow is not None and slow.get("show_learned", True)
     step("review_and_learned")
     slow_areas = (slow or {}).get("areas") or {}
 
@@ -312,7 +351,7 @@ def atlas(scope, *, wait: bool = False) -> dict:
         waits = slow_areas.get(a_id) or {}
         return {**view, "answers": int(month["per_area"].get(a_id, 0)),
                 "review": None if slow is None else {k: int(waits.get(k, 0)) for k in ("gap", "candidate", "conflict")},
-                "learned": None if slow is None else int(waits.get("learned", 0))}
+                "learned": None if not show_learned else int(waits.get("learned", 0))}
 
     shown = [row(a_id, a) for a_id, a in areas.items()
              if a_id != OTHER and (held.get(a_id) or month["per_area"].get(a_id))]
@@ -321,7 +360,7 @@ def atlas(scope, *, wait: bool = False) -> dict:
              if a_id != OTHER and not held.get(a_id) and not month["per_area"].get(a_id)]
     declared = [a for a_id, a in areas.items() if a_id != OTHER]
     suggested: list[dict] = []
-    if scope.curator:
+    if scope.curator and (getattr(scope, "tools", None) is None or scope.allows("semantic", "catalog")):
         from pramanyx.semantic.areas import still_suggested, suggested_areas
         kept_suggested = (slow or {}).get("suggested") or {}
         for conn, name in scope.connections.items():
@@ -335,7 +374,7 @@ def atlas(scope, *, wait: bool = False) -> dict:
                 from pramanyx.kernel.errors import tolerate
                 tolerate(exc, "the Atlas: a connection's suggested areas could not be read", counter="atlas.suggested")
     step("suggested")
-    most_used = [i.view() for i in by_use(items, ("opens", "uses"))[:6]]
+    most_used = [i.view(scope) for i in by_use(items, ("opens", "uses"))[:6]]
     step("most_used")
     if sum(took.values()) >= SLOW_LOAD_MS:
         _log.info("the Atlas took %d ms: %s", sum(took.values()), took)
@@ -351,7 +390,7 @@ def atlas(scope, *, wait: bool = False) -> dict:
                      "of": len(declared)},
         "most_used": most_used,
         "review": None if slow is None else {"total": slow["review_total"], "unplaced": slow["review_unplaced"]},
-        "learned": None if slow is None else {"total": slow["learned_total"], "unplaced": slow["learned_unplaced"]},
+        "learned": None if not show_learned else {"total": slow["learned_total"], "unplaced": slow["learned_unplaced"]},
         "read_at": (slow or {}).get("at"),
         "said": [*said, *use_said, *[s for k in found for s in found[k].all_said()]],
         "took_ms": took,

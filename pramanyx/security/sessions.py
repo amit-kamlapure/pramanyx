@@ -65,6 +65,8 @@ def mint(principal: Principal, *, issued_at: Optional[int] = None) -> tuple[str,
     exp = int(time.time()) + TTL_S
     _ledger().kv_put(STORE, _key(secret),
                      {"user_id": principal.user_id, "org_id": principal.org_id, "exp": exp,
+                      "profile_groups": list(principal.profile_groups),
+                      "profile_claim": os.getenv("PRAMANYX_OIDC_PROFILE_GROUPS_CLAIM", ""),
                       "issued_at": issued_at or int(time.time()), "binding": _binding()})
     return secret, exp
 
@@ -86,7 +88,9 @@ def resolve(secret: Optional[str]) -> Optional[Principal]:
     from pramanyx.identity.provisioning import allowed
     if not allowed(org, user, int(row.get("issued_at") or 0)):
         return None
-    return Principal(user_id=user, org_id=org)
+    if row.get("profile_claim", "") != os.getenv("PRAMANYX_OIDC_PROFILE_GROUPS_CLAIM", ""):
+        return None
+    return Principal(user_id=user, org_id=org, profile_groups=tuple(row.get("profile_groups") or []))
 
 
 def resolve_delegation(secret: Optional[str]) -> Optional[Principal]:

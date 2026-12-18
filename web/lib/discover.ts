@@ -247,6 +247,7 @@ export interface ReviewRow {
 /** What waits for review in an Area across the connections in view, its sub-Areas' rolled up (A5); "none" for what waits
  *  in no Area. From the Atlas's kept reading — as old as `read_at`. */
 export interface AtlasReview {
+  set_aside?: number;
   area: string;
   items: ReviewRow[];
   /** The sub-Areas rolled up into it. */

@@ -15,8 +15,17 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import asdict, dataclass, field
+from functools import cached_property
 from typing import Any, Callable, Optional
 from urllib.parse import urlencode
+
+# Keep in sync with web/lib/searchVisibility.ts. A schedule opens an Agent Ops automation.
+KIND_TOOLS = {
+    "metric": {"semantic"}, "definition": {"semantic"}, "table": {"catalog"},
+    "dashboard": {"dashboards"}, "canvas": {"canvases"}, "agent": {"agentic-ops"},
+    "schedule": {"schedules", "agentic-ops"}, "document": {"documents"},
+    "sheet": {"spreadsheets"}, "trusted_query": {"memory"}, "saved_query": {"builder"},
+}
 
 #: The kinds, in the order Discover shows them.
 KINDS = ("metric", "table", "definition", "dashboard", "canvas", "agent", "schedule", "document", "sheet",
@@ -67,8 +76,13 @@ class Item:
     backing: list[tuple[str, str, str]] = field(default_factory=list, repr=False)
     workspace_id: str = ""
 
-    def view(self) -> dict:
+    def view(self, scope: Optional[Scope] = None) -> dict:
         d = asdict(self)
+        # Keep complete SQL lineage for clearance and canvas checks, never in a
+        # response that could reveal the names of hidden catalog assets.
+        if self.kind == "metric" and scope is not None and not scope.allows("catalog"):
+            d["detail"].pop("tables", None)
+            d["detail"].pop("formula", None)
         d.pop("tables", None)
         d.pop("body", None)
         d.pop("backing", None)
@@ -104,6 +118,7 @@ class Scope:
         self.person = person
         self.connections = connections
         self.workspace_id = workspace_id
+        self.profile_workspace = workspace_id
         self.curator = curator
         #: Read across every workspace (S1, 2026-11-25): the workspaces each connection is in, by name; None in one.
         self.homes = homes
@@ -111,6 +126,26 @@ class Scope:
         self._maps: dict[str, Any] = {}
         self._guard = threading.Lock()
         self._making: dict[tuple[str, str], Any] = {}
+
+    @cached_property
+    def tools(self) -> Optional[frozenset[str]]:
+        """Resolve once, before readers fan out. Internal calls without an HTTP request
+        keep their own access rules. An empty profile grants no asset kinds."""
+        if self.request is None:
+            return None
+        from pramanyx.routers.profiles import allowed_tools
+        return frozenset(allowed_tools(self.request, self.profile_workspace or ""))
+
+    def require_any(self, *destinations: str) -> None:
+        if self.tools is not None and self.tools.isdisjoint(destinations):
+            from fastapi import HTTPException
+            raise HTTPException(403, "This view is unavailable.")
+
+    def allows(self, *tools: str) -> bool:
+        return self.tools is None or self.tools.issuperset(tools)
+
+    def visible_kinds(self, kinds: tuple = KINDS) -> tuple:
+        return tuple(k for k in kinds if k in KIND_TOOLS and self.allows(*KIND_TOOLS[k]))
 
     def _once(self, kept: dict, what: str, key: str, make: Callable[[], Any]) -> Any:
         import threading
@@ -444,7 +479,7 @@ def documents(scope: Scope) -> Found:
     one connection (a schema's documentation) stands with it, and is out of view with it; one of none is always in."""
     from pramanyx.custom_agents.context import agent_doc_ids
     from pramanyx.knowledge.access import may_read
-    from pramanyx.knowledge.indexer import about_connection
+    from pramanyx.knowledge.indexer import about_connection, is_generated
     from pramanyx.routers.knowledge import list_documents_endpoint
     found = Found()
     marks, placed = _certified("document"), _placed_tags("document")
@@ -452,6 +487,8 @@ def documents(scope: Scope) -> Found:
     for d in list_documents_endpoint():
         doc_id = str(d.get("doc_id") or "")
         if not doc_id or (allowed is not None and doc_id not in allowed):
+            continue
+        if not scope.allows("catalog") and (d.get("generated") or is_generated(doc_id)):
             continue
         # Includes uploads their owner scoped to a connection as well as older generated documents.
         conn = str(about_connection(d) or d.get("connection_id") or "")

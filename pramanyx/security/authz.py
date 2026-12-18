@@ -41,6 +41,7 @@ class Principal:
     """The authenticated caller for a request: who they are and their tenant."""
     user_id: str
     org_id: str
+    profile_groups: tuple[str, ...] = ()  # navigation audiences only, never authorization grants
 
 
 def require_identity_enabled() -> bool:

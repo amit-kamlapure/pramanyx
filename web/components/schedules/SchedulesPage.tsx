@@ -1,5 +1,6 @@
 "use client";
 
+import { DropdownMenu } from "@radix-ui/themes";
 import { useMe } from "@/lib/useMe";
 
 /**
@@ -17,14 +18,20 @@ import { useMe } from "@/lib/useMe";
  */
 import { useEffect, useMemo, useState } from "react";
 
-import { Chip, Empty, MUTED, Page, ROW, type Tone } from "@/components/clarity/kit";
+import { Chip, MUTED, Page, ROW, type Tone } from "@/components/clarity/kit";
 import { Said } from "@/components/discover/parts";
+import { askConfirm } from "@/components/ui/confirm";
+import { Input } from "@/components/ui/input";
+import { SelectField } from "@/components/ui/select";
+import { redactError } from "@/lib/notificationLog";
+import { WAITING_CHANGED_EVENT } from "@/lib/record";
+import { ScheduleHistory } from "./ScheduleHistory";
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { openInApp } from "@/lib/addressOnce";
 import { formatCount, relTime } from "@/lib/format";
-import { nextRunWords, openBriefScheduleNext, readSchedules, type ScheduleKind, type ScheduledThing, type Schedules } from "@/lib/schedules";
+import { executeSchedule, setScheduleEnabled, nextRunWords, openBriefScheduleNext, readSchedules, type ScheduleKind, type ScheduledThing, type Schedules } from "@/lib/schedules";
 
 const ORDER: ScheduleKind[] = ["monitor", "automation", "briefing", "app_subscription", "delivery_trigger"];
 const KIND_ICON: Record<ScheduleKind, IconName> = {
@@ -38,25 +45,67 @@ function edit(r: ScheduledThing) {
   openInApp(`/${r.edit}`);
 }
 
-function Row({ r, canWrite }: { r: ScheduledThing; canWrite: boolean }) {
+const DELIVERY = "/?tab=operations&layer=actions";
+const AUTOMATIONS = "/?tab=agentic-ops&layer=automations";
+
+function Row({ r, canWrite, refresh }: { r: ScheduledThing; canWrite: boolean; refresh: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const enabled = r.state === "on" || r.state === "failed";
+  const runLabel = r.kind === "monitor" ? enabled ? "Run now" : "Check only"
+    : r.kind === "automation" ? "Run now" : r.kind === "delivery_trigger" ? "Send test" : "Send now";
+  async function act(run: boolean) {
+    setBusy(true);
+    try {
+      if (run && !(await askConfirm({ title: `${runLabel} · ${r.name}?`, confirm: runLabel,
+        body: r.kind === "monitor" && !enabled ? "This checks the rule without filing alerts."
+          : `This can perform live actions and send messages. ${r.goes_to}` }))) return;
+      setNote("");
+      if (run) setNote(redactError(await executeSchedule(r)));
+      else await setScheduleEnabled(r, !enabled);
+      window.dispatchEvent(new Event(WAITING_CHANGED_EVENT));
+      refresh();
+    } catch (e) {
+      setNote(redactError(e instanceof Error ? e.message : String(e)));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const href = !canWrite && r.kind === "monitor" ? "/?tab=monitors"
+    : !canWrite && r.kind === "delivery_trigger" ? DELIVERY : `/${r.edit}`;
   const next = nextRunWords(r.next_run);
   const last = r.last_run_at ? `last ${relTime(r.last_run_at)} ago${r.last_status ? ` · ${r.last_status}` : ""}` : "";
   const line = [r.kind_words, r.connection_name, r.said, next, last].filter(Boolean).join(" · ");
-  const below = [r.goes_to && `Goes to: ${r.goes_to}`, r.origin, r.last_error && `Last error: ${r.last_error}`].filter(Boolean).join(" · ");
+  const below = [r.goes_to && `Goes to: ${r.goes_to}`, r.origin, r.last_error && `Last error: ${redactError(r.last_error)}`].filter(Boolean).join(" · ");
   return (
-    <div className="aug-discover-row" data-testid="schedule-row" data-kind={r.kind} data-state={r.state}>
-      <a href={`/${r.edit}`} title={`${r.kind_words} · ${r.name}`} onClick={(e) => { e.preventDefault(); edit(r); }}>
-        <span className="k"><Icon name={KIND_ICON[r.kind]} size={15} /></span>
-        <span className="main">
-          <span className="n aug-fs-chrome">{r.name}</span>
-          <span className="d aug-fs-sm">{line}</span>
-          {below && <span className="d aug-fs-sm" style={MUTED} title={below}>{below}</span>}
-        </span>
-        <span className="meta aug-fs-xs">
-          <Chip tone={STATE_TONE[r.state] ?? "plain"} title={r.state_words}>{r.state_words}</Chip>
-        </span>
-      </a>
-      {canWrite && <Button size="xs" variant="outline" title={r.edit_words} onClick={() => edit(r)}>{r.edit_words}</Button>}
+    <div data-testid="schedule-row" data-kind={r.kind} data-state={r.state}>
+      <div className="aug-discover-row has-citation">
+        <a href={href} title={`${r.kind_words} · ${r.name}`} onClick={(e) => { e.preventDefault(); if (canWrite) edit(r); else openInApp(href); }}>
+          <span className="k"><Icon name={KIND_ICON[r.kind]} size={15} /></span>
+          <span className="main">
+            <span className="n aug-fs-chrome">{r.name}</span>
+            <span className="d aug-fs-sm">{line}</span>
+            {below && <span className="d aug-fs-sm" style={MUTED} title={below}>{below}</span>}
+          </span>
+          <span className="meta aug-fs-xs">
+            <Chip tone={STATE_TONE[r.state] ?? "plain"} title={r.state_words}>{r.state_words}</Chip>
+          </span>
+        </a>
+        <Button size="xs" variant="secondary" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>Logs</Button>
+        {canWrite && <Button size="xs" variant="outline" disabled={busy} title={r.edit_words} aria-label={r.edit_words} onClick={() => edit(r)}>Edit</Button>}
+        {canWrite && r.state !== "ended" && <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <Button size="xs" variant="outline" disabled={busy} aria-label={`Manage ${r.name}`}>{busy ? "Working…" : "Manage"}</Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="end" size="2">
+            <DropdownMenu.Item disabled={!enabled && r.kind !== "monitor"} onSelect={() => void act(true)}>{runLabel}</DropdownMenu.Item>
+            <DropdownMenu.Item onSelect={() => void act(false)}>{enabled ? "Turn off" : r.state === "off" ? "Turn on" : "Resume"}</DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>}
+      </div>
+      {note && <div className="aug-fs-sm" role="status" style={{ padding: 8, overflowWrap: "anywhere" }}>{note}</div>}
+      {expanded && <ScheduleHistory row={r} />}
     </div>
   );
 }
@@ -72,6 +121,10 @@ function WorkspaceSchedules({ workspaceId }: { workspaceId?: string }) {
   const [failed, setFailed] = useState("");
   const [tries, setTries] = useState(0);
   const [kind, setKind] = useState<ScheduleKind | "">("");
+  const [query, setQuery] = useState("");
+  const [state, setState] = useState("");
+  const [connection, setConnection] = useState("");
+  const refresh = () => setTries(n => n + 1);
   useEffect(() => {
     let live = true;
     readSchedules(workspaceId)
@@ -79,39 +132,74 @@ function WorkspaceSchedules({ workspaceId }: { workspaceId?: string }) {
       .catch((e) => { if (live) setFailed(e instanceof Error ? e.message : String(e)); });
     return () => { live = false; };
   }, [workspaceId, tries]);
-  const rows = useMemo(() => (got ? got.items.filter((r) => !kind || r.kind === kind) : []), [got, kind]);
+  const connections = useMemo(() => new Map(got?.items.filter(r => r.connection_id)
+    .map(r => [r.connection_id, r.connection_name || r.connection_id] as const)), [got]);
+  const needle = query.trim().toLowerCase();
+  const matching = got?.items.filter(r => (!connection || r.connection_id === connection)
+    && (!state || r.state === state || (state === "on" && r.state === "failed") || (state === "paused" && r.state === "muted"))
+    && (!needle || [r.name, r.kind_words, r.connection_name, r.goes_to, r.said, r.origin, r.state_words]
+      .join(" ").toLowerCase().includes(needle))) ?? [];
 
+  const rows = matching.filter(r => !kind || r.kind === kind);
   if (failed && !got) return <Page testId="schedules"><ReadFailed what="what runs by itself" error={failed} onRetry={() => setTries((n) => n + 1)} /></Page>;
   if (!got) return <Page testId="schedules"><Loading what="what runs by itself" /></Page>;
   const total = got.items.length;
   return (
     <Page testId="schedules">
-      <p className="aug-fs-ui" data-testid="schedules-head" style={{ margin: 0, color: "var(--t2)" }}>
-        {total ? [got.on ? `${formatCount(got.on)} on` : "None enabled", got.failed ? `${formatCount(got.failed)} failed last run` : ""].filter(Boolean).join(" · ")
-          : got.not_read.length ? "Some schedules could not be loaded" : "No schedules or alerts yet"}
-      </p>
+      <div style={ROW}>
+        <p className="aug-fs-ui" data-testid="schedules-head" style={{ margin: 0, color: "var(--t2)" }}>
+          {total ? [got.on ? `${formatCount(got.on)} on` : "None enabled", got.failed ? `${formatCount(got.failed)} failed last run` : ""].filter(Boolean).join(" · ")
+            : got.not_read.length ? "Some schedules could not be loaded" : "No schedules or alerts yet"}
+        </p>
+        <div style={{ ...ROW, marginLeft: "auto" }}>
+          <Button size="xs" variant="outline" onClick={() => openInApp("/?tab=monitors")}>Open monitors</Button>
+          <Button size="xs" variant="outline" onClick={() => openInApp(DELIVERY)}>Open Delivery</Button>
+          <Button size="xs" variant="outline" onClick={() => openInApp(AUTOMATIONS)}>Agent Ops automations</Button>
+          <Button size="xs" variant="outline" onClick={refresh}>Refresh</Button>
+          {canWrite && <DropdownMenu.Root>
+            <DropdownMenu.Trigger><Button size="sm"><Icon name="plus" size={12} />Create</Button></DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end" size="2">
+              <DropdownMenu.Item onSelect={() => openInApp("/?tab=monitors&newMonitor=1")}>Monitor</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => openInApp(AUTOMATIONS)}>Automation</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => openInApp(DELIVERY + "&newTrigger=1")}>Delivery trigger</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => { openBriefScheduleNext(); openInApp("/?tab=intelligence&schedule=1"); }}>Briefing schedule</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => openInApp("/?tab=intelligence&layer=dashboards")}>App subscription</DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>}
+        </div>
+      </div>
+      {failed && <ReadFailed what="updated schedules" error={failed} onRetry={refresh} />}
       {got.not_read.length > 0 && <Said lines={[`Not read: ${got.not_read.map((k) => got.kind_words[k as ScheduleKind] ?? k).join(", ")}.`]} />}
+      {total > 0 && <div style={{ ...ROW, marginBlock: 8 }}>
+        <Input type="search" aria-label="Search schedules" placeholder="Search names, destinations or timing" value={query}
+          style={{ flex: "1 1 230px" }} onChange={e => setQuery(e.target.value)} />
+        <SelectField aria-label="Schedule status" value={state} onChange={e => setState(e.target.value)}>
+          <option value="">All states</option><option value="on">On</option><option value="failed">Failed last run</option>
+          <option value="paused">Paused</option><option value="off">Off</option><option value="ended">Ended</option>
+        </SelectField>
+        <SelectField aria-label="Schedule connection" value={connection} onChange={e => setConnection(e.target.value)}>
+          <option value="">All connections</option>
+          {Array.from(connections, ([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </SelectField>
+        {(kind || state || connection || query) && <Button size="xs" variant="ghost"
+          onClick={() => { setKind(""); setQuery(""); setState(""); setConnection(""); }}>Clear filters</Button>}
+      </div>}
       {total > 0 && <div role="tablist" aria-label="Kinds" style={{ ...ROW, gap: 4, flexWrap: "wrap" }}>
         <Button role="tab" size="xs" variant={kind === "" ? "secondary" : "ghost"} aria-selected={kind === ""} onClick={() => setKind("")}>
-          {`All ${formatCount(total)}`}
+          {`All ${formatCount(matching.length)}`}
         </Button>
-        {ORDER.map((k) => (
+        {ORDER.filter(k => got.counts[k] > 0).map((k) => (
           <Button key={k} role="tab" size="xs" variant={kind === k ? "secondary" : "ghost"} aria-selected={kind === k}
             data-testid={`schedules-kind-${k}`} onClick={() => setKind(k)}>
-            {`${got.kind_words[k]}s${got.counts[k] ? ` ${formatCount(got.counts[k])}` : ""}`}
+            {`${got.kind_words[k]}s ${formatCount(matching.filter(r => r.kind === k).length)}`}
           </Button>
         ))}
       </div>}
-      {total === 0 ? <div style={{ ...ROW, gap: 8, flexWrap: "wrap" }}>
-        {canWrite && <Button size="sm" onClick={() => openInApp("/?tab=agentic-ops&layer=automations")}>Set up an automation</Button>}
-        <Button size="sm" variant="outline" onClick={() => openInApp("/?tab=monitors")}>Open monitors</Button>
-      </div> : <section aria-label="What runs by itself">
-        {rows.length === 0
-          ? <Empty>{kind && got.not_read.includes(kind) ? "This list could not be loaded."
-            : kind === "delivery_trigger" ? <Button size="sm" variant="outline" onClick={() => openInApp("/?tab=operations&layer=actions")}>Open Delivery</Button>
-            : "No schedules match this filter."}</Empty>
-          : rows.map((r) => <Row canWrite={canWrite} key={`${r.kind}:${r.id}`} r={r} />)}
-      </section>}
+      {total === 0 ? canWrite && <div><Button size="sm" onClick={() => openInApp(AUTOMATIONS)}>Set up an automation</Button></div>
+        : <section aria-label="What runs by itself">
+          {!rows.length && <p className="aug-fs-sm" style={MUTED}>No schedules match these filters.</p>}
+          {rows.map(r => <Row canWrite={canWrite && !failed} refresh={refresh} key={`${r.kind}:${r.id}`} r={r} />)}
+        </section>}
     </Page>
   );
 }

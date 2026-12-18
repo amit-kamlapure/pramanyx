@@ -16,11 +16,14 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { focusRank } from "@/components/brief/focus";
+import { useExperience } from "@/lib/profiles";
 import { BriefingGuidePanel } from "@/components/brief/BriefingGuidePanel";
 import { BriefingOffNotice } from "@/components/brief/BriefingOff";
 import { AccountTally, BusinessLine, Info, RecordLedgers, SectionHead, Storylines } from "@/components/brief/BriefAccount";
 import { BriefFrontView, useBriefFront } from "@/components/brief/BriefFront";
 import { DecideDialog } from "@/components/brief/DecideDialog";
+import { ScorecardLink } from "@/components/brief/BriefTargets";
 import { BriefSchedule } from "@/components/brief/BriefSchedule";
 import { RangeControl, type RangeChoice } from "@/components/brief/BriefRange";
 import { EditionBlocks } from "@/components/brief/blocks/EditionBlocks";
@@ -50,7 +53,7 @@ const NO_TRAILS: Record<string, DrillStep[]> = {};
 
 const when = (iso?: string): string => (iso ? formatTimestamp(iso, "short") : "");
 
-export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnalysis }: {
+interface EditionProps {
   connectionId: string;
   schema?: string;
   workspaceId?: string;
@@ -58,7 +61,18 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
   canvasId?: string;
   /** Hand a question to deep analysis (the Data Canvas). */
   onDeepAnalysis?: (q: string) => void;
-}) {
+}
+
+export function BriefingEdition(props: EditionProps) {
+  const { ready, allows, scope } = useExperience();
+  if (!ready || !allows("intelligence") || (props.canvasId && !allows("canvases"))) return null;
+  return <ReaderEdition key={scope} {...props} />;
+}
+
+function ReaderEdition({ connectionId, schema, workspaceId, canvasId, onDeepAnalysis }: EditionProps) {
+  const { profile, allows } = useExperience();
+  const canAsk = allows("chat");
+  const canSchedule = !canvasId && allows("schedules");
   const [range, setRange] = useState<BriefingRange>({ preset: "last_week" });
   /** The reader asked for: undefined = the person's own, which the server resolves. */
   const [asked, setAsked] = useState<string | undefined>(undefined);
@@ -100,7 +114,7 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
   // On the Briefing page (not a canvas) the shell draws the masthead's rows; the title says whether an edition is written.
   const shellRows = useInShell() && !canvasId;
   usePageChrome(shellRows ? {
-    title: "The Briefing",
+    title: profile.labels.intelligence || "The Briefing",
     status: edition?.off ? { label: "Turned off" }
       : edition?.built ? { label: "Edition written", tone: "success", title: edition.generated_at ? `Written ${formatTimestamp(edition.generated_at, "short")}` : undefined }
       : edition ? { label: "Not written yet" } : undefined,
@@ -244,8 +258,29 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
   const readerTeam = (reader ?? ORGANISATION) === ORGANISATION ? "" : readerName;
   // An edition read from a server that says nothing of storylines is drawn as it always was: its blocks, in order.
   const account = !!edition?.built && !!edition.storylines;
-  const stories = useMemo(() => forReader(edition?.storylines ?? [], readerTeam), [edition, readerTeam]);
   const figures = useMemo(() => period?.measured ?? [], [period]);
+  // Adjust the reading order only. Preserve the selected reader, written claims and source ids.
+  const rank = useMemo(() => focusRank(profile.focus), [profile.focus]);
+  const stories = useMemo(() => {
+    const ordered = forReader(edition?.storylines ?? [], readerTeam);
+    if (!profile.focus.length) return ordered;
+    const byId = new Map(figures.map(f => [f.id, f]));
+    const priority = (s: EditionStoryline) => rank(s.metric, s.head, s.stage_name,
+      ...(s.figures ?? []).flatMap(id => [byId.get(id)?.metric, byId.get(id)?.label]));
+    return ordered.sort((a, b) => priority(a) - priority(b));
+  }, [edition, readerTeam, figures, profile.focus, rank]);
+  const leadMetric = useMemo(() => {
+    const guideLead = guide?.guide?.checks?.[0]?.metric;
+    const measured = front.measures?.data?.period?.measured ?? [];
+    let best = profile.focus.length;
+    let lead = guideLead;
+    for (const m of measured) {
+      if (m.anchored || m.current == null) continue;
+      const priority = rank(m.metric, m.name);
+      if (priority < best) { best = priority; lead = m.metric; }
+    }
+    return lead;
+  }, [guide, front.measures, profile.focus, rank]);
   const held = useMemo(() => new Set(stories.flatMap(s => s.blocks)), [stories]);
   const shownStory = openStory ?? stories[0]?.id ?? "";
   const pickStage = (id: string) => {
@@ -284,7 +319,7 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
     return { kind: "edition", connectionId, noun: ["part", "parts"], period: editionKey, covers: period?.covers ?? "",
              schema: schema ?? null };
   }, [editionKey, about, connectionId, schema, period?.covers]);
-  useOnPage(subject);
+  useOnPage(canAsk ? subject : null);
 
   const onDecide = useCallback((action: string, block: EditionBlock) => {
     if (action === "not_now") { setHidden(h => new Set(h).add(block.id)); return; }
@@ -304,7 +339,7 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
       onCite={onCite} onDrill={(card, b, c, sg) => void onDrill(card, b, c, sg)} onDrillBack={onDrillBack}
       onDecide={onDecide} drilling={drilling} trails={drilled}
       teams={teams} given={edition.given} onGive={(b, g) => void onGive(b, g)} giving={giving}
-      onAsk={period ? onAsk : undefined} asking={about?.id ?? ""}
+      onAsk={canAsk && period ? onAsk : undefined} asking={about?.id ?? ""}
       shared={{ controls, setControl: (id, v) => setControls(c => ({ ...c, [id]: v })), all: blocks }} />
   );
   const rangeControl = (
@@ -312,22 +347,22 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
       onChange={c => { if (c.preset !== "standing") setRange(c as BriefingRange); }} />
   );
   const readingAs = <Segmented label="Reading as" value={reader ?? ORGANISATION} onChange={chooseReader} options={readerOptions(groups)} />;
-  // The page's one primary, in the title row as the mockup puts it — the same act the edition's own button below does,
-  // its cost said on it: drafting the guide (one model call), or writing the edition (model calls, about a minute).
+  // The shell owns the primary action. Standalone editions show it beside the explanation.
   const writeDoor = edition?.off || loading ? null : !hasGuide && guide ? (
     <Button size="sm" data-testid="title-draft-guide" disabled={!!busy} onClick={() => void draft()}
       title="Draft the guide from what the Explorer learned — one model call">
       {busy === "draft" ? "Drafting…" : "Draft the guide · 1 model call"}
     </Button>
-  ) : hasGuide ? (
+  ) : hasGuide || (edition && !edition.built && error) ? (
     <Button size="sm" data-testid="title-write" disabled={!!busy} onClick={() => void write()}
-      title="Measure the guide's checks, read what the platform knows, look into what moved (at most 8 queries of its own) and compose the page — model calls, about a minute">
-      {busy === "write" ? "Looking into it and writing…" : `${edition?.built ? "Write it again" : writeLabel(periodWord, custom)} · uses the model`}
+      title="Measure the checks and investigate changes with up to 8 queries. Uses the model for about a minute.">
+      {busy === "write" ? "Writing…" : `${edition?.built ? "Write it again" : writeLabel(periodWord, custom)} · uses the model`}
     </Button>
   ) : null;
   const mastheadDoors = (
     <>
-      {!canvasId && <Button size="sm" variant="ghost" onClick={() => setSchedule(!schedule)}>{schedule ? "Close schedule" : "Schedule"}</Button>}
+      {!canvasId && edition?.off && <ScorecardLink connectionId={connectionId} />}
+      {canSchedule && <Button size="sm" variant="ghost" onClick={() => setSchedule(!schedule)}>{schedule ? "Close schedule" : "Schedule"}</Button>}
       {!side && <Button size="sm" variant="ghost" onClick={() => setSide("sources")}>Sources &amp; guide</Button>}
       {shellRows && writeDoor}
     </>
@@ -351,11 +386,9 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
                 <div className="aug-toolbar-scope"><span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Reading as</span>{readingAs}</div>
               </ChromeToolbar>
               <ChromeActions>{mastheadDoors}</ChromeActions>
-              <ChromeStatus>
-                <span>{edition?.off ? "Turned off" : edition?.built
-                  ? `Edition written ${edition.generated_at ? utcDayWords(edition.generated_at, true) : ""}`.trim()
-                  : edition ? `No edition written for ${period?.covers ?? "this range"}` : "Reading the edition…"}</span>
-              </ChromeStatus>
+              {edition?.built && edition.generated_at && (
+                <ChromeStatus><span>Written {utcDayWords(edition.generated_at, true)}</span></ChromeStatus>
+              )}
             </>
           ) : (
             <>
@@ -373,19 +406,24 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
               </div>
             </>
           )}
-          {schedule && <BriefSchedule connId={connectionId} />}
+          {canSchedule && schedule && <BriefSchedule connId={connectionId} />}
+          {!edition?.off && (profile.perspective || profile.focus.length > 0) && (
+            <div className="aug-fs-sm" style={{ color: "var(--t2)", marginBottom: 8, overflowWrap: "anywhere" }}>
+              <strong>{profile.perspective || "Your focus"}</strong>
+              {profile.focus.length > 0 && ` · ${profile.focus.join(" · ")}`}
+            </div>
+          )}
           {edition?.built && period && (
             <p className="aug-fs-xs" data-testid="edition-dateline" style={{ color: "var(--t3)", margin: "0 0 4px" }}>
               Written for <b style={{ color: "var(--t2)", fontWeight: 500 }}>{readerName}</b>, against {period.compared_with}.
-              {edition.guide?.state === "draft" ? " From a draft guide no person has published." : ""}{" "}
+              {edition.guide?.state === "draft" ? " Based on an unpublished guide." : ""}{" "}
               <Info>{`What changed in ${period.covers}. Every underlined number opens where it came from.`}</Info>
             </p>
           )}
           {edition?.built && period && edition.lag_now !== undefined && edition.lag_now !== period.lag_days && (
             <p className="aug-fs-xs" data-testid="edition-lag-moved" style={{ color: "var(--amb4)", margin: "0 0 4px" }}>
-              Written when this data was read {countNoun(period.lag_days, "day")} behind; it is now read{" "}
-              {countNoun(edition.lag_now, "day")} behind, so a figure marked provisional may have changed since. Write it again to read
-              them as they stand.
+              Data lag changed from {countNoun(period.lag_days, "day")} to {countNoun(edition.lag_now, "day")} since writing.
+              Write it again to refresh provisional figures.
             </p>
           )}
           {edition?.canvas && (
@@ -405,10 +443,10 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
           {/* The front: the lead figure, then the evidence ranked — then the written edition, as it was. Not in a canvas: the
               desk and the measured table are the connection's, and a canvas's edition reads only its own tables. */}
           {!canvasId && !edition?.off && (
-            <BriefFrontView reads={front} connectionId={connectionId} leadMetric={guide?.guide?.checks?.[0]?.metric}
-              parts={account ? ["alert"] : undefined} />
+            <BriefFrontView reads={front} connectionId={connectionId} leadMetric={leadMetric}
+              parts={account ? ["alert", "targets"] : undefined} />
           )}
-          {!canvasId && !edition?.off && !account && (
+          {!canvasId && edition?.built && !edition.off && !account && (
             <h2 className="aug-fs-ui" data-testid="edition-heading" style={{ margin: "22px 0 4px", color: "var(--t1)", fontWeight: 600 }}>
               The edition
             </h2>
@@ -416,18 +454,20 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
           {error && <p className="aug-fs-sm" style={{ color: "var(--amb4)" }}>{error}</p>}
           {edition?.off ? <BriefingOffNotice off={edition.off} connectionId={connectionId} />
           : loading ? <p className="aug-fs-sm" style={{ color: "var(--t3)", padding: "22px 0" }}>Reading the edition…</p>
+          : !edition && error ? null
           : !hasGuide && guide ? (
-            <section data-testid="edition-no-guide" style={{ padding: "26px 0" }}>
-              <h2 className="aug-fs-display" style={{ margin: "0 0 8px", color: "var(--t1)" }}>This dataset has no Briefing guide yet</h2>
-              <p className="aug-fs-sm" style={{ margin: "0 0 12px" }}>
-                The guide says how this dataset&apos;s Briefing is written — what matters here, what counts as news, who reads
-                it. The Explorer drafts it at the end of an exploration; draft it now from what was learned (one model call).
+            <section data-testid="edition-no-guide" style={{ padding: "16px 0" }}>
+              <h2 className="aug-fs-ui" style={{ margin: "0 0 4px", color: "var(--t1)" }}>No Briefing guide yet</h2>
+              <p className="aug-fs-sm" style={{ margin: "0 0 8px", color: "var(--t2)" }}>
+                A guide sets priorities and readers for each edition.
               </p>
-              <Button disabled={!!busy} onClick={() => void draft()}>{busy === "draft" ? "Drafting…" : "Draft the guide"}</Button>
+              {!shellRows && writeDoor}
             </section>
           ) : !edition?.built ? (
-            <section data-testid="edition-unwritten" style={{ padding: "26px 0" }}>
-              <h2 className="aug-fs-display" style={{ margin: "0 0 8px", color: "var(--t1)" }}>Not written yet for {readerName}</h2>
+            <section data-testid="edition-unwritten" style={{ padding: "16px 0" }}>
+              <h2 className="aug-fs-ui" style={{ margin: "0 0 4px", color: "var(--t1)" }}>
+                {shellRows ? "Edition" : "Not written yet"} for {readerName}
+              </h2>
               {ownCanvas && (
                 <>
                   <p className="aug-fs-sm" style={{ margin: "0 0 10px" }}>
@@ -441,11 +481,12 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
                 </>
               )}
               <p className="aug-fs-sm" style={{ margin: "0 0 12px" }}>
-                Writing measures {ownCanvas ? `the ${ownCanvas.checks_inside.length}` : `the guide's ${guide?.guide?.checks.length ?? 0}`} checks
-                for {period?.covers ?? "this range"} and composes the page for {readerName}{ownCanvas ? ", on these tables only" : ""}. About a minute.{" "}
-                <Info>{`The model reads what the platform already knows — its deep analyses, the explorer's findings, the decisions in the record and what people said in Slack, by email and in documents — looks into what moved (at most 8 queries of its own${ownCanvas ? ", on these tables only" : ""}), may start one deep analysis on the move nothing explains yet, and composes the page. Every number it writes is checked against its source.`}</Info>
+                This edition will use {ownCanvas ? countNoun(ownCanvas.checks_inside.length, "check")
+                  : guide?.guide ? countNoun(guide.guide.checks.length, "check") : "the guide's checks"} for {period?.covers ?? "this range"}
+                {ownCanvas ? " on these tables only" : ""}. About a minute.{" "}
+                <Info>{`The model reviews analyses, Explorer findings, decisions, Slack, email and documents. It can run up to 8 queries${ownCanvas ? " on these tables only" : ""} and start one deep analysis of an unexplained change. Every number is checked against its source.`}</Info>
               </p>
-              <Button disabled={!!busy} onClick={() => void write()}>{busy === "write" ? "Looking into it and writing…" : writeLabel(periodWord, custom)}</Button>
+              {!shellRows && writeDoor}
             </section>
           ) : (
             <>
@@ -454,7 +495,7 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
                   This edition was drawn by code from what was measured: {edition.drawn_by_code}.
                 </p>
               )}
-{!account ? draw(blocks) : (
+              {!account ? draw(blocks) : (
                 <>
                   {/* the opening: the edition's own lead, then what the storylines below amount to */}
                   {draw(blocks.filter(b => b.type === "lead"))}
@@ -463,14 +504,14 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
                   <SectionHead title="The business"
                     info={lineView === "stages"
                       ? "Every measured figure, on the part of the business it reads on. The band is its usual range and the mark is this range: filled when the platform calls the move, a ring when it reads outside but is not called or is still provisional. Green is the better way, amber the worse. Pick a part to open its storyline."
-                      : "Every approved metric for the range, the largest change first."}
+                      : "Measured figures by size of change, with reasons for missing values."}
                     right={!canvasId && (
                       <Segmented label="The business as" value={lineView} onChange={v => setLineView(v as "stages" | "table")}
                         options={[{ value: "stages", label: "By part" }, { value: "table", label: "Measured table" }]} />
                     )} />
                   {lineView === "stages" || canvasId
                     ? <BusinessLine stages={edition.stages ?? []} figures={figures} chosen={stage} onChoose={pickStage} />
-                    : <BriefFrontView reads={front} connectionId={connectionId} leadMetric={guide?.guide?.checks?.[0]?.metric}
+                    : <BriefFrontView reads={front} connectionId={connectionId} leadMetric={leadMetric}
                         parts={["short", "lead", "ranked"]} />}
 
                   <SectionHead title="Storylines"
@@ -501,7 +542,7 @@ export function BriefingEdition({ connectionId, schema, workspaceId, canvasId, o
                   {notRead.map((n, i) => <div key={`n-${i}`}>Not read: {n.label} — {n.reason}</div>)}
                 </section>
               )}
-              {period && (
+              {canAsk && period && (
                 <div data-testid="edition-ask" style={{ marginTop: 22 }}>
                   <Button size="sm" variant="secondary" onClick={() => openAskPanelOn(connectionId)}
                     title="Asked in the Ask panel, beside this page: it reads this edition, and goes in depth when a question needs it">

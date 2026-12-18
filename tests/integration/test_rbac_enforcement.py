@@ -34,7 +34,10 @@ def _h(org: str, user: str = "u1") -> dict:
 
 def test_role_catalogue(client):
     roles = {x["name"]: x for x in client.get("/rbac/roles", headers=_h("rbacp3-cat")).json()}
-    assert set(roles) == {"owner", "analyst", "viewer"}
+    assert set(roles) == {"owner", "analyst", "viewer", "profile_admin"}
+    assert set(roles["profile_admin"]["permissions"]) == {"resource.read", "admin.manage_profiles"}
+    assert "admin.manage_profiles" in roles["owner"]["permissions"]
+    assert "admin.manage_profiles" not in roles["analyst"]["permissions"]
     assert roles["viewer"]["permissions"] == ["resource.read"]
     assert "admin.manage_roles" in roles["owner"]["permissions"]
     assert "admin.manage_roles" not in roles["analyst"]["permissions"]

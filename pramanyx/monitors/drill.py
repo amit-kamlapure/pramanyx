@@ -22,7 +22,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from pramanyx.monitors.models import Monitor
+from pramanyx.monitors.models import Monitor, MonitorAlert
 
 #: The quiet run-in before the outlier, and how far the outlier stands from it.
 QUIET_DAYS = 30
@@ -114,7 +114,7 @@ def drill_monitor(monitor: Monitor, *, deliver: bool = True, today: Optional[dat
                   settle_days: Optional[int] = None) -> Drill:
     """Run the monitor on the synthetic series and, when asked, deliver the alert it
     produced through its real channel with the drill prefix. Records the result."""
-    from pramanyx.monitors.runner import run_monitor
+    from pramanyx.monitors.runner import run_monitor, synthetic_history
     if settle_days is None:
         try:
             from pramanyx.settling import learned_lag_days
@@ -123,8 +123,18 @@ def drill_monitor(monitor: Monitor, *, deliver: bool = True, today: Optional[dat
             settle_days = 1
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     db = DrillConnection(monitor, today=today, settle_days=settle_days)
-    alert = run_monitor(monitor, db, suppress=False)
-    if alert is None or alert.severity == "info":
+    history = [
+        MonitorAlert(monitor_id=monitor.id, alert_on=monitor.alert_on, severity="info",
+                     triggered_at=f"{day}T00:00:00+00:00", current_value=value)
+        for day, value in reversed(db.series[:-1])
+    ]
+    with synthetic_history(history):
+        alert = run_monitor(monitor, db, suppress=False)
+    # Any change uses info for both the first reading and a real difference.
+    changed = (alert is not None and alert.alert_on == "any_change"
+               and alert.previous_value is not None and alert.current_value is not None
+               and alert.previous_value != alert.current_value)
+    if alert is None or (alert.severity == "info" and not changed):
         drill = Drill(monitor.id, now, fired=False, delivered=None,
                       detail=(f"the rule did not fire on a synthetic {OUTLIER_SIGMAS:g}σ outlier"
                               + (f" ({alert.message})" if alert is not None else "")),

@@ -15,7 +15,7 @@
  * themselves (industries, the playbook, the agent policy, the organisation's own keys). The owners' list is its own
  * panel under this one (`OwnersPanel`); a link there is announced, and the figure and "Owners to link" follow it.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   getCapabilities,
   getEffectiveSettings,
@@ -35,7 +35,7 @@ import {
 import { setOrgSettingsCache } from "@/lib/orgSettings";
 import { CHART_PALETTE_NAMES, chartPaletteLabel } from "@/lib/chartPalettes";
 import { compactNumber, formatCount, utcDayWords } from "@/lib/format";
-import { Card, Chip, Figure, Figures, NeedsRow, ONE_LINE, ROW, ToActOn } from "@/components/clarity/kit";
+import { Card, Chip, Figure, Figures, NeedsRow, ONE_LINE, ROW, RULE, ToActOn } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { OrgByokSection } from "@/components/OrgByokSection";
 import { AgentPolicySection } from "@/components/AgentPolicySection";
@@ -59,8 +59,8 @@ const EMPTY: OrgSettings = {
 
 /** The base map choices (`orgsettings/base_map.py`), as a person reads them. */
 const BASE_MAPS: Record<string, string> = {
-  "": "None — shapes on a blank ground",
-  openfreemap: "OpenFreeMap's public map",
+  "": "None (blank background)",
+  openfreemap: "OpenFreeMap",
   own: "Your own tile server",
 };
 
@@ -92,27 +92,25 @@ const FIELD_WORDS: Partial<Record<keyof OrgSettings, string>> = {
   fiscal_year_start_month: "Fiscal year starts", chart_palette: "Chart palette", chat_first_home: "Open on the conversation",
   priorities: "Priorities", instructions: "Instructions for every answer", exploration_monthly_tokens: "Exploration budget",
   briefing_metric_cap: "Headline metrics per Briefing", base_map: "Base map", base_map_url: "Tile server URL",
-  share_aggregates: "Allow exporting summary statistics", outside_row_model: "Send row text to an outside model",
-  reason_to_read_runs: "Ask for a reason before reading a run", scheduled_model_work: "Model work on its own schedule",
-  read_query_history: "Read each warehouse's query history", copy_rows_across_sources: "Copy rows for cross-source joins",
-  coworker_models: "The coworker's models through Pramanyx", web_search: "Let the coworker search the web",
-  train_own_model: "Train the organisation's own models", coworker_memory_hindsight: "Coworker memory in Hindsight",
+  share_aggregates: "Export summary statistics", outside_row_model: "Send row text to an external model",
+  reason_to_read_runs: "Require a reason for run access", scheduled_model_work: "Schedule model runs",
+  read_query_history: "Read warehouse query history", copy_rows_across_sources: "Copy rows for cross-source joins",
+  coworker_models: "Use organization models for the coworker", web_search: "Let the coworker search the web",
+  train_own_model: "Train local models in AI Factory", coworker_memory_hindsight: "Store coworker memories in Hindsight (trial)",
 };
 const fieldWords = (k: string) => FIELD_WORDS[k as keyof OrgSettings] ?? k.replace(/_/g, " ");
 const valueWords = (v: unknown) => v === null || v === undefined || v === "" ? "nothing (not set)"
   : typeof v === "boolean" ? (v ? "on" : "off") : typeof v === "object" ? "a different list" : String(v);
 
-/** What is in force for one choice and why, in a sentence (audit R11): "On — set by the former variable … in this
- *  install's environment; choose here to decide" · "Off — not chosen" · "On — chosen by … on …". */
+/** The selector shows the setting. Add its source when there is more to explain. */
 export function allowSaid(st: OrgAllowState | undefined): string {
-  if (!st) return "Reading what is in force…";
-  const on = st.allowed ? "On" : "Off";
+  if (!st) return "Checking status…";
   if (st.source === "environment" || (!st.set && st.allowed)) {
-    return `On — set by the former variable ${st.variable || "of the flag it replaced"} in this install's environment; choose here to decide.`;
+    return `Enabled by ${st.variable || "the server environment"}. Choose Off to override.`;
   }
-  if (!st.set) return "Off — not chosen.";
-  if (st.chosen_by) return `${on} — chosen by ${st.chosen_by}${st.chosen_at ? ` on ${utcDayWords(st.chosen_at)}` : ""}.`;
-  return `${on} — chosen here (who and when were not kept before 10 Dec 2026).`;
+  if (!st.set) return "";
+  if (st.chosen_by) return `Set by ${st.chosen_by}${st.chosen_at ? ` on ${utcDayWords(st.chosen_at)}` : ""}.`;
+  return "Saved before 10 Dec 2026. Editor and date unavailable.";
 }
 
 export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?: string; workspaceName?: string }) {
@@ -246,7 +244,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
       <SelectField value={String(s[k] ?? "")} onChange={onChange(k)} aria-label={label} style={{ cursor: "pointer" }}>
         {opts.map((o) => (
           <option key={String(o)} value={String(o)}>
-            {render ? render(o) : (o === "" ? (scope === "workspace" ? "(inherit)" : "(none)") : String(o))}
+            {render ? render(o) : (o === "" ? (scope === "workspace" ? "Inherit" : "Not set") : String(o))}
           </option>
         ))}
       </SelectField>
@@ -270,55 +268,59 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
   );
 
   // ROADMAP §3.65 — the choices an organisation makes about what Pramanyx may do; everything else is the platform's.
-  const ALLOWS: { k: OrgAllowSetting; label: string; hint: string }[] = [
-    { k: "share_aggregates", label: "Allow exporting this install's summary statistics",
-      hint: "How often packs' claims held here, as counts and rates. Nothing sends them anywhere: a person can export them from this install to pass on. Names, ids and values are never in it." },
-    { k: "outside_row_model", label: "Send row text to an outside, cheaper model",
-      hint: "TypeSafe's Jev judges text rows before your own strong model. Row text leaves this install." },
-    { k: "reason_to_read_runs", label: "Ask for a reason before anyone reads a run's details",
-      hint: "The reason is kept with who read it. Exporting the ledger asks too." },
-    { k: "scheduled_model_work", label: "Let Pramanyx run model work on its own schedule",
-      hint: "Nightly runs of each custom agent's checked questions, and re-tests after reviews, within the Spend budget." },
-    { k: "read_query_history", label: "Read each warehouse's own query history",
-      hint: "The SQL people ran there, mined for joins, filters and formulas to propose. Statement text is read, never rows; nothing reaches a prompt until a person confirms it." },
-    { k: "copy_rows_across_sources", label: "Copy a source's rows into the federation engine for cross-source joins",
-      hint: "Only where a source cannot be read in place (an upload, an API mirror, a bucket). Rows leave their source for the session; the answer's door trail says so." },
-    { k: "coworker_models", label: "Let the coworker ask its models through Pramanyx",
-      hint: "The coworker's model calls are made with your organisation's models and keys. A conversation there, and the answers in it, go to that provider. Each call is recorded and counts against the usage caps." },
-    { k: "web_search", label: "Let the coworker search the web for outside context",
-      hint: "Holidays, news, an announcement: cited, and never used as a figure about your business. The words searched go to the search provider." },
-    { k: "train_own_model", label: "Let the AI Factory train the organisation's own models",
-      hint: "Approved metrics, the glossary, published Definitions and confirmed findings become a model of your own, trained on this install's hardware. Nothing leaves the install; the model answers only people who may see every connection it learned from." },
-    { k: "coworker_memory_hindsight", label: "Keep what each person asks the coworker to remember in Hindsight (a trial)",
-      hint: `What a person asks to be remembered is sent to the Hindsight service at ${s.hindsight_url || "http://127.0.0.1:8888"} and to the model it extracts facts with, and is kept there instead of in Pramanyx — one bank per person. Metrics, corrections, meanings and the ontology never go there. Memories kept before stay in Pramanyx, unread while this is on.` },
+  const ALLOWS: { k: OrgAllowSetting; hint: ReactNode }[] = [
+    { k: "share_aggregates",
+      hint: "Manual exports show how often pack claims held. Only counts and rates are included. Names, IDs and values stay here." },
+    { k: "outside_row_model",
+      hint: "Row text leaves this installation for TypeSafe’s lower-cost Jev model before your primary model reviews it." },
+    { k: "reason_to_read_runs",
+      hint: "Records who viewed run details or exported the ledger and why." },
+    { k: "scheduled_model_work",
+      hint: "Runs custom agents’ checked questions nightly and retests after reviews. Spend limits apply." },
+    { k: "read_query_history",
+      hint: "Reads SQL only, never rows. Suggested joins, filters and formulas enter prompts only after human confirmation." },
+    { k: "copy_rows_across_sources",
+      hint: "If a source can’t be read in place, rows leave it for the session. The answer’s trail records the copy to the federation engine." },
+    { k: "coworker_models",
+      hint: "The coworker uses your organization’s keys and sends conversations and answers to your provider. Each call is logged and counts toward usage caps." },
+    { k: "web_search",
+      hint: "The search provider receives search terms. Results provide cited context only, never business figures." },
+    { k: "train_own_model",
+      hint: "Training runs here on approved metrics, the glossary, published Definitions and confirmed findings. No data leaves. Users need access to all training connections." },
+    { k: "coworker_memory_hindsight",
+      hint: <>
+        Requested memories go to Hindsight ({s.hindsight_url || "http://127.0.0.1:8888"}) and its extraction model.
+        Hindsight stores them separately for each person.
+        <span style={{ display: "block" }}>
+          Metrics, corrections, meanings and ontology stay here. Earlier memories stay in Pramanyx, unread while enabled.
+        </span>
+      </> },
   ];
-  // Each choice says what is in force and why, and can go back to the install's default (audit R11): "Not chosen"
-  // stores nothing, so the former flag's variable answers again — never an explicit Off that looked like the default.
-  const allowField = ({ k, label, hint }: { k: OrgAllowSetting; label: string; hint: string }) => {
+  const allowField = ({ k, hint }: typeof ALLOWS[number], index: number) => {
+    const label = fieldWords(k);
     const chosen = s[k] ?? null;
     const st = allows?.[k];
     const unsaved = norm(chosen) !== norm(loaded[k]);
     const value = chosen === null ? "" : chosen ? "on" : "off";
     const envOn = st && !st.set && st.allowed;
-    const said = unsaved
-      ? `${chosen === null ? `Not chosen — the install's default${envOn ? `, On through ${st?.variable}` : ", Off"}` : chosen ? "On" : "Off"} once you save.`
-      : allowSaid(st);
+    const defaultLabel = st && !st.set ? (envOn ? "Default (on)" : "Default (off)") : "Default";
+    const said = unsaved ? (chosen === null ? "Restores the installation default on save." : "Unsaved") : allowSaid(st);
     return (
       <div key={k} data-testid={`org-allows-${k}`} data-on={st ? String(unsaved ? (chosen ?? !!envOn) : st.allowed) : undefined}
-        data-source={st?.source} style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-        <span style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
-          <span className="aug-fs-chrome" style={{ color: "var(--t1)" }}>{label}</span>
-          <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>{hint}</span>
-          <span className="aug-fs-sm" data-testid={`org-allows-${k}-state`}
-            style={{ color: envOn && !unsaved ? "var(--amb4)" : "var(--t2)" }}>{said}</span>
+        data-source={st?.source} style={{ ...ROW, ...(index ? RULE : {}), gap: 12, padding: "10px 0" }}>
+        <span style={{ display: "flex", flexDirection: "column", gap: 3, flex: "1 1 320px", minWidth: 0, overflowWrap: "anywhere" }}>
+          <span className="aug-fs-chrome" style={{ color: "var(--t1)", fontWeight: 500 }}>{label}</span>
+          <span className="aug-fs-sm" id={`org-hint-${k}`} style={{ color: "var(--t2)", lineHeight: 1.5 }}>{hint}</span>
+          {said && <span className="aug-fs-sm" data-testid={`org-allows-${k}-state`}
+            style={{ color: unsaved || envOn ? "var(--amb4)" : "var(--t3)" }}>{said}</span>}
         </span>
-        <SelectField value={value} aria-label={label} style={{ cursor: "pointer", minWidth: 150 }}
+        <SelectField value={value} aria-label={label} aria-describedby={`org-hint-${k}`} style={{ cursor: "pointer", width: 150 }}
           onChange={(e) => {
             const v = e.target.value;
             setSaved(false);
             setS((prev) => ({ ...prev, [k]: v === "" ? null : v === "on" }));
           }}>
-          <option value="">{envOn ? "Not chosen (On via env)" : "Not chosen (Off)"}</option>
+          <option value="">{defaultLabel}</option>
           <option value="on">On</option>
           <option value="off">Off</option>
         </SelectField>
@@ -343,26 +345,21 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
     <Stack testId="org-settings">
       <Figures testId="org-figures">
         <Figure label="Industries" testId="fig-industries"
-          value={!industries ? "—" : !industries.shipped.length ? "None" : kept === null ? "Every" : `${kept.length} of ${industries.shipped.length}`}
-          sub={!industries ? "not read"
-            : !industries.shipped.length ? "no industry package ships"
-            : kept === null ? "each connection's, detected from its data"
+          value={!industries ? "—" : !industries.shipped.length ? "None" : kept === null ? "All" : kept.length ? `${kept.length} of ${industries.shipped.length}` : "None"}
+          sub={!industries ? undefined
+            : !industries.shipped.length ? "No packages installed"
+            : kept === null ? "Detected per connection"
             : kept.length ? <span style={ONE_LINE} title={kept.map(shippedName).join(", ")}>{kept.map(shippedName).join(" · ")}</span>
-            : "none — shared knowledge only"} />
-        <Figure label="Priorities" testId="fig-priorities" value={formatCount(priorities.length)}
-          sub={priorities.length
-            ? <span style={ONE_LINE} title={priorities.map(p => p.metric).join(", ")}>{priorities.map(p => p.metric).join(" · ")}</span>
-            : "none set this quarter"} />
-        <Figure label="Owners reachable" testId="fig-owners" tone={unresolved.length ? "amber" : undefined}
-          value={owners === null ? "—" : `${reachable} of ${owners.length}`}
-          sub={ownersFailed && owners === null ? "could not be read"
-            : owners === null ? "reading…"
-            : unresolved.length ? `${unresolved.length} unresolved`
-            : owners.length ? "every owner reachable" : "no declaration names an owner"} />
-        <Figure label="Exploration budget" testId="fig-budget"
-          value={savedBudget > 0 ? compactNumber(savedBudget) : "None"}
+            : "Shared knowledge only"} />
+        <Figure label="Quarterly priorities" testId="fig-priorities" value={priorities.length ? formatCount(priorities.length) : "None"}
+          sub={priorities.length > 0 && <span style={ONE_LINE} title={priorities.map(p => p.metric).join(", ")}>{priorities.map(p => p.metric).join(" · ")}</span>} />
+        <Figure label={owners?.length === 0 ? "Owners" : "Owners reachable"} testId="fig-owners" tone={unresolved.length ? "amber" : undefined}
+          value={owners === null ? "—" : owners.length ? `${reachable} of ${owners.length}` : "None"}
+          sub={ownersFailed ? "Could not load owners" : owners === null ? "Loading…" : undefined} />
+        <Figure label="Monthly exploration budget" testId="fig-budget"
+          value={savedBudget > 0 ? compactNumber(savedBudget) : "Uncapped"}
           title={savedBudget > 0 ? `${formatCount(savedBudget)} model tokens a month` : undefined}
-          sub={savedBudget > 0 ? "model tokens a month, every connection" : "the Explorer's own runs have no monthly cap"} />
+          sub={savedBudget > 0 ? "Tokens across all connections" : undefined} />
       </Figures>
 
       {/* An unresolved owner is in the one Needs you list too (audit R9): a section in the page's words, drawn only when
@@ -371,7 +368,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
         {unresolved.length > 0 && (
           <NeedsRow key="owners" testId="needs-owners"
             title={`${plural(unresolved.length, "owner")} ${unresolved.length === 1 ? "is" : "are"} unresolved`}
-            detail={`${unresolved.map(o => `${o.owner_text} · ${usesLabel(o)}`).join("  ·  ")} — a question for ${unresolved.length === 1 ? "it" : "them"} has nowhere to go`}
+            detail={unresolved.map(o => `${o.owner_text} · ${usesLabel(o)}`).join("  ·  ")}
             actions={<Button size="xs" variant="secondary"
               onClick={() => goTo("settings-owners", "[data-owner-unlinked] input")}>Link</Button>} />
         )}
@@ -387,13 +384,12 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
               size="xs"
               onClick={() => { setSaved(false); setScope(sc); }}
             >
-              {sc === "app" ? "App default" : (workspaceName || "This workspace")}
+              {sc === "app" ? "All workspaces" : (workspaceName ? `Workspace · ${workspaceName}` : "This workspace")}
             </Button>
           ))}
           {scope === "workspace" && (
             <span className="aug-fs-sm" style={{ color: "var(--t3)" }}>
-              Overrides for <b>{workspaceName}</b>. Blank fields inherit the app default; a set value also
-              wins over what Pramanyx infers from the data.
+              Blank fields inherit app settings. Workspace values override inferred settings.
             </span>
           )}
         </div>
@@ -408,7 +404,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
             {TextField("hq_location", "HQ location")}
             {TextField("industry", "Industry")}
           </div>
-          <Note>Steers briefings, metric recipes and exploration. A set industry overrides what Pramanyx infers.</Note>
+          <Note>Setting an industry overrides automatic detection for briefings, metric recipes and exploration.</Note>
         </Card>
         <Card label="Localization">
           <div style={FIELDS}>
@@ -417,11 +413,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
             {SettingSelect("date_format", "Date format", DATE_FORMATS)}
             {SettingSelect("fiscal_year_start_month", "Fiscal year starts", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], (m) => MONTHS[(m as number) - 1])}
           </div>
-          <Note>
-            The reporting currency says how the organisation reports. A figure keeps its data&apos;s currency — confirmed
-            per dataset on its Business profile — and nothing converts: an answer whose data is in another currency
-            says so, and that no rate is set.
-          </Note>
+          <Note>Figures keep their dataset currency. Answers flag differences without converting amounts. Confirm currency in the Business profile.</Note>
         </Card>
       </Pair>
 
@@ -434,24 +426,23 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
           settings. A connection's own instructions follow it and take precedence. */}
       {app && (
         <Card label="Instructions for every answer" ariaLabel="Instructions for every answer">
-          <Textarea id="org-instructions" aria-label="Instructions for every answer" rows={4}
+          <Textarea id="org-instructions" aria-label="Instructions for every answer" rows={2}
             value={s.instructions ?? ""} placeholder="Fiscal year starts in February. Exclude test accounts."
             onChange={(e) => { setSaved(false); setS((prev) => ({ ...prev, instructions: e.target.value })); }} />
-          <Note>Every question on every connection reads these when it writes its query and its answer. A connection&apos;s own instructions follow them and win where the two disagree.</Note>
+          <Note>Applies to queries and answers. Connection instructions take precedence.</Note>
         </Card>
       )}
 
       <Pair>
         <Card label="Display">
           <div style={FIELDS}>
-            {SettingSelect("chart_palette", "Chart palette", ["", ...CHART_PALETTE_NAMES], (p) => chartPaletteLabel(String(p)))}
+            {SettingSelect("chart_palette", "Chart palette", ["", ...CHART_PALETTE_NAMES], (p) => p ? chartPaletteLabel(String(p)) : app ? "Match theme" : "Inherit app palette")}
           </div>
-          <Note>“Default” follows the light or dark theme.</Note>
           <div style={{ marginTop: 12 }}>
             {BoolField(
               "chat_first_home",
               "Open on the conversation",
-              "Land on the chat; the workbench stays one click away.",
+              "You can still switch to the workbench.",
             )}
           </div>
         </Card>
@@ -470,16 +461,18 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
                 }} />
             </Field>
           </div>
-          <Note>Empty = the default: 24 while the Briefing reads by area, 12 otherwise. Each one is three warehouse queries per Briefing.</Note>
+          <Note>Blank uses 24 metrics for area briefings or 12 otherwise. Each metric runs three warehouse queries per briefing.</Note>
         </Card>
+      </Pair>
 
-        {/* The exploration principles §7 — the organisation's monthly budget for what the Explorer spends on its
+      {app && (
+        <Pair>
+          {/* The exploration principles §7 — the organisation's monthly budget for what the Explorer spends on its
             own initiative. A connection may set its own in the Catalog; the tighter holds. */}
-        {app && (
           <Card label="Exploration budget">
             <div style={FIELDS}>
               <Field label="Monthly budget (model tokens)" htmlFor="org-exploration-budget">
-                <Input id="org-exploration-budget" inputMode="numeric" placeholder="none"
+                <Input id="org-exploration-budget" inputMode="numeric" placeholder="No cap"
                   value={s.exploration_monthly_tokens ? String(s.exploration_monthly_tokens) : ""}
                   onChange={(e) => {
                     setSaved(false);
@@ -488,31 +481,15 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
                   }} />
               </Field>
             </div>
-            <Note>What the Explorer spends on its own each month, across every connection. Empty = no budget.</Note>
+            <Note>Caps automatic exploration across all connections. A lower connection limit in Catalog still applies.</Note>
             <Details about="the exploration budget">
-              A connection may set its own in the Catalog; the tighter holds, and a held run says so. A person&apos;s own
-              Start is capped at what is left, and once it is spent asks before it runs.
+              Held runs explain why. Manual runs use the remaining budget and ask for confirmation once it runs out.
             </Details>
-          </Card>
-        )}
-      </Pair>
-
-      {app && (
-        <Pair>
-          <Card label="What Pramanyx may do">
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }} data-testid="org-allows">
-              {ALLOWS.map(allowField)}
-            </div>
-            <Note>
-              Each says what is in force now and why. &quot;Not chosen&quot; is the install&apos;s default: off, unless a
-              variable of the flag it replaced is set in this install&apos;s environment. Everything else Pramanyx does
-              is part of the platform, not a switch.
-            </Note>
           </Card>
           {/* 2026-11-17 — the map drawn under a map answer, in the coworker's card (`orgsettings/base_map.py`). */}
           <Card label="Base map">
             <div style={FIELDS}>
-              {SettingSelect("base_map", "Under a map answer", ["", "openfreemap", "own"], (o) => BASE_MAPS[String(o)] ?? String(o))}
+              {SettingSelect("base_map", "Map background", ["", "openfreemap", "own"], (o) => BASE_MAPS[String(o)] ?? String(o))}
               {s.base_map === "own" && (
                 <Field label="Your tile server's style URL" htmlFor="org-base-map-url">
                   <Input id="org-base-map-url" value={s.base_map_url ?? ""} onChange={onChange("base_map_url")}
@@ -520,14 +497,21 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
                 </Field>
               )}
             </div>
-            <Note>None by default: an answer&apos;s shapes and points are drawn on a blank ground, and its rows never leave.</Note>
+            <Note>Rows stay here. With a base map, the tile server sees which areas each viewer opens.</Note>
             <Details about="the base map">
-              With a base map, each viewer&apos;s browser fetches the map squares they look at from that tile server, so
-              which squares are viewed leave this install. OpenFreeMap is free and needs no key, sets no cookies and keeps
-              no IP addresses in its logs; its data is © OpenStreetMap contributors, credited under every map.
+              OpenFreeMap is free, requires no key, sets no cookies and logs no IP addresses. Each map credits © OpenStreetMap contributors.
             </Details>
           </Card>
         </Pair>
+      )}
+
+      {app && (
+        <Card label="Organization permissions">
+          <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>
+            Default follows the server environment and is off unless explicitly enabled.
+          </div>
+          <div data-testid="org-allows">{ALLOWS.map(allowField)}</div>
+        </Card>
       )}
 
       {refusedNote && (
@@ -539,7 +523,7 @@ export function OrgSettingsPanel({ workspaceId, workspaceName }: { workspaceId?:
         </Button>
         {dirty && !saving && <Chip tone="amber">unsaved changes</Chip>}
         <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>
-          {app ? "Saves what you changed above" : `Saves what you changed in ${workspaceName || "this workspace"}'s overrides`}
+          {app ? "Applies to the sections above" : `Applies only to ${workspaceName || "this workspace"}`}
         </span>
       </SaveLine>
 

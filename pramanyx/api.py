@@ -1293,6 +1293,7 @@ from pramanyx.routers import (
     learning,
     training as training_router,
     intake as intake_router,
+    profiles as profiles_router,
     roles as roles_router,
     groups as groups_router,
     owners as owners_router,
@@ -1393,6 +1394,7 @@ app.include_router(learning.router)
 app.include_router(training_router.router)  # the organisation's own model
 app.include_router(intake_router.router)
 app.include_router(packs_router.router)
+app.include_router(profiles_router.router)
 app.include_router(roles_router.router)
 app.include_router(groups_router.router)  # HB-1 — groups, level grants, explain + route (the routing half)
 app.include_router(owners_router.router)  # CB-3 — owners the platform can reach: inventory + links

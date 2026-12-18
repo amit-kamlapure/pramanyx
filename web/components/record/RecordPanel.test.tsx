@@ -5,6 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Connection } from "@/lib/api";
 import type { Claim, ClaimCrossLink } from "@/lib/record";
 
+import { clearRunFindings } from "@/lib/evidenceRun";
+import { NAVIGATE_EVENT } from "@/lib/navigate";
+import { ClaimLine } from "./kit";
 import { RecordPanel } from "./RecordPanel";
 
 const record = vi.hoisted(() => ({ getClaim: vi.fn(), getClaimVersions: vi.fn(), getClaimCrossLinks: vi.fn(), confirmClaim: vi.fn() }));
@@ -36,6 +39,46 @@ beforeEach(() => {
   for (const f of Object.values(record)) f.mockReset();
   record.getClaimVersions.mockResolvedValue([]);
   record.getClaim.mockResolvedValue(claim());
+});
+
+describe("Evidence on a cited claim", () => {
+  it("keeps the cited version in place and opens only its linked sources", () => {
+    const inspect = vi.fn();
+    const c = claim({ superseded_by: "later", extra: { investigation_id: "run1" }, warrants: [
+      { kind: "run", ref: "receipt1", detail: "SELECT 1", reproducible: true, why_not: "" },
+      { kind: "claim", ref: "prior", detail: "Earlier measurement", reproducible: null, why_not: "" },
+    ] });
+    render(<ClaimLine claim={c} onOpen={inspect} />);
+    expect(screen.queryByText("SELECT 1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Evidence" }));
+    expect(screen.getByText("SELECT 1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open that claim" }));
+    expect(inspect).toHaveBeenCalledWith("prior");
+    const navigate = vi.fn();
+    window.addEventListener(NAVIGATE_EVENT, navigate);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Run evidence" }));
+      expect(navigate.mock.calls[0][0].detail).toEqual({ tab: "evidence", params: { conn: "shop" } });
+    } finally {
+      window.removeEventListener(NAVIGATE_EVENT, navigate);
+      clearRunFindings();
+    }
+  });
+
+  it("opens the analysis by its run id and the receipt by its own reference", async () => {
+    record.getClaimCrossLinks.mockResolvedValue([]);
+    record.getClaim.mockResolvedValue(claim({ extra: { investigation_id: "run1" }, warrants: [
+      { kind: "run", ref: "receipt1", detail: "SELECT 1", reproducible: true, why_not: "" },
+    ] }));
+    const openRun = vi.fn(), openReceipt = vi.fn();
+    render(<RecordPanel connections={CONNECTIONS} selectedConn="shop" openId="c1" onOpen={vi.fn()}
+      onOpenDecision={vi.fn()} onOpenRun={openRun} onOpenReceipt={openReceipt}
+      onOpenDefinitions={vi.fn()} onOpenMap={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open the run" }));
+    fireEvent.click(screen.getByRole("button", { name: "Its receipt" }));
+    expect(openRun).toHaveBeenCalledWith("run1");
+    expect(openReceipt).toHaveBeenCalledWith("receipt1");
+  });
 });
 
 describe("a claim's page cites links into other connections", () => {

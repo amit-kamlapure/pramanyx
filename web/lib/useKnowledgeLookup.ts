@@ -8,6 +8,7 @@ import { getActiveWorkspace, WORKSPACE_EVENT } from "./workspace";
 import { AUTH_EXPIRED_EVENT } from "./auth";
 
 type Send = Chat<PramanyxUIMessage>["sendMessage"];
+type NewMessage = Parameters<Send>[0] & { messageId?: never };
 
 export type Lookup = {
   id: string; session: string; connection: string; workspace: string; canvas: string; agent: string; query: string;
@@ -34,14 +35,16 @@ export function useKnowledgeLookup(send: Send, messages: PramanyxUIMessage[], se
   }, [dismiss]);
   useEffect(() => { dismiss(); }, [session, connection, canvas, dismiss]);
 
-  const sendMessage = useCallback<Send>(async (message, options) => {
+  const sendMessage = useCallback(async (message?: NewMessage, options?: Parameters<Send>[1]) => {
+    // The SDK treats a target id as a replacement and discards every later turn.
+    if (message?.messageId != null) throw new Error("Posted questions cannot be edited.");
     const text = message && "text" in message ? message.text : message?.parts?.map(p => p.type === "text" ? p.text : "").join("");
     const query = knowledgeIntent(text ?? "");
     if (query === null) {
       dismiss();
       return send(message, options);
     }
-    // Do not call the SDK, even on failure. In particular, a private edit must never replace a filed turn.
+    // Private lookups stay out of the SDK, even on failure.
     setRequest({ id: crypto.randomUUID(), query, session, connection, canvas, workspace: getActiveWorkspace(),
       agent: String((options?.body as { agent_id?: string } | undefined)?.agent_id ?? "") });
   }, [send, session, connection, canvas, dismiss]);

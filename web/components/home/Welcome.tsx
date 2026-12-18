@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from "react";
 
+import { useExperience } from "@/lib/profiles";
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
 
@@ -23,31 +24,46 @@ export function Welcome({ firstRun, onAddConnection, onTryDemo, demoLoading, onA
   demoLoading: boolean;
   onAsk: () => void;
 }) {
-  // Read after mount: the server draws no localStorage, and a dismissed welcome must not flash in.
-  const [dismissed, setDismissed] = useState<boolean | null>(null);
+  const { ready, profile, scope, allows } = useExperience();
+  const onboarding = profile.onboarding.trim();
+  const key = scope ? `${WELCOME_DISMISSED_KEY}.${JSON.stringify([scope, profile.id, onboarding])}` : WELCOME_DISMISSED_KEY;
+  const [visibleKey, setVisibleKey] = useState("");
   useEffect(() => {
-    try { setDismissed(localStorage.getItem(WELCOME_DISMISSED_KEY) === "1"); }   // eslint-disable-line react-hooks/set-state-in-effect -- read once after mount
-    catch { setDismissed(false); }
-  }, []);
-  if (!firstRun && dismissed !== false) return null;
+    if (!ready) return;
+    try { setVisibleKey(localStorage.getItem(key) === "1" ? "" : key); }
+    catch { setVisibleKey(key); }
+  }, [key, ready]);
+  const compact = !firstRun || !!onboarding;
+  if (!ready || (compact && visibleKey !== key)) return null;
   const dismiss = () => {
-    setDismissed(true);
-    try { localStorage.setItem(WELCOME_DISMISSED_KEY, "1"); } catch { /* closed for this visit */ }
+    setVisibleKey("");
+    try { localStorage.setItem(key, "1"); } catch { /* closed for this visit */ }
   };
   const steps = [
     { n: 1, icon: "db", title: "Connect your data", desc: "Connect a database or upload a file.", cta: "Add a connection", accent: "var(--cyn3)", action: onAddConnection },
     { n: 2, icon: "brief", title: "Explore the demo", desc: "Find an outage in 90 days of sample revenue.", cta: demoLoading ? "Loading…" : "Load the demo", accent: "var(--vio3)", action: onTryDemo, busy: demoLoading },
-    { n: 3, icon: "home", title: "Ask a question", desc: "Ask in plain language and inspect the SQL.", cta: "Ask now", accent: "var(--grn3)", action: onAsk },
-  ];
+    { n: 3, firstRunOnly: true, icon: "home", title: "Ask a question", desc: "Ask in plain language and inspect the SQL.", cta: "Ask now", accent: "var(--grn3)", action: onAsk },
+  ].filter(step => step.firstRunOnly ? allows("chat") && (firstRun || !!onboarding) : allows("catalog"));
+  if (!steps.length && !onboarding) return null;
+  if (compact) {
+    return (
+      <section aria-label="Welcome to Pramanyx" data-testid="home-welcome"
+        style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <span className="aug-fs-sm" style={{ color: "var(--t2)", whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{onboarding || "New here?"}</span>
+        {steps.map(step => (
+          <Button key={step.n} size="xs" variant="outline" onClick={step.action} disabled={!!step.busy} title={step.desc}>
+            {step.cta}
+          </Button>
+        ))}
+        <Button size="xs" variant="ghost" data-testid="home-welcome-dismiss" onClick={dismiss}
+          title="Dismiss on this browser">Dismiss</Button>
+      </section>
+    );
+  }
   return (
     <section aria-label="Welcome to Pramanyx" data-testid="home-welcome" style={{ background: "var(--bg-2)", borderRadius: "var(--r3)", padding: "22px 24px" }}>
       <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 12 }}>
-        <div style={{ fontSize: 15, fontWeight: 650, color: "var(--t1)" }}>{firstRun ? "Welcome to Pramanyx" : "New here? Start with one of these"}</div>
-        <span style={{ flex: 1 }} />
-        {!firstRun && (
-          <Button size="xs" variant="outline" data-testid="home-welcome-dismiss" onClick={dismiss}
-            title="Dismiss on this browser">Dismiss</Button>
-        )}
+        <div style={{ fontSize: 15, fontWeight: 650, color: "var(--t1)" }}>Welcome to Pramanyx</div>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,210px),1fr))", gap: 10 }}>
         {steps.map(s => (

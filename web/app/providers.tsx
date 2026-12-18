@@ -21,6 +21,7 @@
  */
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StandaloneGuard } from "@/components/profiles/StandaloneGuard";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(() => new QueryClient({
@@ -38,5 +39,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
     },
   }));
 
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      <StandaloneGuard>{children}</StandaloneGuard>
+    </QueryClientProvider>
+  );
 }
