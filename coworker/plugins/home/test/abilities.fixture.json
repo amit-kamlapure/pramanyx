@@ -377,8 +377,8 @@
   },
   {
    "name": "compare_metric_answers",
-   "words": "Compare two saved metric answers",
-   "about_to": "Compare two saved metric answers",
+   "words": "Compared two saved answers",
+   "about_to": "Comparing saved answers",
    "which": [],
    "needs": "read",
    "allowed": "goes_ahead",
@@ -391,8 +391,8 @@
   },
   {
    "name": "get_metric",
-   "words": "Read the definition of the metric",
-   "about_to": "Read the definition of the metric",
+   "words": "Checked the approved metric",
+   "about_to": "Checking the metric",
    "which": [
     "name",
     "metric",
