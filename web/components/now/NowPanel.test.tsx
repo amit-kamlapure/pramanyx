@@ -6,7 +6,7 @@
  *
  * Every read goes through `fetch`, which is answered here — nothing reaches the live API from jsdom.
  */
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // jsdom has no EventSource: the live refresh is stubbed, as every panel test that subscribes does.
@@ -125,6 +125,7 @@ describe("Now", () => {
   it("shows the one Needs you list — its rows and count, the same as Home's and the Inbox's (R9)", async () => {
     mount();
     const needs = await screen.findByTestId("now-needs");
+    fireEvent.click(screen.getByText("Inbox preview"));
     await within(needs).findByText("Pause the promotion feed?");
     expect(within(needs).getByTestId("now-needs-count")).toHaveTextContent("1 unread");
     expect(within(needs).getByText(/Decision due for review · theLook · waiting 24 h/)).toBeInTheDocument();

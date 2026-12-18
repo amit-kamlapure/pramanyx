@@ -19,6 +19,7 @@ import { Icon } from "@/components/ui/icon";
 import { AreaCircle } from "@/components/ontology/AreaCircle";
 import { IconSquare } from "@/components/ui/icon-square";
 import { Loading, ReadFailed } from "@/components/ui/states";
+import { useSearchVisibility } from "@/lib/searchVisibility";
 import { openInApp } from "@/lib/addressOnce";
 import { getHealthScorecard, type ScorecardItem } from "@/lib/api";
 import { areaIcon } from "@/lib/areaIcons";
@@ -381,23 +382,29 @@ export function RailHead({ crumbs, area = "", workspaceId, onOpen, areaNames, ch
   areaNames?: Record<string, string>;
   children?: React.ReactNode;
 }) {
-  const [searching, setSearching] = useState(false);
+  const access = useSearchVisibility();
+  const canSearch = access.can("discover") && access.can("ontology");
+  const [active, setSearching] = useState(false);
+  const searching = canSearch && active;
   const [q, setQ] = useState("");
   const [found, setFound] = useState<{ q: string; items: DiscoverItem[]; total: number } | { q: string; failed: string } | null>(null);
   const box = useRef<HTMLInputElement>(null);
   const asked = searching ? q.trim() : "";
+  const restricted = access.blocked(asked);
+  const scope = JSON.stringify([access.key, workspaceId, area, asked]);
   useEffect(() => {
-    if (!asked) return undefined;
+    if (!asked || restricted) return undefined;
     let live = true;
     const t = setTimeout(() => {
       readDiscoverSearch({ q: asked, area: area || undefined, workspaceId, limit: PER_PAGE })
-        .then((r) => { if (live) setFound({ q: asked, items: r.items, total: r.total }); })
-        .catch((e) => { if (live) setFound({ q: asked, failed: e instanceof Error ? e.message : String(e) }); });
+        .then((r) => { if (live) setFound({ q: scope, items: r.items, total: r.total }); })
+        .catch((e) => { if (live) setFound({ q: scope, failed: e instanceof Error ? e.message : String(e) }); });
     }, 250);
     return () => { live = false; clearTimeout(t); };
-  }, [asked, area, workspaceId]);
+  }, [asked, area, workspaceId, scope, restricted]);
   useEffect(() => { if (searching) box.current?.focus(); }, [searching]);
-  const results = asked && found?.q === asked ? found : null;
+  const results = asked && !restricted && found?.q === scope ? found : null;
+  const hits = results && "items" in results ? results.items.filter(access.item) : [];
   const hidden = crumbs.length > CRUMBS_SHOWN ? crumbs.slice(0, crumbs.length - CRUMBS_SHOWN) : [];
   const shown = crumbs.slice(hidden.length);
   const up = hidden[hidden.length - 1];
@@ -436,20 +443,20 @@ export function RailHead({ crumbs, area = "", workspaceId, onOpen, areaNames, ch
             ))}
           </nav>
         )}
-        <Button variant="ghost" size="icon-xs" aria-label={searching ? "Stop searching" : `Search ${where}`}
+        {canSearch && <Button variant="ghost" size="icon-xs" aria-label={searching ? "Stop searching" : `Search ${where}`}
           onClick={() => { setSearching((x) => !x); setQ(""); }}>
           <Icon name={searching ? "close" : "search"} size={14} />
-        </Button>
+        </Button>}
       </div>
       {asked ? (
         <section data-testid="atlas-search" aria-label="What the search found" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          {results === null ? <Loading what="the search" />
+          {restricted ? <Empty>No results in this profile.</Empty> : results === null ? <Loading what="the search" />
             : "failed" in results ? <span className="aug-fs-sm" style={{ color: "var(--red4)" }}>{`The search could not be read: ${results.failed}`}</span>
             : (
               <>
-                <span className="aug-fs-xs" style={MUTED}>{results.total ? `${formatCount(results.total)} found in ${where}` : `Nothing in ${where} says “${asked}”.`}</span>
+                <span className="aug-fs-xs" style={MUTED}>{hits.length ? `${formatCount(hits.length)} shown in ${where}` : `Nothing in ${where} says “${asked}”.`}</span>
                 <div role="list" style={{ display: "flex", flexDirection: "column", gap: 2, margin: "0 -8px" }}>
-                  {results.items.map((i) => (
+                  {hits.map((i) => (
                     <ItemRow key={`${i.kind}:${i.id}`} item={i} many areaName={areaNames?.[i.area]} tone={KIND_TONE[i.kind]}
                       onOpen={(x) => onOpen(itemOpened(x))} />
                   ))}

@@ -43,7 +43,7 @@ export function QuerySchedule({ sql, name, connection, connectionName, issue, cl
         <div role="status" style={{ display: "grid", gap: 8 }}>
           <strong>{title} · {connectionName}</strong>
           <span>{cronWords(cron, clock)}</span>
-          <span>Enable it in Agent Ops → Schedules.</span>
+          <span>Enable it in Agent Ops → Automations.</span>
           <Button onClick={close} style={{ justifySelf: "end" }}>Done</Button>
         </div>
       ) : (

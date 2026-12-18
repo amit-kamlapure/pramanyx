@@ -19116,6 +19116,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/manage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Manage */
+        post: operations["manage_profiles_manage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Effective */
+        get: operations["effective_profiles_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preferences */
+        post: operations["preferences_profiles_preferences_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/query/ask": {
         parameters: {
             query?: never;
@@ -23732,6 +23783,16 @@ export interface components {
              */
             why: string;
         };
+        /** AnswerPreferences */
+        AnswerPreferences: {
+            /** Focus */
+            focus?: string[];
+            /**
+             * Perspective
+             * @default
+             */
+            perspective: string;
+        };
         /** AnswerProtection */
         AnswerProtection: {
             /** Receipt */
@@ -27205,6 +27266,22 @@ export interface components {
             /** Running */
             running: number;
         };
+        /** Manage */
+        Manage: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "list" | "preview" | "save" | "publish" | "rollback" | "retire";
+            value?: components["schemas"]["Profile"] | null;
+            /** Version */
+            version?: number | null;
+            /**
+             * Workspace
+             * @default
+             */
+            workspace: string;
+        };
         /** MarkWrongRequest */
         MarkWrongRequest: {
             /**
@@ -28282,6 +28359,23 @@ export interface components {
              */
             rows: number;
         };
+        /** Pin */
+        Pin: {
+            /**
+             * Conn
+             * @default
+             */
+            conn: string;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "agent" | "dashboard" | "canvas";
+            /** Label */
+            label: string;
+        };
         /** PinIn */
         PinIn: {
             /** Connection Id */
@@ -28917,6 +29011,30 @@ export interface components {
              */
             unit_micros: number;
         };
+        /** Preference */
+        Preference: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "choose" | "personalize" | "reset" | "visit";
+            /**
+             * Key
+             * @default
+             */
+            key: string;
+            /**
+             * Tool
+             * @default
+             */
+            tool: string;
+            value?: components["schemas"]["Profile"] | null;
+            /**
+             * Workspace
+             * @default
+             */
+            workspace: string;
+        };
         /** PreferenceValue */
         PreferenceValue: {
             /** Value */
@@ -28971,6 +29089,86 @@ export interface components {
              * @default
              */
             target: string;
+        };
+        /** Profile */
+        Profile: {
+            /** Focus */
+            focus?: string[];
+            /** Groups */
+            groups?: string[];
+            /** Hidden */
+            hidden?: string[];
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            };
+            /**
+             * Landing
+             * @default home
+             */
+            landing: string;
+            /**
+             * Mode
+             * @default flexible
+             * @enum {string}
+             */
+            mode: "locked" | "flexible" | "personal";
+            /** Name */
+            name: string;
+            /**
+             * Onboarding
+             * @default
+             */
+            onboarding: string;
+            /**
+             * Perspective
+             * @default
+             */
+            perspective: string;
+            /** Pins */
+            pins?: components["schemas"]["Pin"][];
+            /**
+             * Priority
+             * @default 0
+             */
+            priority: number;
+            /** Required */
+            required?: string[];
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /** Sections */
+            sections: components["schemas"]["Section"][];
+            /** Subscriptions */
+            subscriptions?: string[];
+            /** Users */
+            users?: string[];
+            /**
+             * Widgets
+             * @default [
+             *       "needs",
+             *       "recent",
+             *       "pins"
+             *     ]
+             */
+            widgets: ("needs" | "recent" | "pins" | "briefing")[];
+            /**
+             * Workspace
+             * @default
+             */
+            workspace: string;
         };
         /** Promote */
         Promote: {
@@ -29671,6 +29869,13 @@ export interface components {
              * @default UTC
              */
             timezone: string;
+        };
+        /** Section */
+        Section: {
+            /** Items */
+            items: string[];
+            /** Label */
+            label: string;
         };
         /**
          * ServerRequest
@@ -33150,6 +33355,7 @@ export interface components {
              * @default true
              */
             allow_clarify: boolean;
+            answer_preferences?: components["schemas"]["AnswerPreferences"] | null;
             /**
              * Brief Period
              * @default
@@ -41205,7 +41411,9 @@ export interface operations {
     };
     get_chat_session_messages_chat_sessions__session_id__messages_get: {
         parameters: {
-            query?: never;
+            query?: {
+                canvas_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -41267,7 +41475,9 @@ export interface operations {
     };
     get_chat_session_running_chat_sessions__session_id__running_get: {
         parameters: {
-            query?: never;
+            query?: {
+                canvas_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -52338,6 +52548,7 @@ export interface operations {
                 kind?: string;
                 q?: string;
                 status?: string;
+                run_id?: string;
             };
             header?: never;
             path?: never;
@@ -66144,6 +66355,103 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    manage_profiles_manage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Manage"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    effective_profiles_me_get: {
+        parameters: {
+            query?: {
+                workspace?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preferences_profiles_preferences_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preference"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -20,6 +20,7 @@ import { compactNumber, countNoun, formatCount, formatMetricValue, formatPercent
 import { currencySymbol } from "@/lib/orgSettings";
 import { unitKind } from "@/lib/home";
 import { withUniqueKeys } from "@/lib/listKeys";
+import { useMe } from "@/lib/useMe";
 
 /** A status as a mark: its word, its hue, the tone of its variance chip. */
 const MARK: Record<HealthStatus, { word: string; hue: "green" | "amber" | "red" | "grey"; tone: Tone }> = {
@@ -63,13 +64,21 @@ export function aimText(m: Pick<ScorecardItem, "target" | "target_direction" | "
   return `aim ${sign} ${valueText(m.target, m.unit)}`;
 }
 
-export function ProcessHealthPanel({ connectionId, onAsk, onOpenMetrics }: {
+interface HealthProps {
   connectionId: string;
   /** Opens a chat and asks the question straight away. */
   onAsk: (question: string) => void;
   /** Opens the Semantic Layer's Metrics, where a metric's target is set (Edit). */
   onOpenMetrics?: () => void;
-}) {
+}
+
+export function ProcessHealthPanel(props: HealthProps) {
+  const me = useMe();
+  const canEdit = me && (!me.signed_in || me.permissions.includes("resource.write"));
+  return <ConnectionScorecard key={props.connectionId} {...props} onOpenMetrics={canEdit ? props.onOpenMetrics : undefined} />;
+}
+
+function ConnectionScorecard({ connectionId, onAsk, onOpenMetrics }: HealthProps) {
   const [items, setItems] = useState<ScorecardItem[] | null>(null);
   // A failed read used to read as "No health metrics configured" — telling a person to go and define metrics that may
   // well exist. It says what failed now.
@@ -90,22 +99,26 @@ export function ProcessHealthPanel({ connectionId, onAsk, onOpenMetrics }: {
   if (!connectionId) {
     return <Page testId="health"><div className="aug-fs-sm" style={{ ...CARD, ...MUTED }}>Choose a connection to score its metrics.</div></Page>;
   }
+  const heading = (
+    <Label right={onOpenMetrics && <Button size="xs" variant="secondary" onClick={onOpenMetrics}>Edit targets</Button>}>
+      Connection-wide Scorecard
+    </Label>
+  );
   if (failed !== null) {
-    return <Page testId="health"><ReadFailed what="the scorecard" error={failed} onRetry={() => setReload(n => n + 1)} style={CARD} /></Page>;
+    return <Page testId="health">{heading}<ReadFailed what="the scorecard" error={failed} onRetry={() => setReload(n => n + 1)} style={CARD} /></Page>;
   }
   if (items === null) {
-    return <Page testId="health"><Loading what="the scorecard (it runs each metric's query)" style={CARD} /></Page>;
+    return <Page testId="health">{heading}<Loading what="the scorecard (it runs each metric's query)" style={CARD} /></Page>;
   }
 
   if (items.length === 0) {
     return (
       <Page testId="health">
         <section aria-label="Scorecard" data-testid="health-empty" style={CARD}>
-          <Empty>Choose a metric and edit its target to start scoring.</Empty>
-          <div style={{ ...ROW, marginTop: 8 }}>
-            {onOpenMetrics && <Button size="xs" variant="secondary" onClick={onOpenMetrics}>Set a target</Button>}
-            {!onOpenMetrics && <span style={MUTED}>Semantic Layer › Metrics › Edit</span>}
-          </div>
+          <Empty>{onOpenMetrics ? "Choose a metric and edit its target to start scoring." : "No targets set for this connection."}</Empty>
+          {onOpenMetrics && <div style={{ ...ROW, marginTop: 8 }}>
+            <Button size="xs" variant="secondary" onClick={onOpenMetrics}>Set a target</Button>
+          </div>}
         </section>
       </Page>
     );
@@ -119,6 +132,7 @@ export function ProcessHealthPanel({ connectionId, onAsk, onOpenMetrics }: {
 
   return (
     <Page testId="health">
+      {heading}
       <Figures testId="health-figures">
         <Figure testId="health-fig-green" label="On target" value={formatCount(count("green"))}
           sub={`of ${countNoun(items.length, "metric")} with a target`} />

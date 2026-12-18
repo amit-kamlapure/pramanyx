@@ -80,9 +80,18 @@ describe("Settings ▸ Organization", () => {
     expect(value("fig-priorities")).toHaveTextContent("2");
     expect(screen.getByTestId("fig-priorities")).toHaveTextContent("return rate · AOV");
     await waitFor(() => expect(value("fig-owners")).toHaveTextContent("1 of 2"));
-    expect(screen.getByTestId("fig-owners")).toHaveTextContent("1 unresolved");
-    expect(value("fig-budget")).toHaveTextContent("None");
-    expect(screen.getByTestId("fig-budget")).toHaveTextContent("no monthly cap");
+    expect(value("fig-budget")).toHaveTextContent("Uncapped");
+  });
+
+  it("distinguishes app scope from the Default workspace and avoids empty counts", async () => {
+    api.getOrgSettings.mockResolvedValue({ ...SETTINGS, priorities: [] });
+    api.listOwners.mockResolvedValue({ owners: [], links: [] });
+    render(<OrgSettingsPanel workspaceId="w1" workspaceName="Default" />);
+    expect(await screen.findByRole("button", { name: "All workspaces" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Workspace · Default" })).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(value("fig-owners")).toHaveTextContent("None"));
+    expect(value("fig-priorities")).toHaveTextContent("None");
+    expect(screen.getByTestId("org-figures")).not.toHaveTextContent("0 of 0");
   });
 
   // Audit R9: the one Needs you list carries an unresolved owner; this page keeps no "Needs you" box of its own — the
@@ -106,13 +115,12 @@ describe("Settings ▸ Organization", () => {
     await waitFor(() => expect(screen.queryByTestId("needs-owners")).toBeNull());
     expect(screen.queryByTestId("org-needs")).toBeNull();
     expect(value("fig-owners")).toHaveTextContent("2 of 2");
-    expect(screen.getByTestId("fig-owners")).toHaveTextContent("every owner reachable");
   });
 
   it("says the owners could not be read, rather than that nobody is unresolved", async () => {
     api.listOwners.mockRejectedValue(new Error("listOwners failed: 500"));
     render(<OrgSettingsPanel />);
-    await waitFor(() => expect(screen.getByTestId("fig-owners")).toHaveTextContent("could not be read"));
+    await waitFor(() => expect(screen.getByTestId("fig-owners")).toHaveTextContent("Could not load owners"));
     expect(screen.queryByTestId("org-needs")).toBeNull();   // said on the figure, never as "nothing is unresolved"
   });
 
@@ -162,14 +170,15 @@ describe("Settings ▸ Organization", () => {
     const card = await screen.findByTestId("org-allows");
     await waitFor(() => expect(screen.getByTestId("org-allows-outside_row_model")).toHaveAttribute("data-on", "true"));
     expect(screen.getByTestId("org-allows-outside_row_model-state")).toHaveTextContent(
-      "On — set by the former variable PRAMANYX_SEMOPS_JEV_CHEAP_TIER in this install's environment; choose here to decide.");
-    expect(screen.getByTestId("org-allows-share_aggregates-state")).toHaveTextContent("Off — not chosen.");
-    expect(screen.getByTestId("org-allows-reason_to_read_runs-state")).toHaveTextContent("Off — chosen by amit on Tue 8 Dec.");
-    expect(card).not.toHaveTextContent("Off unless chosen here");
-    expect(within(card).getByLabelText("Allow exporting this install's summary statistics")).toBeInTheDocument();
-    change(within(card).getByLabelText("Allow exporting this install's summary statistics"), { target: { value: "on" } });
-    change(within(card).getByLabelText("Ask for a reason before anyone reads a run's details"), { target: { value: "" } });
-    expect(screen.getByTestId("org-allows-reason_to_read_runs-state")).toHaveTextContent("Not chosen — the install's default, Off once you save.");
+      "Enabled by PRAMANYX_SEMOPS_JEV_CHEAP_TIER. Choose Off to override.");
+    expect(screen.getByTestId("org-allows-share_aggregates")).toHaveTextContent("Default (off)");
+    expect(screen.queryByTestId("org-allows-share_aggregates-state")).toBeNull();
+    expect(screen.getByTestId("org-allows-outside_row_model")).toHaveTextContent("Default (on)");
+    expect(screen.getByTestId("org-allows-reason_to_read_runs-state")).toHaveTextContent("Set by amit on Tue 8 Dec.");
+    expect(within(card).getByLabelText("Export summary statistics")).toBeInTheDocument();
+    change(within(card).getByLabelText("Export summary statistics"), { target: { value: "on" } });
+    change(within(card).getByLabelText("Require a reason for run access"), { target: { value: "" } });
+    expect(screen.getByTestId("org-allows-reason_to_read_runs-state")).toHaveTextContent("Restores the installation default on save.");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.patchOrgSettings).toHaveBeenCalledWith(
       { share_aggregates: true, reason_to_read_runs: null }, { share_aggregates: null, reason_to_read_runs: false }));
@@ -178,10 +187,10 @@ describe("Settings ▸ Organization", () => {
   // 2026-11-17 — the map under a map answer: none unless chosen, an own tile server by its style URL.
   it("draws no base map unless one is chosen, and saves an own tile server with its style URL", async () => {
     render(<OrgSettingsPanel />);
-    const choice = await screen.findByLabelText("Under a map answer");
+    const choice = await screen.findByLabelText("Map background");
     expect(valueOf(choice)).toBe("");
     expect(optionsOf(choice).map((o) => o.text)).toEqual(
-      ["None — shapes on a blank ground", "OpenFreeMap's public map", "Your own tile server"]);
+      ["None (blank background)", "OpenFreeMap", "Your own tile server"]);
     expect(screen.queryByLabelText("Your tile server's style URL")).toBeNull();
     change(choice, { target: { value: "own" } });
     fireEvent.change(await screen.findByLabelText("Your tile server's style URL"),

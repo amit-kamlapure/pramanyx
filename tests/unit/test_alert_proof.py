@@ -202,6 +202,20 @@ def test_a_drill_that_stops_before_the_transport_says_so(drills):
     assert d.fired and d.delivered is None and d.detail == "the rule fired (critical); delivery not attempted"
 
 
+@pytest.mark.parametrize("rule", ["any_change", "trend_reversal"])
+def test_drills_use_their_own_prior_readings(drills, monkeypatch, rule):
+    from pramanyx.monitors import runner, store
+
+    reads = []
+    monkeypatch.setattr(store, "get_alerts", lambda **kw: reads.append(kw) or [])
+    m = _monitor(alert_on=rule, custom_sql="SELECT SUM(n) FROM daily_orders")
+    d = drill_monitor(m, deliver=False, settle_days=1)
+    assert d.fired and d.delivered is None and not d.proven
+    assert not reads
+    assert runner._metric_alerts(m.id, 1) == []
+    assert len(reads) == 1
+
+
 def test_a_threshold_drill_crosses_the_line(drills):
     m = _monitor(alert_on="threshold_cross", custom_sql="SELECT n FROM x", threshold_direction="below",
                  warning_threshold=50.0, critical_threshold=None)

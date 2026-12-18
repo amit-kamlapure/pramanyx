@@ -15,13 +15,16 @@
  */
 
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import { AskRecall } from "@/components/home/AskRecall";
 import { formatCount } from "@/lib/format";
 import { type FuseResult, type FuseResultMatch } from "fuse.js";
+import { useExperience, type Profile } from "@/lib/profiles";
+import { aliases, searchTools, searchVisibility } from "@/lib/searchVisibility";
 import { buildPaletteIndex } from "@/lib/paletteSearch";
 import { getApiBase } from "@/lib/config";
 import { useRichSchema } from "@/lib/schema-context";
 import { consumePendingAsk, useCommands, useRegisterCommands, type AskFocus, type Command } from "@/lib/commandRegistry";
-import { Icon, type IconName } from "@/components/ui/icon";
+import { Icon, ICON_NAMES, type IconName } from "@/components/ui/icon";
 import { openAskPanelOn, queueAsk } from "@/lib/askPanel";
 import { askInPanel } from "@/lib/askSubject";
 import { Input } from "@/components/ui/input";
@@ -40,7 +43,7 @@ interface PaletteItem {
   sublabel?: string;
   keywords?: string;    // extra fuzzy-match terms (commands), not displayed
   type: ItemType;
-  icon: string;         // from ICONS map below
+  icon: string;         // from the platform set
   accent?: string;      // CSS color for the icon dot
   meta?: string;        // e.g. connection name, time ago
   /** SP-2 — the Spotlight row switches the overlay into its answer pane; the
@@ -52,11 +55,11 @@ interface PaletteItem {
 }
 
 // Section header order and display names
-const SECTION_ORDER: ItemType[] = ["command", "action", "investigation", "metric", "saved", "table", "canvas", "object", "spotlight"];
+const SECTION_ORDER: ItemType[] = ["action", "command", "investigation", "metric", "saved", "table", "canvas", "object", "spotlight"];
 const SECTION_LABELS: Record<ItemType, string> = {
   command:       "Commands",
   action:        "Navigation",
-  investigation: "Recent Agent runs",
+  investigation: "Recent answers",
   metric:        "Metrics",
   saved:         "Saved queries",
   table:         "Tables",
@@ -67,31 +70,12 @@ const SECTION_LABELS: Record<ItemType, string> = {
 
 // ── Icon primitives ───────────────────────────────────────────────────────────
 
-/** Palette glyphs, by role — drawings come from the platform set. */
-const ROLE: Record<string, IconName> = {
-  spark: "spark",
-  compass: "compass",   // Discover — "Search everything"
-  clock: "clock",
-  db: "db",
-  node: "node",
-  process: "process",
-  catalog: "catalog",
-  builder: "builder",
-  plug: "plug",
-  playbook: "playbook",
-  settings: "settings",
-  activity: "activity",
-  metric: "chart",
-  canvas: "canvas",
-  inbox: "inbox",
-  health: "health",
-  table: "table",
-};
+const icons = new Set<string>(ICON_NAMES);
 
 function PIcon({ name, size = 14, color = "currentColor" }: { name: string; size?: number; color?: string }) {
   return (
     <span style={{ color, display: "inline-flex", flexShrink: 0 }}>
-      <Icon name={ROLE[name] ?? "spark"} size={size} />
+      <Icon name={name === "metric" ? "chart" : icons.has(name) ? name as IconName : "spark"} size={size} />
     </span>
   );
 }
@@ -134,6 +118,8 @@ function timeAgo(iso: string): string {
 // ── Props ─────────────────────────────────────────────────────────────────────
 
 interface CommandPaletteProps {
+  initialQuery?: string;
+  workspaceId?: string;
   open: boolean;
   onClose: () => void;
   selectedConn: string;
@@ -198,16 +184,60 @@ export function GlobalCommands({ onNavigate, onGoToChat, onAddSource }: {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoToChat, onOpenRun,
-                                onOpenObject = (href) => window.location.assign(href) }: CommandPaletteProps) {
-  const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
+// Registry entries are executable code. An unknown command has no approved destination.
+const commandTools = new Map<string, string[]>([
+  ["cmd-ask", ["conversations", "chat"]], ["cmd-new-canvas", ["canvases"]],
+  ["cmd-new-monitor", ["schedules", "monitors"]], ["cmd-new-query", ["builder"]],
+  ["cmd-add-source", ["catalog"]], ["query-run", ["builder"]],
+  ["query-pin", ["builder", "intelligence", "dashboards"]],
+  ["brief-regen", ["intelligence"]], ["brief-explore", ["intelligence"]],
+  ["cockpit-tidy", ["intelligence", "dashboards"]],
+]);
+
+const shortcuts = [
+  ["ontology", "graph", "Relationships"],
+  ["semantic", "metrics", "Metrics Catalog"],
+  ["record", "inquiries", "Inquiries"], ["record", "decisions", "Decisions"],
+  ["record", "missions", "Missions"], ["record", "claims", "Claims"], ["record", "corrections", "Corrections"],
+  ["agentic-ops", "action-centre", "Action centre"], ["agentic-ops", "developer", "Developer"],
+  ["settings", "integrations", "Integrations"], ["settings", "playbook", "Playbook"],
+];
+
+export function CommandPalette(props: CommandPaletteProps) {
+  const experience = useExperience();
+  const { ready, profile } = experience;
+  useEffect(() => {
+    if (!props.open || ready) return;
+    consumePendingAsk();
+    window.addEventListener("pramanyx:ask-spotlight", consumePendingAsk);
+    return () => window.removeEventListener("pramanyx:ask-spotlight", consumePendingAsk);
+  }, [props.open, ready]);
+  if (!props.open || !ready) return null;
+  const access = searchVisibility(experience);
+  // Drop the entire previous index, keyboard selection, requests and pending callbacks
+  // before painting a changed scope, even if the palette stays open.
+  return <PaletteSession key={JSON.stringify([access.key, props.selectedConn, props.workspaceId, props.initialQuery])}
+    {...props} access={access} profile={profile} />;
+}
+
+function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn, onNavigate, onGoToChat, onOpenRun,
+  onOpenObject = (href) => window.location.assign(href), profile, access,
+}: CommandPaletteProps & { profile: Profile; access: ReturnType<typeof searchVisibility> }) {
+  const { can, chat, blocked } = access;
+  const [query, setQuery] = useState(initialQuery);
+  const restricted = blocked(query);
+  const objectsAllowed = can("ontology") && !!selectedConn && !restricted;
+  const tablesAllowed = can("catalog") && chat;
+  const savedAllowed = can("builder");
+  const metricsAllowed = can("semantic");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   // A question asked here is asked in the one Ask panel, beside the page — the conversation the canvas and the Ask panel
   // share — with the object a row handed over as its subject (2026-11-30: the palette answered in a pane of its own, pinned
   // to quick answers, with its own follow-up box).
   const ask = useCallback((q: string, focus: AskFocus | null = null) => {
     const question = q.trim();
-    if (!question || !selectedConn) return;
+    if (!chat || !question || !selectedConn || blocked(question)) return;
+    if (focus && !can(focus.kind === "metric" ? "semantic" : "agentic-ops")) return;
     onClose();
     if (focus) {
       askInPanel({ kind: "focus", connectionId: selectedConn, noun: [focus.kind, `${focus.kind}s`], focus,
@@ -216,16 +246,24 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
       openAskPanelOn(selectedConn);
       queueAsk(selectedConn, question, "");
     }
-  }, [selectedConn, onClose]);
-  // A ref so the open-effect can consume a parked in-context question without
-  // re-firing on every identity change of `ask`.
-  const askRef = useRef(ask);
-  useEffect(() => { askRef.current = ask; });
+  }, [selectedConn, onClose, blocked, can, chat]);
+  // Consume on open and on a second summon while already open. Never park a
+  // denied request until a later profile can submit it.
+  useEffect(() => {
+    const submit = () => {
+      const parked = consumePendingAsk();
+      if (parked.question) ask(parked.question, parked.focus);
+    };
+    submit();
+    window.addEventListener("pramanyx:ask-spotlight", submit);
+    return () => window.removeEventListener("pramanyx:ask-spotlight", submit);
+  }, [ask]);
   // SP-2 — async command state: the row that is running, and a run's surfaced error.
   const [busyId, setBusyId] = useState<string | null>(null);
   const [runError, setRunError] = useState("");
+  const mounted = useRef(false);
   const activate = useCallback((item: PaletteItem) => {
-    if (busyId) return;                       // one async command at a time
+    if (busyId || !mounted.current) return;
     setRunError("");
     let out: void | Promise<void>;
     try {
@@ -237,8 +275,9 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     if (out && typeof (out as Promise<void>).then === "function") {
       setBusyId(item.id);
       (out as Promise<void>).then(
-        () => { setBusyId(null); if (!item.keepOpen) onClose(); },
+        () => { if (!mounted.current) return; setBusyId(null); if (!item.keepOpen) onClose(); },
         (e) => {
+          if (!mounted.current) return;
           setBusyId(null);
           setRunError(e instanceof Error ? e.message : "The command failed.");
         });
@@ -248,7 +287,6 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
   }, [busyId, onClose]);
   const [investigations, setInvestigations] = useState<Array<{ id: string; question: string; started_at: string; status: string;
     kind?: string; connection_id?: string; canvas_id?: string | null; handed_to?: string }>>([]);
-  const [tables, setTables] = useState<Array<{ name: string; row_count: string }>>([]);
   // Audit R9: a query saved in the SQL Editor is found here by its name — it was not, even by its exact name.
   const [saved, setSaved] = useState<Array<{ id: string; name: string; connection_id: string; updated_at: string }>>([]);
   // Audit 2026-12-08, B11: a metric is found here by its name and the words people call it — "Revenue" found none.
@@ -257,55 +295,37 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
   const listRef  = useRef<HTMLDivElement>(null);
   const commands = useCommands();   // contextual + global action verbs (registry)
 
-  // Reset + fetch on open
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setCursor(0);
-    setRunError("");
-    setTimeout(() => inputRef.current?.focus(), 30);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const focus = setTimeout(() => inputRef.current?.focus(), 30);
+    mounted.current = true;
 
-    // SP-2 — an in-context handle parked a question (askSpotlight): consume it
-    // and go straight to the answer pane; the deterministic search stays the
-    // default on every plain open.
-    const seeded = consumePendingAsk();
-    if (seeded.question) setTimeout(() => askRef.current(seeded.question, seeded.focus), 0);
-
-    // The saved queries on this connection, by name (the SQL Editor's own list, `GET /saved-queries`)
-    fetch(`${getApiBase()}/saved-queries${selectedConn ? `?connection_id=${encodeURIComponent(selectedConn)}` : ""}`)
-      .then(r => (r.ok ? r.json() : []))
-      .then(d => setSaved(Array.isArray(d) ? d : []))
-      .catch(() => setSaved([]));
-
-    // The connection's metrics, as the Semantic Layer keeps them (`GET /metrics`)
-    if (selectedConn) getMetrics(selectedConn).then(m => setMetrics(Array.isArray(m) ? m : [])).catch(() => setMetrics([]));
-    else setMetrics([]);
-
-    // Fetch recent investigations
-    fetch(`${getApiBase()}/investigations`)
-      .then(r => r.json())
-      .then(d => setInvestigations(Array.isArray(d) ? d.slice(0, 20) : []))
+    if (savedAllowed && selectedConn) fetch(`${getApiBase()}/saved-queries?connection_id=${encodeURIComponent(selectedConn)}`, { signal })
+      .then(r => r.ok ? r.json() : [])
+      .then(d => { if (!signal.aborted && Array.isArray(d)) setSaved(d); })
       .catch(() => {});
 
-  }, [open, selectedConn]);
+    if (metricsAllowed && selectedConn) getMetrics(selectedConn).then(m => {
+      if (!signal.aborted && Array.isArray(m)) setMetrics(m);
+    }).catch(() => {});
 
-  // Schema tables for the quick-jump, from the shared per-connection cache. It must be
-  // /schema/rich — plain /schema returns {schema: <string>} with no tables key, which
-  // once left this list permanently empty. Only fetched while the palette is open.
-  const { schema: paletteSchema } = useRichSchema(open ? selectedConn : null);
-  useEffect(() => {
-    // `row_count` is `string | null` on the wire; this list has always declared it
-    // non-null and got away with it because the old raw `r.json()` was untyped. The
-    // shared hook is typed, so the coercion becomes explicit rather than accidental.
-    setTables((paletteSchema?.tables ?? []).map(t => ({ ...t, row_count: t.row_count ?? "" })));
-  }, [paletteSchema]);
+    if (chat) fetch(`${getApiBase()}/investigations${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`, { signal })
+      .then(r => r.ok ? r.json() : [])
+      .then(d => { if (!signal.aborted && Array.isArray(d)) setInvestigations(d.slice(0, 20)); })
+      .catch(() => {});
+
+    return () => { mounted.current = false; controller.abort(); clearTimeout(focus); };
+  }, [selectedConn, workspaceId, savedAllowed, metricsAllowed, chat]);
+
+  const { schema: paletteSchema } = useRichSchema(tablesAllowed ? selectedConn : null);
 
   // ── FA-1: objects found by name ──────────────────────────────────────────
   // Read from two characters, a beat after the last keystroke; a newer query aborts the one in flight.
   const [found, setFound] = useState<ObjectFindAnswer | null>(null);
   useEffect(() => {
     const words = findWords(query);
-    if (!open || words.length < 2) return;   // an answer to other words is never shown
+    if (!objectsAllowed || words.length < 2) return;   // an answer to other words is never shown
     const ctl = new AbortController();
     const t = setTimeout(() => {
       findObjects(words, selectedConn, undefined, ctl.signal)
@@ -313,8 +333,8 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
         .catch(() => { if (!ctl.signal.aborted) setFound(null); });
     }, 250);
     return () => { clearTimeout(t); ctl.abort(); };
-  }, [query, open, selectedConn]);
-  const foundNow = found && found.q === findWords(query) && (!selectedConn || found.connection_id === selectedConn)
+  }, [query, objectsAllowed, selectedConn]);
+  const foundNow = objectsAllowed && found && found.q === findWords(query) && (!selectedConn || found.connection_id === selectedConn)
     ? found : null;
   const openObjectRef = useRef(onOpenObject);
   useEffect(() => { openObjectRef.current = onOpenObject; });
@@ -323,7 +343,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     const seen = new Set<string>();
     return foundNow.hits.flatMap(h => {
       const id = `object-${h.type}-${h.key}`;
-      if (seen.has(id)) return [];
+      if (blocked(h.title || "") || blocked(h.key) || blocked(h.entity_label || "") || seen.has(id)) return [];
       seen.add(id);
       const item: PaletteItem = {
         id, label: h.title || h.key, sublabel: `${h.entity_label} · ${h.key}`, type: "object", icon: "node",
@@ -332,139 +352,57 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
       };
       return [{ item, refIndex: 0, matches: [] }];
     });
-  }, [foundNow, selectedConn]);
+  }, [foundNow, selectedConn, blocked]);
 
   // Escape closes.
   useEffect(() => {
-    if (!open) return;
     const fn = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
-  }, [open, onClose]);
+  }, [onClose]);
 
-  // ── Static nav action items ───────────────────────────────────────────────
-
-  // PX-0 — every sidebar destination is findable here, under the sidebar's own word
-  // for it (naming drift between the two was how surfaces got "lost": the sidebar
-  // said "Agent runs" while this list said "Agent history").
-  const NAV_ACTIONS: Omit<PaletteItem, "onSelect">[] = [
-    { id: "nav-home",        label: "Home",                 sublabel: "Ask, get started, recent activity", type: "action", icon: "home",     accent: "var(--t3)" },
-    { id: "nav-canvases",    label: "Data Canvas",           sublabel: "Browse and open Data Canvases",     type: "action", icon: "canvas",   accent: "var(--blue3)" },
-    { id: "nav-briefing",    label: "Briefing",             sublabel: "The connection's intelligence digest", type: "action", icon: "brief",  accent: "var(--blue3)" },
-    { id: "nav-recents",     label: "Agent runs",           sublabel: "View all past analyses",            type: "action", icon: "clock",    accent: "var(--t3)" },
-    { id: "nav-inbox",       label: "Inbox",                sublabel: "Act on Pramanyx's recommendations",   type: "action", icon: "inbox",    accent: "var(--amb3)" },
-    { id: "nav-documents",   label: "Documents",            sublabel: "Upload and review knowledge documents", type: "action", icon: "folder", accent: "var(--t2)" },
-    { id: "nav-intel",       label: "Profile",              sublabel: "Per-domain findings and coverage",  type: "action", icon: "process",  accent: "var(--cyn3)" },
-    { id: "nav-ontology",    label: "Ontology",             sublabel: "Entity graph and lifecycle states", type: "action", icon: "node",     accent: "var(--grn3)" },
-    // The rows the seven destinations gave the Briefing's former tabs (2026-11-10) — each findable by its row's word.
-    { id: "nav-dashboards",  label: "Apps",                 sublabel: "Your dashboards and custom apps", type: "action", icon: "apps", accent: "var(--blue3)" },
-    { id: "nav-declared-actions", label: "Actions",         sublabel: "Declared actions on objects: what each changes, its risk, who approves", type: "action", icon: "spark", accent: "var(--vio3)" },
-    { id: "nav-graph",       label: "Relationships",        sublabel: "On the Ontology: the connection's knowledge graph — one thing and its neighbours, the Tour, what waits", type: "action", icon: "kgraph",   accent: "var(--grn3)" },
-    { id: "nav-memory",      label: "Memory",               sublabel: "What the agents keep between runs",  type: "action", icon: "memory",   accent: "var(--vio3)" },
-    { id: "nav-org",         label: "Promoted findings",    sublabel: "Org — on the Ontology's Overview: findings promoted to the organisation", type: "action", icon: "users", accent: "var(--t2)" },
-    { id: "nav-evidence",    label: "Evidence",             sublabel: "The claim ledger and the feedback on it", type: "action", icon: "check", accent: "var(--grn3)" },
-    { id: "nav-brain",       label: "Brain map",            sublabel: "On the Ontology's Overview: every store behind what Pramanyx knows, counted live", type: "action", icon: "compass", accent: "var(--t2)" },
-    { id: "nav-health",      label: "Health",               sublabel: "Business metric targets and status",type: "action", icon: "activity", accent: "var(--grn3)" },
-    { id: "nav-agentic-ops", label: "Agent Ops",            sublabel: "Overview, roster, attention, activity, automations, hub map, departures", type: "action", icon: "process", accent: "var(--vio3)" },
-    { id: "create-agent",    label: "Create agent",          sublabel: "Define a custom agent: its scope, its stance, and how you'll know it works", type: "action", icon: "spark",   accent: "var(--grn3)" },
-    { id: "nav-playbook",    label: "Playbook",             sublabel: "Settings ▸ Organization",             type: "action", icon: "playbook", accent: "var(--t2)" },
-    { id: "nav-catalog",     label: "Catalog",              sublabel: "Browse tables, columns, row counts", type: "action", icon: "db",       accent: "var(--blue3)" },
-    { id: "nav-builder",     label: "SQL Editor",           sublabel: "Write SQL, or compose visually, with live results",type: "action", icon: "builder", accent: "var(--t2)" },
-    { id: "nav-semantic",    label: "Semantic Layer",       sublabel: "Annotations, knowledge, metrics, import", type: "action", icon: "layers", accent: "var(--amb3)" },
-    { id: "nav-connections", label: "Connections",          sublabel: "Data source connections live in the Catalog", type: "action", icon: "plug", accent: "var(--grn3)" },
-    { id: "nav-metrics",     label: "Metrics Catalog",      sublabel: "Semantic KPI definitions",           type: "action", icon: "metric",   accent: "var(--amb3)" },
-    { id: "nav-monitors",    label: "Monitors",             sublabel: "Thresholds, drift and staleness watches", type: "action", icon: "activity", accent: "var(--grn3)" },
-    { id: "nav-actions",     label: "Delivery",             sublabel: "Where messages go: webhooks, Slack, Jira", type: "action", icon: "inbox",    accent: "var(--vio3)" },
-    { id: "nav-integrations", label: "Integrations",        sublabel: "Settings ▸ Integrations: OAuth accounts, Slack apps, MCP servers", type: "action", icon: "plug",  accent: "var(--grn3)" },
-    { id: "nav-spend",       label: "Spend",                sublabel: "Model usage, cost, caps and the governance feed", type: "action", icon: "scales", accent: "var(--amb3)" },
-    { id: "nav-security",    label: "Security & Audit",     sublabel: "Query audit, approvals, guardrail activity", type: "action", icon: "shield", accent: "var(--red3)" },
-    { id: "nav-evals",       label: "Evals",                sublabel: "Suites, runs and experiments",       type: "action", icon: "flask",    accent: "var(--cyn3)" },
-    { id: "nav-ai-factory",  label: "AI Factory",           sublabel: "Make, measure and serve the organisation's own models", type: "action", icon: "model", accent: "var(--t2)" },
-    { id: "nav-settings",    label: "Settings",             sublabel: "Theme, model, system configuration", type: "action", icon: "settings", accent: "var(--t3)" },
-    // The Record's pages and the two Operations layers the 2027 study added — under the rail's words.
-    { id: "nav-now",         label: "Now",                  sublabel: "What used a slot this week, what waits on you, what was held", type: "action", icon: "bell", accent: "var(--amb3)" },
-    { id: "nav-inquiries",   label: "Inquiries",            sublabel: "What is established, what is open and what would settle it", type: "action", icon: "idea", accent: "var(--blue3)" },
-    { id: "nav-decisions",   label: "Decisions",            sublabel: "What was chosen, what was expected and what became of it", type: "action", icon: "bookmark", accent: "var(--blue3)" },
-    { id: "nav-missions",    label: "Missions",             sublabel: "Each objective against its baseline, and what it cost", type: "action", icon: "target", accent: "var(--grn3)" },
-    { id: "nav-claims",      label: "Claims",               sublabel: "What is held true about a thing, as of any date", type: "action", icon: "list", accent: "var(--t2)" },
-    { id: "nav-corrections", label: "Corrections",          sublabel: "What the platform was wrong about, and what replaced it", type: "action", icon: "history", accent: "var(--amb3)" },
-    { id: "nav-action-centre", label: "Action centre",      sublabel: "Every declared action, the level it may run at, and its record", type: "action", icon: "key", accent: "var(--vio3)" },
-    { id: "nav-developer",   label: "Developer",            sublabel: "Packs, doors, service principals, kits and the agent contract", type: "action", icon: "terminal", accent: "var(--t2)" },
-  ];
-
-  const NAV_DISPATCH: Record<string, () => void> = {
-    "nav-home":        () => onNavigate("home"),
-    "nav-canvases":    () => onNavigate("canvases"),
-    "nav-briefing":    () => onNavigate("intelligence"),
-    "nav-recents":     () => onNavigate("recents"),
-    "nav-inbox":       () => onNavigate("inbox"),
-    "nav-documents":   () => onNavigate("documents"),
-    "nav-intel":       () => onNavigate("intel"),
-    "nav-ontology":    () => onNavigate("ontology"),
-    "nav-dashboards":  () => onNavigate("dashboards"),
-    "nav-declared-actions": () => onNavigate("declared-actions"),
-    "nav-graph":       () => onNavigate("graph"),
-    "nav-memory":      () => onNavigate("memory"),
-    "nav-org":         () => onNavigate("ontology"),
-    "nav-evidence":    () => onNavigate("evidence"),
-    "nav-brain":       () => onNavigate("ontology"),
-    "nav-health":      () => onNavigate("health"),
-    "nav-agentic-ops": () => onNavigate("agentic-ops"),
-    // Deep-links into the creation flow. `onNavigate` only carries a tab, so the intent
-    // rides the URL — which also makes "create an agent" a linkable place, not just a
-    // button somebody has to already be standing next to.
-    "create-agent":    () => {
-      try {
+  // Build only visible rows. Filtering after Fuse would let hidden matches crowd
+  // permitted ones out of the top twenty, and leave shortcuts in the default list.
+  const allItems = useMemo<PaletteItem[]>(() => {
+    const order = [...new Set([...profile.sections.flatMap(s => s.items), ...profile.required])];
+    const rank = (id: string) => order.includes(id) ? order.indexOf(id) : order.length;
+    const tools = [...searchTools, { id: "settings", label: "Settings", icon: "settings" }]
+      .filter(t => can(t.id)).sort((a, b) => rank(a.id) - rank(b.id));
+    const title = (id: string, fallback: string) => profile.labels[id]?.trim() || fallback;
+    const navItems: PaletteItem[] = tools.map(t => ({
+      id: "nav-" + t.id, label: title(t.id, t.label), type: "action", icon: t.icon,
+      sublabel: profile.sections.find(s => s.items.includes(t.id))?.label,
+      keywords: [t.label, t.id, ...(aliases[t.id] ?? [])].join(" "),
+      onSelect: () => onNavigate(t.id),
+    }));
+    for (const [owner, route, label] of shortcuts) {
+      const parent = tools.find(t => t.id === owner);
+      if (!parent || !can(route)) continue;
+      navItems.push({ id: "nav-" + route, label, type: "action", icon: parent.icon,
+        sublabel: title(owner, parent.label), onSelect: () => onNavigate(route) });
+    }
+    if (can("agentic-ops")) navItems.push({
+      id: "create-agent", label: "Create agent", type: "action", icon: "spark",
+      sublabel: title("agentic-ops", "Agent Ops"),
+      onSelect: () => {
         const u = new URL(window.location.href);
         u.searchParams.set("create", "agent");
         window.history.replaceState(null, "", u);
-      } catch { /* a URL we cannot parse still navigates; it just lands on the workspace */ }
-      onNavigate("agentic-ops");
-    },
-    "nav-playbook":    () => onNavigate("playbook"),
-    "nav-catalog":     () => onNavigate("catalog"),
-    "nav-builder":     () => onNavigate("builder"),
-    "nav-semantic":    () => onNavigate("semantic"),
-    // "connections" resolves to the Catalog on every path now (PX-0) — this entry
-    // exists so someone TYPING "connections" still finds the place they mean.
-    "nav-connections": () => onNavigate("connections"),
-    "nav-metrics":     () => onNavigate("metrics"),
-    "nav-monitors":    () => onNavigate("monitors"),
-    "nav-actions":     () => onNavigate("actions"),
-    "nav-integrations": () => onNavigate("integrations"),
-    "nav-spend":       () => onNavigate("spend"),
-    "nav-security":    () => onNavigate("security"),
-    "nav-evals":       () => onNavigate("evals"),
-    "nav-ai-factory":  () => onNavigate("ai-factory"),
-    "nav-settings":    () => onNavigate("settings"),
-    "nav-now":         () => onNavigate("now"),
-    "nav-inquiries":   () => onNavigate("inquiries"),
-    "nav-decisions":   () => onNavigate("decisions"),
-    "nav-missions":    () => onNavigate("missions"),
-    "nav-claims":      () => onNavigate("claims"),
-    "nav-corrections": () => onNavigate("corrections"),
-    "nav-action-centre": () => onNavigate("action-centre"),
-    "nav-developer":   () => onNavigate("developer"),
-  };
+        onNavigate("agentic-ops");
+      },
+    });
 
-  // ── Build full item list ──────────────────────────────────────────────────
+    const cmdItems: PaletteItem[] = commands.filter(c => commandTools.get(c.id)?.every(can) && !blocked(c.label))
+      .sort((a, b) => rank(commandTools.get(a.id)![0]) - rank(commandTools.get(b.id)![0]))
+      .map(c => ({
+        id: c.id, label: c.label, type: "command",
+        sublabel: profile.labels[commandTools.get(c.id)![0]] || c.sublabel,
+        keywords: c.keywords, icon: c.icon ?? "spark", accent: c.accent ?? "var(--vio3)",
+        keepOpen: c.keepOpen, onSelect: c.run,
+      }));
 
-  const allItems = useMemo<PaletteItem[]>(() => {
-    const cmdItems: PaletteItem[] = commands.map(c => ({
-      id: c.id,
-      label: c.label,
-      sublabel: c.sublabel,
-      keywords: c.keywords,
-      type: "command" as ItemType,
-      icon: c.icon ?? "spark",
-      accent: c.accent ?? "var(--vio3)",
-      keepOpen: c.keepOpen,
-      onSelect: c.run,
-    }));
-
-    const navItems: PaletteItem[] = NAV_ACTIONS.map(a => ({ ...a, onSelect: NAV_DISPATCH[a.id] ?? (() => {}) }));
-
-    const invItems: PaletteItem[] = investigations.map(inv => ({
+    const invItems: PaletteItem[] = investigations.filter(inv =>
+      chat && (!inv.canvas_id || can("canvases")) && !blocked(inv.question)).map(inv => ({
       id: `inv-${inv.id}`,
       label: inv.question,
       sublabel: `${timeAgo(inv.started_at)} ago · ${inv.status}`,
@@ -476,7 +414,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
       onSelect: () => onOpenRun(inv.handed_to || inv.id, inv.kind === "chat", inv.connection_id || undefined, inv.canvas_id ?? null),
     }));
 
-    const tableItems: PaletteItem[] = tables.map(t => ({
+    const tableItems: PaletteItem[] = (tablesAllowed ? paletteSchema?.tables ?? [] : []).filter(t => !blocked(t.name)).map(t => ({
       id: `table-${t.name}`,
       label: t.name,
       sublabel: t.row_count ? `${formatCount(Number(t.row_count))} rows` : undefined,
@@ -486,7 +424,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
       onSelect: () => onGoToChat(`Tell me about the ${t.name} table`),
     }));
 
-    const savedItems: PaletteItem[] = saved.map(q => ({
+    const savedItems: PaletteItem[] = saved.filter(q => savedAllowed && q.connection_id === selectedConn && !blocked(q.name)).map(q => ({
       id: `saved-${q.id}`,
       label: q.name,
       sublabel: `Saved query${q.updated_at ? ` · ${timeAgo(q.updated_at).replace(/^(\d+[mhd])$/, "$1 ago")}` : ""}`,
@@ -497,7 +435,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     }));
 
     // each opens its own page, as Discover opens it (`/metrics/<name>`)
-    const metricItems: PaletteItem[] = metrics.map(m => ({
+    const metricItems: PaletteItem[] = metrics.filter(m => metricsAllowed && !blocked(m.name) && !blocked(m.label || "")).map(m => ({
       id: `metric-${m.name}`,
       label: m.label || m.name,
       // its name only when it says more than its label does ("Revenue" is `revenue`; "AUDIT R3 net revenue" is not)
@@ -510,8 +448,8 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     }));
 
     return [...cmdItems, ...navItems, ...invItems, ...metricItems, ...savedItems, ...tableItems];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commands, investigations, tables, saved, metrics]);
+  }, [commands, investigations, paletteSchema, saved, metrics, selectedConn, onNavigate, onGoToChat,
+    onOpenRun, profile, can, chat, blocked, savedAllowed, tablesAllowed, metricsAllowed]);
 
   // ── Fuse fuzzy search ─────────────────────────────────────────────────────
 
@@ -520,22 +458,24 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
   const fuse = useMemo(() => buildPaletteIndex(allItems), [allItems]);
 
   const results: FuseResult<PaletteItem>[] = useMemo(() => {
+    if (restricted) return [];
     if (!query.trim()) {
-      // No query — show defaults: all commands, top nav, then a few recents + tables.
+      // Put the profile’s first tools above commands and recent work.
       const defaults = [
         ...allItems.filter(i => i.type === "command"),
-        ...allItems.filter(i => ["nav-canvases","nav-recents","nav-catalog","nav-builder"].includes(i.id)),
+        ...allItems.filter(i => i.type === "action").slice(0, 5),
         ...allItems.filter(i => i.type === "investigation").slice(0, 4),
         ...allItems.filter(i => i.type === "table").slice(0, 4),
       ];
       return defaults.map(item => ({ item, refIndex: 0, matches: [] }));
     }
-    return fuse.search(query).slice(0, 20);
-  }, [query, fuse, allItems]);
+    const hits = fuse.search(query.trim());
+    return [...hits.filter(r => r.item.type === "action"), ...hits.filter(r => r.item.type !== "action")].slice(0, 20);
+  }, [query, fuse, allItems, restricted]);
 
   const shownResults: FuseResult<PaletteItem>[] = useMemo(() => {
     const q = query.trim();
-    if (!q) return results;
+    if (!q || restricted) return results;
     const row: PaletteItem = {
       id: "spotlight-ask",
       label: "Ask in the Ask panel",
@@ -549,14 +489,17 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     // Search everything (the plan's D3): Discover's search over every kind and connection, by meaning and by words
     const everything: PaletteItem = {
       id: "discover-search",
-      label: "Search everything",
+      label: profile.labels.discover ? `Search ${profile.labels.discover}` : "Search everything",
       sublabel: q,
       type: "spotlight",
       icon: "compass",
       onSelect: () => openInApp(`/?${new URLSearchParams({ tab: "discover", q })}`),
     };
-    return [...results, ...objectRows, { item: everything, refIndex: 0, matches: [] }, { item: row, refIndex: 0, matches: [] }];
-  }, [results, query, ask, objectRows]);
+    const rows = [...results, ...objectRows];
+    if (can("discover")) rows.push({ item: everything, refIndex: 0, matches: [] });
+    if (chat && selectedConn) rows.push({ item: row, refIndex: 0, matches: [] });
+    return rows;
+  }, [results, query, ask, objectRows, restricted, can, chat, selectedConn, profile.labels]);
 
   // Group results by type preserving section order
   const grouped = useMemo(() => {
@@ -569,29 +512,23 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     return SECTION_ORDER.filter(t => map.has(t)).map(t => ({ type: t, items: map.get(t)! }));
   }, [shownResults]);
 
-  // Flat list of all rendered items (for keyboard nav).
-  //
-  // 🔴 It must be built from `grouped`, NOT from `shownResults`. The list is RENDERED
-  // grouped by section (SECTION_ORDER) while `shownResults` is in Fuse's relevance
-  // order, and the highlight is `globalIdx`, counted down the rendered rows. Reading
-  // the cursor into the un-grouped array therefore selected a different row from the
-  // one under the highlight whenever the two orders disagreed — which is most of the
-  // time, since commands rank below navigation in Fuse but render above it. Measured:
-  // typing "add connection" highlighted "Add a data source" and Enter ran "Connections"
-  // (navigate to the catalog), so the keyboard path silently did something else than
-  // the mouse path on the same visible row.
+  // Track a highlighted row by identity as delayed results arrive. Enter and
+  // pointer clicks always use the same filtered, grouped rows.
   const flatResults = useMemo(
     () => grouped.flatMap(g => g.items.map(r => r.item)), [grouped]);
+
+  const cursor = Math.max(0, flatResults.findIndex(item => item.id === selectedId));
 
   // ── Keyboard navigation ───────────────────────────────────────────────────
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setCursor(c => Math.min(c + 1, flatResults.length - 1));
+      setSelectedId(flatResults[Math.min(cursor + 1, flatResults.length - 1)]?.id ?? null);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setCursor(c => Math.max(c - 1, 0));
+      setSelectedId(flatResults[Math.max(cursor - 1, 0)]?.id ?? null);
     } else if (e.key === "Enter") {
       e.preventDefault();
       const item = flatResults[cursor];
@@ -599,17 +536,11 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
     }
   }, [flatResults, cursor, activate]);
 
-  // Reset cursor on query change
-  useEffect(() => setCursor(0), [query]);
-
   // Scroll active item into view
   useEffect(() => {
     const el = listRef.current?.querySelector(`[data-idx="${cursor}"]`);
     el?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
-
-
-  if (!open) return null;
 
   let globalIdx = 0;
 
@@ -633,12 +564,12 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
         {/* Input row */}
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 14px" }}>
           <PIcon name="spark" size={13} color="var(--t3)" />
-          <Input aria-label="Search, or ask anything" bespoke
+          <Input aria-label={chat ? "Search, or ask anything" : "Search"} bespoke
             ref={inputRef}
             value={query}
-            onChange={e => setQuery(e.target.value)}
+            onChange={e => { setSelectedId(null); setQuery(e.target.value); }}
             onKeyDown={handleKeyDown}
-            placeholder="Search — or ask anything"
+            placeholder={chat ? "Search — or ask anything" : "Search"}
             style={{ flex: 1, background: "transparent", border: "none", outline: "none", fontSize: 13, color: "var(--t1)", fontFamily: "var(--font-ui)" }}
           />
           <kbd
@@ -651,7 +582,11 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
 
         {/* Results */}
         <div ref={listRef} style={{ maxHeight: 380, overflowY: "auto" }}>
-          {runError && (
+          {/* /ask/prior gives no canvas id, so a canvas answer cannot be ruled out. */}
+          {chat && can("canvases") && !restricted && <AskRecall key={query} connectionId={selectedConn} question={query}
+            onOpen={(id, kind) => onOpenRun(id, kind === "chat", selectedConn)}
+            onRunAgain={() => ask(query)} />}
+          {runError && !restricted && (
             <div className="aug-fs-xs" role="alert"
               style={{ padding: "6px 14px", color: "var(--red4)" }}>
               {runError}
@@ -659,7 +594,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
           )}
           {shownResults.length === 0 ? (
             <div style={{ padding: "28px 0", textAlign: "center", fontSize: 12, color: "var(--t3)" }}>
-              No results for &ldquo;{query}&rdquo;
+              No results in this profile.
             </div>
           ) : (
             grouped.map(({ type, items }) => (
@@ -690,7 +625,7 @@ export function CommandPalette({ open, onClose, selectedConn, onNavigate, onGoTo
                       // they did not (see CommandPalette.keynav.test.tsx).
                       data-active={isFocused ? "true" : undefined}
                       onClick={() => activate(item)}
-                      onMouseEnter={() => setCursor(idx)}
+                      onMouseEnter={() => setSelectedId(item.id)}
                       style={{
                         width: "100%", display: "flex", alignItems: "center", gap: 10,
                         padding: "8px 14px", background: isFocused ? "var(--bg-sel)" : "none",

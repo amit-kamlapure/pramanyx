@@ -18,6 +18,7 @@ import { useInspector } from "@/components/shell/Inspector";
 import { Button } from "@/components/ui/button";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { toast } from "@/components/ui/toast";
+import { useExperience } from "@/lib/profiles";
 import { openInApp } from "@/lib/addressOnce";
 import { formatCount } from "@/lib/format";
 import { countWords, firstRows, markRead, readNeedsYou, type ForYouRow, type NeedsYou, type WaitingRow } from "@/lib/needsYou";
@@ -38,6 +39,7 @@ export function NeedsYouList({ workspaceId, limit = 6, testId = "needs-you-list"
   const [failed, setFailed] = useState("");
   const [tick, setTick] = useState(0);
   const inspector = useInspector();
+  const { allows } = useExperience();
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
@@ -73,7 +75,10 @@ export function NeedsYouList({ workspaceId, limit = 6, testId = "needs-you-list"
 
   if (failed && !view) return <Card label="Needs you" testId={testId}><ReadFailed what="what waits on you" error={failed} onRetry={reload} /></Card>;
   if (!view) return <Card label="Needs you" testId={testId}><Loading what="what waits on you" /></Card>;
-  const rows = firstRows(view, limit);
+  const rows = firstRows(view, 200).filter(row => {
+    const target = row.page || row.resolve?.tab;
+    return row.lane !== "look_after" || !target || allows(target);
+  }).slice(0, limit);
   const acted = view.lanes.slice(0, 4).reduce((n, l) => n + l.count, 0);
   const review = view.lanes[4];
   const notRead = view.lanes.flatMap((l) => l.not_read);
@@ -88,7 +93,7 @@ export function NeedsYouList({ workspaceId, limit = 6, testId = "needs-you-list"
       <Said lines={view.said} />
       {notRead.length > 0 && <Said lines={[`Not read: ${[...new Set(notRead)].join(", ").replace(/_/g, " ")}.`]} />}
       {rows.length === 0
-        ? <Empty>Nothing waits on you: nothing to decide, no alert, nothing on the platform&apos;s pages to look after.</Empty>
+        ? <Empty>Nothing waits on you.</Empty>
         : rows.map((r) => <WaitingRowView key={r.key} r={r} onOpen={open} />)}
       {(acted > rows.length || review.mine > 0) && (
         <div className="aug-fs-sm" style={{ display: "flex", gap: 10, alignItems: "center", paddingTop: 8, color: "var(--t2)" }}>

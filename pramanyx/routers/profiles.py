@@ -1,0 +1,233 @@
+"""Organization-managed profiles and self-service preferences, scoped by authenticated identity."""
+from __future__ import annotations
+
+import json
+from contextlib import closing
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+from pramanyx.org.context import current_org_id
+from pramanyx.rbac import groups, store
+from pramanyx.rbac.permissions import Permission
+from pramanyx.rbac.profiles import ADMIN, TEMPLATES, TOOLS, Profile, change, database, rows
+from pramanyx.rbac.resolver import permissions_for, resolve_roles
+from pramanyx.security.authz import caller, get_principal
+from pramanyx.workspace.context import current_workspace_id
+from pramanyx.workspace.store import ensure_default_workspace, get_workspace, list_workspaces
+
+router = APIRouter(prefix="/profiles", tags=["profiles"])
+
+
+def _identity(request):
+    principal = get_principal(request)
+    return current_org_id(), principal.user_id if principal else caller(), principal
+
+
+def _workspace(key):
+    key = key or current_workspace_id()
+    if key:
+        if not get_workspace(key):
+            raise HTTPException(404, "Workspace unavailable.")
+        return key
+    ensure_default_workspace()
+    return next(w.id for w in list_workspaces() if w.is_default)
+
+
+def _eligible(records, user, memberships, workspace, principal, perms):
+    candidates = []
+    for row in records.values():
+        p = row["published"]
+        if not p or row["retired"] or (p.workspace and p.workspace != workspace):
+            continue
+        rank = (4 if user in p.users else 3 if memberships.intersection(p.groups)
+                else (2 if p.workspace else 1) if p.is_default else 0)
+        if rank:
+            candidates.append((-rank, -p.priority, -int(bool(p.workspace)), p.id))
+    if candidates:
+        # Only offer actual assignments. A broad fallback must not undo a narrow assignment.
+        best = min(candidates)
+        if best[0] >= -2:
+            # A lower-priority default is not an alternative assignment.
+            return [best[3]]
+        return [pid for rank, _, _, pid in sorted(candidates) if rank <= -3]
+    initial = "analyst" if not principal else ("admin" if Permission.ADMIN_MANAGE_ORG in perms
+              else "analyst" if Permission.RESOURCE_WRITE in perms else "business")
+    permitted = list(TEMPLATES) if Permission.ADMIN_MANAGE_ORG in perms else (
+        ["business", "analyst", "operator"] if Permission.RESOURCE_WRITE in perms else ["business"])
+    return [key for key in dict.fromkeys([initial, *permitted]) if records[key]["published"]
+            and not records[key]["published"].workspace and not records[key]["published"].users
+            and not records[key]["published"].groups]
+
+
+def _resolve(request, workspace, db, choose=""):
+    org, user, principal = _identity(request)
+    records = rows(db, org)
+    perms = permissions_for(principal)
+    memberships = set(groups.groups_of(org, "user:" + user)) | set(resolve_roles(principal))
+    if principal and principal.profile_groups:
+        # Verified group identifiers match local function groups only, never role names.
+        memberships.update(g.id for g in groups.list_groups(org) if g.id in principal.profile_groups)
+    ids = _eligible(records, user, memberships, workspace, principal, perms)
+    if not ids:
+        # Even a misconfigured tenant retains Home, Inbox and Settings for recovery.
+        ids = ["safe"]
+        from pramanyx.rbac.profiles import template
+        records["safe"] = {"published": template("safe", "Home", {"home", "inbox"})}
+    pref = {r["pid"]: r["config"] for r in db.execute(
+        "SELECT pid,config FROM navigation_preferences WHERE org=? AND workspace=? AND actor=?",
+        (org, workspace, user)).fetchall()}
+    if choose and choose not in ids:
+        raise HTTPException(403, "This profile is not assigned to you.")
+    key = choose or (pref.get("") if pref.get("") in ids else ids[0])
+    allowed = TOOLS if Permission.ADMIN_MANAGE_ORG in perms else TOOLS - ADMIN
+    base = records[key]["published"].for_reader(allowed)
+    profile = base
+    if key in pref:
+        personal = Profile.model_validate_json(pref[key])
+        if personal.items() == base.items():
+            profile = base.customized(personal)
+    return dict(base=base, profile=profile, choices=[{"id": k, "name": records[k]["published"].name} for k in ids],
+                canManage=Permission.ADMIN_MANAGE_PROFILES in perms,
+                actor=user, org=org, workspace=workspace, selected=bool(pref.get("")), signedIn=bool(principal))
+
+
+def allowed_tools(request: Request, workspace: str = "") -> set[str]:
+    with closing(database()) as db:
+        return _resolve(request, _workspace(workspace), db)["profile"].visible() | {"settings"}
+
+
+@router.get("/me")
+def effective(request: Request, response: Response, workspace: str = ""):
+    response.headers["Cache-Control"] = "private, no-store"
+    with closing(database()) as db:
+        return _resolve(request, _workspace(workspace), db)
+
+
+class Preference(BaseModel):
+    workspace: str = ""
+    action: Literal["choose", "personalize", "reset", "visit"]
+    key: str = ""
+    value: Profile | None = None
+    tool: str = ""
+
+
+@router.post("/preferences")
+def preferences(body: Preference, request: Request):
+    org, user, _ = _identity(request)
+    workspace = _workspace(body.workspace)
+    with closing(database()) as db:
+        state = _resolve(request, workspace, db, body.key if body.action == "choose" else "")
+        base = state["base"]
+        if body.action == "visit":
+            if body.key != base.id or body.tool not in state["profile"].visible():
+                raise HTTPException(403, "Tool unavailable.")
+            db.execute("""INSERT INTO navigation_usage(org,workspace,pid,tool,visits) VALUES(?,?,?,?,1)
+                        ON CONFLICT(org,workspace,pid,tool) DO UPDATE SET visits=navigation_usage.visits+1""",
+                       (org, workspace, base.id, body.tool))
+        else:
+            key, config = "", base.id
+            if body.action != "choose":
+                if base.mode == "locked" or not body.value or body.value.id != base.id:
+                    raise HTTPException(403, "Profile unavailable for customization.")
+                if base.revision != body.value.revision:
+                    raise HTTPException(409, "Your profile changed. Reload before saving.")
+                key = base.id
+                config = (base if body.action == "reset" else base.customized(body.value)).model_dump_json()
+            db.execute("""INSERT INTO navigation_preferences(org,workspace,actor,pid,config) VALUES(?,?,?,?,?)
+                        ON CONFLICT(org,workspace,actor,pid) DO UPDATE SET config=excluded.config""",
+                       (org, workspace, user, key, config))
+        db.commit()
+    return {"ok": True}
+
+
+class Manage(BaseModel):
+    workspace: str = ""
+    action: Literal["list", "preview", "save", "publish", "rollback", "retire"]
+    value: Profile | None = None
+    version: int | None = Field(default=None, ge=0)
+
+
+@router.post("/manage")
+def manage(body: Manage, request: Request):
+    org, user, principal = _identity(request)
+    if Permission.ADMIN_MANAGE_PROFILES not in permissions_for(principal):
+        raise HTTPException(403, "Profile administration permission required.")
+    workspace = _workspace(body.workspace)
+    group_names = {g.id: g.name for g in groups.list_groups(org)}
+    from pramanyx.rbac.roles import BUILTIN_ROLES
+    group_names.update({k: role.label for k, role in BUILTIN_ROLES.items()})
+    people = {user}
+    roster = {}
+    for a in store.list_assignments(org):
+        people.add(a.user_id)
+        roster.setdefault(a.role, set()).add(a.user_id)
+    for role in resolve_roles(principal):
+        roster.setdefault(role, set()).add(user)
+    for g in group_names.keys() - BUILTIN_ROLES.keys():
+        roster[g] = {p[5:] for p in groups.list_members(org, g) if p.startswith("user:")}
+        people.update(roster[g])
+    with closing(database()) as db:
+        records = rows(db, org)
+        saved, impact = None, None
+        if body.action != "list":
+            value = body.value
+            if value is None:
+                raise HTTPException(422, "Choose a profile.")
+            row = records.get(value.id)
+            if (value.id and not row) or value.revision != (row["revision"] if row else 0):
+                raise HTTPException(409, "Profile changed. Reload before editing.")
+            previous = row["published"] if row else None
+            if body.action == "retire" and (not row or value.id in TEMPLATES):
+                raise HTTPException(422, "Starter profiles cannot be retired.")
+            if body.action == "rollback":
+                version = db.execute("""SELECT snapshot FROM navigation_history
+                    WHERE org=? AND pid=? AND revision=? AND operation IN ('publish','rollback')""",
+                    (org, value.id, body.version)).fetchone()
+                if not version:
+                    raise HTTPException(404, "Published version unavailable.")
+                value = Profile.model_validate_json(version["snapshot"]).model_copy(update={"revision": value.revision})
+            if body.action != "retire":
+                value.validate_layout()
+                if value.workspace:
+                    _workspace(value.workspace)
+                if set(value.groups) - group_names.keys():
+                    raise HTTPException(422, "Remove unavailable groups.")
+            if body.action == "preview":
+                old = previous.items() if previous else set()
+                affected = set()
+                for p in [previous, value]:
+                    if p:
+                        affected.update(p.users)
+                        if p.is_default or p.id in TEMPLATES:
+                            affected.update(people)
+                        for g in p.groups:
+                            affected.update(roster.get(g, set()))
+                warnings = []
+                if value.is_default:
+                    warnings.append("Applies to unassigned members, including future members.")
+                    if any(p and p.id != value.id and p.is_default and p.workspace == value.workspace
+                           for p in (r["published"] for r in records.values())):
+                        warnings.append("Another default exists here. Only the highest priority default applies.")
+                if value.items() & ADMIN:
+                    warnings.append("Administrative tools still require permission.")
+                if not (value.groups or value.users or value.is_default or value.id in TEMPLATES):
+                    warnings.append("No audience assigned.")
+                if previous:
+                    warnings.append("Personal layouts reset when this version goes live.")
+                impact = dict(count=len(affected), added=sorted(value.items() - old),
+                              removed=sorted(old - value.items()), warnings=warnings)
+            else:
+                saved = change(db, org, user, body.action, value, previous)
+                records = rows(db, org)
+        history = [dict(id=r["pid"], revision=r["revision"], at=r["stamp"], actor=r["actor"],
+                        action=r["operation"], value=json.loads(r["snapshot"])) for r in db.execute(
+                            "SELECT * FROM navigation_history WHERE org=? ORDER BY stamp DESC,revision DESC",
+                            (org,)).fetchall()]
+        usage = {}
+        for r in db.execute("SELECT * FROM navigation_usage WHERE org=? AND workspace=?", (org, workspace)).fetchall():
+            usage.setdefault(r["pid"], {})[r["tool"]] = r["visits"]
+        return dict(rows=list(records.values()), members=sorted(people), history=history,
+                    groups=[{"id": k, "name": v} for k, v in group_names.items()],
+                    usage=usage, saved=saved, impact=impact)

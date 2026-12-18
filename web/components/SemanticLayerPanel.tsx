@@ -769,7 +769,7 @@ function Scope({
 export function SemanticLayerPanel({ connectionId, connName, connections = [] }: {
   connectionId: string; connName?: string; connections?: ConnOption[];
 }) {
-  // The tab deep-links as ?semtab= (lowercased). Read once at mount; written on change via replaceState — the shell's
+  // The tab deep-links as ?semtab= (lowercased). Written on change via replaceState — the shell's
   // URL sync starts from location.search and only touches its own params, so semtab survives its rewrites.
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (typeof window === "undefined") return DEFAULT_TAB;
@@ -777,6 +777,12 @@ export function SemanticLayerPanel({ connectionId, connName, connections = [] }:
     const asked = (new URLSearchParams(window.location.search).get("semtab") ?? "").toLowerCase();
     const want = asked === "knowledge" ? "definitions" : asked;
     return TABS.find(t => t.toLowerCase() === want) ?? DEFAULT_TAB;
+  });
+  // Inbox actions also hand over semtab in place, after the panel has mounted.
+  useFromAddress(["semtab"], ({ semtab }) => {
+    const name = semtab.toLowerCase();
+    const tab = TABS.find(t => t.toLowerCase() === (name === "knowledge" ? "definitions" : name));
+    if (tab) setActiveTab(tab);
   });
   useEffect(() => {
     if (typeof window === "undefined") return;

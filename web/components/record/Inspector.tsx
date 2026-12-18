@@ -23,13 +23,14 @@ import {
   type Claim, type DecisionDetail, type InquiryDetail, type MissionDetail,
 } from "@/lib/record";
 import {
-  Absent, Counted, Gate, StatusMark, TierMark, day, dayDistance, useActor, useLoad,
+  Absent, ClaimLine, Counted, Gate, StatusMark, TierMark, day, dayDistance, useActor, useLoad,
 } from "@/components/record/kit";
 import { Beside, Box, Part, Title, useEscape } from "@/components/record/beside";
 import { reviewState } from "@/components/decisions/DecisionsPanel";
 import { inquiryState } from "@/components/inquiries/InquiriesPanel";
 import { objectiveLine } from "@/components/missions/MissionsPanel";
 import { StatusChip } from "@/components/brief/StatusChip";
+import { ClaimEvidence } from "@/components/record/ClaimEvidence";
 import { Button } from "@/components/ui/button";
 
 export type InspectLayer = "claims" | "decisions" | "inquiries" | "missions";
@@ -91,10 +92,6 @@ function Inspector({ target, connections, top, onClose, onInspect, onOpenFull }:
   );
 }
 
-const WARRANT_WORDS: Record<string, string> = {
-  run: "a run measured it", document: "a document states it", attestation: "a person attested it", claim: "it rests on another claim",
-};
-
 function ClaimView({ id, connections, onInspect }: { id: string; connections: Connection[]; onInspect: Inspect }) {
   const load = useLoad(() => getClaim(id), [id]);
   return (
@@ -109,15 +106,8 @@ function ClaimView({ id, connections, onInspect }: { id: string; connections: Co
               This version was replaced.
             </Box>
           )}
-          <Part label="Why it is held">
-            {c.warrants.length === 0
-              ? <Absent>{c.tier === "said" ? "It was said, and nothing measured it." : "No warrant is recorded on this version."}</Absent>
-              : c.warrants.map(w => (
-                <Box key={`${w.kind}:${w.ref}`} onOpen={w.kind === "claim" ? () => onInspect("claims", w.ref) : undefined}
-                  foot={<>{w.detail && <span>{WARRANT_WORDS[w.kind] ?? w.kind}</span>}{w.kind === "attestation" && w.ref && <span>by {whoLabel(w.ref)}</span>}</>}>
-                  {w.detail || WARRANT_WORDS[w.kind] || w.kind}
-                </Box>
-              ))}
+          <Part label="Evidence">
+            <ClaimEvidence claim={c} onOpenClaim={ref => onInspect("claims", ref)} />
           </Part>
           <Part label="Who relies on it">
             {(c.relied_on_by?.length ?? 0) === 0 ? <Absent>No decision cites this claim.</Absent>
@@ -173,10 +163,10 @@ function DecisionView({ id, onInspect }: { id: string; onInspect: Inspect }) {
             <Part label="What it relied on">
               {d.relied_on_claims.length === 0 ? <Absent>No claim was cited when it was booked.</Absent>
                 : d.relied_on_claims.map(c => (
-                  <Box key={c.id} onOpen={() => onInspect("claims", c.superseded_by || c.id)}
-                    foot={c.superseded_by ? <span style={{ color: "var(--amb4)" }}>restated since — opens what replaced it</span> : undefined}>
-                    {c.statement.text}
-                  </Box>
+                  <ClaimLine key={c.id} claim={c} onOpen={ref => onInspect("claims", ref)}
+                    note={c.superseded_by ? "restated since" : undefined}
+                    action={c.superseded_by && <Button size="xs" variant="ghost"
+                      onClick={() => onInspect("claims", c.superseded_by)}>What replaced it</Button>} />
                 ))}
             </Part>
             <Part label="What was expected">

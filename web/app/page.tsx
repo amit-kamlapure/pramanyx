@@ -48,14 +48,14 @@ import type { EvalsLayer } from "@/components/EvalsWorkspace";
 import { Workspace as WorkspaceShell, type WorkspaceLayer } from "@/components/Workspace";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { NAVIGATE_EVENT, type NavigateRequest } from "@/lib/navigate";
-import { NAV_DESTINATIONS, NAV_SECTION_IDS, SETTINGS_HELP, destinationOf } from "@/lib/navDestinations";
+import { NAV_SECTION_IDS, SETTINGS_HELP, destinationOf } from "@/lib/navDestinations";
 import { keepTabTitle, pageName, tabTitle } from "@/lib/tabTitle";
 import { usePageSubject } from "@/lib/askSubject";
 import { ChromeActions, ChromeFacts, ChromeToolbar, PageChromeProvider, PageHeader, StatusStrip, useChromeBackTo } from "@/components/shell/PageChrome";
 import { openAppsList } from "@/lib/dashboards/start";
 import { InspectorHost, InspectorProvider } from "@/components/shell/Inspector";
 import { AskPanelHost, AskPanelToggle, AskPushedPage } from "@/components/ask/AskPanel";
-import { OVERVIEW_LAYER, agentOpsLayerOf, type AgentOpsLayer as AgentsLayer } from "@/lib/agentOpsLayers";
+import { agentOpsLayerOf, type AgentOpsLayer as AgentsLayer } from "@/lib/agentOpsLayers";
 import type { RecordLayer } from "@/components/record/RecordWorkspace";
 
 function LoadingPanel() {
@@ -152,9 +152,13 @@ import {
 import { costSummary, fmtCompact, fmtMs } from "@/lib/cost";
 import { TabStrip } from "@/components/ui/tab-strip";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { AskRecall } from "@/components/home/AskRecall";
+import { ProfilePicker } from "@/components/shell/NavigationProfile";
+import { ExperienceContext, primarySection, useExperience, useResolvedExperience, useProfileVisit, catalog } from "@/lib/profiles";
+const ProfilesPanel = dynamic(() => import("@/components/profiles/ProfilesPanel"), {ssr:false});
+import { Segmented } from "@/components/ui/segmented";
 import { HomeDesk } from "@/components/home/HomeDesk";
+import { ProfileWidgets } from "@/components/home/ProfileWidgets";
+import { searchVisibility } from "@/lib/searchVisibility";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -214,7 +218,7 @@ type NavTab =
   | "settings";
 
 type Theme = "dark" | "light";
-type AskMode = "ask" | "investigate";
+
 
 // ── Icon primitives ────────────────────────────────────────────────────────────
 
@@ -282,6 +286,7 @@ function Topbar({
   // The rail's toggle, left of the wordmark (the user, 2026-11-10: "Place the collapse icon right at the top, left of
   // Pramanyx logo/text.. this will reduce the overall length of the rail"). It owns ⌘\ too.
   const [navCollapsed, toggleNav] = useNavCollapsed();
+  const chatAllowed = useExperience().allows("conversations");
   return (
     <div className="aug-topbar">
       <Tooltip content={`${navCollapsed ? "Expand" : "Collapse"} navigation · ⌘\\`} side="bottom" sideOffset={6} delayDuration={400}>
@@ -319,9 +324,9 @@ function Topbar({
       {/* Right: Ask, the way to the coworker, and the user menu */}
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
         {/* Ask, on every page (Stage 1 of the plan, 2026-11-19): the one icon that shows or hides the panel */}
-        <AskPanelToggle connectionId={selectedConn} />
+        {chatAllowed && <AskPanelToggle connectionId={selectedConn} />}
         {/* The nine dots — the way to the coworker. Drawn only while one is running. */}
-        <AppSwitcher connectionId={selectedConn || undefined} theme={theme} />
+        {chatAllowed && <AppSwitcher connectionId={selectedConn || undefined} theme={theme} />}
         <AuthControl />
       </div>
     </div>
@@ -348,11 +353,13 @@ const DATA_LAYERS: WorkspaceLayer<DataLayer>[] = [
 ];
 
 function Sidebar({
+  onSystemSettings,
   tab,
   onNavigate,
   selectedConn,
   counts,
 }: {
+  onSystemSettings: () => void;
   tab: NavTab;
   onNavigate: (t: NavTab) => void;
   selectedConn: string;
@@ -364,16 +371,14 @@ function Sidebar({
   // 2026-12-09; the owner: one list, one count): the Inbox's — the one "Needs you" list's not-opened rows, which hold the
   // open monitor alerts and what Now listed. The Monitors and Now badges, each a count of its own, are gone into it.
   const badgeFor = (id: string): { value: number; waiting: boolean; noun: string } | null => {
-    if (id === "recents" && counts?.runningRuns) return { value: counts.runningRuns, waiting: false, noun: "running" };
+    if (id === "conversations" && counts?.runningRuns) return { value: counts.runningRuns, waiting: false, noun: "running" };
     if (id === "inbox" && counts?.needsYou) return { value: counts.needsYou, waiting: true, noun: "not opened" };
     return null;
   };
   // Collapsed (the toggle at the head, or ⌘\), the rail is a column of icons: every row keeps its
   // aria-label, and a hover names it — after 600ms for the first label, then its neighbours at once.
   const collapsed = useNavCollapsedState();
-  const [focused,setFocused]=useState(false);
-  useEffect(()=>{try{setFocused(localStorage.getItem("pramanyx.focusNav")==="yes")}catch{/* optional */}},[]);
-  const essential = new Set<string>(["home","intelligence","inbox","builder","ontology","agentic-ops","canvases","conversations","discover","recents",tab]);
+  const {profile, allows} = useExperience();
   const navRow = (key: string, row: {
     /** Empty for a section row: it sits under its destination's icon, indented to the labels. */
     icon: string; label: string; name: string; tip: string;
@@ -440,7 +445,7 @@ function Sidebar({
       // after what its Briefing tab said on hover, where it was one.
       tip: [said, item.blurb, item.help].filter(Boolean).join(" — "),
       alwaysTip: true,
-      active: tab === item.id,
+      active: primarySection(tab) === item.id,
       // the row of the section a reader is inside takes them to its start: an open dashboard back to the dashboards home;
       // Apps chosen from another page opens its list, never the app open last (audit 2026-12-08, A15)
       onClick: () => {
@@ -461,12 +466,17 @@ function Sidebar({
   // (the user, 2026-11-10: "I dont like the folded sections.. lets have an open one but under labelled sections"). The
   // first destination, Home, is the rail's head and carries no label. Collapsed, the rail is every section's icon, the
   // destinations ruled off from one another; a hover names each.
-  const renderDestination = (d: (typeof NAV_DESTINATIONS)[number]) => {
-    const sections=d.sections.filter(s=>collapsed||!focused||essential.has(s.id));
-    if(!sections.length)return null;
-    return <div key={d.id} className="aug-nav-section" role="group" aria-label={d.label} data-destination={d.id}>
-      {d.id !== "home" && <div className="aug-nav-group" aria-hidden>{d.label}</div>}
-      {sections.map(s => renderItem({ id: s.id, icon: s.icon, label: s.label, blurb: s.blurb, help: s.help }))}
+  const renderDestination = (group: typeof profile.sections[number], index:number) => {
+    const sections = group.items.flatMap(id => catalog.filter(t => t.id === id && allows(id)));
+    if (!sections.length) return null;
+    const dest = destinationOf(sections[0].id);
+    return <div key={index} className="aug-nav-section" role="group" aria-label={group.label || "Navigation"} data-destination={dest?.id}>
+      {group.label && <div className="aug-nav-group" aria-hidden>{group.label}</div>}
+      {sections.map(s => renderItem({ ...s, label: profile.labels[s.id] || s.label }))}
+      {sections.some(s=>s.id==="security") && (profile.id==="admin" || profile.id==="all") && navRow("system", {
+        icon:"settings", label:"System settings", name:"System settings", tip:"Advanced system settings",
+        onClick:onSystemSettings, href:"?tab=settings&layer=system",
+      })}
     </div>;
   };
 
@@ -475,10 +485,8 @@ function Sidebar({
   return (
     <nav className="aug-sidebar">
       <div className="aug-nav-dests" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-        {!collapsed&&<Button size="xs" variant="ghost" style={{margin:"6px 10px"}} aria-pressed={focused}
-          onClick={()=>{setFocused(!focused);try{localStorage.setItem("pramanyx.focusNav",focused?"no":"yes")}catch{/* session only */}}}>
-          {focused?"Show all tools":"Focus navigation"}</Button>}
-        {NAV_DESTINATIONS.map(renderDestination)}
+        {!collapsed && <ProfilePicker />}
+        {profile.sections.map(renderDestination)}
       </div>
       <div className="aug-nav-foot">
         <div className="aug-nav-foot-row">
@@ -507,132 +515,101 @@ function Sidebar({
 
 // ── Home screen ────────────────────────────────────────────────────────────────
 
-type RecentInv = { id: string; question: string; started_at: string; status: string; headline: string | null; connection_id?: string; canvas_id?: string | null };
+type RecentInv = { id: string; kind?: string; question: string; started_at: string; status: string; headline: string | null; connection_id?: string; canvas_id?: string | null };
 
 function HomeScreen({
-  connections,
   selectedConn,
   workspaceId,
   ready,
-  onGoToChat,
-  onNavigate,
+  onSearch,
   onOpenInvestigation,
   onAddConnection,
   onTryDemo,
   demoLoading,
 }: {
-  connections: Connection[];
   selectedConn: string;
   workspaceId: string;
   /** The workspace is known (its list has answered). Read before it, Home's list was read twice — and on a page opened
    *  elsewhere, read for the instant Home is drawn before the address's page (2026-11-23). */
   ready: boolean;
-  onGoToChat: (q?: string, mode?: AskMode) => void;
-  onNavigate: (t: NavTab) => void;
+  onSearch: (q?: string) => void;
   onOpenInvestigation: (id: string, kind?: "investigation" | "chat", connectionId?: string, canvasId?: string | null) => void;
   onAddConnection: () => void;
   onTryDemo: () => void;
   demoLoading: boolean;
 }) {
-  // null until the list has answered: an empty list read as "never asked anything" drew the first-run welcome ("Load the
-  // demo") for seconds on every cold load of an install with fifty runs (2026-12-08 audit). Not read yet is said as that.
-  const [recentInvs, setRecentInvs] = useState<RecentInv[] | null>(null);
-  const [recentErr, setRecentErr] = useState<string | null>(null);
+  const experience = useExperience();
+  const { profile, allows, scope } = experience;
+  const access = searchVisibility(experience);
+  const active = ready && access.can("home");
+  const chat = active && access.chat;
+  const canvases = active && allows("canvases");
+  const briefing = active && profile.widgets.includes("briefing") && allows("intelligence");
+  const recent = active && profile.widgets.includes("recent");
+  const readRuns = chat && (recent || briefing);
+  // Never render the previous person's answers while a new scope is loading.
+  const [history, setHistory] = useState<{ scope: string; runs?: RecentInv[]; error?: string }>();
   const [recentTry, setRecentTry] = useState(0);
-  // WP-11 — ask-on-Home: the composer as Home's hero. Submitting routes into the chat with
-  // the question pre-filled + fired (goToChat), so Home is a launchpad, not a dead dashboard.
-  const [homeQ, setHomeQ] = useState("");
-  // The router decides by default (2026-11-27), as in the Ask panel and a Data Canvas: a figure is answered quickly, a
-  // why or an open question goes deep. Agent pinned every Home question deep, so a one-figure ask ran minutes.
-  // No depth picker (2026-11-30, one product): the conversation decides how far to go, as it does in a canvas and the
-  // Ask panel, and "/agent" asks it to go in depth — said in the box, as the conversation's composer says it.
-  const submitHome = () => {
-    const q = homeQ.trim();
-    if (!q) return;
-    const deep = /^\/agent\b/i.test(q);
-    onGoToChat(deep ? q.replace(/^\/agent\b\s*/i, "") : q, deep ? "investigate" : "ask");
-    setHomeQ("");
-  };
-
   useEffect(() => {
-    // The whole recent list, not a five-row table: Home picks its lead, its question and its
-    // standing questions from it (`components/home/HomeDesk.tsx`). Workspace-scoped, so it
-    // runs without a connection too. The newest 200, not the list's default 50: a day of scheduled metric
-    // conversations pushed the daily run and a person's third ask out of 50 (R7b, 2026-12-09).
-    if (!ready) return;
+    if (!readRuns) return;
     let alive = true;
-    setRecentErr(null);
+    // The desk picks its lead and standing questions from the latest 200, including scheduled runs.
     fetch(`${getApiBase()}/investigations?limit=200${workspaceId ? `&workspace_id=${encodeURIComponent(workspaceId)}` : ""}`)
       .then(r => { if (!r.ok) throw new Error(`the server answered ${r.status}`); return r.json(); })
-      .then(d => { if (alive) setRecentInvs(Array.isArray(d) ? d : []); })
-      .catch(e => { if (alive) setRecentErr(e instanceof Error ? e.message : "it could not be reached"); });
+      .then(d => { if (alive) setHistory({ scope, runs: Array.isArray(d) ? d : [] }); })
+      .catch(e => { if (alive) setHistory({ scope, error: e instanceof Error ? e.message : "it could not be reached" }); });
     return () => { alive = false; };
-  }, [workspaceId, ready, recentTry]);
-  const openAnswer = (id: string, kind?: string) => onOpenInvestigation(id, kind === "chat" ? "chat" : undefined, selectedConn);
+  }, [scope, workspaceId, readRuns, recentTry]);
+
+  if (!active) return null;
+  const result = readRuns && history?.scope === scope ? history : undefined;
+  const runs = result?.runs?.filter(r => (!r.canvas_id || canvases) && !access.blocked(r.question)) ?? [];
+  const openAnswer = (id: string, kind?: string) => {
+    if (!chat) return;
+    const run = result?.runs?.find(r => r.id === id);
+    if (run?.canvas_id && !canvases) return;
+    onOpenInvestigation(id, (run?.kind ?? kind) === "chat" ? "chat" : undefined,
+      run?.connection_id || selectedConn, run?.canvas_id);
+  };
 
   return (
     <div className="aug-screen">
-      <div style={{ flex: 1, overflowY: "auto", padding: "16px 22px 28px", display: "flex", flexDirection: "column", gap: 14,
+      <div key={scope} style={{ flex: 1, overflowY: "auto", padding: "16px 22px 28px", display: "flex", flexDirection: "column", gap: 14,
         width: "100%" }}>
-
-        {/* WP-11 — ask-on-Home hero: the composer, front and centre. Shown once a connection
-            exists (before that, the first-run funnel guides connecting). Enter (or Ask) fires
-            the question into the chat with the chosen depth. */}
-        {connections.length > 0 && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, background: "var(--bg-3)", border: "1px solid var(--b2)",
-              borderRadius: "var(--r3)", padding: "6px 8px 6px 6px" }}>
-              <Textarea
-                bespoke
-                value={homeQ}
-                onChange={e => setHomeQ(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitHome(); } }}
-                placeholder="Ask anything about your data · /agent to go in depth"
-                rows={1}
-                aria-label="Ask a question about your data"
-                style={{ flex: 1, resize: "none", border: 0, background: "transparent", boxShadow: "none", minHeight: 0 }}
-              />
-              <Button size="sm" disabled={!homeQ.trim()} onClick={submitHome}>Ask</Button>
-            </div>
-            <AskRecall connectionId={selectedConn} question={homeQ} onOpen={openAnswer} onRunAgain={submitHome} />
-          </div>
+        {(profile.onboarding || !readRuns || result?.runs) && (
+          <Welcome firstRun={homeFirstRun(result?.runs ?? null)} onAddConnection={onAddConnection} onTryDemo={onTryDemo}
+            demoLoading={demoLoading} onAsk={() => onSearch()} />
         )}
+        {profile.perspective && <div className="aug-fs-sm" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>
+          {profile.perspective}
+        </div>}
 
-        {/* Recent work not read yet, or not readable: said as that — never the first-run welcome, which is for an install
-            that has asked nothing (homeFirstRun). */}
-        {recentInvs === null && (recentErr
-          ? <ReadFailed what="your recent work" error={recentErr} onRetry={() => setRecentTry(n => n + 1)} />
+        {/* Needs you is independent of run history, including on an empty install or a failed read. */}
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
+          {[...new Set([...profile.widgets, "needs"])].map(widget => {
+            if (widget === "needs") return (
+              <div key={widget} style={{ flex: "1.2 1 420px", minWidth: 0 }}>
+                <NeedsYouList workspaceId={workspaceId || undefined} testId="home-needs" limit={4}
+                  onOpenRun={chat ? openAnswer : undefined} />
+              </div>
+            );
+            if (widget === "recent") return (
+              <RecentWork key={widget} runs={runs} workspaceId={workspaceId || undefined} onOpenRun={openAnswer} />
+            );
+            if (widget === "pins" || (widget === "briefing" && briefing)) return (
+              <ProfileWidgets key={widget} widget={widget} connectionId={selectedConn} onDraft={onSearch} />
+            );
+            return null;
+          })}
+        </div>
+
+        {readRuns && !result?.runs && (result?.error
+          ? <ReadFailed what="your recent work" error={result.error} onRetry={() => { setHistory(undefined); setRecentTry(n => n + 1); }} />
           : <Loading what="your recent work" />)}
-
-        {/* The welcome (Connect · Load the demo · Ask): the whole page on an install that has asked nothing; offered to a
-            newcomer on a populated one too, and dismissible there (audit R9). */}
-        {recentInvs !== null && (
-          <Welcome firstRun={homeFirstRun(recentInvs)} onAddConnection={onAddConnection} onTryDemo={onTryDemo}
-            demoLoading={demoLoading} onAsk={() => onGoToChat()} />
+        {briefing && (runs.length > 0 || (!chat && selectedConn && allows("record"))) && (
+          <HomeDesk key={selectedConn} connectionId={selectedConn} analyses={runs}
+            onOpenAnalysis={openAnswer} onDraft={onSearch} />
         )}
-
-        {/* The one "Needs you" list (audit R9): the same rows and count as Now and the Inbox; the rail's badge is it. Home's
-            desk below keeps its own cards — the lead, a finding to act on, the question for you — which are Home's own. */}
-        {recentInvs !== null && recentInvs.length > 0 && (
-          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
-            <div style={{ flex: "1.2 1 420px", minWidth: 0 }}>
-              <NeedsYouList workspaceId={workspaceId || undefined} testId="home-needs" limit={6}
-                onOpenRun={id => onOpenInvestigation(id)} />
-            </div>
-            <div style={{ flex: "1 1 360px", minWidth: 0 }}>
-              <RecentWork runs={recentInvs} workspaceId={workspaceId || undefined} onOpenRun={(id, kind) => openAnswer(id, kind)} />
-            </div>
-          </div>
-        )}
-
-        {/* Home's desk (ROADMAP §3.55): prepared before the person arrives, and traded with them.
-            It replaced four blocks that each copied another page — the rail's shortcuts, the
-            Catalog's and Ontology's counts, the Health page and the Agent runs table. */}
-        {recentInvs !== null && recentInvs.length > 0 && (
-          <HomeDesk connectionId={selectedConn} analyses={recentInvs}
-            onOpenAnalysis={openAnswer} onDraft={q => setHomeQ(q)} />
-        )}
-
       </div>
     </div>
   );
@@ -654,6 +631,7 @@ function SettingsScreen({ theme, setTheme, workspaceId, workspaceName, sub, setS
 }) {
   const SUBS: Array<{ id: SettingsSection; label: string }> = [
     { id: "organization", label: "Organization" },
+    { id: "profiles", label: "Profiles" },
     { id: "access",       label: "Access" },
     { id: "appearance",   label: "Appearance" },
     { id: "models",       label: "Models" },
@@ -679,6 +657,8 @@ function SettingsScreen({ theme, setTheme, workspaceId, workspaceName, sub, setS
             <OwnersPanel />
           </>
         )}
+
+        {sub === "profiles" && <ProfilesPanel />}
 
         {sub === "appearance" && <AppearancePanel theme={theme} setTheme={setTheme} />}
 
@@ -997,10 +977,10 @@ const OPS_LAYER_FOR_TAB: Partial<Record<NavTab, OpsLayer>> = {
 };
 /** The Settings sections. Integrations joined them on 2026-11-10 (the seven destinations); `?tab=integrations`, the
  *  link every Slack door hands out, opens it there. */
-type SettingsSection = "organization" | "access" | "appearance" | "models" | "system" | "integrations";
-const SETTINGS_SECTIONS = new Set<SettingsSection>(["organization", "access", "appearance", "models", "system", "integrations"]);
+type SettingsSection = "profiles" | "organization" | "access" | "appearance" | "models" | "system" | "integrations";
+const SETTINGS_SECTIONS = new Set<SettingsSection>(["profiles", "organization", "access", "appearance", "models", "system", "integrations"]);
 const SETTINGS_WORD: Record<SettingsSection, string> = {
-  organization: "Organization", access: "Access", appearance: "Appearance", models: "Models", system: "System", integrations: "Integrations",
+  profiles: "Profiles", organization: "Organization", access: "Access", appearance: "Appearance", models: "Models", system: "System", integrations: "Integrations",
 };
 const INTEL_LAYER_FOR_TAB: Partial<Record<NavTab, IntelLayer>> = {
   briefing:    "briefing",
@@ -1271,6 +1251,7 @@ export default function Home() {
 
   // S1 (2026-11-25) — the workspaces as they are now, for the navigate handler below, which is registered once: a
   // connection asked for by a link opens in the workspace that holds it, not on the current one's first connection.
+  const canvasRequest = useRef(0);
   const navWorkspaces = useRef<{ list: Workspace[]; current: string; switchTo: (id: string) => void }>(
     { list: [], current: "", switchTo: () => {} });
 
@@ -1304,9 +1285,15 @@ export default function Home() {
       if (detail.params?.layer) applyLayerFor(r.tab, detail.params.layer);
       setOpenId(detail.params?.id ?? null);
       // a canvas named by the event opens as `?canvas=` does on a cold load: found in the workspace's roster, or said not here
+      const request = ++canvasRequest.current;
       if (detail.params?.canvas) {
         const wanted = detail.params.canvas;
+        setActiveCanvas(null);
+        setInitialCanvasInvId(null);
+        setInitialCanvasChatId(detail.params.chat || null);
+        if (!detail.params.chat) dropChatFromAddress();
         getCanvases(getActiveWorkspace() || undefined).then(all => {
+          if (request !== canvasRequest.current) return;
           const found = all.find(c => c.id === wanted) ?? null;
           if (found) setActiveCanvas(found);
           else toast.info("The linked canvas isn't in this workspace", {
@@ -1387,6 +1374,7 @@ export default function Home() {
         && (urlLayer ?? null) === wantLayer && (urlCanvas ?? null) === wantCanvas
         && (urlId ?? null) === wantId) return;
     params.set("tab", writeTab);
+    if (tab !== "chat" && tab !== "canvas-workspace") params.delete("chat");
     params.delete("settings");   // the old way to name a Settings section; `layer` says it now
     if (wantId) params.set("id", wantId); else params.delete("id");
     if (rawSelectedConn) params.set("conn", rawSelectedConn); else params.delete("conn");
@@ -1445,6 +1433,10 @@ export default function Home() {
   // capability (resume · rename · delete a thread) is unchanged, one click away.
   const [showThreads, setShowThreads] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
+  const [searchDraft, setSearchDraft] = useState("");
+  useEffect(() => { if (!showSearch) setSearchDraft(""); }, [showSearch]);
+  const [traceSeed, setTraceSeed] = useState<{ workspace: string; investigationId: string; traceId?: string }>();
+  useEffect(() => { if (tab !== "agentic-ops") setTraceSeed(undefined); }, [tab]);
   const [showAddConn, setShowAddConn] = useState(false);
   // ⌘K ▸ "Add a data source" opens the CATALOG'S Add data page — the full-page
   // connector catalogue with brand logos, categories and file upload — not the
@@ -1565,6 +1557,8 @@ export default function Home() {
   const [connsLoaded, setConnsLoaded] = useState(false);
   const [wsLoaded, setWsLoaded] = useState(false);
   const contextReady = connsLoaded && wsLoaded;
+  const experience = useResolvedExperience(selectedWorkspace, wsLoaded);
+  const landingRequest = useRef(typeof window !== "undefined" && !new URLSearchParams(window.location.search).has("tab"));
   // The rail's counts are read once the workspace is known, not first without it and again with it.
   const navCounts = useNavCounts(selectedWorkspace || undefined, wsLoaded);
   const [membershipVersion, setMembershipVersion] = useState(0);
@@ -1684,12 +1678,12 @@ export default function Home() {
   const redirectedHome = useRef(false);
   useEffect(() => {
     // once the workspace is known: read before it, the settings were read twice on every load (2026-11-23)
-    if (!wsLoaded) return;
+    if (!wsLoaded || !experience.ready) return;
     getEffectiveSettings(selectedWorkspace || undefined)
       .then((settings) => {
         setOrgSettingsCache(settings);
         if (
-          settings?.chat_first_home &&
+          settings?.chat_first_home && experience.allows("chat") && experience.profile.landing === "home" &&
           !redirectedHome.current &&
           typeof window !== "undefined" &&
           window.location.pathname === "/" &&
@@ -1701,7 +1695,7 @@ export default function Home() {
         }
       })
       .catch(() => {});
-  }, [selectedWorkspace, wsLoaded]);
+  }, [selectedWorkspace, wsLoaded, experience.ready, experience.profile.id]);
 
   const reloadWorkspaces = () => getWorkspaces().then(setWorkspaces).catch(() => {});
 
@@ -1759,6 +1753,7 @@ export default function Home() {
 
   const goToChat = (q?: string, mode?: "ask" | "investigate", insightId?: string,
                     agentId?: string, connectionId?: string) => {
+    if (!experience.allows("chat")) return;
     setSelectedChatSessionId(null);
     setSelectedHistoryInvId(null);
     // A question asked from Home, ⌘K, a run's "Ask again" or a table is asked of the CONNECTION, in a conversation of
@@ -1866,6 +1861,7 @@ export default function Home() {
   const LEGACY_AGENTIC_LAYER = AGENTIC_LAYER_FOR_TAB;
 
   const handleNavigate = (t: NavTab) => {
+    if (!experience.allows(t)) { toast.info("Unavailable in this profile"); return; }
     // Always dismiss any floating overlays when the user navigates.
     // The History backdrop is fixed inset-0 and will intercept sidebar clicks
     // if left open while switching tabs — this is the most common cause of
@@ -1963,6 +1959,8 @@ export default function Home() {
   };
 
   const handleCanvasSelect = (canvas: Canvas) => {
+    canvasRequest.current++;
+    dropChatFromAddress();
     setActiveCanvas(canvas);
     setInitialCanvasInvId(null);
     setInitialCanvasChatId(null);
@@ -1980,6 +1978,7 @@ export default function Home() {
   // A `mode: "sql"` request opens as a new SQL tab; any other lands in Visual mode, which
   // is where QueryBuilder handles importRequest (SE-1).
   const handleOpenInQuery = ({ sql, connId, mode, name }: OpenInQueryRequest) => {
+    if (!experience.allows("builder")) { toast.info("Unavailable in this profile"); return; }
     const c = connId || selectedConn;
     if (c && c !== selectedConn) setSelectedConn(c);
     setBuilderImport({ connId: c, sql, nonce: Date.now(), mode, name });
@@ -2059,12 +2058,36 @@ export default function Home() {
 
   // Where the rail says the reader is — one value for the rail, the breadcrumb and the title (2026-11-10, ROADMAP §6 item 64).
   const railTab = (tab === "operations" ? opsLayer : tab === "data" ? RAIL_TAB_FOR_DATA_LAYER[dataLayer]
-    : tab === "intelligence" ? (RAIL_TAB_FOR_INTEL_LAYER[intelLayer] ?? tab) : tab) as NavTab;
+    : tab === "intelligence" ? (RAIL_TAB_FOR_INTEL_LAYER[intelLayer] ?? intelLayer) : tab) as NavTab;
+  const permitted = experience.allows(railTab);
+  useProfileVisit(experience,railTab);
+  useEffect(()=>{
+    if (!experience.ready) return;
+    if (!permitted) {
+      setTab("home");
+      setOpenId(null);
+      setShowSearch(false);
+      toast.info("Unavailable in this profile");
+    } else if (landingRequest.current && tab==="home" && experience.profile.landing!=="home") {
+      handleNavigate(experience.profile.landing as NavTab);
+    }
+    landingRequest.current=false;
+  }, [experience.ready, permitted, railTab, experience.profile.landing]); // eslint-disable-line react-hooks/exhaustive-deps
   const chrome = ((): { place: { label: string; id?: string }[]; title: string } => {
     if (tab === "settings") {
       const word = SETTINGS_WORD[settingsSection];
       return { place: [{ label: "Settings", id: "settings" }, { label: word }], title: word };
     }
+    const primary = primarySection(railTab);
+    if (primary !== railTab) {
+      const owner = destinationOf(primary)?.sections.find(row => row.id === primary);
+      const child = destinationOf(railTab)?.sections.find(row => row.id === railTab);
+      if (owner && child) return { place: [{ label: owner.label, id: primary }, { label: child.label, id: railTab }],
+        title: railTab === "recents" ? owner.label : child.label };
+    }
+    const group = experience.profile.sections.find(s=>s.items.includes(railTab));
+    const label = experience.profile.labels[railTab] || catalog.find(t=>t.id===railTab)?.label;
+    if (group && label) return {place: [...(group.label ? [{label:group.label}] : []),{label,id:railTab}], title:label};
     const dest = destinationOf(railTab);
     const section = dest?.sections.find(sec => sec.id === railTab);
     if (dest && section) return { place: [{ label: dest.label, id: dest.sections[0].id }, { label: section.label, id: section.id }], title: section.label };
@@ -2082,7 +2105,11 @@ export default function Home() {
     ? { name: chosenConn.name }
     : null;
 
+  if (!experience.ready) return <main className="aug-screen" style={{padding:24}}>
+    {experience.error ? <div role="alert">{experience.error} <Button onClick={experience.refresh}>Retry</Button></div> : "Opening workspace…"}
+  </main>;
   return (
+    <ExperienceContext.Provider value={experience}>
     <OpenInQueryProvider value={handleOpenInQuery}>
     <PageChromeProvider pageKey={`${tab}:${railTab}:${tab === "settings" ? settingsSection : ""}`}>
     <InspectorProvider pageKey={`${tab}:${railTab}`}>
@@ -2123,13 +2150,23 @@ export default function Home() {
       <div className="aug-body">
 
         {/* Sidebar */}
-        <Sidebar tab={railTab} onNavigate={handleNavigate} selectedConn={selectedConn} counts={navCounts} />
+        <Sidebar onSystemSettings={() => { setSettingsSection("system"); handleNavigate("settings"); }}
+          tab={railTab} onNavigate={handleNavigate} selectedConn={selectedConn} counts={navCounts} />
 
         {/* Content — beside the open Ask panel it keeps its width and moves left, scrolling sideways (`AskPushedPage`) */}
         <SchemaProvider connId={selectedConn}>
           <AskPushedPage hidden={tab === "chat"} reflow={tab === "canvas-workspace"}>
           <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
+            {permitted && <>
             <PageHeader place={chrome.place} fallbackTitle={chrome.title} />
+
+            {(tab === "conversations" || tab === "recents") && (
+              <div style={{ padding: "4px 16px 8px" }}>
+                <Segmented<"conversations" | "recents"> label="Answer history" value={tab} onChange={handleNavigate}
+                  options={[{ value: "conversations", label: "Threads", title: "Conversations on the selected connection" },
+                    { value: "recents", label: "Workspace runs", title: "Runs across this workspace" }]} />
+              </div>
+            )}
 
             {/* The pages wait for the workspace (2026-12-15): rendered before it resolved, each read once without it —
                 twice under development's double effects — and again with it; Agent runs asked for its runs, counts and
@@ -2138,13 +2175,11 @@ export default function Home() {
             {wsLoaded && (<>
             {/* ── ASK (hero screen) ── */}
             {tab === "home" && (
-              <HomeScreen
-                connections={wsConnections}
+              <HomeScreen key={selectedWorkspace}
                 selectedConn={selectedConn}
                 workspaceId={selectedWorkspace}
                 ready={wsLoaded}
-                onGoToChat={goToChat}
-                onNavigate={handleNavigate}
+                onSearch={q => { setSearchDraft(q ?? ""); setShowSearch(true); }}
                 onOpenInvestigation={openInvestigation}
                 onAddConnection={() => setShowAddConn(true)}
                 onTryDemo={tryDemo}
@@ -2329,7 +2364,7 @@ export default function Home() {
                       )}
                       <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
                         {/* the Ask page is the Ask panel at full size (decision 7 of the plan, 2026-11-19): the same layout */}
-                        {chatOpened && <ChatPanel
+                        {chatOpened && experience.allows("chat") && <ChatPanel
                           key={chatKey}
                           address="main"
                           harness
@@ -2352,8 +2387,12 @@ export default function Home() {
             {/* ── RECENTS ── */}
             {tab === "recents" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
-                <RecentsScreen onGoToChat={(q, conn) => goToChat(q, undefined, undefined, undefined, conn)} onOpenRun={openPastRun}
-                  onOpenMachineView={() => { setAgentsLayer(OVERVIEW_LAYER); setTab("agentic-ops"); }}
+                <RecentsScreen key={selectedWorkspace} onGoToChat={(q, conn) => goToChat(q, undefined, undefined, undefined, conn)} onOpenRun={openPastRun}
+                  onOpenMachineView={(investigationId, traceId) => {
+                    setTraceSeed(investigationId ? { workspace: selectedWorkspace, investigationId, traceId } : undefined);
+                    setAgentsLayer("traces");
+                    setTab("agentic-ops");
+                  }}
                   workspaceId={selectedWorkspace} />
               </div>
             )}
@@ -2419,6 +2458,8 @@ export default function Home() {
             {tab === "agentic-ops" && (
               <ErrorBoundary label="The Agents workspace hit an error.">
                 <AgenticOpsWorkspace
+                  key={selectedWorkspace}
+                  initialTrace={traceSeed?.workspace === selectedWorkspace ? traceSeed : undefined}
                   connId={selectedConn ?? undefined}
                   // AO-4 — a connection picker INSIDE Agent Ops: the layers that scope
                   // by connection (Automations) no longer need a trip to the rail.
@@ -2482,7 +2523,7 @@ export default function Home() {
             {/* ── INBOX: NEEDS YOU ── */}
             {tab === "inbox" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
-                <NeedsYouPage key={selectedWorkspace} onOpenRun={invId => { setSelectedHistoryInvId(invId); setTab("chat"); }} workspaceId={selectedWorkspace}
+                <NeedsYouPage key={selectedWorkspace} selectedConn={selectedConn} connections={wsConnections} onOpenRun={invId => { setSelectedHistoryInvId(invId); setTab("chat"); }} workspaceId={selectedWorkspace}
                   initialLane={typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("lane") ?? undefined : undefined} />
               </div>
             )}
@@ -2611,19 +2652,20 @@ export default function Home() {
               </div>
             )}
             </>)}
+            </>}
 
           </div>
           </AskPushedPage>
         </SchemaProvider>
         <InspectorHost />
         {/* The Ask panel beside every page; the Ask page itself is the same conversations at full size */}
-        <AskPanelHost connectionId={selectedConn} hidden={tab === "chat"}
-          canvas={tab === "canvas-workspace" && activeCanvas ? { id: activeCanvas.id, name: activeCanvas.name } : null} />
+        {experience.allows("chat") && <AskPanelHost connectionId={selectedConn} hidden={tab === "chat"}
+          canvas={tab === "canvas-workspace" && activeCanvas ? { id: activeCanvas.id, name: activeCanvas.name } : null} />}
       </div>
       <StatusStrip connection={statusConn} running={navCounts?.runningNow ?? 0} resolving={!contextReady} />
 
       {/* ── History popup ── */}
-      {showHistory && (
+      {experience.allows("conversations") && showHistory && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setShowHistory(false)} />
           <div style={{
@@ -2662,6 +2704,8 @@ export default function Home() {
       <InviteArrival />
       <CommandPalette
         open={showSearch}
+        initialQuery={searchDraft}
+        workspaceId={selectedWorkspace}
         onClose={() => setShowSearch(false)}
         selectedConn={selectedConn}
         onNavigate={t => { handleNavigate(t as NavTab); setShowSearch(false); }}
@@ -2676,7 +2720,7 @@ export default function Home() {
       <ApprovalModal />
 
       {/* ── Add connection modal ── */}
-      {showAddConn && (
+      {experience.allows("catalog") && showAddConn && (
         <AddConnectionForm
           onSave={handleAddConn}
           onCancel={() => setShowAddConn(false)}
@@ -2684,7 +2728,7 @@ export default function Home() {
       )}
 
       {/* ── Delete confirm modal ── */}
-      {pendingDeleteConn && (
+      {experience.allows("catalog") && pendingDeleteConn && (
         <DeleteConnModal
           conn={pendingDeleteConn}
           onConfirm={handleDeleteConn}
@@ -2693,7 +2737,7 @@ export default function Home() {
       )}
 
       {/* ── Canvas creator modal ── */}
-      {showCanvasCreator && (
+      {experience.allows("canvases") && showCanvasCreator && (
         <CanvasCreator
           connections={wsConnections}
           onCreated={canvas => {
@@ -2708,5 +2752,6 @@ export default function Home() {
     </InspectorProvider>
     </PageChromeProvider>
     </OpenInQueryProvider>
+    </ExperienceContext.Provider>
   );
 }

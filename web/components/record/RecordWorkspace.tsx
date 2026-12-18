@@ -13,6 +13,9 @@
 import dynamic from "next/dynamic";
 
 import type { Connection } from "@/lib/api";
+import { inPlace } from "@/components/discover/parts";
+import { clearRunFindings } from "@/lib/evidenceRun";
+import { requestTab } from "@/lib/navigate";
 import { listInquiries } from "@/lib/record";
 import { Workspace, type WorkspaceLayer } from "@/components/Workspace";
 import { InspectorHost } from "@/components/record/Inspector";
@@ -71,6 +74,13 @@ export function RecordWorkspace({
       layer={layer}
       onLayerChange={onLayerChange}
       ariaLabel="Record views"
+      toolbar={
+        <a href="/?tab=evidence" className="aug-fs-chrome" style={{ color: "var(--blue4)", whiteSpace: "nowrap" }}
+          title="Review findings and supporting queries across runs"
+          onClick={e => inPlace(e, () => { clearRunFindings(); requestTab("evidence"); })}>
+          All evidence
+        </a>
+      }
       renderIcon={(name, size, color) => (
         <span style={{ color, display: "inline-flex", flexShrink: 0 }}><Glyph name={name as IconName} size={size} /></span>
       )}

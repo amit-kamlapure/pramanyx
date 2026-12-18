@@ -19,7 +19,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CARD, Chip, Dot, Empty, Figure, Label, MUTED, NUM, NeedsRow, ONE_LINE, Page, ROW, RULE, Tally, ToActOn }
   from "@/components/clarity/kit";
-import { ChromeToolbar, useInShell } from "@/components/shell/PageChrome";
+import { useFromAddress } from "@/lib/addressOnce";
+import { useMe } from "@/lib/useMe";
 import { InspectorFacts, useInspector } from "@/components/shell/Inspector";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -56,6 +57,7 @@ export interface Run {
   kind?: string;
   connection_id?: string;
   canvas_id?: string | null;
+  session_id?: string | null;
   /** How many statements a conversation's turn ran (a deep analysis keeps its own in its report). */
   query_count?: number;
   /** A repeat handed the run of its question already under way (status `handed_back`): that run, which answers it. */
@@ -138,14 +140,17 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
    *  again is asked of the connection it read, not of whichever one the page has open). */
   onGoToChat: (q?: string, connectionId?: string) => void;
   onOpenRun: (id: string, kind: RunKind, connectionId?: string, canvasId?: string | null) => void;
-  onOpenMachineView?: () => void;
+  onOpenMachineView?: (investigationId?: string, traceId?: string) => void;
   workspaceId?: string;
 }) {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
-  const inShell = useInShell();
+  const [focusedRun, setFocusedRun] = useState("");
+  const pending = useRef("");
+  const me = useMe();
+  const filterKey = "pramanyx.runs." + JSON.stringify([workspaceId, me?.org_id, me?.user_id || me?.actor]);
   // A row names its connection, never its id.
   const [conns, setConns] = useState<Connection[]>([]);
   useEffect(() => { getConnections().then(setConns).catch(() => {}); }, []);
@@ -158,6 +163,20 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
     const t = setTimeout(() => setSearched(query.trim()), 300);
     return () => clearTimeout(t);
   }, [query]);
+  useFromAddress(["inspect_run"], ({ inspect_run: id }) => {
+    pending.current = id;
+    setFocusedRun(id);
+    setQuery("");
+    setSearched("");
+    setRuns(null);
+  });
+  useEffect(() => {
+    if (!me) return;
+    try {
+      const last = sessionStorage.getItem(filterKey);
+      setFilter(last === "deep" || last === "chat" || last === "unfinished" ? last : "all");
+    } catch { /* Storage is optional. */ }
+  }, [filterKey, me]);
   // How many pages are read: "Show N more" reads one more.
   const [pages, setPages] = useState(1);
   useEffect(() => { setPages(1); }, [filter, searched, workspaceId]);
@@ -170,13 +189,13 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), 8_000);
     const kind = filter === "deep" ? DEEP_RUN_KIND : filter === "chat" ? "chat" : "";
-    getRunsPage(READ * pages, { kind, q: searched, workspaceId, status: filter === "unfinished" ? "unfinished" : "" },
+    getRunsPage(READ * pages, { kind: focusedRun ? "" : kind, q: focusedRun ? "" : searched, runId: focusedRun, workspaceId, status: !focusedRun && filter === "unfinished" ? "unfinished" : "" },
       ctrl.signal)
-      .then(d => { if (alive) { setRuns(Array.isArray(d) ? d : []); setFailed(null); } })
+      .then(d => { if (alive) { setRuns(Array.isArray(d) ? (focusedRun ? d.filter(r => r.id === focusedRun) : d) : []); setFailed(null); } })
       .catch(e => { if (alive) setFailed(e instanceof Error ? e.message : String(e)); })
       .finally(() => { clearTimeout(to); if (alive) setReadingMore(false); });
     return () => { alive = false; ctrl.abort(); clearTimeout(to); };
-  }, [workspaceId, tick, heard, filter, searched, pages]);
+  }, [workspaceId, tick, heard, filter, searched, pages, focusedRun]);
 
   // Every run's totals, and — while a search is typed — the totals of the runs it matches.
   const [totals, setTotals] = useState<RunCounts | null>(null);
@@ -231,14 +250,25 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
   const inspector = useInspector();
   const held = inspector.subject?.key;
   // A repeat handed another run opens that run — the one that answers its question, a deep analysis as it is.
-  const open = useCallback((r: Run) => onOpenRun(r.handed_to || r.id, kindOf(r), r.connection_id, r.canvas_id),
+  const open = useCallback((r: Run) => onOpenRun(r.handed_to || (isChat(r) && r.session_id) || r.id, kindOf(r), r.connection_id, r.canvas_id),
     [onOpenRun]);
   const subjectOf = useCallback((r: Run, g: RunGroup) => runSubject({
     run: r, group: g, detail: details[r.id], detailRead: r.id in details, conns,
-    onOpen: () => open(r), onAskAgain: () => onGoToChat(runDisplayTitle(r.question).title, r.connection_id || undefined), onOpenMachineView,
+    onOpen: () => open(r), onAskAgain: () => onGoToChat(runDisplayTitle(r.question).title, r.connection_id || undefined),
+    onOpenMachineView: !isChat(r) && onOpenMachineView
+      ? () => onOpenMachineView(r.handed_to || r.id, r.handed_to ? undefined : details[r.id]?.trace_id ?? undefined)
+      : undefined,
     onReadAgain: () => readDetail(r),
   }), [details, conns, open, onGoToChat, onOpenMachineView, readDetail]);
   const pick = (r: Run, g: RunGroup) => { inspector.inspect(subjectOf(r, g)); readDetail(r); };
+  useEffect(() => {
+    if (!pending.current || !focusedRun || !groups.length) return;
+    const group = groups[0];
+    if (group.runs[0].id !== pending.current) return;
+    pending.current = "";
+    inspector.inspect(subjectOf(group.runs[0], group));
+    readDetail(group.runs[0]);
+  }, [groups, focusedRun, inspector, subjectOf, readDetail]);
   // The inspector shows the picked run; when its record arrives or the list refreshes it is drawn again from them.
   useEffect(() => {
     if (!held?.startsWith("run:") || runs === null) return;
@@ -260,7 +290,7 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
             {j.agent?.agent || j.kind}{j.conn_id ? ` · ${connectionLabel(j.conn_id, conns)}` : ""}
             {j.started_at || j.created_at ? ` · started ${relTime(j.started_at || j.created_at || "")} ago` : ""}
           </span>
-          {onOpenMachineView && <Button size="xs" variant="ghost" onClick={onOpenMachineView}>Open in Agent Ops</Button>}
+          {onOpenMachineView && <Button size="xs" variant="ghost" onClick={() => onOpenMachineView()}>Traces &amp; spans</Button>}
         </div>
       ))}
     </section>
@@ -272,6 +302,11 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
       : <Loading what="the runs" style={CARD} />}</Page>;
   }
 
+  const back = <Button size="xs" variant="outline" onClick={() => {
+    inspector.close(); setFocusedRun(""); setRuns(null);
+  }}>All workspace runs</Button>;
+  if (focusedRun && !all.length) return <Page testId="runs">{back}
+    <Empty>This run is unavailable in the current workspace.</Empty></Page>;
   if (all.length === 0 && !searched && filter === "all") {
     return (
       <Page testId="runs">
@@ -300,7 +335,7 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
   const pool = searched ? matched : totals;
   const poolSize = pool ? (filter === "deep" ? pool.deep : filter === "chat" ? pool.chat
     : filter === "unfinished" ? pool.unfinished : pool.runs) : null;
-  const more = poolSize !== null && all.length < poolSize;
+  const more = !focusedRun && poolSize !== null && all.length < poolSize;
   const waiting = groups.filter(g => NEEDS.has(g.runs[0].status));
   // The store filtered and searched them: every group read is shown.
   const shown = groups;
@@ -309,18 +344,21 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
   const counts = searched && matched ? matched : totals;
   const of = (n: number) => formatCount(n);
 
-  const tools = (
+  const tools = focusedRun ? back : (
     <>
       <Input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search questions and answers…"
         aria-label="Search runs" leading={<Icon name="search" size={11} />} style={{ width: 240 }} />
-      <Segmented label="Which runs" value={filter} onChange={setFilter} options={[
+      <Segmented label="Which runs" value={filter} onChange={value => {
+        setFilter(value);
+        try { sessionStorage.setItem(filterKey, value); } catch { /* Storage is optional. */ }
+      }} options={[
         { value: "all", label: <>All <span style={{ ...MUTED, ...NUM }}>{of(counts?.runs ?? total)}</span></> },
         { value: "deep", label: <>Deep analyses <span style={{ ...MUTED, ...NUM }}>{of(counts?.deep ?? deep)}</span></> },
         { value: "chat", label: <>Conversations <span style={{ ...MUTED, ...NUM }}>{of(counts?.chat ?? total - deep)}</span></> },
         { value: "unfinished", label: <>Didn&apos;t finish <span style={{ ...MUTED, ...NUM }}>{of(counts?.unfinished ?? unfinished)}</span></> },
       ]} />
       {onOpenMachineView && (
-        <Button variant="ghost" size="xs" onClick={onOpenMachineView}
+        <Button variant="ghost" size="xs" onClick={() => onOpenMachineView()}
           title="The machine view of every run — its events, traces and spans — in Agent Ops">
           Traces &amp; spans <Icon name="chevr" size={12} />
         </Button>
@@ -330,7 +368,8 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
 
   return (
     <Page testId="runs">
-      <Tally testId="runs-figures">
+      <div style={{ ...ROW, flexWrap: "wrap", gap: 8 }}>{tools}</div>
+      {!focusedRun && <Tally testId="runs-figures">
         <Figure testId="runs-fig-runs" label="Runs" value={formatCount(total)}
           sub={<span>{since ? `since ${dayWords(since)}` : "none yet"}{where}</span>} />
         <Figure testId="runs-fig-questions" label="Questions" value={formatCount(totals?.questions ?? groups.length)}
@@ -340,7 +379,7 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
           tone={unfinished ? "red" : undefined} sub="failed, timed out or stopped" />
         <Figure testId="runs-fig-running" label="Running" value={formatCount(running)}
           sub={paused ? `${formatCount(paused)} paused, waiting` : running ? "in flight now" : "nothing in flight"} />
-      </Tally>
+      </Tally>}
 
       {liveLine}
 
@@ -379,8 +418,6 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
         </ToActOn>
       )}
 
-      {/* the register's search and filters: inside the app, the page's toolbar row; on its own, the card's head */}
-      {inShell && <ChromeToolbar>{tools}</ChromeToolbar>}
       <section aria-label="Runs by question" data-testid="runs-list" style={CARD}>
         <Label right={<>
           {poolSize !== null && (searched || more)
@@ -388,7 +425,6 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
               ? `${countNoun(poolSize, "run")} match`
               : `the newest ${formatCount(all.length)} of ${formatCount(poolSize)}`}</span>
             : null}
-          {!inShell && tools}
         </>}>
           By question
         </Label>
@@ -397,9 +433,9 @@ export function AgentRuns({ onGoToChat, onOpenRun, onOpenMachineView, workspaceI
             : filter === "chat" ? "No conversations yet." : filter === "unfinished" ? "Every run finished."
             : "No deep analyses yet."}</Empty>
         ) : (
-          <div style={{ overflowX: "auto" }}>
-            <div role="table" aria-label="Runs by question" style={{ minWidth: showConn ? 900 : 800 }}>
-              <div role="row" className="aug-fs-xs" style={{ ...grid, ...MUTED, padding: "0 0 6px 8px" }}>
+          <div className="run-register" style={{ overflowX: "auto" }}>
+            <div role="table" aria-label="Runs by question" data-multiple={showConn}>
+              <div role="row" className="aug-fs-xs run-columns" style={{ ...grid, ...MUTED, padding: "0 0 6px 8px" }}>
                 <span role="columnheader">Question</span><span role="columnheader">Kind</span>
                 <span role="columnheader">Latest answer</span>
                 {showConn && <span role="columnheader">Connection</span>}
@@ -484,7 +520,7 @@ function GroupRow({ g, grid, showConn, conns, held, onPick, onOpen }: {
   const picked = held === `run:${latest.id}`;
   return (
     <div data-testid="run-group" style={{ borderTop: "1px solid var(--b0)" }}>
-      <div role="row" data-testid="run-row" tabIndex={0} aria-selected={picked} title={g.title}
+      <div role="row" className="run-summary" data-testid="run-row" tabIndex={0} aria-selected={picked} title={g.title}
         onClick={() => onPick(latest)} onKeyDown={onEnter(() => onPick(latest))}
         style={{ ...grid, padding: "7px 0 7px 8px", cursor: "pointer", ...pickedStyle(picked) }}>
         <span role="cell" style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
@@ -511,7 +547,7 @@ function GroupRow({ g, grid, showConn, conns, held, onPick, onOpen }: {
             {latest.connection_id ? connectionLabel(latest.connection_id, conns) : ""}
           </span>
         )}
-        <span role="cell" style={{ textAlign: "right" }} onClick={stop} onKeyDown={stop}>
+        <span role="cell" className="run-repeats" style={{ textAlign: "right" }} onClick={stop} onKeyDown={stop}>
           {earlier.length > 0 ? (
             <Button variant="ghost" size="xs" aria-expanded={expanded} onClick={() => setExpanded(e => !e)}
               title={expanded ? "Hide the earlier runs" : `Show the ${countNoun(earlier.length, "earlier run")}`}
@@ -524,7 +560,7 @@ function GroupRow({ g, grid, showConn, conns, held, onPick, onOpen }: {
           title={formatTimestamp(latest.started_at)}>
           {ago(latest.started_at)}
         </span>
-        <span role="cell" style={{ justifySelf: "end" }} onClick={stop} onKeyDown={stop}>
+        <span role="cell" className="run-open" style={{ justifySelf: "end" }} onClick={stop} onKeyDown={stop}>
           <Button size="xs" variant="outline" onClick={() => onOpen(latest)}
             title={chat ? "Opens the conversation" : latest.handed_to ? "Opens the run it was handed, which answers it"
               : "Opens the run where it was asked"}>Open</Button>
@@ -543,7 +579,7 @@ function GroupRow({ g, grid, showConn, conns, held, onPick, onOpen }: {
                   <StatusMark status={r.status} />
                   <Headline run={r} />
                 </span>
-                <span role="cell" style={{ justifySelf: "end" }} onClick={stop} onKeyDown={stop}>
+                <span role="cell" className="run-open" style={{ justifySelf: "end" }} onClick={stop} onKeyDown={stop}>
                   <Button size="xs" variant="ghost" onClick={() => onOpen(r)}>Open</Button>
                 </span>
               </div>

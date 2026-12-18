@@ -14,6 +14,7 @@ import type { BriefingEdition as Edition, BriefingGuideResponse, EditionSource }
 
 const api = vi.hoisted(() => ({
   readBriefingEdition: vi.fn(), writeBriefingEdition: vi.fn(), readBriefingGuide: vi.fn(), draftBriefingGuide: vi.fn(),
+  measureRange: vi.fn(), getBriefingDesk: vi.fn(),
   getGroups: vi.fn(), putMyPreference: vi.fn(), drillBriefingEdition: vi.fn(), giveBriefingDecision: vi.fn(),
 }));
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), ...api }));
@@ -34,6 +35,7 @@ vi.mock("@/components/charts/vega/VegaChart", () => ({
 }));
 
 import { BriefingEdition } from "./BriefingEdition";
+import { PageChromeProvider, PageHeader } from "@/components/shell/PageChrome";
 import { subjectBody, subjectWords, usePageSubject, type AskSubject } from "@/lib/askSubject";
 
 const PERIOD = { period: "week", key: "range:last_week:2026-10-19..2026-10-25", preset: "last_week", label: "Weekly",
@@ -91,6 +93,8 @@ beforeEach(() => {
   api.getGroups.mockResolvedValue({ ladder: [], builtin_groups: [], groups: [
     { id: "leadership", name: "Leadership", kind: "function", description: "", channel_trigger_id: "" },
     { id: "finance", name: "Finance", kind: "function", description: "", channel_trigger_id: "" }] });
+  api.measureRange.mockResolvedValue({ period: { ...PERIOD, measured: [], unmeasured: [] } });
+  api.getBriefingDesk.mockResolvedValue({ as_of: "2026-10-29", unread: {}, trends: null, gaps: null, decide: null });
   api.readBriefingGuide.mockResolvedValue(GUIDE);
   api.putMyPreference.mockResolvedValue(undefined);
 });
@@ -108,7 +112,7 @@ describe("BriefingEdition", () => {
     api.readBriefingEdition.mockResolvedValue({ built: false, scope_key: "c", period: PERIOD, reader: "leadership" });
     api.writeBriefingEdition.mockResolvedValue(WRITTEN);
     render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Write this week's edition" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Write this week's edition · uses the model" }));
     await screen.findByTestId("edition-lead");
     expect(api.writeBriefingEdition).toHaveBeenCalledWith("dcc63d83", { preset: "last_week" }, "leadership", "luxexperience", undefined, undefined);
   });
@@ -322,7 +326,7 @@ describe("BriefingEdition", () => {
     const unwritten = await screen.findByTestId("edition-unwritten");
     expect(unwritten.textContent).toContain("Measured here: Orders placed, Shipping cost.");
     expect(unwritten.textContent).toContain("Left out, because they read other tables: Session conversion rate.");
-    expect(unwritten.textContent).toContain("Writing measures the 2 checks");
+    expect(unwritten.textContent).toContain("This edition will use 2 checks");
     expect(unwritten.textContent).toContain("on these tables only");
   });
 
@@ -338,7 +342,7 @@ describe("BriefingEdition", () => {
     render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
     await screen.findByTestId("edition-lead");
     expect(screen.getByTestId("edition-lag-moved").textContent).toContain(
-      "Written when this data was read 3 days behind; it is now read 1 day behind");
+      "Data lag changed from 3 days to 1 day since writing.");
   });
 
   const KNOWN: Record<string, EditionSource> = {
@@ -402,6 +406,26 @@ describe("BriefingEdition", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("offers one cost-labelled draft action in the shell, then one write action", async () => {
+    api.readBriefingGuide.mockResolvedValue({ ...GUIDE, available: false, guide: null });
+    api.readBriefingEdition.mockResolvedValue({ built: false, scope_key: "c", period: PERIOD, reader: "leadership" });
+    api.draftBriefingGuide.mockResolvedValue(GUIDE);
+    render(
+      <PageChromeProvider pageKey="briefing">
+        <PageHeader place={[{ label: "Briefing" }]} fallbackTitle="Briefing" />
+        <BriefingEdition connectionId="dcc63d83" schema="luxexperience" />
+      </PageChromeProvider>,
+    );
+    await screen.findByTestId("edition-no-guide");
+    expect(screen.queryByTestId("edition-heading")).toBeNull();
+    const draft = screen.getByRole("button", { name: /Draft the guide/ });
+    expect(draft).toHaveTextContent("1 model call");
+    fireEvent.click(draft);
+    await screen.findByTestId("edition-unwritten");
+    expect(screen.getByRole("button", { name: /Write this week's edition/ })).toHaveTextContent("uses the model");
+    expect(api.writeBriefingEdition).not.toHaveBeenCalled();
+  });
+
   it("with no guide, says so and drafts one only on a click", async () => {
     api.readBriefingGuide.mockResolvedValue({ ...GUIDE, available: false, guide: null, version: null, editions_read: null });
     api.readBriefingEdition.mockResolvedValue({ built: false, scope_key: "c", period: PERIOD, reader: "" });
@@ -409,7 +433,7 @@ describe("BriefingEdition", () => {
     render(<BriefingEdition connectionId="dcc63d83" schema="luxexperience" />);
     const empty = await screen.findByTestId("edition-no-guide");
     expect(api.draftBriefingGuide).not.toHaveBeenCalled();
-    fireEvent.click(within(empty).getByRole("button", { name: "Draft the guide" }));
+    fireEvent.click(within(empty).getByRole("button", { name: "Draft the guide · 1 model call" }));
     await waitFor(() => expect(api.draftBriefingGuide).toHaveBeenCalledWith("dcc63d83", "luxexperience"));
   });
 });

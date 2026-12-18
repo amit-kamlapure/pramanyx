@@ -66,7 +66,7 @@ def _row(kind: str, id: str, name: str, *, state: str, state_words: str, connect
          goes_to: str = "", origin: str = "", edit: str = "", edit_words: str = "") -> dict:
     return {"kind": kind, "kind_words": KIND_WORDS[kind], "id": id, "name": name, "connection_id": connection_id,
             "state": state, "state_words": state_words, "said": said, "timezone": timezone_,
-            "next_run": next_run if state in ("on", "muted") else "", "last_run_at": last_run_at,
+            "next_run": next_run if state in ("on", "muted", "failed") else "", "last_run_at": last_run_at,
             "last_status": last_status, "last_error": last_error[:200], "goes_to": goes_to, "origin": origin,
             "edit": edit, "edit_words": edit_words}
 
@@ -262,8 +262,9 @@ def _triggers() -> tuple[list[dict], dict]:
         out.append(_row("delivery_trigger", t.id, t.name, state=state, state_words=words,
                         said="Not on a clock — it sends when a monitor, a schedule or an action that names it fires",
                         last_run_at=str(last.get("fired_at") or ""), last_status=status, last_error=str(last.get("error") or ""),
-                        goes_to=f"{t.type}{f' to {t.channel}' if t.channel else ''}", edit=_href(tab="actions"),
-                        edit_words="Edit in Admin ▸ Delivery"))
+                        goes_to=f"{t.type}{f' to {t.channel}' if t.channel else ''}",
+                        edit=_href(tab="operations", layer="actions", trigger=t.id),
+                        edit_words="Edit in Delivery"))
     return out, names
 
 
@@ -290,6 +291,8 @@ def everything_scheduled(scope) -> dict:
         except Exception:
             logger.warning("schedules: %s could not be read", kind, exc_info=True)
             not_read.append(kind)
+            if kind == "briefing":
+                not_read.append("app_subscription")
     rows += triggers
     for r in rows:
         r["connection_name"] = scope.connections.get(r["connection_id"], "") if r["connection_id"] else ""

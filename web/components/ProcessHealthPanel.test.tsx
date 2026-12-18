@@ -9,9 +9,12 @@
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProcessHealthPanel, aimText, valueText } from "./ProcessHealthPanel";
+
+const access = vi.hoisted(() => ({ signed_in: true, permissions: ["resource.write"] }));
+vi.mock("@/lib/useMe", () => ({ useMe: () => access }));
 
 let scorecard: unknown;
 const reads: string[] = [];
@@ -33,6 +36,7 @@ const mount = () => render(<Theme><ProcessHealthPanel connectionId="8233e4fd" on
   onOpenMetrics={() => { openedMetrics += 1; }} /></Theme>);
 
 beforeEach(() => {
+  access.permissions = ["resource.write"];
   reads.length = 0; asked.length = 0; openedMetrics = 0;
   scorecard = [
     item("Revenue", { current: 231_521.3, target: 250_000, variance: -0.0739, status: "yellow", unit: "$", target_period: "monthly",
@@ -100,6 +104,20 @@ describe("Health", () => {
     mount();
     await screen.findByTestId("health-figures");
     expect(reads).toEqual(["/connections/8233e4fd/health-scorecard"]);
+  });
+
+  it("opens the target editor from a populated scorecard", async () => {
+    mount();
+    await screen.findByTestId("health-figures");
+    fireEvent.click(screen.getByRole("button", { name: "Edit targets" }));
+    expect(openedMetrics).toBe(1);
+  });
+
+  it("keeps the scorecard readable without offering edits to a viewer", async () => {
+    access.permissions = [];
+    mount();
+    await screen.findByTestId("health-figures");
+    expect(screen.queryByRole("button", { name: "Edit targets" })).toBeNull();
   });
 
   it("with no metric targeted, one line and the way to set a target", async () => {

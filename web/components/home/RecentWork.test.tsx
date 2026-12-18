@@ -11,6 +11,18 @@ const item = (kind: string, name: string, updated_at: string) => ({
 });
 
 describe("Recent work", () => {
+  it("folds only complete repeats on the same connection and canvas and keeps each run link", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [], total: 0 }))));
+    const same = { question: "Net sales", status: "complete", kind: "chat", connection_id: "c1" };
+    render(<RecentWork workspaceId="w1" onOpenRun={vi.fn()} runs={[
+      { ...same, id: "today" }, { ...same, id: "prior" },
+      { ...same, id: "other", connection_id: "c2" }, { ...same, id: "in-canvas", canvas_id: "canvas" },
+    ]} />);
+    const earlier = await screen.findByText("Earlier runs (1)");
+    expect(earlier.closest("details")?.querySelector("a")).toHaveAttribute("href", "/?tab=chat&chat=prior");
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+  });
+
   it("puts what was made and asked lately in one list, newest first, and says a kind it could not read", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       const kind = new URL(String(url), "http://x").searchParams.get("kind");

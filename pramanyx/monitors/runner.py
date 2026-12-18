@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -289,12 +290,30 @@ _HEALTH = (QUERY_FAILING, QUERY_RUNS_AGAIN, SOURCE_STOPPED)
 _SCAN = 50
 
 
+_DRILL_HISTORY: contextvars.ContextVar[Optional[list[MonitorAlert]]] = contextvars.ContextVar(
+    "monitor_drill_history", default=None
+)
+
+
+@contextmanager
+def synthetic_history(readings: list[MonitorAlert]):
+    """Use only the drill's readings, newest first, without altering concurrent live checks."""
+    token = _DRILL_HISTORY.set(readings)
+    try:
+        yield
+    finally:
+        _DRILL_HISTORY.reset(token)
+
+
 def _metric_alerts(monitor_id: str, limit: int) -> list[MonitorAlert]:
     """This monitor's most recent persisted alerts about its METRIC, newest first — an alert about whether the
     monitor could run is no reading, so it never becomes a baseline, a trend point or the debounce's last alert. Nor is
     a recovery (TC-4): it closes an alert, and taking it for one would make it a baseline and a trend point too."""
     from pramanyx.monitors.recovery import RECOVERED
     from pramanyx.monitors.store import get_alerts
+    history = _DRILL_HISTORY.get()
+    if history is not None:
+        return [a for a in history if a.monitor_id == monitor_id][:limit]
     return [a for a in get_alerts(monitor_id=monitor_id, limit=limit + _SCAN)
             if a.alert_on not in _HEALTH and a.alert_on != RECOVERED][:limit]
 

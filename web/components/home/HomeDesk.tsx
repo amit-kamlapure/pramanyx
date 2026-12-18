@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Home's desk — the sections of ROADMAP §3.55 (`docs/HOME_STUDY_2026-10-06.md`) below the ask box.
+ * Home's desk — the sections of ROADMAP §3.55 (`docs/HOME_STUDY_2026-10-06.md`) on the Home page.
  * Every other page reports to a person; this one prepares for them and trades with them. Each
  * section is picked by code (`lib/home.ts`) from records the install already keeps — no model is
  * called to fill it — and each says when it has nothing, rather than showing a copy of another page.
@@ -9,11 +9,12 @@
  * Laid out as the approved mockup lays it out (design-mockups/home.html, 2026-10-10; the law is
  * `pramanyx-v2/CLARITY.md`): the lead figure and what needs the person side by side, then the standing
  * questions, then the week ahead beside what is between them and Pramanyx. Figures first, facts as chips,
- * one muted line for an empty section, and no paragraph under any title — 1,076 words on theLook became
- * about 250.
+ * empty sections omitted, and no paragraph under any title.
  */
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
+import { focusRank } from "@/components/brief/focus";
+import { useExperience } from "@/lib/profiles";
 import { ExpectRow, NOT_ACT } from "@/components/decisions/DecideDoor";
 import { ActorField, useActor } from "@/components/record/kit";
 import { Button } from "@/components/ui/button";
@@ -80,14 +81,20 @@ export function HomeDesk({ connectionId, analyses, onOpenAnalysis, onDraft }: {
   /** Put a question in the ask box for the person to edit and send — never sends it. */
   onDraft: (question: string) => void;
 }) {
+  const { ready, allows, scope, profile } = useExperience();
+  const enabled = ready && allows("intelligence") && profile.widgets.includes("briefing");
+  const record = enabled && allows("record");
+  const chat = enabled && allows("chat");
+  const lastSeenKey = scope ? `${LAST_SEEN_KEY}.${scope}` : LAST_SEEN_KEY;
   const actor = useActor();
   // The previous visit, read before this one is written: "since your last visit" means that one.
   const [since] = useState<string | null>(() => {
-    try { return window.localStorage.getItem(LAST_SEEN_KEY); } catch { return null; }
+    try { return window.localStorage.getItem(lastSeenKey); } catch { return null; }
   });
   useEffect(() => {
-    try { window.localStorage.setItem(LAST_SEEN_KEY, new Date().toISOString()); } catch { /* storage refused */ }
-  }, []);
+    if (!enabled) return;
+    try { window.localStorage.setItem(lastSeenKey, new Date().toISOString()); } catch { /* storage refused */ }
+  }, [enabled, lastSeenKey]);
 
   const [said, setSaid] = useState<Claim[]>([]);
   // null until read — a list still reading is not an empty one (audit 2026-12-08, R7a: "Nothing lands" and "0 / 0 / —"
@@ -98,17 +105,17 @@ export function HomeDesk({ connectionId, analyses, onOpenAnalysis, onDraft }: {
   const [you, setYou] = useState<YourRecord | null | undefined>(undefined);
 
   const reloadRecord = useCallback(() => {
-    if (!connectionId) return;
+    if (!record || !connectionId) return;
     listClaims({ kind: "said", connection_id: connectionId, limit: 500 }).then(setSaid).catch(() => setSaid([]));
     listDecisions({ connection_id: connectionId, limit: 200 }).then(setDecisions).catch(() => setDecisions([]));
     listClaims({ kind: "prediction", connection_id: connectionId, limit: 500 }).then(setPredictions).catch(() => setPredictions([]));
-  }, [connectionId]);
+  }, [connectionId, record]);
   useEffect(() => { reloadRecord(); }, [reloadRecord]);
   useEffect(() => {
-    if (!connectionId) { setFindings([]); return; }
+    if (!record || !connectionId) return;
     domainFindings(connectionId).then(setFindings).catch(() => setFindings([]));
-  }, [connectionId]);
-  useEffect(() => { readYou().then(setYou).catch(() => setYou(null)); }, [said.length]);
+  }, [connectionId, record]);
+  useEffect(() => { if (record) readYou().then(setYou).catch(() => setYou(null)); }, [record, said.length]);
 
   // A question answered during this visit stays on screen with its confirmation; it leaves on the next.
   const [answeredNow, setAnsweredNow] = useState<ReadonlySet<string>>(new Set());
@@ -119,58 +126,62 @@ export function HomeDesk({ connectionId, analyses, onOpenAnalysis, onDraft }: {
     return new Set((findings ?? []).filter(f => text.includes(f.id)).map(f => f.id));
   }, [decisions, findings]);
 
+  if (!enabled || (!record && !chat)) return null;
   if (!connectionId) {
     return <div className="aug-fs-sm" style={{ ...card, ...muted }}>Choose a connection to see what is on your desk.</div>;
   }
 
-  const lead = pickLead(analyses, since, connectionId);
-  const question = pickQuestion(analyses, connectionId, answered);
-  const standing = standingQuestions(analyses, connectionId);
-  const due = decisions && predictions ? weekAhead(decisions, predictions, today()) : null;
+  const rank = focusRank(profile.focus);
+  const matches = chat && profile.focus.length ? analyses.filter(a => rank(a.question, a.headline) < profile.focus.length) : [];
+  const focused = pickLead(matches, since, connectionId);
+  const latest = chat ? pickLead(analyses, since, connectionId) : null;
+  const lead = focused && (!focused.stale || latest?.stale) ? focused : latest;
+  const question = record && chat ? pickQuestion(analyses, connectionId, answered) : null;
+  const standing = chat ? standingQuestions(analyses, connectionId) : [];
+  const due = record && decisions && predictions ? weekAhead(decisions, predictions, today()) : null;
 
   return (
     <div data-testid="home-desk" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div className="aug-fs-sm" style={{ ...muted, marginTop: -6 }}>
+      {(lead || question || standing.length > 0 || !!due?.length) && <div className="aug-fs-sm" style={{ ...muted, marginTop: -6 }}>
         {since ? `Since your last visit · ${dayWords(since)}` : "Your first visit in this browser"}
-      </div>
+      </div>}
 
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "stretch" }}>
-        <div style={{ flex: "2 1 560px", minWidth: 0, display: "flex" }}>
+        {lead && <div style={{ flex: "2 1 560px", minWidth: 0, display: "flex" }}>
           <LeadCard lead={lead} connectionId={connectionId} onOpen={onOpenAnalysis} onDraft={onDraft} />
-        </div>
-        <div style={{ flex: "1 1 320px", minWidth: 0, display: "flex", flexDirection: "column", gap: 14 }}>
+        </div>}
+        {record && <div className="flex empty:hidden" style={{ flex: "1 1 320px", minWidth: 0, flexDirection: "column", gap: 14 }}>
           {question && (
             <QuestionCard key={question.about.id} question={question} connectionId={connectionId}
               actor={actor} onBooked={id => { setAnsweredNow(prev => new Set([...prev, id])); reloadRecord(); }} />
           )}
           <LookCard findings={findings} acted={new Set([...answered, ...decided])} connectionId={connectionId}
-            onDecided={reloadRecord} noQuestion={!question} />
+            onDecided={reloadRecord} />
           <WeekCard due={due} />
           <YouCard you={you} />
-        </div>
+        </div>}
       </div>
 
-      <section aria-label="Your standing questions" data-testid="home-standing" style={card}>
+      {standing.length > 0 && <section aria-label="Your standing questions" data-testid="home-standing" style={card}>
         <Label right={standing.length ? <span className="aug-fs-xs" style={muted}>asked 3+ times · latest answer</span> : null}>
           Your standing questions
         </Label>
-        {standing.length === 0 ? (
-          <div className="aug-fs-sm" style={muted}>No question asked three times yet.</div>
-        ) : standing.map((s, i) => (
+        {standing.map((s, i) => (
           <Button key={s.latest.id} variant="plain" title={s.question} onClick={() => onOpenAnalysis(s.latest.id, s.latest.kind)}
             style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 32px", alignItems: "center", gap: 14,
               width: "100%", height: "auto", padding: "8px 2px", borderRadius: 0, textAlign: "left", whiteSpace: "normal",
               borderTop: i ? "1px solid var(--b0)" : undefined }}>
             <span style={{ minWidth: 0 }}>
               <span className="aug-fs-chrome" title={s.latest.headline ?? ""} style={{ ...oneLine, display: "block", color: "var(--t1)", fontWeight: 500 }}>
-                {readableFigures(s.latest.headline)}
+                {readableFigures(s.latest.headline) || s.question}
               </span>
-              <span className="aug-fs-sm" style={{ ...oneLine, ...muted, display: "block" }}>{s.question}</span>
+              {s.latest.headline && s.latest.headline.trim() !== s.question.trim() &&
+                <span className="aug-fs-sm" style={{ ...oneLine, ...muted, display: "block" }}>{s.question}</span>}
             </span>
             <span className="aug-fs-xs" style={{ ...muted, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{s.count}×</span>
           </Button>
         ))}
-      </section>
+      </section>}
     </div>
   );
 }
@@ -212,14 +223,7 @@ function LeadCard({ lead, connectionId, onOpen, onDraft }: {
       .catch(e => { if (alive) setTrend({ points: [], why: e instanceof Error ? e.message : String(e) }); });
     return () => { alive = false; };
   }, [label, connectionId]);
-  if (!lead) {
-    return (
-      <section aria-label="The one thing to know" style={{ ...card, flex: 1 }}>
-        <Label>One thing to know</Label>
-        <div className="aug-fs-sm" style={muted}>No daily run has reported a move here yet.</div>
-      </section>
-    );
-  }
+  if (!lead) return null;
   const headline = String(lead.run.headline);
   const fig = detail?.figure ?? null;
   const behind = fig?.day ? daysBehind(fig.day, today()) : 0;
@@ -325,13 +329,12 @@ function QuestionCard({ question, connectionId, actor, onBooked }: {
 }
 
 /** PENDING 57, D-1: a decision taken here cites its finding, offers not acting, and may say what is expected. */
-function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
+function LookCard({ findings, acted, connectionId, onDecided }: {
   findings: Finding[] | null;
   acted: ReadonlySet<string>;
   connectionId: string;
   onDecided: () => void;
   /** Nothing to ask: said once, in the foot of this card, rather than as a card of its own. */
-  noQuestion: boolean;
 }) {
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<"" | "decide" | "dismiss">("");
@@ -348,13 +351,12 @@ function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
     return () => { alive = false; };
   }, [mode, connectionId]);
   const finding = findings ? pickWorthALook(findings, acted, skip) : null;
-  if (findings === null) return <section aria-label="Worth another look" style={card}><Label>A finding to act on</Label></section>;
+  if (!finding && !said) return null;
   if (!finding) {
     return (
       <section aria-label="Worth another look" style={card}>
         <Label>A finding to act on</Label>
-        <div className="aug-fs-sm" style={muted}>{said || "Every finding here has been acted on."}</div>
-        {noQuestion && <div className="aug-fs-sm" style={{ ...muted, marginTop: 8 }}>Nothing to ask you today.</div>}
+        <div className="aug-fs-sm" style={muted}>{said}</div>
       </section>
     );
   }
@@ -415,7 +417,6 @@ function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
       )}
       {mode === "decide" && <ExpectRow metrics={metrics} value={expect} onChange={setExpect} />}
       {said && <div className="aug-fs-xs" style={{ ...muted, marginTop: 8 }}>{said}</div>}
-      {noQuestion && <div className="aug-fs-sm" style={{ ...muted, marginTop: "auto", paddingTop: 12 }}>Nothing to ask you today.</div>}
     </section>
   );
 }
@@ -424,6 +425,7 @@ function LookCard({ findings, acted, connectionId, onDecided, noQuestion }: {
  *  the later days' metrics as chips. */
 function WeekCard({ due }: { due: Due[] | null }) {
   const days = byDay(due ?? []);
+  if (due && !days.length) return null;
   const span = (ds: Due[]) => {
     const f = ds[0];
     if (!f?.from || ds.some(d => d.from !== f.from || d.to !== f.to)) return "";
@@ -436,8 +438,6 @@ function WeekCard({ due }: { due: Due[] | null }) {
       <Label right={days.length ? <span className="aug-fs-xs" style={muted}>{dayWords(days[0].on)}{span(days[0].forecasts) ? ` · ${span(days[0].forecasts)}` : ""}</span> : null}>The week ahead</Label>
       {due === null ? (
         <div className="aug-fs-sm" style={muted} data-testid="home-week-reading">Reading what lands this week…</div>
-      ) : days.length === 0 ? (
-        <div className="aug-fs-sm" style={muted}>Nothing lands in the next seven days.</div>
       ) : days.map((d, i) => (
         <div key={d.on} style={{ padding: i ? "8px 0 0" : 0, borderTop: i ? "1px solid var(--b0)" : undefined, marginTop: i ? 8 : 0 }}>
           {i > 0 && <div className="aug-fs-sm" style={{ color: "var(--t1)", marginBottom: 4 }}>{dayWords(d.on)}</div>}
@@ -471,6 +471,7 @@ function YouCard({ you }: { you: YourRecord | null | undefined }) {
   const forecasts = you?.by_kind?.prediction ?? 0;
   const scored = you?.predictions?.scored ?? 0;
   const inside = you?.predictions?.inside ?? 0;
+  if (you && !told && !forecasts && !scored) return null;
   const stat = (k: string, v: string) => (
     <div>
       <div className="aug-fs-h1" style={{ color: "var(--t1)", fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>{v}</div>

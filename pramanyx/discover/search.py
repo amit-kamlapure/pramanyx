@@ -79,15 +79,16 @@ def words_score(item: Item, asked: list[str]) -> tuple[float, str]:
 MIN_SIMILARITY = 0.52
 
 
-def _graph_rank(cg, q: str, vector: list[float]) -> list[tuple[object, float]]:
+def _graph_rank(cg, q: str, vector: list[float],
+                kinds: frozenset[str] = _GRAPH_KINDS) -> list[tuple[object, float]]:
     """One graph's hits for the question: its word rank and, when the question was embedded, the nodes near enough to it
     in meaning, fused by rank as the graph fuses its own — each with the similarity it was found by (0 by words alone)."""
     from pramanyx.ontology.context_graph_search import lexical_search, similar_nodes
-    lex = lexical_search(cg, q, _GRAPH_TOP, _GRAPH_KINDS)
+    lex = lexical_search(cg, q, _GRAPH_TOP, kinds)
     near: list[tuple[str, float]] = []
     if vector:
         try:
-            near = [(nid, sim) for nid, sim in similar_nodes(cg, vector, _GRAPH_TOP, _GRAPH_KINDS) if sim >= MIN_SIMILARITY]
+            near = [(nid, sim) for nid, sim in similar_nodes(cg, vector, _GRAPH_TOP, kinds) if sim >= MIN_SIMILARITY]
         except Exception as exc:  # noqa: BLE001 — the vector rank is best-effort; the words still stand
             from pramanyx.kernel.errors import tolerate
             tolerate(exc, "discover: a graph's vector rank could not be read", counter="discover.vector")
@@ -112,6 +113,15 @@ def _graph_hits(scope: Scope, q: str, items: list[Item]) -> tuple[list[tuple[str
     from pramanyx.ontology.context_graph_store import graphs_for_connection
     from pramanyx.org.context import current_org_id
 
+    # Restrict both ranks before top-k and clearance counts. The graph's business
+    # object labels belong to Ontology, even for tables visible in Catalog.
+    kinds = _GRAPH_KINDS
+    if not scope.allows("semantic"):
+        kinds = kinds - {"metric"}
+    if not scope.allows("catalog"):
+        kinds = kinds - {"table", "glossary_term"}
+    if not kinds or not any(i.kind in ("table", "metric") for i in items):
+        return [], False, [], 0, {}
     said: list[str] = []
     vector: Optional[list[float]] = []
     try:
@@ -131,8 +141,8 @@ def _graph_hits(scope: Scope, q: str, items: list[Item]) -> tuple[list[tuple[str
             cg = merge_graphs(graphs_for_connection(org, conn, build=False))
             if cg is None or not cg.nodes:
                 continue
-            ranked = _graph_rank(cg, q, vector)
-            nodes = [n for n, _ in ranked]
+            ranked = _graph_rank(cg, q, vector) if kinds == _GRAPH_KINDS else _graph_rank(cg, q, vector, kinds)
+            nodes = [n for n, _ in ranked if n.kind in kinds]
             sim_of_node = {n.id: sim for n, sim in ranked}
             kept, _edges, notice = trim_graph_by_clearance(nodes, (), connection_id=conn,
                                                            schema_name=getattr(cg, "schema_name", "") or "", graph=cg)
@@ -149,7 +159,8 @@ def _graph_hits(scope: Scope, q: str, items: list[Item]) -> tuple[list[tuple[str
                 found = [(metrics.get((conn, str(n.id).split(":", 1)[-1].lower())), "by meaning")]
             elif n.kind == "table":
                 # a graph's table is a business object ("Order") over the tables it reads (`source_tables`)
-                found = [(tables.get((conn, bare(t))), f"the business object {n.label}" if n.label else "by meaning")
+                found = [(tables.get((conn, bare(t))), f"the business object {n.label}"
+                          if n.label and scope.allows("ontology") else "by meaning")
                          for t in (d.get("source_tables") or [n.label])]
             elif n.kind == "glossary_term" and d.get("table"):
                 found = [(tables.get((conn, bare(d["table"]))),
@@ -194,7 +205,10 @@ def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: b
            limit: int = 50, connection_id: Optional[str] = None,
            eligible: Optional[Callable[[Item], bool]] = None, by_meaning: bool = True) -> dict:
     # Search is a fresh authorization boundary, including when the same words are asked twice.
-    found = gather(scope)
+    visible = scope.visible_kinds()
+    if not visible or (kind and kind not in visible):
+        return {"items": [], "total": 0, "by_meaning": False, "counts": {}, "withheld": {}, "said": []}
+    found = {k: group for k, group in gather(scope).items() if k in visible}
     me = who_of(scope.person).lower()
     candidates = all_items(found)
     homes = {}
@@ -203,7 +217,7 @@ def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: b
         from pramanyx.workspace.store import list_workspaces
         homes = {w.id: w.name for w in list_workspaces()}
     items = [i for i in candidates
-             if (not connection_id or i.connection_id == connection_id)
+             if i.kind in visible and (not connection_id or i.connection_id == connection_id)
              and (eligible is None or eligible(i))
              and (scope.homes is None or not i.workspace_id or i.workspace_id in homes)
              and (not kind or i.kind == kind) and (not area or i.area == area)
@@ -264,7 +278,7 @@ def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: b
         if same and same in said_once:
             said_once[same]["also_on"].append(i.connection_name)
             continue
-        view = {**i.view(), "matched": why_words(why_of.get(key, [])), "score": round(score, 5), "also_on": [],
+        view = {**i.view(scope), "matched": why_words(why_of.get(key, [])), "score": round(score, 5), "also_on": [],
                 "citation": {"kind": i.kind, "id": i.id, "title": i.name, "href": i.href,
                              "connection_id": i.connection_id, "updated_at": i.updated_at, **evidence.get(key, {})},
                 "similarity": similarity.get(key, 0.0),

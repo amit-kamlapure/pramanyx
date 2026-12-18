@@ -6,6 +6,7 @@ import { PramanyxMark } from "@/components/ui/brand";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { fetchCoworkerDoor, mintCoworkerDelegation, startMyCoworker, type CoworkerDoor } from "@/lib/api";
+import { useExperience } from "@/lib/profiles";
 import { tabHidden } from "@/lib/whenShown";
 
 /**
@@ -61,7 +62,17 @@ const tile: React.CSSProperties = {
   display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 700,
 };
 
-export function AppSwitcher({ connectionId, theme }: { connectionId?: string; theme?: string }) {
+type SwitcherProps = { connectionId?: string; theme?: string };
+
+export function AppSwitcher(props: SwitcherProps) {
+  const { ready, allows, scope } = useExperience();
+  if (!ready) return null;
+  const coworker = allows("conversations");
+  // Drop the previous delegation, open menu and pending launch when the context changes.
+  return <Switcher key={JSON.stringify([scope, props.connectionId, coworker])} {...props} coworker={coworker} />;
+}
+
+function Switcher({ connectionId, theme, coworker }: SwitcherProps & { coworker: boolean }) {
   const [door, setDoor] = useState<CoworkerDoor | null>(null);
   const [open, setOpen] = useState(false);
   // The person, handed to the coworker. Asked for once, when the menu first opens: a page that never opens it mints
@@ -75,11 +86,13 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
   const [startNote, setStartNote] = useState("");
 
   const look = useCallback(() => {
+    if (!coworker) return;
     fetchCoworkerDoor().then(setDoor).catch(() => setDoor(null));
-  }, []);
+  }, [coworker]);
   // Looked for when the page opens, when a person comes back to its tab, and every half minute: a coworker
   // started after this page loaded was never offered, because the page had asked once and been told "none".
   useEffect(() => {
+    if (!coworker) return;
     look();
     // Not from a tab in the background (R8): it looks again the moment it is shown.
     const again = window.setInterval(() => { if (!tabHidden()) look(); }, 30_000);
@@ -87,7 +100,7 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
     document.addEventListener("visibilitychange", back);
     window.addEventListener("focus", look);
     return () => { window.clearInterval(again); document.removeEventListener("visibilitychange", back); window.removeEventListener("focus", look); };
-  }, [look]);
+  }, [look, coworker]);
 
   // Closed by a click anywhere else and by Escape, like every menu a button opens here.
   useEffect(() => {
@@ -105,15 +118,19 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
   });
   const href = door?.available && door.url ? hrefOf(door.url) : null;
   const startMine = async () => {
+    if (!coworker) return;
     setStarting("starting"); setStartNote("");
     try {
       const first = await startMyCoworker();
+      if (!host.current) return;
       if (first.available && first.url) { window.location.assign(hrefOf(first.url)); return; }
       if (!first.can_start) { setStarting("failed"); setStartNote(first.reason || "Your coworker could not be started."); return; }
       const until = Date.now() + 180_000;
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 2_000));
+        if (!host.current) return;
         const now = await fetchCoworkerDoor().catch(() => null);
+        if (!host.current) return;
         if (now?.available && now.url) { setDoor(now); window.location.assign(hrefOf(now.url)); return; }
       }
       setStarting("failed"); setStartNote("Your coworker did not start within three minutes; its log is in its own folder.");
@@ -152,8 +169,11 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
 
             </span>
           </div>
-          {[["Coworker", "/coworker"+context], ["Notebooks", "/notebooks"+context], ["Workers", "/workers"], ["Pramanyx Cloud", "/cloud"]].map(([label,path]) => (
-            <a key={label} role="menuitem" href={path} className="aug-switch-row aug-fs-sm" style={row}>
+          {[
+            ...(coworker ? [["Coworker", "/coworker" + context]] : []),
+            ["Notebooks", "/notebooks" + context], ["Workers", "/workers"], ["Pramanyx Cloud", "/cloud"],
+          ].map(([label,path]) => (
+            <a key={path} role="menuitem" href={path} className="aug-switch-row aug-fs-sm" style={row}>
               <span style={tile} aria-hidden>{label[0]}</span>{label}
             </a>
           ))}

@@ -1,5 +1,7 @@
 "use client";
 
+import { useExperience } from "@/lib/profiles";
+
 /**
  * The Inbox — one view over everything that waits on a person (the Atlas plan's §7.8, decision 2; the user, 2026-11-25:
  * "Yes to all three"; 2026-11-26: "go ahead with the Inbox"). Before it, what waited was spread over seven surfaces:
@@ -20,6 +22,9 @@
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
+import dynamic from "next/dynamic";
+import { SettleDivergence } from "@/components/semantic/SettleDivergence";
+import { SelectField } from "@/components/ui/select";
 import { Card, Chip, Empty, MUTED, Page, ROW } from "@/components/clarity/kit";
 import { DefinitionView } from "@/components/definitions/DefinitionView";
 import { inPlace, Said } from "@/components/discover/parts";
@@ -32,7 +37,7 @@ import { IconSquare } from "@/components/ui/icon-square";
 import { ResizeGrip, useKeptWidth } from "@/components/ui/resize-grip";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { toast } from "@/components/ui/toast";
-import { openInApp } from "@/lib/addressOnce";
+import { openInApp, useFromAddress } from "@/lib/addressOnce";
 import { acknowledgeAgentAlert, acknowledgeAlert } from "@/lib/api";
 import { areaIcon } from "@/lib/areaIcons";
 import { areaTone, reviewWord } from "@/lib/areaMap";
@@ -46,6 +51,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { WAITING_CHANGED_EVENT, setItemAside } from "@/lib/record";
 
+const OntologyQueue = dynamic(() => import("./OntologyQueue").then(m => m.OntologyQueue),
+  { ssr: false, loading: () => <Loading what="ontology proposals" /> });
+
+type ReviewFilter = "knowledge" | "definitions" | "ontology" | "approvals" | "impact";
+const REVIEW_FILTERS: Record<ReviewFilter, string> = {
+  knowledge: "Knowledge", definitions: "Definitions", ontology: "Ontology proposals", approvals: "Approvals", impact: "Impact",
+};
 type LaneId = "for_you" | "decide" | "alerts" | "look_after" | "recommendations" | "review";
 const LANE_ICON: Record<LaneId, IconName> = {
   for_you: "user", decide: "check", alerts: "bell", look_after: "compass", recommendations: "idea", review: "words",
@@ -63,19 +75,41 @@ const NOT_NOW_DAYS = 30;
 const told = () => window.dispatchEvent(new Event(WAITING_CHANGED_EVENT));
 const errorWords = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
+export function NeedsYouPage({ workspaceId, onOpenRun, initialLane, connections, selectedConn }: {
+  selectedConn?: string;
   /** The lane to open on (`?lane=` — Home's and Now's "Open the Inbox" may name one). */
   initialLane?: string;
+  /** The shell's effective workspace connections, including catalog grants. */
+  connections?: { id: string; name: string }[];
   workspaceId?: string;
   onOpenRun?: (runId: string) => void;
 }) {
   const [view, setView] = useState<NeedsYou | null>(null);
   const [failed, setFailed] = useState("");
   const [tick, setTick] = useState(0);
+  const [readVersion, setReadVersion] = useState(0);
   // Explicit links and user choices take priority over the first populated lane.
   const [chosenLane, setLane] = useState<LaneId | null>(
     initialLane && (Object.keys(LANE_ICON) as string[]).includes(initialLane) ? initialLane as LaneId : null);
   const [area, setArea] = useState<string | null>(null);
+  const { allows } = useExperience();
+  const [requestedFilter, setFilter] = useState<ReviewFilter>("knowledge");
+  const reviewFilters = (Object.keys(REVIEW_FILTERS) as ReviewFilter[]).filter(id =>
+    id === "approvals" || (id === "definitions" ? allows("semantic") : allows("ontology")));
+  const filter = reviewFilters.includes(requestedFilter) ? requestedFilter : reviewFilters[0];
+  const [connection, setConnection] = useState("");
+  const [schema, setSchema] = useState("");
+  // openInApp hands over lane separately from the shell URL, including when Inbox is already mounted.
+  useFromAddress(["lane", "review", "review_conn", "review_schema", "review_area"], (link) => {
+    if (!Object.hasOwn(LANE_ICON, link.lane)) return;
+    setLane(link.lane as LaneId);
+    const f = link.review;
+    setFilter(Object.hasOwn(REVIEW_FILTERS, f) ? f as ReviewFilter : "knowledge");
+    setArea(link.review_area || null);
+    setConnection(link.review_conn || "");
+    setSchema(link.review_schema || "");
+  });
+  const semantic = filter === "knowledge" || filter === "definitions";
   const [railWidth, keepRailWidth] = useKeptWidth("pramanyx_inbox_rail_width", RAIL_DEFAULT, RAIL_MIN, RAIL_MAX);
   const inspector = useInspector();
   const reload = useCallback(() => setTick((t) => t + 1), []);
@@ -86,7 +120,7 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
       .then((v) => { if (live) { setView(v); setFailed(""); } })
       .catch((e) => { if (live) setFailed(errorWords(e)); });
     return () => { live = false; };
-  }, [workspaceId, tick]);
+  }, [workspaceId, tick, readVersion]);
 
   /** Mark rows read here at once, and for the person on the server; the rail's count follows. */
   const read = useCallback((keys: string[], isRead = true) => {
@@ -95,7 +129,11 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
       lanes: v.lanes.map((l) => ("rows" in l ? { ...l, rows: l.rows.map((r) => (keys.includes(r.key) ? { ...r, read: isRead } : r)),
         unread: l.rows.filter((r) => !(keys.includes(r.key) ? isRead : r.read)).length } : l)) as NeedsYou["lanes"],
     } : v));
-    markRead(keys, isRead, workspaceId).then(told).catch(() => {});
+    markRead(keys, isRead, workspaceId).then(() => {
+      told();
+      // Only the server knows which of a multi-area row's contacts is the current person.
+      if (keys.some(key => key.startsWith("review:"))) setReadVersion(n => n + 1);
+    }).catch(() => {});
   }, [workspaceId]);
 
   const done = useCallback((key: string, words: string) => {
@@ -107,7 +145,12 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
 
   if (failed && !view) return <Page testId="needs-you"><ReadFailed what="what waits on you" error={failed} onRetry={reload} /></Page>;
   if (!view) return <Page testId="needs-you"><Loading what="what waits on you" /></Page>;
-  const [forYou, decide, alerts, lookAfter, review] = view.lanes;
+  const [forYou, decide, alerts, maintenance, review] = view.lanes;
+  const visible = maintenance.rows.filter(row => {
+    const target = row.page || row.resolve?.tab;
+    return !target || allows(target);
+  });
+  const lookAfter = { ...maintenance, rows: visible, count: visible.length, unread: visible.filter(r => !r.read).length };
   const lane: LaneId = chosenLane ?? (forYou.count ? "for_you" : decide.count ? "decide"
     : alerts.count ? "alerts" : lookAfter.count ? "look_after" : review.count ? "review" : "for_you");
   const lanes: { id: LaneId; title: string; unread: number | null; count: number | null }[] = [
@@ -116,8 +159,10 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
     { id: "alerts", title: alerts.title, unread: alerts.unread, count: alerts.count },
     { id: "look_after", title: lookAfter.title, unread: lookAfter.unread, count: lookAfter.count },
     { id: "recommendations", title: "Recommendations", unread: null, count: null },
-    { id: "review", title: review.title, unread: review.mine_unread, count: review.count },
+    { id: "review", title: review.title, unread: allows("ontology") ? review.mine_unread : null, count: allows("ontology") ? review.count : null },
   ];
+  // The approval filter projects To decide. Its rows retain the original read keys and approval cards.
+  const approvals = decide.rows.filter(r => r.source === STAGED_CHANGE || r.source === "automation_approval");
   const openWaiting = (r: WaitingRow) => {
     inspector.inspect(waitingSubject(r, { onOpenRun, done }));
     if (!r.read) read([r.key]);
@@ -134,7 +179,7 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
 
   return (
     <div data-testid="needs-you" style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
-      <div style={{ position: "relative", flex: "0 0 auto", width: railWidth, maxHeight: "100%", display: "flex" }}>
+      <div style={{ position: "relative", flex: "0 0 auto", width: railWidth, maxWidth: "34%", maxHeight: "100%", display: "flex" }}>
         <aside aria-label="What waits on you, by lane" style={{ flex: 1, minWidth: 0, background: "var(--bg-2)", padding: "14px 12px 20px",
           display: "flex", flexDirection: "column", gap: 14, overflowY: "auto", boxSizing: "border-box" }}>
           {/* The one count, in the words Home and Now say it; the rail's badge is its first number. */}
@@ -144,7 +189,7 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
           <div role="tablist" aria-label="Lanes" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {lanes.map((l) => (
               <Button key={l.id} role="tab" aria-selected={lane === l.id} variant="ghost" size="sm" data-testid={`needs-lane-${l.id}`}
-                onClick={() => { setLane(l.id); setArea(null); }}
+                onClick={() => { setLane(l.id); setArea(null); setFilter("knowledge"); setConnection(""); setSchema(""); }}
                 style={{ justifyContent: "flex-start", gap: 10, height: 32, padding: "0 8px",
                   ...(lane === l.id ? { background: "var(--bg-3)", color: "var(--t1)" } : { color: "var(--t2)" }) }}>
                 <Icon name={LANE_ICON[l.id]} size={15} />
@@ -154,7 +199,7 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
               </Button>
             ))}
           </div>
-          {lane === "review" && (
+          {lane === "review" && semantic && allows("ontology") && (
             <ReviewAreas areas={review.areas} chosen={area} onChoose={setArea} mine={review.mine} />
           )}
         </aside>
@@ -181,22 +226,40 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
               onOpen={openWaiting} onAllRead={() => read(alerts.rows.filter((r) => !r.read).map((r) => r.key))} />
           )}
           {lane === "recommendations" && <RecommendationInbox onOpenInvestigation={onOpenRun} workspaceId={workspaceId} />}
-          {lane === "review" && (area
-            ? <ReviewRows area={area} areaName={review.areas.find((a) => a.id === area)?.name ?? area} workspaceId={workspaceId}
-                onOpen={(r) => {
-                  inspector.inspect(reviewSubject(r, { done, inspect: inspector.inspect }));
-                  read([reviewKey(r)]);
-                }} />
-            : (
-              <Card label="Knowledge review" testId="needs-review-summary" right={
-                <span className="aug-fs-xs">{review.read_at ? `read ${relTime(review.read_at)} ago` : ""}</span>}>
-                <p className="aug-fs-sm" style={{ margin: 0, color: "var(--t2)" }}>
-                  {`${formatCount(review.count)} pending${review.unplaced ? ` · ${formatCount(review.unplaced)} unassigned` : ""}`}
-                  {!!review.mine && ` · ${formatCount(review.mine)} in your areas (${formatCount(review.mine_unread)} unread)`}
-                </p>
-                {review.areas.length > 0 && <p className="aug-fs-sm" style={{ ...MUTED, margin: "8px 0 0" }}>Select an area to review.</p>}
-              </Card>
-            ))}
+          {lane === "review" && <>
+            <Card label={review.title} testId="needs-review-summary" right={
+              <Button size="xs" variant="ghost" onClick={reload}>Refresh</Button>}>
+              <div role="group" aria-label="Review queue" style={{ ...ROW, gap: 4, marginBottom: 6 }}>
+                {reviewFilters.map(id => (
+                  <Button key={id} size="xs" variant={filter === id ? "secondary" : "ghost"}
+                    aria-pressed={filter === id} onClick={() => {
+                      if ((id === "impact" || id === "ontology") && !connection && selectedConn) setConnection(selectedConn);
+                      setFilter(id);
+                    }}>
+                    {REVIEW_FILTERS[id]}{id === "approvals" && ` (${formatCount(approvals.length)})`}
+                  </Button>
+                ))}
+              </div>
+              {semantic && allows("ontology") && <span className="aug-fs-sm" style={MUTED}>
+                {formatCount(review.count)} pending across all areas{review.unplaced ? ` · ${formatCount(review.unplaced)} unassigned` : ""}
+                {!!review.mine && ` · ${formatCount(review.mine)} in your areas (${formatCount(review.mine_unread)} unread)`}
+                {review.read_at && ` · read ${relTime(review.read_at)} ago`}
+              </span>}
+            </Card>
+            {semantic && <ReviewRows area={area ?? ""} areaName={review.areas.find(a => a.id === area)?.name ?? area ?? "All areas"}
+              workspaceId={workspaceId} version={tick} said={view.said} definitions={filter === "definitions"}
+              connection={connection} onConnection={id => { setConnection(id); setSchema(""); }}
+              onOpen={(r) => {
+                inspector.inspect(reviewSubject(r, { done, inspect: inspector.inspect }));
+                read([reviewKey(r)]);
+              }} />}
+            {filter === "approvals" && <WaitingCard lane={{ ...decide, title: "Approvals from To decide", count: approvals.length,
+              unread: approvals.filter(r => !r.read).length, rows: approvals }} empty="No pending approvals."
+              onOpen={openWaiting} onAllRead={() => read(approvals.filter(r => !r.read).map(r => r.key))} />}
+            {(filter === "ontology" || filter === "impact") && <OntologyQueue key={workspaceId} connections={connections}
+              workspaceId={workspaceId} connection={connection} schema={schema} version={tick} impact={filter === "impact"}
+              onConnection={id => { setConnection(id); setSchema(""); }} onSchema={setSchema} />}
+          </>}
         </Page>
       </div>
     </div>
@@ -223,7 +286,9 @@ function WaitingCard({ lane, empty, onOpen, onAllRead }: {
 /** A waiting thing as Discover draws a row: its glyph, what it is on one line, its kind, connection and how long it has
  *  waited on the next; unread in bold with an accessible label. */
 export function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: WaitingRow) => void }) {
-  const line = [r.line, rowKind(r), r.connection_name,
+  // The run status and monitor title already tell the reader what failed.
+  const kind = r.line && (r.source === "run_unfinished" || r.source === "monitor_unproven") ? "" : rowKind(r);
+  const line = [r.line, kind, r.connection_name,
     r.waiting_ms != null ? `waiting ${waitedWords(r.waiting_ms)}` : r.since && r.lane === "for_you" ? relTime(r.since) : ""]
     .filter(Boolean).join(" · ");
   return (
@@ -243,12 +308,14 @@ export function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: Waiti
 }
 
 function ReviewAreas({ areas, chosen, onChoose, mine }: {
-  areas: ReviewArea[]; chosen: string | null; onChoose: (id: string) => void; mine: number;
+  areas: ReviewArea[]; chosen: string | null; onChoose: (id: string | null) => void; mine: number;
 }) {
   const ordered = useMemo(() => [...areas].sort((a, b) => Number(b.mine) - Number(a.mine)), [areas]);
   return (
     <section aria-label="By Area" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <span className="aug-fs-xs" style={{ ...MUTED, padding: "0 8px 4px" }}>{mine ? "Yours first, then every Area" : "By Area"}</span>
+      <Button variant="ghost" size="sm" aria-pressed={!chosen} onClick={() => onChoose(null)}
+        style={{ justifyContent: "flex-start", background: !chosen ? "var(--bg-3)" : undefined }}>All areas</Button>
       {ordered.map((a) => (
         <Button key={a.id} variant="ghost" size="sm" data-testid={`needs-area-${a.id}`} aria-pressed={chosen === a.id}
           onClick={() => onChoose(a.id)}
@@ -263,28 +330,44 @@ function ReviewAreas({ areas, chosen, onChoose, mine }: {
   );
 }
 
-/** What waits for review in one Area, its sub-Areas' rolled up, the busiest first — Discover's rows. */
-function ReviewRows({ area, areaName, workspaceId, onOpen }: {
-  area: string; areaName: string; workspaceId?: string; onOpen: (r: ReviewRowWithDoors) => void;
+/** Read all areas together. Adding the area counts would double-count a question in two areas. */
+function ReviewRows({ area, areaName, workspaceId, version, said, definitions, connection, onConnection, onOpen }: {
+  area: string; areaName: string; workspaceId?: string; version: number; said: string[]; definitions: boolean;
+  connection: string; onConnection: (id: string) => void; onOpen: (r: ReviewRowWithDoors) => void;
 }) {
-  const [got, setGot] = useState<{ area: string; rows: ReviewRowWithDoors[]; total: number; aside: number } | { area: string; failed: string } | null>(null);
+  const [got, setGot] = useState<{ area: string; rows: ReviewRowWithDoors[]; aside: number; said: string[] } | { area: string; failed: string } | null>(null);
   const [tries, setTries] = useState(0);
+  const [limit, setLimit] = useState(100);
   useEffect(() => {
     let live = true;
-    readAtlasReview(area, workspaceId, tries > 0)
-      .then((r) => { if (live) setGot({ area, rows: r.items as ReviewRowWithDoors[], total: r.total, aside: (r as { set_aside?: number }).set_aside ?? 0 }); })
-      .catch((e) => { if (live) setGot({ area, failed: errorWords(e) }); });
+    readAtlasReview(area, workspaceId, true)
+      .then(r => {
+        if (!live) return;
+        const unique = new Map(r.items.map(item => [reviewKey(item), item]));
+        setGot({ area, rows: Array.from(unique.values()), aside: r.set_aside ?? 0, said: r.said ?? [] });
+      })
+      .catch(e => { if (live) setGot({ area, failed: errorWords(e) }); });
     return () => { live = false; };
-  }, [area, workspaceId, tries]);
+  }, [area, workspaceId, tries, version]);
   const here = got?.area === area ? got : null;
+  const all = here && "rows" in here ? here.rows : [];
+  const connections = new Map(all.map(r => [r.connection_id, r.connection_name || r.connection_id]));
+  if (connection && !connections.has(connection)) connections.set(connection, connection);
+  const rows = all.filter(r => (!connection || connection === r.connection_id) &&
+    (!definitions || r.source.includes("definition") || r.source === "rival_meanings" || r.actions?.some(a => a.open?.definition)));
   return (
     <Card label={areaName} testId="needs-review-rows" right={here && "rows" in here ? (
-      <span className="aug-fs-xs">{`${formatCount(here.total)} waiting${here.aside ? ` · ${formatCount(here.aside)} set aside` : ""}`}</span>) : undefined}>
+      <span className="aug-fs-xs">{`${formatCount(rows.length)} waiting${here.aside && !connection && !definitions ? ` · ${formatCount(here.aside)} set aside` : ""}`}</span>) : undefined}>
+      {here && "rows" in here && <Said lines={here.said.filter(line => !said.includes(line))} />}
+      {(connection || connections.size > 1) && <SelectField value={connection} aria-label="Review connection" onChange={e => onConnection(e.target.value)}>
+        <option value="">All connections</option>
+        {Array.from(connections, ([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </SelectField>}
       {here === null ? <Loading what="what waits for review" />
-        : "failed" in here ? <ReadFailed what="what waits for review" error={here.failed} onRetry={() => setTries((n) => n + 1)} />
-        : here.rows.length === 0 ? <Empty>Nothing waits for review in this Area.</Empty>
-        : here.rows.slice(0, 100).map((r) => (
-          <div key={`${r.connection_id}:${r.id}`} className="aug-discover-row" data-testid="needs-review-row">
+        : "failed" in here ? <ReadFailed what="what waits for review" error={here.failed} onRetry={() => setTries(n => n + 1)} />
+        : rows.length === 0 ? <Empty>{here.said.length ? "No matching reviews in the sources read." : "No matching reviews."}</Empty>
+        : rows.slice(0, limit).map((r) => (
+          <div key={reviewKey(r)} className="aug-discover-row" data-testid="needs-review-row">
             <a href={r.resolve.href ?? "#"} title={r.title} onClick={(e) => inPlace(e, () => onOpen(r))}>
               <span className="k"><Icon name="words" size={15} /></span>
               <span className="main">
@@ -296,6 +379,7 @@ function ReviewRows({ area, areaName, workspaceId, onOpen }: {
             </a>
           </div>
         ))}
+      {rows.length > limit && <Button variant="outline" size="xs" onClick={() => setLimit(n => n + 100)}>Show more</Button>}
     </Card>
   );
 }
@@ -468,11 +552,11 @@ export function waitingSubject(r: WaitingRow, ctx: { onOpenRun?: (runId: string)
 }
 
 /** A Definition, or a new one with its word filled in, as a tab of its own — the page it has everywhere. */
-function definitionSubject(o: { connection: string; term: string; area: string }, isNew: boolean): InspectorSubject {
+function definitionSubject(o: { connection: string; term: string; area: string }, isNew: boolean, onNamed?: (term: string, area: string) => void): InspectorSubject {
   return { key: `definition:${o.connection}:${o.term}:${o.area}:${isNew ? "new" : ""}`, kind: "Definition",
     title: o.term || "A new Definition", icon: "words", bare: true,
     tabs: { overview: <DefinitionView key={`${o.connection}:${o.term}:${o.area}`} term={isNew ? "" : o.term} newTerm={isNew ? o.term : ""}
-      connection={o.connection} initialArea={o.area} inApp /> } };
+      connection={o.connection} initialArea={o.area} onNamed={onNamed} inApp /> } };
 }
 
 /** A review row opened on the right, as the reference opens one: "For review" and what it is, Accept · Edit and accept ·
@@ -481,10 +565,19 @@ function ReviewPage({ r, done, inspect }: {
   r: ReviewRowWithDoors; done: (key: string, words: string) => void; inspect: (s: InspectorSubject) => void;
 }) {
   const [busy, setBusy] = useState("");
-  const key = `review:${r.connection_id}:${r.id}`;
+  const key = reviewKey(r);
+  const [settling, setSettling] = useState(false);
   const act = async (a: ReviewAction) => {
     if (a.open?.definition) { inspect(definitionSubject(a.open.definition, false)); return; }
-    if (a.open?.new_definition) { inspect(definitionSubject(a.open.new_definition, true)); return; }
+    if (a.open?.new_definition) {
+      const target = a.open.new_definition;
+      const editor: InspectorSubject = definitionSubject(target, true, (term, area) => {
+        done(editor.key, "Definition submitted");
+        inspect(definitionSubject({ connection: target.connection, term, area }, false));
+      });
+      inspect(editor);
+      return;
+    }
     if (a.open?.href) { openInApp(a.open.href); return; }
     setBusy(a.label);
     try { await settle(a); done(key, `${a.label} — done`); }
@@ -498,15 +591,22 @@ function ReviewPage({ r, done, inspect }: {
       done(key, `Set aside until ${until}`);
     } catch (e) { toast.error("Not set aside", { description: errorWords(e) }); setBusy(""); }
   };
-  const actions = r.actions ?? [];
+  const actions = (r.actions ?? []).filter(a => a.call || a.open?.href || a.open?.definition || a.open?.new_definition);
   const tone = (a: ReviewAction) => (a.do === "accept" ? "default" : a.do === "reject" ? "ghost" : "outline") as "default" | "ghost" | "outline";
   return (
     <div data-testid="needs-review-open" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {settling && <SettleDivergence connId={r.connection_id} questionKey={r.id.slice("divergence:".length)}
+        onClose={() => setSettling(false)} onSettled={() => done(key, "Answer settled")} />}
       <div role="region" aria-label="For review" style={{ display: "flex", flexDirection: "column", gap: 8, padding: "10px 12px",
         borderRadius: "var(--r2)", background: "var(--amb1)" }}>
         <span className="aug-fs-sm" style={{ color: "var(--t1)", fontWeight: 600 }}>{`For review: ${reviewWord(r.source, r.kind)}`}</span>
         {r.resolve.action && <span className="aug-fs-xs" style={{ color: "var(--t2)" }}>{r.resolve.action}</span>}
         <span style={{ ...ROW, gap: 6, flexWrap: "wrap" }}>
+          {r.source === "divergence" ? (
+            <Button size="xs" disabled={!!busy} onClick={() => setSettling(true)}>Settle it</Button>
+          ) : !actions.length && r.resolve.href && (
+            <Button size="xs" disabled={!!busy} onClick={() => openInApp(r.resolve.href!)}>{r.resolve.action || "Open"}</Button>
+          )}
           {actions.map((a) => (
             <Button key={`${a.do}:${a.label}`} size="xs" variant={tone(a)} disabled={!!busy} onClick={() => void act(a)}>
               {busy === a.label ? `${a.label}…` : a.label}
@@ -521,6 +621,7 @@ function ReviewPage({ r, done, inspect }: {
       {r.detail && <span className="aug-fs-ui" style={{ color: "var(--t2)", lineHeight: 1.55 }}>{r.detail}</span>}
       <Facts rows={[
         ["Connection", r.connection_name],
+        ["Area contacts", r.owners?.join(", ") ?? ""],
         ["Asked", r.count ? `${formatCount(r.count)} times` : ""],
         ["Complaints", r.complaints ? formatCount(r.complaints) : ""],
         ["Last", r.at ? relTime(r.at) : ""],
@@ -530,6 +631,6 @@ function ReviewPage({ r, done, inspect }: {
 }
 
 function reviewSubject(r: ReviewRowWithDoors, ctx: { done: (key: string, words: string) => void; inspect: (s: InspectorSubject) => void }): InspectorSubject {
-  return { key: `review:${r.connection_id}:${r.id}`, kind: reviewWord(r.source, r.kind), title: r.title, icon: "words", bare: true,
+  return { key: reviewKey(r), kind: reviewWord(r.source, r.kind), title: r.title, icon: "words", bare: true,
     tabs: { overview: <ReviewPage r={r} done={ctx.done} inspect={ctx.inspect} /> } };
 }

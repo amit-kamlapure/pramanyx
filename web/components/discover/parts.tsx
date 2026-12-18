@@ -17,6 +17,7 @@ import { Icon } from "@/components/ui/icon";
 import { openInApp } from "@/lib/addressOnce";
 import { askAbout } from "@/lib/askSubject";
 import { KIND_ICON, KIND_WORDS, askSubjectOf, markOf, secondLine, type DiscoverItem } from "@/lib/discover";
+import { useSearchVisibility } from "@/lib/searchVisibility";
 import { formatCount, formatTimestamp } from "@/lib/format";
 
 function CopyCitation({ item, source }: { item: DiscoverItem; source: string }) {
@@ -55,9 +56,11 @@ export function ItemRow({ item, areaName, many, how = false, actions, onOpen, to
   /** Its glyph in its kind's colour, where the page colours by kind (the Areas, 2026-11-25); muted otherwise. */
   tone?: string;
 }) {
-  const mark = markOf(item);
+  const access = useSearchVisibility();
   // shown in the coworker (D6), its host opens the thing and takes the question; else the app's own doors
   const host = useDiscoverHost();
+  if (!access.item(item)) return null;
+  const mark = markOf(item);
   const subject = askSubjectOf(item);
   const ask = host ? (host.ask ? () => host.ask!(item) : null) : subject ? () => askAbout(subject) : null;
   const also = item.also_on?.length ? `also on ${item.also_on.join(", ")}` : "";
@@ -87,7 +90,7 @@ export function ItemRow({ item, areaName, many, how = false, actions, onOpen, to
         </span>
       </a>
       {cite && <CopyCitation item={item} source={source} />}
-      {ask && (
+      {access.chat && ask && (
         <Button className="ask" size="icon-xs" variant="ghost" aria-label={`Ask about ${item.name}`} title="Ask about it"
           onClick={ask}>
           <Icon name="chat" size={14} />

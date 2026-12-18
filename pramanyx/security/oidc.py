@@ -214,7 +214,11 @@ def principal_of(claims: dict) -> Principal:
         issued = claims.get("iat")
         if not allowed(org, user, issued if type(issued) is int else 0):
             raise OidcError("This account is suspended or needs to sign in again")
-    return Principal(user_id=user, org_id=org)
+    group_claim = os.getenv("PRAMANYX_OIDC_PROFILE_GROUPS_CLAIM", "").strip()
+    groups = claims.get(group_claim) if group_claim else []
+    if not isinstance(groups, list) or any(not isinstance(g, str) for g in groups):
+        raise OidcError("A list of profile groups is required for this deployment")
+    return Principal(user_id=user, org_id=org, profile_groups=tuple(groups))
 
 
 def resolve_verified(authorization: Optional[str]) -> Optional[Principal]:

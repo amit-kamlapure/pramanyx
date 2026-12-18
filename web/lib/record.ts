@@ -57,9 +57,10 @@ export type ClaimKind =
   | "observation" | "finding" | "reading" | "definition" | "hypothesis" | "prediction" | "said" | "cause";
 
 export interface ClaimWarrant {
-  kind: "run" | "document" | "attestation" | "claim";
+  kind: "run" | "document" | "attestation" | "claim" | "conversation" | "meeting" | "query_history";
   ref: string;
   detail: string;
+  excerpt?: string;
   reproducible: boolean | null;
   why_not: string;
 }

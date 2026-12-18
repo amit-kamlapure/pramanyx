@@ -38,6 +38,7 @@ import { countNoun, formatCount, formatTimestamp, relTime } from "@/lib/format";
 import { dayWords } from "@/lib/home";
 import { clearRunFindings, useRunFindings } from "@/lib/evidenceRun";
 import { keyToWords } from "@/lib/names";
+import { requestTab } from "@/lib/navigate";
 import { useOpenInQuery } from "@/lib/openInQuery";
 import { runDisplayTitle } from "@/lib/runTitle";
 
@@ -104,12 +105,26 @@ function groupByRun(claims: readonly EvidenceClaim[]): Group[] {
   return [...out.values()];
 }
 
-export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine }: {
-  connectionId:  string;
-  canvasId?:     string;
+interface EvidenceProps {
+  connectionId: string;
+  canvasId?: string;
   onInvestigate?: (q: string) => void;
+}
+
+// Retain the row identity across reviews while linking to the newly recorded version.
+type Finding = EvidenceClaim & { recordId?: string };
+
+export function EvidencePanel(props: EvidenceProps) {
+  const oneRun = useRunFindings();
+  // A change of scope starts with fresh filters and cannot inherit a late response from the last run.
+  return <EvidenceRegister key={JSON.stringify([props.connectionId, props.canvasId, oneRun?.id])}
+    {...props} oneRun={oneRun} />;
+}
+
+function EvidenceRegister({ connectionId, canvasId, onInvestigate: reexamine, oneRun }: EvidenceProps & {
+  oneRun: ReturnType<typeof useRunFindings>;
 }) {
-  const [claims, setClaims]         = useState<EvidenceClaim[] | null>(null);
+  const [claims, setClaims]         = useState<Finding[] | null>(null);
   const [failed, setFailed]         = useState("");
   const [filter, setFilter]         = useState<Filter>("all");
   const [query, setQuery]           = useState("");
@@ -120,8 +135,6 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
   // group headed "deep analysis <id>", which says what it is without a name.
   const [names, setNames] = useState<Map<string, RunName>>(new Map());
 
-  // One run's findings, when a past run's answer opened them here (`lib/evidenceRun`); else every run's.
-  const oneRun = useRunFindings();
   const load = useCallback(() => {
     setFailed("");
     setClaims(null);
@@ -154,7 +167,7 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
         : await submitClaimFeedback(runOf(claim), claim.id, fb);
       // The review is a new version of the claim in the Record; the row takes its words and keeps the id it was opened
       // by (a later review sent with it still reaches the version that stands).
-      if (now?.id) setClaims(cs => (cs ?? []).map(c => (c.id === claim.id ? { ...c, ...now, id: c.id } : c)));
+      if (now?.id) setClaims(cs => (cs ?? []).map(c => (c.id === claim.id ? { ...c, ...now, id: c.id, recordId: now.id } : c)));
     } catch (e) {
       setNotSaved(e instanceof Error ? e.message : String(e));
       setClaims(cs => (cs ?? []).map(c => (c.id === claim.id ? { ...c, owner_feedback: claim.owner_feedback } : c)));
@@ -188,7 +201,8 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
   }, [all, saving, notSaved, names]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const scope = canvasId ? "this canvas" : "this connection";
-  const capped = all.length >= LIMIT;
+  const runTitle = oneRun && (nameOf(oneRun.id).full || runName(oneRun.question).full);
+  const capped = !oneRun && all.length >= LIMIT;
 
   // Inside the app the count sits beside the title and Refresh with the page's actions (2026-11-10, ROADMAP §6 item 64);
   // the lead sentence stays the page's first line. Outside it (a Data Canvas) the three share one row, as they did.
@@ -203,7 +217,7 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
     <div style={{ ...ROW, gap: 10 }}>
       {oneRun ? (
         <p className="aug-fs-ui" data-testid="evidence-one-run" style={{ margin: 0, color: "var(--t2)", flex: "1 1 360px", minWidth: 0 }}>
-          {`What one deep analysis claimed — “${oneRun.question}” — and the query behind each. `}
+          {runTitle ? `Findings and queries for “${runTitle}” ` : "Findings and queries from this run. "}
           <Button variant="ghost" size="xs" onClick={clearRunFindings}>Every run&apos;s findings</Button>
         </p>
       ) : (
@@ -225,7 +239,8 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
     return (
       <Page testId="evidence-page">
         {lead}
-        <Empty>Run a deep analysis on {scope} to see claims and supporting queries.</Empty>
+        <Empty>{oneRun ? "No findings are recorded for this run."
+          : `Run a deep analysis on ${scope} to see claims and supporting queries.`}</Empty>
       </Page>
     );
   }
@@ -407,7 +422,7 @@ function ClaimRow({ claim: c, picked, onPick }: { claim: EvidenceClaim; picked: 
 /** A claim in the inspector: the claim, its marks and its review (Overview); the query behind it (Definition); where it
  *  came from (Provenance). */
 function claimSubject({ claim: c, run, saving, notSaved, connectionId, onFeedback, onReexamine }: {
-  claim: EvidenceClaim; run: RunName; saving: boolean; notSaved: string; connectionId: string;
+  claim: Finding; run: RunName; saving: boolean; notSaved: string; connectionId: string;
   onFeedback: (fb: Feedback, words?: ClaimReviewWords) => void; onReexamine?: () => void;
 }) {
   const { head } = splitClaim(c.claim_text);
@@ -427,7 +442,7 @@ function claimSubject({ claim: c, run, saving, notSaved, connectionId, onFeedbac
             note: c.data_freshness ? "when its run finished — the ledger keeps no data-as-of time" : undefined },
           { label: "Query", value: c.sql_source ? "recorded with the claim" : "none recorded",
             note: tablesRead(c.sql_source).length ? `reads ${tablesRead(c.sql_source).join(", ")}` : undefined },
-          { label: "Claim", value: <span style={NUM}>{c.id}</span> },
+          { label: "Claim", value: <span style={NUM}>{c.recordId ?? c.id}</span> },
           { label: "Deep analysis", value: <span style={NUM}>{runOf(c)}</span> },
         ]} />
       ),
@@ -437,7 +452,7 @@ function claimSubject({ claim: c, run, saving, notSaved, connectionId, onFeedbac
 
 /** The chosen claim: the whole sentence (the run's own reading of its query's result), its marks, and the review. */
 function ClaimReader({ claim, run, saving, notSaved, onFeedback, onReexamine }: {
-  claim: EvidenceClaim; run: RunName; saving: boolean; notSaved: string;
+  claim: Finding; run: RunName; saving: boolean; notSaved: string;
   onFeedback: (fb: Feedback, words?: ClaimReviewWords) => void; onReexamine?: () => void;
 }) {
   const { head, rest } = splitClaim(claim.claim_text);
@@ -467,6 +482,15 @@ function ClaimReader({ claim, run, saving, notSaved, onFeedback, onReexamine }: 
             </Chip>}
         {claim.metric_used && <Chip title="A keyword found in the claim, not a link to the metric.">mentions {claim.metric_used}</Chip>}
         <span className="aug-fs-xs" title={run.full || undefined} style={{ ...MUTED, ...ONE_LINE }}>from {run.title}</span>
+      </div>
+
+      <div style={ROW}>
+        <Button size="xs" variant="ghost" onClick={() => requestTab("claims", { id: claim.recordId ?? claim.id })}>
+          Open claim
+        </Button>
+        <Button size="xs" variant="ghost" onClick={() => requestTab("chat", { run: runOf(claim) })}>
+          Open the run
+        </Button>
       </div>
 
       <div>

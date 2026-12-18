@@ -53,7 +53,7 @@ export function ActionCentrePanel({ connections, selectedConn, onOpenDeclared, o
 }) {
   const [openAction, setOpenAction] = useState<string | null>(null);
   if (!selectedConn) {
-    return <Page><Absent>Authority is held per connection: an action earns its level on the record of one. Choose a connection in the bar above.</Absent></Page>;
+    return <Page><Absent>Choose a connection to see action permissions.</Absent></Page>;
   }
   if (openAction) {
     return <ActionRecord actionId={openAction} connectionId={selectedConn} connections={connections} onBack={() => setOpenAction(null)} />;
@@ -66,10 +66,10 @@ function AuthorityLedger({ connectionId, connections, onOpen, onOpenDeclared, on
   connectionId: string; connections: Conn[]; onOpen: (actionId: string) => void;
   onOpenDeclared: () => void; onOpenApprovals: () => void;
 }) {
-  const load = useLoad<AuthorityTable | null>(
-    () => getAuthorityTable(connectionId).catch(e => {
+  const load = useLoad<{ table: AuthorityTable | null }>(
+    () => getAuthorityTable(connectionId).then(table => ({ table })).catch(e => {
       // No ontology on this connection is a state, not a failure: nothing can be declared on it yet.
-      if (e && typeof e === "object" && "status" in e && (e as { status: number }).status === 404) return null;
+      if (e && typeof e === "object" && "status" in e && (e as { status: number }).status === 404) return { table: null };
       throw e;
     }), [connectionId]);
   const writes = useLoad(() => getGatewayWrites(), []);
@@ -86,7 +86,7 @@ function AuthorityLedger({ connectionId, connections, onOpen, onOpenDeclared, on
   ];
   return (
     <Page wide>
-      <Section label="The authority table" meta={connectionLabel(connectionId, connections)}
+      <Section label="Execution limits" meta={connectionLabel(connectionId, connections)}
         action={
           <span style={{ display: "inline-flex", gap: 4 }}>
             <Button size="xs" variant="ghost" onClick={onOpenDeclared}
@@ -96,13 +96,16 @@ function AuthorityLedger({ connectionId, connections, onOpen, onOpenDeclared, on
           </span>
         }>
         <Gate load={load} what="the authority table">
-          {t => t === null ? (
-            <Absent>No object model is built for this connection yet, so no action can be declared on it. Actions are declared on the model, each with the read that verifies it and how it is undone.</Absent>
+          {({ table: t }) => t === null ? (
+            <Absent>Build an object model to declare actions for this connection.</Absent>
           ) : (
             <>
               <Ledger name="authority" columns={columns} rows={t.actions} rowKey={r => r.action_id} onOpen={r => onOpen(r.action_id)}
-                empty="No action is declared on this connection. A declared action names its verification read and its undo; until then nothing here can change anything outside the platform." />
-              <Absent>{t.note}. Graduating to L4 takes {t.graduation_n} approved executions whose verification passed.</Absent>
+                empty="No actions declared on this connection." />
+              <details className="aug-fs-sm">
+                <summary style={{ cursor: "pointer" }}>How execution limits change</summary>
+                <Absent>L4 requires {t.graduation_n} approved, verified executions. {t.note}</Absent>
+              </details>
             </>
           )}
         </Gate>
@@ -111,16 +114,17 @@ function AuthorityLedger({ connectionId, connections, onOpen, onOpenDeclared, on
       <Section label="Standing grants" meta={grants.data ? countNoun(grants.data.length, "grant") : undefined}>
         <Gate load={grants} what="the standing grants">
           {gs => <GrantList grants={gs} onChanged={grants.reload} onOpen={onOpen}
-            empty="No standing grant is signed on this connection, so every execution asks a person. One is signed from an action's record, once the action is at L4." />}
+            empty="Every execution needs approval. Grant standing access from a level 4 action." />}
         </Gate>
       </Section>
 
       <Section label="Demotions">
         <Gate load={load} what="demotions">
-          {t => {
-            const demoted = (t?.actions ?? []).filter(r => r.demotion);
+          {({ table: t }) => {
+            if (!t) return <Absent>No actions to review.</Absent>;
+            const demoted = t.actions.filter(r => r.demotion);
             return demoted.length === 0
-              ? <Absent>No action has been demoted on this connection. A failed verification demotes its action by itself and withdraws its standing grants; a person can do the same with a reason.</Absent>
+              ? <Absent>No demotions. Failed verification lowers the action’s level and revokes standing grants.</Absent>
               : <>{demoted.map(r => (
                 <div className="aug-item" key={r.action_id}>
                   <div className="aug-fs-chrome" style={{ color: "var(--t1)" }}>{keyToWords(r.action_id)}</div>
@@ -135,9 +139,9 @@ function AuthorityLedger({ connectionId, connections, onOpen, onOpenDeclared, on
         </Gate>
       </Section>
 
-      <Section label="Writes through other doors" meta={writes.data ? countNoun(writes.data.count, "write") : undefined}>
+      <Section label="Gateway writes" meta={writes.data ? countNoun(writes.data.count, "write") : undefined}>
         <Gate load={writes} what="the gateway's writes">
-          {w => w.writes.length === 0 ? <Absent>{w.note}. None is on the record.</Absent> : (
+          {w => w.writes.length === 0 ? <Absent>No gateway writes recorded.</Absent> : (
             <>
               {w.writes.slice(0, 20).map((x, i) => (
                 <div className="aug-item" key={String(x.id ?? i)}>

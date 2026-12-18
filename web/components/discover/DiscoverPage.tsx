@@ -37,6 +37,7 @@ import {
 } from "@/lib/discover";
 import { formatCount } from "@/lib/format";
 import { getMyPreferences, putMyPreference } from "@/lib/api";
+import { useSearchVisibility } from "@/lib/searchVisibility";
 import { withUniqueKeys } from "@/lib/listKeys";
 
 interface Filters { conn: string; q: string; kind: DiscoverKind | ""; area: string; certified: boolean; mine: boolean;
@@ -51,7 +52,7 @@ const SEARCH_LIMIT = 100;
 /** How many rows a kind shows on an Area's page before "Show all". */
 const AREA_ROWS = 8;
 
-export function DiscoverPage({ openId, onOpenArea, onName, connections, workspaceId = "", ready = true }: {
+type DiscoverProps = {
   /** The Area open, from the address (`?id=`); null for Discover itself. */
   openId: string | null;
   onOpenArea: (id: string | null) => void;
@@ -63,7 +64,15 @@ export function DiscoverPage({ openId, onOpenArea, onName, connections, workspac
   workspaceId?: string;
   /** Whether the shell knows the workspace yet — nothing is read before it does, or the first read spans every one. */
   ready?: boolean;
-}) {
+};
+
+export function DiscoverPage(props: DiscoverProps) {
+  const access = useSearchVisibility();
+  if (!access.can("discover")) return null;
+  return <DiscoverSession key={access.key} {...props} />;
+}
+
+function DiscoverSession({ openId, onOpenArea, onName, connections, workspaceId = "", ready = true }: DiscoverProps) {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   // `?q=` — ⌘K's "Search everything" opens Discover on the words typed there (`lib/addressOnce.ts`)
   useFromAddress(["q"], ({ q }) => setFilters(f => ({ ...NO_FILTERS, conn: f.conn, q })));
@@ -87,20 +96,46 @@ export function DiscoverPage({ openId, onOpenArea, onName, connections, workspac
     workspaceId={workspaceId} />;
 }
 
+// Project cached server responses for this render only. Keep hidden preferences
+// and featured references intact when a curator edits the visible ones.
+type Visibility = ReturnType<typeof useSearchVisibility>;
+
+function areaFor(a: DiscoverArea, access: Visibility): DiscoverArea {
+  const counts = Object.fromEntries(Object.entries(a.counts).filter(([k]) => access.kind(k)));
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  return { ...a, counts, total, deprecated: total === a.total ? a.deprecated : 0 };
+}
+
+function kindsFor(kinds: DiscoverKindView[], access: Visibility) {
+  return kinds.filter(k => access.kind(k.kind)).map(k => ({ ...k, items: k.items.filter(access.item) }));
+}
+
+function homeFor(h: DiscoverHome, access: Visibility): DiscoverHome {
+  const full = KINDS.every(access.kind);
+  const certified = h.certified.filter(access.item);
+  return { ...h, certified, certified_count: full ? h.certified_count : certified.length,
+    recent: h.recent?.filter(access.item), most_used: h.most_used?.filter(access.item),
+    most_read: h.most_read?.filter(access.item), kinds: kindsFor(h.kinds, access),
+    suggested: access.kind("table") ? h.suggested : [], areas: h.areas.map(a => areaFor(a, access)),
+    said: full ? h.said : [], use_said: full ? h.use_said : [] };
+}
+
 // ── Discover itself ──────────────────────────────────────────────────────────────────────────────────────────────
 
 function HomeView({ filters, setFilters, onOpenArea, onName, connections, workspaceId }: {
   filters: Filters; setFilters: (f: Filters) => void; onOpenArea: (id: string) => void; onName: (name: string | null) => void;
   connections: { id: string; name: string }[]; workspaceId: string;
 }) {
-  const [home, setHome] = useState<DiscoverHome | null>(null);
+  const access = useSearchVisibility();
+  const [raw, setHome] = useState<DiscoverHome | null>(null);
+  const home = raw && homeFor(raw, access);
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
   useEffect(() => { onName(null); }, [onName]);
   useEffect(() => {
     let alive = true;
     setHome(null); setErr("");
-    readDiscover(filters.conn, workspaceId, tick > 0).then(h => { if (alive) setHome(h); })
+    readDiscover(filters.conn, workspaceId, true).then(h => { if (alive) setHome(h); })
       .catch(e => { if (alive) setErr(String((e as Error)?.message ?? e)); });
     return () => { alive = false; };
   }, [filters.conn, workspaceId, tick]);
@@ -118,6 +153,7 @@ function HomeView({ filters, setFilters, onOpenArea, onName, connections, worksp
       <SearchBar filters={filters} setFilters={setFilters} home={home} areaNames={areaNames} connections={connections} />
       {err ? <ReadFailed what="Discover" error={err} onRetry={() => setTick(t => t + 1)} />
         : !home ? <Loading what="Discover" />
+        : access.blocked(filters.q) || (filters.kind && !access.kind(filters.kind)) ? <Empty>No results in this profile.</Empty>
         : narrowed(filters) ? <Results key={JSON.stringify([workspaceId, filters])}
             filters={filters} workspaceId={workspaceId} areaNames={areaNames} many={many}
             onKind={kind => setFilters({ ...filters, kind })}
@@ -133,6 +169,7 @@ function SearchBar({ filters, setFilters, home, areaNames, connections }: {
   filters: Filters; setFilters: (f: Filters) => void; home: DiscoverHome | null; areaNames: Record<string, string>;
   connections: { id: string; name: string }[];
 }) {
+  const access = useSearchVisibility();
   const [text, setText] = useState(filters.q);
   // words set from outside (⌘K, Clear) show in the box; the box's own words come back here unchanged
   useEffect(() => { setText(filters.q); }, [filters.q]);
@@ -146,7 +183,7 @@ function SearchBar({ filters, setFilters, home, areaNames, connections }: {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>
       <Input type="search" aria-label="Search Discover" value={text} maxLength={200} onChange={e => setText(e.target.value)}
-        placeholder="Search document text, definitions, metrics, tables, dashboards and more"
+        placeholder="Search by name or meaning"
         leading={<Icon name="search" size={16} />} style={{ width: "100%" }} data-testid="discover-search" />
       <div className="aug-discover-filters">
         <SelectField bespoke aria-label="Area" value={filters.area} onChange={e => set({ area: e.target.value })} data-testid="discover-area-filter">
@@ -156,7 +193,7 @@ function SearchBar({ filters, setFilters, home, areaNames, connections }: {
         </SelectField>
         <SelectField bespoke aria-label="Kind" value={filters.kind} onChange={e => set({ kind: e.target.value as DiscoverKind | "" })} data-testid="discover-kind-filter">
           <option value="">Every kind</option>
-          {KINDS.map(k => <option key={k} value={k}>{KIND_TITLES[k]}</option>)}
+          {KINDS.filter(access.kind).map(k => <option key={k} value={k}>{KIND_TITLES[k]}</option>)}
         </SelectField>
         <Button size="sm" variant={filters.certified ? "secondary" : "outline"} aria-pressed={filters.certified}
           onClick={() => set({ certified: !filters.certified })}>Certified</Button>
@@ -198,6 +235,7 @@ export function searchName(f: Filters): string {
 /** A person's own searches, one click from the box — each sets the filters it was kept with, and the search runs then;
  *  none is a live section (each would read every kind and embed a question on every visit). */
 export function SavedSearches({ filters, onPick }: { filters: Filters; onPick: (f: Filters) => void }) {
+  const access = useSearchVisibility();
   const [saved, setSaved] = useState<SavedSearch[] | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -209,7 +247,8 @@ export function SavedSearches({ filters, onPick }: { filters: Filters; onPick: (
     }).catch(() => { if (alive) setSaved([]); });
     return () => { alive = false; };
   }, []);
-  if (saved === null) return null;
+  if (saved === null || !access.can("discover") || access.blocked(filters.q) || (filters.kind && !access.kind(filters.kind))) return null;
+  const visible = saved.filter(s => (!s.kind || access.kind(s.kind)) && !access.blocked(s.q) && !access.blocked(s.name));
   const keep = async (next: SavedSearch[], done: string) => {
     const before = saved;
     setSaved(next); setSaid("");
@@ -217,16 +256,21 @@ export function SavedSearches({ filters, onPick }: { filters: Filters; onPick: (
     catch { setSaved(before); setSaid("It was not kept — try again."); }
   };
   const save = (name: string) => {
+    if (access.blocked(name)) return;
+    if (saved.some(s => !visible.includes(s) && s.name.toLowerCase() === name.trim().toLowerCase())) {
+      setSaid("Choose another name.");
+      return;
+    }
     const one: SavedSearch = { name: name.trim(), q: filters.q.trim(), kind: filters.kind, area: filters.area, conn: filters.conn,
       certified: filters.certified, mine: filters.mine, across: !!filters.across };
     setNaming(null);
     void keep([...saved.filter(s => s.name.toLowerCase() !== one.name.toLowerCase()), one].slice(-20), `Kept as “${one.name}”`);
   };
-  if (!saved.length && !narrowed(filters)) return null;
+  if (!visible.length && !narrowed(filters)) return null;
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }} data-testid="discover-saved-searches">
-      {saved.length > 0 && <span className="aug-fs-xs" style={MUTED}>Your searches</span>}
-      {withUniqueKeys(saved, s => `search:${s.name.toLowerCase()}`).map(([key, s]) => (
+      {visible.length > 0 && <span className="aug-fs-xs" style={MUTED}>Your searches</span>}
+      {withUniqueKeys(visible, s => `search:${s.name.toLowerCase()}`).map(([key, s]) => (
         <span key={key} style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
           <Button size="xs" variant="secondary" title={`Search again: ${searchName({ ...s, kind: s.kind as DiscoverKind | "" })}`}
             onClick={() => onPick({ ...NO_FILTERS, ...s, kind: s.kind as DiscoverKind | "" })}>{s.name}</Button>
@@ -244,7 +288,7 @@ export function SavedSearches({ filters, onPick }: { filters: Filters; onPick: (
           <Input bespoke autoFocus aria-label="Name this search" value={naming} maxLength={60} style={{ width: 200 }}
             onChange={e => setNaming(e.target.value)}
             onKeyDown={e => { if (e.key === "Enter" && naming.trim()) save(naming); if (e.key === "Escape") setNaming(null); }} />
-          <Button size="xs" disabled={!naming.trim()} onClick={() => save(naming)}>Keep</Button>
+          <Button size="xs" disabled={!naming.trim() || access.blocked(naming)} onClick={() => save(naming)}>Keep</Button>
           <Button size="xs" variant="ghost" onClick={() => setNaming(null)}>Cancel</Button>
         </span>
       )}
@@ -320,12 +364,12 @@ function Browse({ home, areaNames, many, onOpenArea, onViewAll, onCertified, rel
               ? home.most_used.map(i => <ItemRow key={`${i.kind}:${i.id}`} item={i} areaName={areaNames[i.area]} many={many} />)
               : <Empty>Nothing was opened or used this month yet.</Empty>}
           </div>
-          <div data-testid="discover-most-read">
+          {home.kinds.some(k => k.kind === "table") && <div data-testid="discover-most-read">
             <Label>Tables read most</Label>
             {home.most_read?.length
               ? home.most_read.map(i => <ItemRow key={`${i.kind}:${i.id}`} item={i} areaName={areaNames[i.area]} many={many} />)
               : <Empty>No table was read this month yet.</Empty>}
-          </div>
+          </div>}
         </div>
         {(home.use_said?.length ?? 0) > 0 && (
           <p className="aug-fs-xs" style={{ ...MUTED, margin: "8px 0 0" }} data-testid="discover-use-said">{home.use_said!.join(" ")}</p>
@@ -359,6 +403,7 @@ function Results({ filters, workspaceId, areaNames, many, onClear, onKind }: {
   filters: Filters; workspaceId: string; areaNames: Record<string, string>; many: boolean; onClear: () => void;
   onKind: (kind: DiscoverKind | "") => void;
 }) {
+  const access = useSearchVisibility();
   const [page, setPage] = useState<(DiscoverItems & {
     by_meaning?: boolean; counts?: Partial<Record<DiscoverKind, number>>;
   }) | null>(null);
@@ -394,13 +439,16 @@ function Results({ filters, workspaceId, areaNames, many, onClear, onKind }: {
   };
   if (err) return <ReadFailed what={searching ? "the search" : "what Discover holds"} error={err} onRetry={() => setTick(t => t + 1)} />;
   if (!page) return <Loading what={searching ? "what matches" : "what Discover holds"} />;
-  const withheld = (Object.entries(page.withheld) as [DiscoverKind | "graph", number][]).filter(([, n]) => n)
+  const items = page.items.filter(access.item);
+  const full = KINDS.every(access.kind) && items.length === page.items.length;
+  const total = full || (filters.kind && items.length === page.items.length) ? page.total : items.length;
+  const withheld = (Object.entries(page.withheld) as [DiscoverKind | "graph", number][]).filter(([k, n]) => n && (k === "graph" ? access.can("ontology") : access.kind(k)))
     .map(([k, n]) => (k === "graph" ? withheldWords(k, n) : `${KIND_TITLES[k]}: ${withheldWords(k, n)}`));
   const label = searching ? `“${filters.q.trim()}”`
     : filters.kind && !filters.area && !filters.certified && !filters.mine ? KIND_TITLES[filters.kind] : "Found";
   return (
     <>
-      <Said lines={[...new Set(page.said)]} />
+      <Said lines={full ? [...new Set(page.said)] : []} />
       {searching && <div className="aug-discover-filters" style={{ marginBottom: 12 }}>
         <span className="aug-fs-xs" style={MUTED} role="status">
           {filters.conn ? "Selected connection" : filters.across ? "Every workspace" : "Current workspace"} · Access checked for this search
@@ -408,25 +456,25 @@ function Results({ filters, workspaceId, areaNames, many, onClear, onKind }: {
         <Button size="xs" variant="link" onClick={() => setTick(t => t + 1)}>Refresh results</Button>
         {filters.kind
           ? <Button size="xs" variant="secondary" onClick={() => onKind("")}>Show all kinds</Button>
-          : KINDS.filter(k => page.counts?.[k]).map(k => (
+          : KINDS.filter(k => access.kind(k) && page.counts?.[k]).map(k => (
             <Button key={k} size="xs" variant="outline" onClick={() => onKind(k)}>
               {KIND_TITLES[k]} · {formatCount(page.counts?.[k] ?? 0)}
             </Button>
           ))}
       </div>}
       <Card label={label} testId="discover-results" right={<span className="aug-fs-xs">
-        {formatCount(page.total)} {page.total === 1 ? "thing" : "things"}
-        {searching && page.total > page.items.length ? ` · the first ${formatCount(page.items.length)}` : ""}
+        {formatCount(total)} {total === 1 ? "thing" : "things"}
+        {searching && total > items.length ? ` · the first ${formatCount(items.length)}` : ""}
         {searching ? (page.by_meaning ? " · by meaning and by words" : " · by words") : ""}
       </span>}>
-        {page.items.length
-          ? page.items.map(i => <ItemRow key={`${i.kind}:${i.id}`} item={i} areaName={areaNames[i.area]} many={many} />)
+        {items.length
+          ? items.map(i => <ItemRow key={`${i.kind}:${i.id}`} item={i} areaName={areaNames[i.area]} many={many} />)
           : <Empty>{searching ? "No matches in the sources you can access with these filters." : "Nothing here matches."}{" "}
               <Button size="xs" variant="link" onClick={onClear}>Clear the search</Button></Empty>}
         {page.next_cursor != null && (
           <div style={{ marginTop: 8 }}>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void more()}>
-              {busy ? "Reading…" : `Show more (${formatCount(page.total - page.items.length)} left)`}
+              {busy ? "Reading…" : !full ? "Show more" : `Show more (${formatCount(page.total - page.items.length)} left)`}
             </Button>
           </div>
         )}
@@ -446,7 +494,11 @@ function AreaView({ areaId, conn, workspaceId, startEditing = false, onBack, onO
   /** Open with the editor open: a link asked for it (`?edit=`). Drawn afresh for each Area, so read once, as it mounts. */
   startEditing?: boolean;
 }) {
-  const [page, setPage] = useState<DiscoverAreaPage | null | undefined>(undefined);
+  const access = useSearchVisibility();
+  const [raw, setPage] = useState<DiscoverAreaPage | null | undefined>(undefined);
+  const page = raw && { ...raw, area: areaFor(raw.area, access), children: raw.children.map(a => areaFor(a, access)),
+    kinds: kindsFor(raw.kinds, access), empty_kinds: raw.empty_kinds.filter(access.kind),
+    featured: raw.featured.filter(access.item), said: KINDS.every(access.kind) ? raw.said : [] };
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0);
   // a curator's change re-reads the page in place; another Area, connection or workspace draws it afresh (its key)
@@ -457,7 +509,7 @@ function AreaView({ areaId, conn, workspaceId, startEditing = false, onBack, onO
     const key = `${areaId}|${conn}|${workspaceId}`;
     if (shown.current !== key) { shown.current = key; setPage(undefined); }
     setErr("");
-    readDiscoverArea(areaId, conn, workspaceId, tick > 0).then(p => { if (alive) setPage(p); })
+    readDiscoverArea(areaId, conn, workspaceId, true).then(p => { if (alive) setPage(p); })
       .catch(e => { if (alive) setErr(String((e as Error)?.message ?? e)); });
     return () => { alive = false; };
   }, [areaId, conn, workspaceId, tick]);

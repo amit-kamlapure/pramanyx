@@ -202,7 +202,10 @@ export function NowPanel({ connections, contextReady, doors, workspaceId }: {
           {/* The one "Needs you" list (audit R9): the same rows, count and doors as Home and the Inbox. What Now listed
               under "Waiting on you" — decisions and inquiries due, sends owed, approvals — are its "To decide" rows; "Not
               now" sets one aside on its row; what was set aside, and what came back, is said under it. */}
-          <NeedsYouList testId="now-needs" limit={10} onCount={setOne} workspaceId={workspaceId} />
+          <details className="aug-fs-chrome">
+            <summary style={{ cursor: "pointer", color: "var(--t2)" }}>Inbox preview</summary>
+            <NeedsYouList key={workspaceId} testId="now-needs" limit={10} onCount={setOne} workspaceId={workspaceId} />
+          </details>
           <SetAsideList aside={aside.data?.active ?? []} returned={aside.data?.returned ?? []}
             onChanged={() => { aside.reload(); window.dispatchEvent(new Event(WAITING_CHANGED_EVENT)); }} />
 

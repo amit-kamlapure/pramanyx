@@ -17,6 +17,7 @@
  * A figure read outside its usual range that the platform does not CALL a move is drawn as a ring and is not
  * priced; a storyline with no owner, no decision or nothing to check says so in its place.
  */
+import { useExperience } from "@/lib/profiles";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { VegaChart } from "@/components/charts/vega/VegaChart";
@@ -204,6 +205,8 @@ export function Storylines({ stories, figures, period, readerName, teams, open, 
   /** The storyline whose owner is being written. */
   busy: string;
 }) {
+  const { ready, allows } = useExperience();
+  const record = ready && allows("record");
   const [giving, setGiving] = useState("");
   const byId = Object.fromEntries(figures.map(f => [f.id, f]));
   if (!stories.length) {
@@ -214,6 +217,7 @@ export function Storylines({ stories, figures, period, readerName, teams, open, 
   const worthWords = (s: EditionStoryline) => s.worth.value != null ? `${s.worth.unit ? `${s.worth.unit} ` : ""}${s.worth.text}` : "Not sized";
   // the one next step a reader has on a storyline, said on its row before it is opened
   const step = (s: EditionStoryline): { label: string; act: () => void } | null => {
+    if (!record) return null;
     if (s.decision?.taken) return s.decision.id ? { label: s.check.state === "reviewed" ? "Open the decision" : "Open the review",
                                                     act: () => requestTab("decisions", { id: String(s.decision!.id) }) } : null;
     if (!s.owner && s.kind === "figures") {
@@ -286,9 +290,9 @@ export function Storylines({ stories, figures, period, readerName, teams, open, 
                       : "Taking a decision books it in the Record with what it is expected to change, before the fact."}
                     big={s.decision?.text || "—"}>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-                      {s.decision?.taken
+                      {record && (s.decision?.taken
                         ? s.decision.id && <Button size="xs" variant="outline" onClick={() => requestTab("decisions", { id: String(s.decision!.id) })}>Open the decision</Button>
-                        : s.kind === "figures" && <Button size="xs" data-testid="storyline-decide" onClick={() => onDecide(s)}>{s.decision ? "Decide it" : "Propose a decision"}</Button>}
+                        : s.kind === "figures" && <Button size="xs" data-testid="storyline-decide" onClick={() => onDecide(s)}>{s.decision ? "Decide it" : "Propose a decision"}</Button>)}
                     </div>
                   </Cell>
                   <Cell label="Checked" tone={s.check.state === "booked" || s.check.state === "reviewed" ? "done" : "none"} info={s.check.says}
@@ -357,13 +361,13 @@ const more = (n: number, words: string) => n > 0 && (
   <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "7px 0 0", borderTop: RULE }}>{formatCount(n)} more {words}</div>
 );
 
-function deskEntries(items: DeskItem[] | null | undefined, connectionId: string, withKind: boolean): ReactNode {
+function deskEntries(items: DeskItem[] | null | undefined, connectionId: string, withKind: boolean, allows: (id: string) => boolean): ReactNode {
   if (items == null) return quiet("Its store could not be read.");
   return withUniqueKeys(items, it => `${it.kind}:${it.source.ref}:${it.title}`).map(([k, it]) => (
     <Entry key={k} title={it.title}
       sub={[withKind ? KIND[it.kind] ?? it.kind.replace(/_/g, " ") : "", it.text, it.as_of ? day(it.as_of) : "", it.status === "Provisional" ? "provisional" : ""]
         .filter(Boolean).join(" · ")}
-      action={it.action && <Button size="xs" variant="outline" onClick={() => openDeskAction(it.action!, connectionId)}>{it.action.verb}</Button>} />
+      action={it.action && allows(it.action.kind === "inquiry" ? "record" : "semantic") && <Button size="xs" variant="outline" onClick={() => openDeskAction(it.action!, connectionId)}>{it.action.verb}</Button>} />
   ));
 }
 
@@ -389,6 +393,7 @@ export function RecordLedgers({ figures, edition, desk, connectionId, notRead }:
     ...(edition.left_out ?? []).map(l => ({ title: "Left out", sub: l })),
     ...notRead.map(n => ({ title: `Not read: ${n.label}`, sub: n.reason })),
   ];
+  const { allows } = useExperience();
   const d = desk?.data;
   const reading = desk === null ? quiet("Reading the desk…") : desk?.error ? quiet(`The desk could not be read — ${desk.error}.`) : null;
   return (
@@ -406,12 +411,12 @@ export function RecordLedgers({ figures, edition, desk, connectionId, notRead }:
         </Ledger>
         {desk !== undefined && (
           <Ledger title="Closed lately" testid="brief-trends" info="Answers and findings recorded in the last 30 days, newest first.">
-            {reading ?? (d?.trends?.items?.length === 0 ? quiet("Nothing was recorded in the last 30 days.") : deskEntries(d?.trends?.items, connectionId, false))}
+            {reading ?? (d?.trends?.items?.length === 0 ? quiet("Nothing was recorded in the last 30 days.") : deskEntries(d?.trends?.items, connectionId, false, allows))}
             {more(d?.trends?.more ?? 0, "recorded")}
           </Ledger>
         )}
         <Ledger title="Cannot say yet" testid="edition-withheld" info="What this edition holds back, and why: disputed answers, unmeasured metrics, and every sentence or block it kept off the page.">
-          {desk !== undefined && (reading ?? deskEntries(d?.gaps?.items, connectionId, true))}
+          {desk !== undefined && (reading ?? deskEntries(d?.gaps?.items, connectionId, true, allows))}
           {held.map((h, i) => <Entry key={`h-${i}`} title={h.title} sub={h.sub} />)}
           {desk === undefined && held.length === 0 && quiet("Nothing was held back.")}
           {desk !== undefined && !reading && (d?.gaps?.items?.length ?? 0) === 0 && held.length === 0 && quiet("Nothing is held back.")}
@@ -419,7 +424,7 @@ export function RecordLedgers({ figures, edition, desk, connectionId, notRead }:
         </Ledger>
         {desk !== undefined && (
           <Ledger title="Waits on a person" testid="brief-waiting" info="Proposals nothing moves on until someone acts.">
-            {reading ?? (d?.decide?.items?.length === 0 ? quiet("Nothing waits on a person.") : deskEntries(d?.decide?.items, connectionId, true))}
+            {reading ?? (d?.decide?.items?.length === 0 ? quiet("Nothing waits on a person.") : deskEntries(d?.decide?.items, connectionId, true, allows))}
             {more(d?.decide?.more ?? 0, "on the desk")}
           </Ledger>
         )}

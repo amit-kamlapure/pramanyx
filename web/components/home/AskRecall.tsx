@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from "react";
 
+import { useSearchVisibility } from "@/lib/searchVisibility";
 import { Button } from "@/components/ui/button";
 import { askedBefore, type AskedBefore } from "@/lib/home";
 
@@ -17,16 +18,23 @@ const shortDate = (iso: string) => {
   return isNaN(d.getTime()) ? "" : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 };
 
-export function AskRecall({ connectionId, question, onOpen, onRunAgain }: {
+interface RecallProps {
   connectionId: string;
   question: string;
   onOpen: (id: string, kind?: string) => void;
   onRunAgain: () => void;
-}) {
+}
+
+export function AskRecall(props: RecallProps) {
+  const { key, chat, blocked } = useSearchVisibility();
+  if (!chat || blocked(props.question)) return null;
+  return <RecallResult key={JSON.stringify([key, props.connectionId, props.question.trim()])} {...props} />;
+}
+
+function RecallResult({ connectionId, question, onOpen, onRunAgain }: RecallProps) {
   const [found, setFound] = useState<AskedBefore | null>(null);
   const q = question.trim();
   useEffect(() => {
-    setFound(null);
     if (!connectionId || q.length < 12) return;
     let alive = true;
     const timer = setTimeout(() => {

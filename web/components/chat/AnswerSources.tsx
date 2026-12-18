@@ -15,12 +15,20 @@ import { getReceiptSources, type ReceiptSources } from "@/lib/api";
 import { getTypeMap } from "@/lib/objectTypes";
 import { useRichSchema } from "@/lib/schema-context";
 import { listSheets } from "@/lib/sheets";
+import { useExperience } from "@/lib/profiles";
+
+const sourceTools = {
+  metric: "semantic", definition: "semantic", document: "documents",
+  object: "ontology", table: "catalog", sheet: "spreadsheets",
+} as const;
 
 export function AnswerSources({ receiptId, connectionId, onOpen }: {
   receiptId: string;
   connectionId: string;
   onOpen: (source: AnswerSource) => void;
 }) {
+  const { ready, allows } = useExperience();
+  const ontology = ready && allows("ontology"), showSheets = ready && allows("spreadsheets");
   const [read, setRead] = useState<ReceiptSources | null>(null);
   const [failed, setFailed] = useState(false);
   const [sheets, setSheets] = useState<ReadonlyMap<string, { id: string; name: string }>>(new Map());
@@ -39,16 +47,16 @@ export function AnswerSources({ receiptId, connectionId, onOpen }: {
       }
       // Resolve each link once. A late ontology response must not change the
       // destination from a table to an object while someone is selecting it.
-      const map = result.objects.length ? await getTypeMap(connectionId, result.schema_name).catch(() => null) : null;
+      const map = ontology && result.objects.length ? await getTypeMap(connectionId, result.schema_name).catch(() => null) : null;
       if (alive) {
         setEntities(map?.object_types.map(t => t.object_type) ?? []);
         setRead(result);
       }
     }).catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
-  }, [receiptId, connectionId]);
+  }, [receiptId, connectionId, ontology]);
   useEffect(() => {
-    if (connectionId !== "sheets") return;
+    if (!showSheets || connectionId !== "sheets") return;
     let alive = true;
     listSheets().then(got => {
       if (!alive) return;
@@ -56,8 +64,9 @@ export function AnswerSources({ receiptId, connectionId, onOpen }: {
       setSheets(new Map(kept));
     }).catch(() => { /* each table then opens as what it is on the ontology */ });
     return () => { alive = false; };
-  }, [connectionId]);
-  const sources = useMemo(() => (read ? answerSources(read, connectionId, sheets, entities) : []), [read, connectionId, sheets, entities]);
+  }, [connectionId, showSheets]);
+  const sources = useMemo(() => (ready && read ? answerSources(read, connectionId, sheets, entities)
+    .filter(s => allows(sourceTools[s.kind])) : []), [ready, allows, read, connectionId, sheets, entities]);
   if (failed) return <p className="aug-fs-xs" data-testid="answer-sources-unread" style={{ margin: "6px 0 0", color: "var(--t3)" }}>What this answer stood on could not be read.</p>;
   if (!sources.length) return null;
   const objects = sources.filter(s => s.kind === "object" || s.kind === "sheet" || s.kind === "table");
@@ -113,6 +122,8 @@ export function SourceBeside({ source, onClose, cover = false }: {
   cover?: boolean;
 }) {
   const narrow = useNarrowScreen();
+  const { ready, allows } = useExperience();
+  if (!ready || !allows(sourceTools[source.kind])) return null;
   return (
     <aside aria-label={`${source.label}, beside the conversation`} data-testid="source-beside"
       // the conversation | source split: the one rule kept, in --divide; the head parts by space (2026-11-20)

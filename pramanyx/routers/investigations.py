@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from pramanyx.agent.answer_preferences import AnswerPreferences
 from pramanyx.agent.chart_vocab import answer_chart_payload
 from pramanyx.canvas.scope import held_to_its_canvas
 from pramanyx.kernel.concurrency import ContextThreadPoolExecutor
@@ -1238,6 +1239,7 @@ class AskRequest(BaseModel):
     depth: Literal["auto", "quick", "deep"] = "auto"
     work_mode: Literal["", "candidate", "teams", "agent"] = ""
     work_context: str = Field(default="", max_length=4600)
+    answer_preferences: Optional[AnswerPreferences] = None
     # Answer AS this user-defined agent (flag `agents.user_defined`): its pinned
     # instructions lead the prompt, retrieval is scoped to its documents, and its
     # connection binding wins (a conflicting explicit connection is a 409).
@@ -2371,6 +2373,7 @@ def _answer_core(
     surface: str = "",
     frame_only: bool = False,
     brief_period: str = "",
+    reader_note: str = "",
 ) -> "_AnswerCoreResult":
     """Answer one question, synchronously, reporting progress through ``emit``.
 
@@ -4499,6 +4502,7 @@ def _answer_core(
                 f"Columns: {', '.join(_sample_cols)}\n"
                 f"{_rows_text}"
                 f"{_org_note}"
+                f"{reader_note}"
                 f"{_res_note}"
                 f"{_guard_note(_rcpt)}"
             )
@@ -4863,6 +4867,7 @@ async def _stream_chat(
     assumed_default: bool = False,
     surface: str = "",
     brief_period: str = "",
+    reader_note: str = "",
 ) -> AsyncGenerator[str, None]:
     """The streaming half: run ``_answer_core`` on a worker thread and yield what it says.
 
@@ -4882,7 +4887,7 @@ async def _stream_chat(
             question, connection_id, history, emit=emit, cancelled=cancelled,
             session_id=session_id, canvas_id=canvas_id, skip_clarify=skip_clarify,
             purpose=purpose, schema_scope=schema_scope,
-            assumed_default=assumed_default, surface=surface, brief_period=brief_period,
+            assumed_default=assumed_default, surface=surface, brief_period=brief_period, reader_note=reader_note,
         )
 
     _bridge = _core_frames(_run)
@@ -4920,7 +4925,7 @@ _CONVERSE_SUPPRESSED = frozenset({"done", "error", "clarify", "followups", "mode
 FOLLOWUPS_WAIT_S = 8.0
 
 
-def _conversation_followups(question: str, answer: str, turn: dict) -> list[str]:
+def _conversation_followups(question: str, answer: str, turn: dict, reader_note: str = "") -> list[str]:
     """Up to three next questions for a conversation turn's answer, or [] — best-effort: the answer is already sent."""
     if turn.get("followups"):
         return list(turn["followups"])[:3]
@@ -4939,7 +4944,7 @@ def _conversation_followups(question: str, answer: str, turn: dict) -> list[str]
         got = get_provider("narrator").complete(
             system=followup_system(),
             user=followup_user(question, headline=answer[:600], sql=sql, tables=tables, columns=columns,
-                               row_count=len(rows)),
+                               row_count=len(rows)) + reader_note,
             response_model=_FollowUpBase)
         return [q for q in (got.questions or []) if str(q).strip()][:3]
     except Exception as exc:  # noqa: BLE001
@@ -4967,6 +4972,7 @@ async def _stream_converse(
     person: str = "",
     asked_again: bool = False,
     agent_call: bool = False,
+    reader_note: str = "",
 ) -> AsyncGenerator[str, None]:
     """Serve one `/ask` turn as a CONVERSATION (SP-14; unconditional since 2026-10-28).
 
@@ -5208,7 +5214,7 @@ async def _stream_converse(
             })
             return _answer_core(question, connection_id, history, emit=emit, cancelled=cancelled,
                                 session_id=session_id, canvas_id=canvas_id, surface=surface,
-                                schema_scope=schema_scope, brief_period=brief_period)
+                                schema_scope=schema_scope, brief_period=brief_period, reader_note=reader_note)
 
         answer = (result.answer or "").strip()
         if not answer:
@@ -5307,7 +5313,7 @@ async def _stream_converse(
         _next_box: dict = {}
         _next_thread = _th.Thread(
             target=_cv.copy_context().run,
-            args=(lambda: _next_box.__setitem__("q", _conversation_followups(question, answer, turn)),),
+            args=(lambda: _next_box.__setitem__("q", _conversation_followups(question, answer, turn, reader_note)),),
             daemon=True, name="converse-followups")
         _next_thread.start()
         # The turn spent every step (2026-11-20): Keep going picks up from where it stopped, with the steps it took
@@ -5395,6 +5401,7 @@ async def _stream_analyst(
     purpose: str = "",
     shape: Optional[str] = None,
     subject_prose: str = "",
+    reader_note: str = "",
     ask: Any = None,
     run_id: str = "",
 ) -> AsyncGenerator[str, None]:
@@ -5480,7 +5487,7 @@ async def _stream_analyst(
             result = run_analyst(
                 connection_id, question,
                 origin_finding=origin_finding,
-                extra_context=_memory or None,
+                extra_context=_memory or None, reader_note=reader_note,
                 session_id=session_id, canvas_id=canvas_id, schema_scope=schema_scope,
                 emit=_forward, on_step=_on_step, purpose=purpose, shape=shape, ask=ask, run_id=run_id,
             )
@@ -5937,7 +5944,7 @@ async def _job_streamed_body(
             from pramanyx.org.context import current_org_id
             _RUNNING_TURNS[session_id] = {"question": str(payload.get("question") or ""), "kind": kind,
                                           "person": person_now(), "org": current_org_id() or "",
-                                          "conn": str(conn_id or ""),
+                                          "conn": str(conn_id or ""), "canvas": payload.get("canvas_id"),
                                           "began": _dt.datetime.now(_dt.timezone.utc).isoformat()}
         except Exception:  # noqa: BLE001 — a convenience for a page that comes back; the run does not need it
             logger.debug("could not note the running turn for %s", session_id, exc_info=True)
@@ -6852,7 +6859,7 @@ def _exact_governed_answer(req, conn_id):
 
     if (req.depth == "deep" or req.mode or req.escalate or req.focus or req.brief_period
             or req.insight_id or req.seed_sql or req.seed_context or req.keep_going
-            or req.clarify_reading or req.clarify_subject or req.purpose):
+            or req.clarify_reading or req.clarify_subject or (req.purpose or "") not in ("", "ask_again")):
         return None
     title = re.sub(r"^(?:show(?: me)?|what is|give me)\s+(?:the\s+)?", "",
                    req.question.strip().removesuffix("?"), flags=re.I).strip().casefold()
@@ -6960,6 +6967,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
         yield _sse("error", _error_event(message=_part.refused, reason="not_held"))
         return
 
+    from pramanyx.semantic.execution_plan import MetricOntologyUnavailable
+
     # Matching the whole registered name disambiguates a dataset alias inside its title.
     # Any additional condition, time period or source still goes through normal routing.
     try:
@@ -6967,7 +6976,14 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "approved metric read failed", counter="ask.approved_metric", conn_id=conn_id)
-        yield _sse("error", _error_event(message="Could not verify this metric in the current scope. Check its definition and access."))
+        message = (
+            "This metric needs an ontology. Check the selected connection and schema in Ontology."
+            if isinstance(exc, MetricOntologyUnavailable)
+            else "Could not verify this metric in the current scope. Check its definition and access."
+        )
+        if "catalog error" in str(exc).lower() and "does not exist" in str(exc).lower():
+            message = "The metric refers to a missing table or schema. Check this connection in Catalog."
+        yield _sse("error", _error_event(message=message))
         return
     if exact is not None and exact is not _AGENT_METRIC:
         for frame in exact:
@@ -7167,6 +7183,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
                   and not req.seed_sql and not (req.seed_context or "").strip() and not req.history)
     _one_run = _agent_call and _plain_ask and getattr(route, "mode", "") != "explore"
 
+    priorities, reader_note = req.answer_preferences.notes(req.question) if req.answer_preferences else ("", "")
+
     if _use_analyst:
         # CA-3 — the analyst loop serves the deep turn: intake anchors the spec (the
         # origin resolution below is the same one the phase script seeds, so a drill
@@ -7191,7 +7209,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
             schema_scope=req.schema_name, origin_finding=_origin,
             purpose=req.purpose,
             shape=route.shape,   # decided once at the door; the analyst serves this shape
-            subject_prose=_subject.prose() if _subject is not None else "",
+            subject_prose=_joined(_subject.prose() if _subject is not None else "", priorities),
+            reader_note=reader_note,
             # an agent's plain ask: its spec is claimed once the intake resolves it, and a rewording is handed the run
             ask=_one_run_mod.Ask(connection_id=conn_id, canvas_id=req.canvas_id or "", schema=req.schema_name or "",
                                  claim=_claim) if _claim is not None else None,
@@ -7228,7 +7247,7 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
         async for sse in _metered_stream(_stream_chat(
                 req.question, conn_id, req.history, session_id=req.session_id, canvas_id=req.canvas_id,
                 skip_clarify=req.skip_clarify, purpose=req.purpose, schema_scope=req.schema_name,
-                surface=req.surface, brief_period=req.brief_period,
+                surface=req.surface, brief_period=req.brief_period, reader_note=reader_note,
                 assumed_default=bool(req.skip_clarify and not req.clarify_reading)),
                 budget=_insight_budget(conn_id)):
             yield sse
@@ -7259,7 +7278,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
                              # CI-4 — a seeded/dossier turn hands its finding to the
                              # conversation instead of bypassing it; SP-15 — a turn
                              # summoned from an object hands that object's live state.
-                             origin_prose=_joined(_focus_prose_for(req, conn_id, _subject),
+                             reader_note=reader_note,
+                             origin_prose=_joined(_focus_prose_for(req, conn_id, _subject), priorities,
                                                   await _origin_prose_for(req, conn_id),
                                                   AGENT_CHOSEN_PROSE if _decides else ""))
             if _use_converse else
@@ -7267,7 +7287,7 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
                          session_id=req.session_id, canvas_id=req.canvas_id,
                          skip_clarify=req.skip_clarify, purpose=req.purpose,
                          schema_scope=req.schema_name, surface=req.surface,
-                         brief_period=req.brief_period,
+                         brief_period=req.brief_period, reader_note=reader_note,
                          # "Answer anyway" = skipped WITHOUT supplying a reading. When a
                          # reading did come back the choice is recorded and crystallized,
                          # so there is nothing to disclose.
@@ -8001,7 +8021,7 @@ def answer_now_route(inv_id: str, request: Request):
 
 @router.get("/investigations")
 def get_investigations(limit: int = 50, workspace_id: str | None = None, mine: bool = False, offset: int = 0,
-                       kind: str = "", q: str = "", status: str = ""):
+                       kind: str = "", q: str = "", status: str = "", run_id: str = ""):
     """Recent investigations/chats. When `workspace_id` is given, only those whose
     connection belongs to that workspace are returned (data-path tenancy). ``mine`` keeps the caller's own questions
     (2026-11-17: a person's own coworker lists theirs, not everyone's); on an install without sign-in there is one
@@ -8014,7 +8034,7 @@ def get_investigations(limit: int = 50, workspace_id: str | None = None, mine: b
     if kind not in RUN_KINDS or status not in ("", "unfinished"):
         raise HTTPException(status_code=422, detail="kind is investigation or chat; status is unfinished")
     rows = list_investigations(limit=max(0, min(int(limit), 1000)), offset=max(0, int(offset)), kind=kind, q=q,
-                               status=status, **_list_scope(workspace_id, mine))
+                               status=status, run_id=run_id, **_list_scope(workspace_id, mine))
     return _as_asked(rows)
 
 
@@ -8763,7 +8783,7 @@ def _turn_to_ui_messages(t: dict) -> list[dict]:
 
 
 @router.get("/chat-sessions/{session_id}/messages")
-def get_chat_session_messages(session_id: str):
+def get_chat_session_messages(session_id: str, canvas_id: Optional[str] = None):
     """The thread as AI-SDK ``UIMessage[]`` (CA-1) — thread selection on the web
     is ``setMessages`` over this, the same shape the live stream accumulates.
     Org-scoped in the store, like the turns read. In a conversation more than one person is in, each question says
@@ -8772,11 +8792,13 @@ def get_chat_session_messages(session_id: str):
     turns = get_session_turns(session_id)
     if not turns:
         raise HTTPException(status_code=404, detail="Session not found")
+    if canvas_id and any(t.get("canvas_id") != canvas_id for t in turns):
+        raise HTTPException(409, "Conversation belongs to another canvas.")
     return [m for t in turns for m in _turn_to_ui_messages(t)]
 
 
 @router.get("/chat-sessions/{session_id}/running")
-def get_chat_session_running(session_id: str):
+def get_chat_session_running(session_id: str, canvas_id: Optional[str] = None):
     """The turn this conversation has under way, ``{question, kind}``, or 404 when none is — for a page that comes back
     to the conversation before the turn is filed: it shows the question while the reattached stream finishes the answer.
     Only to the person who asked it (on an install without sign-in, the one person)."""
@@ -8786,6 +8808,8 @@ def get_chat_session_running(session_id: str):
     if (running is None or running.get("org", "") != (current_org_id() or "")
             or (not _single_person() and running.get("person") != person_now())):
         raise HTTPException(status_code=404, detail="No turn under way")
+    if canvas_id and running.get("canvas") != canvas_id:
+        raise HTTPException(409, "Conversation belongs to another canvas.")
     return {"question": running["question"], "kind": running.get("kind", "")}
 
 

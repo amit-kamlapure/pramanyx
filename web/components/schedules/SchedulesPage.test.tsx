@@ -49,8 +49,8 @@ describe("Schedules & alerts", () => {
     expect(rows[2]).toHaveTextContent("Goes to: Slack bot to #ask — not a Delivery trigger");
     fireEvent.click(within(rows[2]).getByRole("button", { name: "Edit in the Briefing ▸ Schedule" }));
     expect(opened.openInApp).toHaveBeenCalledWith("/?tab=intelligence&conn=c1&schedule=1");
-    // the kinds filter, and a kind with nothing says why, in plain words
-    fireEvent.click(screen.getByTestId("schedules-kind-delivery_trigger"));
+    // Empty kinds don't lead to dead ends. Delivery stays directly accessible.
+    expect(screen.queryByTestId("schedules-kind-delivery_trigger")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Delivery" }));
     expect(opened.openInApp).toHaveBeenCalledWith("/?tab=operations&layer=actions");
   });
@@ -65,5 +65,27 @@ describe("Schedules & alerts", () => {
     expect(screen.queryByText("Daily orders floor")).toBeNull();
     fireEvent.click(await screen.findByText("Set up an automation"));
     expect(opened.openInApp).toHaveBeenCalledWith("/?tab=agentic-ops&layer=automations");
+  });
+
+  it("combines filters and loads run and alert history only on demand", async () => {
+    const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.includes("/automations/monitor:m1/runs") ? { runs: [{
+        id: "run-1", started_at: "2026-12-08T09:00:00Z", outcome: "fired", reason: "Threshold checked", effects: [],
+      }] } : url.includes("/monitors/m1/alerts") ? [{
+        id: "alert-1", triggered_at: "2026-12-08T09:01:00Z", severity: "warning", message: "Below minimum",
+      }] : VIEW)));
+    vi.stubGlobal("fetch", fetcher);
+    render(<SchedulesPage workspaceId="w1" />);
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "orders" } });
+    fireEvent.click(screen.getByTestId("schedules-kind-automation"));
+    expect(screen.getByText("No schedules match these filters.")).toBeVisible();
+    fireEvent.click(screen.getByTestId("schedules-kind-monitor"));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Logs" }));
+    expect(await screen.findByText("Threshold checked")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Alert events" }));
+    expect(await screen.findByText("Below minimum")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getAllByTestId("schedule-row")).toHaveLength(4);
   });
 });

@@ -9852,7 +9852,7 @@ def _metric_targets_section(connection_id: str, schema_name: Optional[str] = Non
 
 
 @_telemetry.node_span("ada_synthesize")
-def ada_synthesize(state: AgentState) -> dict:
+def ada_synthesize(state: AgentState, *, reader_note: str = "") -> dict:
     """
     Phase 8 — Synthesis: Attribution Waterfall + Recommendations.
     Assembles all phase findings into an AnswerReport.
@@ -10131,7 +10131,7 @@ def ada_synthesize(state: AgentState) -> dict:
         org_intelligence_section=org_intelligence_section,
         external_context_section=external_context_section,
     ) + contradiction_section + early_stop_note + no_prior_note + cross_section_note + suppression_section + analyst_conclusion_section + _claim_licence_section(
-        intake_data, phases)
+        intake_data, phases) + reader_note
     # Issue-1 fix (frugal) — BOUND the synthesis LLM call. The cloud narrator can stall for many
     # minutes, and a hung synthesis used to leave the user with no report at all even though every
     # phase had finished. Run it under a hard timeout; on timeout we fall through to the SAME

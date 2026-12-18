@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { MUTED } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { getApiBase } from "@/lib/config";
-import { KIND_WORDS, type DiscoverItem } from "@/lib/discover";
+import { useSearchVisibility } from "@/lib/searchVisibility";
+import { KINDS, KIND_WORDS, type DiscoverItem } from "@/lib/discover";
 import { formatCount, formatTimestamp } from "@/lib/format";
 import type { Lookup } from "@/lib/useKnowledgeLookup";
 
@@ -14,9 +15,21 @@ type Reply = {
   sources: Source[]; total: number; withheld: boolean; said: string[];
 };
 
-export function KnowledgeReply({ request, dismiss }: { request: Lookup; dismiss: () => void }) {
+type ReplyProps = { request: Lookup; dismiss: () => void };
+
+export function KnowledgeReply({ request, dismiss }: ReplyProps) {
+  const access = useSearchVisibility();
+  if (!access.chat || !access.can("discover") || access.blocked(request.query)
+      || (request.canvas && !access.can("canvases")) || (request.agent && !access.can("agentic-ops"))) {
+    return <Button size="xs" variant="ghost" onClick={dismiss}>Dismiss unavailable search</Button>;
+  }
+  return <SearchReply key={JSON.stringify([access.key, request])} request={request} dismiss={dismiss} />;
+}
+
+function SearchReply({ request, dismiss }: ReplyProps) {
+  const access = useSearchVisibility();
   const { query, connection, workspace, canvas, agent } = request;
-  const [reply, setReply] = useState<Reply | null>(null);
+  const [raw, setReply] = useState<Reply | null>(null);
   const [error, setError] = useState("");
   const [revision, refresh] = useState(0);
   useEffect(() => {
@@ -47,6 +60,9 @@ export function KnowledgeReply({ request, dismiss }: { request: Lookup; dismiss:
       });
     return () => { controller.abort(); window.removeEventListener("focus", recheck); };
   }, [query, connection, workspace, canvas, agent, revision]);
+  const sources = raw?.sources.filter(s => access.source(s) && !access.blocked(s.title)) ?? [];
+  const full = KINDS.every(access.kind) && sources.length === raw?.sources.length;
+  const reply = raw && { ...raw, sources, total: full ? raw.total : sources.length, said: full ? raw.said : [] };
   return (
     <section aria-label="Private knowledge search" data-testid="knowledge-reply"
       style={{ display: "grid", gap: 12, minWidth: 0, overflowWrap: "anywhere" }}>

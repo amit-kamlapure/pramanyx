@@ -294,10 +294,14 @@ export function EntityTypeMap({ connectionId, schema, onReleaseChanged, onSummar
   const confirm = (request: { all?: boolean; targets?: ConfirmTarget[] }) => confirmProposals(connectionId, request, schema).then((next) => {
     setDraft(next);
     setVersion((v) => v + 1);
+    onReleaseChanged?.();
     if (next.refused.length) throw new Error(next.refused.map((r) => r.why).join("; "));
   });
   /** Refuse a proposal: its declaration is withdrawn through its own door, and the explorer does not propose it again. */
-  const refuse = (p: DraftProposal) => refuseProposal(connectionId, p, schema).then(() => setVersion((v) => v + 1));
+  const refuse = (p: DraftProposal) => refuseProposal(connectionId, p, schema).then(() => {
+    setVersion((v) => v + 1);
+    onReleaseChanged?.();
+  });
   const openPage = (objectType: string) => {
     setOpenProcess(null);
     setSelected(objectType);

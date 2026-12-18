@@ -14,7 +14,12 @@ from pydantic import BaseModel
 
 from pramanyx.security.authz import connection_owner_guard
 
-router = APIRouter(tags=["discover"], dependencies=[Depends(connection_owner_guard)])
+
+def _private_response(response: Response) -> None:
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+router = APIRouter(tags=["discover"], dependencies=[Depends(connection_owner_guard), Depends(_private_response)])
 
 
 def _every_workspace() -> dict[str, list[str]]:
@@ -56,12 +61,33 @@ def scope_of(request: Request, workspace_id: Optional[str], connection_id: Optio
                  curator=has_permission(principal, Permission.ADMIN_MANAGE_ORG), homes=homes)
 
 
+def _profile_scope(request: Request, workspace_id: Optional[str], connection_id: Optional[str],
+                   *destinations: str, across: bool = False):
+    """Keep the initiating profile even when widening the catalog scope.
+    scope_of itself is shared with Schedules and Inbox, which have their own entry points."""
+    from pramanyx.workspace.context import current_workspace_id, workspace_scope
+
+    active = current_workspace_id()
+    if active and workspace_id and active != workspace_id:
+        raise HTTPException(403, "Workspace unavailable.")
+    workspace = active or workspace_id
+    if across:
+        with workspace_scope(None):
+            scope = scope_of(request, None, connection_id, across=True)
+        scope.profile_workspace = workspace
+    else:
+        scope = scope_of(request, workspace, connection_id)
+    if destinations:
+        scope.require_any(*destinations)
+    return scope
+
+
 @router.get("/discover")
 def get_discover(request: Request, workspace_id: Optional[str] = None, connection_id: Optional[str] = None) -> dict:
     """The Discover page: the Areas with what each holds, what is certified, each kind with its first few, what the
     person may not open counted, and what could not be read said. No model and no warehouse is read."""
     from pramanyx.discover.service import home
-    return home(scope_of(request, workspace_id, connection_id))
+    return home(_profile_scope(request, workspace_id, connection_id))
 
 
 @router.get("/discover/atlas")
@@ -71,7 +97,7 @@ def get_atlas(request: Request, workspace_id: Optional[str] = None) -> dict:
     the month's answers, the share that drew on governed knowledge, the share placed in an Area, who answers for the
     Areas, what is used most. No model and no warehouse is read; what is not read yet is said."""
     from pramanyx.discover.atlas import atlas
-    return atlas(scope_of(request, workspace_id, None))
+    return atlas(_profile_scope(request, workspace_id, None, "ontology"))
 
 
 @router.get("/discover/atlas/review")
@@ -79,7 +105,7 @@ def get_atlas_review(request: Request, area: str = "", workspace_id: Optional[st
     """What waits for review in an Area across the connections in view, its sub-Areas' rolled up (A5); ``area=none``
     what waits in no Area, none given every row. From the Atlas's kept reading — as old as its ``read_at``."""
     from pramanyx.discover.atlas import review_in
-    return review_in(scope_of(request, workspace_id, None), area)
+    return review_in(_profile_scope(request, workspace_id, None, "ontology", "semantic"), area)
 
 
 @router.get("/discover/items")
@@ -94,7 +120,11 @@ def get_discover_items(request: Request, workspace_id: Optional[str] = None, con
     from pramanyx.discover.service import list_items
     if kind and kind not in KINDS:
         raise HTTPException(status_code=422, detail=f"a kind is one of {', '.join(KINDS)}")
-    return list_items(scope_of(request, workspace_id, connection_id), kind=kind, area=area, certified=certified,
+    # Home, Catalog and the Atlas also request individual visible kinds.
+    scope = _profile_scope(request, workspace_id, connection_id)
+    if not kind:
+        scope.require_any("discover", "ontology")
+    return list_items(scope, kind=kind, area=area, certified=certified,
                       mine=mine, q=q, cursor=cursor, limit=limit, sort=sort)
 
 
@@ -120,16 +150,18 @@ def get_discover_search(request: Request, response: Response, q: str = Query(...
         if (not connection_id or not active or (workspace_id and workspace_id != active)
                 or across or kind or area or certified or mine):
             raise HTTPException(422, "Choose one workspace and connection for a private search.")
-        return lookup(scope_of(request, active, connection_id), q, connection_id, canvas_id, agent_id)
+        scope = _profile_scope(request, active, connection_id, "discover")
+        if (not scope.allows("conversations") or (canvas_id and not scope.allows("canvases"))
+                or (agent_id and not scope.allows("agentic-ops"))):
+            raise HTTPException(403, "This knowledge scope is unavailable.")
+        return lookup(scope, q, connection_id, canvas_id, agent_id)
     if kind and kind not in KINDS:
         raise HTTPException(status_code=422, detail=f"a kind is one of {', '.join(KINDS)}")
-    if across:
-        from pramanyx.workspace.context import workspace_scope
-        with workspace_scope(None):
-            return search(scope_of(request, None, connection_id, across=True), q, kind=kind, area=area,
-                          certified=certified, mine=mine, limit=limit, connection_id=connection_id)
-    return search(scope_of(request, workspace_id, connection_id), q, kind=kind, area=area, certified=certified,
-                  mine=mine, limit=limit, connection_id=connection_id)
+    from pramanyx.workspace.context import workspace_scope
+    scope = _profile_scope(request, workspace_id, connection_id, "discover", across=bool(across))
+    with workspace_scope(scope.workspace_id):
+        return search(scope, q, kind=kind, area=area, certified=certified, mine=mine, limit=limit,
+                      connection_id=connection_id)
 
 
 @router.get("/discover/areas/{area_id}")
@@ -138,7 +170,8 @@ def get_discover_area(request: Request, area_id: str, workspace_id: Optional[str
     """One Area's page: the Area, its sub-areas, and what it holds by kind. ``by_use`` (the Atlas's opened Area, A4b):
     each thing with its use this month, the most used of each kind first."""
     from pramanyx.discover.service import area_page
-    page = area_page(scope_of(request, workspace_id, connection_id), area_id, by_use_first=by_use)
+    scope = _profile_scope(request, workspace_id, connection_id, "discover", "ontology")
+    page = area_page(scope, area_id, by_use_first=by_use)
     if page is None:
         raise HTTPException(status_code=404, detail="No such Area on the connections in view")
     return page
@@ -187,7 +220,7 @@ def put_discover_area(request: Request, area_id: str, body: AreaEditIn, workspac
     from pramanyx.discover.service import areas_in_view
     from pramanyx.semantic.areas import curates, edit_area
     _a_persons_own(request, "curating an Area")
-    scope = scope_of(request, workspace_id, None)
+    scope = _profile_scope(request, workspace_id, None, "discover")
     area = areas_in_view(scope).get(area_id)
     if area is None or area_id == OTHER:
         raise HTTPException(status_code=404, detail="No such Area on the connections in view")
@@ -195,8 +228,22 @@ def put_discover_area(request: Request, area_id: str, body: AreaEditIn, workspac
         raise HTTPException(status_code=403, detail="only this Area's business and technical contacts, or whoever "
                                                     "administers the organisation, change it")
     changes = body.model_dump(exclude_unset=True)
+    visible = scope.visible_kinds()
+    if "featured" in changes:
+        # Replace only the slots this profile could see. Never let a partial edit
+        # erase or return another profile's featured references.
+        proposed = changes["featured"] or []
+        if any(f.get("kind") not in visible for f in proposed):
+            raise HTTPException(422, "Unavailable featured kind.")
+        merged = list(proposed)
+        for pos, ref in enumerate(area.get("featured") or []):
+            if ref["kind"] not in visible:
+                merged.insert(pos, ref)
+        changes["featured"] = merged
     try:
-        return {"area": edit_area(area_id, changes, by=scope.person, known=_every_package_area())}
+        saved = edit_area(area_id, changes, by=scope.person, known=_every_package_area())
+        saved["featured"] = [f for f in saved.get("featured", []) if f["kind"] in visible]
+        return {"area": saved}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -221,7 +268,9 @@ def put_discover_placement(request: Request, body: PlaceIn, workspace_id: Option
         raise HTTPException(status_code=422, detail="a Definition's Area is chosen on its own page")
     if kind not in ("table", "metric", *ARTIFACT_KINDS):
         raise HTTPException(status_code=422, detail=f"a thing placed is a table, a metric or one of {', '.join(ARTIFACT_KINDS)}")
-    scope = scope_of(request, workspace_id, None)
+    scope = _profile_scope(request, workspace_id, None, "discover")
+    if kind not in scope.visible_kinds():
+        raise HTTPException(404, "No such thing among those you can open here")
     item = next((i for i in gather(scope, (kind,))[kind].items if i.id == body.id), None)
     if item is None:
         raise HTTPException(status_code=404, detail="No such thing among those you can open here")

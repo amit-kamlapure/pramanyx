@@ -19,9 +19,9 @@ function set(next: typeof run): void {
 }
 
 /** Open the Evidence page on one run's findings. */
-export function showRunFindings(id: string, question: string): void {
+export function showRunFindings(id: string, question: string, conn?: string): void {
   set({ id, question });
-  requestTab("evidence");
+  requestTab("evidence", conn ? { conn } : undefined);
 }
 
 /** Back to every run's findings. */

@@ -10,6 +10,7 @@ import { MUTED } from "@/components/clarity/kit";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { useSearchVisibility } from "@/lib/searchVisibility";
 import { KIND_ICON, KIND_WORDS, readDiscoverSearch, type DiscoverItem } from "@/lib/discover";
 
 export function DiscoverFinder({ label, placeholder, onPick, onClose, taken, connectionId = "", note, testId = "discover-finder" }: {
@@ -26,20 +27,25 @@ export function DiscoverFinder({ label, placeholder, onPick, onClose, taken, con
   testId?: string;
 }) {
   const [q, setQ] = useState("");
-  const [found, setFound] = useState<DiscoverItem[] | null>(null);
+  const access = useSearchVisibility();
+  const search = access.can("discover") && !access.blocked(q) && q.trim() ? q : "";
+  const scope = JSON.stringify([access.key, connectionId, search]);
+  const [result, setFound] = useState<{ scope: string; items: DiscoverItem[] } | null>(null);
+  const found = result?.scope === scope ? result.items : null;
   useEffect(() => {
-    if (!q.trim()) { setFound(null); return; }
+    if (!search) return;
     let alive = true;
     const t = window.setTimeout(() => {
-      readDiscoverSearch({ q, connectionId, limit: 8 }).then((r) => { if (alive) setFound(r.items); })
-        .catch(() => { if (alive) setFound([]); });
+      readDiscoverSearch({ q: search, connectionId, limit: 8 }).then((r) => { if (alive) setFound({ scope, items: r.items }); })
+        .catch(() => { if (alive) setFound({ scope, items: [] }); });
     }, 250);
     return () => { alive = false; window.clearTimeout(t); };
-  }, [q, connectionId]);
-  const shown = (found ?? []).filter((i) => !taken?.(i));
+  }, [search, connectionId, scope]);
+  if (!access.can("discover")) return null;
+  const shown = (found ?? []).filter((i) => access.item(i) && !taken?.(i));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4, maxWidth: 640 }} data-testid={testId}>
-      <Input bespoke autoFocus aria-label={label} placeholder={placeholder}
+      <Input bespoke autoFocus aria-label={label} placeholder={access.blocked(placeholder) ? "Search by name or meaning" : placeholder}
         value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }} />
       {shown.map((i) => (
         <Button key={`${i.kind}:${i.id}`} size="xs" variant="ghost" style={{ justifyContent: "flex-start", gap: 8, height: "auto", padding: "4px 6px" }}
@@ -50,7 +56,7 @@ export function DiscoverFinder({ label, placeholder, onPick, onClose, taken, con
           </span>
         </Button>
       ))}
-      {found && !shown.length && <span className="aug-fs-xs" style={MUTED}>Nothing found by that name or meaning.</span>}
+      {(found || (q.trim() && !search)) && !shown.length && <span className="aug-fs-xs" style={MUTED}>Nothing found by that name or meaning.</span>}
       <div><Button size="xs" variant="link" onClick={onClose}>Done</Button></div>
     </div>
   );

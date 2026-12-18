@@ -1,9 +1,14 @@
 /**
- * Schedules & alerts — the read behind the rail's page of everything that runs by itself (`GET /schedules`,
- * `pramanyx/automations/schedules_view.py`; audit R9, 2026-12-09). Kept out of `lib/api.ts` on purpose: one small module
- * for one read.
+ * Schedules & alerts reads the inventory from GET /schedules. Each original service
+ * remains responsible for execution, history and changes to its schedule.
  */
-import { fastApiError } from "@/lib/api";
+import {
+  fastApiError, getActionTriggers, getBriefSubscriptions, pauseAutomation, runAutomation,
+  setAutomationEnabled, testBriefSubscription, updateBriefSubscription, type AutomationVersion, type MonitorAlert,
+} from "@/lib/api";
+import { runMonitorNow, runNowWords } from "@/lib/monitorActions";
+import { alertText } from "@/lib/monitorSummary";
+import { OUTCOME_WORD, shortError, type DeliveryLog } from "@/lib/notificationLog";
 import { getApiBase } from "@/lib/config";
 
 export type ScheduleKind = "monitor" | "automation" | "briefing" | "app_subscription" | "delivery_trigger";
@@ -186,4 +191,82 @@ export function wantsBriefSchedule(): boolean {
     return sessionStorage.getItem(OPEN_BRIEF_SCHEDULE) === "1"
       || new URLSearchParams(window.location.search).get("schedule") === "1";
   } catch { return false; }
+}
+
+// The scheduler adopts monitors and both subscription types under stable ids
+// (automations/adopt.py). A delivery trigger has sends, never scheduler runs.
+export function scheduleRunId(row: ScheduledThing): string | null {
+  switch (row.kind) {
+    case "automation": return row.id;
+    case "monitor": return `monitor:${row.id}`;
+    case "delivery_trigger": return null;
+    default: return `brief:${row.id}`;
+  }
+}
+
+async function scheduleRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${getApiBase()}${path}`, init);
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), `Request failed (${res.status})`));
+  return res.json();
+}
+
+export function readScheduleAlerts(id: string) {
+  return scheduleRequest<MonitorAlert[]>(`/monitors/${encodeURIComponent(id)}/alerts?limit=50`);
+}
+
+export async function readScheduleDeliveries(id: string) {
+  const { logs } = await scheduleRequest<{ logs: DeliveryLog[] }>(`/actions/logs?trigger_id=${encodeURIComponent(id)}&limit=50`);
+  return logs.reverse();
+}
+
+export async function readScheduleVersions(row: ScheduledThing) {
+  const resource = row.kind === "monitor" ? "monitors" : "automations";
+  const { versions } = await scheduleRequest<{ versions: AutomationVersion[] }>(`/${resource}/${encodeURIComponent(row.id)}/versions`);
+  return versions;
+}
+
+export async function setScheduleEnabled(row: ScheduledThing, enabled: boolean) {
+  const id = encodeURIComponent(row.id);
+  switch (row.kind) {
+    case "monitor":
+      await scheduleRequest(`/monitors/${id}/${enabled ? "enable" : "disable"}`, { method: "POST" });
+      break;
+    case "automation":
+      if (row.state === "muted" && enabled) await pauseAutomation(row.id, null);
+      else await setAutomationEnabled(row.id, enabled);
+      break;
+    case "delivery_trigger": {
+      // This is a full PUT. Keep the current masked URL, headers and routing fields.
+      const trigger = (await getActionTriggers()).find(t => t.id === row.id);
+      if (!trigger) throw new Error("Trigger no longer available");
+      await scheduleRequest(`/actions/triggers/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...trigger, enabled }) });
+      break;
+    }
+    default: {
+      const sub = (await getBriefSubscriptions(row.connection_id)).find(s => s.id === row.id && s.conn_id === row.connection_id);
+      if (!sub) throw new Error("Subscription no longer available");
+      const { conn_id, name, trigger_id, period, send_cron, content } = sub;
+      await updateBriefSubscription(row.id, { conn_id, name, trigger_id, period, send_cron, content, enabled });
+    }
+  }
+}
+
+export async function executeSchedule(row: ScheduledThing): Promise<string> {
+  switch (row.kind) {
+    case "monitor": return runNowWords(await runMonitorNow(row.id), alertText);
+    case "automation": {
+      const run = await runAutomation(row.id);
+      return [run.outcome.replaceAll("_", " "), run.error || run.reason].filter(Boolean).join(" · ");
+    }
+    case "delivery_trigger": {
+      const result = await scheduleRequest<Pick<DeliveryLog, "status" | "error" | "http_status">>(
+        `/actions/triggers/${encodeURIComponent(row.id)}/test`, { method: "POST" });
+      return [OUTCOME_WORD[result.status] ?? result.status, shortError(result)].filter(Boolean).join(" · ");
+    }
+    default: {
+      const result = await testBriefSubscription(row.id);
+      return [result.status === "ok" ? "Sent" : result.status, result.error].filter(Boolean).join(" · ");
+    }
+  }
 }

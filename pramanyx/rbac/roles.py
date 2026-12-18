@@ -72,6 +72,8 @@ _OWNER_PERMS: frozenset[Permission] = ALL_PERMISSIONS
 
 
 BUILTIN_ROLES: dict[str, Role] = {
+    "profile_admin": Role("profile_admin", _VIEWER_PERMS | {Permission.ADMIN_MANAGE_PROFILES},
+                          "Manage navigation profiles and assignments.", "Profile administrator"),
     VIEWER: Role(VIEWER, _VIEWER_PERMS, "Read-only access to answers and analyses.", "Viewer"),
     ANALYST: Role(ANALYST, _ANALYST_PERMS,
                   "Run analyses and manage connections and one's own work.", "Editor"),

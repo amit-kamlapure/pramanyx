@@ -106,11 +106,12 @@ export function OrgIndustriesSection({ onChoice, id }: { onChoice?: (c: Industry
         )}
         <Note>
           {every
-            ? "Pramanyx reads every industry package and works out each connection's industry from its data."
+            ? "Pramanyx detects each connection’s industry from its data."
             : kept.length === 0
-              ? "No industry package: every connection uses only the knowledge all industries share."
-              : "A connection whose industry is not ticked uses only the knowledge all industries share."}
+              ? "All connections use shared knowledge only."
+              : "Unselected industries use shared knowledge only."}
         </Note>
+        {changed && <Note>Changing industries may rebuild affected business profiles on next use, with one model call per profile.</Note>}
         {choice.ignored.length > 0 && (
           <Note tone="amber">Ignored, because no package carries it: {choice.ignored.join(", ")}</Note>
         )}

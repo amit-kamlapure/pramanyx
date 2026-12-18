@@ -2,11 +2,14 @@
 
 import { SENT_QUESTION } from "@/lib/typeRoles";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useExperience } from "@/lib/profiles";
 import { useOpenInQuery } from "@/lib/openInQuery";
 import {
   objectLinkRender, useObjectKeyColumns, useObjectTitles,
 } from "@/components/objects/objectColumnLinks";
 import { ExportButton } from "@/components/ExportButton";
+import { hideAskPanel } from "@/lib/askPanel";
+import { openInApp } from "@/lib/addressOnce";
 import { showRunFindings } from "@/lib/evidenceRun";
 import { BriefDetails, BriefDetailBlock } from "@/components/brief/Brief";
 import { CautionLine } from "@/components/chat/AnswerLead";
@@ -336,7 +339,8 @@ export function SourcePanel({
   connectionId?: string;
 }) {
   const [copied,   setCopied]   = useState(false);
-  const objectColumns = useObjectKeyColumns(connectionId);
+  const { ready, allows } = useExperience();
+  const objectColumns = useObjectKeyColumns(ready && allows("ontology") ? connectionId : undefined);
   const objectTitles = useObjectTitles(rows, columns, objectColumns, connectionId);
   const openInQuery = useOpenInQuery();
   // Shown laid out one clause per line, as the SQL editor's Format button lays it out; the
@@ -441,7 +445,7 @@ export function SourcePanel({
             <span className="flex items-center gap-1.5 aug-fs-sm font-medium text-zinc-300">
               <Icon name="sql" size={16} label="SQL" /> SQL
             </span>
-            {openInQuery && (
+            {ready && allows("builder") && openInQuery && (
               <Button
                 variant="link"
                 size="xs"
@@ -751,7 +755,8 @@ function TurnActions({
   // Whether going deeper is even meaningful is the CALLER's knowledge, not a wire
   // value re-read here: the quick surface passes `onDrill`, the deep one cannot go
   // deeper and passes nothing.
-  const canPin = !!connectionId && !!turn.sql && turn.rows.length > 0;
+  const { ready, allows } = useExperience();
+  const canPin = ready && allows("dashboards") && !!connectionId && !!turn.sql && turn.rows.length > 0;
   const canDrill = !!onDrill && !!turn.question;
   if (!canPin && !canDrill && !onOpenInEditor) return null;
 
@@ -875,12 +880,13 @@ function TurnOnward({ turn, connectionId, deep, onDeeper, onRegenerate }: {
   turn: ChatTurn; connectionId?: string; deep: boolean;
   onDeeper?: ChatMessageProps["onDeeper"]; onRegenerate?: () => void;
 }) {
+  const { ready, allows } = useExperience();
   const openInQuery = useOpenInQuery();
   return (
     <>
       <TurnActions turn={turn} connectionId={connectionId}
         onDrill={!deep && onDeeper ? () => onDeeper(turn.question, null) : undefined}
-        onOpenInEditor={!deep && openInQuery && turn.sql?.trim()
+        onOpenInEditor={!deep && ready && allows("builder") && openInQuery && turn.sql?.trim()
           ? () => openInQuery({ sql: turn.sql!, connId: connectionId, mode: "sql", name: (turn.question || "Answer").slice(0, 40) })
           : undefined} />
       {/* the multi-format Export (PDF, spreadsheet, document, deck) the classic look carried, beside the run's doors —
@@ -888,7 +894,7 @@ function TurnOnward({ turn, connectionId, deep, onDeeper, onRegenerate }: {
       <RunFoot turn={turn} connectionId={connectionId} className="flex flex-wrap items-center gap-2" />
       {onRegenerate && (
         <Button variant="ghost" size="xs" className="self-start" onClick={onRegenerate}
-          title="Ask this again — a fresh answer replaces this one">↺ Ask again</Button>
+          title="Ask this again in a new turn">↺ Ask again</Button>
       )}
     </>
   );
@@ -900,10 +906,16 @@ function TurnFoot({ turn, connectionId, onShowSource }: {
   turn: ChatTurn; connectionId?: string; onShowSource?: (data: SourcePanelData) => void;
 }) {
   if (turn.status !== "done") return null;
+  const historyId = turn.investigationId || turn.receiptId;
   return (
     <div data-testid="turn-foot" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
       {connectionId && turn.receiptId && <AnswerFeedback turn={turn} connectionId={connectionId} />}
       <AnswerFoot turn={turn} onSource={onShowSource ? () => { const src = sourceOf(turn); if (src) onShowSource(src); } : undefined} />
+      {historyId && <Button variant="ghost" size="xs" title="Inspect this run in Answer history"
+        onClick={() => {
+          hideAskPanel();
+          openInApp(`/?tab=recents&inspect_run=${encodeURIComponent(historyId)}`);
+        }}>Run details</Button>}
     </div>
   );
 }
@@ -1184,8 +1196,6 @@ export interface ChatMessageProps {
   onExploreFact?: (question: string, opts: { seedSql: string | null; seedContext: string; lens: string; table: string }) => void;
   /** Wave R4 — re-ask this turn's question after a retryable failure. */
   onRetry?: (question: string) => void;
-  /** CA-1 — replace this turn's question and re-send from here (edit-and-resend). */
-  onEdit?: (newQuestion: string) => void;
   /** Ask this, the conversation's last question, again: a fresh answer replaces this one. In the coworker's layout it is a
    *  next step in the folded follow-ups; elsewhere the panel draws its own Regenerate. */
   onRegenerate?: () => void;
@@ -1249,26 +1259,15 @@ export function ChatMessage({
   onDeeper,
   onExploreFact,
   onRetry,
-  onEdit,
   onRegenerate,
   lean = false,
 }: ChatMessageProps) {
+  const { ready, allows } = useExperience();
   const [collapsed, setCollapsed] = useState(false);
   const unsupportedTools = turn.errorDetail?.reason === "tools_unsupported" || /declares tool calling but returned no tool call/i.test(turn.error || "");
   const missingKey = turn.errorDetail?.reason === "bad_key" || /missing API key for this backend/i.test(turn.error || "");
   const setupNeeded = missingKey || unsupportedTools || turn.errorDetail?.recovery === "fix_config";
   const missingModel = /No model configured for the ['"]([^'"]+)['"] role/i.exec(turn.error || "");
-  // CA-1 edit-and-resend: the question bubble becomes an editor; sending replaces
-  // this user message and truncates the thread from here (the SDK's own branch
-  // semantics), so the edited question is an ordinary new turn.
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
-  const submitEdit = () => {
-    const q = draft.trim();
-    if (!q || !onEdit) return;
-    setEditing(false);
-    onEdit(q);
-  };
   const harness = useHarness();
   const deep = answersDeep(turn);
   const hasResult = deep
@@ -1328,63 +1327,20 @@ export function ChatMessage({
               <Chevron open={!collapsed} />
             </Button>
           )}
-          {isDone && onEdit && !editing && (
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => { setDraft(turn.question); setEditing(true); }}
-              className="w-auto p-0.5 mt-2 aug-fs-xs font-normal text-zinc-500 hover:text-zinc-300 opacity-0 group-hover:opacity-100 shrink-0 hover:bg-transparent dark:hover:bg-transparent"
-              title="Edit and re-send — the conversation continues from this question"
-            >
-              Edit
-            </Button>
-          )}
-          {editing ? (
-            <div className="flex flex-col gap-1.5" style={{ width: 280, minWidth: 0 }}>
-              <Textarea
-                autoFocus
-                rows={2}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submitEdit(); }
-                  if (e.key === "Escape") setEditing(false);
-                }}
-                className="w-full resize-none"
-              />
-              <div className="flex items-center justify-end gap-2">
-                <Button variant="ghost" size="xs" onClick={() => setEditing(false)}
-                  className="aug-fs-xs font-normal text-zinc-500 hover:text-zinc-300 hover:bg-transparent dark:hover:bg-transparent">
-                  Cancel
-                </Button>
-                <Button variant="ghost" size="xs" onClick={submitEdit} disabled={!draft.trim()}
-                  className="h-auto px-2 py-0.5 aug-fs-xs font-medium rounded text-zinc-200 hover:bg-transparent dark:hover:bg-transparent"
-                  style={{ background: "var(--blue-solid)" }}>
-                  Send
-                </Button>
-              </div>
+          {harness.on ? (
+            <div data-testid="question-bubble"
+              style={{ padding: SENT_QUESTION.padding, borderRadius: SENT_QUESTION.radius, fontSize: SENT_QUESTION.fontSize,
+                       lineHeight: SENT_QUESTION.lineHeight, background: `light-dark(${SENT_QUESTION.fillLight}, ${SENT_QUESTION.fillDark})`,
+                       color: "var(--t1)", overflowWrap: "anywhere" }}>
+              {turn.question}
             </div>
           ) : (
-            // No box (the user, 2026-09-30): the question is coloured text — purple for an
-            // Agent question, blue for a Quick one — in the tokens the mode labels use. The coworker's layout sets it in a
-            // bubble of its own, as the coworker does.
-            harness.on ? (
-              // a filled, rounded box, no edge, at the answer's prose size — the coworker's question is the same box
-              // (`lib/typeRoles.ts`; the user, 2026-11-30: "A bit rounded box", from the screenshot they shared)
-              <div data-testid="question-bubble"
-                style={{ padding: SENT_QUESTION.padding, borderRadius: SENT_QUESTION.radius, fontSize: SENT_QUESTION.fontSize,
-                         lineHeight: SENT_QUESTION.lineHeight, background: `light-dark(${SENT_QUESTION.fillLight}, ${SENT_QUESTION.fillDark})`,
-                         color: "var(--t1)", overflowWrap: "anywhere" }}>
-                {turn.question}
-              </div>
-            ) : (
             <div
               className="py-1 aug-fs-sm font-semibold leading-snug"
               style={{ color: deep ? "var(--vio5)" : "var(--blue5)" }}
             >
               {turn.question}
             </div>
-            )
           )}
         </div>
       </div>
@@ -1409,7 +1365,7 @@ export function ChatMessage({
         <div className="flex flex-col gap-2 my-2">
           {turn.stagedProposals.map(ref => (isDashboardProposal(ref.kind)
             // a change to the dashboard on screen, asked in the conversation: its lines, and Allow or Reject, right here
-            ? <DashboardChangeCard key={ref.proposalId} proposalId={ref.proposalId} />
+            ? ready && allows("dashboards") && <DashboardChangeCard key={ref.proposalId} proposalId={ref.proposalId} />
             : <ProposalCardById key={ref.proposalId} proposalId={ref.proposalId} actor={approverName("chat")} />
           ))}
         </div>
@@ -1665,16 +1621,18 @@ function RunFoot({ turn, connectionId, className, exported = true }: {
 /** What a finished deep analysis may become: its question kept on a dashboard, this answer its first (PENDING 54), and
  *  a reusable skill. */
 function RunDoors({ invId, connectionId, question }: { invId: string; connectionId: string; question: string }) {
+  const { ready, allows } = useExperience();
+  if (!ready) return null;
   return (
     <>
-      <KeepOnDashboard connectionId={connectionId} question={question} runId={invId} />
-      <SaveAsSkillButton invId={invId} connectionId={connectionId} />
+      {allows("dashboards") && <KeepOnDashboard connectionId={connectionId} question={question} runId={invId} />}
+      {allows("ontology") && <SaveAsSkillButton invId={invId} connectionId={connectionId} />}
       {/* the run's findings, to confirm, dispute or mark as needing context — the Evidence tab a past run's own panel had
           (2026-11-30), opened on the Evidence page held to this run */}
-      <Button size="xs" variant="secondary" data-testid="run-findings" onClick={() => showRunFindings(invId, question)}
+      {allows("record") && <Button size="xs" variant="secondary" data-testid="run-findings" onClick={() => showRunFindings(invId, question)}
         title="This run's findings, each with the query behind it — confirm, dispute, or say it needs context">
         Findings to review
-      </Button>
+      </Button>}
     </>
   );
 }

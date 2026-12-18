@@ -40,6 +40,7 @@ import { ChromeActions, ChromeToolbar, useInShell } from "@/components/shell/Pag
 import { InspectorFacts, useInspector } from "@/components/shell/Inspector";
 import { RadioCards } from "@radix-ui/themes";
 import { EmptyState as SharedEmptyState } from "@/components/ui/empty-state";
+import { useFromAddress } from "@/lib/addressOnce";
 import { takeMonitorDraft } from "@/lib/query/monitorDraft";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { SelectField } from "@/components/ui/select";
@@ -236,6 +237,18 @@ export function MonitorsPanel({ connId, workspaceId }: Props) {
     setError(null);
     setFormOpen(true);
   }
+
+  // Inventory links can arrive before the workspace list or while this panel is mounted.
+  const [requestedMonitor, setRequestedMonitor] = useState("");
+  useFromAddress(["newMonitor"], () => { setRequestedMonitor(""); openCreate(); });
+  useFromAddress(["monitor"], ({ monitor }) => setRequestedMonitor(monitor));
+  useEffect(() => {
+    if (!requestedMonitor || !loaded || loading || readFailed) return;
+    const target = monitors.find(m => m.id === requestedMonitor);
+    setRequestedMonitor("");
+    if (target) openEdit(target);
+    else setError("This monitor is no longer available in this workspace.");
+  }, [requestedMonitor, monitors, loaded, loading, readFailed]);
 
   /** A failed save's error belongs to the form: put away with it, it is not left on the page. */
   function closeForm() {

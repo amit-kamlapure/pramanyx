@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { SettleDivergence } from "@/components/semantic/SettleDivergence";
+import { openInApp } from "@/lib/addressOnce";
 import { countNoun } from "@/lib/format";
 import { busyWords, forWhom, readReview, SOURCE_WORDS, type Review, type ReviewItem, type ReviewKind } from "@/lib/review";
 
@@ -89,6 +90,9 @@ export function ReviewQueue({ connId }: { connId: string }) {
           {review.total > 0 && `: ${countNoun(k.gap, "gap", "gaps")}, ${k.candidate} to decide, ${countNoun(k.conflict, "conflict", "conflicts")}`}
           {review.unplaced > 0 && ` · ${review.unplaced} in no area`}
         </span>
+        <Button size="xs" variant="link" onClick={() => openInApp(`/?${new URLSearchParams({
+          tab: "inbox", lane: "review", review_conn: connId, review_area: area,
+        })}`)}>Review in Inbox</Button>
         {review.areas.length > 0 && (
           <SelectField value={area} aria-label="Area" style={{ cursor: "pointer", minWidth: 220 }}
             onChange={(e) => setArea(e.target.value)}>
