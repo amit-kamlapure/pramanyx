@@ -13,6 +13,8 @@ from contextlib import closing
 from importlib import import_module
 from pathlib import Path
 
+from pramanyx.db.sqlite_util import connect_memory
+
 from . import provider
 
 PACKS = (
@@ -104,7 +106,7 @@ def cases(mode, names=PACKS):
 
 
 def database(module):
-    db = sqlite3.connect(":memory:")
+    db = connect_memory()
     for name, rows in module.TABLES.items():
         keys = list(rows[0])
         cols = ",".join(f'"{key}"' for key in keys)

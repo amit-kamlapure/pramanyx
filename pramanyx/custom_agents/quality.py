@@ -54,7 +54,7 @@ def _num(f: float) -> str:
     return f"{round(f, places):.{places}f}".rstrip("0").rstrip(".")
 
 
-def _normalize(rows: list, limit: int = _COMPARE_ROWS) -> list[tuple]:
+def normalize_rows(rows: list, limit: int = _COMPARE_ROWS) -> list[tuple]:
     """Order-insensitive, type-tolerant view of a result set: every cell to a
     canonical string (numbers via ``_num``), rows sorted."""
     def cell(v: Any) -> str:
@@ -204,7 +204,7 @@ def results_match(ref_rows: list, gen_rows: list) -> bool:
     "which sub-category loses the most?" and dropped the amount; that names the
     right entity and is not a wrong answer). Row count must agree in every case.
     """
-    ref_n, gen_n = _normalize(ref_rows), _normalize(gen_rows)
+    ref_n, gen_n = normalize_rows(ref_rows), normalize_rows(gen_rows)
     if ref_n == gen_n:
         return True
     if not ref_rows or not gen_rows or len(ref_rows) != len(gen_rows):

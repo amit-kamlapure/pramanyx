@@ -30,7 +30,7 @@ from pramanyx.db.connection import MAX_ROWS, QueryResult
 from pramanyx.kernel.errors import tolerate
 
 
-def _dsn_to_path(dsn: str) -> str:
+def dsn_to_path(dsn: str) -> str:
     """Normalise a DSN to a filesystem path (or ':memory:')."""
     d = (dsn or "").strip()
     for prefix in ("sqlite:///", "sqlite://", "file:"):
@@ -53,7 +53,7 @@ class SQLiteConnection(Connector):
         meta: dict | None = None,
     ) -> None:
         self._dsn = dsn
-        self._path = _dsn_to_path(dsn)
+        self._path = dsn_to_path(dsn)
         # SQLite's only real namespace is the attached-database name ('main').
         self._schema_name = schema_name or "main"
         self._connection_id = connection_id

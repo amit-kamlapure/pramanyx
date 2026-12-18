@@ -14,7 +14,7 @@ from pathlib import Path
 from pramanyx.db import backups, recovery
 from pramanyx.db.paths import state_dir
 from pramanyx.org.context import current_org_id
-from pramanyx.secretvault import _fernet
+from pramanyx.secretvault import vault_cipher
 
 CHUNK = 4 * 1024 * 1024
 MAX = 4 * 1024**3
@@ -145,7 +145,7 @@ def _transfer(key, file, upload):
 
 def _crypt(src, dst, key, encode):
     # Authenticate position, scope and end-of-stream for each independently bounded block.
-    cipher = _fernet()
+    cipher = vault_cipher()
     for i in range(MAX // CHUNK + 2):
         prefix = f"Pramanyx/v1/{_prefix()}{key}/{i}/".encode()
         if encode:

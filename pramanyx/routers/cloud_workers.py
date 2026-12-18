@@ -10,7 +10,7 @@ from pramanyx.cloud.releases import production
 from pramanyx.cloud_workers import queue, runner, workload
 from pramanyx.rbac.agent_gate import is_agent_request
 from pramanyx.rbac.deps import gate_permission
-from pramanyx.routers.admin import _deployment_admin
+from pramanyx.routers.admin import require_deployment_admin
 from pramanyx.security.authz import connection_owner_guard, get_principal, local_operator
 from pramanyx.security.exposure import on_this_machine
 from pramanyx.security.service_principals import headers_present
@@ -137,7 +137,7 @@ def _local_owner(request, auth):
 
 def _local_pool(request, auth):
     if _local_owner(request, auth) and runner.local_development():
-        return getattr(request.app.state, "metric_workers", None)
+        return getattr(request.state, "metric_workers", None)
     return None
 
 
@@ -146,7 +146,7 @@ def board(request: Request, response: Response, auth: dict = Depends(_identity))
     response.headers["Cache-Control"] = "private, no-store"
     plans = workload.plans(auth)
     try:
-        _deployment_admin(request, response)
+        require_deployment_admin(request, response)
         admin = get_principal(request) is not None or _local_owner(request, auth)
     except HTTPException as exc:
         if exc.status_code != 403:
@@ -175,7 +175,7 @@ def board(request: Request, response: Response, auth: dict = Depends(_identity))
 
 
 @router.post("/local/start", operation_id="start_local_metric_workers",
-             response_model=LocalWorkerStatus, dependencies=[Depends(_deployment_admin)])
+             response_model=LocalWorkerStatus, dependencies=[Depends(require_deployment_admin)])
 def start_local(request: Request, auth: dict = Depends(_identity)):
     """Start exactly two queue consumers in this local development API."""
     pool = _local_pool(request, auth)
@@ -185,7 +185,7 @@ def start_local(request: Request, auth: dict = Depends(_identity)):
 
 
 @router.post("/workers/{worker}/drain", operation_id="drain_cloud_metric_worker",
-             response_model=WorkerDrain, dependencies=[Depends(_deployment_admin)])
+             response_model=WorkerDrain, dependencies=[Depends(require_deployment_admin)])
 def drain(request: Request, worker: str = Path(pattern=r"^[a-f0-9]{32}$"), auth: dict = Depends(_identity)):
     """Stop claims and heartbeats for one worker for 90 seconds across the installation."""
     if get_principal(request) is None and not _local_owner(request, auth):

@@ -39,10 +39,10 @@ def _scope():
 
 @contextmanager
 def _lock():
-    from pramanyx.db.admission import _locked
+    from pramanyx.db.admission import locked_lane
 
     org = _scope()
-    with _locked(org) as (db, now):
+    with locked_lane(org) as (db, now):
         day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
         row = db.execute(
             "SELECT payload FROM cloud_policy WHERE org=?", (org,)

@@ -72,6 +72,10 @@ def _sse(event_type: str, data: dict) -> str:
     return f"data: {json.dumps({'type': event_type, **data})}\n\n"
 
 
+# Shared by the team stream, which writes the same conversation protocol.
+encode_sse = _sse
+
+
 def _error_event(exc: "BaseException | None" = None, *, message: str = "",
                  reason: str = "", agent_id: str = "") -> dict:
     """The payload for an ``error`` SSE frame — the ONE place its shape is decided (Wave R4).
@@ -6870,16 +6874,16 @@ def _exact_governed_answer(req, conn_id):
     metric = matches[0]
     if req.canvas_id:
         from pramanyx.canvas.store import get_canvas
-        from pramanyx.routers.canvas_reads import _choices
+        from pramanyx.routers.canvas_reads import canvas_metric_choices
         canvas = get_canvas(req.canvas_id)
-        eligible = [item for item, binding, m in _choices(canvas)
+        eligible = [item for item, binding, m in canvas_metric_choices(canvas)
                     if item["kind"] == "metric" and binding.connection_id == conn_id
                     and definition_digest(m) == definition_digest(metric)] if canvas else []
         if len(eligible) != 1:
             raise ValueError("This metric is unavailable in the current canvas.")
         scope = eligible[0]["schema"]
     if req.agent_id:
-        # A direct read cannot interpret a persona's exclusions or required grounding.
+        # A direct read cannot interpret a custom agent's exclusions or required grounding.
         from pramanyx.custom_agents.context import current_agent, excluded_measure
         agent = current_agent()
         if agent and agent.id == req.agent_id and excluded_measure(agent.instructions, metric):
@@ -6887,10 +6891,10 @@ def _exact_governed_answer(req, conn_id):
             inv = save_chat_turn(question=req.question, connection_id=conn_id, headline=message,
                                  sql="", session_id=req.session_id or "", canvas_id=req.canvas_id)
             return [
-                ("mode", {"query_mode": "final_text"}),
-                ("guard_receipt", {"guard": "agent_scope", "action": "not_answered", "detail": message}),
-                ("headline", {"headline": message}),
-                ("done", {"inv_id": inv, "has_receipt": False}),
+                _sse("mode", {"query_mode": "final_text"}),
+                _sse("guard_receipt", {"guard": "agent_scope", "action": "not_answered", "detail": message}),
+                _sse("headline", {"headline": message}),
+                _sse("done", {"inv_id": inv, "has_receipt": False}),
             ]
         if (not agent or agent.id != req.agent_id or agent.instructions or agent.doc_ids
                 or agent.pack_ids or agent.purpose):
@@ -6922,13 +6926,13 @@ def _exact_governed_answer(req, conn_id):
     if not written.get("receipt_id"):
         raise ValueError("Could not verify the answer receipt.")
     return [
-        ("route", {"depth": "quick", "mode": "quick", "tier": "simple", "body": "approved_metric",
+        _sse("route", {"depth": "quick", "mode": "quick", "tier": "simple", "body": "approved_metric",
                    "reason": "Exact approved metric name"}),
-        ("guard_receipt", bound.receipt()), ("sql", {"sql": bound.sql}),
-        ("columns", {"columns": columns, "doors": []}), ("rows", {"rows": rows}),
-        ("headline", {"headline": headline}), ("chart_type", {"chart_type": "none"}),
-        ("tables_used", {"tables": tables}), ("receipt_id", receipt_frame(written)),
-        ("done", {"inv_id": inv, "has_receipt": True}),
+        _sse("guard_receipt", bound.receipt()), _sse("sql", {"sql": bound.sql}),
+        _sse("columns", {"columns": columns, "doors": []}), _sse("rows", {"rows": rows}),
+        _sse("headline", {"headline": headline}), _sse("chart_type", {"chart_type": "none"}),
+        _sse("tables_used", {"tables": tables}), _sse("receipt_id", receipt_frame(written)),
+        _sse("done", {"inv_id": inv, "has_receipt": True}),
     ]
 
 
@@ -6966,8 +6970,8 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
         yield _sse("error", _error_event(message="Could not verify this metric in the current scope. Check its definition and access."))
         return
     if exact is not None and exact is not _AGENT_METRIC:
-        for kind, payload in exact:
-            yield _sse(kind, payload)
+        for frame in exact:
+            yield frame
         return
 
     # Scoped interactive plans resolve every named source before any model call.

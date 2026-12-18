@@ -11,12 +11,10 @@ import hashlib
 import json
 import time
 from contextlib import closing, contextmanager
-from pathlib import Path
 
 from fastapi import HTTPException
 
-from pramanyx.db.backend import connect_store, is_postgres
-from pramanyx.db.paths import state_dir
+from pramanyx.db.backend import connect_state_store, is_postgres
 from pramanyx.db.store_pool import ensure_once
 
 LEASE = 15
@@ -57,7 +55,7 @@ def _ensure(db):
 
 @contextmanager
 def _transaction():
-    with closing(connect_store(state_dir() / _FILE, default=Path("data") / _FILE)) as db:
+    with closing(connect_state_store(_FILE)) as db:
         ensure_once(db, _ensure)
         with db:
             if is_postgres():

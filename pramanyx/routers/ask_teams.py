@@ -191,7 +191,7 @@ def present(run):
 
 
 async def stream(req, request, connection):
-    from pramanyx.routers.investigations import _sse, save_chat_turn
+    from pramanyx.routers.investigations import encode_sse as _sse, save_chat_turn
 
     rows, tables, reasons = [], [], []
     dispatched = False

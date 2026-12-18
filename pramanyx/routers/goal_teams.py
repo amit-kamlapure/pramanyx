@@ -161,7 +161,8 @@ def home(ctx=Depends(access)):
         ):
             try:
                 r = unpack(row[0])
-            except HTTPException:
+            except HTTPException as exc:
+                logger.warning("Could not open a recent team run (status %s)", exc.status_code)
                 continue
             if r["revision"] == ctx["revision"]:
                 recent.append({k: r[k] for k in ("id", "goal", "state", "started")})
@@ -291,13 +292,13 @@ def current_catalog(ctx):
     catalog = team_metrics.catalog(ctx["connection"])
     if ctx.get("canvas_id"):
         from pramanyx.canvas.store import get_canvas
-        from pramanyx.routers.canvas_reads import _choices
+        from pramanyx.routers.canvas_reads import canvas_metric_choices
         from pramanyx.semantic.execution_plan import definition_digest
 
         canvas = get_canvas(ctx["canvas_id"])
         allowed = {
             (definition_digest(metric), item["schema"])
-            for item, scope, metric in (_choices(canvas) if canvas else [])
+            for item, scope, metric in (canvas_metric_choices(canvas) if canvas else [])
             if item["kind"] == "metric"
             and scope.connection_id == ctx["connection"]
             and scope.held() == ctx["held"]

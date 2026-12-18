@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -69,7 +71,7 @@ def configured_binding() -> Binding | None:
             name = provider.require_model(backend, role)
             break
         except provider.NoModelConfigured:
-            continue
+            logging.getLogger(__name__).debug("No evaluation model configured for %s", role)
     else:
         return None
     if backend == "openai":
@@ -127,8 +129,9 @@ def _complete(
             }
         },
     }
-    if name.startswith(("gpt-5", "o1", "o3", "o4")):
-        body["reasoning"] = {"effort": "low"}
+    effort = os.getenv("PRAMANYX_REASONING_EFFORT", "").strip().lower()
+    if effort in {"low", "medium", "high"}:
+        body["reasoning"] = {"effort": effort}
     headers = {"Authorization": f"Bearer {token}", "Accept": "text/event-stream"}
     deadline = time.monotonic() + 60
     chunks = []

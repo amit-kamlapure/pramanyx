@@ -73,7 +73,7 @@ def list_users(scan: int = Query(default=5000, ge=1, le=100_000)):
     }
 
 
-def _deployment_admin(request: Request, response: Response) -> None:
+def require_deployment_admin(request: Request, response: Response) -> None:
     """Rolling backups span tenants. An owner in another org cannot inspect them."""
     from pramanyx.org.context import DEFAULT_ORG_ID, current_org_id
     from pramanyx.rbac.permissions import Permission
@@ -102,7 +102,7 @@ class RecoveryAction(BaseModel):
     digest: str = Field(default="", max_length=64)
 
 
-@router.get("/admin/recovery", dependencies=[Depends(_deployment_admin)])
+@router.get("/admin/recovery", dependencies=[Depends(require_deployment_admin)])
 def recovery_status():
     """Backup inventory and recent recovery actions. No stored paths or payloads."""
     from pramanyx.db import recovery
@@ -115,7 +115,7 @@ def recovery_status():
         raise HTTPException(503, "Cannot read the backup inventory or audit history.") from exc
 
 
-@router.post("/admin/recovery", dependencies=[Depends(_deployment_admin)])
+@router.post("/admin/recovery", dependencies=[Depends(require_deployment_admin)])
 def recovery_action(body: RecoveryAction):
     """Take a backup, run an isolated check or set the automatic check schedule."""
     import re

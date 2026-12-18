@@ -1,9 +1,9 @@
 """FIFO admission for interactive reads, shared by API replicas.
 
-Store only short-lived opaque tickets. SQL, credentials and results stay in the
-request executing the read. A lost worker releases its capacity by expiry, never
-by blindly retrying a query. Local workers use a separate rollback journal so
-they never share a live application's SQLite WAL index.
+Admission tickets are short-lived and opaque. SQL, credentials and results stay
+in the request executing the read. A lost worker releases its capacity by expiry,
+never by blindly retrying a query. Tickets share a store with cloud policy and
+daily usage counters.
 """
 
 from __future__ import annotations
@@ -12,11 +12,10 @@ import asyncio
 import hashlib
 import logging
 import os
-import sqlite3
 import threading
 import time
 import uuid
-from contextlib import closing, contextmanager, asynccontextmanager, ExitStack
+from contextlib import closing, contextmanager, asynccontextmanager, ExitStack, suppress
 from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,19 +72,13 @@ def _ensure(db):
 
 @contextmanager
 def policy_store():
-    pg = is_postgres()
-    if pg:
-        db = connect_store(_PATH, _DEFAULT)
-    else:
-        _PATH.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(str(_PATH), timeout=3)
-    with closing(db):
+    with closing(connect_store(_PATH)) as db:
         ensure_once(db, _ensure)
         yield db
 
 
 @contextmanager
-def _locked(lane):
+def locked_lane(lane):
     pg = is_postgres()
     with policy_store() as db:
         with db:
@@ -143,7 +136,7 @@ class Ticket:
     wait_ms: int = 0
 
     def acquire(self, first):
-        with _locked(self.lane) as (db, now):
+        with locked_lane(self.lane) as (db, now):
             if first:
                 db.execute(
                     "INSERT INTO read_lanes(lane, issued) VALUES (?, 1) "
@@ -182,7 +175,7 @@ class Ticket:
             return True
 
     def renew(self):
-        with _locked(self.lane) as (db, now):
+        with locked_lane(self.lane) as (db, now):
             changed = db.execute(
                 "UPDATE read_slots SET expires = ? WHERE ticket = ? AND started = 1",
                 (now + _LEASE, self.key),
@@ -190,7 +183,7 @@ class Ticket:
             return changed.rowcount == 1
 
     def release(self):
-        with _locked(self.lane) as (db, _):
+        with locked_lane(self.lane) as (db, _):
             db.execute("DELETE FROM read_slots WHERE ticket = ?", (self.key,))
 
     def stats(self):
@@ -289,9 +282,9 @@ async def _admit(request, lane, limit, start):
             waiting = _waiters.setdefault(local_key, set())
             waiting.add(wake)
             try:
-                await asyncio.wait_for(wake.wait(), 0.06)
-            except asyncio.TimeoutError:
-                pass
+                # Other processes cannot signal this event. Poll their releases too.
+                with suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(wake.wait(), 0.06)
             finally:
                 waiting.discard(wake)
                 if not waiting:
@@ -342,11 +335,11 @@ def _team_lanes(connection):
 
 def team_capacity(connection):
     (actor, quota), (lane, limit) = _team_lanes(connection)
-    with _locked(lane) as (db, _):
+    with locked_lane(lane) as (db, _):
         rows = db.execute(
             "SELECT started FROM read_slots WHERE lane=?", (lane,)
         ).fetchall()
-    with _locked(actor) as (db, _):
+    with locked_lane(actor) as (db, _):
         mine = db.execute(
             "SELECT started FROM read_slots WHERE lane=?", (actor,)
         ).fetchall()

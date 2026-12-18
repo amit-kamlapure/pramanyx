@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import tempfile
+from contextlib import suppress
 
 from pramanyx.db.paths import state_dir
 
@@ -56,9 +57,8 @@ def bind():
             tmp.write(digest.encode())
             tmp.flush()
             os.fsync(tmp.fileno())
-            try:
+            # A concurrent startup may register first. Always verify the winning marker.
+            with suppress(FileExistsError):
                 os.link(tmp.name, marker)
-            except FileExistsError:
-                pass
-    if marker.read_text() != digest:
+    if marker.is_symlink() or marker.read_text() != digest:
         raise RuntimeError("Volume registration conflict.")

@@ -6,6 +6,7 @@ authority at execution, then again before publishing or replaying its value.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sqlite3
@@ -159,6 +160,7 @@ def plans(auth, wanted=None):
             if not result_replay_allowed(connection, plan.sql, auth["tenancy"]):
                 continue
         except (ValueError, sqlglot.errors.SqlglotError):
+            logging.getLogger(__name__).debug("Skipping metric that failed plan validation")
             continue
         choices[binding["id"]] = plan
     return choices
@@ -172,10 +174,10 @@ def require_plan(auth, identifier):
 
 
 def _sqlite_path(connection):
-    from pramanyx.connectors.file.sqlite import _dsn_to_path
+    from pramanyx.connectors.file.sqlite import dsn_to_path
 
     kind, dsn = get_dsn(connection)
-    path = _dsn_to_path(dsn)
+    path = dsn_to_path(dsn)
     # The connector builds a file: URI. Reject URI delimiters and escapes
     # before opening so they cannot change either the filename or mode=ro.
     if kind != "sqlite" or path == ":memory:" or any(c in path for c in "?#%\x00"):

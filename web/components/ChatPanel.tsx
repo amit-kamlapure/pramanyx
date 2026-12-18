@@ -364,7 +364,7 @@ function InputBox({ textareaRef, quickNext, multiline, input, setInput, streamin
             for the rest of the conversation with nothing on screen saying so). */}
         {plain && !sheet && !agentId && !subject && !attachedFile && (draftRoute.route === "teams" ||
           (!quickNext && mode !== DEEP_ANALYSIS_MODE && draftRoute.route === "candidate")) ? (
-          <span className="aug-fs-xs" style={{color:"var(--t2)"}} title="The model receives your question and approved metric names. Use /agent for a single investigation.">
+          <span className="aug-fs-xs" style={{color:"var(--t2)"}} title="The model receives your question and approved metric names. Use /agent to run a deep analysis with one agent.">
             {draftRoute.explicit ? "Team" : "May use a team"} · up to 7 calls
           </span>
         ) : plain ? (mode === DEEP_ANALYSIS_MODE ? (
@@ -1206,13 +1206,13 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
 
   const sendQuestion = useCallback((question: string, m: RouteMode = "investigate", opts: AskOpts = {}, interactive = false) => {
     const choice = interactive && isPlainSend(opts) ? workRoute(question, !!priorReview) : null;
-    const automatic = inPanel && m !== "investigate" && !quickOnce.current && !opts.depth && !agentId && !subject && !sheetHere;
+    const automatic = inPanel && m !== DEEP_ANALYSIS_MODE && !quickOnce.current && !opts.depth && !agentId && !subject && !sheetHere;
     const workMode = choice?.route === "teams" ? "teams" : automatic && choice?.route === "candidate" ? "candidate" : undefined;
     if (choice?.explicit && choice.question) question = choice.question;
     if (choice?.route === "quick") { m = "ask"; quickOnce.current = true; }
-    if (choice?.route === "agent" || (automatic && choice?.route === "investigate")) m = "investigate";
+    if (choice?.route === "agent" || (automatic && choice?.route === DEEP_ANALYSIS_MODE)) m = DEEP_ANALYSIS_MODE;
     if (workMode) m = "auto";
-    const agentMode = choice && m === "investigate" && !agentId && !subject && !sheetHere ? "agent" : undefined;
+    const agentMode = choice && m === DEEP_ANALYSIS_MODE && !agentId && !subject && !sheetHere ? "agent" : undefined;
     // An interrupt — the user sent this while a turn was still streaming. The SDK
     // abort settles the outgoing turn with whatever it produced (the projection
     // reads a non-streaming message as done), and the new send is its own turn.
@@ -1449,14 +1449,14 @@ export function ChatPanel({ connectionId, canvasId, quickReads, restoreSessionId
     if (!harness) return undefined;
     const commands: Offer[] = [
       { value: "quick", label: "/quick", hint: "answer quickly" },
-      { value: "agent", label: "/agent", hint: "investigate in depth" },
+      { value: "agent", label: "/agent", hint: "run a deep analysis" },
       { value: "teams", label: "/teams", hint: "check independent measures" },
       ...(onNew ? [{ value: "new", label: "/new", hint: "a new conversation" }] : []),
       { value: "clear", label: "/clear", hint: "clear this conversation" },
     ];
     const onCommand = (value: string) => {
       if (value === "quick") { setMode("ask"); quickOnce.current = true; }
-      else if (value === "agent") { quickOnce.current = false; setMode("investigate"); }
+      else if (value === "agent") { quickOnce.current = false; setMode(DEEP_ANALYSIS_MODE); }
       else if (value === "teams") { quickOnce.current = false; setMode("ask"); setInput("/teams "); requestAnimationFrame(() => textareaRef.current?.setSelectionRange(7,7)); }
       else if (value === "new") onNew?.();
       else if (value === "clear") clear();

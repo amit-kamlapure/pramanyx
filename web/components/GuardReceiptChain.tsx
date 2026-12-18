@@ -31,6 +31,8 @@ import type { GuardReceipt } from "@/lib/chatTurn";
  *  other Python doors, and `tests/unit/test_guard_receipt_vocabulary.py` holds the two equal. */
 const GUARD_LABEL: Record<string, string> = {
   canvas_scope: "Canvas scope",
+  agent_scope: "Measure excluded by the agent's instructions",
+  approved_measures: "Answer unavailable from approved metrics",
   semantic_plan: "Metric execution plan",
   fanout_defan: "Join over-count prevented",
   preflight_repair: "SQL repaired before execution",

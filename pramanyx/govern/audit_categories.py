@@ -155,6 +155,7 @@ KIND_CATEGORY: dict[str, str] = {
     "method.registered": "governance_change",
     # 2026-11-15 — a people-directory import moves group memberships, and so who may read what (`rbac/directory.py`).
     "directory.imported": "governance_change",
+    "directory.scim": "governance_change",
 }
 
 #: The non-Ledger sink: the append-only `audit_log` table is entirely data access.
@@ -643,6 +644,7 @@ _SINKS: list[tuple[str, Callable[..., list[AuditEvent]]]] = [
     ("data_access", lambda n, **w: _from_ledger("thing.used", n, **w)),
     ("data_access", lambda n, **w: _from_ledger("email.sent", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("directory.imported", n, **w)),
+    ("governance_change", lambda n, **w: _from_ledger("directory.scim", n, **w)),
     ("action_decision", lambda n, **w: _from_ledger("action.approval", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("connection.prerequisite_enabled", n, **w)),
     ("action_decision", lambda n, **w: _from_ledger("action.autonomous", n, **w)),

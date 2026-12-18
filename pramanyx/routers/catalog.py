@@ -339,7 +339,7 @@ def get_table_history(conn_id: str, table: str):
     return history(conn_id, table)
 
 
-def _reader_schemas(conn_id: str, schemas: list[dict]) -> list[dict]:
+def reader_schemas(conn_id: str, schemas: list[dict]) -> list[dict]:
     """Withhold whole-table estimates after each shared read, including the last-good fallback."""
     if not schemas:
         return schemas
@@ -432,7 +432,7 @@ async def get_catalog_tree(workspace_id: str | None = None):
                 "name": conn_info["name"],
                 "conn_type": conn_info.get("conn_type", ""),
                 "builtin": conn_info.get("builtin", False),
-                "schemas": _reader_schemas(cid, schemas),
+                "schemas": reader_schemas(cid, schemas),
                 "read": state,
                 "read_at": _stamp(read_at) if read_at else "",
             })

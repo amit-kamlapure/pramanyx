@@ -61,7 +61,7 @@ def binding(conn_id):
 def catalog_sql(conn_id):
     catalog, schema = binding(conn_id)
     return f"""SELECT c.table_schema, c.table_name, c.column_name, c.data_type
-        FROM information_schema.columns c JOIN information_schema.tables t
+        FROM INFORMATION_SCHEMA.COLUMNS c JOIN INFORMATION_SCHEMA.TABLES t
         ON t.table_catalog=c.table_catalog AND t.table_schema=c.table_schema AND t.table_name=c.table_name
         WHERE c.table_catalog='{catalog}' AND c.table_schema='{schema}' AND t.table_type='BASE TABLE'
         ORDER BY c.table_name, c.ordinal_position LIMIT 20001"""

@@ -22,7 +22,7 @@ from pramanyx.evals import store
 from pramanyx.evals.evaluator import EvalObservation
 from pramanyx.evals.kinds import tokens_of
 from pramanyx.evals.perturb import DEFAULT_PERTURBATIONS
-from pramanyx.evals.runner import _run_config
+from pramanyx.evals.runner import run_config
 from pramanyx.evals.targets import observe
 
 MAX_ANSWERS = 20
@@ -154,8 +154,8 @@ def _sample(obs):
 def _values(obs):
     # Use the golden scorer's numeric and temporal normalization, without its
     # 50-row cap or subset tolerance. Preserve row multiplicity and NULLs.
-    from pramanyx.custom_agents.quality import _normalize
-    return sorted(tuple((v is None, cell) for v, cell in zip(row, _normalize([row])[0], strict=True))
+    from pramanyx.custom_agents.quality import normalize_rows
+    return sorted(tuple((v is None, cell) for v, cell in zip(row, normalize_rows([row])[0], strict=True))
                   for row in obs.rows)
 
 
@@ -226,7 +226,7 @@ def _attempt(conn, agent, case, text, expected, *, allow_sql=None, allow_result=
 
 
 def stream(conn, agent, groups, total, iterations):
-    config = _run_config()
+    config = run_config()
     yield dict(event="start", id=uuid.uuid4().hex, at=datetime.now(timezone.utc).isoformat(), connection=conn,
                agent=agent.name if agent else "Quick answer", agent_id=agent.id if agent else "",
                revision=agent.config_rev if agent else "", cases=[info for _, info in groups],

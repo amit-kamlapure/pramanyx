@@ -170,10 +170,10 @@ def _owner(request: Request, conn_id: str) -> str:
     # delegated request schedule work later under the operator's authority.
     if is_agent_request(request) or headers_present(request):
         raise HTTPException(403, "Pipelines require a personal session.")
-    return _scope(conn_id, get_principal(request))
+    return pipeline_scope(conn_id, get_principal(request))
 
 
-def _scope(conn_id, principal):
+def pipeline_scope(conn_id, principal):
     from pramanyx.kernel.registries import object_policies
 
     if (require_identity_enabled() != (principal is not None) or not current_actor()
@@ -238,8 +238,8 @@ def _catalog(db, conn_id, *, all_tables=False):
     # Only this fixed catalog query is internal. The pipeline reads below are governed.
     pinned = get_meta(conn_id).get("schema_name")
     sql = """SELECT c.table_schema, c.table_name, c.column_name, c.data_type
-             FROM information_schema.columns c
-             JOIN information_schema.tables t
+             FROM INFORMATION_SCHEMA.COLUMNS c
+             JOIN INFORMATION_SCHEMA.TABLES t
                ON t.table_catalog = c.table_catalog AND t.table_schema = c.table_schema
               AND t.table_name = c.table_name
              WHERE c.table_catalog = current_database() AND t.table_type = 'BASE TABLE'
@@ -305,7 +305,7 @@ def lake_tables(conn_id: str, request: Request, owner: str = Depends(_owner)):
     catalog, _ = lakehouse.binding(conn_id)
     with _source(conn_id) as db:
         tables = _catalog(db, conn_id, all_tables=True)
-    if _scope(conn_id, get_principal(request)) != owner:
+    if pipeline_scope(conn_id, get_principal(request)) != owner:
         raise HTTPException(403, "Source access changed.")
     return [dict(table=t["table"], columns=list(t["types"]), catalog=catalog) for t in tables]
 
@@ -334,7 +334,7 @@ def lake_query(conn_id: str, request: Request, body: lakehouse.LakeQuery, owner:
         raise
     except Exception:
         raise HTTPException(503, "Trino read unavailable. Check the driver, connection and timeout.") from None
-    if _scope(conn_id, get_principal(request)) != owner or not _visible(conn_id, item):
+    if pipeline_scope(conn_id, get_principal(request)) != owner or not _visible(conn_id, item):
         raise HTTPException(403, "Source access changed. No rows shown.")
     return dict(catalog=catalog, table=body.table, format=body.format, sql=sql,
                 columns=result.columns, rows=result.rows[:body.limit], limited=len(result.rows) > body.limit,
@@ -431,7 +431,7 @@ def create(conn_id: str, body: PipelineDefinition, owner: str = Depends(_owner))
         return dict(state, automation=runner.status(db, owner, identifier))
 
 
-def _load(db, owner, conn_id, identifier):
+def load_pipeline(db, owner, conn_id, identifier):
     row = db.execute("SELECT state FROM incremental_state WHERE owner=? AND id=?", (owner, identifier)).fetchone()
     state = json.loads(row[0]) if row else None
     if not state or not _visible(conn_id, state):
@@ -442,7 +442,7 @@ def _load(db, owner, conn_id, identifier):
 @router.get("/{identifier}", operation_id="get_pipeline", response_model=PipelineDetail)
 def inspect(conn_id: str, identifier: str, through: int | None = None, owner: str = Depends(_owner)):
     with _store() as db:
-        state = _load(db, owner, conn_id, identifier)
+        state = load_pipeline(db, owner, conn_id, identifier)
         end = state["revision"] if through is None else min(state["revision"], through)
         rows = db.execute("""SELECT receipt FROM incremental_attempts WHERE owner=? AND id=? AND revision<=?
                              ORDER BY revision DESC LIMIT 10""", (owner, identifier, end)).fetchall()
@@ -454,7 +454,7 @@ def inspect(conn_id: str, identifier: str, through: int | None = None, owner: st
 def output(conn_id: str, identifier: str, revision: int, owner: str = Depends(_owner)):
     """Exact key, value and running total. CDC adds the entity key and applied action."""
     with _store() as db:
-        _load(db, owner, conn_id, identifier)
+        load_pipeline(db, owner, conn_id, identifier)
         row = db.execute("SELECT output FROM incremental_attempts WHERE owner=? AND id=? AND revision=?",
                          (owner, identifier, revision)).fetchone()
         if not row:
@@ -467,7 +467,7 @@ def output(conn_id: str, identifier: str, revision: int, owner: str = Depends(_o
 def values(conn_id: str, identifier: str, revision: int, after: str | None = None, owner: str = Depends(_owner)):
     """Page the committed current state under the same policy and revision as the total."""
     with _store() as db:
-        state = _load(db, owner, conn_id, identifier)
+        state = load_pipeline(db, owner, conn_id, identifier)
         if state["revision"] != revision:
             raise HTTPException(409, _STALE)
         if state.get("mode") not in ("sqlserver", "snapshot", "log"):
@@ -475,7 +475,7 @@ def values(conn_id: str, identifier: str, revision: int, after: str | None = Non
         rows = db.execute("""SELECT entity,amount FROM incremental_values
                              WHERE owner=? AND id=? AND entity>? ORDER BY entity LIMIT 101""",
                           (owner, identifier, after or "")).fetchall()
-        if _load(db, owner, conn_id, identifier)["revision"] != revision:
+        if load_pipeline(db, owner, conn_id, identifier)["revision"] != revision:
             raise HTTPException(409, _STALE)
         return [(r[0], r[1]) for r in rows]
 
@@ -581,7 +581,7 @@ def start(conn_id: str, identifier: str, body: PipelineStart, owner: str = Depen
         if not acquired:
             raise HTTPException(409, "A batch is already in progress. Refresh before starting.")
         with _store() as db:
-            state = _load(db, owner, conn_id, identifier)
+            state = load_pipeline(db, owner, conn_id, identifier)
             control = runner.status(db, owner, identifier)
         if state["revision"] != body.revision or control["generation"] != body.generation or control["enabled"]:
             raise HTTPException(409, _STALE)
@@ -608,7 +608,7 @@ def pause(conn_id: str, identifier: str, body: PipelinePause, owner: str = Depen
     # Cancel durable intent immediately. The generation fences a concurrent read,
     # so nothing can publish after pause has returned successfully.
     with _store() as db:
-        _load(db, owner, conn_id, identifier)
+        load_pipeline(db, owner, conn_id, identifier)
         changed = db.execute("""UPDATE incremental_clock SET due=NULL, generation=generation+1, tries=0
                                 WHERE owner=? AND id=? AND generation=? AND due IS NOT NULL""",
                              (owner, identifier, body.generation))
@@ -629,15 +629,15 @@ def step(request: Request, conn_id: str, identifier: str, body: PipelineBatch, o
         if not acquired:
             raise HTTPException(409, "A batch is already in progress. Refresh before retrying.")
         with _store() as db:
-            state = _load(db, owner, conn_id, identifier)
+            state = load_pipeline(db, owner, conn_id, identifier)
             if runner.status(db, owner, identifier)["enabled"]:
                 raise HTTPException(409, "Pause automation before running a manual batch.")
         if state["revision"] != body.revision:
             raise HTTPException(409, _STALE)
-        return _execute(conn_id, owner, state, body, get_principal(request))
+        return execute_batch(conn_id, owner, state, body, get_principal(request))
 
 
-def _execute(conn_id, owner, state, body, principal, *, generation=None, interval=None,
+def execute_batch(conn_id, owner, state, body, principal, *, generation=None, interval=None,
              authority=None, claim=None, attempt=1, retries=0):
     identifier = state["id"]
     rows, error, retry_in = [], "", None
@@ -664,7 +664,7 @@ def _execute(conn_id, owner, state, body, principal, *, generation=None, interva
             logger.exception("Incremental read failed for %s", identifier)
             error = "Could not read the source. Check the connection and retry from the saved checkpoint."
 
-    if _scope(conn_id, principal) != owner or not _visible(conn_id, state):
+    if pipeline_scope(conn_id, principal) != owner or not _visible(conn_id, state):
         raise HTTPException(403, "Source access changed. No rows were committed.")
     if generation is not None and runner.authority(conn_id) != authority:
         raise HTTPException(403, "The operator's permissions changed during the read.")

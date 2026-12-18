@@ -21,7 +21,7 @@ import { deckOf } from "./deck.js";
 import { driveFilesOf } from "./drive.js";
 import { ABOUT_TO, DOES, PREFIX, STAGED, saidOf, stagedOf, turnedDown } from "./steps.js";
 import { labelOf, numericColumns } from "./chart";
-import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebButton, WebFigure, readEnvelope } from "./web.js";
+import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebButton, WebFigure, WebTable, readEnvelope } from "./web.js";
 import { follow, isDeepRecord, reportFacts, reportOf, runningStages } from "./report.js";
 import { envelopeOf, partsOf, sectionsOf } from "./envelope.js";
 import { connectionOf } from "./connection.js";
@@ -2539,12 +2539,9 @@ const MetricCard = inTail(ToolStep, function MetricEvidence(props) {
     scalar ? h(MetricValue, { place: props.place, value: metric.value, unit: metric.unit, label: plan.label || metric.name })
       : h("strong", null, plan.label || metric.name),
     metricScope(plan.cut) ? h("small", null, metricScope(plan.cut)) : null,
-    !scalar && h("div", { style: { overflow: "auto", maxWidth: "100%", width: "100%", maxHeight: 260 } },
-        h("table", null,
-          h("thead", null, h("tr", null, ...(metric.columns || []).map((c,i) => h("th", { key: i }, String(c))))),
-          h("tbody", null, ...rows.slice(0, 25).map((r,i) => h("tr", { key: i },
-            ...r.map((v,j) => h("td", { key: j, style: { paddingInlineEnd: 12 } }, String(v ?? "—"))))))),
-        rows.length > 25 ? "First 25 of " + rows.length + " rows" : !rows.length ? "No rows" : null),
+    !scalar && h("div", { style: { minWidth: 0, width: "100%" } },
+      rows.length ? h(WebTable, { columns: metric.columns || [], rows, units: unitsOf(metric),
+        connection: plan.connection_id, maxHeight: 260 }) : "No rows"),
     metric.coverage_note ? h("small", { role: "note" }, metric.coverage_note) : null);
 });
 

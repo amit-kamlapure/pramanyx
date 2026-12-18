@@ -14,7 +14,7 @@ from pramanyx.semantic.execution_plan import definition_digest
 from pramanyx.semantic.metrics import list_metrics
 
 
-def _choices(canvas):
+def canvas_metric_choices(canvas):
     if len(canvas.scopes) != 1:
         return
     source = canvas.scopes[0]
@@ -71,11 +71,11 @@ def _choices(canvas):
 
 
 def choices(canvas):
-    return [item for item, _, _ in _choices(canvas)]
+    return [item for item, _, _ in canvas_metric_choices(canvas)]
 
 
 def read(canvas, choice_id):
-    for item, scope, definition in _choices(canvas):
+    for item, scope, definition in canvas_metric_choices(canvas):
         if item["id"] == choice_id:
             with held_to(scope.held()):
                 if item["kind"] == "rule":

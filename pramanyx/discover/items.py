@@ -250,7 +250,7 @@ def tables(scope: Scope) -> Found:
     the spreadsheets themselves, listed by their own kind under their own sharing — never again here, where a sheet
     not shared with the person would be listed as a table (seen live, 2026-11-23)."""
     from pramanyx.govern.certification import of_prefix
-    from pramanyx.routers.catalog import _reader_schemas
+    from pramanyx.routers.catalog import reader_schemas
     from pramanyx.semantic.metric_coverage import tables_of
     from pramanyx.sheets.model import SHEETS_CONNECTION
     found = Found()
@@ -264,7 +264,7 @@ def tables(scope: Scope) -> Found:
         placed, _metrics, _schema = _coverage_placements(scope, conn)
         schema = _declared_schema(conn)
         # Apply the Catalog's current row policies before counts reach search or its deduplication key.
-        visible = _reader_schemas(conn, [{"name": schema, "tables": [
+        visible = reader_schemas(conn, [{"name": schema, "tables": [
             {"name": t.name, "row_count": t.rows} for t in facts]}])[0]["tables"]
         marks = of_prefix(f"table:{conn}.")
         for t, row in zip(facts, visible):

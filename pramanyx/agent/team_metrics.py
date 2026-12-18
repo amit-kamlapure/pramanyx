@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import sys
@@ -273,6 +274,7 @@ def _choices(connection: str, selected: str | None = None) -> Iterator[_Choice]:
         try:
             schema = scheduled_dataset(schema)
         except ValueError:
+            logging.getLogger(__name__).debug("Skipping metric outside the schedulable datasets")
             continue
         graph, fields, dependencies, entities = None, [], {}, []
         dimensions = []
@@ -301,6 +303,7 @@ def _choices(connection: str, selected: str | None = None) -> Iterator[_Choice]:
                     if not measure_refs(m.measure)
                 ]
             except engine.NotCompiled:
+                logging.getLogger(__name__).debug("Skipping metric without a compiled entity")
                 continue
             if not entities or any(outside(e) for e in entities):
                 continue

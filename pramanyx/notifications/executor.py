@@ -75,7 +75,7 @@ def _retry_after(resp, attempt: int) -> float:
 
 def _post(url: str, headers: dict, payload: dict,
           timeout: int = _TIMEOUT_S) -> tuple[int, str, bool, str]:
-    """POST through the outbound seam (VA-9a), retrying per :func:`_post_attempts`.
+    """POST through the outbound seam (VA-9a), retrying per :func:`post_attempts`.
 
     ONE span per logical send, with every retry inside it, and the cap checked once
     before the first attempt. A span per attempt would make a rate-limited delivery look
@@ -85,7 +85,7 @@ def _post(url: str, headers: dict, payload: dict,
     from pramanyx.govern.outbound import OutboundBlocked, external_call
     try:
         with external_call("webhook", "post", attributes={"attempts_max": _MAX_ATTEMPTS}):
-            return _post_attempts(url, headers, payload, timeout)
+            return post_attempts(url, headers, payload, timeout)
     except OutboundBlocked as blocked:
         # Nothing left the machine, so this is NOT uncertain — a retry once the window
         # rolls over is legitimate, and marking it uncertain would suppress a send that
@@ -93,7 +93,7 @@ def _post(url: str, headers: dict, payload: dict,
         return 0, f"blocked by a usage cap: {blocked.reason}", False, ""
 
 
-def _post_attempts(url: str, headers: dict, payload: dict,
+def post_attempts(url: str, headers: dict, payload: dict,
                    timeout: int = _TIMEOUT_S) -> tuple[int, str, bool, str]:
     """POST with a retry policy that matches what each failure MEANS.
 

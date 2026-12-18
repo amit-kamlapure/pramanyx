@@ -21,7 +21,7 @@ from cryptography.fernet import Fernet, InvalidToken
 _PREFIX = "enc:v1:"
 
 
-def _fernet(*, inference_file: bool = False) -> Fernet:
+def vault_cipher(*, inference_file: bool = False) -> Fernet:
     # A local operator can reuse their existing inference file in a separate
     # workspace without using the model vault key for the workspace's data.
     if inference_file and os.getenv("PRAMANYX_INFERENCE_SECRET_KEY"):
@@ -47,7 +47,7 @@ def encrypt_secret(plain: str | None, *, inference_file: bool = False) -> str | 
     unchanged, so re-saving a record never double-encrypts)."""
     if not plain or is_encrypted(plain):
         return plain
-    return _PREFIX + _fernet(inference_file=inference_file).encrypt(plain.encode()).decode()
+    return _PREFIX + vault_cipher(inference_file=inference_file).encrypt(plain.encode()).decode()
 
 
 #: Stored secrets this process could not decrypt — the deployment's key (`PRAMANYX_SECRET_KEY`, or
@@ -71,7 +71,7 @@ def decrypt_secret(value: str | None, *, inference_file: bool = False) -> str | 
     if not is_encrypted(value):
         return value
     try:
-        return _fernet(inference_file=inference_file).decrypt(value[len(_PREFIX):].encode()).decode()
+        return vault_cipher(inference_file=inference_file).decrypt(value[len(_PREFIX):].encode()).decode()
     except InvalidToken:
         _note_unreadable()
         return ""
@@ -83,7 +83,7 @@ def readable(value: object, *, inference_file: bool = False) -> bool:
     if not is_encrypted(value):
         return True
     try:
-        _fernet(inference_file=inference_file).decrypt(str(value)[len(_PREFIX):].encode())
+        vault_cipher(inference_file=inference_file).decrypt(str(value)[len(_PREFIX):].encode())
     except InvalidToken:
         return False
     return True

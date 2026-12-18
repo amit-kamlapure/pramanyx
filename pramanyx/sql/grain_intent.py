@@ -109,7 +109,8 @@ _DIM_TAIL = r"(?=[?.,;]|\s+(?:for|in|on|over|during|since|where|with|ranked|sort
 # there in each order status?" was answered with a row per order, and the check stood down on its "each")
 # A sorting instruction is not a second grouping dimension. Preserve match
 # offsets so the result guard can still inspect words outside the phrase.
-_SORT_BY = re.compile(r"\b(?:sort|(?<!per )order|rank)(?:ed|ing)?\s+by\b", re.I)
+# In "for each order by status", order is the entity and "by" introduces the breakdown.
+_SORT_BY = re.compile(r"\b(?:sort|(?<!\bper )(?<!\beach )(?<!\bevery )order|rank)(?:ed|ing)?\s+by\b", re.I)
 _PLAIN_BY = re.compile(r"\bby\s+([a-z][a-z _]*?)" + _DIM_TAIL, re.I)
 
 

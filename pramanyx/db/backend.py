@@ -376,6 +376,16 @@ def check_wal_drift() -> list:
     return newly
 
 
+def connect_state_store(filename: str, *, row_factory: bool = False):
+    """Open a file under state_dir(), preserving its shipped path for Postgres schema selection."""
+    from pramanyx.db.paths import state_dir
+
+    root = state_dir()
+    default = default_for_path(root)
+    return connect_store(root / filename, default / filename if default is not None else None,
+                         row_factory=row_factory)
+
+
 def connect_store(
     path: Union[str, Path],
     default: Union[str, Path, None] = None,

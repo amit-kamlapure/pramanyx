@@ -1556,7 +1556,7 @@ class Ledger:
         if since_seq is not None:
             q += " AND seq>?"; args.append(since_seq)
         # Tail the next page after a cursor, even if several pages arrived
-        # while disconnected. Keep newest-first order within each page.
+        # while disconnected. Return each page newest first.
         q += " ORDER BY seq ASC LIMIT ?" if oldest_page else " ORDER BY seq DESC LIMIT ?"
         args.append(int(limit))
         with self._lock:

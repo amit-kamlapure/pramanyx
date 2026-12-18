@@ -552,7 +552,7 @@ def verify_rehearsal(page, url, screenshots, northwind):
 
 
 def verify_agent_scope(page, url, screenshots, northwind):
-    """An explicit exclusion applies inside the demo persona only."""
+    """An explicit exclusion applies only to the demo agent."""
     page.goto(url.rstrip("/") + "/?" + urlencode({"tab": "agentic-ops", "layer": "agents", "conn": northwind}))
     page.get_by_text("Northwind sales analyst", exact=True).first.click()
     page.get_by_role("button", name="Chat", exact=True).click()

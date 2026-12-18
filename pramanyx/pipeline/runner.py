@@ -12,11 +12,10 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager, closing, contextmanager
-from pathlib import Path
 
 from fastapi import HTTPException
 
-from pramanyx.db.backend import connect_store, is_postgres
+from pramanyx.db.backend import connect_state_store, is_postgres
 from pramanyx.db.paths import state_dir
 from pramanyx.kernel.job_auth import job_auth_context
 from pramanyx.org.context import (
@@ -37,8 +36,8 @@ def retry_delay(attempt):
     return 5 * 2 ** (attempt - 1)
 
 
-def _connect():
-    return connect_store(state_dir() / _STORE, default=Path("data") / _STORE)
+def _connect(*, row_factory=False):
+    return connect_state_store(_STORE, row_factory=row_factory)
 
 
 @contextmanager
@@ -70,8 +69,7 @@ def exclusive(owner, identifier):
     if is_postgres():
         # The pool keys by (schema, row_factory). Reserve the other connection
         # for this lock or the first nested store() rolls its transaction back.
-        with closing(connect_store(state_dir() / _STORE, default=Path("data") / _STORE,
-                                   row_factory=True)) as db, db:
+        with closing(_connect(row_factory=True)) as db, db:
             lock = int(key[:15], 16)
             yield bool(db.execute("SELECT pg_try_advisory_xact_lock(?)", (lock,)).fetchone()[0])
     else:
@@ -154,7 +152,7 @@ def _acting(auth):
 
 
 def _dispatch(owner, identifier, generation):
-    from pramanyx.pipeline.incremental import PipelineBatch, _execute, _load, _scope
+    from pramanyx.pipeline.incremental import PipelineBatch, execute_batch, load_pipeline, pipeline_scope
 
     with exclusive(owner, identifier) as acquired:
         if not acquired:
@@ -187,12 +185,12 @@ def _dispatch(owner, identifier, generation):
             auth = settings["auth"]
             conn_id = auth["conn_id"]
             with _acting(auth) as principal:
-                if _scope(conn_id, principal) != owner:
+                if pipeline_scope(conn_id, principal) != owner:
                     raise PermissionError("Source or policy changed")
                 with store() as db:
-                    state = _load(db, owner, conn_id, identifier)
+                    state = load_pipeline(db, owner, conn_id, identifier)
                 batch = PipelineBatch(revision=state["revision"], size=settings["size"], ceiling=settings["ceiling"])
-                _execute(conn_id, owner, state, batch, principal, generation=generation,
+                execute_batch(conn_id, owner, state, batch, principal, generation=generation,
                          interval=settings.get("poll_seconds") or settings["minutes"] * 60,
                          authority=auth, claim=deadline, attempt=tries + 1, retries=retries)
         except (HTTPException, PermissionError, ValueError):

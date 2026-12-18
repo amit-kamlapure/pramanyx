@@ -228,11 +228,11 @@ class EmbeddedWorkers:
 @asynccontextmanager
 async def lifespan(app):
     pool = EmbeddedWorkers()
-    app.state.metric_workers = pool
     try:
         if not os.getenv("VERCEL") and not _schedulers_disabled():
             pool.start()
-        yield
+        # ASGI copies this lifespan's state into its own requests. Overlapping
+        # clients of the same app must never replace or close each other's pool.
+        yield {"metric_workers": pool}
     finally:
         await asyncio.to_thread(pool.close)
-        del app.state.metric_workers

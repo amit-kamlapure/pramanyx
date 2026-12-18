@@ -9,11 +9,11 @@ from pramanyx.cloud import archive, releases
 from pramanyx.cloud.boundary import hosted
 from pramanyx.db import recovery
 from pramanyx.db.backend import is_postgres
-from pramanyx.routers.admin import _deployment_admin
+from pramanyx.routers.admin import require_deployment_admin
 from pramanyx.security.authz import require_identity_enabled
 from pramanyx.sql.lineage import column_lineage, sqlglot_dialect
 
-router = APIRouter(prefix="/cloud", dependencies=[Depends(_deployment_admin)])
+router = APIRouter(prefix="/cloud", dependencies=[Depends(require_deployment_admin)])
 
 
 @router.get("/status")

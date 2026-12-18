@@ -27,7 +27,7 @@ def _deliver():
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from threading import Thread
 
-    from pramanyx.notifications.executor import _post_attempts
+    from pramanyx.notifications.executor import post_attempts
 
     attempts = []
     unacknowledged = []
@@ -64,10 +64,10 @@ def _deliver():
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}"
-            status, _, uncertain, _ = _post_attempts(url + "/probe", {}, _PAYLOAD, timeout=2)
+            status, _, uncertain, _ = post_attempts(url + "/probe", {}, _PAYLOAD, timeout=2)
             if status != 204 or uncertain or attempts != [429, 204]:
                 return False
-            _, _, held, _ = _post_attempts(url + "/disconnect", {}, _PAYLOAD, timeout=2)
+            _, _, held, _ = post_attempts(url + "/disconnect", {}, _PAYLOAD, timeout=2)
             return held and len(unacknowledged) == 1
         finally:
             server.shutdown()

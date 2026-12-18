@@ -190,6 +190,10 @@ def test_every_door_that_addresses_an_investigation_depends_on_the_investigation
 
 
 def test_another_org_naming_its_connection_in_a_body_is_refused_on_every_door(client, monkeypatch, orgA):
+    # Even a deployment admin must be refused another tenant's connection.
+    # Exercise the body guard after the shared-integration check.
+    from pramanyx.org import context
+    monkeypatch.setattr(context, "DEFAULT_ORG_ID", INTRUDER["X-Pramanyx-Org"])
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     answered = {}
     for route, named in _body_doors():
