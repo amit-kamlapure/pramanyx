@@ -1,0 +1,53 @@
+/* Use the composer's actual height, including the disclosure and command list.
+   The transcript scrolls in the remaining space at every breakpoint. */
+.column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.column > :first-child {
+  height: auto;
+  min-height: 0;
+  scroll-padding-bottom: 44px;
+}
+
+/* Remove the desktop float's trailing spacer and gradient. */
+.column > :first-child > :first-child > :global(.max-md\:hidden):last-child,
+.column > :first-child + div:not(:last-child) {
+  display: none;
+}
+
+.column > :last-child {
+  position: relative;
+  bottom: auto;
+  background: var(--bg-3);
+  padding-block: 8px;
+}
+
+.column section[aria-label="Quick answers"] {
+  max-height: min(28dvh, 240px);
+  overflow-y: auto;
+  background: var(--bg-3);
+  color: var(--t1);
+  overflow-wrap: anywhere;
+}
+
+.column section[aria-label="Quick answers"] > :first-child {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-3);
+  padding-block: 3px;
+  flex-wrap: wrap;
+}
+
+.column .toggle {
+  order: -1;
+}
+
+.column section:has(> div > .toggle) > div:first-child > h3,
+.column section:has(> div > .toggle[aria-expanded="false"]) > :not(:first-child),
+.column section:has(> div > .toggle[aria-expanded="false"]) > div:first-child > :not(.toggle) {
+  display: none;
+}

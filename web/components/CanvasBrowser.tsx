@@ -131,7 +131,7 @@ function CanvasCard({ row, onSelect, onDelete }: { row: CanvasRow; onSelect: () 
         flex: 1, color: "var(--t3)", lineHeight: 1.5,
         display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
       }}>
-        {canvas.description || "No description."}
+        {canvas.description}
       </div>
 
       {/* Footer — signal chips: connection · tables · updated */}

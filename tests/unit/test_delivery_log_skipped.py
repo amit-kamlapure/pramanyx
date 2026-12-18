@@ -34,7 +34,7 @@ def recorded(monkeypatch):
     def _no_send(*a, **k):
         raise AssertionError("a disabled trigger must never reach the network")
     monkeypatch.setattr(executor, "_post", _no_send)
-    monkeypatch.setattr(executor, "_post_attempts", _no_send)
+    monkeypatch.setattr(executor, "post_attempts", _no_send)
     return rows
 
 

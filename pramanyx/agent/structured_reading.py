@@ -123,6 +123,14 @@ def read(question: str, connection_id: str, *, schema_scope: Optional[str] = Non
 
 def _metric_reading(question, connection_id, m, *, schema_scope, dialect, clock) -> Optional[Reading]:
     from pramanyx.agent import governed_metric as G
+    # Treat an explicit request for the approved definition as a catalog lookup
+    # only when it consumes the entire label. Never discard a filter or a period.
+    label = (m.label or m.name or "").strip()
+    if label and re.fullmatch(
+        r"(?:show|give me|what is) (?:the )?approved (?:metric )?" + re.escape(label) + r"[?.]?",
+        question.strip(), re.I,
+    ):
+        question = label
     ref = None
     try:
         ref = G.reference(question, connection_id, schema_scope=schema_scope, dialect=dialect, clock=clock, selected=m)
@@ -251,6 +259,18 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
                    else f"Take the {measure['agg']} of {mprop.replace('_', ' ')} over {ent.display_name or ent.id}")]
     steps[:0] = industry.steps()
 
+    # A partial one-measure seed incorrectly anchors the writer on just one
+    # half of a compound request. Let the typed planner choose all measures.
+    if metric is None and re.search(r"\b(?:and|plus|also)\b|,", q, re.I):
+        aggregates = re.findall(
+            r"\b(number of|how many|count|average|avg|mean|sum|minimum|maximum|min|max)\b",
+            q, re.I,
+        )
+        families = {"count" if a in ("number of", "how many", "count") else
+                    "avg" if a in ("average", "mean", "avg") else a for a in map(str.lower, aggregates)}
+        if len(families) > 1:
+            return None
+
     # 2. a segment it names — the ones the compiler accepts: verified on the entity, or derived by a declared rule
     for sname in sorted(_segments(graph, ent), key=len, reverse=True):
         sw = [w for w in words(sname) if all(w not in ph for ph in names[ent.id])]
@@ -315,6 +335,9 @@ def _object_reading(question, connection_id, *, schema_scope, dialect, clock, me
         covered: set[str] = set()
         for *_, path, cov in sorted(cands, key=lambda c: c[:4]):
             if cov <= covered or cov <= set(words(mprop)):
+                continue
+            from pramanyx.sql.grain_intent import extra_group_key
+            if extra_group_key(q, [*query["by"], path]):
                 continue
             query["by"].append(path)
             covered |= cov

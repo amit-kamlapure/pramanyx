@@ -21,13 +21,15 @@ import { deckOf } from "./deck.js";
 import { driveFilesOf } from "./drive.js";
 import { ABOUT_TO, DOES, PREFIX, STAGED, saidOf, stagedOf, turnedDown } from "./steps.js";
 import { labelOf, numericColumns } from "./chart";
-import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebButton, WebFigure, readEnvelope } from "./web.js";
+import { BriefBullets, BriefProse, BriefSection, CautionLine, WebAnswer, WebButton, WebFigure, WebTable, readEnvelope } from "./web.js";
 import { follow, isDeepRecord, reportFacts, reportOf, runningStages } from "./report.js";
 import { envelopeOf, partsOf, sectionsOf } from "./envelope.js";
 import { connectionOf } from "./connection.js";
 import { assumptionWords, figureWords, resultWords, whatIfOf, workedAt } from "./whatif.js";
 import { builtOf, testWords } from "./built.js";
 import { appConversation, sessionOf } from "./handoff.js";
+import { installKnowledgeIntent } from "./knowledge.js";
+import { formatPreciseNumber } from "../../../../web/lib/format";
 import { unstatedFigures } from "../../../../web/lib/statedFigures";
 import { boldable, titleOf as answerTitleOf } from "../../../../web/lib/answerTitle";
 import { WRAP_UP, WRAP_UP_TITLE, WRAPPING_UP } from "../../../../web/lib/wrapUp";
@@ -92,7 +94,7 @@ function inOneShape(answer) {
 function Sql({ answer }) {
   return h("pre", {
     style: { margin: 0, padding: 10, borderRadius: 6, background: code, border: edge, fontSize: 12,
-             overflowX: "auto", whiteSpace: "pre" },
+             maxHeight: "40vh", overflow: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.5 },
   }, answer.sql || "No SQL came back with this answer.");
 }
 
@@ -600,7 +602,7 @@ function DeepReport({ text, asked, place = null, readBack = false }) {
   };
   const label = { ...quiet, fontSize: 12, fontWeight: 600 };
   return h("div", { "data-pramanyx-deep-report": "", style: { display: "flex", flexDirection: "column", gap: 14, margin: "10px 0 6px", fontSize: 14, lineHeight: 1.6 } },
-    h("div", { role: "heading", "aria-level": 3, style: { fontSize: 18, fontWeight: 600, lineHeight: 1.35 } },
+    h("div", { role: "heading", "aria-level": 3, style: replyStyle },
       head ? rich(lead.head || head) : running ? "The deep analysis is still running"
         : handed ? "The same analysis was already under way"
         : stopped ? "The deep analysis stopped before answering" : cut ? "The deep analysis finished" : "The deep analysis found no answer"),
@@ -1137,7 +1139,7 @@ function RunAnswer({ answer, provisional }) {
   const one = (answer.rows ?? []).length === 1;
   const unsaid = one ? unsaidOf(answer, [answer.headline]) : [];
   return h("div", { "data-pramanyx-run-answer": "", style: { display: "flex", flexDirection: "column", gap: 6 } },
-    answer.headline ? h("div", { style: { fontSize: 15, fontWeight: 600, lineHeight: 1.4 } }, answer.headline) : null,
+    answer.headline ? h("div", { style: replyStyle }, answer.headline) : null,
     // the rows as the app draws them, the table a click away under "Source data" (`Figure`)
     one ? (unsaid.length ? h(Figures, { answer, only: unsaid }) : null) : h(Figure, { answer }),
     provisional ? h("div", { style: { ...quiet, fontSize: 12 } }, provisional) : null);
@@ -1201,6 +1203,8 @@ function argsOf(block) {
   return {};
 }
 
+const replyStyle = { fontSize: 14, fontWeight: 400, lineHeight: 1.6, maxWidth: "84ch", overflowWrap: "anywhere" };
+
 const ICONS = {
   // A grid: something was read off the data.
   rows: [["rect", { x: 2, y: 2.5, width: 12, height: 11, rx: 1.5 }], ["path", { d: "M2 6.5h12M6.5 6.5v7" }]],
@@ -1246,6 +1250,9 @@ function AnswerStep(props) {
       h("pre", { style: { margin: 0, fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, resultText(props.block).slice(0, 2000) || "Nothing came back."));
   }
   const { answer } = read;
+  if (answer?.status === "needs_clarification") {
+    return h(Step, { kind: "read", title: answer.clarification?.question || asked, note: "needs clarification" });
+  }
   const env = envelopeOf(answer);
   if (inWordsOnly(answer) && env && (answer.report || rests(env))) {
     // the platform took it to the analyst, or it rests on results it cites: its card is at the end of the turn
@@ -1268,11 +1275,13 @@ function ToolStep(props) {
   const args = argsOf(props.block);
   const done = props.phase === "result";
   const text = done ? resultText(props.block) : "";
-  const failed = Boolean(props.block?.isError);
-  const title = saidOf(props.toolName || "", args, done && !failed);
   const id = thingId(props.toolName || "", args);
   let value = null;
-  if (done && !failed && text) { try { value = JSON.parse(text); } catch { value = null; } }
+  if (done && !props.block?.isError && text) { try { value = JSON.parse(text); } catch { value = null; } }
+  const blocked = props.toolName === PREFIX + "get_metric" && (value?.grouped_error || value?.value_error);
+  const failed = Boolean(props.block?.isError || blocked);
+  const title = blocked ? "Could not verify " + (value.definition?.label || args.name || "the metric")
+    : saidOf(props.toolName || "", args, done && !failed);
   const opens = value !== null && typeof value === "object" && hasPane();
   useEffect(() => { if (opens) rememberThing(id, title, value); }, [opens, id, title, text]);
   if (!done) return h(Step, { kind: "read", busy: true, title });
@@ -1347,7 +1356,14 @@ const STEPS_LOOK = `
   background: transparent;
 }
 /*
- * The agent's own closing reply is always shown, an answer card or not (the owner, 2026-12-10). Until then a turn
+ * A verified comparison is the explanation. A generated close can invent
+ * attribution even after the replay explicitly withheld it.
+ */
+[data-step-process]:has([data-comparison-result]) + [data-chat-flow-kind="assistant-step"],
+[data-chat-flow-kind="assistant-step"][data-repeated-clarification],
+[data-chat-flow-kind="assistant-step"]:has(+ [data-chat-flow-kind="turn-tail"] [data-verified-comparison]) { display: none; }
+/*
+ * In ordinary answers the agent's own closing reply is shown, an answer card or not (the owner, 2026-12-10). Until then a turn
  * with an answer drawn hid the reply as a "closing remark" — and a follow-up whose reply WAS the answer ("Sep, Oct and
  * Nov are not complete … the best complete cohort is August, 20.9%") showed only the card of the one figure it had
  * asked along the way (the deep-analysis audit, 2b). A question worked by helpers keeps its own rule: its output is
@@ -1409,6 +1425,42 @@ a.pramanyx-icon { color: inherit; }
   background: transparent; cursor: pointer; opacity: 0.8;
 }
 .pramanyx-source:hover, .pramanyx-source:focus-visible, .pramanyx-source[aria-expanded="true"] { opacity: 1; background: color-mix(in srgb, currentColor 8%, transparent); }
+.pramanyx-receipt, .pramanyx-difference {
+  --edge: color-mix(in srgb, currentColor 16%, transparent);
+  --subtle: var(--dsw-alias-label-secondary);
+  --action: var(--dsw-alias-link);
+  font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+  min-width: 0; max-width: 100%;
+}
+.pramanyx-receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.pramanyx-receipt small, .pramanyx-difference small { color: var(--subtle); font-size: 13px; }
+.pramanyx-receipt button, .pramanyx-difference button {
+  font: inherit; cursor: pointer; background: transparent; border: 0; border-radius: 6px;
+  padding: 5px 8px; min-height: 32px; text-align: left; color: inherit;
+}
+.pramanyx-receipt button { color: var(--action); font-size: 13px; padding-inline: 4px; }
+.pramanyx-receipt button:hover, .pramanyx-difference button:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.pramanyx-receipt button:focus-visible, .pramanyx-difference :focus-visible { outline: 2px solid var(--action); }
+.pramanyx-difference { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
+.pramanyx-difference header, .pramanyx-difference button, .pramanyx-difference summary {
+  display: flex; align-items: center; gap: 10px; justify-content: space-between;
+}
+.pramanyx-difference header { flex-wrap: wrap; font-weight: 600; }
+.pramanyx-difference header strong { font-size: 15px; }
+.pramanyx-difference button { width: 100%; border-radius: 0; border-bottom: 1px solid var(--edge); min-height: 42px; }
+.pramanyx-difference button small { flex: 0 0 45px; text-align: left; }
+.pramanyx-difference button span { flex: 1; min-width: 0; }
+.pramanyx-difference button strong { max-width: 46%; }
+.pramanyx-difference button::after { content: "›"; color: var(--action); font-size: 18px; }
+.pramanyx-difference summary { cursor: pointer; font-size: 13px; justify-content: flex-start; }
+.pramanyx-difference summary::-webkit-details-marker { display: none; }
+.pramanyx-difference summary::after { content: "⌄"; margin-inline-start: auto; }
+.pramanyx-difference details[open] summary::after { transform: rotate(180deg); }
+.pramanyx-difference details > div { margin-top: 8px; color: var(--subtle); font-size: 13px; }
+.pramanyx-difference [role="note"] { font-size: 13px; border-left: 2px solid var(--subtle); padding-left: 10px; }
+@media (pointer: coarse) { .pramanyx-receipt button, .pramanyx-difference summary { min-height: 44px; } }
 .pramanyx-step-busy {
   flex: none; width: 12px; height: 12px; border-radius: 50%; box-sizing: border-box;
   border: 1.5px solid currentColor; border-right-color: transparent; opacity: 0.7;
@@ -1825,8 +1877,43 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
   // links at its foot.
   const unsaid = figure ? unsaidOf(main, S ? [S.headline, S.body] : [answer.answer, words]) : [];
   const marks = hasPane() && connection;
+  const plan = answer.semantic_plan ?? answer.receipt?.artifact?.payload?.semantic_plan;
+  const scope = plan?.connection_id === connection && plan.dialect !== "sqlite" && plan.schema && plan.schema !== "*"
+    ? `&schema=${encodeURIComponent(plan.schema)}` : "";
   const sheetsRead = (overSheets && sheets ? read : []).map((t) => sheets.get(String(t).split(".").pop().toLowerCase())).filter(Boolean);
-  const receipt = answer.receipt?.artifact?.id || S?.receiptId || "";
+  const receipt = answer.receipt?.artifact?.id || answer.receipt_id || S?.receiptId || "";
+  const [chatEvidence, viewChatEvidence] = useState(false);
+  const original = useRef(null);
+  const citation = useRef(null);
+  const documents = new Map();
+  for (const edge of Array.isArray(answer.receipt?.lineage) ? answer.receipt.lineage : []) {
+    if (edge?.relation !== "document_cited" || !edge.ref?.startsWith?.("document:")) continue;
+    const id = edge.ref.slice("document:".length);
+    if (/^[a-zA-Z0-9_-]{1,160}$/.test(id)) documents.set(id, String(edge.detail || "Source document"));
+  }
+  useEffect(() => {
+    const inspect = event => {
+      if (!receipt || event.detail?.receipt !== receipt || event.detail.connection !== connection) return;
+      if (!citation.current?.getClientRects().length) return;
+      if (event.detail.text) {
+        const text = event.detail.text;
+        const input = document.querySelector('[data-composer-seat] textarea, [data-composer-seat] [contenteditable="true"]');
+        if (input && !(input.value || input.textContent || "").trim()) draft(text);
+        else {
+          // Keep any unsent draft, and offer the new text in the original card.
+          viewChatEvidence(text);
+        }
+      } else viewChatEvidence(true);
+    };
+    window.addEventListener("pramanyx:chat-evidence", inspect);
+    return () => window.removeEventListener("pramanyx:chat-evidence", inspect);
+  }, [connection, receipt]);
+  useEffect(() => {
+    if (!chatEvidence || !original.current) return;
+    const dialog = original.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [chatEvidence]);
   const copy = () => {
     const grid = main ? [main.columns ?? [], ...rows].map((r) => r.join("\t")).join("\n") : "";
     const text = S
@@ -1837,11 +1924,21 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
     navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
   };
   // What the answer was held to and what it read: a mark each, at the end of what was said.
+  const objectPage = (table) => {
+    const parts = table.split(".");
+    const name = parts.pop();
+    const dataset = parts.pop();
+    return pageFor.type(name, connection) + (dataset ? `&schema=${encodeURIComponent(dataset)}` : scope);
+  };
   const stoodOn = marks ? [
+    ...Array.from(documents, ([id, name]) => h(WebButton, {
+      key: "doc-" + id, size: "xs", variant: "outline", title: "Open the cited document",
+      onClick: () => openBeside("page", pageFor.document(id, name)),
+    }, name)),
     ...metrics.map((m) => h(WebButton, { size: "xs", variant: "outline", style: { maxWidth: 220 },
       key: `m-${m.name}`,
       title: m.departed ? "The answer did not use this metric as approved. Opens its definition." : "The approved metric this answer was held to. Opens its definition.",
-      onClick: () => openBeside("page", pageFor.metric(m.name, connection)),
+      onClick: () => openBeside("page", pageFor.metric(m.name, connection) + scope),
     }, m.departed ? `${m.name} · not used as approved` : m.name)),
     ...(ground ? ground.definitions : []).map((term) => h(WebButton, { size: "xs", variant: "outline", style: { maxWidth: 220 },
       key: `d-${term}`, title: "A definition a person wrote, which this answer was given. Opens it.",
@@ -1853,11 +1950,13 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
     // line of them.
     ...(allObjects ? tables : tables.slice(0, OBJECTS_SHOWN)).map((t) => h(WebButton, { size: "xs", variant: "outline", style: { maxWidth: 220 },
       key: `t-${t}`, title: "An object of the ontology this answer read. Opens it.",
-      onClick: () => openBeside("page", pageFor.type(t, connection)),
+      onClick: () => openBeside("page", objectPage(t)),
     }, t)),
     tables.length > OBJECTS_SHOWN ? h(WebButton, { size: "xs", variant: "outline", style: { maxWidth: 220 }, key: "more", "aria-expanded": allObjects, onClick: () => setAllObjects((was) => !was) },
       allObjects ? "fewer" : `+${tables.length - OBJECTS_SHOWN}`) : null,
   ] : [];
+  const sourceLinks = stoodOn.some(Boolean) ? h("div", { role: "group", "aria-label": "Source links",
+    "data-pramanyx-marks": "", style: { display: "flex", flexWrap: "wrap", gap: 6 } }, stoodOn) : null;
   // What this answer can become, opened beside the conversation; and the draft that "Email this" opens.
   const doors = [
     h("button", { key: "email", type: "button", className: "pramanyx-link", "aria-expanded": emailing, onClick: () => setEmailing((was) => !was) }, "Email this"),
@@ -1875,11 +1974,33 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
                         href: `/pramanyx/investigations/${encodeURIComponent(stored)}/export?format=pdf` }, h(Glyph, { d: GLYPH.download }))
         : h("button", { key: "pdf", type: "button", className: "pramanyx-icon", "aria-label": "Download as PDF", title: "Download as PDF",
                         "aria-expanded": open === "nopdf", onClick: () => toggle("nopdf") }, h(Glyph, { d: GLYPH.download })),
-      // a deep answer's sources are the queries its report ran, opened with the whole report beside the conversation
-      deep ? (report ? h("button", { key: "source", type: "button", className: "pramanyx-source", title: "The whole report, each source with its rows and SQL",
-                                     onClick: report }, sources ? `${sources} ${sources === 1 ? "source" : "sources"}` : "Report") : null)
-        : sources ? h("button", { key: "source", type: "button", className: "pramanyx-source", "aria-expanded": open === "source",
-                                  onClick: () => toggle("source") }, `${sources} ${sources === 1 ? "source" : "sources"}`) : null,
+      sources || sourceLinks ? h("button", { key: "source", type: "button", className: "pramanyx-source",
+        "aria-expanded": open === "source", onClick: () => toggle("source") },
+        sources ? `${sources} ${sources === 1 ? "source" : "sources"}` : "Sources")
+        : deep && report ? h("button", { key: "report", type: "button", className: "pramanyx-source", onClick: report }, "Report") : null,
+      receipt ? h("button", { key: "inspect", ref: citation, type: "button", className: "pramanyx-source",
+        onClick: () => {
+          if (!connection || !openBeside("page", pageFor.evidence(receipt, connection))) viewChatEvidence(true);
+        } }, "Inspect answer") : null,
+      chatEvidence ? createPortal(h("dialog", {
+        ref: original, "aria-label": "Chat evidence", onClose: () => viewChatEvidence(false),
+        style: { width: "min(880px,92vw)", maxHeight: "84vh", margin: "auto", overflow: "auto",
+          padding: 22, color: "var(--dsw-alias-label-primary, CanvasText)", background: "var(--dsw-alias-bg-base, Canvas)", border: edge, borderRadius: 10 }
+      }, h("div", { style: { display: "flex", flexDirection: "column", gap: 14 } },
+        h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between" } },
+          h("strong", null, "Chat evidence"),
+          h("button", { type: "button", className: "pramanyx-link", onClick: () => viewChatEvidence(false) }, "Close evidence")),
+        typeof chatEvidence === "string" ? h("div", null,
+          h("p", null, "Your draft is unchanged. Copy this follow-up when ready."),
+          h("p", null, chatEvidence),
+          h("button", { type: "button", className: "pramanyx-link", onClick: () => navigator.clipboard.writeText(chatEvidence) }, "Copy follow-up")
+        ) : h("span", null, askedAs),
+        h("small", null, "From the original conversation"),
+        tables.length ? h("span", null, "Sources · " + tables.join(", ")) : null,
+        sql ? h("pre", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 13, lineHeight: 1.5, padding: 12, background: code, border: edge, borderRadius: 6 } }, sql) : null,
+        rows.length ? h(ResultGrid, {answer: main}) : null,
+        h("small", null, "Receipt reference · " + receipt)
+      )), document.body, "chat-evidence") : null,
       h(OpenInApp, { key: "app", connection: onConnection }),
     ] }),
     S && (S.period || S.answeredBy) ? h("div", { key: "said", "data-pramanyx-said": "", style: { ...quiet, fontSize: 11 } },
@@ -1888,8 +2009,10 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
     open === "nopdf" ? h("div", { key: "nopdf", style: { ...quiet, fontSize: 12 } },
       "This answer was not stored, so there is no PDF of it. Its rows download as CSV under its source.") : null,
     open === "source" ? h("div", { key: "source", "data-pramanyx-source": "", style: { display: "flex", flexDirection: "column", gap: 10, paddingBottom: 4 } },
-      rows.length ? h(ResultGrid, { answer: main }) : null,
-      h(Sql, { answer: { sql } }),
+      sourceLinks,
+      deep && report ? h("button", { type: "button", className: "pramanyx-link", onClick: report }, "Open report with rows and SQL") : null,
+      !report && rows.length ? h(ResultGrid, { answer: main }) : null,
+      !report && sql ? h(Sql, { answer: { sql } }) : null,
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: 14 } },
         receipt && hasPane() ? h("button", { type: "button", className: "pramanyx-link", title: "The app's own page for how this number was produced",
           onClick: () => openBeside("page", pageFor.receipt(receipt)) }, "Why this number") : null,
@@ -1928,14 +2051,9 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
       h(WebAnswer, {
         answer: told, standsOut,
         alert: wrong.length ? h(CautionLine, null, wrong.join(checked ? " " : "; ")) : undefined,
-        // what the answer stood on, as the app says it: "Sources" and a mark each, under how it was answered (2026-11-30:
-        // the card drew them under the words, the app beside "How it was answered")
         meta: deep?.period.length ? h("div", { className: "aug-fs-xs", style: { color: "var(--t3)" } }, deep.period.join(" · ")) : undefined,
         evidence: evidence.length ? h(Fragment, null, evidence) : undefined,
-        how: deep || stoodOn.length ? h(Fragment, null, deep ? h(AnsweredEarly, { text: deep.text }) : null,
-          stoodOn.length ? h("div", { role: "group", "aria-label": "What this answer stood on", "data-pramanyx-marks": "", className: "aug-fs-xs",
-                                      style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 8, color: "var(--t3)" } },
-            h("span", null, "Sources"), stoodOn) : null) : undefined,
+        how: deep ? h(AnsweredEarly, { text: deep.text }) : undefined,
         onward: h(Fragment, null, h("div", { style: { display: "flex", flexWrap: "wrap", gap: 14, fontSize: 13 } }, doors), emailDraft),
         foot: h("div", { style: { display: "flex", flexDirection: "column", gap: 6 } }, foot),
         onFollowUp: ask,
@@ -1948,15 +2066,15 @@ function Exhibit({ answer, whole, asked, env = null, deep = null }) {
   const theRows = main && !figure ? h(Figure, { answer: main, viz, edit: stored, asked }) : null;
   const theFigures = figure && unsaid.length ? h(Figures, { answer: main, only: unsaid }) : null;
   // A result with no envelope — from a platform older than it — is drawn as it was: the headline, the words, the rows,
-  // what stands out. On the platform's scale (2026-11-20): the headline 18, the words 14, a label 12, a figure 22.
+  // what stands out. Older answers use the same reading size as current chat turns.
   return h("div", { ...(deep ? { "data-pramanyx-deep-report": "" } : {}),
                     style: { display: "flex", flexDirection: "column", gap: 14, margin: "10px 0 6px", fontSize: 14, lineHeight: 1.6 } },
-    lead.head ? h("div", { role: "heading", "aria-level": 3, style: { fontSize: 18, fontWeight: 600, lineHeight: 1.35 } }, rich(lead.head)) : null,
+    lead.head ? h("div", { role: "heading", "aria-level": 3, style: replyStyle }, rich(lead.head)) : null,
     h(Caution, { said: cautions }),
     // no "Narrative" label over the answer, as the platform's answer has none (the user, 2026-11-30: "Who needs to read
     // this when the whole point is an investigation?") — who wrote what is on the receipt
     lead.rest ? prose(lead.rest) : null,
-    words || stoodOn.length ? h("div", null, rich(words), stoodOn) : null,
+    words ? h("div", null, rich(words)) : null,
     deep?.period.length ? h("div", { style: { ...quiet, fontSize: 12 } }, deep.period.join(" · ")) : null,
     // a one-row answer's figures its words leave out
     theFigures,
@@ -2270,6 +2388,239 @@ function WhatIfWhole(props) {
 
 const WhatIfCard = inTail(WhatIfStep, WhatIfWhole);
 
+// A follow-up belongs to the turn that ran it. Never recover evidence by looking
+// up the latest metric of that name, which may have a different cut or revision.
+function metricNumber(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && String(n) === String(value)
+    ? formatPreciseNumber(n, { maximumSignificantDigits: 17 }) : String(value ?? "—");
+}
+
+function metricScope(cut) {
+  return [...(Array.isArray(cut?.filters) ? cut.filters : []).map(f => [f?.path, f?.op, f?.value].join(" ")),
+    Array.isArray(cut?.by) && cut.by.length ? "By " + cut.by.join(", ") : "", cut?.grain,
+    cut?.window?.kind && [cut.window.kind, cut.window.n].join(" "), cut?.start && "From " + cut.start,
+    cut?.end && "Before " + cut.end].filter(Boolean).join(" · ");
+}
+
+// Keep the answer when the model omitted the value. Otherwise the receipt
+// adds the scope and source action without repeating the model's sentence.
+function MetricValue({ place, value, unit, label }) {
+  const [spoken, setSpoken] = useState(false);
+  useEffect(() => {
+    const tail = place?.closest('[data-chat-flow-kind="turn-tail"]');
+    if (!tail || value == null) return;
+    const read = () => {
+      const step = tail.previousElementSibling;
+      const text = step?.matches('[data-chat-flow-kind="assistant-step"]') ? step.innerText : "";
+      const amounts = text.match(/[-+]?\d[\d,.\u00a0\u202f]*/g) || [];
+      setSpoken(amounts.some(n => [String(value), metricNumber(value)].includes(n.replace(/[.,]$/, ""))));
+    };
+    const watch = new MutationObserver(read);
+    watch.observe(tail.parentNode, { childList: true, characterData: true, subtree: true });
+    read();
+    return () => watch.disconnect();
+  }, [place, value]);
+  return spoken ? null : h("strong", null, label, " · ", value == null ? "No value" : metricNumber(value), unit && " " + unit);
+}
+
+function inspectMetric(id, connection, label, content) {
+  return h("button", { type: "button", "aria-label": label, title: label,
+    onClick: () => openBeside("page", pageFor.evidence(id, connection)) }, content || label);
+}
+
+function MetricFollowUp({ id, connection }) {
+  const [pending, setPending] = useState("");
+  useEffect(() => {
+    const follow = ({ detail }) => {
+      if (!detail?.text || detail.receipt !== id || detail.connection !== connection) return;
+      const input = document.querySelector('[data-composer-input="true"]');
+      if (!input || (input.value || input.textContent || "").trim() || !draft(detail.text)) setPending(detail.text);
+      else setPending("");
+    };
+    window.addEventListener("pramanyx:chat-evidence", follow);
+    return () => window.removeEventListener("pramanyx:chat-evidence", follow);
+  }, [id, connection]);
+  return pending ? h("div", { role: "status" }, "Your draft was kept. ", pending,
+    h(WebButton, { size: "xs", variant: "outline", onClick: () => {
+      if (draft(pending)) setPending("");
+    } }, "Replace draft")) : null;
+}
+
+// A comparison already links both original receipts. Collapse only those exact
+// duplicates in this turn, retaining the listeners for evidence-pane follow-ups.
+function MetricReceipt({ place, id, connection, children }) {
+  const [included, setIncluded] = useState(false);
+  useEffect(() => {
+    const read = () => setIncluded(Array.from(place.querySelectorAll("[data-compared-receipt]"))
+      .some(node => node.dataset.comparedReceipt === id && node.dataset.comparedConnection === connection));
+    const watch = new MutationObserver(read);
+    watch.observe(place, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-compared-receipt"] });
+    read();
+    return () => watch.disconnect();
+  }, [place, id, connection]);
+  return h(Fragment, null, !included && h("section", { className: "pramanyx-receipt" }, children,
+    inspectMetric(id, connection, "Inspect answer")), h(MetricFollowUp, { id, connection }));
+}
+
+// A choice prepares a follow-up. Sending it, or changing an existing draft, belongs to the person.
+function DraftChoice({ label, question }) {
+  const [notice, setNotice] = useState("");
+  const choose = () => {
+    const field = document.querySelector('[data-composer-input="true"]');
+    if (!field || (field.value || field.textContent || "").trim()) {
+      setNotice("Your draft was kept. Clear it first to use this suggestion.");
+      return;
+    }
+    setNotice(draft(question) ? "" : "Type your choice in the question box.");
+  };
+  return h(Fragment, null, h("button", { type: "button", onClick: choose }, label),
+    notice && h("small", { role: "status" }, notice));
+}
+
+const scopeInput = { border: edge, background: inlineCode, borderRadius: 6, boxSizing: "border-box",
+  font: "inherit", color: "inherit", maxWidth: "100%", padding: 8 };
+
+function MetricFields({ metric }) {
+  const [search, setSearch] = useState("");
+  const paths = Array.isArray(metric.dimension_paths) ? metric.dimension_paths : [];
+  if (!paths.length) return h("small", null, metric.dimension_note || "No grouping fields were returned.");
+  const matches = paths.filter(path => path.toLowerCase().includes(search.trim().toLowerCase()));
+  return h("details", { style: { width: "100%" } },
+    h("summary", { style: { cursor: "pointer" } }, "Available grouping fields · ",
+      metric.more_dimensions ? "first " : "", paths.length),
+    h("input", { type: "search", "aria-label": "Find a grouping field", placeholder: "Find a grouping field",
+      style: { ...scopeInput, width: "100%", marginBlock: 6 },
+      value: search, onChange: e => setSearch(e.target.value) }),
+    h("div", { style: { overflowY: "auto", maxHeight: 200 } },
+      matches.length ? matches.map(path => h("div", { key: path }, path)) : "No matching field in this list."),
+    metric.dimension_note && h("small", null, metric.dimension_note));
+}
+
+function MetricFailure({ metric, args }) {
+  const error = String(metric.grouped_error || metric.value_error);
+  let reason = "";
+  // Earlier saved chats carry the compiler's explanation inside an HTTP error.
+  try {
+    const detail = JSON.parse(error.slice(error.indexOf("{")));
+    if (detail.code === "METRIC_NOT_COMPILED" && typeof detail.why === "string") reason = detail.why;
+  } catch { /* Keep transport details in the expandable work step. */ }
+  const scope = metricScope(args);
+  return h("section", { className: "pramanyx-receipt", role: "note" },
+    h("strong", null, metric.definition?.label || metric.name, " · No verified result"),
+    scope && h("small", null, scope),
+    h("div", { style: { width: "100%" } }, reason || "Open the work step to review the failed check."),
+    reason && scope && h(DraftChoice, { label: "Check available fields",
+      question: "Check the approved fields for " + metric.name + (args.schema ? " in " + args.schema : "") +
+        " on this dataset. Keep these conditions in view (" + scope + "). " +
+        "Which fields could satisfy them? Ask me about ambiguous matches before running any values." }),
+    (metric.dimension_paths || metric.dimension_note) && h(MetricFields, { metric }));
+}
+
+const MetricCard = inTail(ToolStep, function MetricEvidence(props) {
+  if (props.phase !== "result" || props.block?.isError) return null;
+  const metric = readAnswer(resultText(props.block))?.answer;
+  if (metric?.status === "dimensions_only") {
+    return h("section", { className: "pramanyx-receipt" },
+      h("strong", null, metric.definition?.label || metric.name),
+      h("small", null, "Fields only · No values queried"),
+      h(MetricFields, { metric }));
+  }
+  if (metric?.grouped_error || metric?.value_error) {
+    return h(MetricFailure, { metric, args: argsOf(props.block) });
+  }
+  const plan = metric?.semantic_plan;
+  if (!metric?.receipt_id || !plan?.id || !plan.connection_id || !metric.sql || plan.sql !== metric.sql ||
+      !plan.definition_digest || metric.definition?.definition_digest !== plan.definition_digest ||
+      metric.name !== plan.metric) return null;
+  const scalar = Object.hasOwn(metric, "value");
+  const rows = metric.rows || [];
+  return h(MetricReceipt, { place: props.place, id: metric.receipt_id, connection: plan.connection_id },
+    scalar ? h(MetricValue, { place: props.place, value: metric.value, unit: metric.unit, label: plan.label || metric.name })
+      : h("strong", null, plan.label || metric.name),
+    metricScope(plan.cut) ? h("small", null, metricScope(plan.cut)) : null,
+    !scalar && h("div", { style: { minWidth: 0, width: "100%" } },
+      rows.length ? h(WebTable, { columns: metric.columns || [], rows, units: unitsOf(metric),
+        connection: plan.connection_id, maxHeight: 260 }) : "No rows"),
+    metric.coverage_note ? h("small", { role: "note" }, metric.coverage_note) : null);
+});
+
+function comparisonResult(props) {
+  if (props.phase !== "result" || props.block?.isError) return null;
+  const result = readAnswer(resultText(props.block))?.answer;
+  return result?.left?.id && result.right?.id && result.left.id !== result.right.id && result.connection
+    && result.left.metric && result.left.metric === result.right.metric && result.left.unit === result.right.unit
+    && result.left.value != null && result.right.value != null && result.delta != null ? result : null;
+}
+
+const ComparisonCard = inTail(props => h("div", {
+  "data-comparison-result": comparisonResult(props) ? "" : undefined,
+}, h(ToolStep, props)), function ComparisonEvidence(props) {
+  const result = comparisonResult(props);
+  if (!result) return null;
+  const { left, right } = result;
+  // Replay returns exact strings, including fractions when decimals would round.
+  const effects = result.attribution_status === "verified" && ["definition", "filters", "data"].every(key =>
+    /^-?\d+(?:\.\d+|\/[1-9]\d*)?$/.test(String(result.effects?.[key]))) ? result.effects : null;
+  const factors = [["Definition", effects?.definition], ["Filters", effects?.filters], ["Data", effects?.data]];
+  const changed = factors.filter(([, amount]) => Number(amount) !== 0);
+  const headline = changed.length === 1 ? { Definition: "Definition change", Filters: "Filter change", Data: "Data change" }[changed[0][0]]
+    : changed.length ? "Multiple changes" : "No measured effect";
+  return h("section", { "data-verified-comparison": "", className: "pramanyx-difference" },
+    h("header", null, left.metric.replaceAll("_", " ").replace(/^./, c => c.toUpperCase()),
+      h("strong", null, "Change ", Number(result.delta) > 0 ? "+" : "", metricNumber(result.delta), left.unit && " " + left.unit)),
+    h("div", null, ...[left, right].map((side,i) => h(Fragment, { key: side.id },
+      inspectMetric(side.id, result.connection, i ? "Inspect latest answer" : "Inspect earlier answer",
+        h(Fragment, null, h("small", { "data-compared-receipt": side.id, "data-compared-connection": result.connection },
+          i ? "Latest" : "Earlier"),
+          h("span", null, metricScope(side.cut) || "All rows"),
+          h("strong", null, metricNumber(side.value), side.unit && " " + side.unit)))))),
+    effects && result.replay_order ? h("details", { open: true },
+      h("summary", null, "Ordered replay", h("small", null, result.replay_order.map(key =>
+        (key === "filters" ? "Filters " : "Data ") + metricNumber(effects[key])).join(" → "))),
+      h("div", null, result.note))
+    : effects ? h("details", null,
+      h("summary", null, headline, h("small", null, "Verified by replay")),
+      h("div", null, "Snapshot replay · Definition ", metricNumber(effects.definition),
+        " · Filters ", metricNumber(effects.filters), " · Data ", metricNumber(effects.data)))
+      : h("div", { role: "note" }, h("strong", null, "Cause unverified. "),
+        result.note || "No complete snapshot replay is available."));
+});
+
+function Clarification({ answer, place }) {
+  const { question, options, source } = answer.clarification;
+  const choices = (Array.isArray(options) ? options : []).filter(option => typeof option === "string");
+  const [metric, setMetric] = useState("");
+  const prompt = [question, ...choices].join(" ");
+  // Keep any additional explanation. Only fold a verbatim repeat of the interactive question.
+  useEffect(() => {
+    const tail = place?.closest('[data-chat-flow-kind="turn-tail"]');
+    if (!tail) return;
+    const normalize = text => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const repeated = normalize(prompt);
+    let prior;
+    const check = () => {
+      const reply = tail.previousElementSibling;
+      if (prior !== reply) prior?.removeAttribute("data-repeated-clarification");
+      prior = reply;
+      if (reply?.matches('[data-chat-flow-kind="assistant-step"][data-chat-group-part="response"]')) {
+        reply.toggleAttribute("data-repeated-clarification", !!repeated && normalize(reply.textContent) === repeated);
+      }
+    };
+    const watch = new MutationObserver(check);
+    watch.observe(tail.parentNode, { childList: true, characterData: true, subtree: true });
+    check();
+    return () => { watch.disconnect(); prior?.removeAttribute("data-repeated-clarification"); };
+  }, [place, prompt]);
+  return h("section", { className: "pramanyx-receipt", "aria-label": "Clarification" },
+    h("strong", { style: { width: "100%" } }, question),
+    source === "underspecified" && h("input", { "aria-label": "Metric to investigate", placeholder: "Metric to investigate",
+      value: metric, onChange: e => setMetric(e.target.value), maxLength: 160,
+      style: scopeInput }),
+    ...choices.map((option, i) => h(DraftChoice, { key: i, label: option,
+      question: answer.question.trim() + " I mean " + (metric.trim() ? metric.trim() + " for " : "") + option + "." })));
+}
+
 function Card(props) {
   const frame = { margin: "8px 0", fontSize: 13 };
   const asked = String(argsOf(props.block).question || "");
@@ -2291,6 +2642,9 @@ function Card(props) {
   // The answer envelope, when the result carries one: the card draws from it (the plan of record, 2026-11-27). A question
   // the platform took to the analyst comes back with its report, and is drawn as a deep answer is, its sources the
   // report's.
+  if (read.answer?.status === "needs_clarification" && read.answer.clarification?.question) {
+    return h(Clarification, { answer: read.answer, place: props.place });
+  }
   const env = envelopeOf(read.answer);
   const report = read.answer.report && typeof read.answer.report === "object" ? read.answer.report : null;
   // Nothing was run, so there is nothing to draw. It is a row in the work ("no query run"), not a card among the
@@ -2377,13 +2731,17 @@ export const inject = ["slots"];
 let nameStepsOf = () => {};
 
 export function apply(ctx) {
+  ctx.inject(["uiWorkspace"], at => {
+    at.effect(() => installKnowledgeIntent(at.uiWorkspace, appOrigin), "pramanyx-answer-card: private knowledge");
+  });
   const named = new Set();
   nameStepsOf = (name) => {
     if (typeof name !== "string" || named.has(name) || !name.startsWith(PREFIX)) return;
     named.add(name);
     ctx.slots.inject("tool.call.toolview", () =>
       ctx.slots.register({ name: "tool.call.toolview", key: name },
-        decided(ANSWERS.test(name) ? AnswerCard : name === PREFIX + "draft_email" ? DraftCard
+        decided(ANSWERS.test(name) ? AnswerCard : name === PREFIX + "get_metric" ? MetricCard
+          : name === PREFIX + "compare_metric_answers" ? ComparisonCard : name === PREFIX + "draft_email" ? DraftCard
           : name === PREFIX + "bring_in_file" ? BroughtInCard
           : name === PREFIX + "draft_definition" ? DraftedDefinitionCard
           : name === PREFIX + "deep_analysis" ? DeepAnalysisCard
@@ -2424,7 +2782,15 @@ export function apply(ctx) {
     at.effect(() => at.slots.inject("sidebar.right.pane.tab.title", () =>
       at.slots.register({ name: "sidebar.right.pane.tab.title", key: PANE }, PaneTitle)), "pramanyx-answer-card: pane title");
     setOpener((address) => at.sidebarRight.openResource(address));
-    at.effect(() => () => setOpener(null), "pramanyx-answer-card: pane opener");
+    const inspect = e => {
+      const { connection, receipt } = e.detail || {};
+      if (connection && receipt) openBeside("page", pageFor.evidence(receipt, connection));
+    };
+    window.addEventListener("pramanyx:open-evidence", inspect);
+    at.effect(() => () => {
+      window.removeEventListener("pramanyx:open-evidence", inspect);
+      setOpener(null);
+    }, "pramanyx-answer-card: pane opener");
   });
   ctx.slots.inject("conversation.chat.turnTail", () =>
     ctx.slots.register({ name: "conversation.chat.turnTail", id: "pramanyx-coworker-answer-card" }, AnswerTail));

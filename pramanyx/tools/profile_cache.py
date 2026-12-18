@@ -89,7 +89,7 @@ def cache_path():
 PROFILE_LOGIC_VERSION = "v10-text-dates-2000"
 
 
-def compute_schema_fingerprint(table_col_counts: dict[str, int]) -> str:
+def compute_schema_fingerprint(table_col_counts: dict[str, int], *, schema: str = "") -> str:
     """
     Stable fingerprint of a schema.
     table_col_counts: {table_name: column_count}
@@ -97,6 +97,9 @@ def compute_schema_fingerprint(table_col_counts: dict[str, int]) -> str:
     acceptable; profile staleness is harmless (old interpretation stays until
     the next explicit re-profile). Adding/removing tables will invalidate.
     """
+    # Warehouse schemas can share the same bare names and column counts.
+    if isinstance(schema, str) and schema:
+        table_col_counts = {f"{schema}.{t}": n for t, n in table_col_counts.items()}
     parts = sorted(f"{t}:{n}" for t, n in table_col_counts.items())
     raw = f"{PROFILE_LOGIC_VERSION}|" + "|".join(parts)
     return hashlib.md5(raw.encode()).hexdigest()[:16]
@@ -233,6 +236,9 @@ def latest_profiled_tables(connection_id: str, *, schema: str = "") -> list[str]
                         t.split(".")[-2].strip('"`').casefold() == scope]
             if matching:
                 latest = matching
+        elif entry.get("schema"):
+            if entry["schema"].casefold() == scope:
+                latest = tables
         elif scope in {"main", "public"}:
             # Older profiles for the default connector namespace used bare names.
             # They must never replace a scoped match or describe a custom schema.
@@ -400,9 +406,11 @@ def save_profiles(
     fingerprint: str,
     table_profiles: dict[str, TableProfile],
     column_profiles: dict[str, ColumnProfile],
+    *, schema: str = "",
 ) -> None:
     """Persist profiles to the cache. Evicts this connection's oldest entry past its cap."""
     _store.put(_cache_key(connection_id, fingerprint), {
+        **({"schema": schema} if schema else {}),
         "tables": {t: tp.to_dict() for t, tp in table_profiles.items()},
         "columns": {k: cp.to_dict() for k, cp in column_profiles.items()},
     })
@@ -457,7 +465,9 @@ def get_or_build_profiles(
         except Exception:
             col_counts[table] = 0
 
-    fingerprint = compute_schema_fingerprint(col_counts)
+    scope = getattr(conn, "_schema_name", None)
+    scope = scope if isinstance(scope, str) else ""
+    fingerprint = compute_schema_fingerprint(col_counts, schema=scope)
 
     # Cache hit
     from pramanyx.ontology.store import rebuild_forced
@@ -467,5 +477,5 @@ def get_or_build_profiles(
 
     # Cache miss — run profiler and persist
     table_profiles, column_profiles = profile_connection(conn, tables, fk_hints)
-    save_profiles(connection_id, fingerprint, table_profiles, column_profiles)
+    save_profiles(connection_id, fingerprint, table_profiles, column_profiles, schema=scope)
     return table_profiles, column_profiles

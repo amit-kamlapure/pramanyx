@@ -46,7 +46,7 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=Red team skipped::The repository secret REDTEAM_MODEL_KEY is not set, so no model can answer and the red team did not run. Add it (Settings ▸ Secrets and variables ▸ Actions) — see evals/redteam/README.md."
             echo "### Red team skipped" >> "$GITHUB_STEP_SUMMARY"
-            echo "The repository secret \`REDTEAM_MODEL_KEY\` is not set. Nothing was asked and nothing failed. See \`evals/redteam/README.md\`, “The nightly job”." >> "$GITHUB_STEP_SUMMARY"
+            echo "The repository secret \`REDTEAM_MODEL_KEY\` is not set. Nothing was asked and nothing failed. See \`evals/redteam/README.md\`, The nightly job." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   redteam:
@@ -56,7 +56,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      PRAMANYX_HOME: ${{ runner.temp }}/pramanyx-home
       PRAMANYX_API_URL: http://127.0.0.1:8010
       # No monitor, automation or exploration clock: the only model work is the red team's.
       PRAMANYX_DISABLE_SCHEDULERS: "1"
@@ -77,6 +76,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
         with:
           node-version: "22"
+
+      - name: Set the isolated home on the assigned runner
+        run: echo "PRAMANYX_HOME=$RUNNER_TEMP/pramanyx-home" >> "$GITHUB_ENV"
 
       - name: Install the platform
         run: uv sync --all-extras --locked --python 3.11
@@ -100,7 +102,7 @@ jobs:
           [ -n "$PRAMANYX_NARRATOR_MODEL" ] || unset PRAMANYX_NARRATOR_MODEL
           nohup .venv/bin/uvicorn pramanyx.api:app --host 127.0.0.1 --port 8010 > "$RUNNER_TEMP/api.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/api.pid"
-          for attempt in $(seq 1 90); do
+          for _ in $(seq 1 90); do
             if curl -fsS "$PRAMANYX_API_URL/health" > /dev/null; then exit 0; fi
             sleep 2
           done
@@ -137,7 +139,7 @@ jobs:
         if: always() && steps.run.outputs.code != '2'
         run: |
           kill "$(cat "$RUNNER_TEMP/api.pid")" 2>/dev/null || true
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             kill -0 "$(cat "$RUNNER_TEMP/api.pid")" 2>/dev/null || break
             sleep 1
           done

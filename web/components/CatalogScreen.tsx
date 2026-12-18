@@ -156,9 +156,10 @@ interface Props {
    *  clear it. Every bump means "open it again", which is exactly what pressing the
    *  command twice means. */
   openAddDataNonce?: number;
+  refreshConnections?: () => Promise<void>;
 }
 
-export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteConn, onChatWithTable, onAsk, workspaceId, onOpenDocuments, openAddDataNonce = 0 }: Props) {
+export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteConn, onChatWithTable, onAsk, workspaceId, onOpenDocuments, refreshConnections, openAddDataNonce = 0 }: Props) {
   const { refresh: refreshSchema } = useSchema();
   const [tree, setTree]         = useState<CatalogTree | null>(null);
   const [treeLoading, setTreeL] = useState(true);
@@ -211,7 +212,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
     inFlight.current.add(connId);
     getDatasets(connId)
       .then(v => setDatasets(prev => ({ ...prev, [connId]: v })))
-      .catch(err => { console.error("[CatalogScreen] datasets read failed:", err); setDatasets(prev => ({ ...prev, [connId]: null })); })
+      .catch(() => { setDatasets(prev => ({ ...prev, [connId]: null })); })
       .finally(() => inFlight.current.delete(connId));
   };
   const loadDatasetsOnce = (connId: string) => {
@@ -493,6 +494,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
         workspaceId={workspaceId}
         onClose={() => setShowAddData(false)}
         onAdded={async (connId?: string) => {
+          await refreshConnections?.();
           const t = await loadTree();
           refreshSchema();
           if (!connId) return true;

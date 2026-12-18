@@ -16,6 +16,7 @@ import { Chip, Empty, MUTED, ROW } from "@/components/clarity/kit";
 import { inPlace, ItemRow, Said } from "@/components/discover/parts";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { AreaCircle } from "@/components/ontology/AreaCircle";
 import { IconSquare } from "@/components/ui/icon-square";
 import { Loading, ReadFailed } from "@/components/ui/states";
 import { openInApp } from "@/lib/addressOnce";
@@ -72,7 +73,7 @@ export const areaOpened = (area: AreaLike): Opened => ({ key: `area:${area.id}`,
 export const entityOpened = (row: TypeMapRow, connection: { id: string; name: string }): Opened => ({
   key: `entity:${connection.id}:${row.object_type}`, title: row.display_name, what: "entity", row, connection,
 });
-export const itemOpened = (item: DiscoverItem): Opened => ({ key: `item:${item.kind}:${item.id}`, title: item.name, what: "item", item });
+export const itemOpened = (item: DiscoverItem): Opened => ({ key: `item:${item.connection_id}:${item.kind}:${item.id}`, title: item.name, what: "item", item });
 export const learnedOpened = (l: LearnedHere): Opened => ({
   key: `learned:${l.connId}:${l.item.ref || l.item.text}`, title: l.item.text, what: "learned", ...l,
 });
@@ -563,23 +564,6 @@ export function AreaRail({ area, ancestors = [], page, pageFailed, onRetry, conn
 /** An Area-like thing a circle stands for: an Area on the map, its parent, a sibling, a sub-Area. */
 export type AreaLike = Pick<DiscoverArea, "id" | "name"> & Partial<AtlasArea>;
 
-function Circle({ disc, area, note, chosen = false, faded = false, testId, onClick }: {
-  disc: Disc; area: AreaLike; note: string; chosen?: boolean; faded?: boolean; testId: string; onClick: () => void;
-}) {
-  const d = 2 * disc.r;
-  return (
-    <Button variant="ghost" data-testid={testId} aria-pressed={chosen} onClick={onClick} title={area.question || area.name}
-      style={{ position: "absolute", left: disc.x - disc.r, top: disc.y - disc.r, width: d, height: d, borderRadius: "50%", padding: 6,
-        display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, whiteSpace: "normal",
-        background: tint(areaTone(area.id), chosen ? 20 : 12), opacity: faded ? 0.5 : 1, color: "var(--t1)",
-        boxShadow: chosen ? "0 0 0 2px var(--accent)" : "inset 0 0 0 1px var(--b0)" }}>
-      <IconSquare name={areaIcon(area.icon)} size={Math.max(16, Math.min(28, disc.r / 2.6))} tone={areaTone(area.id)} />
-      <span className={disc.r >= 52 ? "aug-fs-sm" : "aug-fs-xs"} style={{ fontWeight: 600, lineHeight: 1.15, textAlign: "center" }}>{area.name}</span>
-      {note && <span className="aug-fs-xs" style={{ ...MUTED, textAlign: "center" }}>{note}</span>}
-    </Button>
-  );
-}
-
 /** An opened Area, to one side (the user, 2026-11-25, on a reference design: "how everything opens up — on one side
  *  of the bigger circle"): its parent large on the left with the Area among its siblings to its right — the others
  *  faded — or, with no parent, the Area itself large on the left; what it holds stacked to its right, each count a
@@ -610,12 +594,12 @@ export function AreaFan({ area, parent, siblings, fan, subAreas, size, zoom, kin
         ))}
       </svg>
       {parent && L.parent && (
-        <Circle disc={zd(L.parent)} area={parent} note={things(parent)} faded testId="atlas-fan-parent" onClick={() => onPickArea(parent)} />
+        <AreaCircle disc={zd(L.parent)} area={parent} note={things(parent)} faded testId="atlas-fan-parent" onClick={() => onPickArea(parent)} />
       )}
       {parent ? sibs.map((s, i) => i === chosenAt
-        ? <Circle key={s.id} disc={chosen} area={area} note={countNoun(area.answers, "answer")} chosen testId="atlas-fan-centre" onClick={() => onPickArea(area)} />
-        : <Circle key={s.id} disc={zd(L.siblings[i])} area={s} note={things(s)} faded testId={`atlas-fan-sibling-${s.id}`} onClick={() => onPickArea(s)} />)
-        : <Circle disc={chosen} area={area} note={countNoun(area.answers, "answer")} chosen testId="atlas-fan-centre" onClick={() => onPickArea(area)} />}
+        ? <AreaCircle key={s.id} disc={chosen} area={area} note={countNoun(area.answers, "answer")} chosen testId="atlas-fan-centre" onClick={() => onPickArea(area)} />
+        : <AreaCircle key={s.id} disc={zd(L.siblings[i])} area={s} note={things(s)} faded testId={`atlas-fan-sibling-${s.id}`} onClick={() => onPickArea(s)} />)
+        : <AreaCircle disc={chosen} area={area} note={countNoun(area.answers, "answer")} chosen testId="atlas-fan-centre" onClick={() => onPickArea(area)} />}
       {fan.map((f, n) => (
         <Button key={f.key} variant="secondary" size="sm" data-testid={`atlas-fan-${f.key}`} aria-pressed={kind === f.key}
           onClick={() => onKind(f.key)}
@@ -627,7 +611,7 @@ export function AreaFan({ area, parent, siblings, fan, subAreas, size, zoom, kin
         </Button>
       ))}
       {subAreas.map((c, n) => (
-        <Circle key={c.id} disc={zd(L.subs[n])} area={c} note={things(c)} testId={`atlas-fan-child-${c.id}`} onClick={() => onPickArea(c)} />
+        <AreaCircle key={c.id} disc={zd(L.subs[n])} area={c} note={things(c)} testId={`atlas-fan-child-${c.id}`} onClick={() => onPickArea(c)} />
       ))}
     </div>
   );

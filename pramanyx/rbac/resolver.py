@@ -66,6 +66,18 @@ def permissions_for(principal: Optional[Principal]) -> frozenset[Permission]:
     return frozenset(perms)
 
 
+def manages_shared_integrations(principal: Optional[Principal]) -> bool:
+    """Deployment-wide credentials may only be administered from the bootstrap org.
+
+    Each tenant can bootstrap its own owner. That does not confer ownership of
+    the installation's shared MCP servers, provider credentials or Slack bots.
+    """
+    from pramanyx.org.context import DEFAULT_ORG_ID
+    return (principal is None or principal.org_id == DEFAULT_ORG_ID) and has_permission(
+        principal, Permission.ADMIN_MANAGE_ORG
+    )
+
+
 def has_permission(principal: Optional[Principal], perm: Permission) -> bool:
     """True when the principal's roles grant ``perm``. The check P3 enforces."""
     return perm in permissions_for(principal)

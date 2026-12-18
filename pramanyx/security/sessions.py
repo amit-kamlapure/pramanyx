@@ -50,14 +50,22 @@ def _ledger():
     return Ledger.default()
 
 
-def mint(principal: Principal) -> tuple[str, int]:
+def _binding() -> str:
+    if "PRAMANYX_DEPLOYMENT_ORG" not in os.environ:
+        return ""
+    from pramanyx.security import oidc
+    return _key(repr((oidc.issuer(), oidc.audience(), os.getenv("PRAMANYX_OIDC_ORG_CLAIM"),
+                      os.getenv("PRAMANYX_OIDC_REDIRECT_URI"), "PRAMANYX_SCIM_TOKEN" in os.environ)))
+
+
+def mint(principal: Principal, *, issued_at: Optional[int] = None) -> tuple[str, int]:
     """A new session for a VERIFIED principal: the cookie value (returned once, never stored)
     and the epoch second it expires."""
     secret = secrets.token_urlsafe(32)
     exp = int(time.time()) + TTL_S
     _ledger().kv_put(STORE, _key(secret),
                      {"user_id": principal.user_id, "org_id": principal.org_id, "exp": exp,
-                      "issued_at": int(time.time())})
+                      "issued_at": issued_at or int(time.time()), "binding": _binding()})
     return secret, exp
 
 
@@ -73,9 +81,34 @@ def resolve(secret: Optional[str]) -> Optional[Principal]:
         led.kv_delete(STORE, _key(secret))
         return None
     user, org = str(row.get("user_id") or ""), str(row.get("org_id") or "")
-    if not user or not org:
+    if not user or not org or row.get("binding", "") != _binding():
+        return None
+    from pramanyx.identity.provisioning import allowed
+    if not allowed(org, user, int(row.get("issued_at") or 0)):
         return None
     return Principal(user_id=user, org_id=org)
+
+
+def resolve_delegation(secret: Optional[str]) -> Optional[Principal]:
+    from pramanyx.identity.provisioning import allowed
+    from pramanyx.security import delegation
+    principal = delegation.resolve(secret)
+    if principal is None or "PRAMANYX_DEPLOYMENT_ORG" not in os.environ:
+        return principal
+    row = _ledger().kv_get(delegation.STORE, _key((secret or "").strip()))
+    if row and allowed(principal.org_id, principal.user_id, int(row.get("issued_at") or 0)):
+        return principal
+    return None
+
+
+def revoke_person(org: str, email: str) -> None:
+    """Remove all of this person's browser and coworker credentials after suspension."""
+    from pramanyx.security import delegation
+    ledger = _ledger()
+    for store in (STORE, delegation.STORE):
+        for key, row in ledger.kv_load_all(store).items():
+            if row.get("org_id") == org and row.get("user_id", "").lower() == email:
+                ledger.kv_delete_if(store, key, row)
 
 
 def revoke(secret: Optional[str]) -> bool:

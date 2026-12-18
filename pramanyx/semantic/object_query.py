@@ -2401,7 +2401,9 @@ class _Compiler:
             hit = next((n for n in names if n.lower() in (want, want.replace(".", "_"), want.rsplit(".", 1)[-1])), None)
             if hit is None:
                 raise ObjectQueryRefused(f"order_by '{q.order_by}' is not an output column", names)
-            return f"{quote_ident(hit)} {'DESC' if q.descending else 'ASC'}"
+            primary = f"{quote_ident(hit)} {'DESC' if q.descending else 'ASC'}"
+            # A ranked query with tied values must select the same rows on replay.
+            return ", ".join([primary, *(f"{quote_ident(n)} ASC" for n in names[:grouped] if n != hit)])
         if q.grain:
             return "1"
         return f"{grouped + 1} DESC" if grouped else ""
@@ -2713,6 +2715,14 @@ class _Compiler:
         for node in list(tree.find_all(exp.TimestampTrunc)):
             if node.this is not None and node.this.sql(dialect="duckdb") in self._date_cols:
                 node.replace(exp.DateTrunc(this=node.this.copy(), unit=node.args.get("unit")))
+        if self.dialect == "sqlite":
+            # SQLite has no DATE_TRUNC. Keep the canonical first-of-month
+            # date for both the projected key and its GROUP BY expression.
+            for node in list(tree.find_all(exp.TimestampTrunc, exp.DateTrunc)):
+                if node.text("unit").lower() == "month":
+                    node.replace(exp.Anonymous(this="DATE", expressions=[
+                        node.this.copy(), exp.Literal.string("start of month")
+                    ]))
         try:
             return tree.sql(dialect=self.dialect if self.dialect else "duckdb")
         except Exception as exc:  # noqa: BLE001

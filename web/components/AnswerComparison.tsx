@@ -2,20 +2,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getApiBase } from "@/lib/config";
-import { formatTimestamp } from "@/lib/format";
+import { cleanLabel, formatTimestamp, formatPreciseNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import styles from "./AnswerComparison.module.css";
 
 type Answer = {
   id: string; question: string; surface: string; time: string; connection: string;
+  cut?: {filters?: unknown[]};
   schema?: string; agent?: string; metric?: string; unit?: string; value?: string | null; sql?: string; headline?: string;
 };
 type Page = { items: Answer[]; next: number | null };
 const factors = ["definition", "filters", "data"] as const;
 type Factor = typeof factors[number];
 type Attribution = {
-  method: "Shapley";
+  method: "Shapley" | "Ordered";
+  order?: ("filters" | "data")[];
   effects: Record<Factor, string>;
   total: string;
   inputs: { definition: string; filters: string; source: string; version: string }[];
@@ -30,26 +32,55 @@ type Diff = {
   rows: { group: unknown[]; state: string; left: string | null; right: string | null; delta: string | null }[];
 };
 
+function amount(value: string) {
+  const n = Number(value);
+  return Number.isFinite(n) && String(n) === value ? formatPreciseNumber(n, {maximumSignificantDigits: 17}) : value;
+}
+
 function display(value: unknown): string {
   if (value == null) return "—";
   if (Array.isArray(value)) return value.length ? value.map(display).join(", ") : "None";
+  if (typeof value === "object" && "path" in value && "op" in value && "value" in value &&
+      Object.keys(value).every(key => ["path", "op", "value"].includes(key))) {
+    return [value.path, value.op, JSON.stringify(value.value)].join(" ");
+  }
   return typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
 }
 
 function Summary({ answer }: { answer: Answer }) {
   return <>
-    <strong>{answer.surface} {answer.agent} {answer.value != null && <>· {answer.value} {answer.unit}</>}</strong>
+    <strong>{answer.surface} {answer.agent} {answer.value != null && <>· {amount(answer.value)} {answer.unit}</>}</strong>
     <span>{answer.question}</span>
-    <small>{[answer.connection, answer.schema === "*" ? "Connection default" : answer.schema, formatTimestamp(answer.time), answer.id.slice(0, 8)].filter(Boolean).join(" · ")}</small>
+    {!!answer.cut?.filters?.length && <small>{display(answer.cut.filters)}</small>}
+    <small title={[answer.connection, answer.schema, answer.id].filter(Boolean).join(" · ")}>{formatTimestamp(answer.time)}</small>
   </>;
 }
 
 function signed(value: string) {
-  return value === "0" || value.startsWith("-") ? value : "+" + value;
+  return (value === "0" || value.startsWith("-") ? "" : "+") + amount(value);
 }
 
 function Contributions({ result, unit }: { result: Attribution; unit?: string }) {
   const names = { definition: "Definition", filters: "Filters", data: "Source data" };
+  if (result.method === "Ordered" && result.order) {
+    return <section aria-label="Ordered replay" className={styles.effects}>
+      <h3>Ordered replay · same definition</h3>
+      <div className={styles.steps}>
+      <table>
+        <thead><tr><th>Step</th><th>Filters</th><th>Snapshot</th><th>Result {unit}</th><th>Change</th></tr></thead>
+        <tbody>{result.runs.map(({scenario, value}, i) => {
+          const factor = i ? result.order?.[i - 1] : undefined;
+          const filter = result.inputs[scenario[1] === "A" ? 0 : 1];
+          return <tr key={scenario}>
+            <th>{factor ? names[factor] : "Start"}</th><td>{filter.filters}</td>
+            <td>{scenario[2]}</td><td>{amount(value)}</td>
+            <td>{factor ? signed(result.effects[factor]) : "—"}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+      </div>
+    </section>;
+  }
   return <section aria-label="Attribution" className={styles.effects}>
     <h3>What contributed to the change?</h3>
     <table>
@@ -90,12 +121,12 @@ function Difference({ diff }: { diff: Diff }) {
   </table>;
   return <>
     {diff.rows.length > 0 && <table>
-      <thead><tr><th>{diff.rows[0].group.length ? "Group" : diff.left.metric !== diff.right.metric ? "Row count" : diff.left.metric}</th><th>A</th><th>B</th><th>B − A {diff.left.unit}</th></tr></thead>
+      <thead><tr><th>{diff.rows[0].group.length ? "Group" : diff.left.metric !== diff.right.metric ? "Row count" : cleanLabel(diff.left.metric || "Result")}</th><th>A</th><th>B</th><th>B − A {diff.left.unit}</th></tr></thead>
       <tbody>{diff.rows.slice(0, limit).map(row => <tr key={JSON.stringify(row.group)}>
         <th>{row.group.length ? row.group.map(v => v ?? "NULL").join(" / ") : "Total"}</th>
-        <td>{row.state === "added" ? "Absent" : row.left ?? "NULL"}</td>
-        <td>{row.state === "removed" ? "Absent" : row.right ?? "NULL"}</td>
-        <td><strong>{row.delta == null ? row.state === "matched" ? "—" : row.state : (Number(row.delta) > 0 ? "+" : "") + row.delta}</strong></td>
+        <td>{row.state === "added" ? "Absent" : row.left == null ? "NULL" : amount(row.left)}</td>
+        <td>{row.state === "removed" ? "Absent" : row.right == null ? "NULL" : amount(row.right)}</td>
+        <td><strong>{row.delta == null ? row.state === "matched" ? "—" : row.state : signed(row.delta)}</strong></td>
       </tr>)}</tbody>
     </table>}
     {diff.rows.length > limit && <Button variant="ghost" onClick={() => setLimit(limit + 20)}>More groups ({diff.rows.length - limit})</Button>}
@@ -119,6 +150,7 @@ function Difference({ diff }: { diff: Diff }) {
     <details><summary>Recorded answers and SQL</summary>
       {[diff.left, diff.right].map((a, i) => <section key={a.id}>
         <a target="_blank" rel="noreferrer" href={"/receipt/" + encodeURIComponent(a.id)}>{i ? "B" : "A"} · Open receipt ↗</a>
+        <small>{[a.connection, a.schema, a.id].filter(Boolean).join(" · ")}</small>
         <p>{a.headline}</p><pre>{a.sql || "SQL unavailable"}</pre>
       </section>)}
     </details>
@@ -210,11 +242,11 @@ function ComparisonDialog({ initialId, previousId, close }: { initialId?: string
   </dialog>;
 }
 
-export function AnswerComparison({ initialId, previousId }: { initialId?: string; previousId?: string }) {
+export function AnswerComparison({ initialId, previousId, label }: { initialId?: string; previousId?: string; label?: string }) {
   const [open, setOpen] = useState(false);
   return <>
     <Button variant="ghost" type="button" className={styles.trigger} onClick={() => setOpen(true)} aria-haspopup="dialog"
-      title="Explain the difference">{previousId ? "Compare previous" : initialId ? "Explain the difference" : "Compare"}</Button>
+      title="Explain the difference">{label ?? (previousId ? "Compare previous" : initialId ? "Explain the difference" : "Compare")}</Button>
     {open && <ComparisonDialog initialId={initialId} previousId={previousId} close={() => setOpen(false)} />}
   </>;
 }

@@ -87,7 +87,47 @@ def identity_unverifiable() -> str:
             "then every request but /health and /auth/config is refused.")
 
 
+def check_deployment_org() -> None:
+    """A pinned deployment admits only identities from its configured organization."""
+    org = os.environ.get("PRAMANYX_DEPLOYMENT_ORG")
+    if "PRAMANYX_SCIM_TOKEN" in os.environ or os.getenv("PRAMANYX_SCIM_REQUIRED") == "1":
+        token = os.getenv("PRAMANYX_SCIM_TOKEN", "")
+        if not org or len(token) < 32 or not token.isascii() or any(ch.isspace() for ch in token):
+            raise RuntimeError("SCIM needs a deployment organization and a dedicated 32+ character bearer.")
+    if "PRAMANYX_OIDC_REDIRECT_URI" in os.environ:
+        from pramanyx.security.oidc import hosted_urls
+        hosted_urls()
+    if org is None:
+        return
+    from pramanyx.security import oidc
+
+    if (not org.strip() or org != org.strip() or not require_identity_enabled()
+            or not oidc.configured() or not oidc.audience()
+            or not os.getenv("PRAMANYX_OIDC_ORG_CLAIM", "").strip() or identity_from_proxy()):
+        raise RuntimeError(
+            "PRAMANYX_DEPLOYMENT_ORG needs an exact nonempty organization, "
+            "PRAMANYX_REQUIRE_IDENTITY=1, OIDC issuer, audience and organization claim, "
+            "with proxy identity disabled."
+        )
+
+
 def resolve_principal(request: Request) -> Optional[Principal]:
+    """Apply the deployment boundary to sessions, bearers, delegations and service accounts."""
+    path = getattr(request, "scope", {}).get("path", "")
+    if path.startswith("/scim/v2/") or path in {
+        "/auth/oidc/login", "/auth/oidc/callback", "/auth/oidc/logout",
+    }:
+        # Separate protocol credentials. Never bootstrap an owner from a connector
+        # bearer or let an ambient browser cookie authorize provisioning.
+        return None
+    principal = _resolve_credential(request)
+    org = os.environ.get("PRAMANYX_DEPLOYMENT_ORG")
+    if org is not None and (not principal or not org or principal.org_id != org):
+        return None
+    return principal
+
+
+def _resolve_credential(request: Request) -> Optional[Principal]:
     """Resolve the calling principal from the request, or None if no identity is
     presented. Never raises — the org middleware calls this outside FastAPI's
     exception handling, so an invalid credential resolves to None and the 401
@@ -120,7 +160,8 @@ def resolve_principal(request: Request) -> Optional[Principal]:
     #     it is the answer: an unknown, expired or revoked one resolves NOTHING and never falls through to the headers.
     from pramanyx.security import delegation
     if delegation.presented(request):
-        return delegation.resolve(request.headers.get(delegation.HEADER))
+        from pramanyx.security.sessions import resolve_delegation
+        return resolve_delegation(request.headers.get(delegation.HEADER))
 
     if oidc.configured():
         try:

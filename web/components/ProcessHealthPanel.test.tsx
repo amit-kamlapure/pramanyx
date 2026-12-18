@@ -106,8 +106,8 @@ describe("Health", () => {
     scorecard = [];
     mount();
     const empty = await screen.findByTestId("health-empty");
-    expect(empty).toHaveTextContent("No metric has a target yet, so nothing is scored.");
-    expect(empty).toHaveTextContent("Semantic Layer › a metric › Edit");
+    expect(empty).toHaveTextContent("Choose a metric and edit its target to start scoring.");
+    expect(empty).not.toHaveTextContent("Semantic Layer › Metrics › Edit");
     expect(screen.queryByTestId("health-figures")).toBeNull();
     fireEvent.click(within(empty).getByRole("button", { name: "Set a target" }));
     expect(openedMetrics).toBe(1);
@@ -117,7 +117,7 @@ describe("Health", () => {
     scorecard = new Error("down");
     mount();
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not read the scorecard");
-    expect(screen.queryByText(/No metric has a target/)).toBeNull();
+    expect(screen.queryByText(/Choose a metric and edit its target/)).toBeNull();
   });
 });
 

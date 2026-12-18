@@ -61,9 +61,16 @@ def _time_property(metric: Any, entity: Any) -> str:
     if table and _bare(table) != _bare(_f(metric, "source")):
         raise NotCompiled(f"its date is on {table}, not on its source {_f(metric, 'source')} — the engine reads a period "
                           "on the source's own date")
-    if column not in (entity.properties or {}):
-        raise NotCompiled(f"its date {column} is not a property of {entity.id}")
-    return column
+    props = entity.properties or {}
+    if column in props:
+        return column
+    # Unquoted date bindings may have been normalised on registration.
+    # Resolve only an unambiguous spelling on this same entity. The object
+    # compiler still verifies the temporal type, visibility and row policy.
+    matches = [key for key in props if key.isascii() and key.lower() == column.lower()]
+    if column.isascii() and column.isidentifier() and len(matches) == 1:
+        return matches[0]
+    raise NotCompiled(f"its date {column} is not a unique property of {entity.id}")
 
 
 def outcome_counted_by(metric: Any, measure: str, as_of: Any = None) -> str:
@@ -444,8 +451,11 @@ def runner(connection_id: str, schema_name: Optional[str], graph: Any, *, snapsh
         capture = pin(compiled.semantic_plan) if snapshot is not None else nullcontext()
         with object_door(), capture as evidence:
             result = execute_guarded(db, compiled.sql, query_id="metrics.query")
-        if snapshot is not None and evidence:
-            snapshot.update(evidence)
+        if evidence and compiled.semantic_plan:
+            from dataclasses import replace
+            compiled.semantic_plan = replace(compiled.semantic_plan, snapshot=evidence)
+            if snapshot is not None:
+                snapshot.update(evidence)
         if result.error:
             raise RuntimeError(result.error)
         if compiled.semantic_plan and not compiled.semantic_plan.matches(result):

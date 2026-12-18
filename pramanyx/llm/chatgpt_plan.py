@@ -99,7 +99,7 @@ def _update(mutate) -> dict:
 
 def _secret(rec: dict, field: str) -> str:
     from pramanyx.secretvault import decrypt_secret
-    return decrypt_secret(rec.get(field)) or ""
+    return decrypt_secret(rec.get(field), inference_file=True) or ""
 
 
 def _host_id(rec: dict) -> str:
@@ -114,7 +114,7 @@ def _store_tokens(rec: dict, tok: dict, *, now: Optional[float] = None) -> None:
     now = time.time() if now is None else now
     for field in ("access_token", "refresh_token", "id_token"):
         if tok.get(field):
-            rec[field] = encrypt_secret(str(tok[field]))
+            rec[field] = encrypt_secret(str(tok[field]), inference_file=True)
     rec["expires_at"] = now + float(tok.get("expires_in") or 3600)
     if tok.get("earliest_refresh_at"):
         rec["earliest_refresh_at"] = float(tok["earliest_refresh_at"])

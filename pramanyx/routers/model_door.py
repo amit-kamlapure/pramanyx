@@ -231,7 +231,8 @@ class _StreamedUsage:
     The bytes go to the caller untouched. A copy is cut into lines, and a `data:` line that carries `usage` is
     parsed; the provider sends it last, because the door asks for it (`stream_options.include_usage`)."""
 
-    def __init__(self) -> None:
+    def __init__(self, signatures=None) -> None:
+        self.signatures = signatures
         self._tail = b""
         self.found: Optional[dict] = None
 
@@ -251,6 +252,8 @@ class _StreamedUsage:
             usage = _usage_on(line)
             if usage is not None:
                 self.found = usage
+            if self.signatures and line.startswith(b"data:"):
+                self.signatures.capture(line[5:])
             out.append(_noted_line(line, note))
         return b"".join(part + b"\n" for part in out)
 
@@ -374,10 +377,19 @@ async def door_chat(request: Request):
 
     from pramanyx.llm.provider import SIGN_IN_BACKENDS
 
+    from pramanyx.llm.tool_signatures import ToolSignatures
+    signatures = None
+
     async def send(target: tuple):
+        nonlocal signatures
         b, m, u, k = target
+        signatures = ToolSignatures(m, turn_session) if b == "gemini" else None
         body_out = {kk: v for kk, v in body.items() if b == "openai" or kk not in _OPENAI_PLATFORM_ONLY}
         body_out["model"] = m
+        if signatures:
+            from copy import deepcopy
+            body_out["messages"] = deepcopy(body_out["messages"])
+            signatures.restore(body_out["messages"])
         if streamed:
             body_out["stream_options"] = upstream.get("stream_options")
         heads = {"content-type": "application/json", **({"authorization": f"Bearer {k}"} if k else {})}
@@ -445,6 +457,8 @@ async def door_chat(request: Request):
         ok = answer.status_code < 400
         usage = None
         if ok:
+            if signatures:
+                signatures.capture(raw)
             try:
                 usage = json.loads(raw).get("usage")
             except (ValueError, AttributeError):
@@ -455,13 +469,15 @@ async def door_chat(request: Request):
                                  media_type=answer.headers.get("content-type", "application/json"),
                                  headers=_served_headers(note) if ok else None)
 
-    reader = _StreamedUsage()
+    reader = _StreamedUsage(signatures)
     note = _served_note(backend, model, stood_in)
 
     async def relay() -> AsyncIterator[bytes]:
         failed: Optional[BaseException] = None
         try:
-            async for chunk in answer.aiter_raw():
+            # SSE framing applies to decoded text. Passing compressed wire bytes
+            # through without Content-Encoding leaves clients waiting for a finish event.
+            async for chunk in answer.aiter_bytes():
                 handed = reader.relay(chunk, note)
                 if handed:
                     yield handed

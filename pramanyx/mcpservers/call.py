@@ -92,7 +92,8 @@ class McpCallResult:
         return self.status == "executed"
 
 
-def call(server_id: str, tool_name: str, arguments: Optional[dict] = None) -> McpCallResult:
+def call(server_id: str, tool_name: str, arguments: Optional[dict] = None, *,
+         search_only: bool = False) -> McpCallResult:
     """Run one tool on one allowlisted server. Never raises.
 
     Never raises because every caller of this is a dispatcher deciding what to write on a
@@ -114,6 +115,10 @@ def call(server_id: str, tool_name: str, arguments: Optional[dict] = None) -> Mc
             f"'{server.name or server.id}' has no discovered tool called '{tool_name}'. "
             f"Re-discover the server if it has changed — an undiscovered name is not "
             f"forwarded on the chance it exists."))
+    if search_only:
+        from pramanyx.mcpservers.search import matches
+        if not matches(server, tool):
+            return McpCallResult("refused", "This search is not available as a read-only tool.")
     if tool.disposition == CALLABLE:
         # The server's own word, believed for READS only — which is the whole of what the
         # read-only slice ever claimed, and is unchanged by the write slice.

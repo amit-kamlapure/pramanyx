@@ -35,6 +35,20 @@ class MetricPlan:
         return {"guard": "semantic_plan", "action": "passed", "detail": plan["why"], "semantic_plan": plan}
 
 
+def matches_receipt(plan, payload, connection):
+    """Verify the stored binding and statement, independent of the current definition."""
+    from pramanyx.sql.user_errors import without_stamp
+
+    if (not isinstance(plan, dict) or plan.get("format_version") != 1
+            or not plan.get("definition_digest") or plan.get("connection_id") != connection
+            or not isinstance(payload.get("sql"), str) or not plan.get("sql")
+            or payload.get("answer_policy") != plan.get("policy")):
+        return False
+    binding = {k: v for k, v in plan.items() if k not in ("id", "why")}
+    return (plan.get("id") == _digest(binding)
+            and without_stamp(payload["sql"]).strip().rstrip(";") == plan["sql"])
+
+
 def definition_digest(m):
     return _digest(m.model_dump(mode="json"))
 
@@ -137,6 +151,38 @@ def compile_plan(metric, connection_id, schema, graph, dialect, *, overlay, reso
     compiled.value = metric.name
     compiled.semantic_plan = plan
     return compiled
+
+
+def read_scalar(metric, connection_id, schema):
+    """Use the interactive ontology compiler for structured scheduled answers."""
+    from pramanyx.semantic.metric_structure import structured
+    if metric.status != "approved":
+        raise ValueError("This metric needs approval.")
+    if not structured(metric):
+        return read_statement(metric, connection_id, schema)
+    from fastapi import HTTPException
+    from pramanyx.routers.ontology import served_ontology_graph
+    from pramanyx.semantic.metric_engine import runner
+    from pramanyx.semantic.metrics import approved_dependency
+
+    scope = None if schema == "*" else schema
+    try:
+        graph = served_ontology_graph(connection_id, scope)
+    except HTTPException as exc:
+        raise ValueError("The metric ontology is unavailable for this schedule.") from exc
+    if graph is None:
+        raise ValueError("This scheduled measure needs its ontology.")
+
+    def resolve(ref):
+        return approved_dependency(ref, connection_id, scope)
+
+    snapshot = {}
+    with runner(connection_id, scope, graph, snapshot=snapshot) as run:
+        compiled, _, rows = run(metric, resolve=resolve, by=[], filters=[], limit=1000)
+    plan = compiled.semantic_plan
+    if not plan or plan.explain()["definition_digest"] != definition_digest(metric):
+        raise ValueError("Scheduled metric could not be verified.")
+    return replace(plan, snapshot=snapshot), rows
 
 
 def read_statement(metric, connection_id, schema, **period):

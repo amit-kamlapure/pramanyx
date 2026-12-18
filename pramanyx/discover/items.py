@@ -61,10 +61,18 @@ class Item:
     #: Its use this month (D5, `discover.usage`): ``{measured: reads | opens, count, people, unattributed, last}``; None
     #: for a kind whose use is not measured, or not read yet.
     use: Optional[dict] = None
+    # Search can cite a passage without returning the entire Definition or the SQL of a saved query.
+    body: str = field(default="", repr=False)
+    # (connection, schema, table) for clearance checks, including secondary canvas scopes.
+    backing: list[tuple[str, str, str]] = field(default_factory=list, repr=False)
+    workspace_id: str = ""
 
     def view(self) -> dict:
         d = asdict(self)
         d.pop("tables", None)
+        d.pop("body", None)
+        d.pop("backing", None)
+        d.pop("workspace_id", None)
         return d
 
 
@@ -242,6 +250,7 @@ def tables(scope: Scope) -> Found:
     the spreadsheets themselves, listed by their own kind under their own sharing — never again here, where a sheet
     not shared with the person would be listed as a table (seen live, 2026-11-23)."""
     from pramanyx.govern.certification import of_prefix
+    from pramanyx.routers.catalog import reader_schemas
     from pramanyx.semantic.metric_coverage import tables_of
     from pramanyx.sheets.model import SHEETS_CONNECTION
     found = Found()
@@ -254,8 +263,11 @@ def tables(scope: Scope) -> Found:
             continue
         placed, _metrics, _schema = _coverage_placements(scope, conn)
         schema = _declared_schema(conn)
+        # Apply the Catalog's current row policies before counts reach search or its deduplication key.
+        visible = reader_schemas(conn, [{"name": schema, "tables": [
+            {"name": t.name, "row_count": t.rows} for t in facts]}])[0]["tables"]
         marks = of_prefix(f"table:{conn}.")
-        for t in facts:
+        for t, row in zip(facts, visible):
             mark = marks.get(f"table:{conn}.{schema}.{t.name}") or marks.get(f"table:{conn}..{t.name}")
             area, why = placed.get(t.name.lower(), ("", ""))
             found.items.append(Item(
@@ -263,7 +275,7 @@ def tables(scope: Scope) -> Found:
                 connection_id=conn, connection_name=name, area=area, area_how=why, placed=why.endswith(" placed it here"),
                 certification=mark,
                 href=_href("/", tab="catalog", conn=conn, schema=schema, table=t.name),
-                detail={"rows": t.rows, "schema": schema, "dated_by": t.date_column}))
+                detail={"rows": row["row_count"], "schema": schema, "dated_by": t.date_column}))
     return found
 
 
@@ -284,6 +296,8 @@ def metrics(scope: Scope) -> Found:
                 area_how=why, placed=why.endswith(" placed it here"), owner=str(m.get("owner") or ""),
                 state=str(m.get("status") or ""),
                 updated_at=str(m.get("approved_at") or m.get("proposed_at") or ""),
+                backing=[(conn, str(m.get("home_schema") or ""), t.strip())
+                         for t in _listed(m.get("tables")).split(",") if t.strip()],
                 href=_href("/", tab="semantic", conn=conn, metric=str(m["name"]), schema=str(m.get("home_schema") or "")),
                 # what an opened metric says on the Atlas (A4b): its formula, what it is cut by, what it reads
                 detail={"unit": m.get("unit") or "", "measurable": m.get("measurable"),
@@ -316,12 +330,13 @@ def definitions(scope: Scope) -> Found:
         for c in of_connection(conn):
             x = c.extra or {}
             published = c.tier == "approved"
-            if not published and who_of(c.author).lower() != me:
+            if not published and (not me or who_of(c.author).lower() != me):
                 continue
             term, area = str(x.get("term") or ""), str(x.get("area") or "")
+            body = plain_words(c.statement.text)
             found.items.append(Item(
                 kind="definition", id=f"{conn}/{term}/{area}", name=term,
-                line=str(x.get("description") or "") or plain_words(c.statement.text)[:240],
+                line=str(x.get("description") or "") or body[:240], body=body,
                 connection_id=conn, connection_name=name, area=area, area_how="its own" if area else "",
                 owner=str(x.get("approved_by") or c.owner or c.author or ""), updated_at=c.recorded_at,
                 state="published" if published else "draft",
@@ -382,7 +397,8 @@ def canvases(scope: Scope) -> Found:
                     connection_name=scope.connections[conn], owner=str(c.created_by or ""),
                     updated_at=str(activity.get(c.id) or c.updated_at or ""), certification=marks.get(c.id),
                     href=_href("/", tab="canvas-workspace", conn=conn, canvas=c.id),
-                    tables=[t for s in c.scopes for t in (s.tables or [])])
+                    tables=[t for s in c.scopes for t in (s.tables or [])],
+                    backing=[(s.connection_id, s.schema_name or "", t) for s in c.scopes for t in (s.tables or [""])])
         found.items.append(settle(item, scope, placed=placed.get(c.id)))
     return found
 
@@ -398,6 +414,7 @@ def agents(scope: Scope) -> Found:
             continue
         found.items.append(settle(Item(
             kind="agent", id=a.id, name=a.name, line=a.purpose, connection_id=a.connection_id,
+            workspace_id=a.workspace_id,
             connection_name=scope.connections.get(a.connection_id, ""), owner=a.owner, updated_at=a.updated_at,
             state="on" if a.enabled else "off", href=_href("/", tab="agentic-ops", layer="agents", agent=a.id, kind="custom")),
             scope, placed=placed.get(a.id)))
@@ -415,6 +432,7 @@ def schedules(scope: Scope) -> Found:
             continue
         found.items.append(settle(Item(
             kind="schedule", id=a.id, name=a.name, line=a.description, connection_id=a.conn_id,
+            workspace_id=a.workspace_id,
             connection_name=scope.connections[a.conn_id], owner=a.declared_by, updated_at=str(a.updated_at or ""),
             state="on" if a.enabled else "off", href=_href("/", tab="agentic-ops", layer="automations", conn=a.conn_id, automation=a.id)),
             scope, placed=placed.get(a.id)))
@@ -424,20 +442,24 @@ def schedules(scope: Scope) -> Found:
 def documents(scope: Scope) -> Found:
     """The documents the person may read; one that is private to someone else is counted, not listed. A document of
     one connection (a schema's documentation) stands with it, and is out of view with it; one of none is always in."""
+    from pramanyx.custom_agents.context import agent_doc_ids
     from pramanyx.knowledge.access import may_read
-    from pramanyx.knowledge.indexer import doctree_connection
+    from pramanyx.knowledge.indexer import about_connection
     from pramanyx.routers.knowledge import list_documents_endpoint
     found = Found()
     marks, placed = _certified("document"), _placed_tags("document")
+    allowed = agent_doc_ids()
     for d in list_documents_endpoint():
-        # an older schema document's row names no connection; its id does (`doctree::<conn>::<schema>`)
-        conn = str(d.get("connection_id") or doctree_connection(str(d.get("doc_id") or "")) or "")
+        doc_id = str(d.get("doc_id") or "")
+        if not doc_id or (allowed is not None and doc_id not in allowed):
+            continue
+        # Includes uploads their owner scoped to a connection as well as older generated documents.
+        conn = str(about_connection(d) or d.get("connection_id") or "")
         if conn and conn not in scope.connections:
             continue
         if not may_read(d):
             found.withheld += 1
             continue
-        doc_id = str(d.get("doc_id") or "")
         title = str(d.get("title") or d.get("filename") or doc_id)
         if conn and d.get("generated"):
             title = title.replace(f"{conn}/", f"{scope.connections[conn]}/", 1)   # its connection by name, not id
@@ -503,6 +525,7 @@ def saved_queries(scope: Scope) -> Found:
             continue
         found.items.append(settle(Item(
             kind="saved_query", id=q.id, name=q.name, line="Saved in the SQL Editor", connection_id=q.connection_id,
+            body=q.sql or "",
             connection_name=scope.connections[q.connection_id], updated_at=str(q.updated_at or q.created_at or ""),
             href=_href("/", tab="builder", conn=q.connection_id, query=q.id)), scope, placed=placed.get(q.id)))
     return found

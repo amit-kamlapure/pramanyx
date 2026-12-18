@@ -170,6 +170,7 @@ const KIND_WORDS: Record<string, string> = {
   survey: "An open question", describe: "A figure", diagnose: "A why", check: "A check",
 };
 const ENGINE_WORDS: Record<string, string> = {
+  team: "a team", metric_agent: "an analyst",
   analyst: "the analyst", converse: "the conversation", "quick core": "the quick answer", "deep graph": "the deep analysis",
 };
 

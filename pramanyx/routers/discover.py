@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from pramanyx.security.authz import connection_owner_guard
@@ -99,10 +99,11 @@ def get_discover_items(request: Request, workspace_id: Optional[str] = None, con
 
 
 @router.get("/discover/search")
-def get_discover_search(request: Request, q: str = Query(..., min_length=1, max_length=200),
+def get_discover_search(request: Request, response: Response, q: str = Query(..., min_length=1, max_length=200),
                         workspace_id: Optional[str] = None, connection_id: Optional[str] = None, kind: str = "",
                         area: str = "", certified: bool = False, mine: bool = False,
                         limit: int = Query(50, ge=1, le=200),
+                        private_lookup: bool = False, canvas_id: str = "", agent_id: str = "",
                         across: str = Query("", pattern="^(|workspaces)$")) -> dict:
     """One ranked list across every kind and every connection in view, by meaning and by words, each result saying
     why it matched (the plan's §4.3). The question is embedded once by the platform's embedder; no model is called.
@@ -111,15 +112,24 @@ def get_discover_search(request: Request, q: str = Query(..., min_length=1, max_
     and each result names the workspaces it lives in."""
     from pramanyx.discover.items import KINDS
     from pramanyx.discover.search import search
+    response.headers["Cache-Control"] = "private, no-store"
+    if private_lookup or canvas_id or agent_id:
+        from pramanyx.discover.conversation import lookup
+        from pramanyx.workspace.context import current_workspace_id
+        active = current_workspace_id()
+        if (not connection_id or not active or (workspace_id and workspace_id != active)
+                or across or kind or area or certified or mine):
+            raise HTTPException(422, "Choose one workspace and connection for a private search.")
+        return lookup(scope_of(request, active, connection_id), q, connection_id, canvas_id, agent_id)
     if kind and kind not in KINDS:
         raise HTTPException(status_code=422, detail=f"a kind is one of {', '.join(KINDS)}")
     if across:
         from pramanyx.workspace.context import workspace_scope
         with workspace_scope(None):
             return search(scope_of(request, None, connection_id, across=True), q, kind=kind, area=area,
-                          certified=certified, mine=mine, limit=limit)
+                          certified=certified, mine=mine, limit=limit, connection_id=connection_id)
     return search(scope_of(request, workspace_id, connection_id), q, kind=kind, area=area, certified=certified,
-                  mine=mine, limit=limit)
+                  mine=mine, limit=limit, connection_id=connection_id)
 
 
 @router.get("/discover/areas/{area_id}")

@@ -5,6 +5,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/useMe", () => ({ useMe: () => ({ permissions: ["resource.write", "admin.manage_org"] }) }));
+
 const opened = vi.hoisted(() => ({ openInApp: vi.fn() }));
 vi.mock("@/lib/addressOnce", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/addressOnce")>()), ...opened }));
 
@@ -38,7 +40,7 @@ describe("Schedules & alerts", () => {
   it("lists every kind, says each one's state and where it goes, and opens the page it is edited on", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(VIEW))));
     render(<SchedulesPage workspaceId="w1" />);
-    expect(await screen.findByTestId("schedules-head")).toHaveTextContent("4 total · 3 on · 1 failed last run");
+    expect(await screen.findByTestId("schedules-head")).toHaveTextContent("3 on · 1 failed last run");
     const rows = screen.getAllByTestId("schedule-row");
     expect(rows.map(r => r.getAttribute("data-kind"))).toEqual(["monitor", "automation", "briefing", "app_subscription"]);
     expect(rows[0]).toHaveTextContent(/Every day at 09:00 UTC · next .* \(/);
@@ -49,7 +51,8 @@ describe("Schedules & alerts", () => {
     expect(opened.openInApp).toHaveBeenCalledWith("/?tab=intelligence&conn=c1&schedule=1");
     // the kinds filter, and a kind with nothing says why, in plain words
     fireEvent.click(screen.getByTestId("schedules-kind-delivery_trigger"));
-    expect(screen.getByText(/No Delivery trigger exists/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open Delivery" }));
+    expect(opened.openInApp).toHaveBeenCalledWith("/?tab=operations&layer=actions");
   });
 
   it("removes old rows immediately on a workspace switch and offers a first action", async () => {

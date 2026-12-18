@@ -154,7 +154,7 @@ export function AgentAlertRulesPanel({ agentId = "", agentName = "" }: {
           <span className="aug-fs-sm" style={{ color: "var(--t3)", marginLeft: 8 }}>
             {rules.length === 0
               ? (agentId ? "none yet — nothing about this agent is being watched"
-                         : "none yet — nothing about the agents is being watched")
+                         : "No rules configured")
               : `${rules.filter(r => r.enabled).length} of ${rules.length} enabled`}
           </span>
         </div>

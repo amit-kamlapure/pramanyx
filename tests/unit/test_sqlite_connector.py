@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from pramanyx.connectors.file.sqlite import SQLiteConnection, _dsn_to_path
+from pramanyx.connectors.file.sqlite import SQLiteConnection, dsn_to_path
 from pramanyx.db.connection import open_connection
 
 
@@ -41,8 +41,8 @@ def _make_db(tmp_path: Path) -> str:
     ("file:/x/y.db", "/x/y.db"),
     ("", ":memory:"),
 ])
-def test_dsn_to_path(dsn, expected):
-    assert _dsn_to_path(dsn) == expected
+def testdsn_to_path(dsn, expected):
+    assert dsn_to_path(dsn) == expected
 
 
 # ── factory + identity ──────────────────────────────────────────────────────────

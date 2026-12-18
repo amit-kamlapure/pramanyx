@@ -1,0 +1,843 @@
+"use client";
+
+import { use, useEffect, useRef, useState } from "react";
+import {
+  installWorkspaceHeader,
+  setActiveWorkspace,
+  workspaceHolding,
+} from "@/lib/workspace";
+import { getWorkspaces } from "@/lib/api";
+import { installAuthFetch } from "@/lib/auth";
+import { getApiBase } from "@/lib/config";
+import { shellOrigin } from "@/components/discover/host";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { SelectField } from "@/components/ui/select";
+import {
+  formatCount,
+  formatPreciseNumber,
+  formatTimestamp,
+} from "@/lib/format";
+import { read } from "../intelligence/data";
+import s from "./team.module.css";
+
+if (typeof window !== "undefined") {
+  installAuthFetch(getApiBase());
+  installWorkspaceHeader();
+}
+
+type Metric = {
+  id: string;
+  label: string;
+  fields: string[];
+  additive: boolean;
+};
+type Recent = { id: string; goal: string; started: number; state: string };
+type Home = {
+  catalog: Metric[];
+  revision: string;
+  model: string;
+  recent: Recent[];
+  capacity?: {
+    limit: number;
+    user_limit: number;
+    shared: boolean;
+    workers?: number;
+    ceiling?: number;
+  };
+};
+type Usage = {
+  input_tokens?: number;
+  output_tokens?: number;
+  duration_ms: number;
+  response_id?: string;
+};
+type Step = {
+  state: string;
+  usage?: Usage;
+  compute?: { worker: string; wait_ms: number; limit: number };
+  started?: number;
+  finished?: number;
+  message?: string;
+};
+type Task = Step & {
+  role: string;
+  label: string;
+  brief: string;
+  reading: { metric_id: string; field: string; op: string; value: number };
+  evidence?: {
+    value: number;
+    unit: string;
+    plan_id: string;
+    tables: string[];
+    sql: string;
+  };
+};
+type Run = Recent & {
+  epoch?: number;
+  abandoned?: unknown[];
+  checkpoint?: number;
+  model: string;
+  parent: string;
+  previous?: string;
+  planning: Usage;
+  mode?: string;
+  request_limit: number;
+  tasks: Task[];
+  review: Step & {
+    checks?: { passed: boolean; gap?: number; difference?: number };
+  };
+  lead: Step & { focus: number; takeaway?: string; follow_up?: string };
+  message?: string;
+};
+const num = (value: number) =>
+  formatPreciseNumber(
+    value,
+    Math.abs(value) > 0 && Math.abs(value) < 0.000001
+      ? { notation: "scientific", maximumSignificantDigits: 8 }
+      : { maximumFractionDigits: 8 },
+  );
+const errorText = (e: unknown) =>
+  e instanceof Error ? e.message : "Could not load this run.";
+const label: Record<string, string> = {
+  done: "Verified",
+  running: "Working",
+  pending: "Waiting",
+  paused: "Checkpoint saved",
+  interrupted: "Interrupted",
+  held: "Held",
+  planned: "Ready",
+  stopped: "Stopped",
+  complete: "Complete",
+  clarify: "Needs detail",
+};
+function example(catalog: Metric[]) {
+  const m =
+    catalog.find((m) => m.fields.length && m.additive) ||
+    catalog.find((m) => m.fields.length);
+  if (m) {
+    const f = m.fields[0];
+    if (!m.additive)
+      return (
+        "Compare " +
+        m.label +
+        " for " +
+        f +
+        " > 50 and " +
+        f +
+        " <= 50 across all dates."
+      );
+    return (
+      "Reconcile " +
+      m.label +
+      " for all dates. Check the total, " +
+      f +
+      " > 50 and " +
+      f +
+      " <= 50. Do the two groups add up to the total?"
+    );
+  }
+  return catalog.length >= 2
+    ? "Check " +
+        catalog[0].label +
+        " and " +
+        catalog[1].label +
+        " separately for all dates."
+    : "";
+}
+
+function cut(t: Task) {
+  const r = t.reading;
+  return r.field ? [r.field, r.op, r.value].join(" ") : "All records";
+}
+function followUp(run: Run, home?: Home) {
+  if (run.state !== "complete") return "";
+  const [a, b] = run.tasks.slice(-2);
+  const metric = home?.catalog.find((m) => m.id === a.reading.metric_id);
+  if (
+    !metric ||
+    a.reading.metric_id !== b.reading.metric_id ||
+    !a.reading.field ||
+    !b.reading.field
+  )
+    return "";
+  const groups = cut(a) + " and " + cut(b);
+  if (run.mode === "reconcile")
+    return (
+      "Compare " +
+      metric.label +
+      " for " +
+      groups +
+      " across all dates. How large is the difference?"
+    );
+  const pairs: Record<string, string> = {
+    ">": "<=",
+    "<=": ">",
+    ">=": "<",
+    "<": ">=",
+  };
+  if (
+    run.mode === "compare" &&
+    run.lead.follow_up !== "none" &&
+    metric.additive &&
+    a.reading.field === b.reading.field &&
+    a.reading.value === b.reading.value &&
+    pairs[a.reading.op] === b.reading.op
+  )
+    return (
+      "Reconcile " +
+      metric.label +
+      " for all dates. Do " +
+      groups +
+      " add up to the total?"
+    );
+  return "";
+}
+function Reading({ task: t, i }: { task: Task; i: number }) {
+  const r = t.reading,
+    e = t.evidence;
+  return (
+    <article data-state={t.state}>
+      <div className={s.role}>
+        <span className={s.index}>{i + 1}</span>
+        <strong>{t.role}</strong>
+        <span className={s.status}>{label[t.state]}</span>
+      </div>
+      <div className={s.name}>{t.label}</div>
+      <div>{cut(t)}</div>
+      {e && (
+        <div className={s.value}>
+          {num(e.value)} <small>{e.unit}</small>
+        </div>
+      )}
+
+      <details>
+        <summary>{e ? "View evidence" : "Assignment"}</summary>
+        <p>{t.brief}</p>
+        <code>{r.metric_id}</code>
+        {e && (
+          <>
+            <p>Sources · {e.tables.join(", ")}</p>
+            <pre>{e.sql}</pre>
+            <small>Verified plan · {e.plan_id}</small>
+          </>
+        )}
+      </details>
+    </article>
+  );
+}
+
+function Result({ run }: { run: Run }) {
+  const checks = run.review.checks;
+  const values = run.tasks.map((t) => t.evidence!);
+  const focus = run.tasks[run.lead.focus];
+  if (run.state !== "complete" || !checks || !focus) return null;
+  if (run.mode === "independent") {
+    const metrics = Array.from(
+      new Map(run.tasks.map((t) => [t.reading.metric_id, t.label])).entries(),
+    );
+    return (
+      <section className={s.result} aria-live="polite">
+        <strong>Reviewed findings</strong>
+        {metrics.map(([id, name]) => (
+          <div key={id} className={s.finding}>
+            <b>{name}</b>
+            {run.tasks
+              .filter((t) => t.reading.metric_id === id)
+              .map((t) => (
+                <span key={t.evidence!.plan_id}>
+                  {cut(t)}{" "}
+                  <b>
+                    {num(t.evidence!.value)} {t.evidence!.unit}
+                  </b>
+                </span>
+              ))}
+          </div>
+        ))}
+      </section>
+    );
+  }
+  return (
+    <section className={s.result} aria-live="polite">
+      <strong>
+        {checks.gap === 0
+          ? "The groups reconcile"
+          : checks.difference != null
+            ? checks.difference === 0
+              ? "The readings match"
+              : cut(run.tasks[checks.difference > 0 ? 1 : 0]) +
+                " exceeds " +
+                cut(run.tasks[checks.difference > 0 ? 0 : 1]) +
+                " by"
+            : "Reviewed findings"}
+      </strong>
+      <div className={s.answer}>
+        {checks.gap === 0
+          ? num(values[1].value) +
+            " + " +
+            num(values[2].value) +
+            " = " +
+            num(values[0].value)
+          : checks.difference != null
+            ? num(Math.abs(checks.difference))
+            : focus.label + " · " + num(focus.evidence!.value)}{" "}
+        <small>{focus.evidence!.unit}</small>
+      </div>
+      {checks.gap === 0 &&
+      values[0].value > 0 &&
+      values[1].value >= 0 &&
+      values[2].value >= 0 ? (
+        <p>
+          {cut(run.tasks[1])} accounts for{" "}
+          {formatPreciseNumber(values[1].value / values[0].value, {
+            style: "percent",
+            maximumFractionDigits: 2,
+          })}{" "}
+          of {run.tasks[0].label}.
+        </p>
+      ) : (
+        run.lead.takeaway && <p>{run.lead.takeaway}</p>
+      )}
+    </section>
+  );
+}
+function Log({ run }: { run: Run }) {
+  const stages = [
+    { role: "Planning", usage: run.planning, state: "done" },
+    ...run.tasks,
+    { role: "Review", ...run.review },
+    { role: "Synthesis", ...run.lead },
+  ];
+  const used = stages.filter(
+    (x) =>
+      x.state !== "pending" &&
+      (x.state !== "stopped" || x.usage || ("started" in x && x.started)),
+  );
+  const tokens = used.reduce(
+    (sum, x) =>
+      sum + (x.usage?.input_tokens || 0) + (x.usage?.output_tokens || 0),
+    0,
+  );
+  return (
+    <details className={s.log}>
+      <summary>
+        {used.length + (run.abandoned?.length ?? 0)} of {run.request_limit}{" "}
+        requests
+        {tokens ? " · " + formatCount(tokens) + " tokens" : ""}
+      </summary>
+      {used.map(({ role, usage: u }, i) => (
+        <div key={i} className={s.row}>
+          <strong>{role}</strong>
+          {u?.duration_ms != null && (
+            <span>{formatCount(u.duration_ms)} ms</span>
+          )}
+          {u?.input_tokens != null && (
+            <span>
+              {formatCount(u.input_tokens)} in ·{" "}
+              {formatCount(u.output_tokens || 0)} out
+            </span>
+          )}
+          {i > 0 &&
+            (() => {
+              const step = used[i];
+              const slot = "compute" in step ? step.compute : null;
+              return (
+                slot && (
+                  <small>
+                    Worker {slot.worker} · {formatCount(slot.wait_ms)} ms in
+                    queue
+                  </small>
+                )
+              );
+            })()}
+        </div>
+      ))}
+      {!!run.abandoned?.length && (
+        <p>
+          {run.abandoned.length} interrupted requests counted against the
+          budget.
+        </p>
+      )}
+      <small>Run · {run.id}</small>
+    </details>
+  );
+}
+
+export default function Team({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string>>;
+}) {
+  const q = use(searchParams),
+    conn = q.conn || "",
+    shell = shellOrigin(q.shell),
+    base = "/coworker/teams/" + encodeURIComponent(conn);
+  const [home, setHome] = useState<Home>(),
+    [goal, setGoal] = useState(""),
+    [limit, setLimit] = useState(7);
+  const [run, show] = useState<Run>(),
+    [parent, follow] = useState<Pick<Run, "id" | "goal">>(),
+    [busy, setBusy] = useState(""),
+    [error, fail] = useState("");
+  const generation = useRef(0);
+  useEffect(() => {
+    let live = true,
+      received = false;
+    function fill(e: MessageEvent) {
+      if (
+        !received &&
+        shell &&
+        e.origin === shell &&
+        e.source === window.parent &&
+        e.data?.type === "pramanyx:team-goal" &&
+        e.data.connection === conn &&
+        typeof e.data.goal === "string"
+      ) {
+        received = true;
+        setGoal(e.data.goal);
+      }
+    }
+    window.addEventListener("message", fill);
+    if (shell)
+      window.parent.postMessage(
+        { type: "pramanyx:team-ready", connection: conn },
+        shell,
+      );
+    getWorkspaces()
+      .then(async (ws) => {
+        if (!live) return;
+        const fallback =
+          ws.find(
+            (w) => w.id === localStorage.getItem("pramanyx_last_workspace"),
+          )?.id || ws[0]?.id;
+        if (!fallback || !conn)
+          throw new Error("Choose a connection in Coworker.");
+        setActiveWorkspace(workspaceHolding(ws, conn, fallback) || fallback);
+        const h = await read<Home>(base);
+        if (live) setHome(h);
+      })
+      .catch((e) => {
+        if (live) fail(errorText(e));
+      });
+    return () => {
+      live = false;
+      generation.current++;
+      setActiveWorkspace(null);
+      window.removeEventListener("message", fill);
+    };
+  }, [base, conn, shell]);
+  const active = run?.state === "running";
+  const settling =
+    run?.state === "stopped" &&
+    [...run.tasks, run.review, run.lead].some(
+      (t) => t.started && !t.finished && Date.now() - t.started * 1000 < 110000,
+    );
+  const rid = run?.id;
+  useEffect(() => {
+    if (!rid || (!active && !settling) || busy) return;
+    let live = true,
+      fetching = false;
+    const timer = setInterval(async () => {
+      if (fetching) return;
+      fetching = true;
+      try {
+        const r = await read<Run>(base + "/" + rid);
+        if (live) {
+          fail("");
+          remember(r);
+        }
+      } catch (e) {
+        if (live) fail(errorText(e));
+      } finally {
+        fetching = false;
+      }
+    }, 1300);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [active, settling, busy, base, rid]);
+  function remember(r: Run) {
+    show(r);
+    setHome(
+      (h) =>
+        h && {
+          ...h,
+          recent: [
+            { id: r.id, started: r.started, state: r.state, goal: r.goal },
+            ...h.recent.filter((x) => x.id !== r.id),
+          ].slice(0, 25),
+        },
+    );
+  }
+  async function act(name: string, work: (n: number) => Promise<Run>) {
+    const n = ++generation.current;
+    setBusy(name);
+    fail("");
+    try {
+      const r = await work(n);
+      if (n === generation.current) remember(r);
+    } catch (e) {
+      if (n === generation.current) fail(errorText(e));
+    } finally {
+      if (n === generation.current) setBusy("");
+    }
+  }
+  const uncertain = run
+    ? [...run.tasks, run.review, run.lead].filter((t) => t.state === "running")
+        .length
+    : 0;
+  function start(r: Run, checkpoint = false) {
+    const path = base + "/" + r.id;
+    const action =
+      r.state === "planned"
+        ? "/start?distribute=true&checkpoint=" + checkpoint
+        : "/resume?epoch=" + r.epoch + "&extra=" + uncertain;
+    return act("run", async () => {
+      const started = await read<Run>(path + action, undefined, {});
+      // Each authenticated request can land on a different replica. The
+      // coordinator backfills unclaimed assignments if the window goes away.
+      if (started.epoch)
+        started.tasks.forEach((task, i) => {
+          if (task.state === "pending")
+            void read(
+              path + "/dispatch/" + i + "?epoch=" + started.epoch,
+              undefined,
+              {},
+            ).catch(() => undefined);
+        });
+      return started;
+    });
+  }
+  function draft(text = "", prior?: Pick<Run, "id" | "goal">) {
+    setGoal(text);
+    follow(prior);
+    show(undefined);
+    fail("");
+  }
+  const verified = run?.tasks.filter((t) => t.state === "done").length ?? 0;
+  const workerCount = new Set(
+    run?.tasks.flatMap((t) => (t.compute ? [t.compute.worker] : [])),
+  ).size;
+  const planned = run?.state === "planned";
+  const next = run ? followUp(run, home) : "";
+  const suggestion = home && example(home.catalog);
+  return (
+    <main className={s.page}>
+      <div className={s.wrap}>
+        <div className={s.row}>
+          <strong className={s.title}>
+            {run
+              ? planned
+                ? "Review team plan"
+                : label[run.state]
+              : parent
+                ? "Follow-up"
+                : "Team goal"}
+          </strong>
+          {home && home.recent.length > 0 && (
+            <SelectField
+              aria-label="Recent goals"
+              value=""
+              disabled={!!busy}
+              onChange={(e) => {
+                const id = e.target.value;
+                if (id) {
+                  follow(undefined);
+                  void act("open", () => read<Run>(base + "/" + id));
+                }
+              }}
+            >
+              <option value="">Recent goals</option>
+              {home.recent.map((r) => (
+                <option value={r.id} key={r.id}>
+                  {label[r.state]} ·{" "}
+                  {formatTimestamp(r.started * 1000, "short")} ·{" "}
+                  {r.goal.slice(0, 55)}
+                </option>
+              ))}
+            </SelectField>
+          )}
+          {(run || parent) && (
+            <Button
+              disabled={!!busy}
+              variant="secondary"
+              onClick={() => draft()}
+            >
+              New goal
+            </Button>
+          )}
+        </div>
+        {error && (
+          <p role="alert" className={s.warn}>
+            {error}
+          </p>
+        )}
+        {!home && !error && <p>Checking approved metrics…</p>}
+        {home && !run && (
+          <>
+            {goal.length > 1100 && (
+              <p role="alert" className={s.warn}>
+                Shorten your goal to 1,100 characters.
+              </p>
+            )}
+            {parent && <p>Following up on “{parent.goal}”</p>}
+            <Textarea
+              aria-label="Team goal"
+              rows={4}
+              maxLength={1100}
+              placeholder="Which figures should the team check?"
+              value={goal}
+              disabled={!!busy}
+              onChange={(e) => setGoal(e.target.value)}
+            />
+            <div className={s.row}>
+              {suggestion && (
+                <Button
+                  variant="link"
+                  disabled={!!busy}
+                  onClick={() => setGoal(suggestion)}
+                >
+                  Try an example
+                </Button>
+              )}
+              <span className={s.spacer} />
+              <SelectField
+                aria-label="Request limit"
+                disabled={!!busy}
+                value={String(limit)}
+                onChange={(e) => setLimit(Number(e.target.value))}
+              >
+                {[5, 6, 7].map((n) => (
+                  <option key={n} value={n}>
+                    Up to {n} requests · {n - 3} specialists
+                  </option>
+                ))}
+              </SelectField>
+              <Button
+                disabled={
+                  !!busy ||
+                  !home.model ||
+                  !home.catalog.length ||
+                  goal.length > 1100 ||
+                  goal.trim().length < 4
+                }
+                onClick={() =>
+                  act("plan", () =>
+                    read<Run>(base + "/plan", undefined, {
+                      goal,
+                      request_limit: limit,
+                      parent: parent?.id || "",
+                      model: home.model,
+                      revision: home.revision,
+                    }),
+                  )
+                }
+              >
+                {busy === "plan" ? "Planning…" : "Plan tasks"}
+              </Button>
+            </div>
+            {home.model ? (
+              <p>
+                The model receives your goal, metric names, field names,
+                assignments and review status. Figures and SQL stay in Pramanyx.
+              </p>
+            ) : (
+              <p className={s.warn}>Check model access in Settings.</p>
+            )}
+            {home.catalog.length ? (
+              <details open={!goal}>
+                <summary>
+                  {home.catalog.length} approved{" "}
+                  {home.catalog.length === 1 ? "metric" : "metrics"} · all dates
+                </summary>
+                {home.catalog.map((m) => (
+                  <div key={m.id} className={s.metric}>
+                    <strong>{m.label}</strong>
+                    <span>{m.fields.join(", ") || "Total only"}</span>
+                  </div>
+                ))}
+              </details>
+            ) : (
+              <p>
+                No eligible approved metrics on this connection. Choose another
+                source in Coworker.
+              </p>
+            )}
+          </>
+        )}
+        {run && (
+          <>
+            {run.previous && (
+              <details>
+                <summary>Previous goal</summary>
+                <p>{run.previous}</p>
+              </details>
+            )}
+            <h1>{run.goal}</h1>
+            {run.message && <p className={s.warn}>{run.message}</p>}
+            <Result run={run} />
+            {run.tasks.length > 0 && (
+              <>
+                <div className={s.row}>
+                  <strong>{run.tasks.length} specialists </strong>
+                  <span className={s.spacer} />
+                  {planned
+                    ? "Read only · all dates"
+                    : verified + " of " + run.tasks.length + " verified"}
+                </div>
+                <div className={s.grid} data-size={run.tasks.length}>
+                  {run.tasks.map((t, i) => (
+                    <Reading key={i} task={t} i={i} />
+                  ))}
+                </div>
+                <div className={s.row}>
+                  <strong>Reviewer</strong>
+                  {run.review.state === "done"
+                    ? "Accepted"
+                    : label[run.review.state]}
+                  {run.review.checks?.gap != null && (
+                    <span>· Gap {num(run.review.checks.gap)}</span>
+                  )}
+                  <span className={s.spacer} />
+                  <strong>Lead</strong>
+                  {run.lead.state === "done"
+                    ? "Delivered"
+                    : label[run.lead.state]}
+                </div>
+              </>
+            )}
+            {run.tasks.length > 0 && home?.capacity && (
+              <details className={s.log}>
+                <summary>
+                  Execution · {home.capacity.limit} workspace slots ·{" "}
+                  {home.capacity.user_limit} per user
+                </summary>
+                <p>
+                  {home.capacity.shared
+                    ? "Shared queue across replicas"
+                    : "Local queue"}
+                  {home.capacity.workers
+                    ? " · " +
+                      home.capacity.workers +
+                      " workers online, up to " +
+                      home.capacity.ceiling
+                    : ""}
+                </p>
+                <p>
+                  {verified} saved {verified === 1 ? "reading" : "readings"} ·{" "}
+                  {workerCount} {workerCount === 1 ? "worker" : "workers"} used
+                </p>
+                {run.checkpoint && (
+                  <p>
+                    Readings saved{" "}
+                    {formatTimestamp(run.checkpoint * 1000, "short")} · review
+                    reuses these values.
+                  </p>
+                )}
+              </details>
+            )}
+            <Log run={run} />
+            <div className={s.row} aria-live="polite">
+              {active && (
+                <small>Runs in the background. Reopen from Recent goals.</small>
+              )}
+              {planned && !busy && (
+                <Button
+                  variant="secondary"
+                  onClick={() =>
+                    draft(
+                      run.goal,
+                      run.parent && run.previous
+                        ? { id: run.parent, goal: run.previous }
+                        : undefined,
+                    )
+                  }
+                >
+                  Revise goal
+                </Button>
+              )}
+              {(active ||
+                planned ||
+                run.state === "paused" ||
+                run.state === "interrupted") && (
+                <Button
+                  variant="secondary"
+                  disabled={!!busy}
+                  onClick={() =>
+                    act("stop", () =>
+                      read<Run>(base + "/" + run.id + "/stop", undefined, {}),
+                    )
+                  }
+                >
+                  {planned ? "Discard plan" : "Stop team"}
+                </Button>
+              )}
+              {planned && (
+                <Button
+                  variant="secondary"
+                  disabled={!!busy || home?.model !== run.model}
+                  onClick={() => start(run, true)}
+                >
+                  Pause after readings
+                </Button>
+              )}
+              {(run.state === "paused" || run.state === "interrupted") &&
+                (run.epoch ?? 5) < 5 && (
+                  <Button
+                    disabled={!!busy || home?.model !== run.model}
+                    onClick={() => start(run)}
+                  >
+                    {busy === "run"
+                      ? "Resuming…"
+                      : uncertain
+                        ? "Resume · allow " + uncertain + " extra requests"
+                        : run.state === "paused"
+                          ? "Resume review"
+                          : "Resume unfinished work"}
+                  </Button>
+                )}
+              {planned && (
+                <Button
+                  disabled={!!busy || home?.model !== run.model}
+                  onClick={() => start(run)}
+                >
+                  {busy === "run" ? "Starting…" : "Run team"}
+                </Button>
+              )}
+              {["complete", "held", "clarify", "interrupted"].includes(
+                run.state,
+              ) && (
+                <>
+                  <Button onClick={() => draft(next, run)}>Follow up</Button>
+                  {shell && (
+                    <Button
+                      variant="secondary"
+                      onClick={() =>
+                        window.parent.postMessage(
+                          {
+                            type: "pramanyx:team-draft",
+                            connection: conn,
+                            text: next || run.goal,
+                          },
+                          shell,
+                        )
+                      }
+                    >
+                      Draft in chat
+                    </Button>
+                  )}
+                </>
+              )}
+              {run.state === "stopped" && (
+                <span>
+                  Stopped. Requests already sent may still count toward usage.
+                </span>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </main>
+  );
+}

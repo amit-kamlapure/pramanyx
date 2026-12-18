@@ -11,12 +11,13 @@ code (and a fresh single-org install) behaves identically.
 from __future__ import annotations
 
 import contextvars
+import os
 from contextlib import contextmanager
 from typing import Iterator
 
 # The single bootstrap tenant. Every store defaults its org_id column to this, and
 # the contextvar below resolves to it whenever no org has been explicitly set.
-DEFAULT_ORG_ID = "default"
+DEFAULT_ORG_ID = os.getenv("PRAMANYX_DEPLOYMENT_ORG") or "default"
 
 _current_org: contextvars.ContextVar[str] = contextvars.ContextVar(
     "pramanyx_current_org", default=DEFAULT_ORG_ID

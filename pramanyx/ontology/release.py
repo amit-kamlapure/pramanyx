@@ -27,7 +27,7 @@ import json
 import logging
 from typing import Any, Optional
 
-from pramanyx.ontology.edit_lock import serialized_edit
+from pramanyx.ontology.edit_lock import assurance_write, serialized_edit
 
 logger = logging.getLogger(__name__)
 
@@ -332,6 +332,7 @@ def review(conn: str, schema: str) -> dict:
 
 
 @serialized_edit
+@assurance_write
 def publish(conn: str, schema: str, *, by: str, reviewed: Optional[str] = None, prepare: bool = False,
             impact_review: str = "") -> dict:
     """Publish the scope's draft as its next release. Refused (ReleaseRefused) when the draft is empty, or while an ERR
@@ -346,6 +347,11 @@ def publish(conn: str, schema: str, *, by: str, reviewed: Optional[str] = None, 
     if job and job["phase"] == "applying":
         if reviewed != job["id"] or prepare:
             raise ReleaseRefused("A publication needs recovery. Refresh the draft and resume it.")
+        from pramanyx.semantic.assurance import check
+        from pramanyx.ontology.overrides import viewing
+        if (current(conn, schema) or {}).get("publication") != job["id"]:
+            with viewing("draft"):
+                check(conn, "Ontology recovery", schema=schema, enforce=True)
         return _complete(conn, schema, job)
     entries = draft_entries(conn, schema)
     rows = changes(conn, schema, entries=entries)
@@ -374,6 +380,10 @@ def publish(conn: str, schema: str, *, by: str, reviewed: Optional[str] = None, 
             raise ReleaseRefused("The impact review is missing or has changed. Check the release again before publishing.")
     if reviewed is not None and reviewed != review_id(conn, schema, current(conn, schema), changes(conn, schema)):
         raise ReleaseRefused("The draft changed during verification. Refresh and review the changes again.")
+    from pramanyx.semantic.assurance import check
+    from pramanyx.ontology.overrides import viewing
+    with viewing("draft"):
+        assurance = check(conn, "Ontology check" if prepare else "Ontology publication", schema=schema, enforce=True)
     if not prepare:
         ensure_first_release(conn, schema)
     summary = [{"element": r["element"], "target_id": r["target_id"], "change": r["change"], "class": r["class"],
@@ -387,7 +397,7 @@ def publish(conn: str, schema: str, *, by: str, reviewed: Optional[str] = None, 
         if needs_impact:
             job["impact_hash"] = _hash([verified, impacts])
         journal.write(conn, schema, job)
-        return {"prepared": True, "at": job["at"], "impacts": impacts,
+        return {"prepared": True, "at": job["at"], "impacts": impacts, "answers_checked": len(assurance["rows"]),
                 "impact_review": job["id"] if needs_impact else None}
     job.update(rows=rows, summary=summary, before=[ov.model_dump(mode="json") for ov in _published(conn, schema)],
                entries=[{"kind": kind, "target": target, "value": ov.model_dump(mode="json") if ov else None}

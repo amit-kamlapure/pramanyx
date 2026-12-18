@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+install -d -m 0700 /opt/pramanyx
+echo '${config}' | base64 -d > /opt/pramanyx/install.json
+echo '${script}' | base64 -d > /opt/pramanyx/host.sh
+chmod 700 /opt/pramanyx/host.sh
+cat >/etc/systemd/system/pramanyx.service <<'UNIT'
+[Unit]
+Description=Pramanyx private installation
+After=network-online.target docker.service
+Requires=docker.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/opt/pramanyx/host.sh
+Restart=always
+RestartSec=30
+TimeoutStopSec=120
+KillMode=mixed
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now docker amazon-ssm-agent
+systemctl enable --now pramanyx

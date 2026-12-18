@@ -31,7 +31,31 @@ DEFAULT_WRITE: P = P.RESOURCE_WRITE
 
 # (METHOD, route-template) -> required Permission (or None to force-open a mutation).
 POLICY: dict[tuple[str, str], Optional[P]] = {
+    # Viewers must be able to open and close their own session. The auth
+    # router verifies the signed ID token and only revokes the caller's cookie.
+    # Neither action writes workspace data or grants delegation.
+    ("POST", "/auth/session"): None,
+    ("DELETE", "/auth/session"): None,
     # ── Admin / governance (owner-only) ──
+    # A shared server can hold organisation credentials and run deployment processes.
+    ("POST", "/coworker/source-search"): P.ADMIN_MANAGE_ORG,
+    # Membership changes which data a workspace exposes. Govern it like catalog grants.
+    ("GET", "/workspace-membership-options"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/workspaces"): P.ADMIN_MANAGE_ORG,
+    ("PUT", "/workspaces/{workspace_id}"): P.ADMIN_MANAGE_ORG,
+    ("DELETE", "/workspaces/{workspace_id}"): P.ADMIN_MANAGE_ORG,
+    ("GET", "/mcp-servers"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/mcp-servers"): P.ADMIN_MANAGE_ORG,
+    ("PUT", "/mcp-servers/{server_id}"): P.ADMIN_MANAGE_ORG,
+    ("DELETE", "/mcp-servers/{server_id}"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/mcp-servers/{server_id}/discover"): P.ADMIN_MANAGE_ORG,
+    ("GET", "/mcp-servers/{server_id}/health"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/mcp-servers/{server_id}/oauth/begin"): P.ADMIN_MANAGE_ORG,
+    ("POST", "/mcp-servers/{server_id}/oauth/sign-out"): P.ADMIN_MANAGE_ORG,
+    ("GET", "/mcp-servers/{server_id}/grants"): P.ADMIN_MANAGE_ORG,
+    ("PUT", "/mcp-servers/{server_id}/grants/{tool_name}"): P.ADMIN_MANAGE_ORG,
+    ("DELETE", "/mcp-servers/{server_id}/grants/{tool_name}"): P.ADMIN_MANAGE_ORG,
+    ("PUT", "/integrations/{provider_id}/app"): P.ADMIN_MANAGE_ORG,
     ("GET", "/rbac/assignments"): P.ADMIN_MANAGE_ROLES,
     ("POST", "/rbac/assignments"): P.ADMIN_MANAGE_ROLES,
     ("DELETE", "/rbac/assignments"): P.ADMIN_MANAGE_ROLES,
@@ -72,6 +96,7 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     ("PUT", "/org-settings/agent-policy"): P.ADMIN_MANAGE_ORG,
     ("DELETE", "/org-settings/agent-policy"): P.ADMIN_MANAGE_ORG,
     ("PATCH", "/agents/{agent_id}"): P.ADMIN_MANAGE_ORG,
+    ("PUT", "/agents/custom/{agent_id}/release-check"): P.ADMIN_MANAGE_ORG,
     ("PUT", "/system/flags/{name}"): P.ADMIN_MANAGE_ORG,
     ("POST", "/metastore/workspaces/{workspace_id}/grants"): P.ADMIN_MANAGE_ORG,
     ("DELETE", "/metastore/workspaces/{workspace_id}/grants/{catalog_id}"): P.ADMIN_MANAGE_ORG,

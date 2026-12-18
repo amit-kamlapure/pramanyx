@@ -256,6 +256,8 @@ export function appOrigin() {
 
 /** The app's page for a metric, an entity of the ontology, or an answer's receipt — a path on the app. */
 export const pageFor = {
+  evidence: (receipt, connection) => "/intelligence?" + new URLSearchParams({ conn: connection, receipt, shell: location.origin }),
+  document: (id, name) => `/documents/${encodeURIComponent(id)}?name=${encodeURIComponent(name)}`,
   metric: (name, connection) => `/metrics/${encodeURIComponent(name)}?conn=${encodeURIComponent(connection)}`,
   type: (name, connection) => `/ontology/${encodeURIComponent(name)}?conn=${encodeURIComponent(connection)}`,
   receipt: (id) => `/receipt/${encodeURIComponent(id)}`,
@@ -274,7 +276,8 @@ export const pageFor = {
   // A deep analysis's whole report, drawn by the platform's own report view (2026-11-23): one drawing of it everywhere.
   report: (investigation) => `/report/${encodeURIComponent(investigation)}`,
 };
-const NAMED = [[/^\/metrics\/([^/?]+)/, "Metric"], [/^\/ontology\/([^/?]+)/, "Ontology"], [/^\/receipt\//, "Why this number"],
+const NAMED = [[/^\/intelligence\?conn=/, "Answer evidence"], [/^\/documents\/[^/?]+/, "Document"],
+               [/^\/metrics\/([^/?]+)/, "Metric"], [/^\/ontology\/([^/?]+)/, "Ontology"], [/^\/receipt\//, "Why this number"],
                [/^\/sheets\/[^/?]+/, "Sheet"], [/^\/definitions\/([^/?]+)/, "Definition"], [/^\/automations\?/, "Schedule"],
                [/^\/questions\/keep\?/, "Keep on a dashboard"], [/^\/agents\/new\?/, "New agent"],
                [/^\/skills\/new\?/, "Save as a skill"], [/^\/chart\/[^/?]+/, "Edit visualization"], [/^\/report\/[^/?]+/, "Report"]];
@@ -355,6 +358,23 @@ function AppPage({ path }) {
   const frame = useRef(null);
   const [first] = useState(themeNow);
   useEffect(() => watchTheme(() => frame.current?.contentWindow?.postMessage({ type: "pramanyx:theme", theme: themeNow() }, appOrigin())), []);
+  // Only the embedded page for this receipt may request its original card or draft a follow-up.
+  useEffect(() => {
+    if (!path.startsWith("/intelligence?")) return;
+    const params = new URL(path, appOrigin()).searchParams;
+    const hear = e => {
+      if (e.origin !== appOrigin() || !frame.current || e.source !== frame.current.contentWindow) return;
+      const { type, receipt, connection, text } = e.data || {};
+      if (!receipt || !connection || receipt !== params.get("receipt") || connection !== params.get("conn")) return;
+      if (type === "pramanyx:inspect-chat" || type === "pramanyx:follow-up") {
+        window.dispatchEvent(new CustomEvent("pramanyx:chat-evidence", {
+          detail: { receipt, connection, text: type === "pramanyx:follow-up" ? String(text || "").slice(0, 400) : "" }
+        }));
+      }
+    };
+    window.addEventListener("message", hear);
+    return () => window.removeEventListener("message", hear);
+  }, [path]);
   if (!NAMED.some(([shape]) => shape.test(path))) return h("div", { style: { ...page, ...quiet } }, "This tab names a page this pane does not show.");
   handRows();
   return h("iframe", {
@@ -432,7 +452,13 @@ export function PaneBody(props) {
 export function PaneTitle(props) {
   useExhibits();
   const at = addressIn(props);
-  if (at?.what === "page") return h("span", { title: pageName(at.id) }, pageName(at.id));
+  if (at?.what === "page") {
+    if (at.id.startsWith("/intelligence?")) {
+      const receipt = new URLSearchParams(at.id.split("?")[1]).get("receipt");
+      if (receipt) return h("span", { title: "Answer evidence · " + receipt }, "Ref " + receipt.slice(0, 6));
+    }
+    return h("span", { title: pageName(at.id) }, pageName(at.id));
+  }
   const known = at ? seen(at.id) : null;
   if (at?.what === "thing") return h("span", { title: known?.title || "" }, known?.title || "What was read");
   const of = known?.answer ?? null;

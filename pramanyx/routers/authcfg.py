@@ -1,9 +1,7 @@
-"""The served auth config — what a browser needs to START authenticating (VA-10).
+"""Browser authentication, hosted redirects, sessions and person delegation.
 
-One route, deliberately public (it joins ``_AUTH_EXEMPT`` in ``api.py``): a client that
-does not yet hold a token has to be able to learn HOW to get one, or requiring identity
-would brick every UI. It serves only what is public by nature — the issuer and the
-OAuth client id (the audience) — never a secret; verification uses none.
+The public configuration carries sign-in hints and the caller's own session label.
+Client secrets and provider tokens stay on the server.
 
 Served, never mirrored: the frontend renders its sign-in from this payload, so the
 client id lives in exactly one place (``PRAMANYX_OIDC_AUDIENCE``) and a rotated client
@@ -13,16 +11,17 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from pramanyx.identity import hosted
+
 router = APIRouter(tags=["auth"])
+router.include_router(hosted.router)
 
 _GOOGLE_ISSUER = "https://accounts.google.com"
 
 
 @router.get("/auth/config")
-def auth_config():
-    """How this deployment authenticates. ``provider`` is a RENDERING hint — the
-    verification path is issuer-generic; only the sign-in widget is provider-shaped,
-    and today the one widget shipped is Google Identity Services."""
+def auth_config(request: Request, response: Response):
+    """Public rendering hints and the caller's own hosted session display name."""
     from pramanyx.security import oidc
     from pramanyx.security.authz import identity_unverifiable, require_identity_enabled
 
@@ -33,13 +32,19 @@ def auth_config():
                 "identity_required": require_identity_enabled(),
                 "refusal": identity_unverifiable()}
     issuer = oidc.issuer()
-    return {
+    response.headers["Cache-Control"] = "private, no-store"
+    config = {
         "oidc_configured": True,
         "identity_required": require_identity_enabled(),
         "issuer": issuer,
         "client_id": oidc.audience(),
         "provider": "google" if issuer == _GOOGLE_ISSUER else "generic",
     }
+    if oidc.hosted():
+        from pramanyx.security import sessions
+        principal = sessions.resolve(request.cookies.get(sessions.COOKIE))
+        config.update(provider="oidc", signed_in_user=principal.user_id if principal else None)
+    return config
 
 
 # ── The browser's session (Track A9) ──────────────────────────────────────────────
@@ -59,6 +64,8 @@ def open_session(request: Request, response: Response):
     session — not the header seam, not a service principal, which already carry their own credential
     per request. The page then holds no credential a script can read (``web/lib/auth.ts``)."""
     from pramanyx.security import oidc, sessions
+    if oidc.hosted():
+        raise HTTPException(status_code=403, detail="Use hosted sign-in to start a browser session.")
     if not oidc.configured():
         raise HTTPException(status_code=404, detail="no identity provider is configured; nothing to sign in to")
     try:
@@ -120,8 +127,8 @@ def end_the_delegation(request: Request):
 def whose_delegation(request: Request):
     """Who the delegation this request presents names — how the coworker's host checks a token before keeping it.
     401 when none is presented or it does not resolve."""
-    from pramanyx.security import delegation
-    who = delegation.resolve(request.headers.get(delegation.HEADER))
+    from pramanyx.security import delegation, sessions
+    who = sessions.resolve_delegation(request.headers.get(delegation.HEADER))
     if who is None:
         raise HTTPException(status_code=401, detail="No delegation, or one that has ended.")
     return {"user_id": who.user_id, "org_id": who.org_id}

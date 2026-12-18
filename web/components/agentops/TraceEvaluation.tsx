@@ -93,7 +93,11 @@ function BatchReview({ base, rows, onClose }: {
     <FormDialog open busy={running} title={`Compare with ${base.settings.name} v${base.version}`}
       onOpenChange={open => { if (!open) onClose(); }}>
       <div className="aug-fs-sm" style={{ display: "grid", gap: 12 }}>
-        <p style={muted}>This page only, excluding the baseline. Saves one evaluation per selected trace.</p>
+        <p style={muted}>Selected traces on this page, excluding the baseline.</p>
+        <strong role="status">{!complete ? "Release review pending" :
+          [...results.values()].some(r=>r.status!=="passed") ? "Hold release · resolve failed or missing checks" :
+          !base.settings.expected_number && !base.settings.match_values ? "Hold release · add an answer check" :
+          "Selected regression checks passed"}</strong>
         <div role="status" style={row}>
           {results.size ? <>
             <strong>{results.size} of {picked.size} checked</strong>
@@ -235,6 +239,14 @@ export function TraceEvaluation({ traceId, selected, onSelect }: {
                 <input type="checkbox" checked={draft.match_tools} onChange={e => setDraft({ ...draft, match_tools: e.target.checked })} />
                 Require the same tools in order
               </label>
+              {view.values_available && <label>Reviewed numeric answer (one cell)
+                <Input inputMode="decimal" placeholder="Optional reference value" value={draft.expected_number??""}
+                  onChange={e=>setDraft({...draft,expected_number:e.target.value||null})}/>
+              </label>}
+              <label>Estimated model cost cap (USD)
+                <Input type="number" min="0" max="100000" step="any" placeholder="No cap" value={draft.max_cost_usd??""}
+                  onChange={e=>setDraft({...draft,max_cost_usd:e.target.value===""?null:Number(e.target.value)})}/>
+              </label>
               {(view.values_available || draft.match_values) && (
                 <label>
                   <span style={row}>
@@ -282,7 +294,7 @@ export function TraceEvaluation({ traceId, selected, onSelect }: {
               {base.settings.max_ms != null && ` · ≤ ${base.settings.max_ms} ms`}
               {base.settings.max_tokens != null && ` · ≤ ${base.settings.max_tokens} tokens`}
               {base.settings.match_sql_rows && ` · ${base.source.sql_rows} rows`}
-              {base.settings.match_values ? " · Exact values" : " · Values unchecked"}
+              {base.settings.expected_number ? " · Reviewed number" : base.settings.match_values ? " · Exact values" : " · Values unchecked"}
             </div>
           </>}
           {eligible ? <div style={row}>

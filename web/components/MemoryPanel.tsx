@@ -445,11 +445,6 @@ export function MemoryPanel({ connId }: {
 
   return (
     <Page testId="memory-page">
-      <p className="aug-fs-ui" style={{ margin: 0, color: "var(--t2)" }}>
-        What Pramanyx has learned — one list, one standing, one Promote (2026-11-26): what answers, the explorer, people&apos;s
-        queries and fixes taught it, the readings it remembers, the queries it trusts and what reviewers said. Below, what
-        waits on a person and the readings and trusted queries across every connection, to approve, revoke or deprecate.
-      </p>
       {connId ? (
         <section aria-label="The one learned list" data-testid="memory-learned" style={{ ...CARD, padding: "12px 16px" }}>
           <LearnedPanel connId={connId} />

@@ -152,10 +152,14 @@ def apply_cardinality_measurements(graph: OntologyGraph, db: Any) -> Cardinality
     """
     report = CardinalityReport()
     for rel in graph.relationships.values():
+        if rel.via or rel.traversal != "join":
+            # Endpoint counts on their own cannot measure a bridge or another connection.
+            continue
         m = measure_relationship(db, rel)
         rel.cardinality_note = m.note
+        # A failed recheck must not leave a stale measurement beside the failure note.
+        rel.measured_cardinality = m.measured  # type: ignore[assignment]
         if m.measured is not None:
-            rel.measured_cardinality = m.measured  # type: ignore[assignment]
             if m.measured != rel.cardinality:
                 rel.cardinality = m.measured  # type: ignore[assignment]
         report.measurements.append(m)

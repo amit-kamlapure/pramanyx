@@ -100,8 +100,10 @@ class TestWorkspaceMigration:
         with using_org("acme"):
             scoped_ws = store.create_workspace(name="B", workspace_id="b")
         assert scoped_ws.org_id == "acme"
-        # persisted, not just returned
-        assert store.get_workspace("b").org_id == "acme"
+        assert store.get_workspace("b") is None
+        with using_org("acme"):
+            assert store.get_workspace("b").org_id == "acme"
+            assert store.get_workspace("a") is None
 
 
 @_LEGACY_FILE_SKIP

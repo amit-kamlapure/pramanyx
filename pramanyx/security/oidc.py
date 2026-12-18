@@ -37,14 +37,16 @@ the same stated reason: an auth switch should require a restart, not a runtime t
 from __future__ import annotations
 
 import os
+import time
+from functools import lru_cache
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from pramanyx.security.authz import Principal
 
 _ALGORITHMS = ("RS256", "RS384", "RS512", "ES256", "ES384")
 
-#: JWKS clients per issuer VALUE (not per env read) — a changed issuer gets a fresh
-#: client, an unchanged one keeps its key cache across requests.
+#: JWKS clients keyed by the discovered endpoint. PyJWT expires the key set.
 _JWKS_CLIENTS: dict[str, Any] = {}
 
 
@@ -53,7 +55,31 @@ class OidcError(Exception):
 
 
 def issuer() -> str:
-    return (os.environ.get("PRAMANYX_OIDC_ISSUER") or "").strip().rstrip("/")
+    value = (os.environ.get("PRAMANYX_OIDC_ISSUER") or "").strip()
+    return value if hosted() or "PRAMANYX_SCIM_TOKEN" in os.environ else value.rstrip("/")
+
+
+def hosted() -> bool:
+    return "PRAMANYX_OIDC_REDIRECT_URI" in os.environ
+
+
+def https_url(value: str) -> str:
+    if not isinstance(value, str) or "\\" in value or any(ord(c) <= 32 for c in value):
+        raise OidcError("Invalid identity provider URL")
+    parts = urlsplit(value)
+    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.fragment:
+        raise OidcError("Authentication requires HTTPS URLs without userinfo or fragments")
+    return value
+
+
+def hosted_urls() -> tuple[str, str]:
+    origin = https_url(os.getenv("PRAMANYX_WEB_URL", "").rstrip("/"))
+    callback = https_url(os.getenv("PRAMANYX_OIDC_REDIRECT_URI", ""))
+    if (not os.getenv("PRAMANYX_DEPLOYMENT_ORG") or urlsplit(origin).path or urlsplit(origin).query
+            or not callback.startswith(origin + "/") or not callback.endswith("/auth/oidc/callback")
+            or urlsplit(callback).query or urlsplit(https_url(issuer())).query):
+        raise OidcError("Set one deployment organization, HTTPS web origin, issuer and same-origin callback")
+    return origin, callback
 
 
 def audience() -> str:
@@ -81,15 +107,27 @@ def bearer_token(authorization: Optional[str]) -> Optional[str]:
     return token if token.count(".") == 2 and all(token.split(".")) else None
 
 
-def _discovery_jwks_uri(iss: str) -> str:
+@lru_cache(maxsize=8)
+def _metadata(iss: str, bucket: int) -> dict:
     import requests
 
-    resp = requests.get(f"{iss}/.well-known/openid-configuration", timeout=10)
-    resp.raise_for_status()
-    jwks_uri = (resp.json() or {}).get("jwks_uri") or ""
-    if not jwks_uri:
-        raise OidcError(f"issuer {iss} publishes no jwks_uri in its discovery document")
-    return jwks_uri
+    resp = requests.get(https_url(iss).rstrip("/") + "/.well-known/openid-configuration",
+                        timeout=8, allow_redirects=False)
+    if resp.status_code != 200:
+        raise OidcError("OIDC discovery unavailable")
+    data = resp.json()
+    if not isinstance(data, dict) or data.get("issuer") != iss:
+        raise OidcError("Discovery issuer mismatch")
+    https_url(data.get("jwks_uri", ""))
+    return data
+
+
+def discovery() -> dict:
+    return _metadata(issuer(), int(time.time()) // 300)
+
+
+def _discovery_jwks_uri(iss: str) -> str:
+    return _metadata(iss, int(time.time()) // 300)["jwks_uri"]
 
 
 def _signing_key(token: str) -> Any:
@@ -102,10 +140,11 @@ def _signing_key(token: str) -> Any:
     import jwt as _pyjwt
 
     iss = issuer()
-    client = _JWKS_CLIENTS.get(iss)
+    uri = _discovery_jwks_uri(iss)
+    client = _JWKS_CLIENTS.get(uri)
     if client is None:
-        client = _pyjwt.PyJWKClient(_discovery_jwks_uri(iss), cache_keys=True)
-        _JWKS_CLIENTS[iss] = client
+        client = _pyjwt.PyJWKClient(uri, timeout=8)
+        _JWKS_CLIENTS[uri] = client
     return client.get_signing_key_from_jwt(token).key
 
 
@@ -148,6 +187,33 @@ def principal_of(claims: dict) -> Principal:
             raise OidcError(f"token carries no {org_claim!r} claim (PRAMANYX_OIDC_ORG_CLAIM)")
     else:
         org = (os.environ.get("PRAMANYX_OIDC_DEFAULT_ORG") or "default").strip()
+    deployment = os.environ.get("PRAMANYX_DEPLOYMENT_ORG")
+    if deployment is not None and (not deployment or not org_claim or claims.get(org_claim) != deployment):
+        # Check the signed claim itself before issuing a session. A default
+        # organization or a coerced array/string must never grant access.
+        raise OidcError("This account does not belong to this deployment.")
+    if hosted() or "PRAMANYX_SCIM_TOKEN" in os.environ:
+        from pramanyx.identity.provisioning import allowed, email_key
+        sub, issued = claims.get("sub"), claims.get("iat")
+        aud = claims.get("aud")
+        if (not deployment or not isinstance(sub, str) or not sub.strip()
+                or type(issued) is not int or issued <= 0 or claims.get("email_verified") is not True
+                or claims.get("iss") != issuer()
+                or (("azp" in claims or isinstance(aud, list) and len(aud) > 1)
+                    and claims.get("azp") != audience())):
+            raise OidcError("A verified email, subject, issuer, issue time and authorized client are required")
+        try:
+            user = email_key(claims.get("email"))
+        except ValueError as exc:
+            raise OidcError("Invalid sign-in email") from exc
+        if not allowed(org, user, issued, issuer() + "\n" + sub):
+            raise OidcError("This account is not provisioned or needs to sign in again")
+    elif deployment:
+        # Removing the provisioning credential cannot reactivate a suspended account.
+        from pramanyx.identity.provisioning import allowed
+        issued = claims.get("iat")
+        if not allowed(org, user, issued if type(issued) is int else 0):
+            raise OidcError("This account is suspended or needs to sign in again")
     return Principal(user_id=user, org_id=org)
 
 

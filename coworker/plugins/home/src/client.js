@@ -10,8 +10,9 @@
  * of the box's own column. That is a workaround, found by the column's class name; if the shell renames it the
  * block is drawn in the row above the box, where the slot is.
  */
-import { createElement as h, useEffect, useRef, useState } from "react";
+import { createElement as h, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { workRoute } from "../../../../web/lib/workRoute";
 import { NAME_BAR_STOPS } from "../../../../web/components/ui/brandArt";
 import { Logo } from "../../brand/src/logo.js";
 import { watchTheme } from "../../../../web/components/charts/vega/themeWatch";
@@ -80,7 +81,7 @@ const HOME_LOOK = `
   background: var(--dsw-alias-bg-layer-2, color-mix(in srgb, currentColor 9%, var(--dsw-alias-bg-base, #111113)));
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
 }
-[class*="composerHero"] [class*="_titleGroup"] { font-size: 34px; line-height: 1.15; font-weight: 400; letter-spacing: -0.01em; align-items: center; }
+[class*="composerHero"] [class*="_titleGroup"] { font-size: clamp(22px, 3vw, 28px); line-height: 1.2; font-weight: 400; letter-spacing: -0.01em; align-items: center; }
 [class*="composerHero"] [data-composer-card] { border-radius: 10px; }
 .pramanyx-home-row {
   display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; font: inherit; color: inherit;
@@ -89,8 +90,24 @@ const HOME_LOOK = `
 .pramanyx-home-row:hover, .pramanyx-home-row:focus-visible { background: color-mix(in srgb, currentColor 7%, transparent); }
 .pramanyx-home-row:focus-visible { outline: 1px solid color-mix(in srgb, currentColor 40%, transparent); }
 .pramanyx-home-row svg { flex: none; opacity: 0.62; }
-.pramanyx-ask-again { display: inline-flex; align-items: center; height: 24px; margin-top: 6px; padding: 0 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; align-self: flex-start; }
+.pramanyx-ask-again { display: inline-flex; align-items: center; height: 24px; margin-top: 6px; padding: 0 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; align-self: flex-start; }
 .pramanyx-ask-again:hover, .pramanyx-ask-again:focus-visible { background: color-mix(in srgb, currentColor 10%, transparent); }
+.pramanyx-home-actions { position: relative; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: center; }
+.pramanyx-home-actions > button:focus-visible, .pramanyx-team button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.pramanyx-team {
+  width: min(1280px, 94vw); height: 90dvh; max-width: 100vw; max-height: 100dvh; margin: auto;
+  padding: 0; overflow: hidden; box-sizing: border-box; border: ${edge}; border-radius: 14px;
+  color: var(--dsw-alias-label-primary, CanvasText); background: var(--dsw-alias-bg-base, Canvas);
+  box-shadow: 0 20px 72px rgb(0 0 0 / 24%);
+}
+.pramanyx-team[open] { display: flex; flex-direction: column; }
+.pramanyx-team::backdrop { background: rgb(0 0 0 / 38%); }
+.pramanyx-team header { display: flex; align-items: center; gap: 10px; padding: 6px 10px 6px 18px; border-bottom: ${edge}; font-size: 14px; }
+.pramanyx-team header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.66; font-size: 13px; }
+.pramanyx-team iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
+@media (max-width: 680px), (max-height: 520px) {
+  .pramanyx-team { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+}
 .pramanyx-home-soft:hover, .pramanyx-home-soft:focus-visible { background: color-mix(in srgb, currentColor 15%, transparent) !important; }
 /*
  * The bar across the top (\`TopBar\`), at the platform's measures. While it is drawn, the shell's frame starts 48 lower
@@ -113,6 +130,10 @@ html:has([data-pramanyx-bar]) { --dsh-frame-chrome-top: 48px; }
 .pramanyx-bar-icon {
   display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 0; border: 0; border-radius: 4px;
   background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer;
+}
+@media (max-width: 680px) {
+  .pramanyx-bar-icon, .pramanyx-ask-again { min-width: 38px; min-height: 38px; }
+  [data-pramanyx-bar] { gap: 6px; padding-inline: 8px; }
 }
 .pramanyx-bar-icon:hover, .pramanyx-bar-icon[data-open] { background: color-mix(in srgb, currentColor 10%, transparent); color: var(--dsw-alias-label-primary); }
 .pramanyx-bar-icon:focus-visible { outline: 1px solid color-mix(in srgb, currentColor 40%, transparent); }
@@ -162,15 +183,110 @@ function Item({ icon, text, note, onPick }) {
 
 function Card({ title, empty, children }) {
   const rows = Array.isArray(children) ? children.filter(Boolean) : children;
-  return h("section", { style: { flex: "1 1 300px", minWidth: 0, background: "transparent", border: edge, borderRadius: 10, padding: "16px 12px 10px", minHeight: 150, display: "flex", flexDirection: "column" } },
+  return h("section", { style: { flex: "1 1 300px", minWidth: 0, background: "transparent", border: edge, borderRadius: 10, padding: "16px 12px 10px", display: "flex", flexDirection: "column" } },
     h("div", { style: { ...quiet, fontSize: 13, padding: "0 10px 8px" } }, title),
     rows && rows.length ? h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } }, rows)
       : h("div", { style: { ...quiet, flex: "1 1 auto", display: "grid", placeItems: "center", fontSize: 13, padding: "18px 10px" } }, empty));
 }
 
+// Keep the draft in the composer. Only an explicit check passes it to the configured app,
+// never in a URL or to a model. A change to the draft or connection unmounts its answer.
+function CheckDraft({ connection, question, inputActions }) {
+  const [checking, check] = useState(false);
+  const [height, resize] = useState(90);
+  const frame = useRef(null);
+  const origin = appOrigin();
+  const receipt = useRef("");
+  useEffect(() => {
+    if (!checking) return;
+    const hear = e => {
+      if (!frame.current || e.source !== frame.current.contentWindow || e.origin !== origin) return;
+      const data = e.data || {};
+      if (data.connection !== connection) return;
+      if (data.type === "pramanyx:ready") {
+        e.source.postMessage({ type: "pramanyx:question", question, connection }, origin);
+      } else if (data.type === "pramanyx:height" && Number.isFinite(data.height)) {
+        resize(Math.min(300, Math.max(60, data.height)));
+      } else if (data.type === "pramanyx:open-evidence" && typeof data.receipt === "string" && data.receipt.length <= 250) {
+        receipt.current = data.receipt;
+        window.dispatchEvent(new CustomEvent("pramanyx:open-evidence", { detail: { receipt: data.receipt, connection } }));
+      }
+    };
+    const follow = e => {
+      if (receipt.current && receipt.current === e.detail?.receipt && connection === e.detail?.connection && e.detail.text)
+        inputActions?.setDraft?.(e.detail.text);
+    };
+    window.addEventListener("message", hear);
+    window.addEventListener("pramanyx:chat-evidence", follow);
+    return () => {
+      window.removeEventListener("message", hear);
+      window.removeEventListener("pramanyx:chat-evidence", follow);
+    };
+  }, [checking, origin, question, connection, inputActions]);
+  if (!checking) return h("button", { type: "button", className: "pramanyx-ask-again", onClick: () => check(true) }, "Check approved metric");
+  const params = new URLSearchParams({ conn: connection, shell: location.origin, theme: themeNow(), composer: "1" });
+  return h("div", { style: { display: "flex", gap: 8, alignItems: "flex-start", flexBasis: "100%" } },
+    h("iframe", { ref: frame, title: "Approved answer", referrerPolicy: "no-referrer", src: origin + "/intelligence?" + params,
+      style: { flex: 1, minWidth: 0, height, border: 0, borderRadius: 8 } }),
+    h("button", { type: "button", className: "pramanyx-bar-icon", "aria-label": "Dismiss metric check", onClick: () => check(false) }, "×"));
+}
+
+const TEAM_COMMAND = /^\/teams?(?:\s+|$)/i;
+const composerBox = () => document.querySelector("[data-composer-card] [role='textbox']");
+const composerText = box => (box?.value ?? box?.innerText ?? box?.textContent ?? "").trim();
+
+// Snapshot the goal at launch. Only the team frame for this connection may read it or return a draft.
+function TeamDialog({ connection, name, goal, routed, inputActions, dismiss }) {
+  const handed = useRef(false);
+  const title = routed ? "Coworker" : "Work with a team";
+  const dialog = useRef(null);
+  const frame = useRef(null);
+  const [origin] = useState(appOrigin);
+  const [theme] = useState(themeNow);
+  const params = new URLSearchParams({ conn: connection, shell: location.origin, theme });
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    modal.showModal();
+    return () => modal.close();
+  }, []);
+  useLayoutEffect(() => {
+    const hear = e => {
+      const modal = dialog.current;
+      if (!modal?.open || !frame.current || e.origin !== origin || e.source !== frame.current.contentWindow) return;
+      const data = e.data;
+      if (data?.connection !== connection) return;
+      if (data.type === "pramanyx:team-ready") {
+        if (routed && handed.current) return;
+        handed.current = true;
+        if (routed) inputActions?.setDraft?.("");
+        e.source.postMessage({ type: "pramanyx:team-goal", connection, goal }, origin);
+      } else if (data.type === "pramanyx:team-draft" && typeof data.text === "string" && data.text.trim()) {
+        modal.close();
+        inputActions?.setDraft?.(data.text);
+        composerBox()?.focus();
+      }
+    };
+    window.addEventListener("message", hear);
+    return () => window.removeEventListener("message", hear);
+  }, [origin, connection, goal, inputActions, routed]);
+
+  return createPortal(h("dialog", {
+    ref: dialog, className: "pramanyx-team", "aria-label": title,
+    onClose: e => { if (!e.currentTarget.open) dismiss(); },
+    onClick: e => { if (e.target === e.currentTarget) e.currentTarget.close(); },
+  },
+  h("header", null, h(AgentsIcon), h("strong", null, title), h("span", null, name),
+    h("button", { type: "button", className: "pramanyx-bar-icon", "aria-label": routed ? "Close conversation" : "Close agent team",
+      style: { width: 38, height: 38 }, onClick: () => dialog.current.close() },
+      h("svg", drawn, h("path", { d: "M4 4l10 10M14 4 4 14" })))),
+  h("iframe", { ref: frame, title: routed ? "Conversation" : "Agent team", referrerPolicy: routed ? "origin" : "no-referrer", src: origin + (routed ? "/coworker-chat?" : "/team?") + params })), document.body);
+}
+
 function Block({ inputActions, here }) {
   const [connections, setConnections] = useState(null);
   const [chosen, setChosen] = useState(remembered);
+  const [draft, setDraft] = useState("");
+  const [team, setTeam] = useState(null);
   const [questions, setQuestions] = useState(null);
   const [recent, setRecent] = useState(null);
   const [agents, setAgents] = useState(null);
@@ -182,7 +298,7 @@ function Block({ inputActions, here }) {
   openNow.current = open;
 
   useEffect(() => {
-    const box = () => document.querySelector("[data-composer-card] [role='textbox']");
+    const box = composerBox;
     const inBox = (node) => Boolean(node && box()?.contains(node));
     const inList = (node) => Boolean(node && list.current?.contains(node));
     const empty = () => !(box()?.textContent || "").trim();
@@ -191,6 +307,7 @@ function Block({ inputActions, here }) {
     // holds is watched instead, and what counts is it going from empty to written in, or back.
     let wasEmpty = true;
     const written = () => {
+      setDraft((box()?.textContent || "").trim());
       if (empty() === wasEmpty) return;
       wasEmpty = !wasEmpty;
       turn({ kind: "input", empty: wasEmpty });
@@ -201,6 +318,7 @@ function Block({ inputActions, here }) {
       watcher.disconnect();
       watcher.observe(box(), { childList: true, characterData: true, subtree: true });
       wasEmpty = empty();
+      setDraft((box()?.textContent || "").trim());
       turn({ kind: "enter", empty: wasEmpty });
     };
     const leave = (e) => {
@@ -216,6 +334,10 @@ function Block({ inputActions, here }) {
         if (first) { e.preventDefault(); first.focus(); }
       }
     };
+    if (box()) {
+      watcher.observe(box(), { childList: true, characterData: true, subtree: true });
+      written();
+    }
     document.addEventListener("focusin", enter);
     document.addEventListener("pointerdown", enter);
     document.addEventListener("focusout", leave);
@@ -231,49 +353,90 @@ function Block({ inputActions, here }) {
 
   useEffect(() => {
     let live = true;
-    Promise.all([read("/connections"), read("/investigations?limit=6&mine=1"), read("/agents/custom")])
+    Promise.all([read("/connections"), read("/investigations?limit=24&mine=1"), read("/agents/custom")])
       .then(([all, asked, mine]) => {
         if (!live) return;
         setConnections(all); setRecent(asked); setAgents(mine.filter((a) => a.enabled !== false));
         // With no choice made here yet: the connection last asked about, since that is where the person was working.
-        setChosen((now) => (now && all.some((c) => c.id === now)) ? now : (asked[0]?.connection_id || all[0]?.id || ""));
+        setChosen((now) => (now && all.some((c) => c.id === now)) ? now :
+          (all.find(c => c.id === asked[0]?.connection_id)?.id || all[0]?.id || ""));
       })
       .catch(() => { if (live) setDown(true); });
     return () => { live = false; };
   }, []);
 
-  const asked = (connections ?? []).some((c) => c.id === here) ? here : chosen;
+  const settled = connections?.some(c => c.id === here) ? here : "";
+  const shown = settled || chosen;
   useEffect(() => {
-    if (!asked) return undefined;
+    if (!shown) return undefined;
     let live = true;
     setQuestions(null);
-    read(`/suggestions?connection_id=${encodeURIComponent(asked)}`)
+    read(`/suggestions?connection_id=${encodeURIComponent(shown)}`)
       .then((got) => { if (live) setQuestions(got.suggestions ?? []); })
       .catch(() => { if (live) setQuestions([]); });
     return () => { live = false; };
-  }, [asked]);
+  }, [shown]);
+
+  const launchTeam = useCallback((text, routed = false) => {
+    setOpen(false);
+    setTeam({ connection: connections ? shown : null, routed, goal: routed ? text : text.replace(TEAM_COMMAND, "") });
+  }, [connections, shown]);
+  // A fast submit can arrive before the connection list. Bind it once, never across a switch.
+  useEffect(() => {
+    if (!team || !connections || team.connection === shown) return;
+    setTeam(team.connection === null ? { ...team, connection: shown } : null);
+  }, [team, connections, shown]);
+
+  // Read the live editor on submit, before the shell can send a /team goal as a normal turn.
+  useEffect(() => {
+    const submit = e => {
+      if (e.type === "keydown" && (e.key !== "Enter" || e.shiftKey || e.isComposing)) return;
+      const box = composerBox();
+      if (!box) return;
+      if (e.type === "keydown") {
+        if (!box.contains(e.target)) return;
+      } else {
+        const send = e.target.closest?.('button[class*="_primary"], button[type="submit"], button[aria-label="Send"], button[aria-label="Send message"]');
+        if (!send || !box.closest("[data-composer-card]")?.contains(send)) return;
+      }
+      const text = composerText(box);
+      const choice = workRoute(text);
+      if (box.closest("[data-composer-card]")?.querySelector('[data-attachment], [aria-label*="Remove attachment"], [data-mention]')) return;
+      if (!TEAM_COMMAND.test(text) && (!choice.question || choice.route === "auto" || !shown)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      launchTeam(text, !!choice.question && !!shown);
+    };
+    window.addEventListener("keydown", submit, true);
+    window.addEventListener("click", submit, true);
+    return () => {
+      window.removeEventListener("keydown", submit, true);
+      window.removeEventListener("click", submit, true);
+    };
+  }, [launchTeam, shown]);
 
   if (down) {
     return h("div", { style: { ...quiet, fontSize: 12, paddingTop: 14 } },
-      "Suggestions could not be read just now. You can still ask.");
+      team ? "Couldn’t load your connection to open the team. Your draft is still here." :
+        "Suggestions could not be read just now. You can still ask.");
   }
   if (!connections) {
     // The block keeps its place while it reads: drawn only once read, it pushed the box and the rows around as they
     // loaded, and a click meant for the box landed on a row of "Asked lately" — whose question then replaced what the
     // person had typed (the deep-analysis audit, 2026-12-10).
     const inset = "var(--dsh-composer-side-clearance, 14px)";
-    return h("div", { "data-pramanyx-home-reading": "", "aria-busy": "true",
-                      style: { display: "flex", flexWrap: "wrap", gap: 16, padding: `24px ${inset} 0`, fontSize: 13 } },
-      h(Card, { title: "Asked lately", empty: "Reading…" }, []),
-      h(Card, { title: "Your agents", empty: "Reading…" }, []));
+    return h("div", { "data-pramanyx-home-reading": "", "aria-busy": "true", style: { padding: `10px ${inset} 0`, fontSize: 13 } },
+      h("div", { className: "pramanyx-home-actions", style: { visibility: "hidden" } },
+        h("span", { className: "pramanyx-ask-again" })),
+      h("div", { style: { display: "flex", flexWrap: "wrap", gap: 16, paddingTop: 14 } },
+        h(Card, { title: "Asked lately", empty: "Reading…" }, []),
+        h(Card, { title: "Your agents", empty: "Reading…" }, [])));
   }
 
   const named = (id) => connections.find((c) => c.id === id)?.name || id;
   // The connection this conversation is filed under, when it is one of the workspaces the host half makes for
   // each connection. The agent has been told it in its instructions, so a question about it is written plainly.
   // A question about ANOTHER connection still says which, in words, because nothing else would.
-  const settled = connections.some((c) => c.id === here) ? here : "";
-  const shown = settled || chosen;
   const ask = (question, id) =>
     inputActions?.setDraft?.(id === settled ? question : `${question} (on ${named(id)}, connection ${id})`);
   const pick = (question, id) => { setOpen(false); ask(question, id); };
@@ -291,13 +454,26 @@ function Block({ inputActions, here }) {
   // Inset as the box above it is, so the block's edges meet the box's.
   const inset = "var(--dsh-composer-side-clearance, 14px)";
   return h("div", { style: { position: "relative", display: "flex", flexDirection: "column", gap: 14, padding: `10px ${inset} 0`, fontSize: 13 } },
+    h("div", { className: "pramanyx-home-actions" },
+      ["candidate", "teams"].includes(workRoute(draft).route)
+        ? h("span", { style: quiet }, "May use a team · up to 7 calls")
+        : draft && draft.length <= 400 && settled && !TEAM_COMMAND.test(draft)
+        ? h(CheckDraft, { key: settled + ":" + draft, connection: settled, question: draft, inputActions }) : null,
+      shown ? h("button", {
+        type: "button", className: "pramanyx-ask-again", "aria-haspopup": "dialog", style: { gap: 6 },
+        title: "Work with a team · /team followed by your goal",
+        onClick: () => launchTeam(composerText(composerBox())),
+      }, h(AgentsIcon, { size: 15 }), "Work with a team")
+        : team ? h("span", { role: "status" }, "Choose a connection to work with a team.") : null,
+      shown && team?.connection === shown
+        ? h(TeamDialog, { connection: shown, name: named(shown), goal: team.goal, routed: team.routed, inputActions, dismiss: () => setTeam(null) }) : null,
     open ? h("div", {
       ref: list, "data-pramanyx-questions": "", role: "group", "aria-label": `Questions for ${named(shown)}`, onKeyDown: move,
-      style: { position: "absolute", zIndex: 30, top: 6, left: inset, right: inset, padding: "8px 6px 6px", display: "flex",
+      style: { position: "absolute", zIndex: 30, top: "calc(100% + 6px)", left: 0, right: 0, padding: "8px 6px 6px", display: "flex",
                flexDirection: "column", gap: 4, borderRadius: 10, background: `var(--dsw-alias-bg-layer-2, ${surface})`,
                boxShadow: "0 16px 40px rgba(0, 0, 0, 0.35)" },
     },
-    settled ? h("div", { style: { ...quiet, fontSize: 12, padding: "0 10px 2px" } }, `Questions for ${named(settled)}. Choose another connection above the box.`)
+    settled ? h("div", { style: { ...quiet, fontSize: 12, padding: "0 10px 2px" } }, `Questions for ${named(settled)}`)
     : h("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "0 10px 2px" } },
       h("label", { htmlFor: "pramanyx-connection", style: quiet }, "Questions for"),
       h("select", {
@@ -308,16 +484,18 @@ function Block({ inputActions, here }) {
     h("div", { style: { display: "flex", flexDirection: "column", gap: 2 } },
       questions === null ? h("div", { style: { ...quiet, padding: "9px 10px" } }, "Reading the questions worth asking…")
         : questions.length ? questions.slice(0, QUESTIONS_SHOWN).map((q) => h(Row, { key: q.text, text: q.text, onPick: () => pick(q.text, shown) }))
-          : h("div", { style: { ...quiet, padding: "9px 10px" } }, "No suggested questions for this connection yet."))) : null,
-    h("div", { style: { display: "flex", flexWrap: "wrap", gap: 16, paddingTop: 14 } },
+          : h("div", { style: { ...quiet, padding: "9px 10px" } }, "No suggested questions for this connection yet."))) : null),
+    !draft && h("div", { style: { display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" } },
       h(Card, { title: "Asked lately", empty: "Nothing has been asked yet." },
-        (recent ?? []).slice(0, 4).map((r) => h(Item, {
-          key: r.id, icon: h(Asked), text: r.question, note: [named(r.connection_id), ago(r.started_at)].filter(Boolean).join(" · "),
+        (recent ?? []).filter((r, i, all) => r.connection_id === shown &&
+          r.question && !/^(and |how about |what about |why did (it|that|those) |explain the difference between (those|these) )/i.test(r.question.trim()) &&
+          all.findIndex(x => x.connection_id === r.connection_id && x.question?.trim().toLowerCase() === r.question.trim().toLowerCase()) === i).slice(0, 4).map((r) => h(Item, {
+          key: r.id, icon: h(Asked), text: r.question, note: ago(r.started_at),
           onPick: () => ask(r.question, r.connection_id),
         }))),
       h(Card, { title: "Your agents", empty: "No agents yet." },
-        (agents ?? []).slice(0, 4).map((a) => h(Item, {
-          key: a.id, icon: h(AgentsIcon, { size: 18 }), text: a.name, note: a.connection_id ? named(a.connection_id) : "",
+        (agents ?? []).filter(a => !a.connection_id || a.connection_id === shown).slice(0, 4).map((a) => h(Item, {
+          key: a.id, icon: h(AgentsIcon, { size: 18 }), text: a.name, note: "",
           onPick: () => inputActions?.setDraft?.(`Ask the ${a.name} agent: `),
         })))));
 }
@@ -638,7 +816,7 @@ function arrive(ctx) {
   // "Continue in coworker" from an answer in the app (audit R10): a new conversation that carries that one on
   const chat = said.get("chat") || "";
   if (/^[A-Za-z0-9:_-]{1,90}$/.test(chat)) { continueHere(ctx, chat, connection); return; }
-  if (/^[A-Za-z0-9_-]{1,64}$/.test(connection)) openOn(ctx, connection);
+  if (/^[A-Za-z0-9_-]{1,64}$/.test(connection)) { remember(connection); openOn(ctx, connection); }
 }
 
 /**

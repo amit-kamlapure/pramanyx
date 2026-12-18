@@ -487,6 +487,8 @@ def test_an_identified_caller_from_another_org_cannot_read_the_tokens(client, sl
     key — and never by who a person is."""
     monkeypatch.setenv("PRAMANYX_REQUIRE_IDENTITY", "1")
     monkeypatch.setenv("PRAMANYX_TIER", "enterprise")
+    from pramanyx.org import context
+    monkeypatch.setattr(context, "DEFAULT_ORG_ID", "acme-a1")
     acme = {"X-Pramanyx-Org": "acme-a1", "X-Pramanyx-User": "amit"}
     rival = {"X-Pramanyx-Org": "rival-a1", "X-Pramanyx-User": "mallory"}
     made = client.post("/slack-bots", headers=acme,
@@ -494,12 +496,17 @@ def test_an_identified_caller_from_another_org_cannot_read_the_tokens(client, sl
                              "signing_secret": "sig"})
     assert made.status_code == 200, made.text
 
+    # A separate tenant's owner cannot mint a deployment supervisor key.
+    assert client.post("/slack-bots/supervisor-key", headers=rival).status_code == 403
     r = client.get("/slack-bots/runtime", headers=rival)
-    assert r.status_code == 503, r.text
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "Shared integrations require a deployment administrator."
     assert "xoxb-acme" not in r.text
 
-    # The first organisation's own owner is a person too, not the supervisor: the same answer.
-    assert client.get("/slack-bots/runtime", headers=acme).status_code == 503
+    # Even the deployment admin needs separate supervisor credentials.
+    admin = client.get("/slack-bots/runtime", headers=acme)
+    assert admin.status_code == 503, admin.text
+    assert "xoxb-acme" not in admin.text
 
     # The supervisor key still opens it — the route keeps its one job.
     key = client.post("/slack-bots/supervisor-key", headers=acme).json()["key"]

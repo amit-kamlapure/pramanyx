@@ -72,7 +72,7 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
   const [view, setView] = useState<NeedsYou | null>(null);
   const [failed, setFailed] = useState("");
   const [tick, setTick] = useState(0);
-  // null: the first lane with something in it — what is addressed to you alone, else what waits to be decided
+  // Explicit links and user choices take priority over the first populated lane.
   const [chosenLane, setLane] = useState<LaneId | null>(
     initialLane && (Object.keys(LANE_ICON) as string[]).includes(initialLane) ? initialLane as LaneId : null);
   const [area, setArea] = useState<string | null>(null);
@@ -108,7 +108,8 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
   if (failed && !view) return <Page testId="needs-you"><ReadFailed what="what waits on you" error={failed} onRetry={reload} /></Page>;
   if (!view) return <Page testId="needs-you"><Loading what="what waits on you" /></Page>;
   const [forYou, decide, alerts, lookAfter, review] = view.lanes;
-  const lane: LaneId = chosenLane ?? (forYou.count ? "for_you" : "decide");
+  const lane: LaneId = chosenLane ?? (forYou.count ? "for_you" : decide.count ? "decide"
+    : alerts.count ? "alerts" : lookAfter.count ? "look_after" : review.count ? "review" : "for_you");
   const lanes: { id: LaneId; title: string; unread: number | null; count: number | null }[] = [
     { id: "for_you", title: forYou.title, unread: forYou.unread, count: forYou.count },
     { id: "decide", title: decide.title, unread: decide.unread, count: decide.count },
@@ -137,7 +138,7 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
         <aside aria-label="What waits on you, by lane" style={{ flex: 1, minWidth: 0, background: "var(--bg-2)", padding: "14px 12px 20px",
           display: "flex", flexDirection: "column", gap: 14, overflowY: "auto", boxSizing: "border-box" }}>
           {/* The one count, in the words Home and Now say it; the rail's badge is its first number. */}
-          <span className="aug-fs-xs" style={MUTED} data-testid="needs-count" title="Not opened: what the rail's badge counts. Waiting: everything in these lanes that waits on you.">
+          <span className={view.badge === view.waiting ? "sr-only" : "aug-fs-xs"} style={MUTED} data-testid="needs-count" title="Not opened: what the rail's badge counts. Waiting: everything in these lanes that waits on you.">
             {`Needs you · ${countWords(view)}`}
           </span>
           <div role="tablist" aria-label="Lanes" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -149,7 +150,7 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
                 <Icon name={LANE_ICON[l.id]} size={15} />
                 <span className="aug-fs-sm" style={{ flex: 1, textAlign: "left", fontWeight: l.unread ? 600 : 400 }}>{l.title}</span>
                 {l.unread ? <Chip tone="accent" title="not opened yet">{formatCount(l.unread)}</Chip>
-                  : l.count != null && <span className="aug-fs-xs" style={MUTED}>{formatCount(l.count)}</span>}
+                  : !!l.count && <span className="aug-fs-xs" style={MUTED}>{formatCount(l.count)}</span>}
               </Button>
             ))}
           </div>
@@ -161,21 +162,22 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
       </div>
       <div style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
         <Page testId={`needs-you-${lane}`}>
+          {failed && <ReadFailed what="inbox updates" error={failed} onRetry={reload} />}
           <Said lines={view.said} />
           {lane === "for_you" && (
-            <WaitingCard lane={forYou} empty="Nothing is addressed to you alone: no ask for access to something you made, no answer to an ask of yours, no comment that mentions you."
+            <WaitingCard lane={forYou} empty="No requests, replies or mentions."
               onOpen={(r) => openForYou(r as ForYouRow)} onAllRead={() => read(forYou.rows.filter((r) => !r.read).map((r) => r.key))} />
           )}
           {lane === "decide" && (
-            <WaitingCard lane={decide} empty="Nothing waits for your decision: no staged change, no paused analysis, no automation stuck."
+            <WaitingCard lane={decide} empty="No decisions pending."
               onOpen={openWaiting} onAllRead={() => read(decide.rows.filter((r) => !r.read).map((r) => r.key))} />
           )}
           {lane === "look_after" && (
-            <WaitingCard lane={lookAfter} empty="Nothing on the platform's pages waits on you: no claim unreviewed, no suite failing, no setting left wrong."
+            <WaitingCard lane={lookAfter} empty="Nothing needs attention."
               onOpen={openWaiting} onAllRead={() => read(lookAfter.rows.filter((r) => !r.read).map((r) => r.key))} />
           )}
           {lane === "alerts" && (
-            <WaitingCard lane={alerts} empty="No alert waits on you: every monitor's is acknowledged or closed by its recovery."
+            <WaitingCard lane={alerts} empty="No open alerts."
               onOpen={openWaiting} onAllRead={() => read(alerts.rows.filter((r) => !r.read).map((r) => r.key))} />
           )}
           {lane === "recommendations" && <RecommendationInbox onOpenInvestigation={onOpenRun} workspaceId={workspaceId} />}
@@ -189,11 +191,10 @@ export function NeedsYouPage({ workspaceId, onOpenRun, initialLane }: {
               <Card label="Knowledge review" testId="needs-review-summary" right={
                 <span className="aug-fs-xs">{review.read_at ? `read ${relTime(review.read_at)} ago` : ""}</span>}>
                 <p className="aug-fs-sm" style={{ margin: 0, color: "var(--t2)" }}>
-                  {`${formatCount(review.count)} wait for review across the Areas in view, ${formatCount(review.unplaced)} in no Area. `}
-                  {review.mine ? `${formatCount(review.mine)} are in the Areas you answer for — ${formatCount(review.mine_unread)} not opened.`
-                    : "You answer for no Area yet: the rail counts none of them as yours."}
+                  {`${formatCount(review.count)} pending${review.unplaced ? ` · ${formatCount(review.unplaced)} unassigned` : ""}`}
+                  {!!review.mine && ` · ${formatCount(review.mine)} in your areas (${formatCount(review.mine_unread)} unread)`}
                 </p>
-                <p className="aug-fs-sm" style={{ ...MUTED, margin: "8px 0 0" }}>Choose an Area on the left to review what waits in it.</p>
+                {review.areas.length > 0 && <p className="aug-fs-sm" style={{ ...MUTED, margin: "8px 0 0" }}>Select an area to review.</p>}
               </Card>
             ))}
         </Page>
@@ -210,7 +211,7 @@ function WaitingCard({ lane, empty, onOpen, onAllRead }: {
   return (
     <Card label={lane.title} testId={`needs-card-${lane.id}`} right={
       <span className="aug-fs-xs" style={{ display: "inline-flex", gap: 10, alignItems: "center" }}>
-        <span>{`${formatCount(lane.count)} waiting · ${formatCount(lane.unread)} not opened`}</span>
+        {lane.unread > 0 && lane.unread !== lane.count && <span>{formatCount(lane.count)} waiting · {formatCount(lane.unread)} unread</span>}
         {lane.unread > 0 && <Button size="xs" variant="link" onClick={onAllRead}>Mark all read</Button>}
       </span>}>
       {lane.not_read.length > 0 && <Said lines={[`Not read: ${lane.not_read.join(", ").replace(/_/g, " ")}.`]} />}
@@ -220,14 +221,14 @@ function WaitingCard({ lane, empty, onOpen, onAllRead }: {
 }
 
 /** A waiting thing as Discover draws a row: its glyph, what it is on one line, its kind, connection and how long it has
- *  waited on the next; unread in bold with a dot. */
+ *  waited on the next; unread in bold with an accessible label. */
 export function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: WaitingRow) => void }) {
   const line = [r.line, rowKind(r), r.connection_name,
     r.waiting_ms != null ? `waiting ${waitedWords(r.waiting_ms)}` : r.since && r.lane === "for_you" ? relTime(r.since) : ""]
     .filter(Boolean).join(" · ");
   return (
     <div className="aug-discover-row" data-testid="needs-row" data-read={r.read || undefined}>
-      <a href="#" title={r.title} onClick={(e) => inPlace(e, () => onOpen(r))}>
+      <a href="#" title={r.title} aria-description={r.read ? undefined : "Unread"} onClick={(e) => inPlace(e, () => onOpen(r))}>
         <span className="k"><Icon name={SOURCE_ICON[r.source] ?? (r.lane === "look_after" ? "compass" : "dot")} size={15} /></span>
         <span className="main">
           <span className="n aug-fs-chrome" style={r.read ? undefined : { fontWeight: 650 }}>{r.title}</span>
@@ -235,7 +236,6 @@ export function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: Waiti
         </span>
         <span className="meta aug-fs-xs">
           {r.severity && r.severity !== "info" && <Chip tone={r.severity === "critical" ? "down" : "amber"}>{r.severity}</Chip>}
-          {!r.read && <span aria-label="not opened" style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--accent)" }} />}
         </span>
       </a>
     </div>

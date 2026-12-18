@@ -48,5 +48,11 @@ def job_auth_context(kind: str, org_id: Optional[str] = None) -> dict:
     if person:
         from pramanyx.rbac.resolver import resolve_roles
         roles = resolve_roles(Principal(user_id=person, org_id=org) if require_identity_enabled() else None)
-    return {"person": person, "org": org, "verified_by": verified_by, "roles": roles,
+    directory = {}
+    if verified_by == "oidc" and kind in {"cloud_metric", "incremental_pipeline"}:
+        from pramanyx.cloud.boundary import hosted
+        from pramanyx.identity.provisioning import job_membership, managed
+        if hosted() or managed():
+            directory["membership"] = job_membership(org, person)
+    return {**directory, "person": person, "org": org, "verified_by": verified_by, "roles": roles,
             "policy": policy_version(), "purpose": kind, "at": now_iso_z()}

@@ -74,13 +74,21 @@ export const pramanyxEditorTheme = EditorView.theme({
     borderRadius: "var(--r2)",
     color: "var(--t1)",
   },
+  // CodeMirror can leave the previous list mounted while replacing its
+  // options. Those rows cannot accept a click until the new list is ready.
+  ".cm-tooltip.cm-tooltip-autocomplete-disabled": { visibility: "hidden" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li": {
+    display: "flex",
+    alignItems: "center",
     fontFamily: "var(--font-code, var(--font-jetbrains-mono), monospace)",
     padding: "3px 8px",
   },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": {
     backgroundColor: "var(--bg-3)",
     color: "var(--t1)",
+  },
+  ".cm-tooltip-autocomplete .cm-completionLabel": {
+    flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
   },
   ".cm-completionIcon": { paddingRight: "12px", opacity: 0.6 },
   ".cm-completionDetail": { color: "var(--t3)", fontStyle: "normal", marginLeft: "8px" },

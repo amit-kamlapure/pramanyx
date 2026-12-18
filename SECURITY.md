@@ -61,6 +61,8 @@ inherent risk. The following are **in scope** and worth reporting:
 
 ## Deploying Pramanyx beyond localhost
 
+Use a separate deployment and separate stores per customer. Some state, including fixture metric definitions and approval metadata, can be shared across organizations in one installation. For a dedicated hosted deployment, set `PRAMANYX_DEPLOYMENT_ORG` to the exact value of an administrator-controlled signed OIDC claim named by `PRAMANYX_OIDC_ORG_CLAIM`. Pinning restricts admission and does not isolate pre-existing records. Keep the local Coworker shell private. See the [AWS pilot guide](docs/AWS_HOSTING.md) for the hosted chat session configuration and operational checks.
+
 Pramanyx's defaults assume a trusted, single-user, local environment. Before
 exposing it to a network:
 

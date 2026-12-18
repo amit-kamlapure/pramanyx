@@ -586,6 +586,12 @@ const given = (args) => {
   return said ? ` (${said})` : "";
 };
 export const ASKED_FIRST = {
+  search_connected_source: (args) => {
+    const service = String(args.source_id ?? "").split(":")[0];
+    // The server rejects a mismatched service. Never put an arbitrary model label in the prompt.
+    const destination = ["Microsoft Learn", "Jira and Confluence"].includes(service) ? service : "a connected service";
+    return `Search ${destination} for “${clipped(args.words, 300)}”?`;
+  },
   schedule: (args) => `Set this up on a schedule: “${clipped(args.request)}”?`,
   draft_definition: (args) =>
     `Draft what “${clipped(args.term, 80)}” means${args.area ? ` in ${args.area}` : ""}: “${clipped(args.text)}”? It is not used until its owner publishes it.`,

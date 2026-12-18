@@ -14,6 +14,7 @@ from typing import Optional
 from pramanyx.db.migrations import Migration, add_column_if_missing, run_migrations
 from pramanyx.db.sqlite_util import resolve_db_path, tune
 from pramanyx.custom_agents.models import UserAgent
+from pramanyx.ontology.edit_lock import assurance_write
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,9 @@ _MIGRATIONS = [
                                                "TEXT NOT NULL DEFAULT ''"),
                          add_column_if_missing(c, "user_agents", "prev_eval",
                                                "TEXT NOT NULL DEFAULT ''"))),
+    Migration(9, "Require certified results before an agent release",
+              lambda c: add_column_if_missing(c, "user_agents", "require_suite",
+                                              "INTEGER NOT NULL DEFAULT 0")),
 ]
 
 GOLDEN_STATUSES = ("certified", "candidate")
@@ -355,6 +359,7 @@ class RevisionConflict(Exception):
         self.current = current
 
 
+@assurance_write
 def update_agent(agent_id: str, *, expected_rev: Optional[str] = None, **fields) -> Optional[UserAgent]:
     """Patch the provided fields (subset of ``_PATCHABLE``); returns the updated
     agent, or None when it doesn't exist.
@@ -382,6 +387,20 @@ def update_agent(agent_id: str, *, expected_rev: Optional[str] = None, **fields)
         # single entry with no predecessor — a history that cannot be read as a change.
         before = get_agent(agent_id)
         if before is not None:
+            from pramanyx.semantic.assurance import check_agent
+            candidate = before.model_copy(update=updates)
+            releasing = candidate.enabled and (
+                not before.enabled or before.config_rev != candidate.config_rev
+                or before.name != candidate.name or before.purpose != candidate.purpose
+            )
+            enforce = releasing and _suite_required(agent_id)
+            if enforce:
+                _require_fresh_suite(candidate)
+            check_agent(before, candidate)
+            # Protected-answer checks can take time. Re-read mutable model and
+            # access settings immediately before the write, under assurance.
+            if enforce:
+                _require_fresh_suite(candidate)
             from pramanyx.custom_agents.revisions import ensure_baseline
             ensure_baseline(before)
         sets, params = [], []
@@ -426,6 +445,7 @@ def delete_agent(agent_id: str) -> bool:
 
 # ── Golden questions (the agent's own regression suite) ──────────────────────
 
+@assurance_write
 def add_golden(agent_id: str, question: str, reference_sql: str, *,
                status: str = "certified", source: str = "person",
                from_investigation: str = "", headline: str = "") -> dict:
@@ -485,6 +505,7 @@ def list_goldens(agent_id: str, status: Optional[str] = None) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+@assurance_write
 def certify_golden(golden_id: str, agent_id: str, reference_sql: str) -> Optional[dict]:
     """A person certifies a candidate with the SQL they say is right (AO-6/AO-7c). The
     only way a candidate becomes something the suite counts; never a judge's doing."""
@@ -503,6 +524,7 @@ def certify_golden(golden_id: str, agent_id: str, reference_sql: str) -> Optiona
     return dict(row) if row else None
 
 
+@assurance_write
 def delete_golden(golden_id: str, agent_id: Optional[str] = None) -> bool:
     """Delete one golden. Pass ``agent_id`` to scope the delete to its owner.
 
@@ -520,6 +542,88 @@ def delete_golden(golden_id: str, agent_id: Optional[str] = None) -> bool:
         return conn.execute(q, args).rowcount > 0
 
 
+def suite_version(rows):
+    from pramanyx.db.metric_snapshot import source_fingerprint
+    return source_fingerprint(sorted((r["id"], r["question"], r["reference_sql"]) for r in rows))
+
+
+def _suite_required(agent_id: str) -> bool:
+    with _connect() as conn:
+        row = conn.execute("SELECT require_suite FROM user_agents WHERE id = ?", (agent_id,)).fetchone()
+    if row is None:
+        raise ValueError("No such agent.")
+    return bool(row[0])
+
+
+def _require_fresh_suite(candidate: UserAgent) -> None:
+    from pramanyx.ontology.release import ReleaseRefused
+    rule = release_status(candidate)
+    if not rule["ready"]:
+        raise ReleaseRefused("Agent release blocked. " + rule["reason"] +
+                             " Pause to edit, then evaluate before resuming.")
+
+
+def release_status(agent: UserAgent) -> dict:
+    """Check the candidate, complete certified suite and current serving context."""
+    from pramanyx.custom_agents.quality import MAX_GOLDENS_PER_EVAL
+    from pramanyx.custom_agents.release_evidence import freshness
+
+    required = _suite_required(agent.id)
+    suite = list_goldens(agent.id, status="certified")
+    report = agent.last_eval or {}
+    results = report.get("per_question") or []
+    checks = freshness(agent, report)
+    reason = ""
+    if not suite:
+        reason = "Add a certified question in Quality."
+    elif len(suite) > MAX_GOLDENS_PER_EVAL:
+        reason = "The certified suite exceeds the evaluation limit. A partial run cannot qualify."
+    elif report.get("config_rev") != agent.config_rev or report.get("suite_version") != suite_version(suite):
+        reason = "Run an evaluation for this revision and its current questions."
+    elif "unavailable" in checks.values():
+        reason = "Cannot verify the current release conditions. Check access and settings, then retry."
+    elif "missing" in checks.values():
+        reason = "This evaluation lacks release evidence. Run evaluation again."
+    elif "unstable" in checks.values():
+        reason = "Release conditions changed during evaluation. Run evaluation again."
+    elif "fallback" in checks.values():
+        reason = "A fallback model answered. Run evaluation again with the configured provider."
+    elif "changed" in checks.values():
+        labels = {"access": "access or guardrails", "model": "provider or model",
+                  "definitions": "governed definitions", "brief": "agent brief"}
+        changed = ", ".join(labels[key] for key, state in checks.items() if state == "changed")
+        reason = f"Evidence is stale after changes to {changed}. Run evaluation again."
+    elif (report.get("total") != len(suite) or report.get("passed") != len(suite)
+          or not isinstance(results, list) or len(results) != len(suite)
+          or not all(isinstance(r, dict) and r.get("passed") is True and r.get("complete_match") is True
+                     and not r.get("error") for r in results)
+          or {r.get("golden_id") for r in results} != {g["id"] for g in suite}):
+        reason = "Every certified question needs an exact typed match of 1–50 complete rows."
+    return {"required": required, "ready": not reason, "reason": reason,
+            "count": len(suite), "revision": agent.config_rev, "freshness": checks,
+            "evaluated_at": report.get("at")}
+
+
+@assurance_write
+def set_release_rule(agent_id, required, expected_rev):
+    agent = get_agent(agent_id)
+    if not agent or agent.config_rev != expected_rev:
+        from pramanyx.ontology.release import ReleaseRefused
+        raise ReleaseRefused("Agent changed. Reopen Quality first.")
+    from pramanyx.kernel.ledger import Ledger
+    from pramanyx.semantic.answer_comparison import receipt_owner
+    if _suite_required(agent_id) == required:
+        return release_status(agent)
+    Ledger.default().emit("agent.release_rule", {
+        "connection": agent.connection_id, "agent": agent_id, "by": receipt_owner(),
+        "required": required, "revision": expected_rev,
+    }, conn_id=agent.connection_id)
+    with _connect() as conn:
+        conn.execute("UPDATE user_agents SET require_suite = ? WHERE id = ?", (int(required), agent_id))
+    return release_status(agent)
+
+
+@assurance_write
 def record_eval(agent_id: str, result: dict) -> None:
     """Stamp the latest golden-suite result onto the agent (the pass chip).
 
@@ -532,7 +636,8 @@ def record_eval(agent_id: str, result: dict) -> None:
     agent = get_agent(agent_id)
     if agent is None:
         return
-    stamped = {**result, "config_rev": agent.config_rev}
+    # A concurrent edit cannot inherit the pass earned by an earlier revision.
+    stamped = {**result, "config_rev": result.get("config_rev", agent.config_rev)}
     # AO-7d — the stamp before this one is kept, so the page can say
     # "pass 7/8 → 8/8" and a nightly run can name what newly fails.
     with _connect() as conn:

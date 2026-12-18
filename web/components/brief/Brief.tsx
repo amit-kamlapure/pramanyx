@@ -45,11 +45,14 @@ export function Brief({
 // ── Headline — the answer in one clean line ────────────────────────────────────
 export function BriefHeadline({
   children,
+  conversational = false,
   className = "",
   animate = false,
 }: {
   children: React.ReactNode;
   className?: string;
+  /** Chat turns retain a navigable heading at the normal reading size. */
+  conversational?: boolean;
   /** Typewriter-reveal the headline as it lands (live turns only). */
   animate?: boolean;
 }) {
@@ -61,9 +64,8 @@ export function BriefHeadline({
     enabled: animate && isString,
   });
   return (
-    // The verdict sentence, 18 (aug-fs-h1), as the coworker's answers draw it (2026-11-20: one size for an answer's
-    // headline wherever the answer is).
-    <h2 className={`aug-text-h2 aug-fs-h1 leading-snug ${className}`}>
+    <h2 className={`${conversational ? "aug-text-ui" : "aug-text-h2 aug-fs-h1 leading-snug"} ${className}`}
+      style={conversational ? { fontWeight: 400, maxWidth: "84ch", overflowWrap: "anywhere" } : undefined}>
       {isString ? (
         <>
           {renderEmphasis(safePartial(shown))}

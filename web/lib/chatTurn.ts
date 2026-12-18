@@ -413,7 +413,8 @@ const PART_PROJECTORS: Record<string, (t: ChatTurn, d: Payload) => void> = {
     };
     // The router decided the depth — set the turn's effective mode so the
     // existing renderers (quick vs investigate) work unchanged.
-    t.mode = t.route.depth === "deep" ? "investigate" : "ask";
+    // A team returns a checked grid, not an investigation report.
+    t.mode = t.route.depth === "deep" && t.route.engine !== "team" && t.route.engine !== "metric_agent" ? "investigate" : "ask";
   },
   agent: (t, d) => {
     t.agent = {

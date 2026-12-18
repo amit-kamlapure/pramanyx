@@ -29,6 +29,7 @@ from pramanyx.integrations.models import (
     encrypt_app,
     encrypt_connection,
 )
+from pramanyx.org.context import DEFAULT_ORG_ID, current_org_id
 from pramanyx.util.json_store import LedgerListStore
 from pramanyx.util.time import now_iso_z
 
@@ -65,13 +66,16 @@ def get_app_decrypted(provider_id: str) -> Optional[ProviderApp]:
 
 def save_connection(conn: Connection) -> Connection:
     conn = conn.model_copy(update={"updated_at": now_iso_z()})
-    _CONNS.upsert(encrypt_connection(conn).model_dump())
+    row = _CONNS.get(conn.id)
+    if row and row.get("org_id", DEFAULT_ORG_ID) != current_org_id():
+        raise ValueError("Integration belongs to a different organization.")
+    _CONNS.upsert({**encrypt_connection(conn).model_dump(), "org_id": current_org_id()})
     return conn
 
 
 def get_connection(conn_id: str) -> Optional[Connection]:
     d = _CONNS.get(conn_id)
-    return Connection(**d) if d else None
+    return Connection(**d) if d and d.get("org_id", DEFAULT_ORG_ID) == current_org_id() else None
 
 
 def get_connection_decrypted(conn_id: str) -> Optional[Connection]:
@@ -82,7 +86,8 @@ def get_connection_decrypted(conn_id: str) -> Optional[Connection]:
 def list_connections(user_id: str = "") -> list[Connection]:
     """The USER's grants, tokens still encrypted. Filtered here rather than by the
     caller, so a route cannot forget and list the whole org's."""
-    return [Connection(**d) for d in _CONNS.all() if d.get("user_id", "") == user_id]
+    return [Connection(**d) for d in _CONNS.all()
+            if d.get("org_id", DEFAULT_ORG_ID) == current_org_id() and d.get("user_id", "") == user_id]
 
 
 # ── pending authorizations (state → flow context) ────────────────────────────────
@@ -93,7 +98,7 @@ def put_pending(state: str, *, provider: str, user_id: str, verifier: str,
     # byte-identical to the authorize request's, and re-deriving it at callback time
     # from proxy headers is a second derivation that can disagree with the first.
     # `scopes` rides with it too: what was ASKED, so the callback can say what the provider did not grant.
-    _PENDING.upsert({"id": state, "provider": provider, "user_id": user_id,
+    _PENDING.upsert({"id": state, "org_id": current_org_id(), "provider": provider, "user_id": user_id,
                      "verifier": verifier, "redirect_uri": redirect_uri, "scopes": scopes,
                      "at": time.time()})
 

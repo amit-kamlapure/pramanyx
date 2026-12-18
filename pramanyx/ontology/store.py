@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from pramanyx.ontology.models import OntologyGraph
+from pramanyx.ontology.edit_lock import assurance_write
 from pramanyx.util.json_store import KeyedJsonStore
 
 
@@ -93,12 +94,15 @@ def load_ontology(
     return _graph_from(entry, connection_id)
 
 
+@assurance_write
 def save_ontology(
     connection_id: str,
     schema_name: str,
     fingerprint: str,
     graph: OntologyGraph,
 ) -> None:
+    from pramanyx.semantic.assurance import check
+    check(connection_id, "Schema refresh", schema=schema_name, graph=graph, enforce=True)
     _store.put(_key(connection_id, schema_name, fingerprint), {"graph": graph.model_dump()})
 
 
@@ -127,6 +131,7 @@ def list_schemas(connection_id: str) -> list[str]:
     return sorted(schemas)
 
 
+@assurance_write
 def patch_entity(
     connection_id: str,
     schema_name: str,
@@ -167,6 +172,8 @@ def patch_entity(
     from pramanyx.ontology.models import OntologyEntity
     graph.entities[entity_id] = OntologyEntity.model_validate(entity_dict)
 
+    from pramanyx.semantic.assurance import check
+    check(connection_id, "Entity edit", schema=schema_name, graph=graph, enforce=True)
     cache[k] = {"graph": graph.model_dump()}
     _save(cache)
     return graph
@@ -279,7 +286,11 @@ def measure_latest(connection_id: str, schema_name: str, db, pack_id: Optional[s
             # of us and what the data said is the Record's to answer, whether or not the pack is bound.
             from pramanyx.packs.ontology_map import record_claims
             record_claims(claims, graph, connection_id, schema_name)
-    _store.put(key, {"graph": graph.model_dump()})
+    from pramanyx.ontology.edit_lock import exclusive
+    from pramanyx.semantic.assurance import check
+    with exclusive("answer-assurance", "registry"):
+        check(connection_id, "Schema measurement", schema=schema_name, graph=graph, enforce=True)
+        _store.put(key, {"graph": graph.model_dump()})
     # ON-9 — declared processes and rules are counted against the SERVED graph (every declaration overlaid, with the
     # counts this pass just recorded on the override files); what they count is written back on their own files. The
     # rules read a second overlay, so one that reads a process's lag sees the process's fresh verdict.

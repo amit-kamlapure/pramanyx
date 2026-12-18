@@ -41,6 +41,7 @@ import { AreaMap } from "@/components/ontology/AreaMap";
 import { cn } from "@/lib/utils";
 import { formatTimestamp, countNoun, formatCount } from "@/lib/format";
 import { Icon } from "@/components/ui/icon";
+import { PathImpact } from "@/components/ontology/PathImpact";
 import { VisibilityLine } from "@/components/VisibilityLine";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/ui/states";
@@ -575,7 +576,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   // type opens as a page of its own.
   // Since 2026-11-26 (A6; the user: "Yes, fold it") a connection's ontology has Relationships too: what was the Graph
   // page — one thing and its neighbours, the list, Explore, the Tour and what waits — the context graph every answer reads.
-  const [view,              setView]             = useState<"register" | "map" | "relationships" | "review">("register");
+  const [view,              setView]             = useState<"register" | "map" | "relationships" | "impact" | "review">("register");
   const [page,              setPage]             = useState<string | null>(null);
   // Arc OC-2 — bumped by a publish or a discard so the map re-reads the draft it shows.
   const [mapVersion,        setMapVersion]        = useState(0);
@@ -600,7 +601,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
   }
   const graphMode = !areasMode && view === "relationships";
   // The entity map's views: Relationships is the connection's alone; the organisation's map opens on its register.
-  const entityView = view === "relationships" ? "register" : view;
+  const entityView = view === "relationships" || view === "impact" ? "register" : view;
   // ON-3b — the entity-type map IS this layer (re-laid 2026-09-12, the user: "we need only map in ontology..
   // overview doesnt matter if it is not being used as context.. remove it in that case"). The whole-graph ERD it
   // used to sit beside was a second drawing of the same facts that nothing downstream read; the Org board keeps
@@ -657,7 +658,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
           connection's has its Register, Map and Review. */}
       <Segmented<"organisation" | "connection"> label="Which ontology"
         value={areasMode ? "organisation" : "connection"}
-        onChange={next => { setAreasMode(next === "organisation"); if (next === "organisation" && view === "relationships") setView("register"); }}
+        onChange={next => { setAreasMode(next === "organisation"); if (next === "organisation" && (view === "relationships" || view === "impact")) setView("register"); }}
         options={[
           { value: "organisation", label: <span data-testid="ontology-areas-toggle">Organisation</span>,
             title: "The organisation's: its Areas across every connection, and how its entity types relate" },
@@ -678,7 +679,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
     </>
   );
   const barView = !areasMode || domainMode ? (
-    <Segmented<"register" | "map" | "relationships" | "review"> label="Ontology view" value={domainMode ? entityView : view}
+    <Segmented<"register" | "map" | "relationships" | "impact" | "review"> label="Ontology view" value={domainMode ? entityView : view}
       // chosen here, Relationships opens on its centre; only a link names a table
       onChange={next => { setView(next); setPage(null); setGraphTable(undefined); }}
       options={[
@@ -690,6 +691,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
         // what was the Graph page (A6, 2026-11-26): a connection's, so not on the organisation's view
         ...(domainMode ? [] : [{ value: "relationships" as const, label: <span data-testid="ontology-view-relationships">Relationships</span>,
           title: "Connection knowledge graph: how its tables, metrics, findings and terms link — one thing and its neighbours, a reading order, what waits" }]),
+        ...(domainMode ? [] : [{ value: "impact" as const, label: "Impact", title: "Simulate a chain of joins and compare warehouse snapshots" }]),
         { value: "review", label: <span data-testid="ontology-view-review">{`Review${facts && facts.proposed > 0 ? ` ${facts.proposed}` : ""}`}</span>,
           title: "Review proposals, unchecked keys and duplicate links" },
       ]} />
@@ -728,7 +730,7 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
 
       {/* CB-5 — how much of the business the platform can see here, and the one definition holding sends back. */}
       {!areasMode && !domainMode && selectedConnId && (
-        <VisibilityLine connectionId={selectedConnId} schema={schema} register={summary} />
+        <VisibilityLine key={graph?.generated_at} connectionId={selectedConnId} schema={schema} register={summary} />
       )}
     </>
   );
@@ -957,6 +959,14 @@ export function OntologyPanel({ connectionId, onInvestigate, schema, relationshi
         </div>
       </div>
     );
+  }
+
+  if (view === "impact") {
+    return <div className="flex-1 flex flex-col overflow-hidden">
+      {headerBar}
+      <PathImpact key={JSON.stringify([selectedConnId, schema, mapVersion])}
+        connection={selectedConnId} schema={schema} graph={graph} />
+    </div>;
   }
 
   // ── Main: canvas + optional detail drawer ──────────────────────────────────

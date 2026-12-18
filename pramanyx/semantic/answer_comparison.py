@@ -12,7 +12,7 @@ from pramanyx.org.context import current_org_id, current_session_id
 MAX_GROUPS = 1000
 
 
-def _owner():
+def receipt_owner():
     from pramanyx.db.history import person_now
     from pramanyx.security.authz import caller
     identity = person_now() or caller().lower()
@@ -24,7 +24,7 @@ def attribution(agent, canvas, surface):
     from pramanyx.workspace.context import current_workspace_id
     origin = ("Schedule" if surface == "schedule" else "Agent" if agent or surface == "agent" else "Ask" if surface == "ask_panel" else "Data Canvas" if canvas else
               "Coworker" if surface == "coworker" or (current_session_id() or "").startswith("coworker:") else "Ask")
-    return {"answer_owner": _owner(), "answer_surface": origin, "answer_workspace": current_workspace_id(),
+    return {"answer_owner": receipt_owner(), "answer_surface": origin, "answer_workspace": current_workspace_id(),
             "answer_policy": result_cache_tenancy()}
 
 
@@ -61,7 +61,7 @@ def capture(receipt_id, plan, rows, snapshot=None):
             if row[-1] is not None and row[-1] != "NULL" and _number(row[-1]) is None:
                 return
             groups[key] = _cell(row[-1])
-        owner = _owner()
+        owner = receipt_owner()
         evidence = {"groups": groups, "count": len(rows), "partial": len(rows) > MAX_GROUPS}
         if snapshot:
             from pramanyx.db.metric_snapshot import save
@@ -103,7 +103,7 @@ def visibility():
     from pramanyx.metastore.sync import accessible_catalog_ids
     from pramanyx.security.authz import org_visible_conn_ids, require_identity_enabled
     from pramanyx.workspace.context import current_workspace_id
-    org, owner, ws = current_org_id(), _owner(), current_workspace_id()
+    org, owner, ws = current_org_id(), receipt_owner(), current_workspace_id()
     allowed, membership = org_visible_conn_ids(), accessible_catalog_ids(ws)
     local = not require_identity_enabled()
     policy = result_cache_tenancy()
@@ -139,28 +139,31 @@ def _summary(a, saved=None):
     groups = (saved or {}).get("groups", {})
     value = groups.get("[]")
     return {"id": a["id"], "surface": origin, "question": p.get("question") or p.get("headline") or "Answer",
+            "cut": plan.get("cut"),
             "agent": (p.get("agent") or {}).get("name") if isinstance(p.get("agent"), dict) else None,
             "time": a["created_at"], "connection": a["conn_id"], "schema": plan.get("schema"),
             "value": "NULL" if "[]" in groups and value is None else value,
             "metric": plan.get("metric"), "version": plan.get("version"), "unit": plan.get("unit")}
 
 
-def choices(query="", offset=0, limit=40):
+def choices(query="", offset=0, limit=40, connection=""):
     ledger, visible = Ledger.default(), visibility()
     items = []
-    store = "answer_values_" + _owner()
+    store = "answer_values_" + receipt_owner()
     # A run history link addresses one receipt directly, even after the search
     # window rolls over. Use exactly the same visibility checks as comparisons.
     if not offset and query.strip():
         artifact = ledger.artifact_by_id(query.strip())
-        if artifact and visible(artifact):
+        if artifact and visible(artifact) and (not connection or artifact.get("conn_id") == connection):
             evidence, _ = _evidence(artifact)
+            if connection and evidence.get("metric"):
+                evidence["peers"], evidence["matching_peers"] = _recent_peers(evidence, ledger, visible)
             return {"items": [evidence], "next": None}
     for _ in range(10):
-        batch = ledger.artifacts_of_kind(list(RECEIPT_KINDS), limit=100, offset=offset, include_history=True)
+        batch = ledger.artifacts_of_kind(list(RECEIPT_KINDS), conn_id=connection or None, limit=100, offset=offset, include_history=True)
         for a in batch:
             offset += 1
-            if not visible(a):
+            if (connection and a.get("conn_id") != connection) or not visible(a):
                 continue
             item = _summary(a)
             if query.casefold().strip() in " ".join(str(x or "") for x in item.values()).casefold():
@@ -172,10 +175,50 @@ def choices(query="", offset=0, limit=40):
     return {"items": items, "next": offset}
 
 
+def _recent_peers(reference, ledger, visible):
+    """Newest visible receipt per other surface across retained history. A matching number alone proves no plan."""
+    found, matching = {}, {}
+    expected = {"Data Canvas", "Ask", "Schedule", "Coworker", "Agent"} - {reference["surface"]}
+    for artifact in ledger.metric_receipts(reference["connection"], reference["metric"]):
+        if artifact.get("conn_id") != reference["connection"] or not visible(artifact):
+            continue
+        summary = _summary(artifact)
+        surface = summary["surface"]
+        if (surface == reference["surface"] or surface in matching or summary["metric"] != reference["metric"]):
+            continue
+        # Skip unrelated history before reading any additional private values.
+        if surface in found and (artifact["payload"].get("semantic_plan") or {}).get("id") != reference.get("plan_id"):
+            continue
+        peer, _ = _evidence(artifact)
+        # A connection-wide definition may resolve "*" to a concrete schema only at execution.
+        # Never pair unrelated definitions with the same local name across schemas.
+        if (peer.get("schema") != reference.get("schema")
+                and (not peer.get("definition_digest")
+                     or peer["definition_digest"] != reference.get("definition_digest"))):
+            continue
+        same_plan = bool(reference["plan_verified"] and peer["plan_verified"]
+                         and peer.get("plan_id") == reference["plan_id"])
+        a, b = _number(reference.get("value")), _number(peer.get("value"))
+        verdict = "unverified"
+        if a is not None and b is not None and peer.get("unit") == reference.get("unit"):
+            verdict = "equal" if a == b else "different"
+        entry = {**_summary(artifact), "value": peer.get("value"), "verdict": verdict,
+                 "same_plan": same_plan, "definition_digest": peer.get("definition_digest"),
+                 "plan_verified": peer["plan_verified"], "source_version": peer["source_version"],
+                 "plan_id": peer.get("plan_id")}
+        found.setdefault(surface, entry)
+        if same_plan:
+            matching[surface] = entry
+            if expected.issubset(matching):
+                break
+    return list(found.values()), list(matching.values())
+
+
 def _evidence(a):
+    from pramanyx.semantic.execution_plan import matches_receipt
     p = a["payload"]
     plan = p.get("semantic_plan") or {}
-    saved = Ledger.default().kv_get("answer_values_" + _owner(), a["id"])
+    saved = Ledger.default().kv_get("answer_values_" + receipt_owner(), a["id"])
     if not saved and not p.get("answer_owner") and plan:
         from pramanyx.db.history import get_chat_answer
         turn = get_chat_answer(a["natural_key"].split(":")[-1])
@@ -184,7 +227,10 @@ def _evidence(a):
             rows = report.get("rows") or []
             if plan.get("sql") and report.get("sql") == plan["sql"] and len(rows) == 1 and isinstance(rows[0], list) and len(rows[0]) == 1:
                 saved = {"groups": {"[]": _cell(rows[0][0])}, "count": 1}
-    return {**_summary(a, saved), "headline": p.get("headline"), "plan_id": plan.get("id"),
+    return {**_summary(a, saved), "plan_verified": matches_receipt(plan, p, a["conn_id"]),
+            "headline": p.get("headline"), "plan_id": plan.get("id"),
+            "definition_digest": plan.get("definition_digest"), "tables": plan.get("tables") or p.get("tables"),
+            "filters": plan.get("filters"), "links": plan.get("links"), "measure": plan.get("measure"),
             "source_version": (saved or {}).get("version"), "snapshot_reason": (saved or {}).get("reason"),
             "sql": p.get("sql"), "count": saved.get("count") if saved else p.get("row_count")}, saved
 
@@ -193,7 +239,7 @@ def saved_metric_sources(connection, schema, wanted, limit=250):
     """Most recent visible, exact statement per approved definition in the review window."""
     ledger, visible = Ledger.default(), visibility()
     found = {}
-    for a in ledger.artifacts_of_kind(list(RECEIPT_KINDS), limit=limit, include_history=True):
+    for a in ledger.artifacts_of_kind(list(RECEIPT_KINDS), conn_id=connection, limit=limit, include_history=True):
         if a.get("conn_id") != connection or not visible(a):
             continue
         plan = a["payload"].get("semantic_plan") or {}
@@ -208,7 +254,7 @@ def saved_metric_sources(connection, schema, wanted, limit=250):
 
 def frozen_source(item):
     from pramanyx.db.metric_snapshot import load
-    return load(_owner(), item["source_version"]) if item.get("source_version") else None
+    return load(receipt_owner(), item["source_version"]) if item.get("source_version") else None
 
 
 def _facts(a):
@@ -238,13 +284,14 @@ def _explanation(before, after):
         return f"A uses {calculation(before)}. B uses {calculation(after)}."
     reasons = []
     for label, fields in (
-        ("data sources", ("Connection", "Dataset", "Tables", "Joins")),
+        ("data sources", ("Connection", "Tables", "Joins")),
+        ("recorded schemas", ("Dataset",)),
         ("metrics", ("Metric", "Unit")),
         ("filters", ("Filters", "Additional filters")),
         ("time periods", ("Start", "End (exclusive)", "As of", "Window", "Period")),
         ("groupings", ("Group by", "Grain")),
         ("metric versions", ("Version", "Dependencies")),
-        ("ontology versions", ("Ontology",)),
+        ("ontology versions" if before["Ontology"] and after["Ontology"] else "ontology metadata", ("Ontology",)),
         ("row limits", ("Row limit",)),
     ):
         if any(before[key] != after[key] for key in fields):
@@ -284,7 +331,7 @@ def compare(left, right):
                 "Connection", "Dataset", "Unit", "SQL dialect", "Tables", "Ontology", "Policy fingerprint"))
             and not any(side[k] for side in (before, after) for k in (
                 "Group by", "Grain", "Joins", "Window", "Dependencies"))):
-        candidate, explanation = replay(_owner(), x, y, [a["payload"]["semantic_plan"], b["payload"]["semantic_plan"]])
+        candidate, explanation = replay(receipt_owner(), x, y, [a["payload"]["semantic_plan"], b["payload"]["semantic_plan"]])
         if candidate:
             left_input, right_input = candidate["inputs"]
             if (left_input["definition"] == right_input["definition"] == "COUNT(*)"
@@ -321,7 +368,7 @@ def compare(left, right):
         if "[]" in l and "[]" in r:
             if x["source_version"] and y["source_version"]:
                 plans = [a["payload"]["semantic_plan"], b["payload"]["semantic_plan"]]
-                attribution_result, note = replay(_owner(), x, y, plans)
+                attribution_result, note = replay(receipt_owner(), x, y, plans)
             elif reason := x["snapshot_reason"] or y["snapshot_reason"]:
                 note = reason
     return {"left": x, "right": y, "changes": changes, "rows": rows, "note": note,

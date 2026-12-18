@@ -3,11 +3,12 @@
 /**
  * The Atlas, by Area — the organisation's map, where the Ontology page opens (2026-11-25, the Atlas-by-Area plan's A4a;
  * `docs/AREA_MAP_PLAN_2026-11-25.md` §3.1, the mockup's first screen). Every Area in view is a bubble, its glyph and its
- * name, sized by how many of the month's answers drew on it; the model's suggested Areas dashed; what sits in no Area
+ * name, sized by how many of the month's answers drew on it; the model's suggested Areas dotted; what sits in no Area
  * and the Areas that hold nothing said apart. The side panel tells the month: the answers, the share that drew on
  * governed knowledge, the share placed in an Area, who answers for the Areas, what is used most — and, on its Review tab,
  * what waits in each Area. A bubble chosen turns the panel into that Area's. One colour, as every tile on the platform.
  */
+import { Popover } from "@radix-ui/themes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { MUTED, ROW } from "@/components/clarity/kit";
@@ -15,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { IconSquare } from "@/components/ui/icon-square";
 import { Segmented } from "@/components/ui/segmented";
+import { AreaCircle } from "@/components/ontology/AreaCircle";
 import { AreaRelationships } from "@/components/ontology/AreaRelationships";
 import { PromotedFindings, WhereItLives } from "@/components/ontology/AtlasKnows";
 import { Loading, ReadFailed } from "@/components/ui/states";
@@ -27,7 +29,7 @@ import { useInspector } from "@/components/shell/Inspector";
 import { ResizeGrip, useKeptWidth } from "@/components/ui/resize-grip";
 import { areaIcon } from "@/lib/areaIcons";
 import {
-  areaTone, bounds, changeWords, fanOf, packBubbles, tint, radiusFor, R_MIN, share, waiting, waitingWords, type Atlas, type AtlasArea, type FanKey,
+  areaTone, bounds, changeWords, fanOf, packBubbles, radiusFor, R_MIN, share, waiting, waitingWords, type Atlas, type AtlasArea, type FanKey,
 } from "@/lib/areaMap";
 import { AREA_CHANGED_EVENT, readAtlas, readDiscoverArea, usageLine, type DiscoverArea, type DiscoverAreaPage } from "@/lib/discover";
 import { countNoun, formatCount } from "@/lib/format";
@@ -58,7 +60,7 @@ function Overview({ atlas, standing, workspaceId }: { atlas: Atlas; standing?: s
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <span data-testid="atlas-answers" style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
             <span className="aug-fs-display" style={{ color: "var(--t1)", fontWeight: 700 }}>{formatCount(f.answers)}</span>
-            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`answers in the last ${f.window_days} days that ran SQL`}</span>
+            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`SQL answers · last ${f.window_days} days`}</span>
           </span>
           {changeWords(f.answers, f.previous, f.window_days) && (
             <span className="aug-fs-xs" style={MUTED}>{changeWords(f.answers, f.previous, f.window_days)}</span>
@@ -66,16 +68,16 @@ function Overview({ atlas, standing, workspaceId }: { atlas: Atlas; standing?: s
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
           <Figure testId="atlas-governed" value={share(f.governed, f.answers)} label="Governed reach"
-            sub={`${f.governed} drew on an approved metric, a published Definition or a trusted query (Definitions counted since ${f.given_since})`} />
+            sub={`${f.governed} used trusted knowledge. Definitions counted since ${f.given_since}`} />
           <Figure testId="atlas-coverage" value={share(f.in_an_area, f.answers)} label="Area coverage"
-            sub={`${f.in_an_area} read a table placed in an Area`} />
+            sub={`${f.in_an_area} used mapped tables`} />
         </div>
       </div>
       <section style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <span className="aug-fs-xs" style={MUTED}>Who answers for it</span>
+        <span className="aug-fs-xs" style={MUTED}>Ownership</span>
         <span className="aug-fs-sm" data-testid="atlas-contacts"
           style={{ color: atlas.contacts.named ? "var(--t1)" : "var(--amb4)" }}>
-          {`${atlas.contacts.named} of ${atlas.contacts.of} Areas name a Business or Technical contact`}
+          {`${atlas.contacts.named} of ${atlas.contacts.of} areas have a named contact`}
         </span>
       </section>
       <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -134,7 +136,8 @@ function Review({ atlas, onPick }: { atlas: Atlas; onPick: (id: string) => void 
   );
 }
 
-export function AreaMap({ connectionId }: {
+export function AreaMap({ connectionId, ask }: {
+  ask?: (question:string,connection:string)=>void;
   /** The connection the page stands on (the bar above): its stores are counted first on the Overview. */
   connectionId?: string | null;
 } = {}) {
@@ -144,6 +147,9 @@ export function AreaMap({ connectionId }: {
   const [picked, setPicked] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [size, setSize] = useState({ w: 900, h: 640 });
+  const frame = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  const [pane, setPane] = useState<"map" | "details" | "open">("map");
   const canvas = useRef<HTMLDivElement>(null);
   // an Area opened (A4b): its page, the kind whose list is open, what was learned in it, the things open on the right
   const [page, setPage] = useState<DiscoverAreaPage | null>(null);
@@ -196,32 +202,36 @@ export function AreaMap({ connectionId }: {
     return () => window.removeEventListener(AREA_CHANGED_EVENT, again);
   }, [load, readPage, picked]);
   useEffect(() => {
+    const root = frame.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [atlas, failed]);
+
+  useEffect(() => {
     const el = canvas.current;
     if (!el || typeof ResizeObserver === "undefined") return undefined;
     const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [atlas]);
+  }, [atlas, failed]);
 
-  const suggested = useMemo(() => {
-    const by = new Map<string, { label: string; where: string[] }>();
-    for (const s of atlas?.suggested ?? []) {
-      const k = s.label.toLowerCase();
-      by.set(k, { label: s.label, where: [...(by.get(k)?.where ?? []), s.connection_name] });
-    }
-    return [...by.values()];
+  const placed = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const { label } of atlas?.suggested ?? []) labels.set(label.trim().toLowerCase(), label.trim());
+    return packBubbles([
+      ...(atlas?.areas ?? []).map((a) => ({ id: a.id, r: radiusFor(a.answers) })),
+      ...Array.from(labels.values(), (name) => ({ id: SUGGESTED + name, r: R_MIN })),
+    ]);
   }, [atlas]);
-  const placed = useMemo(() => packBubbles([
-    ...(atlas?.areas ?? []).map((a) => ({ id: a.id, r: radiusFor(a.answers) })),
-    ...suggested.map((s) => ({ id: SUGGESTED + s.label, r: R_MIN })),
-  ]), [atlas, suggested]);
 
   if (failed) return <ReadFailed what="the Areas" error={failed} onRetry={load} />;
   if (!atlas) return <Loading what="the Areas of the business" />;
 
   const box = bounds(placed);
-  const fit = Math.min((size.w - 2 * PAD) / box.width, (size.h - 2 * PAD - 40) / box.height, 1.3);
-  const scale = Math.max(0.3, fit) * zoom;
+  const fit = Math.min((size.w - PAD) / box.width, (size.h - 2 * PAD - 40) / box.height, 1.3);
+  const scale = Math.max(0, fit) * zoom;
   const at = (p: { x: number; y: number }) => ({
     left: size.w / 2 + (p.x - (box.minX + box.width / 2)) * scale,
     top: (size.h - 40) / 2 + 20 + (p.y - (box.minY + box.height / 2)) * scale,
@@ -233,8 +243,11 @@ export function AreaMap({ connectionId }: {
   const other = atlas.everything_else;
   const fan = chosen && page ? fanOf(page, chosen.learned) : [];
   const conns = chosen ? atlas.connections.filter((c) => chosen.connections.includes(c.id)) : [];
+  const compact = width !== null && width < (open.length ? 1040 : RAIL_MIN + 480);
+  const visible = pane === "open" && !open.length ? "details" : pane;
   const chooseKind = (k: FanKey | null) => {
     setKind(k);
+    if (k) setPane("details");
     if (k === "learned" && chosen && learned === null) {
       readLearnedIn(chosen.id, conns).then(setLearned).catch(() => setLearned("failed"));
     }
@@ -243,6 +256,7 @@ export function AreaMap({ connectionId }: {
   // artefacts … open up in the right panel in the form of tabs"); outside it the Areas keep a panel of their own.
   const openOne = (o: Opened) => {
     if (inShell) { inspector.inspect(subjectOf(o, openedCtx)); return; }
+    setPane("open");
     setOpen((xs) => withOpened(xs, o)); setActive(o.key);
   };
   const closeOne = (key: string) => {
@@ -259,17 +273,42 @@ export function AreaMap({ connectionId }: {
   // the Areas it sits inside, the outermost first — its place in the breadcrumb
   const ancestors: AreaLike[] = [];
   for (let up = parentOf; up && !ancestors.some((a) => a.id === up?.id); up = up.parent ? known.get(up.parent) ?? null : null) ancestors.unshift(up);
+  const stackedFan = size.w < (parentOf ? 620 : 510);
   const siblings = parentOf ? [...known.values()].filter((a) => a.parent === parentOf.id) : [];
   /** A circle clicked: that Area opened, and its tab on the right with what it is (the user: "panels on the right side
    *  with the artefact/circle clicked upon"). */
+  const focused = open.find(o=>o.key===active);
+  const scope = focused?.what==="learned" ? focused.connId : focused?.what==="entity" ? focused.connection.id :
+    focused?.what==="item" ? focused.item.connection_id : chosen?.connections.length===1 ? chosen.connections[0] :
+    connectionId && chosen?.connections.includes(connectionId) ? connectionId : null;
+  const branch = (parent:string, path:string[]): React.ReactNode => [...known.values()]
+    .filter(a=>(a.parent && known.has(a.parent) ? a.parent : "")===parent && !path.includes(a.id))
+    .sort((a,b)=>a.name.localeCompare(b.name)).map(a=>
+      <div key={a.id} style={{paddingLeft:path.length?12:0}}>
+        <Button size="sm" variant="ghost" onClick={()=>openArea(a)}>{a.name}</Button>
+        {branch(a.id,[...path,a.id])}
+      </div>);
   const openArea = (a: AreaLike) => { pick(a.id); openOne(areaOpened(known.get(a.id) ?? a)); };
 
   return (
-    <div data-testid="area-map" style={{ flex: 1, minHeight: 0, display: "flex", flexWrap: "wrap", overflow: "hidden" }}>
+    <div ref={frame} data-testid="area-map" style={{ flex: 1, minHeight: 0, display: "flex", minWidth: 0,
+      flexDirection: compact ? "column" : "row", overflow: "hidden" }}>
+      {compact && (
+        <div style={{ ...ROW, padding: 8, flexWrap: "wrap" }}>
+          <Segmented<"map" | "details" | "open"> label="Ontology panels" value={visible} onChange={setPane}
+            options={[{ value: "map", label: "Map" }, { value: "details", label: "Details" },
+              ...(open.length ? [{ value: "open" as const, label: "Inspector" }] : [])]} />
+          {chosen && <Button size="sm" variant="ghost" onClick={() => { pick(null); setPane("map"); }}>All areas</Button>}
+        </div>
+      )}
       {/* the left panel, as wide as the reader drags it (the user, 2026-11-26: "Keep the left panel also adjustable") */}
-      <div style={{ position: "relative", flex: "0 0 auto", width: railWidth, maxWidth: "100%", maxHeight: "100%", display: "flex" }}>
+      <div style={{ position: "relative", flex: compact ? 1 : "0 0 auto", minHeight: 0,
+        width: compact ? "100%" : railWidth, maxWidth: compact ? "100%" : `max(${RAIL_MIN}px, 100% - 580px)`,
+        maxHeight: "100%", display: !compact || visible === "details" ? "flex" : "none" }}>
       <aside aria-label="The Areas at a glance" style={{ flex: 1, minWidth: 0, maxHeight: "100%", background: "var(--bg-2)",
         padding: "14px 16px 20px", display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", boxSizing: "border-box" }}>
+        {ask && scope && (focused||chosen) && <Button variant="outline" size="sm"
+          onClick={()=>ask("Explain "+(focused?.title||chosen?.name)+" and show the evidence.",scope)}>Ask Coworker</Button>}
         {chosen ? (
           <AreaRail area={chosen} ancestors={ancestors} page={page} pageFailed={pageFailed} onRetry={() => readPage(chosen.id, true)}
             connections={atlas.connections} fan={fan} kind={kind} onKind={chooseKind} learned={learned} onOpen={openOne}
@@ -277,6 +316,7 @@ export function AreaMap({ connectionId }: {
         ) : (
           <RailHead crumbs={[{ label: "Ontology" }]} workspaceId={workspaceId} onOpen={openOne}
             areaNames={Object.fromEntries([...atlas.areas, ...atlas.quiet].map((x) => [x.id, x.name]))}>
+            <details><summary style={{cursor:"pointer"}}>Browse area hierarchy</summary>{branch("",[])}</details>
             <div role="tablist" aria-label="The side panel" style={{ ...ROW, gap: 18 }}>
               {(["overview", "review"] as const).map((t) => (
                 <Button key={t} role="tab" aria-selected={tab === t} variant="ghost" size="xs" onClick={() => setTab(t)}
@@ -289,9 +329,10 @@ export function AreaMap({ connectionId }: {
           </RailHead>
         )}
       </aside>
-      <ResizeGrip edge="right" width={railWidth} min={RAIL_MIN} max={RAIL_MAX} onWidth={keepRailWidth} label="Resize the left panel" />
+      {!compact && <ResizeGrip edge="right" width={railWidth} min={RAIL_MIN} max={RAIL_MAX} onWidth={keepRailWidth} label="Resize the left panel" />}
       </div>
-      <section ref={canvas} aria-label="The Areas of the business" style={{ flex: "999 1 480px", minWidth: 0, minHeight: 520, maxHeight: "100%", position: "relative",
+      <section ref={canvas} aria-label="The Areas of the business" style={{
+        display: !compact || visible === "map" ? "block" : "none", flex: compact ? 1 : "1 0 480px", minWidth: 0, minHeight: 0, maxHeight: "100%", position: "relative",
         overflow: "hidden", backgroundColor: "var(--bg-0)", backgroundImage: "radial-gradient(var(--bg-hover) 1px, transparent 1px)",
         backgroundSize: "18px 18px" }}>
         {chosen && (
@@ -300,60 +341,82 @@ export function AreaMap({ connectionId }: {
               options={[{ value: "holds", label: "What it holds" }, { value: "relationships", label: "Relationships" }]} />
           </div>
         )}
-        {chosen && view === "holds" && (
+        {chosen && view === "holds" && stackedFan && (
+          <div data-testid="atlas-area-fan" style={{ position: "absolute", inset: "54px 0 0", overflowY: "auto" }}>
+            <div style={{ margin: "auto", maxWidth: 320, padding: 16, display: "grid", gap: 10 }}>
+              {parentOf && <Button variant="ghost" onClick={() => openArea(parentOf)}>{parentOf.name}</Button>}
+              <div style={{ position: "relative", height: 152, width: 152, margin: "auto" }}>
+                <AreaCircle area={chosen} disc={{ x: 76, y: 76, r: 72 }} chosen testId="atlas-fan-centre"
+                  onClick={() => openArea(chosen)} />
+              </div>
+              {fan.map((item) => (
+                <Button key={item.key} variant="secondary" data-testid={`atlas-fan-${item.key}`}
+                  aria-pressed={kind === item.key} onClick={() => chooseKind(item.key)}>
+                  <Icon name={item.icon} size={16} />{item.words}
+                </Button>
+              ))}
+              {page?.children?.map((a) => (
+                <Button key={a.id} variant="outline" onClick={() => openArea(a)}>{a.name}</Button>
+              ))}
+              {siblings.length > 1 && <details>
+                <summary>Related areas</summary>
+                {siblings.filter(a => a.id !== chosen.id).map((a) => (
+                  <Button key={a.id} variant="ghost" onClick={() => openArea(a)}>{a.name}</Button>
+                ))}
+              </details>}
+            </div>
+          </div>
+        )}
+        {chosen && view === "holds" && !stackedFan && (
           <AreaFan area={chosen} parent={parentOf} siblings={siblings} fan={fan} subAreas={page?.children ?? []} size={size} zoom={zoom}
             kind={kind} onKind={chooseKind} onPickArea={openArea} />
         )}
         {chosen && view === "relationships" && (
           <div data-testid="atlas-area-relationships" style={{ position: "absolute", inset: 0, paddingTop: 52, overflowY: "auto",
             boxSizing: "border-box" }}>
-            <AreaRelationships area={chosen.id} connections={conns} onOpenEntity={(row, c) => openOne(entityOpened(row, c))} />
+            <AreaRelationships key={chosen.id} area={chosen.id} connections={conns} onOpenEntity={(row, c) => openOne(entityOpened(row, c))} />
           </div>
         )}
         {!chosen && other.total > 0 && (
           <span className="aug-fs-xs" data-testid="atlas-everything-else" style={{ position: "absolute", left: 14, top: 12, zIndex: 2,
             padding: "4px 10px", borderRadius: 12, background: "var(--bg-2)", color: "var(--t2)" }}>
-            {`Everything else · ${formatCount(other.total)} things in no Area${other.answers ? ` · ${formatCount(other.answers)} answers read no placed table` : ""}`}
+            {`Outside areas · ${countNoun(other.total, "item")}${other.answers ? ` · ${countNoun(other.answers, "answer")}` : ""}`}
           </span>
         )}
         {!chosen && placed.map((p) => {
           const area = byId.get(p.id);
-          const sug = p.id.startsWith(SUGGESTED) ? suggested.find((s) => SUGGESTED + s.label === p.id) : null;
-          const d = 2 * p.r * scale;
           const pos = at(p);
           return (
-            <Button key={p.id} variant="ghost" data-testid={area ? `atlas-bubble-${area.id}` : "atlas-bubble-suggested"}
-              aria-pressed={area ? picked === area.id : undefined} disabled={!area}
-              aria-label={area ? `${area.name}: ${area.answers} answers this month, holds ${area.total}` : `${sug?.label}, suggested by the model`}
-              onClick={() => area && (picked === area.id ? pick(null) : openArea(area))}
-              style={{ position: "absolute", left: pos.left - d / 2, top: pos.top - d / 2, width: d, height: d, padding: 4,
-                borderRadius: "50%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3,
-                background: area ? tint(areaTone(area.id), 16) : "transparent", opacity: 1,
-                boxShadow: area ? (picked === area.id ? "0 0 0 2px var(--accent)" : "inset 0 0 0 1px var(--b0)") : "inset 0 0 0 1px var(--b1)",
-                border: area ? "none" : "1px dashed var(--t4)", color: "var(--t1)", whiteSpace: "normal" }}>
-              <IconSquare name={areaIcon(area?.icon)} size={Math.max(18, Math.min(28, d / 5))} tone={area ? areaTone(area.id) : undefined} />
-              <span className="aug-fs-sm" style={{ fontWeight: 600, lineHeight: 1.15, textAlign: "center", padding: "0 6px" }}>
-                {area ? area.name : sug?.label}
-              </span>
-              <span className="aug-fs-xs" style={{ ...MUTED, textAlign: "center", padding: "0 8px", lineHeight: 1.2 }}>
-                {area ? `${countNoun(area.answers, "answer")} · ${countNoun(area.total, "thing")}`
-                  : `Suggested · ${sug?.where.join(", ")}`}
-              </span>
-            </Button>
+            <AreaCircle key={p.id} disc={{ x: pos.left, y: pos.top, r: p.r * scale }}
+              area={area ?? { id: p.id, name: p.id.slice(SUGGESTED.length) }}
+              testId={area ? `atlas-bubble-${area.id}` : "atlas-bubble-suggested"}
+              note={area ? `${countNoun(area.answers, "answer")} this month · ${countNoun(area.total, "item")}` : undefined}
+              onClick={area ? () => openArea(area) : undefined} />
           );
         })}
         {!chosen && atlas.quiet.length > 0 && (
-          <span className="aug-fs-xs" data-testid="atlas-quiet" style={{ position: "absolute", left: 14, bottom: 12, maxWidth: "60%", ...MUTED }}>
-            {`${atlas.quiet.length} hold nothing yet — ${atlas.quiet.map((q) => q.name).join(", ")}`}
-          </span>
+          <Popover.Root>
+            <Popover.Trigger>
+              <Button size="xs" variant="link" data-testid="atlas-quiet"
+                style={{ position: "absolute", left: 20, bottom: 12, color: "var(--t2)" }}>
+                {countNoun(atlas.quiet.length, "empty area")}
+                <Icon name="chevu" size={12} />
+              </Button>
+            </Popover.Trigger>
+            <Popover.Content side="top" align="start" aria-label="Empty areas">
+              <div className="aug-fs-sm" style={{ display: "grid", gap: 6, maxHeight: 260, overflowY: "auto" }}>
+                {atlas.quiet.map((q) => <span key={q.id}>{q.name}</span>)}
+              </div>
+            </Popover.Content>
+          </Popover.Root>
         )}
-        <div role="group" aria-label="Zoom" style={{ position: "absolute", right: 12, bottom: 12, display: "flex", flexDirection: "column", gap: 4 }}>
+        {(!chosen || (view === "holds" && !stackedFan)) && <div role="group" aria-label="Zoom" style={{ position: "absolute", right: 12, bottom: 12, display: "flex", flexDirection: "column", gap: 4 }}>
           <Button size="icon-sm" variant="secondary" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(3, z * 1.25))}><Icon name="plus" size={14} /></Button>
           <Button size="icon-sm" variant="secondary" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.4, z / 1.25))}><Icon name="minus" size={14} /></Button>
           <Button size="icon-sm" variant="secondary" aria-label="Fit the map" onClick={() => setZoom(1)}><Icon name="expand" size={14} /></Button>
-        </div>
+        </div>}
       </section>
-      {open.length > 0 && (
+      {open.length > 0 && (!compact || visible === "open") && (
         <OpenPanel open={open} active={active} onActive={setActive} onClose={closeOne} ctx={openedCtx} />
       )}
     </div>

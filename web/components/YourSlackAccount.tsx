@@ -13,7 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BrandTile } from "@/components/BrandLogos";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, Chip, Empty, MUTED, ONE_LINE, ROW, RULE } from "@/components/clarity/kit";
+import { Card, Empty, MUTED, ONE_LINE, ROW, RULE } from "@/components/clarity/kit";
 import { getMySlack, linkMySlack, unlinkMySlack, type MySlackAccount } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { dayMonth } from "@/lib/monitorSummary";
@@ -70,11 +70,10 @@ export function YourSlackAccount() {
   };
 
   return (
-    <Card label="Your Slack account" testId="your-slack-account"
-      right={<Chip title="Only you see and unlink your own accounts">yours alone</Chip>}>
+    <Card label="Your Slack account" testId="your-slack-account">
       {unread ? <Empty>{unread}</Empty>
         : linked === null ? <Empty>Reading…</Empty>
-        : linked.length === 0 ? <Empty>Not linked. What you ask Pramanyx to send you in Slack has nowhere to go until it is.</Empty>
+        : linked.length === 0 ? <Empty>Link your account to receive Slack messages.</Empty>
         : linked.map((a, i) => (
           <div key={a.external_id} data-testid="your-slack-row"
             style={{ ...(i ? RULE : {}), padding: "9px 2px", display: "grid", gridTemplateColumns: "28px minmax(0, 1fr) auto",
@@ -96,7 +95,7 @@ export function YourSlackAccount() {
         <Input aria-label="Code from the Pramanyx bot" placeholder="ABCD-2345" value={code} autoComplete="one-time-code"
           onChange={(e) => setCode(e.target.value)} style={{ width: 140 }} />
         <Button type="submit" variant="secondary" size="xs" disabled={busy || !code.trim()}>Link</Button>
-        {how && <span className="aug-fs-sm" style={MUTED}>{how}</span>}
+        {how && <details className="aug-fs-sm" style={MUTED}><summary>Get a code</summary>{how}</details>}
       </form>
       {said && <div role="status" className="aug-fs-sm" style={{ padding: "6px 2px 0" }}>{said}</div>}
     </Card>

@@ -346,7 +346,69 @@ def suggest_record_definition_description(req: DescriptionAsk, request: Request 
     return {"description": words}
 
 
+class DefinitionPreview(BaseModel):
+    connection_id: str = Field(min_length=1, max_length=80)
+    term: str = Field(min_length=1, max_length=120)
+    area: str = Field("", max_length=120)
+    text: str = Field(min_length=1, max_length=4000)
+    previous: str = Field("", max_length=200)
+    question: str = Field("", max_length=500)
+
+
+@router.post("/record/definitions/preview")
+def preview_definition(req: DefinitionPreview) -> dict:
+    """Replay the named and lexical selection rules in memory. Never index or publish a proposal."""
+    from copy import copy
+
+    from pramanyx.record.writers import definition_key, definition_term
+    from pramanyx.semantic import connection_kb as kb
+    from pramanyx.semantic.answer_comparison import choices
+
+    if not _visible(req.connection_id):
+        raise HTTPException(404, "No such connection")
+    if not req.term.strip() or not req.text.strip():
+        raise HTTPException(422, "Supply a term and definition.")
+    current = C.latest(definition_key(req.connection_id, req.term, req.area))
+    if (current.id if current else "") != req.previous:
+        raise HTTPException(409, "Definition changed. Reload and review the current wording.")
+    own = kb.load_entries(req.connection_id)
+    before = own + kb.area_entries(req.connection_id, own)
+    entry = next((e for e in own if definition_term(e.title) == definition_term(req.term)
+                  and definition_term(e.area) == definition_term(req.area)), None)
+    if current and not entry:
+        raise HTTPException(409, "The previous definition is unavailable.")
+    proposed = copy(entry) if entry else kb.KnowledgeEntry("preview", req.term.strip(), "", area=req.area,
+                                                            connection_id=req.connection_id)
+    proposed.body = req.text.strip()
+    updated = [proposed if e is entry else e for e in own]
+    if not entry:
+        updated.append(proposed)
+    after = updated + kb.area_entries(req.connection_id, updated)
+
+    def rank(question, entries, target):
+        named = kb._named_in(question, entries)
+        import re
+        tokens = set(re.findall(r"[a-z0-9_]{3,}", question.lower()))
+        lexical = [e for e in kb._lexical_rank(question, entries, kb._TOP_K)
+                   if tokens.intersection(re.findall(r"[a-z0-9_]{3,}", e.render().lower()))]
+        picked = (named + [e for e in lexical if e not in named])[:max(kb._TOP_K, len(named))]
+        return picked.index(target) + 1 if target in picked else None
+
+    page = choices(limit=100, connection=req.connection_id)
+    questions = [a["question"] for a in page["items"]]
+    if req.question and req.question not in questions:
+        questions.insert(0, req.question)
+    rows = []
+    for q in dict.fromkeys(questions):
+        old, new = rank(q, before, entry), rank(q, after, proposed)
+        if old != new or kb._named_in(q, [proposed]) or q == req.question:
+            rows.append({"question": q, "before": old, "after": new})
+    return {"tested": len(set(questions)), "more": page["next"] is not None, "rows": rows,
+            "links": (current.extra.get("links") or []) if current else []}
+
+
 class DraftForRequest(BaseModel):
+    previous: Optional[str] = Field(None, max_length=200)
     connection_id: str = Field(min_length=1, max_length=80)
     term: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=4000)
@@ -368,6 +430,11 @@ def draft_record_definition(req: DraftForRequest, principal=Depends(get_principa
         raise HTTPException(status_code=404, detail="No such connection")
     if (why_not := unknown_area(req.connection_id, req.area)):
         raise HTTPException(status_code=422, detail=why_not)
+    if req.previous is not None:
+        from pramanyx.record.writers import definition_key
+        current = C.latest(definition_key(req.connection_id, req.term, req.area))
+        if (current.id if current else "") != req.previous:
+            raise HTTPException(409, "Definition changed. Refresh the review.")
     person = _who(principal)
     if not person or person == "unidentified":
         raise HTTPException(status_code=422, detail="a definition is drafted for a person — none is named on this request")

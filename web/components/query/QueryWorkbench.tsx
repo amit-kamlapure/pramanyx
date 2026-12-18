@@ -433,6 +433,19 @@ function WorkbenchInner({
   const connTables = useMemo(
     () => allTables.filter(t => !t.connectionId || t.connectionId === connId), [allTables, connId]);
 
+  // The column read can cover fewer schemas than the catalog. Include
+  // qualified names visible on this connection without borrowing another
+  // schema's columns or fetching every table in a warehouse.
+  const editorSchema = useMemo(() => {
+    const result = { ...schema };
+    for (const table of connTables) {
+      if (table.schema && table.name.includes(".") && !Object.hasOwn(result, table.name)) {
+        result[table.name] = [];
+      }
+    }
+    return result;
+  }, [schema, connTables]);
+
   /** SE-7 — the rail's `»`: put `schema.table` in the editor.
    *
    *  Same connection: at the cursor, which is what makes it feel like typing.
@@ -559,7 +572,7 @@ function WorkbenchInner({
   const sharedControls = (
     <>
       {stateChip}
-      {(mode === "visual" || !somethingOpen) && modeControl}
+      {mode === "visual" && modeControl}
       {mode === "visual" && connControl}
       {savedControl}
       {activeSaved && shareControl}
@@ -667,7 +680,7 @@ function WorkbenchInner({
                 pendingOpen={pendingOpen}
                 connId={connId}
                 engine={engine}
-                schema={schema}
+                schema={editorSchema}
                 joins={joins}
                 defaultSchema={defaultSchema || undefined}
                 onInsertReady={fn => { insertAtCursor.current = fn; }}

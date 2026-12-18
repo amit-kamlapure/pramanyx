@@ -1,4 +1,5 @@
 "use client";
+import { ReliabilityCheck } from "./automations/ReliabilityCheck";
 import { ScheduledAnswer, previousReceipt, DeliveryStatus } from "./automations/ScheduledAnswer";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -628,6 +629,7 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
   /** Open this automation's canvas as the panel's full view. */
   onCanvas: () => void;
 }) {
+  const [rehearsal, rehearse] = useState(0);
   const muted = isFuture(a.paused_until);
   // 2026-12-08 — a Post to Slack step naming a bot that does not exist: the chain looks live and its post fails.
   const broken = (a.problems ?? []).length > 0;
@@ -687,6 +689,7 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
             <DropdownMenu.Content align="end" size="2">
               <DropdownMenu.Item onSelect={onEdit}>Edit</DropdownMenu.Item>
               <DropdownMenu.Item onSelect={onRun} disabled={!a.enabled || muted}>Run now</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={()=>rehearse(n=>n+1)}>Check reliability</DropdownMenu.Item>
               <DropdownMenu.Item onSelect={onPause}>{muted ? "Unmute" : "Mute"}</DropdownMenu.Item>
               <DropdownMenu.Separator />
               <DropdownMenu.Item onSelect={onDelete} color="red">Delete</DropdownMenu.Item>
@@ -695,6 +698,7 @@ export function AutomationCard({ a, onToggle, onPause, onRun, onEdit, onDelete, 
         </div>
       </div>
 
+      {rehearsal>0 && <ReliabilityCheck key={[a.id,rehearsal,a.max_retries,a.retry_backoff_seconds].join(":")} id={a.id} close={()=>rehearse(0)} />}
     </div>
   );
 }

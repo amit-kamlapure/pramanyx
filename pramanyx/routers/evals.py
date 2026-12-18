@@ -18,10 +18,13 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from pramanyx.evals import store
+from pramanyx.evals import benchmark_history, controls, production, store
+from pramanyx.evals.enterprise import lab
+from pramanyx.rbac import Permission
+from pramanyx.rbac.deps import gate_permission
 from pramanyx.licensing import Capability, gate
 from pramanyx.security.authz import connection_owner_guard
 
@@ -383,3 +386,74 @@ def get_kinds_run(run_id: str):
     if got is None:
         raise HTTPException(status_code=404, detail="Run not found")
     return got
+
+
+class BenchmarkIn(BaseModel):
+    agent_id: str = ""
+    revision: str = ""
+    cases: list[str] = Field(min_length=1, max_length=20)
+    variants: list[str] = Field(default_factory=list, max_length=6)
+    custom: str = Field(default="", max_length=500)
+    iterations: int = Field(default=1, ge=1, le=3)
+
+
+_BENCHMARK = [gate(Capability.EVAL_SUITE), gate_permission(Permission.ANALYSIS_RUN),
+              gate_permission(Permission.RESOURCE_READ)]
+
+
+@router.get("/evals/production/{conn_id}", dependencies=_BENCHMARK)
+def production_workload(conn_id: str, request: Request, response: Response, agent_id: str = ""):
+    response.headers["Cache-Control"] = "private, no-store"
+    return production.preview(benchmark_history.access(request), conn_id, agent_id)
+
+
+@router.post("/evals/production/{conn_id}", dependencies=_BENCHMARK)
+def replay_production(conn_id: str, body: production.ReplayIn, request: Request):
+    from fastapi.responses import StreamingResponse
+
+    events = production.plan(benchmark_history.access(request), conn_id, body)
+    return StreamingResponse(events, media_type="application/x-ndjson",
+                             headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
+
+
+@router.get("/evals/benchmark/{conn_id}", dependencies=_BENCHMARK)
+def benchmark_questions(conn_id: str, request: Request, response: Response, agent_id: str = ""):
+    """Preview the exact wording and revision before spending any model calls."""
+    from pramanyx.evals.agent_benchmark import MAX_ANSWERS, catalog
+    benchmark_history.access(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    _, cases, agents = catalog(conn_id, agent_id)
+    return {"agents": agents, "cases": [q.info() for q in cases], "limit": MAX_ANSWERS}
+
+
+@router.post("/evals/benchmark/{conn_id}", dependencies=_BENCHMARK)
+def benchmark_agent(conn_id: str, body: BenchmarkIn, request: Request):
+    """Stream bounded, independent attempts without recording a release evaluation."""
+    from fastapi.responses import StreamingResponse
+    from pramanyx.evals.agent_benchmark import plan
+    reader = benchmark_history.access(request)
+    events = benchmark_history.record(reader, plan(conn_id, body))
+    return StreamingResponse(events, media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.get("/evals/benchmark-history", dependencies=_BENCHMARK)
+def benchmark_history_index(request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"reports": benchmark_history.recent(benchmark_history.access(request))}
+
+
+@router.get("/evals/benchmark/{conn_id}/reports/{run_id}", dependencies=_BENCHMARK)
+def benchmark_report(conn_id: str, run_id: str, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return benchmark_history.read(benchmark_history.access(request), conn_id, run_id)
+
+
+@router.get("/evals/benchmark/{conn_id}/reports/{run_id}/export",
+            dependencies=[*_BENCHMARK, gate_permission(Permission.RESOURCE_EXPORT)])
+def export_benchmark_report(conn_id: str, run_id: str, request: Request, response: Response):
+    return benchmark_report(conn_id, run_id, request, response)
+
+
+router.include_router(controls.router, dependencies=_BENCHMARK)
+router.include_router(lab.router, dependencies=_BENCHMARK)
