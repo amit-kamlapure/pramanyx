@@ -376,6 +376,20 @@
    "same_as": ""
   },
   {
+   "name": "compare_metric_answers",
+   "words": "Compare two saved metric answers",
+   "about_to": "Compare two saved metric answers",
+   "which": [],
+   "needs": "read",
+   "allowed": "goes_ahead",
+   "why": "",
+   "places": [
+    "coworker"
+   ],
+   "only_when": "",
+   "same_as": ""
+  },
+  {
    "name": "get_metric",
    "words": "Read the definition of the metric",
    "about_to": "Read the definition of the metric",
@@ -946,6 +960,36 @@
    ],
    "needs": "read",
    "allowed": "goes_ahead",
+   "why": "",
+   "places": [
+    "coworker"
+   ],
+   "only_when": "",
+   "same_as": ""
+  },
+  {
+   "name": "connected_sources",
+   "words": "Checked connected sources",
+   "about_to": "Checked connected sources",
+   "which": [],
+   "needs": "read",
+   "allowed": "goes_ahead",
+   "why": "",
+   "places": [
+    "coworker"
+   ],
+   "only_when": "",
+   "same_as": ""
+  },
+  {
+   "name": "search_connected_source",
+   "words": "Searched a connected source",
+   "about_to": "Search a connected source",
+   "which": [
+    "words"
+   ],
+   "needs": "run",
+   "allowed": "asks_once",
    "why": "",
    "places": [
     "coworker"

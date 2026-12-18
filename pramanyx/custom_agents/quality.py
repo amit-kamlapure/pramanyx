@@ -26,7 +26,7 @@ from typing import Any, Callable, Optional
 
 from pramanyx.custom_agents.context import activate_agent, release_agent
 from pramanyx.custom_agents.models import UserAgent
-from pramanyx.custom_agents.store import list_goldens, record_eval
+from pramanyx.custom_agents.store import list_goldens, record_eval, suite_version
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +165,36 @@ def _written_to_a_place(v: Any) -> bool:
     return isinstance(v, str) and bool(re.fullmatch(r"-?\d+\.0+", v.strip()))
 
 
+def _evaluate_sql(db, label, sql):
+    # Keep normal advisory evaluation on connectors without typed capture.
+    if not callable(getattr(type(db), "execute_typed", None)):
+        return db.execute(label, sql), None
+    return db.execute_typed(label, sql)
+
+
+def _complete_match(ref, got, expected, actual):
+    """Require complete, unmasked typed rows. Never store the raw capture in the report."""
+    from collections import Counter
+    if not expected or not actual or not ref.rows or len(ref.rows) > _COMPARE_ROWS:
+        return False
+    if len(ref.rows) != len(got.rows) or expected.get("types") != actual.get("types"):
+        return False
+    for result, capture in ((ref, expected), (got, actual)):
+        rows = capture.get("rows")
+        if (capture.get("truncated", True) or not rows or len(rows) != len(result.rows)
+                or result.row_count != len(rows) or not capture.get("types")):
+            return False
+        for row in rows:
+            if (len(row) != len(capture["types"]) or any(cell is None for cell in row)):
+                return False
+    try:
+        def bag(rows):
+            return Counter(tuple((type(value), value) for value in row) for row in rows)
+        return bag(expected["rows"]) == bag(actual["rows"])
+    except TypeError:
+        return False  # Nested or unhashable cells cannot certify this release.
+
+
 def results_match(ref_rows: list, gen_rows: list) -> bool:
     """The golden passes when the generated result carries the reference result:
     identical normalized sets, or the reference's values all present per-row in
@@ -282,12 +312,19 @@ def evaluate_agent(agent: UserAgent, db=None,
     before = dict(agent.last_eval) if isinstance(agent.last_eval, dict) else None
     started = time.monotonic()
     result: dict = {"passed": 0, "total": len(goldens), "per_question": [],
+                    "config_rev": agent.config_rev, "suite_version": suite_version(goldens),
                     "at": datetime.now(timezone.utc).isoformat()}
     if not goldens:
         record_eval(agent.id, result)
         return result
 
+    # Only a real run through the production framer and bound connection
+    # can produce release evidence. A score alone is never a release pass.
+    from pramanyx.custom_agents.release_evidence import capture, seal
+    from pramanyx.llm.provider import answered_by
     owns_db = db is None
+    start = capture(agent) if owns_db and generate is None and agent.connection_id else None
+    used_fallback = False
     if owns_db:
         from pramanyx.db.connection import open_connection_for_with_schema
         from pramanyx.db.registry import BUILTIN_ID
@@ -326,12 +363,16 @@ def evaluate_agent(agent: UserAgent, db=None,
             entry = {"golden_id": g["id"], "question": g["question"], "passed": False,
                      "error": ""}
             try:
-                ref = db.execute("__agent_eval_ref__", g["reference_sql"])
+                ref, expected = _evaluate_sql(db, "__agent_eval_ref__", g["reference_sql"])
                 if ref.error:
                     entry["error"] = f"reference failed: {ref.error}"
                     result["per_question"].append(entry)
                     continue
+                prior = answered_by()
                 sql = gen(g["question"], schema)
+                served = answered_by()
+                if served is not None and served is not prior and served[2]:
+                    used_fallback = True
                 if not sql:
                     entry["error"] = "no SQL generated"
                     result["per_question"].append(entry)
@@ -340,11 +381,14 @@ def evaluate_agent(agent: UserAgent, db=None,
                 # read the SQL of is not actionable (receipt 2026-10-03 — "result mismatch
                 # vs reference" with nothing else sent the reader to guess).
                 entry["generated_sql"] = sql
-                got = db.execute("__agent_eval_gen__", sql)
+                got, actual = _evaluate_sql(db, "__agent_eval_gen__", sql)
                 if got.error:
                     entry["error"] = f"generated SQL failed: {got.error}"
                 else:
                     entry["passed"] = results_match(ref.rows, got.rows)
+                    # A permissive evaluation match can accept extra columns, rounding or a partial result.
+                    # A release requires equal cells and multiplicities across all returned rows.
+                    entry["complete_match"] = _complete_match(ref, got, expected, actual)
                     if not entry["passed"]:
                         entry["error"] = "result mismatch vs reference"
                         entry["reference_rows"] = [[str(v) for v in r][:8] for r in (ref.rows or [])[:3]]
@@ -360,6 +404,11 @@ def evaluate_agent(agent: UserAgent, db=None,
         if owns_db:
             db.close()
 
+    if start is not None:
+        evidence = seal(start, capture(agent))
+        if used_fallback:
+            evidence["fallback"] = True
+        result["release_evidence"] = evidence
     result["duration_ms"] = round((time.monotonic() - started) * 1000, 1)
     # AO-6/AO-7d — what changed since the last stamp rides on the result: the goldens that
     # newly fail or newly pass, and the pass count before. That delta is the receipt.

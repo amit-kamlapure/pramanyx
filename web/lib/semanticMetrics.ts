@@ -308,7 +308,7 @@ export function standingChip(p: Placed): { tone: ChipTone; text: string; title: 
   const r = p.row, m = p.stored;
   switch (p.standing) {
     case "measured":
-      return { tone: "up", text: "✓ measured", title: m ? datesSentence(m) : "Approved, with SQL and a date column." };
+      return { tone: "up", text: "Measured", title: m ? datesSentence(m) : "Approved, with SQL and a date column." };
     case "no_date":
       return { tone: "amber", text: "no date column", title: "Approved, but it has no date column — it can't be measured for a period." };
     case "date_unread":

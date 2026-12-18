@@ -1,0 +1,148 @@
+.lab {
+  flex: 1;
+  overflow: auto;
+  min-width: 0;
+  padding: clamp(12px, 2vw, 32px);
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.lab h2,
+.lab h3,
+.lab strong,
+.lab b {
+  color: var(--t1);
+  margin: 0;
+  font-weight: 600;
+}
+.lab h2 {
+  font-size: 20px;
+}
+.lab h3 {
+  font-size: 15px;
+}
+.lab summary {
+  cursor: pointer;
+  padding: 10px 0;
+}
+.lab .good {
+  color: var(--grn4);
+}
+.lab .warn {
+  color: var(--amb4);
+}
+.bar {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: 8px;
+}
+.grow {
+  flex: 1 1 230px;
+}
+.card {
+  padding: 14px 18px;
+  background: var(--bg-1);
+  border: 1px solid var(--b1);
+  border-radius: var(--r3);
+  margin: 10px 0 20px;
+}
+.card progress {
+  width: 100%;
+  accent-color: var(--accent);
+  height: 7px;
+}
+.scores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 12px;
+  border-top: 1px solid var(--b1);
+  padding-top: 14px;
+  margin-top: 16px;
+  font-size: 12px;
+}
+.scores strong {
+  display: block;
+  font-size: 18px;
+}
+.row {
+  border-top: 1px solid var(--b1);
+  color: var(--t1);
+  overflow-wrap: anywhere;
+}
+.row summary:hover {
+  background: var(--bg-hover);
+}
+.row summary span {
+  display: inline-block;
+  min-width: 42px;
+  font-weight: 500;
+}
+.row summary span + span {
+  color: var(--t2);
+  min-width: 190px;
+}
+.trace {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  background: var(--bg-1);
+  padding: 18px;
+  gap: 22px;
+  color: var(--t2);
+}
+.trace code {
+  display: block;
+  white-space: pre-wrap;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.trace p,
+.lab p {
+  margin: 8px 0;
+}
+.lab {
+  container-type: inline-size;
+}
+.evidence {
+  margin-top: 12px;
+}
+.evidence summary {
+  color: var(--accent);
+  font-size: 12px;
+  padding: 4px 0;
+}
+@container (min-width: 820px) {
+  .scores {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+@container (max-width: 819px) {
+  .scores {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.scores span {
+  display: block;
+}
+.controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.replay {
+  border-top: 1px solid var(--b1);
+  margin-top: 12px;
+}
+.replay summary {
+  color: var(--t1);
+  padding-bottom: 0;
+}
+
+.changed {
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--b1);
+  padding-bottom: 8px;
+}

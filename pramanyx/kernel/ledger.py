@@ -567,6 +567,36 @@ def _add_events_indexes(c: sqlite3.Connection) -> None:
 
 
 # Schema evolution (DATA-05). The kernel tables in _SCHEMA are v1; changes are Migration(v>=2).
+def _metric_key(payload):
+    plan = payload.get("semantic_plan") if isinstance(payload, dict) else None
+    name = plan.get("metric") if isinstance(plan, dict) else None
+    return hashlib.sha256(name.encode()).hexdigest() if isinstance(name, str) and name else ""
+
+
+def _add_metric_lookup(conn):
+    """Index retained receipt history without relying on database-specific JSON functions."""
+    add_column_if_missing(conn, "artifacts", "metric_key", "TEXT")
+    after = ""
+    while True:
+        rows = conn.execute(
+            "SELECT id, payload FROM artifacts WHERE id > ? AND kind IN (?, ?) "
+            "AND metric_key IS NULL ORDER BY id LIMIT 128", (after, *RECEIPT_KINDS),
+        ).fetchall()
+        if not rows:
+            break
+        updates = []
+        for art_id, raw in rows:
+            try:
+                key = _metric_key(json.loads(raw))
+            except (TypeError, ValueError):
+                key = ""
+            updates.append((key, art_id))
+        conn.executemany("UPDATE artifacts SET metric_key=? WHERE id=?", updates)
+        after = rows[-1][0]
+    conn.execute("CREATE INDEX IF NOT EXISTS artifacts_metric ON artifacts "
+                 "(org_id, conn_id, metric_key, created_at DESC, id DESC)")
+
+
 _MIGRATIONS = [
     Migration(2, "per-run compute metering (jobs.metrics)",
               lambda c: add_column_if_missing(c, "jobs", "metrics", "TEXT")),
@@ -631,6 +661,7 @@ _MIGRATIONS = [
     #: carries a 13, and `main` has stopped at 12 since 2026-09-19 — next in the file and next to execute.
     Migration(13, "jobs: the authority a job runs on (Track C1)",
               lambda c: add_column_if_missing(c, "jobs", "auth", "TEXT")),
+    Migration(14, "artifacts: index metric receipt history", _add_metric_lookup),
 ]
 
 
@@ -649,7 +680,7 @@ class Ledger:
         # are what sqlite_util.tune applies); PRAMANYX_DB_URL moves this store — and
         # everything riding it, KeyedJsonStore included — onto shared Postgres.
         from pramanyx.db.backend import connect_store
-        self._conn = connect_store(self.path, check_same_thread=False)
+        self._conn = connect_store(self.path, check_same_thread=False, dedicated=True)
         self._lock = getattr(self._conn, "transaction_lock", None) or threading.RLock()
         # Startup integrity probe — the guard the 2026-08-14 corruption post-mortem
         # named and nobody built: every writer on this store is tolerate()-wrapped,
@@ -976,9 +1007,9 @@ class Ledger:
             prev_id, prev_ver = (row[0], row[1]) if row else (None, 0)
             self._conn.execute(
                 "INSERT INTO artifacts (id, kind, natural_key, version, conn_id, canvas_id, "
-                "org_id, payload, created_at, created_by_job) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "org_id, payload, created_at, created_by_job, metric_key) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (art_id, kind, natural_key, prev_ver + 1, conn_id, canvas_id,
-                 oid, json.dumps(payload, default=str), _now(), created_by_job),
+                 oid, json.dumps(payload, default=str), _now(), created_by_job, _metric_key(payload)),
             )
             if prev_id:
                 self._conn.execute(
@@ -998,6 +1029,7 @@ class Ledger:
         if row is None:
             return None
         out = dict(zip([d[0] for d in cur.description], row))
+        out.pop("metric_key", None)
         try:
             out["payload"] = json.loads(out["payload"])
         except Exception:
@@ -1027,6 +1059,25 @@ class Ledger:
             )
             rows = cur.fetchall()
             return [a for a in (self._artifact_row(cur, r) for r in rows) if a]
+
+    def metric_receipts(self, connection: str, metric: str):
+        """Page candidates without holding a lock during visibility and evidence checks."""
+        key = hashlib.sha256(metric.encode()).hexdigest()
+        args = (current_org_id(), connection, key, *RECEIPT_KINDS)
+        query = ("SELECT * FROM artifacts WHERE org_id=? AND conn_id=? "
+                 "AND (metric_key=? OR metric_key IS NULL) AND kind IN (?, ?)")
+        cursor = None
+        while True:
+            where = " AND (created_at < ? OR (created_at = ? AND id < ?))" if cursor else ""
+            with self._lock:
+                cur = self._conn.execute(query + where + " ORDER BY created_at DESC, id DESC LIMIT 64",
+                                         args + (cursor or ()))
+                batch = [self._artifact_row(cur, row) for row in cur.fetchall()]
+            yield from batch
+            if len(batch) < 64:
+                break
+            last = batch[-1]
+            cursor = (last["created_at"], last["created_at"], last["id"])
 
     def artifacts_of_kind(
         self,
@@ -1469,6 +1520,7 @@ class Ledger:
         job_id: Optional[str] = None,
         trace_id: Optional[str] = None,
         since_seq: Optional[int] = None,
+        oldest_page: bool = False,
         org_id: Optional[str] = None,
         limit: int = 200,
         since: Optional[str] = None,
@@ -1503,9 +1555,14 @@ class Ledger:
             q += " AND org_id=?"; args.append(org_id)
         if since_seq is not None:
             q += " AND seq>?"; args.append(since_seq)
-        q += " ORDER BY seq DESC LIMIT ?"; args.append(int(limit))
+        # Tail the next page after a cursor, even if several pages arrived
+        # while disconnected. Keep newest-first order within each page.
+        q += " ORDER BY seq ASC LIMIT ?" if oldest_page else " ORDER BY seq DESC LIMIT ?"
+        args.append(int(limit))
         with self._lock:
             rows = self._conn.execute(q, args).fetchall()
+        if oldest_page:
+            rows.reverse()
         out = []
         for seq, at, k, c, cv, j, p, tid, oid in rows:
             out.append({

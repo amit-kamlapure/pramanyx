@@ -15,6 +15,7 @@ Build pipeline:
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from typing import TYPE_CHECKING, Optional
@@ -35,8 +36,9 @@ from pramanyx.ontology.models import (
     OntologyInterface,
     OntologyMetric,
     OntologyRelationship,
+    snake_name,
 )
-from pramanyx.tools.table_names import bare, leaf, resolve_in
+from pramanyx.tools.table_names import bare, leaf, same_table
 from pramanyx.semantic.glossary import lookup_table
 
 # ── Identifier helpers ────────────────────────────────────────────────────────
@@ -277,6 +279,33 @@ def _extract_default_filters(
 
 # ── Cardinality inference from column profiles ────────────────────────────────
 
+def _profile_table(profiles, name):
+    """Prefer exact spelling. A bare name shared by two schemas is ambiguous."""
+    if name in profiles:
+        return name
+    matches = [t for t in profiles if same_table(t, name, schema_strict=True)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _profile_unique(table, column, tables, columns) -> bool:
+    """A profile hint only. Never transfer the table grain to a different column."""
+    name = _profile_table(tables, table)
+    tp = tables.get(name)
+    if not tp or not tp.row_count or not column:
+        return False
+    if column in (getattr(tp, "grain_columns", None) or []):
+        return False
+    cp = columns.get(f"{name}.{column}")
+    if cp:
+        # Rounded null rates cannot establish a non-null denominator. Exact
+        # non-null uniqueness is checked later by the cardinality probe.
+        if cp.null_rate:
+            return False
+        if cp.distinct_count:
+            return cp.distinct_count == tp.row_count
+    return bool(tp.grain_verified and tp.grain_column == column)
+
+
 def _infer_cardinality(
     from_table: str,
     from_col: str,
@@ -285,40 +314,11 @@ def _infer_cardinality(
     table_profiles: "dict[str, TableProfile]",
     column_profiles: "dict[str, ColumnProfile]",
 ) -> str:
-    """
-    Infer cardinality from distinct counts vs row counts.
-
-    from_table is the FK-holder (e.g. orders),
-    to_table is the PK-target (e.g. customers).
-    Returns one of "1:1", "1:N", "N:1", "N:N".
-    """
-    from_tp = table_profiles.get(from_table)
-    to_tp = table_profiles.get(to_table)
-    from_cp = column_profiles.get(f"{from_table}.{from_col}")
-    to_cp = column_profiles.get(f"{to_table}.{to_col}")
-
-    if not from_tp or not to_tp:
-        return "N:1"  # most common case — assume many-to-one
-
-    from_rows = from_tp.row_count or 1
-    to_rows = to_tp.row_count or 1
-
-    # A side is "1" if its distinct count equals its row count (i.e. the column is unique)
-    from_unique = (
-        from_cp is not None and from_cp.distinct_count >= from_rows * 0.99
-    )
-    to_unique = (
-        to_tp.grain_verified  # verified PK → definitely unique
-        or (to_cp is not None and to_cp.distinct_count >= to_rows * 0.99)
-    )
-
-    if from_unique and to_unique:
-        return "1:1"
-    if to_unique:
-        return "N:1"
-    if from_unique:
-        return "1:N"
-    return "N:N"
+    # The closed vocabulary has no unknown side. Treat it as potentially
+    # repeating until the exact probe fills measured_cardinality.
+    left = _profile_unique(from_table, from_col, table_profiles, column_profiles)
+    right = _profile_unique(to_table, to_col, table_profiles, column_profiles)
+    return ("1" if left else "N") + ":" + ("1" if right else "N")
 
 
 # ── Metric lifting from Metrics Catalog ──────────────────────────────────────
@@ -476,7 +476,7 @@ def _generate_deterministic_actions(
             )
 
         # ── Lookup action (get by primary key) ────────────────────────────────
-        if entity.identity_key:
+        if entity.identity_key and entity.grain_verified:
             pk = entity.identity_key
             action_id = f"get_{slug}_by_id"
             sql = f"SELECT * FROM {table}\nWHERE {pk} = {{{pk}}}"
@@ -865,12 +865,15 @@ def extract_structural_ontology(
         default_filters, exclude_when = _extract_default_filters(table, glossary, schema_name)
 
         has_lifecycle = lifecycle_col is not None
-        entity_type = _infer_entity_type(table, has_lifecycle, bool(tp.grain_verified))
+        composite = getattr(tp, "grain_columns", None) or []
+        identity = "" if composite else tp.grain_column or ""
+        verified = bool(tp.grain_verified and _profile_unique(table, identity, table_profiles, column_profiles))
+        entity_type = _infer_entity_type(table, has_lifecycle, verified)
 
         # Properties — one EntityProperty per column on the source table
         properties = _build_entity_properties(
             table=table,
-            grain_column=tp.grain_column,
+            grain_column=identity if verified else "",
             column_profiles=column_profiles,
             glossary=glossary,
             schema_name=schema_name,
@@ -891,8 +894,8 @@ def extract_structural_ontology(
             display_name=entity_id,
             description=description,
             source_tables=[table],
-            identity_key=tp.grain_column or "",
-            grain_verified=bool(tp.grain_verified),
+            identity_key=identity,
+            grain_verified=verified,
             entity_type=entity_type,
             has_lifecycle=has_lifecycle,
             lifecycle_column=lifecycle_col,
@@ -905,6 +908,9 @@ def extract_structural_ontology(
             properties=properties,
             segments=segments,
         )
+        if composite and entity.backing:
+            # Preserve the tuple for review without creating a single-column lookup.
+            entity.backing.key_columns = list(composite)
         entities[entity_id] = entity
         table_to_entity[table] = entity_id
 
@@ -917,6 +923,9 @@ def extract_structural_ontology(
     relationships: dict[str, OntologyRelationship] = {}
     relationship_index: dict[str, list[str]] = {eid: [] for eid in entities}
 
+    candidates = {}
+    pairs = {}
+    rank = {"inferred": 0, "exact": 1, "declared": 2}
     for join in join_map.get("joins", []):
         t1, c1 = join["t1"], join["c1"]
         t2, c2 = join["t2"], join["c2"]
@@ -927,23 +936,35 @@ def extract_structural_ontology(
         # map can carry schema-qualified names while table_to_entity is keyed by
         # bare names). Canonical resolution lives in tools.table_names so this can
         # never silently skip joins again.
-        from_entity = resolve_in(table_to_entity, t1)
-        to_entity = resolve_in(table_to_entity, t2)
-
-        # Both sides must resolve to a known entity
+        source = _profile_table(table_to_entity, t1)
+        target = _profile_table(table_to_entity, t2)
+        from_entity = table_to_entity.get(source)
+        to_entity = table_to_entity.get(target)
         if not from_entity or not to_entity or from_entity == to_entity:
             continue
+        if (entities[from_entity].source_tables != [source]
+                or entities[to_entity].source_tables != [target]):
+            continue  # normalized names collided, so this edge would bind to a different table
 
+        pair = frozenset((from_entity, to_entity))
+        key = frozenset(((from_entity, c1), (to_entity, c2)))
+        pairs.setdefault(pair, set()).add(key)
+        if key not in candidates or rank[confidence] > rank[candidates[key][-1]]:
+            candidates[key] = (from_entity, to_entity, t1, c1, t2, c2, confidence)
+
+    for from_entity, to_entity, t1, c1, t2, c2, confidence in candidates.values():
         cardinality = _infer_cardinality(t1, c1, t2, c2, table_profiles, column_profiles)
-
         rel_id = f"{from_entity}_RELATES_TO_{to_entity}"
-        # Avoid duplicate pairs
-        if rel_id in relationships:
-            continue
+        names = {}
+        if len(pairs[frozenset((from_entity, to_entity))]) > 1:
+            # Never repoint a pair-only override to an arbitrary role on rebuild.
+            tag = hashlib.sha256(f"{c1}\0{c2}".encode()).hexdigest()[:12]
+            rel_id += "_by_" + tag
+            names = {"api_name": f"{snake_name(from_entity)}_to_{snake_name(to_entity)}_by_{tag}",
+                     "reverse_api_name": f"{snake_name(to_entity)}_to_{snake_name(from_entity)}_by_{tag}"}
 
-        # Is the FK column nullable?
-        fk_cp = column_profiles.get(f"{t1}.{c1}")
-        nullable = (fk_cp.null_rate > 0) if fk_cp else False
+        fk_cp = column_profiles.get(f"{entities[from_entity].source_tables[0]}.{c1}")
+        nullable = bool(fk_cp and fk_cp.null_rate)
 
         verb = _infer_relationship_verb(from_entity, to_entity, c1, cardinality)
 
@@ -960,10 +981,12 @@ def extract_structural_ontology(
             to_col=c2,
             join_confidence=confidence,
             nullable=nullable,
+            **names,
         )
         relationships[rel_id] = rel
-        relationship_index.setdefault(from_entity, []).append(to_entity)
-        relationship_index.setdefault(to_entity, []).append(from_entity)
+        if to_entity not in relationship_index[from_entity]:
+            relationship_index[from_entity].append(to_entity)
+            relationship_index[to_entity].append(from_entity)
 
     # ── Step 3: Lift metrics from Metrics Catalog ─────────────────────────────
     metrics = _lift_metrics(table_to_entity, connection_id)
@@ -1031,7 +1054,7 @@ def apply_join_verifications(graph: "OntologyGraph", verified: list, rejected: l
             rel.value_overlap = ov
             if rel.join_confidence != "declared":
                 rel.join_confidence = "verified"
-        elif k in verified_edges:
+        elif k in verified_edges and rel.join_confidence != "declared":
             # Checked upstream, but the record carried no containment counts. The edge is
             # verified — `value_overlap` stays None, so nothing downstream reports a
             # measurement that was never taken (the graph renders it "verified upstream —
@@ -1042,8 +1065,9 @@ def apply_join_verifications(graph: "OntologyGraph", verified: list, rejected: l
     graph.relationships = survivors
     idx: dict = {eid: [] for eid in graph.entities}
     for rel in survivors.values():
-        idx.setdefault(rel.from_entity, []).append(rel.to_entity)
-        idx.setdefault(rel.to_entity, []).append(rel.from_entity)
+        if rel.to_entity not in idx.setdefault(rel.from_entity, []):
+            idx[rel.from_entity].append(rel.to_entity)
+            idx.setdefault(rel.to_entity, []).append(rel.from_entity)
     graph.relationship_index = idx
     if dropped:
         logger.info("[ontology:%s] dropped %d value-disjoint relationship(s) at build time",

@@ -101,6 +101,17 @@ class SQLiteConnection(Connector):
         types = ["" for _ in columns]
         return columns, rows, types
 
+    def translate(self, sql: str) -> str:
+        # SQLite takes the format first. Reading native strftime() as
+        # DuckDB reverses these arguments and can silently yield NULL.
+        # Keep native statements intact, including date modifiers. The
+        # read-only check, parameter binding and row limits still apply.
+        import re
+
+        if re.search(r"\bstrftime\s*\(\s*'[^']*%", sql, re.I):
+            return sql
+        return super().translate(sql)
+
     def dry_run(self, sql: str) -> tuple[bool, str]:
         """Validate via EXPLAIN — SQLite prepares the statement, so bad table/
         column names are caught without returning rows. The read-only connection

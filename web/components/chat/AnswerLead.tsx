@@ -41,7 +41,7 @@ export function AnswerLead({ text, animate = false }: {
   const { title, cautions, rest } = titleOf(text);
   return (
     <>
-      {title && <BriefHeadline animate={animate && !title.includes("`")}>{titleWords(title)}</BriefHeadline>}
+      {title && <BriefHeadline conversational animate={animate && !title.includes("`")}>{titleWords(title)}</BriefHeadline>}
       {cautions.length > 0 && <CautionLine>{cautions.join(" ")}</CautionLine>}
       {rest && <AnswerProse text={rest} />}
     </>

@@ -28,15 +28,25 @@ export function AnswerSources({ receiptId, connectionId, onOpen }: {
   const [all, setAll] = useState(false);
   useEffect(() => {
     let alive = true;
-    // a table the ontology does not model has no object page to open
-    getTypeMap(connectionId).then(m => { if (alive) setEntities(m.object_types.map(t => t.object_type)); }).catch(() => { /* each then shows its columns */ });
+    setRead(null);
+    setFailed(false);
+    setAll(false);
+    getReceiptSources(receiptId).then(async result => {
+      if (!alive) return;
+      if (result.connection_id && result.connection_id !== connectionId) {
+        setFailed(true);
+        return;
+      }
+      // Resolve each link once. A late ontology response must not change the
+      // destination from a table to an object while someone is selecting it.
+      const map = result.objects.length ? await getTypeMap(connectionId, result.schema_name).catch(() => null) : null;
+      if (alive) {
+        setEntities(map?.object_types.map(t => t.object_type) ?? []);
+        setRead(result);
+      }
+    }).catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
-  }, [connectionId]);
-  useEffect(() => {
-    let alive = true;
-    getReceiptSources(receiptId).then(r => { if (alive) setRead(r); }).catch(() => { if (alive) setFailed(true); });
-    return () => { alive = false; };
-  }, [receiptId]);
+  }, [receiptId, connectionId]);
   useEffect(() => {
     if (connectionId !== "sheets") return;
     let alive = true;
@@ -71,8 +81,8 @@ export function AnswerSources({ receiptId, connectionId, onOpen }: {
 }
 
 /** A table the ontology does not model: what it holds, from the connection's own schema. */
-function TableSource({ connection, name }: { connection: string; name: string }) {
-  const { schema, loading, error } = useRichSchema(connection);
+function TableSource({ connection, name, schemaName }: { connection: string; name: string; schemaName?: string }) {
+  const { schema, loading, error } = useRichSchema(connection, schemaName);
   const bare = (name.split(".").pop() ?? name).toLowerCase();
   const table = schema?.tables.find(t => t.name.toLowerCase() === name.toLowerCase()) ?? schema?.tables.find(t => (t.name.split(".").pop() ?? t.name).toLowerCase() === bare);
   const said = (words: string) => <p className="aug-fs-sm" style={{ margin: 0, padding: 14, color: "var(--t2)" }}>{words}</p>;
@@ -113,7 +123,7 @@ export function SourceBeside({ source, onClose, cover = false }: {
         <Button size="icon-sm" variant="ghost" aria-label="Close" title="Close" data-testid="source-beside-close" onClick={onClose}><Icon name="close" size={15} /></Button>
       </div>
       {source.table
-        ? <TableSource connection={source.table.connection} name={source.table.name} />
+        ? <TableSource connection={source.table.connection} name={source.table.name} schemaName={source.table.schemaName} />
         : <iframe key={source.page} src={source.page} title={source.label} style={{ flex: 1, minHeight: 0, width: "100%", border: 0, background: "var(--bg-1)" }} />}
     </aside>
   );

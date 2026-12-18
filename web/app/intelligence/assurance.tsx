@@ -35,16 +35,18 @@ const number = (v?: string) =>
       ? formatPreciseNumber(Number(v), { maximumSignificantDigits: 17 })
       : v;
 
-export function Protect({ answer }: { answer: Receipt }) {
+export function Protect({ answer, open }: { answer: Receipt; open: (id:string)=>void }) {
   const [message, notify] = useState("");
   const [busy, wait] = useState(false);
   const [added, set] = useState(false);
   const { data } = useRead<Board>(url(answer.connection));
-  if (added || data?.items.some((i) => i.id === answer.id))
+  const protectedItem = data?.items.find(i=>i.id===answer.id || (i.metric===answer.metric && i.schema===answer.schema &&
+    JSON.stringify(i.cut || {})===JSON.stringify(answer.cut || {})));
+  if (added || protectedItem)
     return (
-      <strong className={s.good} role="status">
-        Protected · View in Assurance
-      </strong>
+      <Button variant="outline" onClick={()=>open(protectedItem?.id||answer.id)}>
+        {protectedItem && protectedItem.id !== answer.id ? "View protected baseline" : "Protected · View in Assurance"}
+      </Button>
     );
   return (
     <>
@@ -361,30 +363,30 @@ function Revision({
   );
 }
 
-export function Assurance({ conn, inspect }: { conn: string; inspect: (id: string) => void }) {
+export function Assurance({ conn, inspect, initial, focused }: { focused?: boolean; initial?:string; conn: string; inspect: (id: string) => void }) {
   const [rev, reload] = useState(0);
   const [completed, mark] = useState("");
   const { data, error } = useRead<Board>(url(conn) + "&refresh=" + rev);
-  const [selected, select] = useState("");
+  const [selected, select] = useState(initial || "");
   const [busy, wait] = useState(false);
   const [message, notify] = useState("");
   const items = (data?.items || []).map((i) => ({ ...i, connection: conn }));
-  const item = items.find((i) => i.id === selected) || items[0];
+  const item = items.find((i) => i.id === selected) || (focused ? undefined : items[0]);
   const refresh = () => reload((x) => x + 1);
   const recent = data?.history[0];
   return (
-    <div className={s.split}>
-      <aside className={s.list}>
+    <div className={focused ? s.focused : s.split}>
+      {!focused && <aside className={s.list}>
         <h2>Protected questions · {items.length}</h2>
         {items.map((i) => (
-          <Button key={i.id} variant="ghost" aria-pressed={i.id === item.id} onClick={() => select(i.id)}>
+          <Button key={i.id} variant="ghost" aria-pressed={i.id === item?.id} onClick={() => select(i.id)}>
             {i.question}
             <small>
               {appliedScope(i).join(" · ") || "All rows"} · {number(i.expected)}
             </small>
           </Button>
         ))}
-      </aside>
+      </aside>}
       <div className={s.detail}>
         <div className={s.tools}>
           <h1>Answer assurance</h1>
@@ -416,8 +418,7 @@ export function Assurance({ conn, inspect }: { conn: string; inspect: (id: strin
         {!data && !error && <p>Loading protections…</p>}
         {data && !item && (
           <p>
-            Open a verified answer in Answers and choose Protect answer to keep its encrypted snapshot for
-            release checks.
+            {focused ? "This answer is no longer protected." : "Choose Protect answer on a verified receipt to keep its snapshot for release checks."}
           </p>
         )}
         {item && (

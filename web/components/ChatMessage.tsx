@@ -11,8 +11,9 @@ import { showRunFindings } from "@/lib/evidenceRun";
 import { BriefDetails, BriefDetailBlock } from "@/components/brief/Brief";
 import { CautionLine } from "@/components/chat/AnswerLead";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { ErrorState, Loading } from "@/components/ui/states";
-import { answersDeep, type ChatTurn, type CompiledFrame } from "@/lib/chatTurn";
+import { answersDeep, UNCERTAIN_RESULT, type ChatTurn, type CompiledFrame } from "@/lib/chatTurn";
 import { BACKEND_LABEL } from "@/lib/llmMeta";
 import { validateQuery, annotateTable, proposeLearnedSkill, saveLearnedSkill, getGroundingContext, pinQueryToDashboard, type QueryValidation, type GroundingReceipt } from "@/lib/api";
 import { KeepOnDashboard } from "@/components/dashboards/KeepOnDashboard";
@@ -22,6 +23,8 @@ import {
   ResultFigure, fmt, inferSourceTitle, sortRowsForDisplay,
 } from "@/components/answer/ResultFigure";
 import { AnswerFoot } from "@/components/chat/AnswerFoot";
+import { TeamReadings } from "@/components/chat/TeamReadings";
+import { CanvasChatDock } from "@/components/chat/CanvasChatDock";
 import { AnswerFeedback } from "@/components/AnswerFeedback";
 import { WhyThisNumber } from "@/components/WhyThisNumber";
 import { answerOfTurn, type AnswerEnvelope } from "@/lib/answerEnvelope";
@@ -113,8 +116,9 @@ export interface SourcePanelData {
  *  read no rows. The answer's foot opens it ("1 source", 2026-11-20). */
 export function sourceOf(turn: ChatTurn): SourcePanelData | null {
   if (!turn.columns.length) return null;
-  return { columns: turn.columns, rows: sortRowsForDisplay(turn.columns, turn.rows, turn.sql), sql: turn.sql,
-           title: inferSourceTitle(turn.columns, turn.rows), turn };
+  const team = turn.route?.engine === "team" || answerOfTurn(turn).provenance.path.engine === "team";
+  return { columns: turn.columns, rows: team ? turn.rows : sortRowsForDisplay(turn.columns, turn.rows, turn.sql), sql: turn.sql,
+           title: team ? "Team readings" : inferSourceTitle(turn.columns, turn.rows), turn };
 }
 
 
@@ -644,7 +648,9 @@ function PlaybookRefs({ refs }: { refs: PlaybookRef[] }) {
 // replaced as the next update arrives — and it ends as "Thought process". The steps, the
 // tools the model called, any delegation and the guards that intervened all sit inside it,
 // one click away; none of them is a row of its own, and the wait has no progress box.
-function InlineAgentTrace({ turn, onShowSource }: { turn: ChatTurn; onShowSource?: (data: SourcePanelData) => void }) {
+function InlineAgentTrace({ turn, onShowSource, incomplete }: {
+  turn: ChatTurn; onShowSource?: (data: SourcePanelData) => void; incomplete: boolean;
+}) {
   const harness = useHarness();
   const running = turn.status === "loading";
   const [open, setOpen] = useState(false);
@@ -663,7 +669,7 @@ function InlineAgentTrace({ turn, onShowSource }: { turn: ChatTurn; onShowSource
   // The coworker's words for the work once it is done: how long it took, the steps one click away. No word for thinking.
   // A run that failed did not complete: its time is how long it ran before it stopped (2026-12-10: "Completed in 12m 31s"
   // sat over "Answer failed" on a deep analysis the model provider had refused).
-  const done = harness.on && turn.elapsedMs != null ? `${endedIn(turn)} ${formatElapsed(turn.elapsedMs)}` : harness.on ? "The work" : "Thought process";
+  const done = harness.on && turn.elapsedMs != null && !incomplete ? `${endedIn(turn)} ${formatElapsed(turn.elapsedMs)}` : harness.on ? "The work" : "Thought process";
 
   return (
     <div className="mb-4" role="group" aria-label={harness.on ? "The work" : "Thought process"}>
@@ -1190,6 +1196,50 @@ export interface ChatMessageProps {
   lean?: boolean;
 }
 
+// The SDK also settles an aborted stream or an unpaired question as "done".
+// A route, status or follow-up alone does not constitute an answer.
+function missingReply(turn: ChatTurn, answer: AnswerEnvelope) {
+  if (turn.status !== "done" || turn.overviewReport || turn.deepReport || (turn.report && Object.keys(turn.report).length) ||
+      turn.clarify || turn.escalate || turn.keepGoing || turn.answeredEarly ||
+      turn.stagedProposals.length || turn.sheetRows.length || turn.recheck) return false;
+  const team = turn.route?.engine === "team" || answer.provenance.path.engine === "team";
+  return !answer.headline.trim() && !answer.body.trim() && !answer.parts?.length &&
+    !answer.figures.some(f => f.value.trim()) && !answer.exhibits.length &&
+    !answer.caveats.length && !answer.gaps.trim() && !turn.narrative?.anomalies?.some(Boolean) &&
+    !turn.inspectWarning?.issues.length &&
+    !(team ? turn.rows.length || answer.grid?.rows.length : answer.grid?.columns.length);
+}
+
+function MissingReply({ turn, error }: { turn: ChatTurn; error: string }) {
+  const [copy, setCopy] = useState<"idle" | "copied" | "unavailable">("idle");
+  const guard = turn.guardReceipts.find(g => g.action === "not_answered" || g.action === "withheld the answer");
+  const reason = guard?.detail?.trim() || error?.trim() || turn.error?.trim();
+  // Generic regeneration omits the interactive source routing. Return the
+  // question to the person so a new send goes through the normal composer.
+  return (
+    <Callout tone="amber" role="status" data-testid="missing-reply">
+      <strong>{guard ? "Answer withheld" : "No answer received"}</strong>
+      <div>{reason || (guard ? "No verified answer was returned."
+        : `The request may have been interrupted, so ${UNCERTAIN_RESULT}.`)}</div>
+      {turn.question && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span>{copy === "unavailable" ? "Select the question above and paste it into the composer."
+            : "To try again, send the question from the composer."}</span>
+          <Button type="button" variant="outline" onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(turn.question);
+              setCopy("copied");
+            } catch { setCopy("unavailable"); }
+          }}>
+            <Icon name={copy === "copied" ? "check" : "copy"} />
+            {copy === "copied" ? "Question copied" : "Copy question"}
+          </Button>
+        </div>
+      )}
+    </Callout>
+  );
+}
+
 export function ChatMessage({
   turn,
   connectionId,
@@ -1205,6 +1255,8 @@ export function ChatMessage({
 }: ChatMessageProps) {
   const [collapsed, setCollapsed] = useState(false);
   const unsupportedTools = turn.errorDetail?.reason === "tools_unsupported" || /declares tool calling but returned no tool call/i.test(turn.error || "");
+  const missingKey = turn.errorDetail?.reason === "bad_key" || /missing API key for this backend/i.test(turn.error || "");
+  const setupNeeded = missingKey || unsupportedTools || turn.errorDetail?.recovery === "fix_config";
   const missingModel = /No model configured for the ['"]([^'"]+)['"] role/i.exec(turn.error || "");
   // CA-1 edit-and-resend: the question bubble becomes an editor; sending replaces
   // this user message and truncates the thread from here (the SDK's own branch
@@ -1242,6 +1294,7 @@ export function ChatMessage({
   const answerShown = !!turn.overviewReport || (!deep && (isDone || quickScaffold)) || (deep && isDone);
   const view = turnAnswer(turn, { deep, lean, withheld, connectionId, openSource: harness.openSource, onShowSource,
     onRunFresh, onExploreFact });
+  const incomplete = missingReply(turn, view.answer);
   // Show streaming deep analysis phases even while still loading (not for direct/explore routes)
   const showStreamingBody = deep && turn.status === "loading" && turn.phases.length > 0
     && turn.queryMode !== "direct";
@@ -1259,10 +1312,11 @@ export function ChatMessage({
   return (
     /* No card — content flows directly on the page background */
     <div className="group">
+      <CanvasChatDock />
 
       {/* ── Question (right-aligned bubble) ── */}
       <div className="flex justify-end mb-4">
-        <div className="flex items-start gap-2 max-w-[75%]">
+        <div className="flex items-start gap-2 max-w-full sm:max-w-[75%]">
           {isDone && (
             <Button
               variant="ghost"
@@ -1286,7 +1340,7 @@ export function ChatMessage({
             </Button>
           )}
           {editing ? (
-            <div className="flex flex-col gap-1.5" style={{ minWidth: 280 }}>
+            <div className="flex flex-col gap-1.5" style={{ width: 280, minWidth: 0 }}>
               <Textarea
                 autoFocus
                 rows={2}
@@ -1339,7 +1393,7 @@ export function ChatMessage({
       <PlanList steps={turn.plan} />
 
       {/* ── Inline agent trace (agentic modes) — streams live, collapses when done ── */}
-      {thinkingRow && <InlineAgentTrace turn={turn} onShowSource={onShowSource} />}
+      {thinkingRow && <InlineAgentTrace turn={turn} onShowSource={onShowSource} incomplete={incomplete} />}
 
       {/* ── CI-6a: the converse body's tool trail — which tools the model chose this
              turn; renders nothing on quick/deep turns (no steps) ── */}
@@ -1415,21 +1469,24 @@ export function ChatMessage({
            that predates the typed fields, which degrades to exactly the old red line. */}
       {turn.status === "error" && (
         <ErrorState
-          kind={missingModel || unsupportedTools ? "Model setup needed" : "Answer failed"}
+          kind={missingModel || setupNeeded ? "Model setup needed" : "Answer failed"}
           style={{ margin: "4px 0" }}
-          what={missingModel ? `This question needs a model for the ${missingModel[1]} role.` : unsupportedTools ? "The selected model returned no tool call." : turn.error}
-          means={missingModel ? "Choose a model in Settings, then ask again." : unsupportedTools ? "Enable JSON output for this model if available, or choose a model that supports tool calls." : [
+          what={missingKey ? "The selected provider needs a valid API key." : missingModel ? `This question needs a model for the ${missingModel[1]} role.` : unsupportedTools ? "The selected model returned no tool call." : turn.error}
+          means={missingKey ? undefined : missingModel ? "Choose a model in Settings, then ask again." : unsupportedTools ? "Enable JSON output for this model if available, or choose a model that supports tool calls." : [
             turn.errorDetail?.hint,
             turn.errorDetail?.recovery === "switch_model"
               ? "Switching the model in Settings → Models is the other way through."
-              : turn.errorDetail?.recovery === "fix_config"
-                ? "The fix is in Settings → Models."
-                : null,
+              : null,
           ].filter(Boolean).join(" ") || undefined}
-          doors={missingModel || unsupportedTools ? [{ label: "Open Models", primary: true, onClick: () => {
+          doors={missingModel || setupNeeded ? [{ label: "Open Models", primary: true, onClick: () => {
             const url = new URL(window.location.href);
             url.search = "?tab=settings&layer=models";
             if (connectionId) url.searchParams.set("conn", connectionId);
+            if (url.pathname === "/coworker") {
+              url.pathname = "/";
+              window.location.assign(url.href);
+              return;
+            }
             window.history.pushState(null, "", url);
             window.dispatchEvent(new PopStateEvent("popstate"));
           } }] : turn.errorDetail?.recovery === "raise_budget" && turn.errorDetail.agentId
@@ -1444,7 +1501,7 @@ export function ChatMessage({
       {/* ── Timing. The "Found relevant data" row of table chips that sat here is gone
            at the user's word (2026-09-29): each query in the trace opens its own SQL and
            rows in the right panel, which already says which tables an answer read. ── */}
-      {isDone && deep && !harness.on && turn.elapsedMs != null && (
+      {isDone && !incomplete && deep && !harness.on && turn.elapsedMs != null && (
         <p className="aug-fs-xs text-zinc-500 mb-3">Completed in {formatElapsed(turn.elapsedMs)}</p>
       )}
 
@@ -1456,7 +1513,8 @@ export function ChatMessage({
            mounts as its scaffold during the wait and fills in place; once the stream's envelope comes, the view draws it.
            A report whose structure the envelope does not map (an overview, the phase script)
            is drawn by its own organ in the body's place, and ends as every answer ends. ── */}
-      {!collapsed && answerShown && (
+      {!collapsed && incomplete && <MissingReply turn={turn} error={view.answer.error} />}
+      {!collapsed && answerShown && !incomplete && (
         <AnswerView
           layout="compact"
           answer={view.answer}
@@ -1477,6 +1535,7 @@ export function ChatMessage({
           onward={isDone && !lean ? (
             <TurnOnward turn={turn} connectionId={connectionId} deep={deep} onDeeper={onDeeper} onRegenerate={onRegenerate} />
           ) : undefined}
+          sourceInFooter={!!onShowSource && turn.status !== "error" && turn.columns.length > 0}
           foot={<TurnFoot turn={turn} connectionId={connectionId} onShowSource={onShowSource} />}
           connectionId={connectionId}
           onShowSource={onShowSource}
@@ -1509,14 +1568,15 @@ function turnAnswer(turn: ChatTurn, o: {
 }): TurnAnswerParts {
   const done = turn.status === "done";
   const told = answerOfTurn(turn);
-  // the sources the answer's receipt names, each opened beside the conversation; and, where no source panel opens, its
-  // statement and details where it stands
-  const sources = done && turn.publicReceiptId && o.openSource && o.connectionId
-    ? <AnswerSources receiptId={turn.publicReceiptId} connectionId={o.connectionId} onOpen={o.openSource} /> : null;
+  // The footer opens one result source with its rows, SQL and receipt links.
+  // Keep links inline only on surfaces without that entry point.
+  const inPanel = Boolean(o.onShowSource && turn.columns.length);
+  const sources = done && !inPanel && turn.publicReceiptId && o.openSource && o.connectionId
+    ? <AnswerSources key={turn.publicReceiptId} receiptId={turn.publicReceiptId} connectionId={o.connectionId} onOpen={o.openSource} /> : null;
   const inline = !o.onShowSource && !o.lean && done ? <SqlAndEvidence turn={turn} connectionId={o.connectionId} /> : null;
   // "Why this number" — the signed receipt — is under the source's SQL when the foot opens a source (`SourceFoot`); an
   // answer with a receipt and no source there to open (a deep answer, a surface with no source panel) says it here
-  const why = done && turn.publicReceiptId && !(o.onShowSource && sourceOf(turn))
+  const why = done && turn.publicReceiptId && !inPanel
     ? <div><WhyThisNumber receiptId={turn.publicReceiptId} /></div> : null;
   const how = sources || inline || why ? <>{why}{sources}{inline}</> : undefined;
   const fromCache = turn.fromCache ? <FromCache turn={turn} onRunFresh={o.onRunFresh} /> : undefined;
@@ -1524,6 +1584,12 @@ function turnAnswer(turn: ChatTurn, o: {
   // a report the envelope does not map keeps its own organ; the answer around it is its caveats, path and follow-ups
   const around: AnswerEnvelope = { ...told, headline: "", body: "", grid: null, chart: null, figures: [], exhibits: [] };
 
+  // A team can return different units, sources and ordered operands in one grid.
+  // Explore the verified rows locally without changing the evidence or the headline.
+  if (done && turn.rows.length && (turn.route?.engine === "team" || told.provenance.path.engine === "team")) {
+    return { answer: { ...told, grid: null, chart: null }, how,
+      drawn: <TeamReadings key={turn.id} columns={turn.columns} rows={turn.rows} /> };
+  }
   if (turn.overviewReport) {
     return { answer: around, how,
       drawn: <OverviewReportView report={turn.overviewReport} onShowSource={o.onShowSource} onExploreFact={o.onExploreFact} /> };

@@ -46,6 +46,10 @@ def query_metric(connection_id: str, args: dict, *, schema_scope: Optional[str] 
     from pramanyx.semantic import metric_engine as E
     from pramanyx.semantic.metrics import ambiguous_dataset, approved_dependency, list_metrics
     from pramanyx.semantic.object_query import ObjectQueryRefused
+    from pramanyx.custom_agents.context import current_agent, excluded_measure
+    from pramanyx.metastore import scoped_to_workspace
+    if not scoped_to_workspace([{"connection_id": connection_id}]):
+        return {"refused": "This connection is unavailable in this workspace."}
     name = str(args.get("metric") or "").strip()
     matches = [m for m in list_metrics(connection_id=connection_id, schema_name=schema_scope) if m.name == name]
     if not matches:
@@ -53,6 +57,9 @@ def query_metric(connection_id: str, args: dict, *, schema_scope: Optional[str] 
     if ambiguous_dataset(matches):
         return {"refused": f"Select a dataset for metric {name!r}"}
     m = matches[0]
+    agent = current_agent()
+    if agent and excluded_measure(agent.instructions, m):
+        return {"refused": "This measure is excluded by the selected agent. Do not reconstruct it using SQL."}
     if m.status != "approved":
         return {"refused": f"metric {name!r} is not approved"}
     from pramanyx.semantic.metric_structure import structured
@@ -72,7 +79,7 @@ def query_metric(connection_id: str, args: dict, *, schema_scope: Optional[str] 
         return {"refused": "This dataset needs an ontology to group the metric."}
     resolve = lambda ref: approved_dependency(ref, connection_id, schema_scope)  # noqa: E731
     try:
-        with E.runner(connection_id, schema_scope, graph) as run:
+        with E.runner(connection_id, schema_scope, graph, snapshot={}) as run:
             compiled, columns, rows = run(m, resolve=resolve, by=list(args.get("by") or []), grain=args.get("grain") or None,
                                           start=args.get("start") or None, end=args.get("end") or None,
                                           filters=list(args.get("filters") or []), limit=ROWS_HANDED)

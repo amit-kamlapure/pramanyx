@@ -344,20 +344,26 @@ def _drive_query(words: str) -> str:
     return " and ".join([f"name contains '{w}'" for w in quoted] + ["trashed = false"])
 
 
+def drive_access():
+    """The exact same scope test for discovery and the personal file search."""
+    from pramanyx.integrations.operations import get_operation, missing_scopes
+
+    op = get_operation("drive.files.list")
+    google = [c for c in store.list_connections(_user()) if c.provider == "google" and c.status == "active"]
+    return google, [c for c in google if op is not None and not missing_scopes(op, c.scopes)]
+
+
 @router.get("/integrations/drive/files")
 def search_my_drive(words: str = "", limit: int = 10):
     """Files in the asker's OWN Google Drive whose names hold the words, newest first: name, type, last change and
     link — never contents. Only the asker's own grant is used; with none that can find Drive files, it says how to
     connect one instead of searching anyone else's."""
     from pramanyx.integrations.call import call_operation
-    from pramanyx.integrations.operations import get_operation, missing_scopes
 
     if not (words or "").strip():
         raise HTTPException(422, "Say what to look for: words from the file's name")
-    op = get_operation("drive.files.list")
     me = _user()
-    google = [c for c in store.list_connections(me) if c.provider == "google" and c.status == "active"]
-    usable = [c for c in google if op is not None and not missing_scopes(op, c.scopes)]
+    google, usable = drive_access()
     if not usable:
         why = ("Google is not connected for you: connect Google Drive under Settings ▸ Integrations, then ask again."
                if not google else

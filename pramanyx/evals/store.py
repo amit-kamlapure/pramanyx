@@ -68,6 +68,27 @@ def _connect() -> sqlite3.Connection:
 
 def _ensure_schema(c: sqlite3.Connection) -> None:
     c.executescript("""
+        CREATE TABLE IF NOT EXISTS eval_benchmark_reports (
+            org_id TEXT NOT NULL, workspace_id TEXT NOT NULL, owner_id TEXT NOT NULL,
+            policy TEXT NOT NULL, connection_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+            id TEXT NOT NULL, created_at TEXT NOT NULL, total INTEGER NOT NULL,
+            passed INTEGER NOT NULL, scored INTEGER NOT NULL, evidence TEXT NOT NULL,
+            PRIMARY KEY (org_id, workspace_id, owner_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_eval_benchmark_history
+            ON eval_benchmark_reports(org_id, workspace_id, owner_id, policy, created_at);
+
+        CREATE TABLE IF NOT EXISTS eval_production_schedule (
+            org_id TEXT NOT NULL, workspace_id TEXT NOT NULL, owner_id TEXT NOT NULL,
+            policy TEXT NOT NULL, connection_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+            id TEXT NOT NULL UNIQUE, settings TEXT NOT NULL, enabled INTEGER NOT NULL,
+            due DOUBLE PRECISION NOT NULL, lease TEXT NOT NULL DEFAULT '',
+            claimed DOUBLE PRECISION NOT NULL DEFAULT 0, last_at TEXT NOT NULL DEFAULT '',
+            last_state TEXT NOT NULL DEFAULT '', last_report TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (org_id, workspace_id, owner_id, policy, connection_id, agent_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_eval_production_due ON eval_production_schedule(enabled, due);
+
         CREATE TABLE IF NOT EXISTS trace_baselines (
             org_id TEXT NOT NULL, workspace_id TEXT NOT NULL, owner_id TEXT NOT NULL,
             id TEXT NOT NULL, name_key TEXT NOT NULL, version INTEGER NOT NULL,

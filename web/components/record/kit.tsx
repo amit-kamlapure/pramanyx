@@ -142,9 +142,22 @@ export function BackHeader({ from, onBack, title, chips, actions }: {
 }
 
 /** A numbered part of a page's hierarchy: its label, what it counts, its one action, its body. */
-export function Section({ label, meta, action, children, id }: {
+export function Section({ label, meta, action, children, id, collapsible }: {
+  collapsible?: boolean;
   label: string; meta?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; id?: string;
 }) {
+  if (collapsible) {
+    return (
+      <details className="aug-section" id={id}>
+        <summary className="aug-section-title" style={{ cursor: "pointer", paddingBlock: 10 }}>
+          {label}
+          {meta != null && <span className="aug-fs-sm" style={{ color: "var(--t3)", marginLeft: 12 }}>{meta}</span>}
+        </summary>
+        {action && <div style={{ marginBottom: 8 }}>{action}</div>}
+        {children}
+      </details>
+    );
+  }
   return (
     <section className="aug-section" id={id} aria-label={label}>
       <div className="aug-section-head">

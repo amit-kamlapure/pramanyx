@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -66,7 +67,7 @@ class LaneConfig:
     def pragmas(self) -> list:
         """The SET statements that apply this envelope to a fresh DuckDB connection."""
         out: list = []
-        if self.memory_limit:
+        if self.memory_limit and re.fullmatch(r"\d+(?:\.\d+)?\s*[KMGT]I?B", self.memory_limit, re.I):
             out.append(f"SET memory_limit='{self.memory_limit}'")
         if self.threads > 0:
             out.append(f"SET threads={self.threads}")
@@ -150,11 +151,13 @@ def _config_for_workspace(workspace_id: str) -> LaneConfig:
 
 
 def lane_for_workspace(workspace_id: Optional[str]) -> WorkspaceLane:
-    key = workspace_id or _GLOBAL
+    from pramanyx.org.context import current_org_id
+    name = workspace_id or _GLOBAL
+    key = (current_org_id(), name)
     with _lanes_lock:
         lane = _lanes.get(key)
         if lane is None:
-            lane = WorkspaceLane(key, _config_for_workspace(key))
+            lane = WorkspaceLane(name, _config_for_workspace(name))
             _lanes[key] = lane
         return lane
 
@@ -166,7 +169,7 @@ def lane_for_connection(conn_id: str) -> WorkspaceLane:
     try:
         from pramanyx.workspace.store import workspace_for_connection
         ws = workspace_for_connection(conn_id)
-        ws_id = getattr(ws, "id", "") if ws else ""
+        ws_id = ws if isinstance(ws, str) else getattr(ws, "id", "")
     except Exception as exc:  # noqa: BLE001 — fail-open to the global lane
         logger.debug("lane_for_connection(%s) fell back to global: %s", conn_id, exc)
     return lane_for_workspace(ws_id)

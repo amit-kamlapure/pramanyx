@@ -31,7 +31,23 @@ from pramanyx.automations.store import (
 from pramanyx.security.authz import connection_owner_guard
 
 #: DATA-06 — every connection a door of this router names belongs to the caller's org (identity on).
-router = APIRouter(tags=["automations"], dependencies=[Depends(connection_owner_guard)])
+def _schedule_access(request: Request):
+    """A stored schedule names its connection indirectly, via its ID."""
+    from pramanyx.metastore import scoped_to_workspace
+    from pramanyx.security.authz import check_owner, get_principal
+    identifier = request.path_params.get("automation_id")
+    if not identifier:
+        return
+    schedule = get_automation(identifier)
+    if schedule is None:
+        return  # Preserve each route's own handling of missing and historical records.
+    if not scoped_to_workspace([schedule], key="conn_id"):
+        raise HTTPException(404, "No such automation in this workspace.")
+    if schedule.conn_id:
+        check_owner("connection", schedule.conn_id, get_principal(request))
+
+
+router = APIRouter(tags=["automations"], dependencies=[Depends(connection_owner_guard), Depends(_schedule_access)])
 
 
 # ── Request bodies ─────────────────────────────────────────────────────────────
@@ -305,8 +321,9 @@ def all_runs(conn_id: Optional[str] = None, limit: int = 100):
     (`get_runs`) always supported this; only the per-automation route existed.
     Declared before `/automations/{automation_id}` so "runs" is never read as
     an id."""
-    return {"runs": [r.model_dump()
-                     for r in get_runs(conn_id=conn_id, limit=min(int(limit), 500))]}
+    from pramanyx.metastore import scoped_to_workspace
+    runs = get_runs(conn_id=conn_id, limit=min(int(limit), 500))
+    return {"runs": [r.model_dump() for r in scoped_to_workspace(runs, key="conn_id")]}
 
 
 # ── TC-3 · versions, and a run's version and trigger ───────────────────────────
@@ -318,7 +335,8 @@ def _owned_run(run_id: str, request: Request):
     """The run, or 404; and 403 when its connection is another organisation's."""
     from pramanyx.security.authz import check_owner, get_principal
     run = get_run(run_id)
-    if run is None:
+    from pramanyx.metastore import scoped_to_workspace
+    if run is None or not scoped_to_workspace([run], key="conn_id"):
         raise HTTPException(status_code=404, detail="no such run")
     if run.conn_id:
         check_owner("connection", run.conn_id, get_principal(request))
@@ -970,6 +988,19 @@ def _dry_run_payload(automation: Automation, until: Optional[str] = None) -> dic
             "until": until or ""}
 
 
+@router.post("/automations/{automation_id}/rehearse")
+def rehearse_schedule(automation_id: str):
+    """Exercise retry and exclusion policies against a private sink, even before enabling a schedule."""
+    from pramanyx.automations.engine import rehearse_reliability
+    automation = get_automation(automation_id)
+    if not automation:
+        raise HTTPException(404, "No such automation.")
+    try:
+        return rehearse_reliability(automation)
+    except OSError as exc:
+        raise HTTPException(503, "Schedule locks are unavailable.") from exc
+
+
 @router.post("/automations/{automation_id}/dry-run")
 def dry_run_stored(automation_id: str, until: Optional[str] = None):
     """B2 — walk a STORED automation without dispatching anything.
@@ -1077,7 +1108,8 @@ def graph(automation_id: str, run: str = ""):
 
 @router.get("/automations/{automation_id}/runs")
 def runs(automation_id: str, limit: int = 50):
-    rows = get_runs(automation_id=automation_id, limit=limit)
+    from pramanyx.metastore import scoped_to_workspace
+    rows = scoped_to_workspace(get_runs(automation_id=automation_id, limit=limit), key="conn_id")
     # TC-3 — each run names the version it ran under (null when it kept none: a run from before
     # versions were kept, or one whose version could not be kept — its own route says which).
     from pramanyx.automations.store import get_run_stamps

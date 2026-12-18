@@ -56,23 +56,24 @@ describe("an answer's foot", () => {
   });
 });
 
-describe("which model answered, and which dates it read (2026-12-08 audit: no answer named its model)", () => {
+describe("provider-neutral provenance", () => {
   const envelope = (provenance: Record<string, unknown>) => readEnvelope({ headline: "Shipped led.", provenance });
   const PERIOD = { said: "Dates used: 1 November 2026 to 30 November 2026 — counted from today, 9 December 2026, on the Asia/Calcutta clock." };
 
-  it("names the model under the answer, and the dates its period was read as", () => {
+  it("keeps the date window without provider or model branding", () => {
     const turn = { ...TURN, envelope: envelope({ answered_by: { id: "main-model", said: "Answered by main-model." }, period: PERIOD }) } as unknown as ChatTurn;
     render(<AnswerFoot turn={turn} onSource={vi.fn()} />);
-    expect(screen.getByTestId("answer-model")).toHaveTextContent("Answered by main-model.");
-    expect(screen.getByTestId("answer-model").className).not.toContain("amber");
+    expect(screen.queryByTestId("answer-model")).not.toBeInTheDocument();
+    expect(screen.getByTestId("answer-foot")).not.toHaveTextContent("main-model");
     expect(screen.getByTestId("answer-period")).toHaveTextContent("Dates used: 1 November 2026 to 30 November 2026");
   });
 
-  it("names a fallback as the fallback, with the model that did not respond, marked", () => {
+  it("warns about fallback without naming either model", () => {
     const said = "Answered by nemotron — the fallback; gpt-main did not respond.";
     const turn = { ...TURN, envelope: envelope({ answered_by: { id: "nemotron", fallback: true, said } }) } as unknown as ChatTurn;
     render(<AnswerFoot turn={turn} onSource={vi.fn()} />);
-    expect(screen.getByTestId("answer-model")).toHaveTextContent(said);
+    expect(screen.getByTestId("answer-model")).toHaveTextContent("A fallback model answered.");
+    expect(screen.getByTestId("answer-foot")).not.toHaveTextContent(/nemotron|gpt-main/);
     expect(screen.getByTestId("answer-model").className).toContain("amber");
     expect(screen.queryByTestId("answer-period")).not.toBeInTheDocument();
   });

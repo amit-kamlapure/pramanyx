@@ -30,6 +30,8 @@ import { ChatMessage } from "@/components/ChatMessage";
 import type { ChatMessageProps } from "@/components/ChatMessage";
 import type { PramanyxUIMessage } from "@/lib/chatTurn";
 import { PROJECTED_PARTS } from "@/lib/chatTurn";
+import { lookupOf } from "@/lib/useKnowledgeLookup";
+import { KnowledgeReply } from "@/components/discover/KnowledgeReply";
 
 /** A titled block of monospace payload — the honest default for an unclaimed part. */
 function DataBlock({ label, value }: { label: string; value: unknown }) {
@@ -57,6 +59,8 @@ export interface PartsMessageProps extends ChatMessageProps {
 }
 
 export function PartsMessage({ message, ...chatMessageProps }: PartsMessageProps) {
+  const lookup = lookupOf(message);
+  if (lookup) return <KnowledgeReply key={lookup.request.id} {...lookup} />;
   return (
     <>
       <ChatMessage {...chatMessageProps} />

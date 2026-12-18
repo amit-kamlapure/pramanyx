@@ -107,7 +107,14 @@ _AGG_ASK = re.compile(r"\b(total|sum|average|avg|mean|count|number of|how many|s
 _DIM_TAIL = r"(?=[?.,;]|\s+(?:for|in|on|over|during|since|where|with|ranked|sorted|ordered|from)\b|$)"
 # "in each order status", "for every region": a grouping, not a row each (theLook, 2026-11-27: "How many orders are
 # there in each order status?" was answered with a row per order, and the check stood down on its "each")
+# A sorting instruction is not a second grouping dimension. Preserve match
+# offsets so the result guard can still inspect words outside the phrase.
+_SORT_BY = re.compile(r"\b(?:sort|(?<!per )order|rank)(?:ed|ing)?\s+by\b", re.I)
 _PLAIN_BY = re.compile(r"\bby\s+([a-z][a-z _]*?)" + _DIM_TAIL, re.I)
+
+
+def _breakdown(q: str):
+    return _PLAIN_BY.search(_SORT_BY.sub(lambda m: " " * len(m[0]), q))
 _EACH_BY = re.compile(r"\b(?:in|for|across|within)\s+(?:each|every)\s+([a-z][a-z _]*?)" + _DIM_TAIL, re.I)
 _PER_ROW_ASK = re.compile(r"\b(per|each|every|individual)\b", re.I)
 _GROUPING_EACH = re.compile(r"\b(?:in|for|across|within)\s+(?:each|every)\b", re.I)
@@ -120,7 +127,7 @@ class _ByPhrase:
 
     @staticmethod
     def search(q: str):
-        return _PLAIN_BY.search(q) or _EACH_BY.search(q)
+        return _breakdown(q) or _EACH_BY.search(q)
 
 
 _BY_PHRASE = _ByPhrase
@@ -129,7 +136,7 @@ _BY_PHRASE = _ByPhrase
 def _asks_per_row(q: str) -> bool:
     """Whether the question asks for a row each ("per order", "each order's", "individual") — an "in each status" that is
     the question's only breakdown is not one."""
-    if _PLAIN_BY.search(q):
+    if _breakdown(q):
         return bool(_PER_ROW_ASK.search(q))
     return bool(_PER_ROW_ASK.search(_GROUPING_EACH.sub(" ", q)))
 _GROUP_BY = re.compile(r"\bgroup\s+by\s+(.+?)(?=\border\s+by\b|\bhaving\b|\blimit\b|\bqualify\b|\)|;|$)", re.I | re.S)
@@ -297,6 +304,26 @@ _TIME_COL = re.compile(r"(date|day|week|month|quarter|year|time|period)", re.I)
 
 def _tokens(name: str) -> set[str]:
     return {t.rstrip("s") for t in re.split(r"[^a-z0-9]+", (name or "").lower()) if len(t) >= 3}
+
+
+def extra_group_key(question: str, paths: Sequence[str]) -> Optional[str]:
+    """Catch an unrequested record ID before an aggregate becomes a detail list."""
+    if len(paths) < 2 or not _AGG_ASK.search(question) or _asks_per_row(question):
+        return None
+    by = _BY_PHRASE.search(question)
+    if not by or re.search(r"\band\b", by.group(1), re.I):
+        return None
+    head = by.group(1).strip().split()[-1].rstrip("sS").lower()
+    if not any(head in _tokens(p.rsplit(".", 1)[-1]) for p in paths):
+        return None
+    for path in paths:
+        field = path.rsplit(".", 1)[-1].lower()
+        if _KEY_COL.fullmatch(field) and not re.search(
+            r"\b" + re.escape(field).replace("_", r"[ _]") + r"\b", question, re.I
+        ):
+            return (f"Group by {by.group(1).strip()} only. Adding {path} returns a separate "
+                    "row for each record. Sorting must not change the grouping.")
+    return None
 
 
 def _is_number(value) -> bool:

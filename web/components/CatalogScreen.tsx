@@ -212,7 +212,7 @@ export function CatalogScreen({ connections, selectedConn, onSelect, onDeleteCon
     inFlight.current.add(connId);
     getDatasets(connId)
       .then(v => setDatasets(prev => ({ ...prev, [connId]: v })))
-      .catch(err => { console.error("[CatalogScreen] datasets read failed:", err); setDatasets(prev => ({ ...prev, [connId]: null })); })
+      .catch(() => { setDatasets(prev => ({ ...prev, [connId]: null })); })
       .finally(() => inFlight.current.delete(connId));
   };
   const loadDatasetsOnce = (connId: string) => {

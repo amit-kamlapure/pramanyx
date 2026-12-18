@@ -27,6 +27,7 @@ from __future__ import annotations
 from typing import Iterable, Optional
 
 from pramanyx.ontology.models import OntologyGraph
+from pramanyx.tools.table_names import same_table
 
 
 def _bare(table: str) -> str:
@@ -50,7 +51,7 @@ def _bare(table: str) -> str:
 #: edges outrank exact ones, so the cap sheds the weakest lines first.
 _MAX_RELATIONSHIP_LINES = 40
 
-_CONFIDENCE_ORDER = {"verified": 0, "exact": 1}
+_CONFIDENCE_ORDER = {"declared": 0, "verified": 1, "exact": 2}
 
 
 def _unambiguous_tables(table_cols: dict[str, list[str]]) -> dict[str, str]:
@@ -70,7 +71,7 @@ def render_relationship_block(
     """An ENTITY RELATIONSHIPS block for the SQL prompt, or "" when the graph
     holds nothing trustworthy for this schema.
 
-    Verified/exact-gated: only relationships whose join key was probed against
+    Include catalog declarations and relationships whose join key was probed against
     the live data (``join_confidence='verified'``) or matched on a real key
     suffix (``'exact'``) are rendered — a name-inferred edge adds nothing over
     the JOIN HINTS heuristics and is left out.
@@ -96,13 +97,20 @@ def render_relationship_block(
 
     entries: list[tuple[int, str]] = []
     any_nullable = False
+    roles = {}
+    for rel in graph.relationships.values():
+        if not rel.via and rel.traversal == "join" and rel.value_overlap != 0:
+            pair = frozenset((rel.from_entity, rel.to_entity))
+            roles.setdefault(pair, set()).add(frozenset(((rel.from_entity, rel.from_col),
+                                                        (rel.to_entity, rel.to_col))))
     for rel in graph.relationships.values():
         rank = _CONFIDENCE_ORDER.get(rel.join_confidence)
-        if rank is None:
+        if rank is None or rel.value_overlap == 0 or rel.traversal != "join":
             continue
         ft = resolve.get(_bare(rel.from_table))
         tt = resolve.get(_bare(rel.to_table))
-        if not ft or not tt:
+        if (not ft or not tt or not same_table(ft, rel.from_table, schema_strict=True)
+                or not same_table(tt, rel.to_table, schema_strict=True)):
             continue
         if (rel.from_col.lower() not in cols_of[ft]
                 or rel.to_col.lower() not in cols_of[tt]):
@@ -116,6 +124,10 @@ def render_relationship_block(
         phrase = ""
         if rel.verb and rel.verb != "RELATES_TO":
             phrase = f" — {rel.from_entity} {rel.verb} {rel.to_entity}"
+        if not rel.measured_cardinality:
+            phrase += " (cardinality unmeasured)"
+        if not rel.via and len(roles[frozenset((rel.from_entity, rel.to_entity))]) > 1:
+            phrase += " (multiple key pairs, confirm the intended role)"
         # Arc NV-2 — an N:N the builder declared THROUGH a junction: both hops are in `join_sql`, and the line says
         # so, because `a.pk → b.pk` alone would read as a direct join that does not exist.
         via = f" via {rel.via} ({rel.join_sql})" if rel.via else ""
@@ -134,16 +146,14 @@ def render_relationship_block(
     entries = [e for e in entries
                if not (e[1].split(" [", 1)[0] in _seen_joins or _seen_joins.add(e[1].split(" [", 1)[0]))]
     lines = [
-        "ENTITY RELATIONSHIPS (the verified entity graph for this schema — "
-        "prefer these join paths over name-matched guesses):"
+        "ENTITY RELATIONSHIPS (key overlap alone cannot establish row coverage, grain or business meaning)"
     ]
     lines += [line for _, line in entries[:_MAX_RELATIONSHIP_LINES]]
     lines.append(
-        "CARDINALITY: the label reads left→right — 'a.x → b.y [N:1]' means many "
-        "a-rows per b-row. Joining toward the '1' side never adds rows; pulling "
-        "the 'N' side into a query grained on the '1' side multiplies rows and "
-        "inflates SUM/AVG/COUNT — pre-aggregate the N side in a subquery first, "
-        "or use COUNT(DISTINCT)."
+        "CARDINALITY reads left to right. N:1 means many source rows per target row. "
+        "Check unmeasured keys for duplicates. Joining toward N can multiply source rows. "
+        "Pre-aggregate the target at the join key or use EXISTS for membership. "
+        "Ask which role is intended when multiple key pairs fit."
     )
     if any_nullable:
         lines.append(

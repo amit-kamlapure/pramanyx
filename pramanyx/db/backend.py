@@ -382,6 +382,7 @@ def connect_store(
     *,
     row_factory: bool = False,
     check_same_thread: bool = True,
+    dedicated: bool = False,
 ):
     """A connection to one platform store — the drop-in for ``tune(sqlite3.connect(…))``.
 
@@ -418,6 +419,10 @@ def connect_store(
     if default is None:
         default = default_for_path(path)
     schema = _schema_name(path, default)
+    # A long-lived owner must never borrow a thread-local socket. The pool
+    # may roll it back on reuse or close it during TTL and capacity eviction.
+    if dedicated:
+        return PgConnection(os.environ[DB_URL_ENV], schema=schema, dict_rows=row_factory)
     # One connection per (schema, dict_rows) per THREAD, reused. Opening one costs a
     # handshake to the database plus CREATE SCHEMA + SET search_path + commit, and
     # requests make several — measured at 10.9s for /catalog/tree in production with
@@ -728,6 +733,9 @@ class PgConnection:
         with self._pg.cursor() as cur:
             # Identifier built from a sanitized stem + hex hash — not user input —
             # but quote it anyway so nothing depends on that remaining true.
+            # Concurrent first connections can race on pg_namespace even with
+            # IF NOT EXISTS. Serialize only this short bootstrap transaction.
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("schema:" + schema,))
             cur.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
             cur.execute(f'SET search_path TO "{schema}"')
         self._pg.commit()

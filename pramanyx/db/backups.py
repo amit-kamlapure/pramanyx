@@ -124,6 +124,7 @@ _SV1_RX = re.compile(r"^(?P<store>.+)\.\d{4}-\d{2}-\d{2}\.v(?P<old>\d+)-before-v
 #: Entries at the top of the state directory that are never copied. The reasons are written for the person reading a
 #: manifest or `pramanyx backups`, so they say what the thing is, not where in the code it lives.
 _NOT_COPIED_TOP: dict[str, str] = {
+    "recovery": "encrypted copies of existing backups",
     "checkpoints.db": "resume points for runs in flight; a run restored to an old point would resume into a state that "
                       "has moved on (decided 2026-10-27)",
     BACKUP_DIR: "the backups themselves",
@@ -755,16 +756,17 @@ def _record(root: Path, out: TakeOutcome, started: float, at: datetime) -> None:
 
 
 def take(*, label: Optional[str] = None, reason: str = "hourly", force: bool = False, root: Optional[Path] = None,
-         now: Optional[datetime] = None, do_prune: bool = True) -> TakeOutcome:
+         now: Optional[datetime] = None, do_prune: bool = True, reuse_previous: bool = True) -> TakeOutcome:
     """Take a backup of the state directory, if anything changed since the last one (``force`` takes it anyway),
-    then prune. Never raises: every outcome is a ``TakeOutcome``, and the ones that checked something are recorded."""
+    then prune. Set ``reuse_previous=False`` to copy every source afresh after suspected backup damage.
+    Never raises: every outcome is a ``TakeOutcome``, and the ones that checked something are recorded."""
     if not _LOCK.acquire(blocking=False):
         return TakeOutcome("busy", "a backup is already being taken in this process")
     started = time.monotonic()
     root = root or _root()
     at = now or _now()
     try:
-        out = _take_locked(root, at, label=label, reason=reason, force=force)
+        out = _take_locked(root, at, label=label, reason=reason, force=force, reuse_previous=reuse_previous)
         # After every backup written — an incomplete one too: a store failing every hour must not pile them up.
         if do_prune and out.folder is not None:
             try:
@@ -780,13 +782,14 @@ def take(*, label: Optional[str] = None, reason: str = "hourly", force: bool = F
     return out
 
 
-def _take_locked(root: Path, at: datetime, *, label: Optional[str], reason: str, force: bool) -> TakeOutcome:
+def _take_locked(root: Path, at: datetime, *, label: Optional[str], reason: str, force: bool,
+                 reuse_previous: bool = True) -> TakeOutcome:
     if not root.is_dir():
         return TakeOutcome("failed", f"there is no state folder at {root}")
     bdir = backups_dir(root)
     sources, not_copied = scan(root)
     not_copied += _elsewhere(root)
-    finished = list_backups(root)
+    finished = list_backups(root) if reuse_previous else []
     prev = finished[0] if finished else None
     prev_sources: dict = {}
     if prev is not None:
@@ -866,9 +869,17 @@ def run_scheduled(now: Optional[datetime] = None) -> TakeOutcome:
         last_at = datetime.fromisoformat(str((last or {}).get("at")))
     except ValueError:
         last_at = None
-    if last_at is not None and now - last_at < NOT_DUE_WITHIN:
-        return TakeOutcome("not_due")
-    return take(reason="hourly", now=now)
+    outcome = (TakeOutcome("not_due") if last_at is not None and now - last_at < NOT_DUE_WITHIN
+               else take(reason="hourly", now=now))
+    # A recent manual backup can defer the next copy, but checks have their own cadence.
+    # take() has released the backup lock, so a drill can safely acquire it for staging.
+    if outcome.status != "busy":
+        try:
+            from pramanyx.db.recovery import run_due
+            run_due(now)
+        except Exception:
+            logger.exception("Scheduled recovery check failed; backup outcome is unchanged")
+    return outcome
 
 
 # ── /health ────────────────────────────────────────────────────────────────────────

@@ -163,3 +163,25 @@ def agent_doc_ids() -> Optional[set[str]]:
     if agent is None:
         return None
     return set(agent.doc_ids)
+
+
+def excluded_measure(instructions: str, metric) -> bool:
+    """Recognize standalone 'Exclude <term>.' rules on named measures.
+
+    This conservative check supplements the agent prompt. Free-form instructions
+    are not access control. Dataset and row policies still apply independently.
+    """
+    import re
+
+    def words(name):
+        return " " + " ".join(re.findall(r"[^\W_]+", name.casefold())) + " "
+
+    names = [words(metric.name), words(metric.label or "")]
+    for sentence in re.split(r"[.!?;\n]+", instructions):
+        rule = re.fullmatch(r"\s*(?:[-*]\s*)?exclude\s+(.+?)\s*", sentence, re.I)
+        if rule:
+            for term in re.split(r",|\s+and\s+", rule.group(1), flags=re.I):
+                phrase = words(term)
+                if phrase.strip() and any(phrase in name for name in names):
+                    return True
+    return False

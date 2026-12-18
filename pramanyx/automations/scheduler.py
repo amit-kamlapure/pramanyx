@@ -445,11 +445,33 @@ def start() -> None:
             name="automation housekeeping",
             replace_existing=True,
         )
+        _scheduler.add_job(
+            "pramanyx.evals.enterprise.lab:local_tick",
+            trigger=IntervalTrigger(seconds=TICK_SECONDS),
+            id="enterprise_eval_watch", name="enterprise evaluation watch",
+            replace_existing=True, max_instances=1, coalesce=True,
+        )
+        _scheduler.add_job(
+            "pramanyx.evals.continuous:tick",
+            trigger=IntervalTrigger(seconds=TICK_SECONDS),
+            id="production_eval_watch", name="production evaluation watch",
+            replace_existing=True, max_instances=1, coalesce=True,
+        )
         _scheduler.start()
         _started = True
         logger.info("Automation heartbeat started (every %ds)", TICK_SECONDS)
     except Exception as exc:
         logger.warning("Automation heartbeat failed to start (non-fatal): %s", exc)
+
+
+def production_eval_clock_running() -> bool:
+    """External cron ticks the general automations only. Verify the dedicated job."""
+    from apscheduler.schedulers.base import STATE_RUNNING
+
+    if not _started or _scheduler.state != STATE_RUNNING:
+        return False
+    job = _scheduler.get_job("production_eval_watch")
+    return job is not None and job.next_run_time is not None
 
 
 def clock() -> tuple[str, str]:

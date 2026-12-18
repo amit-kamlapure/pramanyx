@@ -48,13 +48,57 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from pramanyx.routers import goal_teams
 from pramanyx.security.authz import connection_owner_guard
 
 router = APIRouter(tags=["coworker"])
+router.include_router(goal_teams.router)
 logger = logging.getLogger(__name__)
 
 #: How long an announcement stands (`pramanyx/coworkers.py`, which keeps them: one per person's coworker).
 from pramanyx.coworkers import FRESH_FOR  # noqa: E402,F401 — re-exported for readers of this router
+
+
+@router.get("/coworker/sources")
+def connected_sources(request: Request) -> dict:
+    """Describe currently usable searches, without account, token or bot details."""
+    from pramanyx.mcpservers.search import sources
+    from pramanyx.rbac.permissions import Permission
+    from pramanyx.rbac.resolver import has_permission, manages_shared_integrations
+    from pramanyx.routers.integrations import drive_access
+    from pramanyx.routers.slackbots import list_slack_bots
+    from pramanyx.security.authz import get_principal
+
+    principal = get_principal(request)
+    admin = manages_shared_integrations(principal)
+    _, usable = drive_access()
+    bots = list_slack_bots()["bots"] if admin else []
+    return {
+        "drive": {"filename_search": bool(usable) and has_permission(principal, Permission.ANALYSIS_RUN)},
+        "slack": {"listening": any(b.get("enabled") and b.get("listening") for b in bots) if admin else None,
+                  "message_search": False},
+        "shared_sources_visible": admin,
+        "mcp": sources() if admin else [],
+    }
+
+
+class ConnectedSearch(BaseModel):
+    source_id: str = Field(min_length=1, max_length=128)
+    words: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/coworker/source-search")
+def search_source(body: ConnectedSearch, request: Request) -> dict:
+    """Only deployment administrators may read with deployment credentials."""
+    from pramanyx.mcpservers.search import search
+    from pramanyx.rbac.resolver import manages_shared_integrations
+    from pramanyx.security.authz import get_principal
+
+    if not manages_shared_integrations(get_principal(request)):
+        raise HTTPException(403, "Shared searches require an administrator.")
+    if not body.words.strip():
+        raise HTTPException(422, "Enter search terms.")
+    return search(body.source_id, body.words.strip())
 
 
 def _now() -> float:

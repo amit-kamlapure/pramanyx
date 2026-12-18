@@ -121,7 +121,7 @@ function OffNotice({ where, onAllowed }: { where: string; onAllowed: () => void 
   return (
     <Callout tone="amber" data-testid="ai-factory-off">
       <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "space-between", width: "100%", flexWrap: "wrap" }}>
-        <span>The AI Factory is off: training the organisation&apos;s own models is an admin&apos;s choice, in {where}.</span>
+        <span>An admin can enable training in {where}.</span>
         <Button size="sm" disabled={busy} onClick={async () => {
           setBusy(true);
           try { await setOrgAllow("train_own_model", true); toast.info("The AI Factory is allowed"); onAllowed(); }

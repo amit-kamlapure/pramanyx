@@ -8,6 +8,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from pramanyx.db.admission import reserve
 from pramanyx.licensing import Capability, gate
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ from pramanyx.semantic.metrics import (
     validate_metric,
     check_freshness,
 )
+from pramanyx.semantic.decision_brief import BriefEdit, annotations
 from pramanyx.security.authz import caller, connection_owner_guard
 
 #: DATA-06 — every connection a door of this router names belongs to the caller's org (identity on).
@@ -110,6 +112,12 @@ class MetricRequest(BaseModel):
     time_confirmed_by: Optional[str] = None
 
 
+def _require_catalog(connection_id: str) -> None:
+    from pramanyx.metastore import scoped_to_workspace
+    if not scoped_to_workspace([{"connection_id": connection_id}]):
+        raise HTTPException(404, "This connection is unavailable in this workspace.")
+
+
 @router.get("/metrics")
 def get_metrics(connection_id: Optional[str] = None, schema: Optional[str] = None):
     """The registry, optionally narrowed to one connection.
@@ -123,6 +131,8 @@ def get_metrics(connection_id: Optional[str] = None, schema: Optional[str] = Non
     never another organisation's (the 2027 study §E item 2)."""
     from pramanyx.semantic.metric_structure import groupable, structured
     from pramanyx.semantic.metric_time import measurable
+    if connection_id:
+        _require_catalog(connection_id)
     rows = (list_metrics(connection_id=connection_id, schema_name=schema) if schema
             else list_metrics(connection_id=connection_id))
     # `home_schema` — the dataset each belongs to, resolved as the store resolves it (a definition
@@ -148,7 +158,14 @@ def get_metrics(connection_id: Optional[str] = None, schema: Optional[str] = Non
                 words[conn] = {"synonyms": {}, "formats": {}}
         return words[conn]
     from pramanyx.semantic.execution_plan import definition_digest
-    for m in (rows if connection_id else organisation_visible(rows)):
+    if not connection_id:
+        from pramanyx.metastore.sync import accessible_catalog_ids
+        from pramanyx.workspace.context import current_workspace_id
+        allowed = accessible_catalog_ids(current_workspace_id())
+        rows = [m for m in organisation_visible(rows)
+                if allowed is None or m.connection == GLOBAL_CONNECTION
+                or is_org_scope(m.connection) or m.connection in allowed]
+    for m in rows:
         ok, why = measurable(m)
         can_group, group_why = groupable(m)
         known = _words(m.connection)
@@ -1179,6 +1196,16 @@ def restore_metric_version(name: str, version: int, req: _RestoreRequest):
 
 
 
+@router.get("/decision-briefs")
+def read_decision_brief(connection_id: str, receipt: str, shared: bool = False):
+    return annotations(connection_id, receipt, shared)
+
+
+@router.post("/decision-briefs")
+def save_decision_brief(connection_id: str, receipt: str, req: BriefEdit, shared: bool = False):
+    return annotations(connection_id, receipt, shared, req)
+
+
 class AgentProtection(BaseModel):
     receipt: str
     agent_id: str
@@ -1344,6 +1371,7 @@ class _MetricQuery(BaseModel):
 
 def metric_for_read(name: str, connection_id: str, schema: Optional[str]):
     from pramanyx.semantic.metrics import ambiguous_dataset
+    _require_catalog(connection_id)
     if not schema or schema == ALL_DATASETS:
         matches = [m for m in list_metrics(connection_id=connection_id) if m.name == name]
         if ambiguous_dataset(matches):
@@ -1456,7 +1484,7 @@ def _whole_statement_figure(m: Any, req: "_MetricQuery", snapshot=None) -> dict:
                         "it, never grouped."], "sql": sql or "", "links": []}
 
 
-@router.post("/metrics/query")
+@router.post("/metrics/query", dependencies=[Depends(reserve)])
 def query_metric(req: _MetricQuery, request: Request = None):
     """A metric grouped by any dimension, by a grain, over a period (M2, §4.2): compiled by the object compiler — joins
     from the ontology's links only, to-many pre-aggregated, unmeasured or ambiguous links refused with why — and run
@@ -1465,30 +1493,55 @@ def query_metric(req: _MetricQuery, request: Request = None):
     from pramanyx.rbac.agent_gate import is_agent_request
     if req.coworker_digest is not None:
         from pramanyx.semantic.answer_comparison import record_metric
-        from pramanyx.semantic.execution_plan import definition_digest
-        metric = metric_for_read(req.metric, req.connection_id, req.schema_name)
-        if not metric or metric.status != "approved" or definition_digest(metric) != req.coworker_digest:
-            raise HTTPException(409, "This definition changed. Refresh the approved metrics.")
-        snapshot = {}
-        from pramanyx.semantic.metric_structure import structured
-        if structured(metric) or any((req.by, req.grain, req.start, req.end, req.filters, req.focus, req.window, req.as_of)):
-            result = _query_metric(req, snapshot)
-        else:
-            from pramanyx.semantic.execution_plan import read_statement
-            try:
-                bound, rows = read_statement(metric, req.connection_id, req.schema_name)
-            except (ValueError, RuntimeError, KeyError) as exc:
-                raise HTTPException(422, "Could not execute the approved statement.") from exc
-            snapshot.update(bound.snapshot or {})
-            result = {"rows": rows, "sql": bound.sql, "semantic_plan": bound.explain()}
-        if len(result["rows"]) != 1 or len(result["rows"][0]) != 1:
-            raise HTTPException(422, "This metric requires a breakdown.")
-        plan = result.get("semantic_plan") or {}
-        if plan.get("definition_digest") != req.coworker_digest or plan.get("sql") != result.get("sql"):
-            raise HTTPException(409, "The executed plan could not be verified.")
+        result, snapshot = _verified_read(req)
         return record_metric(result, "coworker", snapshot)
     snapshot = {} if request is not None and is_agent_request(request) else None
     return _record_coworker(request, _query_metric(req, snapshot), snapshot)
+
+
+def _verified_read(req: _MetricQuery):
+    from pramanyx.semantic.execution_plan import definition_digest
+    metric = metric_for_read(req.metric, req.connection_id, req.schema_name)
+    if not metric or metric.status != "approved" or definition_digest(metric) != req.coworker_digest:
+        raise HTTPException(409, "This definition changed. Refresh the approved metrics.")
+    snapshot = {}
+    from pramanyx.semantic.metric_structure import structured
+    if structured(metric) or any((req.by, req.grain, req.start, req.end, req.filters, req.focus, req.window, req.as_of)):
+        result = _query_metric(req, snapshot)
+    else:
+        from pramanyx.semantic.execution_plan import read_statement
+        try:
+            bound, rows = read_statement(metric, req.connection_id, req.schema_name)
+        except (ValueError, RuntimeError, KeyError) as exc:
+            raise HTTPException(422, "Could not execute the approved statement.") from exc
+        snapshot.update(bound.snapshot or {})
+        result = {"rows": rows, "sql": bound.sql, "semantic_plan": bound.explain()}
+    if len(result["rows"]) != 1 or len(result["rows"][0]) != 1:
+        raise HTTPException(422, "This metric requires a breakdown.")
+    plan = result.get("semantic_plan") or {}
+    if plan.get("definition_digest") != req.coworker_digest or plan.get("sql") != result.get("sql"):
+        raise HTTPException(409, "The executed plan could not be verified.")
+    return result, snapshot
+
+
+class _CapacityRead(BaseModel):
+    connection_id: str
+    metric: str
+    schema_name: Optional[str] = None
+    coworker_digest: str
+
+
+@router.post("/metrics/capacity", dependencies=[Depends(reserve)])
+def capacity_read(req: _CapacityRead, request: Request):
+    """One real approved read. Do not publish load checks as new business answers."""
+    import time
+    started = time.monotonic()
+    result, _ = _verified_read(_MetricQuery(**req.model_dump()))
+    plan = result["semantic_plan"]
+    if not plan.get("id") or plan.get("connection_id") != req.connection_id:
+        raise HTTPException(409, "Cannot verify the source of this result.")
+    return {**request.state.admission.stats(), "plan": plan["id"], "value": result["rows"][0][0],
+            "duration_ms": round((time.monotonic() - started) * 1000)}
 
 
 def _record_coworker(request, result, snapshot=None):
@@ -2119,7 +2172,7 @@ async def get_metric_freshness(name: str, conn_id: str):
     return result.model_dump()
 
 
-@router.get("/metrics/{name}/value")
+@router.get("/metrics/{name}/value", dependencies=[Depends(reserve)])
 async def get_metric_value(name: str, conn_id: str, schema: Optional[str] = None, request: Request = None):
     """Compute a governed metric's CURRENT value by running its registered SQL
     against a connection — the exact governed number, not an LLM re-derivation.

@@ -1232,6 +1232,8 @@ class AskRequest(BaseModel):
     session_id: str = ""
     schema_name: Optional[str] = Field(default=None, alias="schema")
     depth: Literal["auto", "quick", "deep"] = "auto"
+    work_mode: Literal["", "candidate", "teams", "agent"] = ""
+    work_context: str = Field(default="", max_length=4600)
     # Answer AS this user-defined agent (flag `agents.user_defined`): its pinned
     # instructions lead the prompt, retrieval is scoped to its documents, and its
     # connection binding wins (a conflicting explicit connection is a 409).
@@ -5482,14 +5484,15 @@ async def _stream_analyst(
             clear_progress_sink(token)
             clear_chain_sink(chain_token)
 
-        if result.report is None and result.stop_reason != "already_running":   # handed a run: it said so, above
+        if result.stop_reason == "intake_failed" and getattr(result, "setup_error", ""):
+            emit("error", _error_event(message="Check the selected model before running this investigation.",
+                                       reason=result.setup_error))
+        elif result.report is None and result.stop_reason != "already_running":   # handed a run: it said so, above
             # No synthesized report — the loop concluded in prose (or ran dry). The
             # turn renders as a direct answer: what it produced, said plainly, never
             # a report-shaped shell around nothing.
             answer = result.answer or (
-                "Nothing was measured: the question could not be turned into an investigation "
-                "specification — the Question Intake step above says why — and without one the "
-                "checks on its period and window cannot run."
+                "The investigation stopped before measuring anything. Specify the metric and time period, then try again."
                 if result.stop_reason == "intake_failed" else
                 "The investigation ran out of steps before reaching a conclusion — "
                 "what each step found is above."
@@ -5498,8 +5501,9 @@ async def _stream_analyst(
             )
             emit("report", {"report": {"headline": answer}, "query_mode": "direct",
                             "investigation_id": result.investigation_id or None})
-        emit("done", {"body": "analyst", "stop_reason": result.stop_reason,
-                      "steps": len(result.steps)})
+        if not getattr(result, "setup_error", ""):
+            emit("done", {"body": "analyst", "stop_reason": result.stop_reason,
+                          "steps": len(result.steps)})
 
         session_log.emit(
             session_log.TOOL_CALL, name="ask.analyst", conn_id=connection_id,
@@ -6831,6 +6835,103 @@ async def _stream_documents_answer(req: "AskRequest", conn_id: str, found: dict)
     yield _sse("done", {"inv_id": inv, "has_receipt": False})
 
 
+_AGENT_METRIC = object()  # Known local name, still needs the agent's normal reasoning path.
+
+
+def _exact_governed_answer(req, conn_id):
+    """Resolve only an entire approved metric name. Never drop a qualifier or a comparison."""
+    import re
+    from pramanyx.canvas.scope import holding_its_canvas
+    from pramanyx.metastore import scoped_to_workspace
+    from pramanyx.semantic.execution_plan import definition_digest, read_scalar
+    from pramanyx.semantic.metrics import home_schema, list_metrics
+
+    if (req.depth == "deep" or req.mode or req.escalate or req.focus or req.brief_period
+            or req.insight_id or req.seed_sql or req.seed_context or req.keep_going
+            or req.clarify_reading or req.clarify_subject or req.purpose):
+        return None
+    title = re.sub(r"^(?:show(?: me)?|what is|give me)\s+(?:the\s+)?", "",
+                   req.question.strip().removesuffix("?"), flags=re.I).strip().casefold()
+    if not title or len(title) > 180 or re.search(r"\b(?:vs|versus|compare|against)\b", title):
+        return None
+    if not scoped_to_workspace([{"connection_id": conn_id}]):
+        return None
+    scope = req.schema_name if req.schema_name != "*" else None
+    try:
+        candidates = list_metrics(connection_id=conn_id, schema_name=scope)
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "metric lookup unavailable", counter="ask.metric_lookup", conn_id=conn_id)
+        return None
+    matches = [m for m in candidates
+               if m.status == "approved" and title in (m.name.casefold(), (m.label or "").casefold())]
+    if len(matches) != 1:
+        return None
+    metric = matches[0]
+    if req.canvas_id:
+        from pramanyx.canvas.store import get_canvas
+        from pramanyx.routers.canvas_reads import _choices
+        canvas = get_canvas(req.canvas_id)
+        eligible = [item for item, binding, m in _choices(canvas)
+                    if item["kind"] == "metric" and binding.connection_id == conn_id
+                    and definition_digest(m) == definition_digest(metric)] if canvas else []
+        if len(eligible) != 1:
+            raise ValueError("This metric is unavailable in the current canvas.")
+        scope = eligible[0]["schema"]
+    if req.agent_id:
+        # A direct read cannot interpret a persona's exclusions or required grounding.
+        from pramanyx.custom_agents.context import current_agent, excluded_measure
+        agent = current_agent()
+        if agent and agent.id == req.agent_id and excluded_measure(agent.instructions, metric):
+            message = f"{agent.name} excludes this measure. Leave the agent to ask about {metric.label or metric.name}."
+            inv = save_chat_turn(question=req.question, connection_id=conn_id, headline=message,
+                                 sql="", session_id=req.session_id or "", canvas_id=req.canvas_id)
+            return [
+                ("mode", {"query_mode": "final_text"}),
+                ("guard_receipt", {"guard": "agent_scope", "action": "not_answered", "detail": message}),
+                ("headline", {"headline": message}),
+                ("done", {"inv_id": inv, "has_receipt": False}),
+            ]
+        if (not agent or agent.id != req.agent_id or agent.instructions or agent.doc_ids
+                or agent.pack_ids or agent.purpose):
+            return _AGENT_METRIC
+    with holding_its_canvas(conn_id, req.canvas_id):
+        bound, rows = read_scalar(metric, conn_id, scope or home_schema(metric))
+    if len(rows) != 1 or len(rows[0]) != 1:
+        raise ValueError("This measure needs a breakdown.")
+    plan = bound.explain()
+    label = metric.label or metric.name
+    value = rows[0][0]
+    display = "No value" if value is None else str(value)
+    if re.fullmatch(r"-?\d{1,100}(?:\.\d{1,100})?", display):
+        from decimal import Decimal
+        display = format(Decimal(display), ",f")
+    headline = f"{label} · {display} {metric.unit or ''}".strip()
+    columns = [metric.name]
+    tables = plan.get("tables") or []
+    inv = save_chat_turn(question=req.question, connection_id=conn_id, headline=headline,
+                         sql=bound.sql, session_id=req.session_id or "", columns=columns,
+                         rows=rows, chart_type="none", tables_used=tables,
+                         intent="Approved metric", approach=[plan["why"]], canvas_id=req.canvas_id)
+    written = write_answer_receipt(
+        kind="chat_answer", natural_key=f"chat:{conn_id}:{inv}", question=req.question,
+        sqls=[bound.sql], headline=headline, schema="", connection_id=conn_id, canvas_id=req.canvas_id,
+        schema_name=plan["schema"], surface=req.surface, result_rows=rows, source_snapshot=bound.snapshot,
+        guard_edges=[("validated_by", "guard:semantic_plan", plan["why"])],
+        payload_extra={"semantic_plan": plan, "row_count": 1})
+    if not written.get("receipt_id"):
+        raise ValueError("Could not verify the answer receipt.")
+    return [
+        ("route", {"depth": "quick", "mode": "quick", "tier": "simple", "body": "approved_metric",
+                   "reason": "Exact approved metric name"}),
+        ("guard_receipt", bound.receipt()), ("sql", {"sql": bound.sql}),
+        ("columns", {"columns": columns, "doors": []}), ("rows", {"rows": rows}),
+        ("headline", {"headline": headline}), ("chart_type", {"chart_type": "none"}),
+        ("tables_used", {"tables": tables}), ("receipt_id", receipt_frame(written)),
+        ("done", {"inv_id": inv, "has_receipt": True}),
+    ]
+
+
 async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> AsyncGenerator[str, None]:
     """The unified door: decide depth, emit the `route` receipt, then delegate to a body.
 
@@ -6855,17 +6956,43 @@ async def _stream_ask(req: "AskRequest", request: Request, conn_id: str) -> Asyn
         yield _sse("error", _error_event(message=_part.refused, reason="not_held"))
         return
 
+    # Matching the whole registered name disambiguates a dataset alias inside its title.
+    # Any additional condition, time period or source still goes through normal routing.
+    try:
+        exact = None if req.work_mode == "teams" or req.work_context else await asyncio.to_thread(_exact_governed_answer, req, conn_id)
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "approved metric read failed", counter="ask.approved_metric", conn_id=conn_id)
+        yield _sse("error", _error_event(message="Could not verify this metric in the current scope. Check its definition and access."))
+        return
+    if exact is not None and exact is not _AGENT_METRIC:
+        for kind, payload in exact:
+            yield _sse(kind, payload)
+        return
+
+    # Scoped interactive plans resolve every named source before any model call.
+    # Unhandled turns still pass through the original single-source guard.
+    if req.work_mode:
+        from pramanyx.routers.ask_teams import stream as team_stream
+        routed = False
+        async for frame in team_stream(req, request, conn_id):
+            routed = True
+            yield frame
+        if routed:
+            return
+
     # A source the question names that an answer here cannot read is said (`agent/source_scope`, 2026-12-08): "theLook
     # vs LuxExperience", asked on theLook, was a chart of theLook alone under a two-source title. Before any model is
     # asked, at every depth: the sentence says which source, why, and that nothing was compared.
     try:
         from pramanyx.agent.source_scope import said as _unreachable_said
-        _out_of_reach = await asyncio.to_thread(_unreachable_said, req.question, conn_id)
+        _out_of_reach = ("" if exact is _AGENT_METRIC else
+                         await asyncio.to_thread(_unreachable_said, req.question, conn_id))
     except Exception as exc:
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "ask: the source-scope check is fail-open; the question is answered on its connection",
                  counter="ask.source_scope", conn_id=conn_id)
-        _out_of_reach = ""
+        _out_of_reach = "I couldn’t verify the requested sources. Try again." if req.work_mode else ""
     if _out_of_reach:
         yield _sse("mode", {"query_mode": "final_text"})
         yield _sse("guard_receipt", {"guard": "source_scope", "action": "not_answered", "detail": _out_of_reach})
@@ -7497,8 +7624,9 @@ def _resolve_ask_agent(req: "AskRequest"):
     if not req.agent_id:
         return None
     from pramanyx.custom_agents import get_agent
+    from pramanyx.metastore import scoped_to_workspace
     agent = get_agent(req.agent_id)
-    if agent is None:
+    if agent is None or not scoped_to_workspace([agent], key="connection_id"):
         raise HTTPException(status_code=404, detail=f"No such agent '{req.agent_id}'")
     if not agent.enabled:
         raise HTTPException(status_code=409, detail=f"agent '{agent.name}' is disabled")

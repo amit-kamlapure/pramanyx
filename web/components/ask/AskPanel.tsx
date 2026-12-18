@@ -203,6 +203,17 @@ export function AskPanelHost({ connectionId, canvas = null, hidden = false }: {
           <Icon name="close" size={15} />
         </Button>
       </div>
+      {front.session && (front.connectionId !== connectionId || (front.canvasId ?? null) !== canvasId) && (
+        <div role="status" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8,
+          padding: "8px 12px", fontSize: 13, background: "var(--bg-sel)", color: "var(--t2)" }}>
+          <span style={{ flex: "1 1 140px", overflowWrap: "anywhere" }}>
+            {front.canvasName ? `Still asking about ${front.canvasName}` : "This conversation uses a different data scope."}
+          </span>
+          <Button size="xs" variant="secondary" onClick={() => newAskTab(connectionId)}>
+            {canvasId ? "Ask this canvas" : "Ask here"}
+          </Button>
+        </div>
+      )}
       {tabs.map(t => (
         <div key={t.key} role="tabpanel" aria-label={tabName(t)} hidden={t.key !== front.key}
           style={{ flex: 1, minHeight: 0, display: t.key === front.key ? "flex" : "none", flexDirection: "column" }}>

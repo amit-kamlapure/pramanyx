@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { formatCount, pct } from "@/lib/format";
 
 import { PeopleDirectoryCard } from "./PeopleDirectoryCard";
+import { AdminRecovery } from "./AdminRecovery";
 import { Details, Pair, Stack, goTo, plural } from "./settings/parts";
 
 /** The catalogue carries each role's display name (`label`) beside its id; the client type predates it. */
@@ -322,6 +323,8 @@ export function RolesPanel() {
           )),
         ]}
       </ToActOn>
+
+      {me?.org_id === "default" && me.permissions.includes("admin.manage_org") && <AdminRecovery />}
 
       <Pair>
         <Card label="Roles" testId="access-roles">

@@ -118,7 +118,9 @@ function HomeView({ filters, setFilters, onOpenArea, onName, connections, worksp
       <SearchBar filters={filters} setFilters={setFilters} home={home} areaNames={areaNames} connections={connections} />
       {err ? <ReadFailed what="Discover" error={err} onRetry={() => setTick(t => t + 1)} />
         : !home ? <Loading what="Discover" />
-        : narrowed(filters) ? <Results filters={filters} workspaceId={workspaceId} areaNames={areaNames} many={many}
+        : narrowed(filters) ? <Results key={JSON.stringify([workspaceId, filters])}
+            filters={filters} workspaceId={workspaceId} areaNames={areaNames} many={many}
+            onKind={kind => setFilters({ ...filters, kind })}
             onClear={() => setFilters({ ...NO_FILTERS, conn: filters.conn })} />
         : <Browse home={home} areaNames={areaNames} many={many} onOpenArea={onOpenArea} conn={filters.conn}
             onViewAll={kind => setFilters({ ...filters, kind })} onCertified={() => setFilters({ ...filters, certified: true })}
@@ -143,8 +145,8 @@ function SearchBar({ filters, setFilters, home, areaNames, connections }: {
   const areaIds = Object.keys(areaNames).filter(id => id !== OTHER).sort((a, b) => areaNames[a].localeCompare(areaNames[b]));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>
-      <Input type="search" aria-label="Search Discover" value={text} onChange={e => setText(e.target.value)}
-        placeholder="Search by name or by what it means — tables, columns, metrics, dashboards, canvases, agents, documents…"
+      <Input type="search" aria-label="Search Discover" value={text} maxLength={200} onChange={e => setText(e.target.value)}
+        placeholder="Search document text, definitions, metrics, tables, dashboards and more"
         leading={<Icon name="search" size={16} />} style={{ width: "100%" }} data-testid="discover-search" />
       <div className="aug-discover-filters">
         <SelectField bespoke aria-label="Area" value={filters.area} onChange={e => set({ area: e.target.value })} data-testid="discover-area-filter">
@@ -353,24 +355,34 @@ function Browse({ home, areaNames, many, onOpenArea, onViewAll, onCertified, rel
 /** What the search and the filters find. Words go to the search — by meaning and by words, across every kind, each
  *  result saying why (`/discover/search`, D3); filters alone list a kind, an Area, the certified or your own, a page at a
  *  time (`/discover/items`). */
-function Results({ filters, workspaceId, areaNames, many, onClear }: {
+function Results({ filters, workspaceId, areaNames, many, onClear, onKind }: {
   filters: Filters; workspaceId: string; areaNames: Record<string, string>; many: boolean; onClear: () => void;
+  onKind: (kind: DiscoverKind | "") => void;
 }) {
-  const [page, setPage] = useState<(DiscoverItems & { by_meaning?: boolean }) | null>(null);
+  const [page, setPage] = useState<(DiscoverItems & {
+    by_meaning?: boolean; counts?: Partial<Record<DiscoverKind, number>>;
+  }) | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const searching = !!filters.q.trim();
+  useEffect(() => {
+    if (!searching) return;
+    const refresh = () => setTick(t => t + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [searching]);
   const asked = useMemo(() => ({ kind: filters.kind, area: filters.area, certified: filters.certified, mine: filters.mine,
     q: filters.q, connectionId: filters.conn, workspaceId, across: !!filters.across }), [filters, workspaceId]);
   useEffect(() => {
     let alive = true;
     setPage(null); setErr("");
+    const controller = new AbortController();
     const read = searching
-      ? readDiscoverSearch({ ...asked, q: asked.q, limit: SEARCH_LIMIT }).then(r => ({ ...r, next_cursor: null }))
+      ? readDiscoverSearch({ ...asked, q: asked.q, limit: SEARCH_LIMIT, signal: controller.signal }).then(r => ({ ...r, next_cursor: null }))
       : readDiscoverItems({ ...asked, limit: 50 });
     read.then(p => { if (alive) setPage(p); }).catch(e => { if (alive) setErr(String((e as Error)?.message ?? e)); });
-    return () => { alive = false; };
+    return () => { alive = false; controller.abort(); };
   }, [asked, searching, tick]);
   const more = async () => {
     if (!page?.next_cursor) return;
@@ -388,7 +400,20 @@ function Results({ filters, workspaceId, areaNames, many, onClear }: {
     : filters.kind && !filters.area && !filters.certified && !filters.mine ? KIND_TITLES[filters.kind] : "Found";
   return (
     <>
-      <Said lines={page.said} />
+      <Said lines={[...new Set(page.said)]} />
+      {searching && <div className="aug-discover-filters" style={{ marginBottom: 12 }}>
+        <span className="aug-fs-xs" style={MUTED} role="status">
+          {filters.conn ? "Selected connection" : filters.across ? "Every workspace" : "Current workspace"} · Access checked for this search
+        </span>
+        <Button size="xs" variant="link" onClick={() => setTick(t => t + 1)}>Refresh results</Button>
+        {filters.kind
+          ? <Button size="xs" variant="secondary" onClick={() => onKind("")}>Show all kinds</Button>
+          : KINDS.filter(k => page.counts?.[k]).map(k => (
+            <Button key={k} size="xs" variant="outline" onClick={() => onKind(k)}>
+              {KIND_TITLES[k]} · {formatCount(page.counts?.[k] ?? 0)}
+            </Button>
+          ))}
+      </div>}
       <Card label={label} testId="discover-results" right={<span className="aug-fs-xs">
         {formatCount(page.total)} {page.total === 1 ? "thing" : "things"}
         {searching && page.total > page.items.length ? ` · the first ${formatCount(page.items.length)}` : ""}
@@ -396,7 +421,7 @@ function Results({ filters, workspaceId, areaNames, many, onClear }: {
       </span>}>
         {page.items.length
           ? page.items.map(i => <ItemRow key={`${i.kind}:${i.id}`} item={i} areaName={areaNames[i.area]} many={many} />)
-          : <Empty>Nothing here matches{searching ? " — by its words or by what it means" : ""}.{" "}
+          : <Empty>{searching ? "No matches in the sources you can access with these filters." : "Nothing here matches."}{" "}
               <Button size="xs" variant="link" onClick={onClear}>Clear the search</Button></Empty>}
         {page.next_cursor != null && (
           <div style={{ marginTop: 8 }}>

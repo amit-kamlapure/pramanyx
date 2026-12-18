@@ -196,7 +196,7 @@ def _report(conn, event, rows, *, enforce=False, record=True, revision=""):
         ledger.kv_put(HISTORY, key, [report, *history[:29]])
     if enforce and blocked:
         why = next(r["reason"] for r in rows if r["reason"])
-        raise ReleaseRefused(f"Release blocked by {blocked} of {len(rows)} protected answers. {why} Open Coworker → Assurance.")
+        raise ReleaseRefused(f"Release blocked by {blocked} of {len(rows)} protected answers. {why} Inspect the protected answer to review the failed checks.")
     return report
 
 
@@ -204,8 +204,11 @@ def _report(conn, event, rows, *, enforce=False, record=True, revision=""):
 def protect(conn, receipt):
     from pramanyx.secretvault import encrypt_secret
     from pramanyx.semantic.execution_plan import definition_digest
+    from pramanyx.semantic.execution_plan import matches_receipt
     payload = _receipt(conn, receipt)
     plan = payload.get("semantic_plan") or {}
+    if not matches_receipt(plan, payload, conn):
+        raise ReleaseRefused("Run the approved metric again to verify the recorded plan.")
     ledger = Ledger.default()
     owner = receipt_owner()
     evidence = ledger.kv_get("answer_values_" + owner, receipt, {})

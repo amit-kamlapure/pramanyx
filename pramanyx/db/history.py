@@ -1106,7 +1106,7 @@ def _shaped_turns(rows) -> list[dict]:
         # Legacy rows predate the column being written by this path; they were all
         # complete by construction, so absence reads as complete rather than unknown.
         d["status"] = d.get("status") or "complete"
-        result.append(d)
+        result.append(_display_turn(d))
     return result
 
 
@@ -1909,6 +1909,42 @@ def _like(text: str) -> str:
     return f"%{t}%"
 
 
+def _latest_chats(c, scope, args, limit, *, match="", params=()):
+    # Filter author and tenancy BEFORE ranking. A hit on any turn still finds its thread.
+    return c.execute(
+        f"""WITH turns AS (
+              SELECT session_id, connection_id, started_at, completed_at, question, headline,
+                     canvas_id, agent_id, COUNT(*) OVER (PARTITION BY session_id, connection_id) AS n,
+                     ROW_NUMBER() OVER (PARTITION BY session_id, connection_id ORDER BY started_at DESC, id DESC) AS pos,
+                     MAX(CASE WHEN 1=1{match} THEN 1 ELSE 0 END)
+                         OVER (PARTITION BY session_id, connection_id) AS matched
+                FROM investigations
+               WHERE kind = 'chat' AND session_id IS NOT NULL AND session_id != ''{scope}
+            )
+            SELECT session_id AS id, question, connection_id, started_at, completed_at,
+                   'complete' AS status, 0 AS hypothesis_count, n AS query_count, headline,
+                   'chat' AS kind, session_id, canvas_id, COALESCE(agent_id, '') AS agent_id
+              FROM turns WHERE pos=1 AND matched=1
+             ORDER BY started_at DESC LIMIT ?""",
+        (*params, *args, limit),
+    ).fetchall()
+
+
+def _display_turn(row):
+    """Retire legacy labels on read without changing historical evidence."""
+    import re
+    if row.get("kind") != "chat":
+        return row
+    for item in (row, row.get("envelope")):
+        if isinstance(item, dict) and item.get("headline"):
+            item["headline"] = re.sub(r"^OpenAI team · [2-4] specialists · ", "", item["headline"])
+    if row.get("intent") == "OpenAI agent":
+        row["intent"] = "Analyst"
+    if row.get("approach") and row["approach"][0] == "OpenAI agent · one approved metric":
+        row["approach"][0] = "One approved metric"
+    return row
+
+
 def list_investigations(limit: int = 50, *, asked_by: str = "", offset: int = 0, kind: str = "", q: str = "",
                         status: str = "", connection_ids: Optional[set] = None) -> list[dict]:
     """Return summary rows newest-first, collapsing chat turns into one item per session. ``asked_by`` keeps the rows
@@ -1970,34 +2006,11 @@ def list_investigations(limit: int = 50, *, asked_by: str = "", offset: int = 0,
         (*_op, *_qp, *_sp, upto),
     ).fetchall()
 
-    # Chat turns grouped by session_id — a session matches a search when any of its turns does
-    _having = ""
-    if _q:
-        _having = (" HAVING SUM(CASE WHEN LOWER(COALESCE(question, '')) LIKE ? ESCAPE '\\'"
-                   " OR LOWER(COALESCE(headline, '')) LIKE ? ESCAPE '\\' OR LOWER(session_id) LIKE ? ESCAPE '\\'"
-                   " THEN 1 ELSE 0 END) > 0")
-    session_rows = [] if not chats else c.execute(
-        f"""SELECT
-               session_id as id,
-               MIN(question) as question,
-               connection_id,
-               MIN(started_at) as started_at,
-               MAX(completed_at) as completed_at,
-               'complete' as status,
-               0 as hypothesis_count,
-               COUNT(*) as query_count,
-               MAX(headline) as headline,
-               'chat' as kind,
-               session_id,
-               MAX(canvas_id) as canvas_id,
-               COALESCE(MAX(agent_id), '') as agent_id
-           FROM investigations
-           WHERE kind = 'chat' AND session_id IS NOT NULL AND session_id != ''{_org}
-           GROUP BY session_id, connection_id{_having}
-           ORDER BY started_at DESC
-           LIMIT ?""",
-        (*_op, *(_qp[:3] if _q else []), upto),
-    ).fetchall()
+    # Choose the entire latest turn together. Lexical MIN(question) / MAX(headline)
+    # could pair two different turns and credit a different agent or canvas.
+    session_rows = [] if not chats else _latest_chats(
+        c, _org, _op, upto, match=_q, params=_qp,
+    )
 
     # Also pick up legacy chat rows without a session_id (treat each as own session)
     legacy_rows = [] if not chats else c.execute(
@@ -2014,7 +2027,7 @@ def list_investigations(limit: int = 50, *, asked_by: str = "", offset: int = 0,
 
     c.close()
 
-    combined = [dict(r) for r in list(inv_rows) + list(session_rows) + list(legacy_rows)]
+    combined = [_display_turn(dict(r)) for r in list(inv_rows) + list(session_rows) + list(legacy_rows)]
     combined.sort(key=lambda r: r.get("started_at") or "", reverse=True)
     return combined[max(0, int(offset)):upto]
 
@@ -2134,21 +2147,7 @@ def list_investigations_for_agent(agent_id: str, limit: int = 50) -> list[dict]:
     ).fetchall()
     # Chat turns roll up to their session, as they do on the main history page: a
     # twenty-turn conversation is one run the user had, not twenty.
-    session_rows = c.execute(
-        f"""SELECT session_id as id, MIN(question) as question, connection_id,
-                  MAX(canvas_id) as canvas_id, MIN(started_at) as started_at,
-                  MAX(completed_at) as completed_at, 'complete' as status,
-                  0 as hypothesis_count, COUNT(*) as query_count,
-                  MAX(headline) as headline, 'chat' as kind, session_id,
-                  MAX(agent_id) as agent_id
-           FROM investigations
-           WHERE agent_id = ? AND kind = 'chat'
-                 AND session_id IS NOT NULL AND session_id != ''{_org}
-           GROUP BY session_id, connection_id
-           ORDER BY started_at DESC
-           LIMIT ?""",
-        (agent_id, *_op, limit),
-    ).fetchall()
+    session_rows = _latest_chats(c, " AND agent_id = ?" + _org, [agent_id, *_op], limit)
     legacy_rows = c.execute(
         f"""SELECT id, question, connection_id, canvas_id, started_at, completed_at,
                   'complete' as status, 0 as hypothesis_count, 1 as query_count,
@@ -2161,7 +2160,7 @@ def list_investigations_for_agent(agent_id: str, limit: int = 50) -> list[dict]:
         (agent_id, *_op, limit),
     ).fetchall()
     c.close()
-    combined = [dict(r) for r in list(inv_rows) + list(session_rows) + list(legacy_rows)]
+    combined = [_display_turn(dict(r)) for r in list(inv_rows) + list(session_rows) + list(legacy_rows)]
     combined.sort(key=lambda r: r.get("started_at") or "", reverse=True)
     return combined[:limit]
 

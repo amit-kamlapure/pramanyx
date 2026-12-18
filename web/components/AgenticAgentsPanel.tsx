@@ -30,6 +30,7 @@ import { AgentMap } from "@/components/agentops/AgentMap";
 import { RunTimeline, type TimelineRun } from "@/components/agentops/RunTimeline";
 import { rangeLabel, rangeParams, type TimeRange } from "@/components/agentops/useTimeRange";
 import { AgentAlertRulesPanel } from "@/components/agentops/AgentAlertRulesPanel";
+import { ReleaseCheck } from "@/components/agentops/ReleaseCheck";
 import { AgentDoors } from "@/components/agentops/AgentDoors";
 import { Term } from "@/components/agentops/Term";
 import { Button } from "@/components/ui/button";
@@ -476,7 +477,7 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
 
   const togglePause = async () => {
     setBusy(true);
-    try { await patchUserAgent(agent.id, { enabled: !agent.enabled }); onChanged(); }
+    try { await patchUserAgent(agent.id, { enabled: !agent.enabled, expected_rev: agent.config_rev }); onChanged(); }
     catch (e) { onError(String((e as Error)?.message || e)); }
     finally { setBusy(false); }
   };
@@ -934,6 +935,8 @@ function AgentBenchmark({ agent, onChanged, onError }: {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {agent.connection_id && <ReleaseCheck key={agent.id} id={agent.id} connection={agent.connection_id}
+        revision={[agent.config_rev, tick, all.map(g=>g.id).join(",")].join(":")} />}
       {learning && (
         <div className="aug-fs-sm" style={{ color: "var(--t2)", padding: "8px 11px",
           background: "var(--bg-1)", borderRadius: "var(--r2)" }}>
@@ -1154,7 +1157,7 @@ function PersonaConfigure({ agent, onChanged, onDeleted, onError }: {
     if (!form.name.trim()) { onError("Name is required."); return; }
     setSaving(true);
     onError(null);
-    try { await patchUserAgent(agent.id, form); onChanged(); }
+    try { await patchUserAgent(agent.id, {...form, expected_rev: agent.config_rev}); onChanged(); }
     catch (e) { onError(e instanceof Error ? e.message : "Save failed."); }
     finally { setSaving(false); }
   };

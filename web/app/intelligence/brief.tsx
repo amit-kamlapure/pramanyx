@@ -3,9 +3,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { formatTimestamp } from "@/lib/format";
-import { appliedScope } from "./data";
+import { appliedScope, read } from "./data";
 import type { Receipt } from "./data";
 import s from "./workspace.module.css";
+
+type Edition = {
+  title: string;
+  note: string;
+  next_step: string;
+  revision: number;
+  at: string;
+  mine: boolean;
+};
+type Book = { versions: Edition[] };
 
 // Keep a person's interpretation separate from the immutable receipt. No model request or publication.
 export function Brief({
@@ -21,6 +31,71 @@ export function Brief({
   const [title, rename] = useState(answer.question);
   const [note, edit] = useState("");
   const [next, decide] = useState("");
+  const [shared, setShared] = useState(false);
+  const [versions, history] = useState<Edition[]>([]);
+  const [ready, loaded] = useState(false);
+  const [saving, wait] = useState(false);
+  const [error, fail] = useState("");
+  const [conflict, compare] = useState<Edition>();
+  const endpoint =
+    "/decision-briefs?" +
+    new URLSearchParams({
+      connection_id: answer.connection,
+      receipt: answer.id,
+      shared: String(shared),
+    });
+  const head = versions[0];
+  const dirty =
+    title !== (head?.title ?? answer.question) ||
+    note !== (head?.note ?? "") ||
+    next !== (head?.next_step ?? "");
+  function restore(v?: Edition) {
+    rename(v?.title ?? answer.question);
+    edit(v?.note ?? "");
+    decide(v?.next_step ?? "");
+  }
+  useEffect(() => {
+    if (!open || ready) return;
+    const controller = new AbortController();
+    fail("");
+    read<Book>(endpoint, controller.signal)
+      .then((book) => {
+        if (controller.signal.aborted) return;
+        history(book.versions);
+        restore(book.versions[0]);
+        loaded(true);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(e.message);
+      });
+    return () => controller.abort();
+  }, [endpoint, open, ready]);
+  async function saveEdition() {
+    wait(true);
+    fail("");
+    try {
+      const book = await read<Book>(endpoint, undefined, {
+        title,
+        note,
+        next_step: next,
+        revision: head?.revision ?? 0,
+      });
+      history(book.versions);
+    } catch (e) {
+      fail((e as Error).message);
+      try {
+        const book = await read<Book>(endpoint);
+        if (book.versions[0]?.revision > (head?.revision ?? 0)) {
+          history(book.versions);
+          compare(book.versions[0]);
+        }
+      } catch {
+        /* The editor retains the unsaved draft. */
+      }
+    } finally {
+      wait(false);
+    }
+  }
   const [slide, present] = useState<number | null>(null);
   const stage = useRef<HTMLDialogElement>(null);
   const presenting = slide !== null;
@@ -96,20 +171,77 @@ export function Brief({
         <section className={s.box} aria-label="Decision brief" style={{ flexBasis: "100%" }}>
           {slide === null ? (
             <>
-              <h2>Decision brief</h2>
+              <div className={s.tools}>
+                <h2>Decision brief</h2>
+                <Button
+                  variant="outline"
+                  disabled={saving || dirty || !!conflict}
+                  onClick={() => {
+                    loaded(false);
+                    history([]);
+                    restore();
+                    setShared(!shared);
+                  }}
+                >
+                  {shared ? "Open private draft" : "Open workspace draft"}
+                </Button>
+                <small role="status">
+                  {shared ? "Workspace" : "Private"} · {head ? "Version " + head.revision : "New draft"}
+                  {dirty ? " · Unsaved" : ""}
+                </small>
+              </div>
               <small>
-                Includes the recorded value, filters and source references. Notes stay here until you switch
-                answers.
+                {shared
+                  ? "Editors need their own matching answer, workspace and access policy. Only notes and title are shared."
+                  : "Only you can see saved notes. The answer stays attached to its original receipt."}
               </small>
+              {error && (
+                <p role="alert" className={s.warn}>
+                  {error}
+                </p>
+              )}
+              {conflict && (
+                <section className={s.box}>
+                  <strong>Latest version · {conflict.title}</strong>
+                  <p>{conflict.note}</p>
+                  <p>{conflict.next_step}</p>
+                  <div className={s.tools}>
+                    <Button
+                      onClick={() => {
+                        restore(conflict);
+                        compare(undefined);
+                        fail("");
+                      }}
+                    >
+                      Use latest
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        compare(undefined);
+                        fail("");
+                      }}
+                    >
+                      Keep my draft
+                    </Button>
+                  </div>
+                </section>
+              )}
               <label>
                 Title
-                <Input value={title} onChange={(e) => rename(e.target.value)} maxLength={300} />
+                <Input
+                  disabled={!ready || saving}
+                  value={title}
+                  onChange={(e) => rename(e.target.value)}
+                  maxLength={300}
+                />
               </label>
               <div className={s.pair}>
                 <label>
                   Interpretation
                   <Textarea
                     aria-label="Interpretation"
+                    disabled={!ready || saving}
                     value={note}
                     onChange={(e) => edit(e.target.value)}
                     maxLength={1800}
@@ -119,12 +251,33 @@ export function Brief({
                   Next step
                   <Textarea
                     aria-label="Next step"
+                    disabled={!ready || saving}
                     value={next}
                     onChange={(e) => decide(e.target.value)}
                     maxLength={900}
                   />
                 </label>
               </div>
+              {versions.length > 0 && (
+                <details>
+                  <summary>Version history · {versions.length}</summary>
+                  {versions.map((v) => (
+                    <div key={v.revision} className={s.box}>
+                      <strong>
+                        v{v.revision} · {v.title}
+                      </strong>
+                      <small>
+                        {v.mine ? "You" : "Workspace editor"} · {formatTimestamp(v.at)}
+                      </small>
+                      <p>{v.note}</p>
+                      <p>{v.next_step}</p>
+                      <Button variant="outline" disabled={saving || !!conflict} onClick={() => restore(v)}>
+                        Load version {v.revision}
+                      </Button>
+                    </div>
+                  ))}
+                </details>
+              )}
             </>
           ) : (
             <dialog
@@ -161,7 +314,15 @@ export function Brief({
             </dialog>
           )}
           <div className={s.tools}>
-            <Button onClick={() => present(0)}>Present</Button>
+            <Button
+              disabled={!ready || !dirty || !title.trim() || saving || !!conflict}
+              onClick={saveEdition}
+            >
+              {saving ? "Saving…" : shared ? "Save workspace version" : "Save private version"}
+            </Button>
+            <Button variant="secondary" onClick={() => present(0)}>
+              Present
+            </Button>
             <Button variant="outline" onClick={download}>
               Download text
             </Button>

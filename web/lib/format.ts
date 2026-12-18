@@ -452,6 +452,7 @@ export function sentenceCase(s: string | null | undefined): string {
 
 export function cleanLabel(s: string): string {
   return (s ?? "")
+    .replace(/([a-z])([A-Z][a-z])/g, "$1 $2")
     .replace(/_/g, " ")
     .replace(/\b\w+/g, (w) =>
       ABBREVS.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()

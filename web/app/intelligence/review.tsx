@@ -27,6 +27,7 @@ type Preview = {
 import type { Proposal as Choice } from "./knowledge";
 
 export function Review({
+  focused,
   conn,
   initial,
   ask,
@@ -34,13 +35,14 @@ export function Review({
 }: {
   conn: string;
   initial?: Choice;
+  focused?: boolean;
   changed: () => void;
   ask?: Ask;
 }) {
   const id = encodeURIComponent(conn);
-  const queue = useRead<{ items: Row[] }>("/knowledge/" + id + "/review?limit=500");
-  const receipts = useRead<Page>("/answer-comparisons?connection_id=" + id);
-  const areas = useRead<{ suggested: SuggestedArea[] }>("/areas/" + id + "/suggested");
+  const queue = useRead<{ items: Row[] }>(focused ? "" : "/knowledge/" + id + "/review?limit=500");
+  const receipts = useRead<Page>(focused ? "" : "/answer-comparisons?connection_id=" + id);
+  const areas = useRead<{ suggested: SuggestedArea[] }>(focused ? "" : "/areas/" + id + "/suggested");
   const [version, bump] = useState(0);
   const defs = useRead<Definition[]>("/record/definitions?connection_id=" + id + "&refresh=" + version);
   const [choice, choose] = useState<Choice>(initial || { term: "", area: "", example: "", reason: "" });
@@ -58,8 +60,8 @@ export function Review({
         !/:(unkept|own-runs)$/.test(r.id)),
   );
   return (
-    <div className={s.split}>
-      <aside className={s.list}>
+    <div className={focused ? s.focused : s.split}>
+      {!focused && <aside className={s.list}>
         <h2>Knowledge review</h2>
         <Button variant="outline" onClick={() => choose({ term: "", area: "", example: "", reason: "" })}>
           New definition
@@ -121,7 +123,8 @@ export function Review({
             <small>{a.tables.join(", ")}</small>
           </details>
         ))}
-      </aside>
+      </aside>}
+      {!defs.data && <p role="status" className={s.detail}>{defs.error || "Reading definitions…"}</p>}
       {defs.data && (
         <Editor
           key={version + JSON.stringify(choice)}

@@ -27,8 +27,43 @@ export function backendBase(): string {
  */
 export const FORWARDED_HEADERS = ["x-pramanyx-clock", "x-pramanyx-workspace"] as const;
 
-/** The headers a request to the API carries. `from` is the browser's request to this route (or its headers): what
- *  it says of the person's clock and workspace rides on; nothing else of it does. */
+/** Hosted chat uses the same host-only session as direct API requests. Only
+ * an explicitly configured app origin may use this relay. The API still
+ * verifies the session, tenant and permissions for each request. */
+export function chatAccessError(req: Request): Response | null {
+  const origin = process.env.PRAMANYX_CHAT_ORIGIN;
+  if (!origin) return null;
+  const secure = (url: URL) => url.protocol === "https:" ||
+    (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
+  try {
+    const app = new URL(origin);
+    const target = new URL(process.env.PRAMANYX_API_BASE ?? "");
+    if (app.origin !== origin || !secure(app) || !secure(target) ||
+        target.username || target.password || target.search || target.hash) throw Error();
+  } catch {
+    return new Response("Check the hosted chat origin and API address.", { status: 503 });
+  }
+  const site = req.headers.get("sec-fetch-site");
+  const sender = req.headers.get("origin");
+  if ((site && site !== "same-origin") || (sender && sender !== origin) ||
+      (req.method === "POST" && (sender !== origin ||
+        req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json")) ||
+      (!sender && site !== "same-origin")) {
+    return new Response("Open this conversation from the app.", { status: 403 });
+  }
+  if (!sessionCookie(req.headers)) return new Response("Sign in to continue.", { status: 401 });
+  return null;
+}
+
+// Match secrets.token_urlsafe(32) in security/sessions.py. Reject ambiguous
+// cookies and never send unrelated browser cookies or a vault key upstream.
+function sessionCookie(headers?: Headers): string | undefined {
+  const matches = (headers?.get("cookie") ?? "").split(";").map(v => v.trim())
+    .filter(v => v.startsWith("pramanyx_session="));
+  return matches.length === 1 && /^pramanyx_session=[A-Za-z0-9_-]{43}$/.test(matches[0])
+    ? matches[0] : undefined;
+}
+
 export function backendHeaders(from?: Request | Headers | null): Record<string, string> {
   const incoming = from instanceof Headers ? from : from?.headers;
   const carried: Record<string, string> = {};
@@ -36,12 +71,11 @@ export function backendHeaders(from?: Request | Headers | null): Record<string, 
     const value = (incoming?.get(name) ?? "").trim();
     if (value) carried[name] = value;
   }
+  const session = process.env.PRAMANYX_CHAT_ORIGIN && sessionCookie(incoming);
   return {
     "content-type": "application/json",
     accept: "text/event-stream",
     ...carried,
-    ...(process.env.PRAMANYX_SECRET_KEY
-      ? { "x-pramanyx-key": process.env.PRAMANYX_SECRET_KEY }
-      : {}),
+    ...(session ? { cookie: session } : {}),
   };
 }

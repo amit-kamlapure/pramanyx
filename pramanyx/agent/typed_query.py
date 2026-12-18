@@ -50,6 +50,10 @@ The query's shape:
  "start": "YYYY-MM-DD", "end": "YYYY-MM-DD" (exclusive), "grain": "day"|"week"|"month"|"quarter"|"year",
  "order_by": <a measure's name>, "descending": true|false, "limit": <n>}
 
+"by" is the requested grain only. A property qualified by its entity is one grouping, never an implicit
+request for that entity's ID. Sorting does not add a grouping. Use the measure name for order_by.
+Group keys already break ties in ascending order. Use decimals only on measures needing rounding.
+
 Use only names in the catalog. Count the entity the question counts. Reach another entity's property through a to-one
 link, as link.property. A share or a percentage is one measure with "where", divided by the same measure without it,
 scale 100. A margin or a difference is one measure "minus" another; it stays an amount unless the question asks for a
@@ -228,6 +232,12 @@ def ask(question: str, connection_id: str, *, dialect: str = "duckdb", schema_sc
             asked = user + f"\n\nYOUR REPLY: {str(reply.query_json)[:1500]}\nIT WAS NOT A JSON OBJECT. Reply with one."
             continue
         try:
+            from pramanyx.sql.grain_intent import extra_group_key
+            groups = query.get("by") if isinstance(query, dict) else None
+            if isinstance(groups, list) and all(isinstance(p, str) for p in groups):
+                problem = extra_group_key(question, groups)
+                if problem:
+                    raise ObjectQueryRefused(problem)
             compiled = compile_object_query(query, graph, dialect=dialect, fiscal_start_month=fiscal_start(),
                                             overlay=overlay, metrics=keyed_metrics_for(connection_id, graph.schema_name))
         except ObjectQueryRefused as exc:

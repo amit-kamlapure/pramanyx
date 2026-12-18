@@ -745,7 +745,7 @@ async def connection_freshness(conn_id: str):
             date_cols = [c for c in cols if _DATE_PAT.search(c)][:1]
             for col in date_cols:
                 try:
-                    result = db.execute("freshness", f'SELECT MAX({q}{col}{q}) AS max_ts FROM {q}{table}{q}', internal=True)
+                    result = db.execute("freshness", f'SELECT MAX({q}{col}{q}) AS max_ts FROM {q}{table}{q}')
                     if not result.error and result.rows and result.rows[0][0] not in (None, "NULL"):
                         val = str(result.rows[0][0])
                         if max_ts is None or val > max_ts:
@@ -763,11 +763,6 @@ async def connection_freshness(conn_id: str):
 
 @router.get("/connections/{conn_id}/tables/{table}/sample")
 async def table_sample(conn_id: str, table: str, limit: int = 100, schema: str = ""):
-    loop = asyncio.get_running_loop()
-    try:
-        open_connection_for(conn_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Connection not found")
     safe_table  = table.replace('"', '').replace('`', '').replace(';', '')
     safe_schema = schema.replace('"', '').replace('`', '').replace(';', '') if schema else ""
     _limit = int(limit)
@@ -781,20 +776,17 @@ async def table_sample(conn_id: str, table: str, limit: int = 100, schema: str =
         try:
             from pramanyx.db.quoting import qualified_table
             ref = qualified_table(db, safe_table, safe_schema or None)
-            result = db.execute("sample", f"SELECT * FROM {ref} LIMIT {_limit}", internal=True)
+            # A catalog preview returns data to the reader. Use the same policy and audit path as the editor.
+            result = db.execute("sample", f"SELECT * FROM {ref} LIMIT {_limit}")
             error = result.error
             if error and getattr(db, "_seed_failed", None):
                 # A failed seed materialization presents as "table does not exist" —
                 # surface the real cause instead of a bare binder error.
                 error = f"{error} (sample seed problem: {db._seed_failed})"
-            columns = result.columns
-            # A sample is read as platform plumbing (no audit row for every catalog click), but its rows go to a
-            # reader: a person's identifiers are masked here as on every other door, and said (R14b).
-            from pramanyx.security.pii import mask_rows
-            rows, masked_said = mask_rows(columns, result.rows or [])
-            out = {"columns": columns, "rows": rows, "row_count": len(rows), "error": error}
-            if masked_said:
-                out["caveats"] = [masked_said]
+            rows = [] if error else result.rows or []
+            out = {"columns": result.columns, "rows": rows, "row_count": len(rows), "error": error}
+            if result.caveats:
+                out["caveats"] = result.caveats
             return out
         finally:
             if db:
@@ -803,7 +795,7 @@ async def table_sample(conn_id: str, table: str, limit: int = 100, schema: str =
                 except Exception:
                     pass
 
-    return await loop.run_in_executor(None, _work)
+    return await asyncio.to_thread(_work)
 
 
 @router.get("/connections/{conn_id}/tables/{table}/columns")

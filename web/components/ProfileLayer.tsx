@@ -266,7 +266,7 @@ function DomainPatterns({ connectionId, canvasId, schema, domain }: {
       {shown.length === 0 ? (
         <Empty>
           {patterns.length === 0
-            ? "No patterns yet — they emerge as the explorer covers more domains and angles."
+            ? "No patterns found yet."
             : `No ${filter === "all" ? "" : `${PATTERN_KIND[filter].toLowerCase()} `}pattern involves ${domain}.`}
         </Empty>
       ) : (
@@ -445,7 +445,7 @@ export function ProfileLayer({ connectionId, canvasId, schema, workspaceId }: {
           ) : failed !== null ? (
             <ReadFailed what="the domains" error={failed} onRetry={reread} />
           ) : names.length === 0 ? (
-            <Empty>No domains yet — the explorer files each finding under one as it runs.</Empty>
+            <Empty>No domains yet.</Empty>
           ) : visible.length === 0 ? (
             <Empty>No domain matches.</Empty>
           ) : visible.map(d => {

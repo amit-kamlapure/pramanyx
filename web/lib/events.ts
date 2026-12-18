@@ -92,7 +92,7 @@ function deliver(ev: KernelEvent) {
 function openStream() {
   if (es || subs.size === 0 || typeof window === "undefined") return;
   const url = `${getApiBase()}/events/stream${lastSeq ? `?since_seq=${lastSeq}` : ""}`;
-  es = new EventSource(url);
+  es = new EventSource(url, { withCredentials: true });
   es.onmessage = (m) => {
     retryMs = 1000;
     let ev: KernelEvent;

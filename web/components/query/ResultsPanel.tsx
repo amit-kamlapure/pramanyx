@@ -101,6 +101,7 @@ function newVizId(): string {
 
 export function ResultsPanel({
   results,
+  hidePager,
   resultIdx,
   onResultIdx,
   error,
@@ -122,6 +123,7 @@ export function ResultsPanel({
 }: {
   /** SE-8B — every statement's result, in run order. One entry for a single run. */
   results: TypedQueryResult[];
+  hidePager?: boolean;
   resultIdx: number;
   onResultIdx: (i: number) => void;
   error: string;
@@ -648,7 +650,7 @@ export function ResultsPanel({
           how the run went at the right. A chart is a tab of its own, as before — "Chart" draws the first. The pager of a
           run of several statements leads the row. */}
       <div className="aug-rtabs" data-testid="results-views">
-          {results.length > 1 && (
+          {!hidePager && results.length > 1 && (
             <span style={{ display: "flex", alignItems: "center", gap: 2, marginRight: 6, flexShrink: 0 }}>
               <Button variant="soft" size="xs" title="Previous statement's result" aria-label="Previous result"
                 disabled={resultIdx === 0} onClick={() => onResultIdx(resultIdx - 1)}>
@@ -742,7 +744,7 @@ export function ResultsPanel({
             {/* the outcome in its colour, as words — not a boxed badge (2026-11-20, borders are the exception) */}
             <span data-testid="results-status" className="aug-fs-sm"
               style={{ display: "inline-flex", alignItems: "center", gap: 5, color: result.error ? "var(--red4)" : "var(--grn4)", ...NUM }}>
-              <Icon name={result.error ? "warning" : "check"} size={12} />
+              {result.error && <Icon name="warning" size={12} />}
               {result.error ? "Failed" : "Succeeded"} · {formatSeconds(result.duration_ms)}
             </span>
             {result.receipt_id && (

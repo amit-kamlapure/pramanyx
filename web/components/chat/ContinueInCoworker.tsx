@@ -57,7 +57,7 @@ export function ContinueInCoworker() {
   const [going, setGoing] = useState(false);
   // not inside the coworker's own frame of the app (its "In the app" page): there the conversation is carried on with
   // the coworker's own "Continue here"
-  const framed = typeof window !== "undefined" && window.top !== window.self;
+  const framed = typeof window !== "undefined" && (window.top !== window.self || window.location.pathname === "/coworker");
   if (!sessionId || framed || !door?.available || !door.url) return null;
   const go = async () => {
     setGoing(true);

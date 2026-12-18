@@ -52,13 +52,13 @@ def forget_kept() -> None:
 def gather(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
     """Each kind's reader, side by side — or the same person's reading of a moment ago, when no write has been served
     since (`GATHER_KEPT_S`); a kept reading says when it was read. The caller gets its own copy."""
-    found, said = _KEPT.read(_gather_key(scope, kinds), lambda: _gather(scope, kinds))
+    found, said = _KEPT.read(_gather_key(scope, kinds), lambda: gather_live(scope, kinds))
     if said and kinds:
         found[kinds[0]].said.append(said)
     return found
 
 
-def _gather(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
+def gather_live(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
     """Each kind's reader, side by side. One that raises is said, and its kind is empty. How long each took is kept
     (`LAST_TOOK`) and a slow one logged."""
     import logging
@@ -79,7 +79,10 @@ def _gather(scope: Scope, kinds: tuple = KINDS) -> dict[str, Found]:
                 logging.getLogger(__name__).info("discover: the %s reader took %d ms", kind, took)
     with ThreadPoolExecutor(max_workers=len(kinds), thread_name_prefix="discover") as pool:
         futures = {k: pool.submit(contextvars.copy_context().run, run, k) for k in kinds}
-        return {k: f.result() for k, f in futures.items()}
+        found = {k: f.result() for k, f in futures.items()}
+    from pramanyx.discover.knowledge import apply_clearances
+    apply_clearances(scope, found)
+    return found
 
 
 def order_key(i: Item) -> tuple:
@@ -237,7 +240,7 @@ def list_items(scope: Scope, *, kind: str = "", area: str = "", certified: bool 
     puts the most used this month first (D5), the rest after in their usual order; ``"name"`` orders by name, and
     ``"recent"`` the newest changed first (the Areas' lists, 2026-11-25: "Most used", by name, recently changed)."""
     kinds = (kind,) if kind else KINDS
-    found = gather(scope, kinds)
+    found = gather_live(scope, kinds)
     items = all_items(found)
     if area:
         items = [i for i in items if i.area == area]

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getApiBase } from "@/lib/config";
-import { formatTimestamp, formatPreciseNumber } from "@/lib/format";
+import { cleanLabel, formatTimestamp, formatPreciseNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import styles from "./AnswerComparison.module.css";
@@ -16,7 +16,8 @@ type Page = { items: Answer[]; next: number | null };
 const factors = ["definition", "filters", "data"] as const;
 type Factor = typeof factors[number];
 type Attribution = {
-  method: "Shapley";
+  method: "Shapley" | "Ordered";
+  order?: ("filters" | "data")[];
   effects: Record<Factor, string>;
   total: string;
   inputs: { definition: string; filters: string; source: string; version: string }[];
@@ -51,7 +52,7 @@ function Summary({ answer }: { answer: Answer }) {
     <strong>{answer.surface} {answer.agent} {answer.value != null && <>· {amount(answer.value)} {answer.unit}</>}</strong>
     <span>{answer.question}</span>
     {!!answer.cut?.filters?.length && <small>{display(answer.cut.filters)}</small>}
-    <small>{[answer.connection, answer.schema === "*" ? "Connection default" : answer.schema, formatTimestamp(answer.time), answer.id.slice(0, 8)].filter(Boolean).join(" · ")}</small>
+    <small title={[answer.connection, answer.schema, answer.id].filter(Boolean).join(" · ")}>{formatTimestamp(answer.time)}</small>
   </>;
 }
 
@@ -61,6 +62,25 @@ function signed(value: string) {
 
 function Contributions({ result, unit }: { result: Attribution; unit?: string }) {
   const names = { definition: "Definition", filters: "Filters", data: "Source data" };
+  if (result.method === "Ordered" && result.order) {
+    return <section aria-label="Ordered replay" className={styles.effects}>
+      <h3>Ordered replay · same definition</h3>
+      <div className={styles.steps}>
+      <table>
+        <thead><tr><th>Step</th><th>Filters</th><th>Snapshot</th><th>Result {unit}</th><th>Change</th></tr></thead>
+        <tbody>{result.runs.map(({scenario, value}, i) => {
+          const factor = i ? result.order?.[i - 1] : undefined;
+          const filter = result.inputs[scenario[1] === "A" ? 0 : 1];
+          return <tr key={scenario}>
+            <th>{factor ? names[factor] : "Start"}</th><td>{filter.filters}</td>
+            <td>{scenario[2]}</td><td>{amount(value)}</td>
+            <td>{factor ? signed(result.effects[factor]) : "—"}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+      </div>
+    </section>;
+  }
   return <section aria-label="Attribution" className={styles.effects}>
     <h3>What contributed to the change?</h3>
     <table>
@@ -101,7 +121,7 @@ function Difference({ diff }: { diff: Diff }) {
   </table>;
   return <>
     {diff.rows.length > 0 && <table>
-      <thead><tr><th>{diff.rows[0].group.length ? "Group" : diff.left.metric !== diff.right.metric ? "Row count" : diff.left.metric}</th><th>A</th><th>B</th><th>B − A {diff.left.unit}</th></tr></thead>
+      <thead><tr><th>{diff.rows[0].group.length ? "Group" : diff.left.metric !== diff.right.metric ? "Row count" : cleanLabel(diff.left.metric || "Result")}</th><th>A</th><th>B</th><th>B − A {diff.left.unit}</th></tr></thead>
       <tbody>{diff.rows.slice(0, limit).map(row => <tr key={JSON.stringify(row.group)}>
         <th>{row.group.length ? row.group.map(v => v ?? "NULL").join(" / ") : "Total"}</th>
         <td>{row.state === "added" ? "Absent" : row.left == null ? "NULL" : amount(row.left)}</td>
@@ -130,6 +150,7 @@ function Difference({ diff }: { diff: Diff }) {
     <details><summary>Recorded answers and SQL</summary>
       {[diff.left, diff.right].map((a, i) => <section key={a.id}>
         <a target="_blank" rel="noreferrer" href={"/receipt/" + encodeURIComponent(a.id)}>{i ? "B" : "A"} · Open receipt ↗</a>
+        <small>{[a.connection, a.schema, a.id].filter(Boolean).join(" · ")}</small>
         <p>{a.headline}</p><pre>{a.sql || "SQL unavailable"}</pre>
       </section>)}
     </details>

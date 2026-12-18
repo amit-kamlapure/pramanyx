@@ -8,6 +8,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from pramanyx.db.admission import reserve
 from pramanyx.licensing import Capability, gate
 from pramanyx.security.authz import connection_owner_guard
 
@@ -387,7 +388,7 @@ def _typed_response(result, payload: dict, limit: int, duration_ms: float,
 #: The typed response by its public name — the dashboard's own query cards read a run the way the SQL editor does (Arc AP-7).
 typed_response = _typed_response
 
-@router.post("/query/run")
+@router.post("/query/run", dependencies=[Depends(reserve)])
 async def query_run(body: _QueryRunRequest, request: Request):
     """Execute a SQL query against a registered connection — as written. A statement that measures
     a declared metric without the metric's filter is told so in its caveats, never rewritten
@@ -460,7 +461,9 @@ async def _query_run(body: _QueryRunRequest, request: Request):
     _typed = body.format == "typed"
     _variant = f"{body.format}:{body.limit}:{'bulk' if body.use_bulk else 'std'}"
     tenancy = None
-    if body.use_cache:
+    # Bound values change which rows are returned. Keep them out of both the cache key and stored results.
+    cacheable = body.use_cache and not body.params
+    if cacheable:
         from pramanyx.db.connection import result_cache_tenancy
         from pramanyx.db.matcache import get_cached_entry
         tenancy = result_cache_tenancy()
@@ -602,7 +605,7 @@ async def _query_run(body: _QueryRunRequest, request: Request):
         typed = _typed_response(result, typed_payload, _limit, duration_ms,
                                 receipt_id, caveats, requested_sql=body.sql,
                                 sources=_output_sources(lineage_rows))
-        if body.use_cache and not result.error:
+        if cacheable and not result.error:
             from pramanyx.db.matcache import put_cache
             # Cache what the RESPONSE says, not what the cursor returned: `_typed_response`
             # has already dropped the n+1 probe row and JSON-normalised the cells. Storing the
@@ -619,7 +622,7 @@ async def _query_run(body: _QueryRunRequest, request: Request):
             )
         return typed
 
-    if body.use_cache and not result.error:
+    if cacheable and not result.error:
         from pramanyx.db.matcache import put_cache
         put_cache(body.conn_id, body.sql, result, tenancy=tenancy, variant=_variant)
 
@@ -725,7 +728,7 @@ def _count_response(body: _QueryCountRequest, total: Optional[int], as_of: str, 
             "error": error, "code": code}
 
 
-@router.post("/query/count")
+@router.post("/query/count", dependencies=[Depends(reserve)])
 async def query_count(body: _QueryCountRequest, request: Request):
     """DE-5d — how many rows the statement returns in all, for a result the row limit cut. ``COUNT(*)`` over
     the person's statement, through the run's door under the run's label. ``as_of`` is when the engine
@@ -773,7 +776,7 @@ def _page_refusal(body: _QueryMoreRequest, *, error: str, code: Optional[str], d
             "offset": body.offset, "ordered": None}
 
 
-@router.post("/query/more")
+@router.post("/query/more", dependencies=[Depends(reserve)])
 async def query_more(body: _QueryMoreRequest, request: Request):
     """DE-5d — the next page of a cut result: rows ``offset`` onward of the person's statement, typed, through
     the run's door under the run's label, with one extra row asked for as the proof there is more.
@@ -2007,8 +2010,11 @@ def column_distinct(conn_id: str, table: str, column: str, schema: "str | None" 
         n = max(1, min(int(limit), 1000))
         from pramanyx.db.quoting import ident_quote
         q = ident_quote(db)
+        if any(q in part for part in (table, schema or "", column)):
+            raise HTTPException(status_code=400, detail="Invalid table or column name")
         qt, qc = _quote_ident(table, schema, q), f"{q}{column}{q}"
-        res = db.execute("__distinct__", f"SELECT DISTINCT {qc} AS v FROM {qt} WHERE {qc} IS NOT NULL ORDER BY 1 LIMIT {n}", internal=True)
+        # Keep the source name for masking. A picker is a data read, even when it only returns one column.
+        res = db.execute("__distinct__", f"SELECT DISTINCT {qc} FROM {qt} WHERE {qc} IS NOT NULL ORDER BY 1 LIMIT {n}")
         if getattr(res, "error", None):
             # DE-5d: a typed refusal, not an empty list — an empty list here taught the picker (and
             # its reader) that the column had no values, when the table could not be read at all.
@@ -2016,11 +2022,13 @@ def column_distinct(conn_id: str, table: str, column: str, schema: "str | None" 
         vals = [None if r[0] is None else str(r[0]) for r in (res.rows or [])]
         # A filter picker over a person's identifiers lists none of them (R14b): the column is read by its name and
         # its values as every door reads it, and the picker is told why it is empty of them.
-        from pramanyx.security.pii import mask_rows
-        masked, said = mask_rows([column], [[v] for v in vals])
-        if said:
-            return {"values": [], "truncated": False, "withheld": said}
-        return {"values": vals, "truncated": len(vals) >= n}
+        from pramanyx.security.pii import SAID_PREFIXES
+        caveats = getattr(res, "caveats", None) or []
+        if any(c.startswith(SAID_PREFIXES) for c in caveats) or any(
+                d.startswith("pii-redacted:") for d in getattr(res, "doors", [])):
+            return {"values": [], "truncated": False,
+                    "withheld": " ".join(caveats) or "Sensitive values withheld."}
+        return {"values": vals, "truncated": len(vals) >= n, **({"caveats": caveats} if caveats else {})}
     finally:
         try:
             db.close()

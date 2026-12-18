@@ -66,11 +66,11 @@ body[data-ds-dark-theme] [class*="_sidebarCol"][class*="_sidebarCol"] { backgrou
 body:not([data-ds-dark-theme]) [class*="_sidebarCol"][class*="_sidebarCol"] { border-right: none !important; }
 /* New conversation: OUTLINED, the platform's action at rest since 2026-12-04 (the 11-20 soft fill is retired; audit R10,
    2026-12-09: "a filled grey slab"). A fill only on hover. */
-[class*="_newSession"][class*="_newSession"] {
+button[class*="_newSession"] {
   background: transparent !important; box-shadow: none !important;
   border: 1px solid color-mix(in srgb, currentColor 22%, transparent) !important;
 }
-[class*="_newSession"][class*="_newSession"]:hover { background: color-mix(in srgb, currentColor 8%, transparent) !important; }
+button[class*="_newSession"]:hover { background: color-mix(in srgb, currentColor 8%, transparent) !important; }
 /* A badge is its tint and its words, no edge. */
 [class*="_previewBadge"] { border-color: transparent !important; }
 /* The conversation list is a list: its rows at 13 and their times at 11, as every list on the platform (2026-11-20; it

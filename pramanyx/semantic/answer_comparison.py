@@ -157,10 +157,10 @@ def choices(query="", offset=0, limit=40, connection=""):
         if artifact and visible(artifact) and (not connection or artifact.get("conn_id") == connection):
             evidence, _ = _evidence(artifact)
             if connection and evidence.get("metric"):
-                evidence["peers"] = _recent_peers(evidence, ledger, visible)
+                evidence["peers"], evidence["matching_peers"] = _recent_peers(evidence, ledger, visible)
             return {"items": [evidence], "next": None}
     for _ in range(10):
-        batch = ledger.artifacts_of_kind(list(RECEIPT_KINDS), limit=100, offset=offset, include_history=True)
+        batch = ledger.artifacts_of_kind(list(RECEIPT_KINDS), conn_id=connection or None, limit=100, offset=offset, include_history=True)
         for a in batch:
             offset += 1
             if (connection and a.get("conn_id") != connection) or not visible(a):
@@ -176,14 +176,18 @@ def choices(query="", offset=0, limit=40, connection=""):
 
 
 def _recent_peers(reference, ledger, visible):
-    """Newest visible receipt per other surface in the recent window. A matching number alone proves no plan."""
-    found = {}
-    for artifact in ledger.artifacts_of_kind(list(RECEIPT_KINDS), limit=250, offset=0, include_history=True):
+    """Newest visible receipt per other surface across retained history. A matching number alone proves no plan."""
+    found, matching = {}, {}
+    expected = {"Data Canvas", "Ask", "Schedule", "Coworker", "Agent"} - {reference["surface"]}
+    for artifact in ledger.metric_receipts(reference["connection"], reference["metric"]):
         if artifact.get("conn_id") != reference["connection"] or not visible(artifact):
             continue
         summary = _summary(artifact)
         surface = summary["surface"]
-        if (surface == reference["surface"] or surface in found or summary["metric"] != reference["metric"]):
+        if (surface == reference["surface"] or surface in matching or summary["metric"] != reference["metric"]):
+            continue
+        # Skip unrelated history before reading any additional private values.
+        if surface in found and (artifact["payload"].get("semantic_plan") or {}).get("id") != reference.get("plan_id"):
             continue
         peer, _ = _evidence(artifact)
         # A connection-wide definition may resolve "*" to a concrete schema only at execution.
@@ -192,18 +196,26 @@ def _recent_peers(reference, ledger, visible):
                 and (not peer.get("definition_digest")
                      or peer["definition_digest"] != reference.get("definition_digest"))):
             continue
-        same_plan = bool(reference.get("plan_id") and peer.get("plan_id") == reference["plan_id"])
+        same_plan = bool(reference["plan_verified"] and peer["plan_verified"]
+                         and peer.get("plan_id") == reference["plan_id"])
         a, b = _number(reference.get("value")), _number(peer.get("value"))
         verdict = "unverified"
         if a is not None and b is not None and peer.get("unit") == reference.get("unit"):
             verdict = "equal" if a == b else "different"
-        found[surface] = {**_summary(artifact), "value": peer.get("value"), "verdict": verdict,
-                          "same_plan": same_plan, "definition_digest": peer.get("definition_digest"),
-                          "plan_id": peer.get("plan_id")}
-    return list(found.values())
+        entry = {**_summary(artifact), "value": peer.get("value"), "verdict": verdict,
+                 "same_plan": same_plan, "definition_digest": peer.get("definition_digest"),
+                 "plan_verified": peer["plan_verified"], "source_version": peer["source_version"],
+                 "plan_id": peer.get("plan_id")}
+        found.setdefault(surface, entry)
+        if same_plan:
+            matching[surface] = entry
+            if expected.issubset(matching):
+                break
+    return list(found.values()), list(matching.values())
 
 
 def _evidence(a):
+    from pramanyx.semantic.execution_plan import matches_receipt
     p = a["payload"]
     plan = p.get("semantic_plan") or {}
     saved = Ledger.default().kv_get("answer_values_" + receipt_owner(), a["id"])
@@ -215,7 +227,8 @@ def _evidence(a):
             rows = report.get("rows") or []
             if plan.get("sql") and report.get("sql") == plan["sql"] and len(rows) == 1 and isinstance(rows[0], list) and len(rows[0]) == 1:
                 saved = {"groups": {"[]": _cell(rows[0][0])}, "count": 1}
-    return {**_summary(a, saved), "headline": p.get("headline"), "plan_id": plan.get("id"),
+    return {**_summary(a, saved), "plan_verified": matches_receipt(plan, p, a["conn_id"]),
+            "headline": p.get("headline"), "plan_id": plan.get("id"),
             "definition_digest": plan.get("definition_digest"), "tables": plan.get("tables") or p.get("tables"),
             "filters": plan.get("filters"), "links": plan.get("links"), "measure": plan.get("measure"),
             "source_version": (saved or {}).get("version"), "snapshot_reason": (saved or {}).get("reason"),
@@ -226,7 +239,7 @@ def saved_metric_sources(connection, schema, wanted, limit=250):
     """Most recent visible, exact statement per approved definition in the review window."""
     ledger, visible = Ledger.default(), visibility()
     found = {}
-    for a in ledger.artifacts_of_kind(list(RECEIPT_KINDS), limit=limit, include_history=True):
+    for a in ledger.artifacts_of_kind(list(RECEIPT_KINDS), conn_id=connection, limit=limit, include_history=True):
         if a.get("conn_id") != connection or not visible(a):
             continue
         plan = a["payload"].get("semantic_plan") or {}

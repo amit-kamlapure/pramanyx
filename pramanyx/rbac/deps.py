@@ -100,6 +100,12 @@ def enforce_rbac(request: Request) -> None:
     route = request.scope.get("route")
     template = getattr(route, "path", None) or path
     perm = required_permission(request.method, template)
+    if (template == "/mcp-servers" or template.startswith("/mcp-servers/")
+            or template in {"/coworker/source-search", "/integrations/{provider_id}/app"}
+            or (template.startswith("/slack-bots") and perm == Permission.ADMIN_MANAGE_ORG)):
+        from pramanyx.rbac.resolver import manages_shared_integrations
+        if template != "/mcp-servers/oauth/callback" and not manages_shared_integrations(principal):
+            raise HTTPException(403, "Shared integrations require a deployment administrator.")
     if perm is None:
         return
     if not has_permission(principal, perm):

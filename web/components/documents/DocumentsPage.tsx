@@ -200,7 +200,7 @@ export function DocumentsPage({ connectionId, connections = [] }: {
   const chunksSub = f.indexed == null
     ? "search status not read"
     : f.orphans > 0 ? `${formatCount(f.orphans)} of them not listed`
-    : f.indexed === f.listed ? "matches the list" : `of ${formatCount(f.listed)} listed`;
+    : f.indexed === f.listed ? "" : `of ${formatCount(f.listed)} listed`;
 
   const docRow = (doc: DocumentEntry, i: number) => (
     <DocumentRow key={doc.doc_id} doc={doc} first={i === 0} status={status} connections={connections} now={now}
@@ -346,7 +346,7 @@ export function DocumentsPage({ connectionId, connections = [] }: {
                 <GroupHead first name="Compiled from your schemas" count={schemaDocs.length}
                   right={<span className="aug-fs-xs" style={MUTED}
                     title="Built from each connection's schema so agents can answer questions about your tables. They rebuild themselves.">
-                    searchable · not uploaded by you
+                    Auto-generated
                   </span>} />
                 {schemaDocs.map(docRow)}
               </>

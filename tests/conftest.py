@@ -85,6 +85,7 @@ os.environ["PRAMANYX_CONNECTION_SETTINGS"] = os.path.join(_test_registry_dir,
 _test_stores_dir = tempfile.mkdtemp(prefix="pramanyx-test-stores-")
 for _env, _file in (
     ("PRAMANYX_HISTORY_DB", "history.db"),
+    ("PRAMANYX_ADMISSION_DB", "admission.db"),
     ("PRAMANYX_METASTORE_DB", "metastore.db"),
     ("PRAMANYX_WORKSPACES_DB", "workspaces.db"),
     ("PRAMANYX_AUDIT_DB", "audit.db"),

@@ -173,17 +173,18 @@ def has_outward_effect(automation: Automation) -> bool:
     return any(e.kind in OUTWARD_EFFECT_KINDS for e in automation.effects)
 
 
-def last_delivery_claim(automation_id: str) -> str:
+def last_delivery_claim(automation_id: str, *, required: bool = False) -> str:
     """When this automation last *attempted* an outward send, or ``""``.
 
-    Read by due-ness alongside the run row. Best-effort: if the ledger cannot be
-    reached the claim reads empty, which degrades to exactly the pre-4.1a behaviour
-    rather than blocking every automation on a store hiccup.
+    Outbound schedules cannot infer that no previous send happened from an
+    unavailable store. Other schedules can still use the run history.
     """
     try:
         from pramanyx.kernel.ledger import Ledger
         return str(Ledger.default().kv_get(_CLAIM_STORE, automation_id, "") or "")
-    except Exception:
+    except Exception as exc:
+        if required:
+            raise ProbeUnavailable("Delivery history unavailable. Check the last send before retrying.") from exc
         logger.debug("automations: delivery claim unreadable", exc_info=True)
         return ""
 
@@ -191,18 +192,14 @@ def last_delivery_claim(automation_id: str) -> str:
 def claim_delivery(automation_id: str, started_at: str) -> bool:
     """Record that an outward send is ABOUT to happen. Returns whether it stuck.
 
-    A claim that fails to write is reported, never swallowed into a silent send: the
-    caller decides, and it decides to deliver anyway. Refusing to send because the
-    bookkeeping failed would trade a rare duplicate for a certain missed brief, and a
-    brief that never arrives is the worse failure.
+    Return False when delivery cannot be recorded. The caller must stop before dispatch.
     """
     try:
         from pramanyx.kernel.ledger import Ledger
         Ledger.default().kv_put(_CLAIM_STORE, automation_id, started_at)
         return True
     except Exception:
-        logger.warning("automations: could not claim delivery for %s — sending anyway, "
-                       "so a crash in this window could duplicate it", automation_id,
+        logger.warning("automations: could not claim delivery for %s, holding send", automation_id,
                        exc_info=True)
         return False
 
@@ -315,7 +312,10 @@ def _schedule_fired(cond: Condition, automation: Automation, now: datetime) -> t
     # row means a process that died between the send and the write looks like it never
     # ran, and the next tick re-sends the same period — to a real person. Whichever is
     # later wins, so a claim can only ever hold a period back, never push it forward.
-    claimed = _parse(last_delivery_claim(automation.id) or "")
+    attempted = last_delivery_claim(automation.id, required=has_outward_effect(automation))
+    claimed = _parse(attempted)
+    if attempted and claimed is None and has_outward_effect(automation):
+        raise ProbeUnavailable("Unrecognized delivery timestamp. Check the previous delivery.")
     if claimed is not None and (prev is None or claimed > prev):
         prev = claimed
     if prev is None:
@@ -2115,7 +2115,7 @@ def _dispatch_metric_value(effect: Effect, automation: Automation) -> EffectOutc
     before any downstream step can consume the number.
     """
     from pramanyx.semantic.answer_comparison import record_metric
-    from pramanyx.semantic.execution_plan import read_statement
+    from pramanyx.semantic.execution_plan import read_scalar
     from pramanyx.semantic.metrics import MetricValue, get_metric, home_schema, scheduled_dataset
 
     name = effect.metric
@@ -2134,17 +2134,16 @@ def _dispatch_metric_value(effect: Effect, automation: Automation) -> EffectOutc
                              message=f"unknown metric: {name}")
     try:
         dataset = scheduled_dataset(home_schema(metric))
-        plan, rows = read_statement(metric, automation.conn_id, dataset)
-        computed = MetricValue(value=rows[0][0] if rows else None, sql=plan.sql)
+        plan, rows = read_scalar(metric, automation.conn_id, dataset)
+        if len(rows) != 1 or len(rows[0]) != 1:
+            raise ValueError("A scheduled metric must return exactly one row and one column.")
+        computed = MetricValue(value=rows[0][0], sql=plan.sql)
     except (RuntimeError, ValueError) as exc:
         return EffectOutcome(kind=effect.kind, target=name, status="failed",
                              message=f"{metric.label} could not be computed: {exc}")
     except KeyError:
         return EffectOutcome(kind=effect.kind, target=name, status="dispatch_error",
                              message=f"unknown connection: {automation.conn_id}")
-    if len(rows) != 1 or len(rows[0]) != 1:
-        return EffectOutcome(kind=effect.kind, target=name, status="failed",
-                             message="A scheduled metric must return exactly one row and one column.")
     receipt = record_metric({"semantic_plan": plan.explain(), "rows": rows}, "schedule", plan.snapshot)
     if not receipt.get("receipt_id"):
         return EffectOutcome(kind=effect.kind, target=name, status="failed",
@@ -2446,6 +2445,41 @@ def _run_effect(effect: Effect, automation: Automation, dispatch: Dispatch, *,
             sleep_budget[0] -= delay
 
 
+def rehearse_reliability(automation: Automation) -> dict:
+    """Exercise the worker retry loop and filesystem lock without touching a real send or its claim."""
+    from pramanyx.automations.metric_lock import reserve
+
+    from pramanyx.automations.recovery_probe import recovery_probe
+
+    def scenario(first: str):
+        delays = []
+        calls = []
+
+        def simulate(step, _automation):
+            calls.append(first if not calls else "executed")
+            return EffectOutcome(kind=step.kind, status=calls[-1])
+
+        outcome = _run_effect(Effect(kind="notify", config={"trigger_id": "rehearsal"}), automation,
+                              simulate, sleeper=delays.append, rng=lambda: 0.5,
+                              sleep_budget=[MAX_RETRY_SLEEP_SECONDS])
+        return {"attempts": outcome.attempts, "status": outcome.status, "delay": sum(delays)}
+
+    # A separate, stable lock namespace ensures a rehearsal never delays the real schedule.
+    key = "rehearsal/" + automation.id
+    with reserve(key) as acquired:
+        if not acquired:
+            return {"busy": True}
+        with reserve(key) as second:
+            excluded = not second
+        transient = scenario("failed")
+        uncertain = scenario("uncertain")
+        permanent = scenario("dispatch_error")
+        crash = recovery_probe()
+    with reserve(key) as recovered:
+        return {"busy": False, "crash": crash, "excluded": excluded, "recovered": recovered, "transient": transient,
+                "uncertain": uncertain, "permanent": permanent, "retries": automation.max_retries}
+
+
 def _walk_automation(
     automation: Automation,
     *,
@@ -2669,7 +2703,9 @@ def _walk_automation(
     if persist and not resume and has_outward_effect(automation):
         # Not on a resume: the tick that parked already claimed this period, and a second
         # claim for the same period is exactly the double-send 4.1a exists to stop.
-        claim_delivery(automation.id, started)
+        if not claim_delivery(automation.id, started):
+            return _finish(AutomationRun(**base, outcome="gated",
+                                         reason="Delivery could not be recorded. No steps ran. Check storage before retrying."))
     sleep_budget = [MAX_RETRY_SLEEP_SECONDS]
 
 
@@ -3323,14 +3359,17 @@ def run_automation(
     from pramanyx.telemetry import bind_run
     kind = "monitor" if str(automation.id or "").startswith(MONITOR_PREFIX) else "automation"
     from pramanyx.automations.metric_lock import reserve
-    guard = persist and not dry_run and any(e.kind == "metric_value" for e in automation.effects)
+    metric = any(e.kind == "metric_value" for e in automation.effects)
+    guard = persist and not dry_run and (metric or has_outward_effect(automation)
+                                         or automation.agent_id or any(e.agent_id for e in automation.effects))
     try:
         with bind_run(run_id, kind), reserve(automation.id if guard else "") as acquired:
             if not acquired:
                 from pramanyx.automations.store import append_run
                 held = AutomationRun(id=run_id, automation_id=automation.id, automation_name=automation.name,
                                      conn_id=automation.conn_id, outcome="gated", trace_id=parent.trace_id or run_id,
-                                     reason="Another metric run is active. No delivery attempted.")
+                                     reason=("Another metric run is active. No delivery attempted." if metric else
+                                             "Another run is active. No delivery attempted."))
                 held.finished_at = held.started_at
                 # A concurrent resume must never replace the paused run.
                 return held if resume else append_run(held)

@@ -48,6 +48,7 @@ CATALOGUE: dict[str, dict[str, Any]] = {
     "govern.cap": {"what": "a usage cap was set, changed or fired", "payload": ["action"], "emitted_by": "govern/cap_store"},
     "budget.exceeded": {"what": "a job was cancelled for exceeding a governed cap", "payload": ["agent", "reason"], "emitted_by": "kernel/jobs"},
     "answer.protection_removed": {"what": "a protected answer was retired", "payload": ["connection", "receipt", "by", "reason"], "emitted_by": "semantic/assurance"},
+    "agent.release_rule": {"what": "a release check policy change was requested", "payload": ["connection", "agent", "by", "required", "revision"], "emitted_by": "custom_agents/store"},
     "answer.agent_protection": {"what": "an agent was linked to or disconnected from a protected answer", "payload": ["connection", "receipt", "by", "agent", "reason"], "emitted_by": "semantic/assurance"},
     "metric.governance": {"what": "a governed metric was created, changed or deleted", "payload": ["metric", "action", "at"], "emitted_by": "routers/metrics"},
     "metric.enforcement": {"what": "a governed metric definition was enforced on an answer", "payload": ["metric", "enforced"], "emitted_by": "routers/investigations"},

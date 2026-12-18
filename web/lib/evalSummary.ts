@@ -220,10 +220,9 @@ export function verdictOf(exp: EvalExperiment, runs: EvalRun[]): Verdict {
     : { kind: "clears", delta, spread: b.spread, n: b.n };
 }
 
-/** The two sides by what they are: a flag's Off and On, a model's name — A is always the baseline. */
+/** A is the baseline. Model names belong in Settings. */
 export function sideWords(axis: ExperimentAxis | null | undefined, side: "a" | "b"): string {
   if (axis?.kind === "flag") return side === "a" ? "Off" : "On";
-  if (axis?.kind === "model") return (side === "a" ? axis.a_model : axis.b_model) || (side === "a" ? "A" : "B");
   return side === "a" ? "A" : "B";
 }
 
@@ -231,6 +230,6 @@ export function sideWords(axis: ExperimentAxis | null | undefined, side: "a" | "
 export function axisWords(axis: ExperimentAxis | null | undefined, labels: Record<string, string> = {}): string {
   if (!axis) return "Pair";
   if (axis.kind === "flag") return (axis.name && labels[axis.name]) || words(axis.name) || "a flag";
-  if (axis.kind === "model") return `${axis.a_model ?? "?"} vs ${axis.b_model ?? "?"}`;
+  if (axis.kind === "model") return "Model comparison";
   return words(axis.name) || axis.kind;
 }

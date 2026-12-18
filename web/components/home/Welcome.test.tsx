@@ -13,7 +13,7 @@ describe("the welcome", () => {
   it("is offered on a populated install, with its three doors, and Dismiss keeps it closed", async () => {
     const { unmount } = render(<Welcome firstRun={false} {...doors} />);
     expect(await screen.findByText("New here? Start with one of these")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("Load the demo →"));
+    fireEvent.click(screen.getByText("Load the demo"));
     expect(doors.onTryDemo).toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("home-welcome-dismiss"));
     expect(screen.queryByTestId("home-welcome")).toBeNull();

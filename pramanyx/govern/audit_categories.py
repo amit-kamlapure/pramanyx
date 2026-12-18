@@ -61,6 +61,7 @@ KIND_CATEGORY: dict[str, str] = {
     "connection.prerequisite_enabled": "governance_change",
     "govern.tag": "governance_change",
     "answer.protection_removed": "governance_change",
+    "agent.release_rule": "governance_change",
     "answer.agent_protection": "governance_change",
     "metric.governance": "governance_change",
     # KI-0 (§3.10) — the trusted-SQL door's lifecycle trail (seed / edit / propose /
@@ -334,6 +335,9 @@ def _summarize(kind: str, p: dict) -> str:
                 + f" on {p.get('securable', '?')}")
     if kind == "answer.protection_removed":
         return f"Removed protection from answer {str(p.get('receipt') or '?')[:12]}"
+    if kind == "agent.release_rule":
+        mode = "required" if p.get("required") else "advisory"
+        return f"Requested {mode} release checks for agent {p.get('agent', '?')}"
     if kind == "answer.agent_protection":
         action = "Linked an agent to" if p.get("agent") else "Unlinked an agent from"
         return f"{action} protected answer {str(p.get('receipt') or '?')[:12]}"
@@ -645,6 +649,7 @@ _SINKS: list[tuple[str, Callable[..., list[AuditEvent]]]] = [
     ("action_decision", lambda n, **w: _from_ledger("action.undone", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("govern.tag", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("answer.protection_removed", n, **w)),
+    ("governance_change", lambda n, **w: _from_ledger("agent.release_rule", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("answer.agent_protection", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("metric.governance", n, **w)),
     ("governance_change", lambda n, **w: _from_ledger("trusted_query.governance", n, **w)),

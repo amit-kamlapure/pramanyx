@@ -9,6 +9,8 @@ import { Theme } from "@radix-ui/themes";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
+vi.mock("@/lib/useMe", () => ({ useMe: () => ({ org_id: "default", permissions: ["resource.write", "admin.manage_org"] }) }));
+
 const api = vi.hoisted(() => ({
   getIntegrationsCatalog: vi.fn(),
   getSlackBotList: vi.fn(),

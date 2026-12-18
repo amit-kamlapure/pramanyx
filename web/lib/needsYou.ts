@@ -184,6 +184,8 @@ export function rowKind(r: Pick<WaitingRow, "source" | "kind_words">): string {
 
 /** The one count said the same way everywhere it is shown — Home, Now, the Inbox's head; the rail's badge is `badge`. */
 export function countWords(v: Pick<NeedsYou, "badge" | "waiting">): string {
+  if (!v.waiting && !v.badge) return "Nothing pending";
+  if (v.badge === v.waiting) return `${v.badge.toLocaleString()} unread`;
   return `${v.badge.toLocaleString()} not opened · ${v.waiting.toLocaleString()} waiting`;
 }
 

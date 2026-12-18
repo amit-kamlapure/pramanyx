@@ -59,13 +59,15 @@ _INSPECT_PROMPT = """\
 QUESTION:
 {question}
 
-SQL WRITTEN TO ANSWER IT:
+SQL EXECUTED SUCCESSFULLY:
 {sql}
 {schema_block}{declared_block}{asked_block}
 FIRST FEW RESULT COLUMNS AND ROWS (sample):
 {result_sample}
 
-Review whether the SQL actually answers the question. Check:
+The database resolved the tables and columns used by this statement. The schema excerpt can omit
+objects and aliases. Absence from the excerpt is never evidence that this query cannot run.
+Execution alone does not establish business correctness. Check:
 1. Are the right tables used (e.g. did "customers" question end up querying products)?
 2. Are all stated filters applied (e.g. "for a single month" → is there a WHERE date filter)?
 3. Is the aggregation correct (e.g. "ratio" → SUM/SUM not AVG)?
@@ -84,9 +86,8 @@ Each issue is a FACT about what this result counts, in plain words a person read
 revenue."): it is used to repair the query, and said to the person only if it cannot be repaired. Never a doubt ("may"),
 never an instruction to whoever writes the SQL, never SQL, never a column or function name the person did not use.
 
-CRITICAL: when the schema is given above, any column you name in suggested_fix MUST appear
-in it verbatim — never invent a plausible-sounding column (e.g. do not say "use fiscal_month"
-unless a fiscal_month column is actually listed). If the needed column is absent, say so.
+Any additional column in suggested_fix MUST appear verbatim in the schema excerpt. If you lack
+evidence for an alternative, describe the logical discrepancy only. Never invent a plausible-sounding column.
 
 Return:
 - valid: true if no significant issues
@@ -149,7 +150,7 @@ def inspect(
 
         from pramanyx.answer.part_of_whole import conditions_named
         named = conditions_named(sql, question, dialect)
-        schema_block = f"\nSCHEMA (the only columns that exist):\n{schema}\n" if schema else ""
+        schema_block = f"\nSCHEMA EXCERPT (partial):\n{schema}\n" if schema else ""
         declared_block = (f"\nWHAT THIS ORGANISATION DECLARED (the authority on what its words mean):\n{declared}\n"
                           if declared.strip() else "")
         prompt = _INSPECT_PROMPT.format(

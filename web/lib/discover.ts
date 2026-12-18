@@ -59,6 +59,10 @@ export interface DiscoverItem {
   /** Search only: why it matched ("by meaning", "its name", "its column sale_price"), the other connections the same
    *  table stands on, and how near in meaning it was (0 when found by words alone). */
   matched?: string[];
+  citation?: {
+    kind: DiscoverKind; id: string; title: string; href: string; connection_id: string; updated_at: string;
+    excerpt?: string; chunk_index?: number | null;
+  };
   also_on?: string[];
   similarity?: number;
   /** Search across every workspace only (S1): the workspaces it lives in. */
@@ -210,12 +214,14 @@ function once<T>(href: string, go: () => Promise<T>, fresh = false): Promise<T> 
   return p;
 }
 
+async function readLive<T>(href: string, what: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(href, { cache: "no-store", signal });
+  if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), `Reading ${what} failed (${res.status})`));
+  return (await res.json()) as T;
+}
+
 function read<T>(href: string, what: string, fresh = false): Promise<T> {
-  return once(href, async () => {
-    const res = await fetch(href);
-    if (!res.ok) throw new Error(fastApiError(await res.json().catch(() => ({})), `Reading ${what} failed (${res.status})`));
-    return (await res.json()) as T;
-  }, fresh);
+  return once(href, () => readLive<T>(href, what), fresh);
 }
 
 /** One row waiting on a person (`knowledge/review.py`), on the connection it waits on (A5). */
@@ -274,11 +280,12 @@ export interface ItemsAsked {
 }
 
 export function readDiscoverItems(a: ItemsAsked): Promise<DiscoverItems> {
-  return read(url("/discover/items", { kind: a.kind, area: a.area, certified: a.certified, mine: a.mine, q: a.q?.trim(),
+  return readLive(url("/discover/items", { kind: a.kind, area: a.area, certified: a.certified, mine: a.mine, q: a.q?.trim(),
     connection_id: a.connectionId, cursor: a.cursor, limit: a.limit, sort: a.sort || undefined }, a.workspaceId), "what Discover holds");
 }
 
 export interface DiscoverSearch {
+  counts?: Partial<Record<DiscoverKind, number>>;
   items: DiscoverItem[];
   total: number;
   /** Whether the question was read for its meaning too, or by its words alone (the embedder could not be reached). */
@@ -289,10 +296,11 @@ export interface DiscoverSearch {
 }
 
 /** Search by meaning and by words across every kind and connection in view (`GET /discover/search`, the plan's D3). */
-export function readDiscoverSearch(a: ItemsAsked & { q: string }): Promise<DiscoverSearch> {
-  return read(url("/discover/search", { q: a.q.trim(), kind: a.kind, area: a.area, certified: a.certified, mine: a.mine,
+export function readDiscoverSearch(a: ItemsAsked & { q: string; signal?: AbortSignal }): Promise<DiscoverSearch> {
+  // Neither the completed nor the in-flight browser cache is an authority for sharing.
+  return readLive(url("/discover/search", { q: a.q.trim(), kind: a.kind, area: a.area, certified: a.certified, mine: a.mine,
     connection_id: a.connectionId, limit: a.limit, across: a.across ? "workspaces" : undefined },
-    a.across ? undefined : a.workspaceId), "the search");
+    a.across ? undefined : a.workspaceId), "the search", a.signal);
 }
 
 /** One Area's page; null when no connection in view has that Area (the server's 404). `byUse` (the Atlas, A4b): each
@@ -428,7 +436,9 @@ export function askSubjectOf(i: DiscoverItem): AskSubject | null {
 export function withheldWords(kind: DiscoverKind | "graph", n: number): string {
   if (!n) return "";
   if (kind === "graph") return `${formatCount(n)} found by the knowledge graph withheld by data governance`;
-  return kind === "trusted_query" ? `${formatCount(n)} beyond your clearance` : `${formatCount(n)} not shared with you`;
+  if (kind === "trusted_query") return `${formatCount(n)} beyond your clearance`;
+  if (kind === "canvas" || kind === "sheet" || kind === "document") return `${formatCount(n)} not shared with you`;
+  return `${formatCount(n)} outside your access`;
 }
 
 /** A page says a person opened a thing that has no read route of its own to record it — a metric (D5, 2026-11-24).
