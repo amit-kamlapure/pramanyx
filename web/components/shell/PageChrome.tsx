@@ -281,7 +281,7 @@ export function StatusStrip({ connection, running, resolving = false }: {
           ? <><span className="aug-status-dot" aria-hidden />{connection.name}{connection.engine ? ` · ${connection.engine}` : ""}</>
           : <span className="aug-status-quiet">{resolving ? "Finding your connections…" : "No connection chosen"}</span>}
       </span>
-      <span className="aug-status-item"><span className="aug-status-sep" aria-hidden>│</span>
+      <span className={running > 0 ? "aug-status-item" : "sr-only"}><span className="aug-status-sep" aria-hidden>│</span>
         {/* Running — the one meaning (GLOSSARY "Running", audit R11): the kernel's jobs on this workspace's connections,
             what Now's "Running now" lists. It counted running deep runs, and said "No agent runs in flight" beside five. */}
         {running > 0 ? `${running} running now` : "Nothing running now"}

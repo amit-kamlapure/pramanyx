@@ -22,19 +22,23 @@ import type { ChatTurn } from "@/lib/chatTurn";
 
 /** An answer's sources: the query it ran, when it read rows. */
 export function sourcesOf(turn: ChatTurn): number {
+  if (turn.route?.engine === "team" && turn.columns[3] === "Source") {
+    return new Set(turn.rows.map(row => row[3])).size;
+  }
   return turn.columns.length > 0 ? 1 : 0;
 }
 
 export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () => void }) {
   const [copied, setCopied] = useState(false);
   const [noPdf, setNoPdf] = useState(false);
-  const text = [turn.headline, turn.narrative?.narrative?.trim()].filter(Boolean).join("\n\n");
+  const team = turn.route?.engine === "team" || answerOfTurn(turn).provenance.path.engine === "team";
+  const readings = team ? turn.rows.map(row => row.filter(v => v != null && v !== "").join(" · ")).join("\n") : "";
+  const text = [turn.headline, readings, turn.narrative?.narrative?.trim()].filter(Boolean).join("\n\n");
   const stored = storedReportOf(turn);
   const sources = sourcesOf(turn);
-  // which dates the question's period was read as, and which model answered — a fallback named as one — said under
-  // every answer, the same sentence at every door (the envelope's, so a reopened conversation says it again)
+  // Retain period and fallback warnings without attributing the analysis to a model.
   const prov = answerOfTurn(turn).provenance;
-  const said = Boolean(prov.period || prov.answered_by);
+  const said = Boolean(prov.period || prov.fallback);
   const copy = () => {
     void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
   };
@@ -47,25 +51,23 @@ export function AnswerFoot({ turn, onSource }: { turn: ChatTurn; onSource?: () =
             <Icon name={copied ? "check" : "copy"} size={13} />
           </Button>
         )}
-        <Button variant="ghost" size="icon-xs" aria-label="Download as PDF" title="Download as PDF" data-testid="answer-pdf"
+        {!(team && !stored) && <Button variant="ghost" size="icon-xs" aria-label="Download as PDF" title="Download as PDF" data-testid="answer-pdf"
           aria-expanded={stored ? undefined : noPdf}
           onClick={() => (stored ? downloadAnswerPdf(stored) : setNoPdf(v => !v))}>
           <Icon name="download" size={13} />
-        </Button>
+        </Button>}
         {sources > 0 && onSource && (
           <Button variant="ghost" size="xs" data-testid="answer-foot-source" onClick={onSource}>
             {sources} {sources === 1 ? "source" : "sources"}
           </Button>
         )}
         {/* the same conversation carried on in the coworker (audit R10, 2026-12-09); drawn only while one is running */}
-        <ContinueInCoworker />
+        {!(team && turn.columns[3] === "Source") && <ContinueInCoworker />}
       </div>
       {said && (
         <p data-testid="answer-said" className="aug-fs-xs" style={{ margin: 0, color: "var(--t3)" }}>
-          {prov.period && <span data-testid="answer-period">{prov.period}{prov.answered_by ? " " : ""}</span>}
-          {prov.answered_by && (
-            <span data-testid="answer-model" className={prov.fallback ? "text-amber-400/90" : undefined}>{prov.answered_by}</span>
-          )}
+          {prov.period && <span data-testid="answer-period">{prov.period}{prov.fallback ? " " : ""}</span>}
+          {prov.fallback && <span data-testid="answer-model" className="text-amber-400/90">A fallback model answered.</span>}
         </p>
       )}
       {noPdf && (

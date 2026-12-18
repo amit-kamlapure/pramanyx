@@ -23,6 +23,7 @@ import { getApiBase } from "@/lib/config";
 import { relTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { inTheCoworker } from "@/lib/askPanel";
 
@@ -50,7 +51,11 @@ export function ThreadsRail({
   onSelect,
   onNew,
   page = false,
+  connections,
+  onConnectionChange,
 }: {
+  connections?: { id: string; name: string }[];
+  onConnectionChange?: (id: string) => void;
   connectionId: string;
   activeSessionId: string | null;
   onSelect: (sessionId: string) => void;
@@ -133,14 +138,20 @@ export function ThreadsRail({
         }}
     >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
-                    padding: "10px 10px 6px" }}>
-        <span className="aug-label">
-          {page ? `Conversations on this connection${threads.some(t => t.running) ? ` · ${threads.filter(t => t.running).length} answering now` : ""}` : "Conversations"}
-        </span>
+                    padding: "10px 10px 6px", gap: 8, flexWrap: "wrap" }}>
+        {page && connections?.length && onConnectionChange ? (
+          <SelectField aria-label="Conversation connection" variant="soft" value={connectionId}
+            style={{ maxWidth: "100%" }} onChange={e => onConnectionChange(e.target.value)}>
+            {connections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </SelectField>
+        ) : <span className="aug-label">{page ? "This connection" : "Conversations"}</span>}
+        {page && threads.some(t => t.running) && <span className="aug-label">
+          {threads.filter(t => t.running).length} answering now
+        </span>}
         <Button variant={page ? "outline" : "ghost"} size="xs" onClick={onNew}>{page ? "New conversation" : "New"}</Button>
       </div>
       {page && loaded && threads.length === 0 && (
-        <p className="aug-fs-sm" style={{ color: "var(--t3)", padding: "0 10px" }}>No conversation on this connection yet — ask on Home or in the Ask panel.</p>
+        <p className="aug-fs-sm" style={{ color: "var(--t3)", padding: "0 10px" }}>No conversations here yet.</p>
       )}
 
       {threads.length > FILTER_THRESHOLD && (
@@ -241,7 +252,7 @@ export function ThreadsRail({
                     aria-label="Rename this conversation"
                     onClick={() => { setDraft(t.renamed ? t.title : ""); setRenaming(t.session_id); }}
                   >
-                    <span aria-hidden className="aug-fs-xs" style={{ color: "var(--t3)" }}>✎</span>
+                    <Icon name="edit" size={13} />
                   </Button>
                   <Button
                     variant="ghost"

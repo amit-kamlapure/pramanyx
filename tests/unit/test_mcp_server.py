@@ -42,12 +42,14 @@ def _run(coro):
 
 # ── the server surface ───────────────────────────────────────────────────────────
 def test_server_registers_the_governed_tools():
-    # DE-2b: what is REGISTERED is the eighteen below; what is LISTED is what the organisation's
+    # DE-2b: what is REGISTERED is the set below; what is LISTED is what the organisation's
     # agent policy allows — under a policy of `run` the act tools (`cancel_job`, `schedule`) are
     # hidden; the default, since 2026-11-16, is `act`. `test_de2b_agent_policy.py` holds the listing.
     tools = set(mcp._tool_manager._tools)
     assert tools == {
         "list_connections", "ask", "deep_analysis", "get_investigation", "get_metric", "get_definitions", "read_learned", "bring_in_file", "draft_definition",
+        # Compare saved answers by receipt, list connected sources and search one on request.
+        "compare_metric_answers", "connected_sources", "search_connected_source",
         # punch list 90 (2026-11-18) — what a person asked to be remembered about how they ask: theirs alone.
         "remember_for_me", "my_memories", "forget_for_me",
         # 2026-11-26 — forget everything held about the person (an act, asked first).

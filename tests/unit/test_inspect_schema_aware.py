@@ -29,15 +29,17 @@ def test_schema_is_injected_into_the_prompt(monkeypatch):
     schema = "TABLE: fin  (5 rows)\n  net_sales_eur_m  DOUBLE\n  fiscal_year  BIGINT\n"
     I.inspect("month wise sales", "SELECT fiscal_year, net_sales_eur_m FROM fin",
               ["fiscal_year", "net_sales_eur_m"], [[2021, 1.0]], schema=schema)
-    assert "SCHEMA (the only columns that exist)" in stub.last_user
+    assert "SCHEMA EXCERPT (partial)" in stub.last_user
+    assert "SQL EXECUTED SUCCESSFULLY" in stub.last_user
+    assert "the only columns that exist" not in stub.last_user
     assert "fiscal_year  BIGINT" in stub.last_user
-    assert "never invent a plausible-sounding column" in stub.last_user
+    assert "Never invent a plausible-sounding column" in stub.last_user
 
 
 def test_no_schema_block_when_schema_absent(monkeypatch):
     stub = _patch(monkeypatch)
     I.inspect("q", "SELECT 1", ["n"], [[1]])
-    assert "SCHEMA (the only columns that exist)" not in stub.last_user
+    assert "SCHEMA EXCERPT" not in stub.last_user
 
 
 def test_skip_grain_adds_the_defer_rule(monkeypatch):

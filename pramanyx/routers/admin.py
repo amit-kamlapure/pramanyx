@@ -14,7 +14,10 @@ reads as "0% attributed", never as one busy user named "".
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
 
 router = APIRouter(tags=["admin"])
 
@@ -68,3 +71,66 @@ def list_users(scan: int = Query(default=5000, ge=1, le=100_000)):
         "identity_required": require_identity_enabled(),
         "oidc_configured": oidc.configured(),
     }
+
+
+def require_deployment_admin(request: Request, response: Response) -> None:
+    """Rolling backups span tenants. An owner in another org cannot inspect them."""
+    from pramanyx.org.context import DEFAULT_ORG_ID, current_org_id
+    from pramanyx.rbac.permissions import Permission
+    from pramanyx.rbac.resolver import has_permission
+    from pramanyx.security.authz import get_principal, require_identity_enabled
+
+    principal = get_principal(request)
+    if principal is None and require_identity_enabled():
+        raise HTTPException(401, "Sign in to administer recovery.")
+    if (current_org_id() != DEFAULT_ORG_ID or (principal and principal.org_id != DEFAULT_ORG_ID)
+            or not has_permission(principal, Permission.ADMIN_MANAGE_ORG)):
+        raise HTTPException(403, "Recovery requires a deployment administrator.")
+    response.headers["Cache-Control"] = "no-store"
+
+
+class RecoverySchedule(BaseModel):
+    verify: Literal["off", "daily", "weekly"]
+    rehearse: Literal["off", "daily", "weekly"]
+    revision: str = Field(max_length=32)
+
+
+class RecoveryAction(BaseModel):
+    action: Literal["backup", "verify", "rehearse", "schedule"]
+    schedule: RecoverySchedule | None = None
+    name: str = Field(default="", max_length=255)
+    digest: str = Field(default="", max_length=64)
+
+
+@router.get("/admin/recovery", dependencies=[Depends(require_deployment_admin)])
+def recovery_status():
+    """Backup inventory and recent recovery actions. No stored paths or payloads."""
+    from pramanyx.db import recovery
+
+    try:
+        return {**recovery.inventory(), "history": recovery.history()}
+    except recovery.Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(503, "Cannot read the backup inventory or audit history.") from exc
+
+
+@router.post("/admin/recovery", dependencies=[Depends(require_deployment_admin)])
+def recovery_action(body: RecoveryAction):
+    """Take a backup, run an isolated check or set the automatic check schedule."""
+    import re
+
+    from pramanyx.db import backups, recovery
+
+    if (body.action == "schedule") != (body.schedule is not None):
+        raise HTTPException(422, "Only schedule changes require verification and rehearsal frequencies.")
+    if body.action in ("backup", "schedule"):
+        if body.name or body.digest:
+            raise HTTPException(422, "This action takes no existing backup name or digest.")
+    elif not backups._FOLDER_RX.fullmatch(body.name) or not re.fullmatch("[0-9a-f]{64}", body.digest):
+        raise HTTPException(422, "Select a listed backup and its manifest digest.")
+    try:
+        return recovery.run(body.action, body.name, body.digest,
+                            schedule=body.schedule.model_dump() if body.schedule else None)
+    except Exception as exc:
+        raise HTTPException(503, "Cannot confirm the recovery audit record. Refresh before retrying.") from exc

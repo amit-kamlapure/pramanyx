@@ -50,7 +50,8 @@ def _tokens(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", (text or "").lower())
 
 
-def _named(question: str, name: str, kinds: frozenset[str] | set[str] = frozenset()) -> Optional[str]:
+def _named(question: str, name: str, kinds: frozenset[str] | set[str] = frozenset(),
+           current: frozenset[str] = frozenset()) -> Optional[str]:
     """``name`` as the question wrote it, when it says it as whole words — joined or spaced ("LuxExperience",
     "Lux Experience") — else None."""
     want = _tokens(name)
@@ -66,18 +67,49 @@ def _named(question: str, name: str, kinds: frozenset[str] | set[str] = frozense
         for j in range(i, min(i + 4, len(low))):
             acc += low[j]
             if acc == joined:
+                # A shorter schema alias can occur inside the active connection's full name.
+                # Ignore only that occurrence. In "Northwind Retail vs Northwind", the second
+                # mention still names a separate source. Never strip a longer foreign name.
+                if any("".join(low[start:stop]) in current
+                       for start in range(max(0, j - 3), i + 1)
+                       for stop in range(j + 1, min(len(low), start + 4) + 1)
+                       if start < i or stop > j + 1):
+                    break
                 return (question or "")[words[i].start():words[j].end()]
             if not joined.startswith(acc):
                 break
     return None
 
 
-def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
+def active_shorthand(question: str, here: dict) -> str:
+    """A single 'in Northwind' can refer to the selected 'Northwind Retail'.
+
+    Only a secondary alias may be shadowed. A full connection name, another
+    explicit source, or comparison language still requires disambiguation.
+    """
+    words = _tokens(here.get("name") or "")
+    if len(words) < 2 or len(words[0]) < 4 or words[0] in _GENERIC:
+        return ""
+    alias = words[0]
+    if re.search(r"\b(?:vs|versus|compar\w*|across|between|both|against|reconcile|other|sources?|"
+                 r"canvases|databases?|warehouses?|datasets?|connections?)\b", question, re.I):
+        return ""
+    if _tokens(question).count(alias) == 1 and re.search(
+        r"\b(?:in|from|for|on)\s+" + re.escape(alias) + r"(?=\s*([,?.!]|$))", question, re.I
+    ):
+        return alias
+    return ""
+
+
+def unreachable_sources(question: str, connection_id: str, *, strict: bool = False,
+                        allow_shorthand: bool = True) -> list[Unreachable]:
     """The other sources of this install that ``question`` names and an answer on ``connection_id`` cannot read."""
     try:
         from pramanyx.db.registry import list_connections
         conns = list(list_connections())
     except Exception as exc:  # noqa: BLE001 — unknown is not refused
+        if strict:
+            raise
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "source scope: the connections could not be listed", counter="ask.source_scope")
         return []
@@ -86,6 +118,8 @@ def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
         from pramanyx.workspace.store import list_workspaces
         spaces = [w if isinstance(w, dict) else w.model_dump() for w in list_workspaces()]
     except Exception as exc:  # noqa: BLE001 — a source is still named by its connection and dataset
+        if strict:
+            raise
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "source scope: the workspaces could not be listed", counter="ask.source_scope")
 
@@ -95,13 +129,20 @@ def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
 
     here = next((c for c in conns if c.get("id") == connection_id), None)
     if here is None:
+        if strict:
+            raise ValueError("Unavailable source")
         return []
-    mine = {"".join(_tokens(n)) for n in names_of(here)}
+    current = frozenset("".join(_tokens(n)) for n in names_of(here))
+    mine = set(current)
     my_spaces = [w for w in spaces if connection_id in (w.get("connection_ids") or [])]
     mine |= {"".join(_tokens(str(w.get("name") or ""))) for w in my_spaces}
     out: list[Unreachable] = []
     seen: set[str] = set()
     kinds = _kinds(conns)
+    shorthand = active_shorthand(question, here) if allow_shorthand else ""
+    # A shorter source alias inside an approved local metric is not a
+    # second connection. Keep checking all other occurrences independently.
+    metric_names = None
     for c in conns:
         cid = str(c.get("id") or "")
         if cid == connection_id or c.get("builtin"):
@@ -110,7 +151,21 @@ def unreachable_sources(question: str, connection_id: str) -> list[Unreachable]:
         for name in names_of(c) + [str(w.get("name") or "") for w in theirs]:
             if "".join(_tokens(name)) in mine:
                 continue
-            said = _named(question, name, kinds)
+            said = _named(question, name, kinds, current)
+            if (said and shorthand and _tokens(name) == [shorthand]
+                    and _tokens(name) != _tokens(c.get("name") or "")):
+                continue
+            if said and any("".join(_tokens(name)) in local for local in current):
+                if metric_names is None:
+                    metric_names = set()
+                    try:
+                        from pramanyx.semantic.metrics import list_metrics
+                        metric_names = {"".join(_tokens(s)) for m in list_metrics(connection_id=connection_id)
+                                        if m.status == "approved" for s in (m.name, m.label) if s}
+                    except Exception as exc:
+                        from pramanyx.kernel.errors import tolerate
+                        tolerate(exc, "Keeping source restriction", counter="ask.source_metric_alias")
+                said = _named(question, name, kinds, current | metric_names)
             if said and cid not in seen:
                 seen.add(cid)
                 out.append(Unreachable(said=said, connection=str(c.get("name") or cid), connection_id=cid,
@@ -130,7 +185,14 @@ def said(question: str, connection_id: str) -> str:
                     connection_id)
     except Exception:  # noqa: BLE001
         here = connection_id
-    names = " and ".join(u.said for u in found)
-    return (f"{names} can't be reached from here: " + "; ".join(u.why(here) for u in found)
-            + f". Two sources are never read in one answer, so this is not answered as a comparison. Ask it about {here} "
-            f"alone here, and ask the {names} part from where {names} is open.")
+    # Prefer the full name in the refusal when a shared alias only occurred
+    # inside it. This is display-only. Every detected conflict still blocks.
+    mentions = list(dict.fromkeys(u.said for u in found))
+    distinct = [name for name in mentions if _named(question, name, current=frozenset(
+        "".join(_tokens(other)) for other in [here, *mentions] if len(_tokens(other)) > len(_tokens(name))
+    ))]
+    names = " and ".join(distinct or mentions)
+    spaces = list(dict.fromkeys(w for u in found if u.said in distinct for w in u.workspaces))
+    where = f" in {', '.join(spaces)}" if spaces else ""
+    return (f"{names} can't be reached from here. This was not answered as a comparison. "
+            f"Ask separately in {here} and the other source{where}.")

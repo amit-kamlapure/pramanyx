@@ -43,7 +43,7 @@ import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 
 import { projectTurn, UNCERTAIN_RESULT, type PramanyxUIMessage, type ChatTurn } from "@/lib/chatTurn";
 import { PramanyxToUIMessage, type PramanyxChunk } from "@/lib/uiMessageAdapter";
-import { backendBase, backendHeaders } from "@/lib/chatProxy";
+import { backendBase, backendHeaders, chatAccessError } from "@/lib/chatProxy";
 import { readFrames } from "@/lib/sseFrames";
 
 export const dynamic = "force-dynamic";
@@ -60,6 +60,8 @@ interface ChatBody {
   /** The reducer path's three doors: investigate | ask (forced Quick) | auto. */
   mode?: "auto" | "ask" | "investigate";
   depth?: string;
+  work_context?: string;
+  work_mode?: "candidate" | "teams" | "agent";
   schema?: string | null;
   canvas_id?: string | null;
   agent_id?: string | null;
@@ -171,6 +173,7 @@ function historyFrom(messages: PramanyxUIMessage[]): ChatHistoryTurn[] {
     if (m.role !== "assistant" || !question) continue;
     const t = projectTurn(question, m);
     question = "";
+    if (t.route?.engine === "team" && t.columns[3] === "Source") continue;
     if (t.status !== "done") continue; // an errored turn is not context to compose on
     if (t.mode === "investigate" || t.deepReport) {
       const e = deepHistoryEntry(t);
@@ -209,6 +212,8 @@ function upstreamRequest(body: ChatBody): { url: string; payload: Record<string,
       history,
       session_id: body.session_id ?? "",
       depth,
+      ...(body.work_mode ? { work_mode: body.work_mode } : {}),
+      ...(body.work_mode === "candidate" && body.work_context ? { work_context: body.work_context } : {}),
       agent_id: body.agent_id ?? null,
       skip_clarify: body.skip_clarify ?? false,
       clarify_reading: body.clarify_reading ?? "",
@@ -253,6 +258,7 @@ async function recoverAfterDrop(
     try {
       const r = await fetch(`${backendBase()}/investigations/${encodeURIComponent(invId)}`, {
         headers,
+        redirect: "error",
         signal,
       });
       if (!r.ok) continue;
@@ -305,7 +311,14 @@ async function recoverAfterDrop(
 }
 
 export async function POST(req: Request): Promise<Response> {
+  const denied = chatAccessError(req);
+  if (denied) return denied;
   const body = (await req.json()) as ChatBody;
+  // A cross-site form must never be able to trigger personal model usage through the local proxy.
+  if (body.work_mode && (req.headers.get("sec-fetch-site") === "cross-site" ||
+      !req.headers.get("content-type")?.toLowerCase().startsWith("application/json"))) {
+    return new Response("Submit this question from the app.", { status: 403 });
+  }
   // A runtime override is a consistency check only. Never route requests or
   // server credentials to a client-supplied address.
   const address = (value: string) => {
@@ -323,6 +336,7 @@ export async function POST(req: Request): Promise<Response> {
   const upstream = await fetch(url, {
     method: "POST",
     headers: backendHeaders(req),
+    redirect: "error",
     body: JSON.stringify(payload),
     signal: req.signal,
   }).catch((e: unknown) => e as Error);

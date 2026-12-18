@@ -51,7 +51,7 @@ def materialize(db, source, index):
     db.execute(f"CREATE TEMP TABLE s{index} AS SELECT " + ", ".join(projections), params)
 
 
-def _run(sources, queries):
+def _run(sources, queries, scenarios=None):
     import duckdb
     # Only validated expressions and typed, bound values reach this ephemeral
     # engine. No live database, user functions, extensions or external files.
@@ -59,7 +59,7 @@ def _run(sources, queries):
     with duckdb.connect(config={"enable_external_access": False, "threads": 1, "memory_limit": "128MB"}) as db:
         for i, source in enumerate(sources):
             materialize(db, source, i)
-        for d, f, i in product(range(2), repeat=3):
+        for d, f, i in (scenarios or product(range(2), repeat=3)):
             measure, where = queries[d][1], queries[f][2]
             value = db.execute(f"SELECT {measure} FROM s{i} {where}").fetchone()[0]
             if value is None:
@@ -76,18 +76,51 @@ def replay(owner, left, right, plans):
         queries = [parts(p["sql"], period=bool(p["cut"].get("start"))) for p in plans]
         needed = queries[0][3] | queries[1][3]
         types = [{n.lower(): t for n, t in source["fields"]} for source in sources]
-        if any(c not in types[0] or types[0][c] != types[1].get(c) for c in needed):
-            return None, "Both versions need the same types for all formula and filter columns."
-        values = _run(sources, queries)
+        missing = [f"Snapshot {side} lacks {', '.join(sorted(needed - fields.keys()))}."
+                   for side, fields in zip("AB", types) if needed - fields.keys()]
+        changed = sorted(c for c in needed & types[0].keys() & types[1].keys() if types[0][c] != types[1][c])
+        if changed:
+            return None, "Column types differ for " + ", ".join(changed) + ". Attribution withheld."
+        path = None
+        if missing:
+            # Exactly one missing crossover is sufficient for an ordered bridge
+            # when the definition is fixed. Never fill missing source cells.
+            if (len(missing) != 1 or queries[0][:2] != queries[1][:2]
+                    or not left.get("plan_verified") or not right.get("plan_verified")
+                    or not left.get("definition_digest")
+                    or any(left.get(k) != right.get(k) for k in
+                           ("definition_digest", "metric", "connection", "schema", "unit"))
+                    or any(side.get("count") != 1 or source["connection"] != side.get("connection")
+                           or q[3] - fields.keys()
+                           for side, source, q, fields in zip((left, right), sources, queries, types))):
+                return None, " ".join(missing) + " Complete attribution is unavailable."
+            # When A lacks B's filter, first evaluate A on B's data.
+            # Reversing the comparison traverses the same scenarios backwards.
+            data_first = bool(needed - types[0].keys())
+            path = [(0, 0, 0), (0, 0, 1) if data_first else (1, 1, 0), (1, 1, 1)]
+        values = _run(sources, queries, path)
         if values is None:
             return None, "A counterfactual returned NULL. It cannot be treated as zero."
         if (values[0, 0, 0] != Fraction(left["value"]) or values[1, 1, 1] != Fraction(right["value"])):
             return None, "Replay failed to reproduce both saved values. Attribution withheld."
-        result = allocate(values)
+        note = "Both saved answers reproduced. Interactions are shared across the factors."
+        if path:
+            order = ["data", "filters"] if data_first else ["filters", "data"]
+            changes = [values[b] - values[a] for a, b in zip(path, path[1:])]
+            total = values[path[-1]] - values[path[0]]
+            if sum(changes) != total:
+                return None, "Ordered replay did not reconcile."
+            result = {"method": "Ordered", "order": order, "total": exact(total),
+                      "effects": {"definition": "0", **dict(zip(order, map(exact, changes)))},
+                      "runs": [{"scenario": "".join("AB"[i] for i in step), "value": exact(values[step])}
+                               for step in path]}
+            note = (missing[0] + " Only this order can be replayed. The second step includes any interaction.")
+        else:
+            result = allocate(values)
         result["inputs"] = [{"definition": q[1], "filters": q[2].removeprefix("WHERE ") or "All rows",
                              "source": q[0], "version": side["source_version"]}
                             for q, side in zip(queries, (left, right))]
-        return result, "Both saved answers reproduced. Interactions are shared across the factors."
+        return result, note
     except Exception as exc:
         tolerate(exc, "counterfactuals unavailable", counter="comparison.replay")
         return None, "The saved versions could not be replayed safely."

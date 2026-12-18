@@ -35,33 +35,29 @@ export function Welcome({ firstRun, onAddConnection, onTryDemo, demoLoading, onA
     try { localStorage.setItem(WELCOME_DISMISSED_KEY, "1"); } catch { /* closed for this visit */ }
   };
   const steps = [
-    { n: 1, icon: "db", title: "Connect your data", desc: "Add a database, or upload a CSV / Parquet / Excel file.", cta: "Add a connection", accent: "var(--cyn3)", action: onAddConnection },
-    { n: 2, icon: "brief", title: "Explore the demo", desc: "No data handy? Load a synthetic dataset — 90 days of SaaS revenue with a real outage to find.", cta: demoLoading ? "Loading…" : "Load the demo", accent: "var(--vio3)", action: onTryDemo, busy: demoLoading },
-    { n: 3, icon: "home", title: "Ask a question", desc: "Ask anything — Pramanyx writes the SQL and runs the Agent for you.", cta: "Ask now", accent: "var(--grn3)", action: onAsk },
+    { n: 1, icon: "db", title: "Connect your data", desc: "Connect a database or upload a file.", cta: "Add a connection", accent: "var(--cyn3)", action: onAddConnection },
+    { n: 2, icon: "brief", title: "Explore the demo", desc: "Find an outage in 90 days of sample revenue.", cta: demoLoading ? "Loading…" : "Load the demo", accent: "var(--vio3)", action: onTryDemo, busy: demoLoading },
+    { n: 3, icon: "home", title: "Ask a question", desc: "Ask in plain language and inspect the SQL.", cta: "Ask now", accent: "var(--grn3)", action: onAsk },
   ];
   return (
     <section aria-label="Welcome to Pramanyx" data-testid="home-welcome" style={{ background: "var(--bg-2)", borderRadius: "var(--r3)", padding: "22px 24px" }}>
-      <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 4 }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 12 }}>
         <div style={{ fontSize: 15, fontWeight: 650, color: "var(--t1)" }}>{firstRun ? "Welcome to Pramanyx" : "New here? Start with one of these"}</div>
         <span style={{ flex: 1 }} />
         {!firstRun && (
           <Button size="xs" variant="outline" data-testid="home-welcome-dismiss" onClick={dismiss}
-            title="Close the welcome in this browser — the rail's ? beside each page says what it is">Dismiss</Button>
+            title="Dismiss on this browser">Dismiss</Button>
         )}
       </div>
-      <div style={{ fontSize: 12, color: "var(--t3)", marginBottom: 18, lineHeight: 1.5 }}>
-        Autonomous analysis of your data — ask in plain English, get investigated answers. Get started in three steps:
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,210px),1fr))", gap: 10 }}>
         {steps.map(s => (
           <div key={s.n} style={{ borderRadius: "var(--r2)", padding: 14, background: "var(--bg-3)", display: "flex", flexDirection: "column" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              <div style={{ width: 22, height: 22, borderRadius: "50%", background: s.accent + "22", border: `1px solid ${s.accent}55`, color: s.accent, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 700 }}>{s.n}</div>
               <span style={{ color: s.accent, display: "inline-flex" }}><Icon name={s.icon as IconName} size={13} /></span>
               <div style={{ fontSize: 13, fontWeight: 600, color: "var(--t1)" }}>{s.title}</div>
             </div>
             <div className="aug-fs-sm" style={{ color: "var(--t3)", lineHeight: 1.5, flex: 1, marginBottom: 12 }}>{s.desc}</div>
-            <button onClick={s.action} disabled={!!s.busy} style={{ alignSelf: "flex-start", fontSize: 11, fontWeight: 600, color: s.accent, background: s.accent + "14", border: `1px solid ${s.accent}44`, borderRadius: "var(--r2)", padding: "6px 12px", cursor: s.busy ? "progress" : "pointer", opacity: s.busy ? 0.6 : 1 }}>{s.cta} →</button>
+            <button onClick={s.action} disabled={!!s.busy} style={{ alignSelf: "flex-start", fontSize: 11, fontWeight: 600, color: s.accent, background: s.accent + "14", border: `1px solid ${s.accent}44`, borderRadius: "var(--r2)", padding: "6px 12px", cursor: s.busy ? "progress" : "pointer", opacity: s.busy ? 0.6 : 1 }}>{s.cta}</button>
           </div>
         ))}
       </div>

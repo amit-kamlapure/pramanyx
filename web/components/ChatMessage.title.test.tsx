@@ -8,6 +8,10 @@ import { describe, expect, it } from "vitest";
 import { inferSourceTitle } from "./ChatMessage";
 
 describe("inferSourceTitle", () => {
+  it("names both measures in a source containing counts and prices", () => {
+    expect(inferSourceTitle(["status", "item_count", "average_sale_price"], [["Returned", 60, 31.67]]))
+      .toBe("Item Count & Average Sale Price by Status");
+  });
   it("calls a count named like a date a count, not a day (a sheet's breakdown by status, 2026-10-27)", () => {
     const columns = ["order_status", "orders_without_carrier_date"];
     const rows = [["shipped", 1107], ["canceled", 550], ["invoiced", 314]];

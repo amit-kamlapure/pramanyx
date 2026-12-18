@@ -75,6 +75,10 @@
       "description": "A governed metric's value and definition."
     },
     {
+      "name": "compare_metric_answers",
+      "description": "Compare two saved scalar answers for the same governed metric using their receipt IDs."
+    },
+    {
       "name": "get_definitions",
       "description": "What the organisation's business words mean."
     },
@@ -113,6 +117,14 @@
     {
       "name": "what_if",
       "description": "A what-if drawn as a control: a formula over figures answers gave, checked, and one assumption to move."
+    },
+    {
+      "name": "connected_sources",
+      "description": "Check which connected services this person can search."
+    },
+    {
+      "name": "search_connected_source",
+      "description": "Search one connected service with the terms the person explicitly requested."
     },
     {
       "name": "search_my_drive",

@@ -81,7 +81,7 @@ beforeEach(() => {
 describe("the empty state", () => {
   it("says what the emptiness MEANS rather than apologising for it", async () => {
     render(<McpServersSection />);
-    expect(await screen.findByText(/can call no MCP server at all/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Connect a server to discover/i)).toBeInTheDocument();
   });
 
   it("offers the catalog's last entry by name", async () => {

@@ -101,13 +101,10 @@ export function ProcessHealthPanel({ connectionId, onAsk, onOpenMetrics }: {
     return (
       <Page testId="health">
         <section aria-label="Scorecard" data-testid="health-empty" style={CARD}>
-          <Label>Scorecard</Label>
-          <Empty>No metric has a target yet, so nothing is scored.</Empty>
+          <Empty>Choose a metric and edit its target to start scoring.</Empty>
           <div style={{ ...ROW, marginTop: 8 }}>
             {onOpenMetrics && <Button size="xs" variant="secondary" onClick={onOpenMetrics}>Set a target</Button>}
-            <Chip title="In the Semantic Layer's Metrics, open a metric, then Edit: Target value, Warning and Critical">
-              Semantic Layer › a metric › Edit
-            </Chip>
+            {!onOpenMetrics && <span style={MUTED}>Semantic Layer › Metrics › Edit</span>}
           </div>
         </section>
       </Page>

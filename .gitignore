@@ -16,6 +16,7 @@ data/connections.db
 data/.serving.pid
 # The restart mutex (scripts/restart_api.py). Same story: one machine's runtime state.
 data/.restart.lock
+data/.metric-locks/
 data/.hermes_key
 data/.pramanyx_key
 data/hermes.duckdb
@@ -178,3 +179,15 @@ data/packs/
 
 # A vitest run started from the repo root writes its cache here; there is no root package.
 /node_modules/
+
+# Hosted installation state and sensitive operator artifacts
+/data/backups/
+/data/policy-history/
+/data/recovery/
+/data/.cloud-organization
+/deploy/aws/.terraform/
+/deploy/aws/*.tfstate*
+/deploy/aws/*.tfvars
+/deploy/aws/*.tfvars.json
+!/deploy/aws/example.tfvars.json
+/deploy/aws/*.tfplan

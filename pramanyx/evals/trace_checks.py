@@ -1,6 +1,7 @@
 """Versioned comparisons of recorded execution. Never replay a side effect or retain a payload."""
 from collections import Counter
 from contextlib import closing
+from decimal import Decimal, InvalidOperation
 from itertools import zip_longest
 import json
 from typing import Literal, Optional
@@ -19,6 +20,8 @@ class BaselineSettings(BaseModel):
     match_tools: bool = True
     match_sql_rows: bool = False
     match_values: bool = False
+    expected_number: Optional[str] = Field(default=None, max_length=80)
+    max_cost_usd: Optional[float] = Field(default=None, ge=0, le=100000, allow_inf_nan=False)
     max_ms: Optional[int] = Field(default=None, ge=1, le=86400000)
     max_tokens: Optional[int] = Field(default=None, ge=0, le=1000000000)
     previous_id: Optional[str] = None
@@ -32,6 +35,7 @@ class Observation(BaseModel):
     errors: int
     duration_ms: Optional[float]
     tokens: Optional[int]
+    cost_usd: Optional[float] = None
     sql_calls: int = 0
     null_projections: Optional[int] = None
     sql_rows: Optional[int] = None
@@ -168,7 +172,13 @@ def observe(trace_id: str) -> Observation:
     tokens = None
     if all(e.get("prompt_tokens") is not None and e.get("completion_tokens") is not None for e in models):
         tokens = sum(e["prompt_tokens"] + e["completion_tokens"] for e in models)
+    from pramanyx.obs.usage import cost_of_call
+    costs = [cost_of_call(e) if log.refused(e) or (
+        e.get("total_tokens") is not None and e.get("prompt_tokens") is not None
+        and e.get("completion_tokens") is not None) else (0, False) for e in models]
+    cost = sum(usd for usd, _ in costs) if all(priced for _, priced in costs) else None
     return Observation(
+        cost_usd=cost,
         trace_id=trace_id, outcome=outcome, tools=[e.get("name") or "?" for e in calls],
         incomplete=incomplete, duration_ms=final.get("duration_ms"), tokens=tokens,
         errors=sum(e.get("ok") is False or e["kind"] == log.EXECUTION_ERROR for e in events),
@@ -221,6 +231,20 @@ def _value_check(source: Observation, run: Observation) -> Check:
     return Check(label="Saved values", expected="same cells", actual=said, status=status)
 
 
+def _number_check(base: Baseline, run: Observation) -> Check:
+    source = _saved_values(base.source)
+    candidate = source if run.trace_id == base.source.trace_id else _saved_values(run)
+    status, actual = "unknown", "one complete numeric answer required"
+    if source and candidate and candidate[0] == source[0] and candidate[1] == 1 and run.sql_rows == 1:
+        cell = json.loads(next(iter(candidate[2])), parse_float=Decimal, parse_int=Decimal)[0]
+        expected = Decimal(base.settings.expected_number)
+        if isinstance(cell, Decimal):
+            status, actual = ("passed", "matched") if cell == expected else ("failed", "different number")
+        else:
+            status, actual = "failed", "non-numeric result"
+    return Check(label="Reviewed answer", expected="exact number", actual=actual, status=status)
+
+
 def compare(base: Baseline, run: Observation) -> Comparison:
     rules = base.settings
     checks = [Check(label="Final result", expected="passed", actual=run.outcome, status=run.outcome),
@@ -241,6 +265,13 @@ def compare(base: Baseline, run: Observation) -> Comparison:
                             else "passed" if run.sql_rows == base.source.sql_rows else "failed"))
     if rules.match_values:
         checks.append(_value_check(base.source, run))
+    if rules.expected_number is not None:
+        checks.append(_number_check(base, run))
+    if rules.max_cost_usd is not None:
+        cost = run.cost_usd
+        checks.append(Check(label="Estimated model cost (USD)", expected=f"≤ {rules.max_cost_usd:g}",
+                            actual="unpriced" if cost is None else f"{cost:.8g}",
+                            status="unknown" if cost is None else "passed" if cost <= rules.max_cost_usd else "failed"))
     if rules.match_tools:
         diff = next(((i, a, b) for i, (a, b) in enumerate(zip_longest(base.source.tools, run.tools), 1)
                      if a != b), None)
@@ -284,6 +315,12 @@ def save(trace_id: str, rules: BaselineSettings) -> Baseline:
     rules.name = rules.name.strip()
     if not rules.name:
         raise ValueError("Name this baseline.")
+    if rules.expected_number is not None:
+        try:
+            if not Decimal(rules.expected_number).is_finite():
+                raise ValueError("Enter a finite number.")
+        except InvalidOperation as exc:
+            raise ValueError("Enter a numeric reference answer.") from exc
     source = observe(trace_id)
     if source.null_projections:
         raise ValueError("A recorded query supplied a constant NULL. Choose a trace without placeholders.")
@@ -302,7 +339,7 @@ def save(trace_id: str, rules: BaselineSettings) -> Baseline:
         base = Baseline(id=uuid4().hex, created_at=store._now(), source=source, settings=rules,
                         version=previous[1] + 1 if previous else 1)
         if compare(base, source).status != "passed":
-            raise ValueError("The source run must meet its own limits.")
+            raise ValueError("Check the reference answer, cost coverage and limits against this trace.")
         inserted = c.execute("INSERT INTO trace_baselines "
                              "(org_id, workspace_id, owner_id, id, name_key, version, created_at, record) "
                              "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",

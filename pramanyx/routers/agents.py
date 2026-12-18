@@ -512,6 +512,38 @@ def restore_user_agent_revision(agent_id: str, version: int, expected_rev: Optio
     return {"restored_from": version, "agent": agent.model_dump()}
 
 
+class SuitePolicy(BaseModel):
+    required: bool
+    revision: str
+
+
+def _release_subject(agent_id, connection_id):
+    from pramanyx.custom_agents import get_agent
+    from pramanyx.metastore import scoped_to_workspace
+    from pramanyx.workspace.context import current_workspace_id
+    agent = get_agent(agent_id)
+    if (not agent or not connection_id or agent.connection_id != connection_id
+            or agent.workspace_id and agent.workspace_id != current_workspace_id()
+            or not scoped_to_workspace([agent], key="connection_id")):
+        raise HTTPException(404, "Agent unavailable in this workspace.")
+    return agent
+
+
+@router.get("/agents/custom/{agent_id}/release-check")
+def agent_release_check(agent_id: str, connection_id: str):
+    from pramanyx.custom_agents.store import release_status
+    return release_status(_release_subject(agent_id, connection_id))
+
+
+@router.put("/agents/custom/{agent_id}/release-check")
+def change_release_check(agent_id: str, connection_id: str, body: SuitePolicy):
+    from pramanyx.custom_agents.store import set_release_rule
+    from pramanyx.ontology.edit_lock import exclusive
+    with exclusive("answer-assurance", "registry"):
+        _release_subject(agent_id, connection_id)
+        return set_release_rule(agent_id, body.required, body.revision)
+
+
 class GuardrailBody(BaseModel):
     pii: str = "redact"
     max_tokens_per_run: Optional[int] = None

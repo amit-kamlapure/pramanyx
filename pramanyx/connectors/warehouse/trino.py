@@ -51,24 +51,40 @@ class TrinoConnection(Connector):
         self._schema_name = schema_name or meta.get("schema_name") or ""
         self._catalog = meta.get("catalog") or ""
 
-        host_port = dsn.removeprefix("trino://").removeprefix("https://").removeprefix("http://").strip("/") \
-            or meta.get("host", "")
+        endpoint = dsn.removeprefix("trino://") or meta.get("host", "")
+        secure = endpoint.startswith("https://")
+        host_port = endpoint.removeprefix("https://").removeprefix("http://").strip("/")
         host, _, port = host_port.partition(":")
         user = meta.get("user") or "pramanyx"
         password = meta.get("password") or ""
         kwargs: dict = {
             "host": host or "localhost",
-            "port": int(port) if port.isdigit() else 8080,
+            "port": int(port) if port.isdigit() else (443 if secure else 8080),
             "user": user,
             "catalog": self._catalog or None,
             "schema": self._schema_name or None,
             "request_timeout": 30,
         }
-        if password:
+        if secure or password:
             # A password needs TLS on the wire; the driver refuses basic auth over plain HTTP.
             kwargs["http_scheme"] = "https"
+        if password:
             kwargs["auth"] = trino.auth.BasicAuthentication(user, password)
         self._conn = trino.dbapi.connect(**kwargs)
+        self._active_cursor = None
+
+    def interrupt(self) -> bool:
+        cur = self._active_cursor
+        if cur is None:
+            return False
+        try:
+            cur.cancel()
+            return True
+        except Exception as exc:
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "trino: query cancellation failed", counter="trino.cancel_failed",
+                     conn_id=self._connection_id)
+            return False
 
     def is_healthy(self) -> bool:
         """Cheap liveness probe for the pool (DE-3d): the DBAPI connection stays usable until
@@ -109,6 +125,7 @@ class TrinoConnection(Connector):
         cur = None
         try:
             cur = self._conn.cursor()
+            self._active_cursor = cur
             cur.execute(sign(sql))
             description = list(cur.description or [])
             columns = [d[0] for d in description]
@@ -127,6 +144,7 @@ class TrinoConnection(Connector):
                 columns=[], rows=[], row_count=0, error=str(e), error_kind=classify_error(e),
             )
         finally:
+            self._active_cursor = None
             try:
                 if cur is not None:
                     cur.close()

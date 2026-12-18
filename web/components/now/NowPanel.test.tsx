@@ -116,7 +116,7 @@ describe("Now", () => {
     expect(within(figures).getByTestId("now-fig-sent-value")).toHaveTextContent("3");
     // the one list's count (R9): the rail's badge, said the same way on Home and in the Inbox
     await waitFor(() => expect(within(figures).getByTestId("now-fig-waiting-value")).toHaveTextContent("1"));
-    expect(within(figures).getByTestId("now-fig-waiting")).toHaveTextContent("Needs younot opened · 1 waiting");
+    expect(within(figures).getByTestId("now-fig-waiting")).toHaveTextContent("Needs youUnread");
     expect(within(figures).getByTestId("now-fig-held-value")).toHaveTextContent("0");
     // two changed what you were told; the one re-issued with the same words is not counted as a correction
     expect(within(figures).getByTestId("now-fig-corrected-value")).toHaveTextContent("2");
@@ -126,7 +126,7 @@ describe("Now", () => {
     mount();
     const needs = await screen.findByTestId("now-needs");
     await within(needs).findByText("Pause the promotion feed?");
-    expect(within(needs).getByTestId("now-needs-count")).toHaveTextContent("1 not opened · 1 waiting");
+    expect(within(needs).getByTestId("now-needs-count")).toHaveTextContent("1 unread");
     expect(within(needs).getByText(/Decision due for review · theLook · waiting 24 h/)).toBeInTheDocument();
     expect(within(needs).getByRole("button", { name: "Open the Inbox" })).toBeInTheDocument();
   });
@@ -154,7 +154,7 @@ describe("Now", () => {
   it("gives what was held a card only when something was — its figure already says none", async () => {
     mount();
     await screen.findAllByTestId("now-send-group");
-    expect(screen.getByTestId("now-fig-held")).toHaveTextContent("nothing lost a slot");
+    expect(screen.getByTestId("now-fig-held-value")).toHaveTextContent("0");
     expect(screen.queryByTestId("now-held")).toBeNull();
     routes.held = [{ departure_id: "h1", at: now, kind: "slack_post", target: "sb_1:#ask_pramanyx", addressed_to: "", by: "Daily Briefing",
       text: "Revenue fell 3%", why: "the week's slots were spent", triage: "novelty 1.00 → score 0.20" }];

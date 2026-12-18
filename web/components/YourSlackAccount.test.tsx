@@ -24,7 +24,7 @@ describe("Your Slack account", () => {
   it("unlinked: says what that means and how to link; Link waits for a code", async () => {
     api.getMySlack.mockResolvedValue({ linked: [], how: HOW });
     render(<YourSlackAccount />);
-    expect(await screen.findByText(/Not linked\. What you ask Pramanyx to send you in Slack has nowhere to go/)).toBeInTheDocument();
+    expect(await screen.findByText(/Link your account to receive Slack messages/)).toBeInTheDocument();
     expect(screen.getByText(HOW)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Link" })).toBeDisabled();
   });

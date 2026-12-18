@@ -34,6 +34,15 @@ function remember(email: string | null): void {
   } catch { /* private mode */ }
 }
 
+/** Hosted redirects return with an HttpOnly session. Trust only the API for its display name. */
+export function rememberHostedUser(email: string | null): void {
+  remember(email);
+}
+
+export function startHostedLogin(apiBase: string): void {
+  window.location.assign(`${apiBase}/auth/oidc/login`);
+}
+
 /** Display-only decode of a JWT payload. Null on anything malformed. */
 export function claimsOf(token: string | null): { email?: string; exp?: number } | null {
   if (!token) return null;
@@ -106,6 +115,19 @@ let installed = false;
 export function installAuthFetch(apiBase: string): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
+  const hosted = process.env.NEXT_PUBLIC_PRAMANYX_HOSTED === "1";
+  // Drop in-memory results when a sibling tab changes the session.
+  window.addEventListener("storage", (event) => {
+    if (event.storageArea !== window.localStorage) return;
+    if (event.key !== WHO_KEY && !(hosted && event.key === null)) return;
+    if (hosted) window.location.replace("/coworker");
+    else window.location.reload();
+  });
+  if (hosted) {
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) window.location.reload();
+    });
+  }
   // Every page that talks to the API installs this, so the person's clock rides with it (`lib/clock.ts`).
   installClockHeader(apiBase);
   const raw = window.fetch.bind(window);
@@ -116,6 +138,13 @@ export function installAuthFetch(apiBase: string): void {
     const nextInit = credentials ? { ...init, credentials } : init;
     const res = await raw(input, nextInit);
     if (credentials && res.status === 401 && signedInEmail()) {
+      if (hosted) {
+        const target = new URL(url, window.location.href);
+        if (target.origin !== window.location.origin || !target.href.startsWith(apiBase + "/")) return res;
+        remember(null);
+        window.location.replace("/coworker");
+        return res;
+      }
       remember(null);
       try { window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT)); } catch { /* SSR */ }
     }

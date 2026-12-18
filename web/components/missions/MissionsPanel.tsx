@@ -125,7 +125,7 @@ function MissionOverview({ all, onOpen, write }: {
       <section aria-label="Missions" data-testid="mission-list" style={CARD}>
         <div style={{ ...ROW, justifyContent: "space-between" }}>
           <Empty title="Once one is active and owned, the week's sends are ranked by what bears on it, and it reports against its baseline on its cadence">
-            No mission is written yet · a mission says what to achieve and what not to damage
+            Set a goal and define its constraints.
           </Empty>
           {write}
         </div>

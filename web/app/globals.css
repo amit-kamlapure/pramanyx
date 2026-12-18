@@ -277,8 +277,8 @@ a:hover { color: var(--blue4); }
   color: var(--t3);
 }
 /* Collapsed, the labels go (see the collapsed rules below) and the destinations are ruled off from one another. */
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-section { padding: 4px 0; }
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-section + .aug-nav-section { border-top: 1px solid var(--b0); }
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-section { padding: 4px 0; }
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-section + .aug-nav-section { border-top: 1px solid var(--b0); }
 .aug-nav-item {
   position: relative;
   display: flex;
@@ -340,7 +340,7 @@ a:hover { color: var(--blue4); }
 .aug-nav-help { margin-left: auto; display: inline-flex; color: var(--t3); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .aug-nav-badge + .aug-nav-help { margin-left: 6px; }
 .aug-nav-item:hover .aug-nav-help, .aug-nav-item:focus-visible .aug-nav-help { opacity: 1; }
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-help { display: none; }
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-help { display: none; }
 /* The rail's own toggle, at its head. Left-aligned with every other icon rather than
    pushed to the edge: the rail is a column of icons and the control that governs it
    belongs in that column. (An earlier `justify-content: flex-end` here did nothing —
@@ -367,24 +367,24 @@ a:hover { color: var(--blue4); }
 /* Open, a section is its words, indented under its destination's icon. Collapsed, it is its own glyph — the one its
    row or tab had, which the rail draws only then (app/page.tsx) — ruled off under the destination, so the open destination's sections stay one click away, as every
    row was when the rail had 22 (nothing the rail did is lost: the user, 2026-11-10). */
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-subs { border-top: 1px solid var(--b0); border-bottom: 1px solid var(--b0); padding: 2px 0; margin: 2px 0; }
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-subs { border-top: 1px solid var(--b0); border-bottom: 1px solid var(--b0); padding: 2px 0; margin: 2px 0; }
 
 /* Collapsed — the toggle at the rail's foot, or ⌘\ (lib/navCollapse.ts): a column of icons. The state
    is an attribute on <html>, set before the first paint, so the rail never renders open and snaps shut.
    Labels, group names, the shortcut and the version line go; a count becomes a dot on its icon; a hover
    names the row. No animation: the rail and the content snap to their widths together. */
-:root[data-nav="collapsed"] .aug-sidebar { width: var(--sidebar-collapsed); }
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-item { justify-content: center; gap: 0; padding: 0; }
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-label,
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-meta,
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-group,
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-chev { display: none; }   /* the sections stay: see .aug-nav-subs above */
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-badge {
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar { width: var(--sidebar-collapsed); }
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-item { justify-content: center; gap: 0; padding: 0; }
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-label,
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-meta,
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-group,
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-chev { display: none; }   /* the sections stay: see .aug-nav-subs above */
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-badge {
   position: absolute; top: 6px; left: calc(50% + 4px);
   width: 6px; height: 6px; padding: 0; border-radius: var(--r-pill);
   font-size: 0; background: var(--t3);
 }
-:root[data-nav="collapsed"] .aug-sidebar .aug-nav-badge-waiting { background: var(--amb3); }
+:root[data-nav="collapsed"]:not([data-mobile-nav]) .aug-sidebar .aug-nav-badge-waiting { background: var(--amb3); }
 
 /* A group header's count: amber when something inside is waiting on a human, neutral when it is
    only a count. It resets the header's tracking and case — a figure is never letter-spaced. */
@@ -1214,4 +1214,41 @@ td, [role="gridcell"][role="gridcell"], [role="cell"][role="cell"] { font-size: 
     grid-template-columns: minmax(0,1fr) minmax(100px, 140px) 16px !important;
   }
   .metric-register-grid > :is(:nth-child(3), :nth-child(6), :nth-child(8)) { display: none !important; }
+}
+
+
+/* Keep messages at reading width even when the desktop rail is normally expanded. */
+@media (max-width: 760px) {
+  :root:not([data-mobile-nav]) .aug-sidebar { display: none; }
+  .aug-sidebar {
+    position: fixed;
+    inset: var(--topbar) auto 0 0;
+    width: min(80vw, 280px);
+  }
+  :root[data-mobile-nav] .aug-body::before {
+    content: "";
+    position: fixed;
+    inset: var(--topbar) 0 0;
+    z-index: 59;
+    background: var(--gray-a6);
+  }
+  .aug-topbar { gap: 8px; padding-inline: 10px; }
+  .aug-topbar .aug-workspace-switcher { max-width: min(26vw, 160px); }
+  .aug-topbar .aug-command {
+    position: static !important;
+    transform: none !important;
+    width: 32px !important;
+    padding: 0 !important;
+    justify-content: center;
+    margin-left: auto;
+  }
+  .aug-topbar .aug-command :is(span, kbd) { display: none; }
+  .aug-topbar .aug-command + div { margin-left: 0 !important; }
+  .aug-title-actions { max-width: 100%; flex-wrap: wrap; gap: 4px; }
+  .aug-titlebar:has([data-testid="chat-threads-toggle"]) { padding-inline: 10px; }
+  .aug-titlebar:has([data-testid="chat-threads-toggle"]) .aug-title-actions { margin-left: 0; }
+}
+@media (max-width: 550px) {
+  .aug-topbar .aug-wordmark [data-testid="brand-logo"] > svg { display: none; }
+  .aug-topbar .aug-nav-toggle + .aug-wordmark { margin-left: 0; }
 }

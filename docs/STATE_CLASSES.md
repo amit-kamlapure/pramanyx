@@ -29,6 +29,9 @@ Every piece of the platform's own state, by class (Track B3 of the 10× program,
 | `metastore.db` | `pramanyx/metastore/store.py` | catalogs and their grants |
 | `volumes.db` | `pramanyx/files/store.py` | volumes and the catalogue of the files in them |
 | `govern_caps.db` | `pramanyx/govern/cap_store.py` | usage caps an organisation set |
+| `admission.db` | `pramanyx/db/admission.py` | cloud policy, daily usage counters and short-lived read tickets |
+| `cloud_workers.db` | `pramanyx/cloud_workers/queue.py` | queued metric jobs, their results, attempt budgets and worker maintenance |
+| `incremental_pipelines.db` | `pramanyx/pipeline/runner.py` | incremental pipeline schedules, progress, attempts and materialised values |
 | `govern_tags.db` | `pramanyx/govern/tag_store.py` | governed tags and where they are applied |
 | `monitors.db` | `pramanyx/monitors/store.py` | monitors and the alerts they raised (the alerts are evidence, kept beside their monitor) |
 | `automations.db` | `pramanyx/automations/store.py` | automations, their steps and their runs |
@@ -108,6 +111,7 @@ Every piece of the platform's own state, by class (Track B3 of the 10× program,
 | Name | Written by | What it holds |
 |---|---|---|
 | `sheets/*/projection.*` | `pramanyx/sheets/files.py` | a sheet's DuckDB projection and its stamps, rebuilt from the sheet's files and edits |
+| `ledger.db` | `pramanyx/automations/recovery_probe.py` | the disposable delivery ledger in a recovery probe's temporary directory |
 | `checkpoints.db` | `pramanyx/db/backups.py` | resume points of the older graph engine's runs; written by nothing since it retired (2026-11-27), never copied by a backup |
 | `popularity.db` | `pramanyx/sql/popularity.py` | what is queried most, mined from history |
 | `overview_drills.db` | `pramanyx/overview/drills.py` | priors learned from drills on the overview, learned again as people drill |
@@ -153,6 +157,7 @@ Every piece of the platform's own state, by class (Track B3 of the 10× program,
 | Name | Written by | What it holds |
 |---|---|---|
 | `backups` | `pramanyx/db/backups.py` | the backups themselves |
+| `recovery` | `pramanyx/cloud/archive.py` | encrypted archives of existing backups |
 | `_backup_*` | `pramanyx/db/backups.py` | a backup taken by hand before backups existed |
 | `_wipe_backup_*` | `pramanyx/db/backups.py` | a backup taken by hand before backups existed |
 | `_rerun_backup_*` | `pramanyx/db/backups.py` | a backup taken by hand before backups existed |

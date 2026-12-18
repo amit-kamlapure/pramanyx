@@ -99,11 +99,11 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
   }, [open]);
 
-  if (!(door?.available && door.url) && !door?.can_start) return null;
+  const context = connectionId ? "?conn="+encodeURIComponent(connectionId) : "";
   const hrefOf = (url: string) => coworkerHref(url, {
     connectionId, theme, delegation, back: typeof window === "undefined" ? undefined : window.location.href,
   });
-  const href = door.available && door.url ? hrefOf(door.url) : null;
+  const href = door?.available && door.url ? hrefOf(door.url) : null;
   const startMine = async () => {
     setStarting("starting"); setStartNote("");
     try {
@@ -123,14 +123,14 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
   };
   return (
     <div ref={host} style={{ position: "relative" }}>
-      <Button variant="ghost" size="icon-xs" aria-label="Switch to" title="Switch to the coworker" aria-expanded={open} data-testid="app-switcher"
+      <Button variant="ghost" size="icon-xs" aria-label="Switch to" title="Switch to" aria-expanded={open} data-testid="app-switcher"
         // Drawn as the top bar's other controls are — a soft fill and full-strength ink, no outline (2026-11-20) — where
         // a bare grey glyph beside the avatar went unseen.
         style={{ width: 26, height: 26, borderRadius: "var(--r2)", background: "var(--bg-hover)", color: "var(--t1)" }}
         // Looked at again as it opens: a coworker that stopped since the page loaded is not offered.
         onClick={() => {
           if (!open) look();
-          if (!open && !asked.current) {
+          if (!open && (href || door?.can_start) && !asked.current) {
             asked.current = true;
             mintCoworkerDelegation().then((d) => setDelegation(d ?? undefined)).catch(() => { asked.current = false; });
           }
@@ -149,18 +149,23 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
             <span style={{ ...tile, background: "transparent", border: "none", color: "var(--t1)" }} aria-hidden><PramanyxMark size={22} /></span>
             <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
               <span className="aug-fs-sm" style={{ fontWeight: 600 }}>Pramanyx</span>
-              <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>The platform. You are here.</span>
+
             </span>
           </div>
+          {[["Coworker", "/coworker"+context], ["Notebooks", "/notebooks"+context], ["Workers", "/workers"], ["Pramanyx Cloud", "/cloud"]].map(([label,path]) => (
+            <a key={label} role="menuitem" href={path} className="aug-switch-row aug-fs-sm" style={row}>
+              <span style={tile} aria-hidden>{label[0]}</span>{label}
+            </a>
+          ))}
           {href ? (
             <a role="menuitem" href={href} className="aug-switch-row" style={row}>
               <span className="aug-fs-chrome" style={tile} aria-hidden>C</span>
               <span style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
                 <span className="aug-fs-sm" style={{ fontWeight: 600 }}>Coworker</span>
-                <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Your own: ask, and have it worked through.</span>
+                <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Local desktop</span>
               </span>
             </a>
-          ) : (
+          ) : door?.can_start ? (
             <button type="button" role="menuitem" className="aug-switch-row" data-testid="app-switcher-start"
               disabled={starting === "starting"} onClick={() => { void startMine(); }}
               style={{ ...row, background: "transparent", border: "none", textAlign: "left", cursor: "pointer", font: "inherit" }}>
@@ -174,7 +179,7 @@ export function AppSwitcher({ connectionId, theme }: { connectionId?: string; th
                 </span>
               </span>
             </button>
-          )}
+          ) : null}
         </div>
       )}
     </div>

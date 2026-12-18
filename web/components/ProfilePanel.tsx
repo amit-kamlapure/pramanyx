@@ -205,7 +205,7 @@ export function ProfilePanel({ connectionId, canvasId, schema, workspaceId }: {
         </Label>
         <Gate load={profile} what="the business profile" retry={reProfile}>
           {() => !p ? (
-            <Empty>No business profile inferred for this {schema ? "schema" : "connection"} yet — the explorer infers one when it runs.</Empty>
+            <Empty>Run exploration to build this {schema ? "schema" : "connection"} profile.</Empty>
           ) : (
             <div style={{ display: "flex", flexWrap: "wrap", gap: "14px 36px", alignItems: "flex-start" }}>
               <div style={{ flex: "1 1 480px", minWidth: 0, maxWidth: 820 }}>
@@ -272,7 +272,7 @@ export function ProfilePanel({ connectionId, canvasId, schema, workspaceId }: {
       </>}>
         <Gate load={tables} what="the table profile" retry={reTables} rows={6}>
           {() => tableRows.length === 0 ? (
-            <Empty>No table profile yet — tables are profiled when the connection is first read, and after its schema changes.</Empty>
+            <Empty>Table profiles appear after the first scan.</Empty>
           ) : (
             <Table>
               <TableHeader>

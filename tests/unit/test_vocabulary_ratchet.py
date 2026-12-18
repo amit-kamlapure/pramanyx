@@ -16,8 +16,10 @@ the number — an exemption states a reason, a raised number states nothing.
 """
 from __future__ import annotations
 
+import io
 import re
 import subprocess
+import tokenize
 from functools import lru_cache
 from pathlib import Path
 
@@ -350,7 +352,9 @@ BANNED: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = {
         # `AgentTemplate.persona` is a frozen API field: the create flow renders its text
         # under the template's name. It matches the field, never the reader — nothing on
         # that screen says the word.
-        r"(?i)persona", CODE_ROOTS,
+        # Personal access and personal_trial describe whose credentials are used.
+        # Still match the retired name in plurals and identifiers like FleetPersonaRow.
+        r"(?i)persona(?!l(?:\b|_))", CODE_ROOTS,
         ("web/components/agentops/CreateAgentFlow.tsx",),
         "one of five words for a user-created agent; it is a 'custom agent'",
     ),
@@ -627,7 +631,7 @@ BASELINE: dict[str, int] = {
     # 2026-09-13: 165 → 145. Instrument redrew the Briefing: its digest tiles went, and with them
     # every spelling left in BriefingPanel.tsx.
     # 2026-10-12: 145 → 139. Security & Audit redone to CLARITY: the log's SQL cell names its text `short`.
-    "digest": 138,
+    "digest": 134,  # 138 → 134 after distinguishing SHA-256 identifiers and recovery fields (Python 3.11).
     "expertise": 43,
     # 58 → 28: FleetOverviewPanel and the api.ts client are exempt — they name the
     # frozen /control-room/fleet route and its component. No reader sees the word.
@@ -674,7 +678,7 @@ BASELINE: dict[str, int] = {
     # the context ribbon, the in-flight sub-question findings and the post-run hypothesis prompt.
     # 496 → 434 (2026-11-30, measured): one product — the past run's own panel, the Briefing's own ask panel and inline
     # thread, and the palette's own answer pane left; a past run opens in the one conversation.
-    "investigation_in_web": 434,
+    "investigation_in_web": 432,  # 434 → 432: the composer uses the shared deep analysis mode.
     # Lowered twice over, by two waves that landed together. DS-11's completion reworded
     # four prose hits in `actions/inbox.py` and exempted the inbox suite; DS-13 exempted
     # `pramanyx/actions/executor.py` and its own suite, where every hit is a type name, an
@@ -702,7 +706,8 @@ BASELINE: dict[str, int] = {
     # 2026-11-11: 6 → 0, by the same cleanup.
     "palantir": 0,
     # 212 → 185 on 2026-11-27, measured after the graph engine's dead code was removed.
-    "persona": 185,  # paid down 2026-08-24, twice: VA-7 rewrote the configuration-history
+    # 185 → 170: personal credentials are unrelated to custom agents.
+    "persona": 170,  # paid down 2026-08-24, twice: VA-7 rewrote the configuration-history
                      # component (281 → 271) and VA-8 renamed the custom-agent detail
                      # component it hangs off (271 → 216). Both were named for the retired
                      # word and both were being edited anyway.
@@ -771,6 +776,49 @@ def _scannable() -> list[tuple[str, Path]]:
     return out
 
 
+# In these modules the Python identifier ``digest`` holds or computes a SHA-256
+# fingerprint. Keep checking their strings, comments and longer names (DigestResult).
+_HASH_IDENTIFIERS = {
+    "pramanyx/actions/executor.py",
+    "pramanyx/cloud/archive.py",
+    "pramanyx/cloud/boundary.py",
+    "pramanyx/cloud_workers/queue.py",
+    "pramanyx/cloud_workers/workload.py",
+    "pramanyx/db/recovery.py",
+    "pramanyx/evals/agent_benchmark.py",
+    "pramanyx/evals/enterprise/engine.py",
+    "pramanyx/evals/promote_trusted.py",
+    "pramanyx/identity/hosted.py",
+    "pramanyx/playbook/builder.py",
+    "pramanyx/record/writers.py",
+    "pramanyx/routers/goal_teams.py",
+    "pramanyx/semantic/answer_divergence.py",
+}
+
+
+def _vocabulary_text(term: str, rel: str, text: str) -> str:
+    # The benchmark asks about real employees and requisitions. Keep the questions
+    # intact and still reject "hire an agent" even in the same question.
+    if term == "hire" and rel == "pramanyx/evals/enterprise/hr.py":
+        return re.sub(r"\b(?:part-time hires|2026 hires|hires? starting in 2026|"
+                      r"hiring (?:requests|(?:pipeline )?backlog))\b", " ", text)
+    if term == "hire" and rel == "pramanyx/evals/enterprise/thelook.py":
+        return re.sub(r"\bseasonal hire\b", " ", text)
+    # Backup inventory and recovery requests carry the manifest SHA-256 on the wire.
+    if term == "digest" and rel in {"web/components/AdminRecovery.tsx", "web/app/cloud/page.tsx"}:
+        return re.sub(r'\bdigest\??: (?:string\b|point\.digest\b)|"digest" in point\b', " ", text)
+    if term == "digest" and rel in _HASH_IDENTIFIERS:
+        # The recovery manifest's hash is also a serialized key.
+        if rel in {"pramanyx/db/recovery.py", "pramanyx/cloud/archive.py"}:
+            text = re.sub(r'(?<=\[)"digest"(?=\])|(?<=\.get\()"digest"(?=\))|"digest"(?=:)', '""', text)
+        tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+        text = tokenize.untokenize(
+            tok._replace(string="sha256") if tok.type == tokenize.NAME and tok.string == "digest" else tok
+            for tok in tokens
+        )
+    return text
+
+
 def count(term: str, files: list[tuple[str, Path]] | None = None) -> int:
     """Occurrences of a retired term inside its enforced scope."""
     pattern, roots, exempt, _ = BANNED[term]
@@ -781,7 +829,8 @@ def count(term: str, files: list[tuple[str, Path]] | None = None) -> int:
             continue
         if any(rel.startswith(e) for e in exempt):
             continue
-        total += len(rx.findall(path.read_text(errors="ignore")))
+        text = _vocabulary_text(term, rel, path.read_text(errors="ignore"))
+        total += len(rx.findall(text))
     return total
 
 
@@ -844,6 +893,23 @@ def test_the_ratchet_can_actually_fire(tmp_path):
     probe.write_text("insight insight ADA kinetic\n")
     rx = re.compile(BANNED["insight"][0])
     assert len(rx.findall(probe.read_text())) == 2
+
+
+def test_homonyms_do_not_hide_retired_words():
+    def hits(term, rel, text):
+        return re.findall(BANNED[term][0], _vocabulary_text(term, rel, text))
+
+    assert hits("persona", "web/example.ts", "Personal personal_trial persona Personas FleetPersonaRow") == [
+        "persona", "Persona", "Persona",
+    ]
+    assert hits("hire", "pramanyx/evals/enterprise/hr.py", "Count part-time hires. Hire an agent.") == ["Hire"]
+    assert hits("hire", "pramanyx/evals/enterprise/thelook.py", "A seasonal hire. Hire an agent.") == ["Hire"]
+    field = 'digest?: string; label: "Weekly digest"'
+    assert hits("digest", "web/components/AdminRecovery.tsx", field) == ["digest"]
+    sample = 'digest = hashlib.sha256(raw).digest()  # daily digest\nlabel = "Digest"\nDigestResult()'
+    assert hits("digest", "pramanyx/cloud/boundary.py", sample) == ["digest", "Digest", "Digest"]
+    assert hits("digest", "pramanyx/briefing/delivery.py", "digest = build()") == ["digest"]
+    assert hits("digest", "pramanyx/db/recovery.py", 'result["digest"] = "weekly digest"') == ["digest"]
 
 
 def test_canonical_words_are_not_banned():

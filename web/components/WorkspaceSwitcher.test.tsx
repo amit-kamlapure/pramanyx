@@ -13,6 +13,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/useMe", () => ({ useMe: () => ({ permissions: ["resource.write", "resource.delete", "admin.manage_org"] }) }));
+
 import type { Connection, Workspace } from "@/lib/api";
 import { WorkspaceSwitcher } from "@/components/WorkspaceSwitcher";
 
@@ -38,7 +40,7 @@ function show(over: {
     <WorkspaceSwitcher
       workspaces={over.workspaces ?? [ws()]}
       selectedWorkspace="ws1"
-      allConnections={over.allConnections ?? [conn("c1", "Postgres"), conn("c2", "Uploads")]}
+      loadOptions={async () => over.allConnections ?? [conn("c1", "Postgres"), conn("c2", "Uploads")]}
       onWorkspaceChange={over.onWorkspaceChange ?? (() => {})}
       onCreateWorkspace={over.onCreateWorkspace ?? neverCreate}
       onUpdateWorkspace={over.onUpdateWorkspace ?? noop}

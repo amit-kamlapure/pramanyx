@@ -9,9 +9,8 @@
  * a bare column); this file still owns WHERE, because the cursor is the editor's.
  *
  * This component owns the one decision the editor deliberately does not: **what runs**.
- * The rule is selection-if-any, else the statement under the cursor, else the whole
- * buffer. Keeping it here rather than in `SqlEditorPane` means the editor stays a text
- * surface and the workbench stays the thing that knows about connections and queries.
+ * A selection takes precedence over the tab's default. The toolbar describes the
+ * same statement ranges the keyboard and buttons run.
  *
  * SE-2 adds tabs. Each tab is a document with its own SQL, name and last-run status,
  * persisted per connection. The EDITOR is mounted once and its document swapped on tab
@@ -40,7 +39,7 @@
 import { useOnPage } from "@/lib/askSubject";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ResizableSplit } from "@/components/ResizableSplit";
-import { SqlEditorPane } from "@/components/query/editor/SqlEditorPane";
+import { SqlEditorPane, type SqlEditorPaneProps } from "@/components/query/editor/SqlEditorPane";
 import { blankAskLines } from "@/components/query/editor/ask";
 import { ResultsPanel } from "@/components/query/ResultsPanel";
 import { HistoryRail } from "@/components/query/HistoryRail";
@@ -51,7 +50,10 @@ import {
   TabsBar, newTab, readTabs, writeTabs, type EditorTab,
 } from "@/components/query/TabsBar";
 import { sqlDiagnostics } from "@/components/query/editor/diagnostics";
-import { splitStatements, statementAt, findParams } from "@/lib/query/parserClient";
+import { StatementResults } from "../editor/StatementResults";
+import { useSqlRun } from "../editor/useSqlRun";
+import { sqlStatements } from "../editor/statements";
+import { statementAt, findParams, type StatementRange } from "@/lib/query/parserClient";
 import { cmDialect, engineFamily, engineWord, explainPrefix, quoteIdentifier, type EngineHint } from "@/lib/query/dialect";
 import {
   DEFAULT_FORMAT_PREFS, formatSql, readFormatPrefs, writeFormatPrefs, type FormatPrefs,
@@ -60,18 +62,18 @@ import { QuerySchedule } from "@/components/query/QuerySchedule";
 import { QueryStart } from "@/components/query/QueryStart";
 import { resolveParamValue, type ParamDef, type ParamValue } from "@/lib/query/paramDefs";
 import {
-  runWorkbenchQuery, QueryCancelled, type QueryValidation, type SavedQuery, type TypedQueryResult, type TypedQueryPage, askForSql } from "@/lib/api";
+  type QueryValidation, type SavedQuery, type TypedQueryResult, askForSql } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { ChromeStatus } from "@/components/shell/PageChrome";
-import { Freshness } from "@/components/ui/freshness";
 import { ShortcutSheet } from "@/components/query/ShortcutSheet";
 import { ToolsMenu } from "@/components/catalog/CatalogTools";
 import { Chip, MUTED } from "@/components/clarity/kit";
 import { type JoinHint } from "@/components/query/editor/intentions";
-import { countNoun, formatCount, formatSeconds, queryTabName } from "@/lib/format";
+import { countNoun, formatCount, queryTabName } from "@/lib/format";
 import { editorTools, tableInsert, tableStarter, verdictChip, type ToolSpec } from "@/lib/query/workbench";
 
-type EditorApi = { insert: (text: string) => void; focus: () => void; relint: () => void; cursorToEnd: () => void };
+type EditorApi = Parameters<NonNullable<SqlEditorPaneProps["onReady"]>>[0];
+const EMPTY_RESULTS: TypedQueryResult[] = [];
 
 /** Stable identity — a fresh `{}` each render would re-fire every memo below it. */
 const EMPTY_PARAMS: Record<string, ParamValue> = {};
@@ -186,53 +188,22 @@ export function SqlMode({
   const [activeId, setActiveId] = useState("");
   const activeIdRef = useRef("");
   activeIdRef.current = activeId;
-  // SE-8B — every statement's result from the last run, in order. A single run is a
-  // one-element array; "Run all" appends as statements complete, so the pager fills
-  // in live. The panel shows `results[resultIdx]`.
-  const [results, setResults] = useState<TypedQueryResult[]>([]);
-  const [resultIdx, setResultIdx] = useState(0);
-  // DE-5d — the bound values the last run used, and a counter that changes per run: a count or a
-  // page from the results footer is of the statement that RAN, with the values it ran with.
-  const [ranParams, setRanParams] = useState<Record<string, unknown> | undefined>(undefined);
-  const [runKey, setRunKey] = useState(0);
-  // DE-5f — a result the panel opened from a cell (related rows) becomes the next page of the pager.
-  const resultsRef = useRef<TypedQueryResult[]>([]);
-  useEffect(() => { resultsRef.current = results; }, [results]);
-  const appendResult = useCallback((r: TypedQueryResult) => {
-    const next = [...resultsRef.current, r];
-    resultsRef.current = next;
-    setResults(next);
-    setResultIdx(next.length - 1);
-  }, []);
-  const appendRows = useCallback((idx: number, page: TypedQueryPage) => {
-    setResults(prev => prev.map((r, i) => i !== idx ? r : {
-      ...r,
-      rows: [...r.rows, ...page.rows],
-      row_count: r.row_count + page.row_count,
-      truncated: page.truncated,
-      cut_by: page.cut_by ?? null,
-      // The page's caveats join the run's, each once — the ORDER BY note is said once, not per page.
-      caveats: Array.from(new Set([...(r.caveats ?? []), ...(page.caveats ?? [])])),
-    }));
-  }, []);
+  const { run: batch, execute, cancel, closeRun, appendRows, appendResult, setResultIdx } = useSqlRun(connId, activeId);
+  const results = batch?.results ?? EMPTY_RESULTS;
+  const resultIdx = batch?.index ?? 0;
+  const startedAt = batch?.startedAt ?? 0;
+  const running = !!startedAt;
+  const stopped = resultIdx === -1 ? batch?.stopped : undefined;
+  const error = stopped?.message ?? "";
+  const successful = batch?.stopped?.index ?? batch?.statements.length ?? 0;
+  const source = resultIdx < successful ? batch?.statements[stopped?.index ?? resultIdx] : undefined;
+  const failedSql = stopped && !stopped.cancelled ? source?.text ?? "" : "";
   const [maximizeResults, setMaximizeResults] = useState(false);
-  const [error, setError] = useState("");
-  const [running, setRunning] = useState(false);
   const [verdict, setVerdict] = useState<QueryValidation | null>(null);
   // SE-8E — ONE right rail, two occupants: history, or the assistant. Mutually
   // exclusive by construction (they share the space), sharing one persisted width.
   const [rail, setRail] = useState<"" | "history">("");
   const [historyKey, setHistoryKey] = useState(0);
-  // SE-3 F — the in-flight run's abort handle and when it started.
-  const abort = useRef<AbortController | null>(null);
-  const [startedAt, setStartedAt] = useState(0);
-  // A finished Run all, as a chip: how many statements ran, each one's rows on hover.
-  const [runAllSummary, setRunAllSummary] = useState<{ count: number; detail: string } | null>(null);
-  // SE-5a — the statement that produced the current error. NOT `sqlText`: a run can be
-  // a selection, or one statement of several, and repairing the whole document would
-  // hand the model a different query from the one that failed.
-  const [failedSql, setFailedSql] = useState("");
-  const [statementCount, setStatementCount] = useState(1);
   // The editor's foot line: where the cursor is, and how many problems the linter holds.
   const [edStatus, setEdStatus] = useState({ line: 1, col: 1, problems: 0 });
   // Bound to THIS connection's engine. Memoised because it is a prop on the editor:
@@ -242,8 +213,9 @@ export function SqlMode({
     /^[A-Za-z_][A-Za-z0-9_$]*$/.test(part) ? part : quoteIdentifier(part, engine)
   ).join(".");
   const quoteForEngine = useCallback((name: string) => quoteIdentifier(name, engine), [engine]);
-  const cursor = useRef(0);
-  const selection = useRef<{ from: number; to: number } | null>(null);
+  const [cursor, setCursor] = useState(0);
+  const [selection, setSelection] = useState<{ from: number; to: number } | null>(null);
+  const [multiple, setMultiple] = useState(false);
   const editorApi = useRef<EditorApi | null>(null);
   // A tab opened holding a statement takes the cursor at its end, where the next word goes. The editor keeps the cursor
   // where it was when a tab's text replaces its document, so a statement opened into an empty editor left it at 0, and a
@@ -287,15 +259,23 @@ export function SqlMode({
   useEffect(() => { setSchedule(undefined); }, [connId]);
   const paramNames = useMemo(() => findParams(sqlText), [sqlText]);
 
-  // The parser runs in a worker, so the count arrives asynchronously; it only drives
-  // whether a button is offered, never what runs.
-  useEffect(() => {
-    let alive = true;
-    void splitStatements(runnable).then(r => {
-      if (alive) setStatementCount(r.filter(x => x.text.trim()).length || 1);
-    }).catch(() => { if (alive) setStatementCount(1); });
-    return () => { alive = false; };
-  }, [runnable]);
+  const dialect = cmDialect(engine);
+  const statements = useMemo(() => sqlStatements(runnable, dialect), [runnable, dialect]);
+  const statementCount = statements.length;
+  // End-of-line just after a terminator still belongs to the line being edited.
+  const atEnd = runnable[cursor - 1] === ";" && (!runnable[cursor] || /\s/.test(runnable[cursor]));
+  const current = statementAt(statements, atEnd ? cursor - 1 : cursor);
+  const selected = useMemo(() => selection
+    ? sqlStatements(runnable.slice(selection.from, selection.to), dialect, selection.from)
+    : null, [selection, runnable, dialect]);
+  // Empty selections of whitespace, comments or /ask text never widen to the buffer.
+  const target = multiple ? [] : selected ?? (current ? [current] : []);
+  const preferred = !selection && !multiple && runAllPref ? statements : target;
+  const scope = multiple ? "Use one selection" : selection ? (target.length ? "Run selection" : "No SQL selected")
+    : !current || statementCount < 2 ? "Run" : runAllPref ? "Run all" : `Run statement ${formatCount(statements.indexOf(current) + 1)}`;
+  const edited = !!batch && batch.document !== sqlText;
+  const wholeStatement = statementCount === 1 && source?.from === statements[0].from && source.to === statements[0].to;
+  const showStatements = !!batch && (!wholeStatement || !!batch.stopped || edited || results.length > 1);
   const paramValues = active?.params ?? EMPTY_PARAMS;
   const paramDefs = active?.paramDefs ?? EMPTY_DEFS;
   // Only the names still present in the SQL, so a value left behind by a deleted
@@ -362,33 +342,8 @@ export function SqlMode({
       setTabs([]);
       setActiveId("");
     }
-    setResults([]);
-    setResultIdx(0);
-    setError("");
+    setMaximizeResults(false);
   }, [connId]);
-
-  // Each tab keeps its own result. The result belonged to the editor, so a new tab — or another one — showed the last
-  // tab's rows under its own SQL (audit 2026-12-08, R7a). When the open tab changes, what was shown is kept with the tab it
-  // ran in, and the tab opened shows its own, or nothing yet. A connection switch starts every tab afresh (above).
-  const keptResults = useRef<Record<string, { results: TypedQueryResult[]; resultIdx: number; error: string; failedSql: string;
-    runAllSummary: { count: number; detail: string } | null }>>({});
-  const shownFor = useRef("");
-  useEffect(() => { keptResults.current = {}; shownFor.current = ""; }, [connId]);
-  useEffect(() => {
-    const was = shownFor.current;
-    if (was === activeId) return;
-    if (was) keptResults.current[was] = { results: resultsRef.current, resultIdx, error, failedSql, runAllSummary };
-    shownFor.current = activeId;
-    if (!was && !keptResults.current[activeId]) return;        // the first tab shown keeps what is already there
-    const kept = keptResults.current[activeId];
-    resultsRef.current = kept?.results ?? [];
-    setResults(kept?.results ?? []);
-    setResultIdx(kept?.resultIdx ?? 0);
-    setError(kept?.error ?? "");
-    setFailedSql(kept?.failedSql ?? "");
-    setRunAllSummary(kept?.runAllSummary ?? null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- what the tab shown last held is read as it stood
-  }, [activeId]);
 
   // Declared AFTER the tab restore above, deliberately: when a connection switch and an
   // insert arrive together, both updaters queue in this order and the second one is
@@ -469,6 +424,7 @@ export function SqlMode({
    *  an empty set, so without this the closed tab came back on the next visit), any run in flight is stopped, and the
    *  result it showed goes with the tab — the start page is a fresh start. */
   const closeTab = useCallback((id: string) => {
+    closeRun(id);
     const next = tabs.filter(t => t.id !== id);
     if (next.length) {
       setTabs(next);
@@ -476,16 +432,10 @@ export function SqlMode({
       return;
     }
     if (connId) writeTabs(connId, [], "");
-    abort.current?.abort();
     setTabs([]);
     setActiveId("");
-    setResults([]);
-    setResultIdx(0);
-    setError("");
-    setFailedSql("");
-    setRunAllSummary(null);
     setMaximizeResults(false);
-  }, [tabs, activeId, connId]);
+  }, [tabs, activeId, connId, closeRun]);
 
   // The catalog rail's » puts a name at the cursor — or, with no tab open, opens a tab holding it: the editor is hidden
   // under the start page then, and text put into it would land in no tab. Published once; reads through the ref.
@@ -515,152 +465,22 @@ export function SqlMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** What ⌘↵ would run: the selection if there is one, else the statement under the
-   *  caret, else the buffer. Extracted because Explain needs exactly the same answer —
-   *  explaining a different statement from the one Run would execute is worse than no
-   *  explain at all. */
-  const statementToRun = useCallback(async (): Promise<string> => {
-    const sel = selection.current;
-    const text = (sel && sel.to > sel.from)
-      ? runnable.slice(sel.from, sel.to)
-      : statementAt(await splitStatements(runnable), cursor.current)?.text ?? runnable;
-    return text.trim().replace(/;\s*$/, "");
-  }, [runnable]);
-
-  const run = useCallback(async (override?: string) => {
-    if (!connId || running) return;
-    const toRun = override ?? await statementToRun();
-    if (!toRun) return;
-
-    const ac = new AbortController();
-    abort.current = ac;
-    setRunning(true);
-    setError("");
-    setRunAllSummary(null);
-    setFailedSql("");
-    setStartedAt(Date.now());
-    try {
-      const res = await runWorkbenchQuery(connId, toRun, limit, boundParams, ac.signal);
-      setResults([res]);
-      setResultIdx(0);
-      setRanParams(boundParams);
-      setRunKey(k => k + 1);
-      if (res.error) setFailedSql(toRun);
-      // A query that RAN and reported an error is a value, not an exception — the
-      // panel shows the engine's own message rather than a generic failure.
-      setError(res.error ?? "");
-      patchActive({ status: res.error ? "error" : "ok" });
-    } catch (e) {
-      setResults([]);
-      // A cancellation is the user's own decision arriving back at them. Reporting it
-      // as a failure would make the button they just pressed look like a malfunction,
-      // so the panel returns to its resting state and says nothing.
-      if (e instanceof QueryCancelled) {
-        patchActive({ status: undefined });
-      } else {
-        setError(e instanceof Error ? e.message : "Query failed");
-        setFailedSql(toRun);
-        patchActive({ status: "error" });
-      }
-    } finally {
-      abort.current = null;
-      setRunning(false);
-      setStartedAt(0);
-      // The rail reads the audit log this run just wrote to.
+  const run = (ranges: StatementRange[]) => {
+    editorApi.current?.dismissSuggestions?.();
+    if (!ranges.length || running) return;
+    setMaximizeResults(false);
+    void execute(sqlText, ranges, limit, boundParams, status => {
+      patchActive({ status });
       setHistoryKey(k => k + 1);
-    }
-  }, [connId, running, statementToRun, patchActive, boundParams, limit]);
+    });
+  };
 
-  /** SE-7 — Explain plan. DataGrip puts this beside Run because the two questions —
-   *  "what does it return" and "what will it cost" — are asked of the same statement a
-   *  minute apart. It goes through the SAME run path, so the plan lands in the same
-   *  grid with the same cancel button, and it explains exactly what Run would execute.
-   *
-   *  `EXPLAIN` is a metadata statement: the workbench label is what lets it past the
-   *  SELECT-only rule (`_METADATA_LABELS`), and the result wrap is skipped for it —
-   *  a plan cannot be a subquery source. Both were fixed in SE-3 G. */
   const explainWith = explainPrefix(engine);
-  const explain = useCallback(async () => {
-    const stmt = await statementToRun();
-    if (!stmt || !explainWith) return;
-    if (/^\s*explain\b/i.test(stmt)) { void run(stmt); return; }
-    void run(`${explainWith} ${stmt}`);
-  }, [statementToRun, run, explainWith]);
-
-  /** SE-4 H — run every statement in the buffer, in order, keeping the LAST result.
-   *
-   *  Sequential and stop-on-error, not parallel: statements in one buffer are written
-   *  to be read top-down and often depend on each other, and firing them together
-   *  would make the order of a temp table and its use a race. Stopping on the first
-   *  failure is the same reasoning — continuing past a broken statement produces
-   *  results whose meaning depends on a failure the user has not seen yet.
-   *
-   *  The roadmap asks for one results TAB per statement (LRU 5). That is a results-
-   *  surface change; this ships the execution half and shows the last result plus a
-   *  per-statement summary, so "Run all" is usable without pre-empting the tabbed
-   *  results design that PR I revisits. */
-  const runAll = useCallback(async () => {
-    if (!connId || running) return;
-    const ranges = await splitStatements(runnable);
-    const statements = ranges
-      .map(r => r.text.trim().replace(/;\s*$/, ""))
-      .filter(Boolean);
-    if (statements.length < 2) { void run(); return; }
-
-    const ac = new AbortController();
-    abort.current = ac;
-    setRunning(true);
-    setError("");
-    setFailedSql("");
-    setStartedAt(Date.now());
-    // SE-8B — the pager fills as statements land, so it starts empty.
-    setResults([]);
-    setResultIdx(0);
-    setRanParams(boundParams);
-    setRunKey(k => k + 1);
-    const done: string[] = [];
-    // Which statement is in flight — so a failure hands Quick Fix THAT statement rather
-    // than the whole multi-statement document, which is a different query.
-    let inFlight = "";
-    try {
-      for (const [i, stmt] of statements.entries()) {
-        inFlight = stmt;
-        const res = await runWorkbenchQuery(connId, stmt, limit, boundParams, ac.signal);
-        // SE-8B — EVERY statement's rows are kept now (the roadmap's per-statement
-        // results), and the pager follows the one in flight.
-        setResults(prev => [...prev, res]);
-        setResultIdx(i);
-        if (res.error) {
-          setError(`Statement ${i + 1} of ${statements.length} failed: ${res.error}`);
-          setFailedSql(stmt);
-          patchActive({ status: "error" });
-          return;
-        }
-        done.push(`${i + 1}: ${res.row_count} ${res.row_count === 1 ? "row" : "rows"}`);
-        setError("");
-      }
-      setRunAllSummary({ count: statements.length, detail: done.join(" · ") });
-      patchActive({ status: "ok" });
-    } catch (e) {
-      if (e instanceof QueryCancelled) {
-        setError(`Cancelled after ${done.length} of ${statements.length} statements.`);
-        patchActive({ status: undefined });
-      } else {
-        setError(e instanceof Error ? e.message : "Query failed");
-        setFailedSql(inFlight);
-        patchActive({ status: "error" });
-      }
-    } finally {
-      abort.current = null;
-      setRunning(false);
-      setStartedAt(0);
-      setHistoryKey(k => k + 1);
-    }
-  }, [connId, running, runnable, boundParams, patchActive, run, limit]);
-
-  /** Abort the in-flight fetch. Closing the socket is what reaches the server, which
-   *  interrupts the engine — so this stops the QUERY, not just the waiting. */
-  const cancel = useCallback(() => abort.current?.abort(), []);
+  const explain = () => {
+    if (!explainWith || target.length !== 1) return;
+    const stmt = target[0];
+    run([/^explain\b/i.test(stmt.text) ? stmt : { ...stmt, text: `${explainWith} ${stmt.text}` }]);
+  };
 
   // The elapsed ticker. It exists because a long query with no clock is
   // indistinguishable from a hung one, and that ambiguity is what makes people
@@ -678,27 +498,13 @@ export function SqlMode({
     return () => clearInterval(id);
   }, [startedAt]);
 
-  // SE-8A — what ⌘↵ and the Run button DO: the tab's "Run all statements" preference
-  // promotes them to the whole buffer when there is more than one statement. The
-  // single-statement verb survives as ⌘⇧↵ — a preference must not delete a verb.
-  const runPreferred = useCallback(() => {
-    if (runAllPref && statementCount > 1) void runAll(); else void run();
-  }, [runAllPref, statementCount, runAll, run]);
-
-  // The run command must see the CURRENT text and cursor. `run` is rebuilt when those
-  // change, and the editor calls through this ref, so ⌘↵ never fires a stale closure.
-  const runRef = useRef(runPreferred);
-  runRef.current = runPreferred;
-  const runStatementRef = useRef(run);
-  runStatementRef.current = run;
-
-  // Preview data: the tab, its being the open one and this run are set in one batch, so the run here is the one built
-  // with the new tab open, and its result and the tab's mark land on that tab.
+  // A catalog preview always runs the newly opened tab, independent of the old selection.
   useEffect(() => {
-    if (!previewRun) return;
+    if (!previewRun || previewRun.sql !== sqlText) return;
     setPreviewRun(null);
-    void runStatementRef.current(previewRun.sql);
-  }, [previewRun]);
+    run(statements);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only once per preview
+  }, [previewRun, sqlText]);
 
   // ── The saved-query bar's binding ───────────────────────────────────────────
   //
@@ -744,14 +550,14 @@ export function SqlMode({
   const tools: ToolSpec[] = [
     ...editorTools({
       connected: !!connId && !running,
-      explainWith: explainWith || null,
+      explainWith: target.length === 1 ? explainWith || null : null,
       statementCount,
-      runAllPref,
+      runAllPref: runAllPref || !!selection || multiple,
       hasSql: !!sqlText.trim(),
       historyOpen: rail === "history",
       act: {
         explain: () => void explain(),
-        runAll: () => void runAll(),
+        runAll: () => run(statements),
         format: () => setSql(formatSql(sqlText, engine, fmtPrefs)),
         formatPrefs: () => setShowFormatMenu(true),
         toggleHistory: () => setRail(r => r === "history" ? "" : "history"),
@@ -760,44 +566,31 @@ export function SqlMode({
     }),
     {
       label: "Schedule query…", title: "Schedule the selection or current statement", hidden: !connId || !savable || running,
-      onSelect: async () => {
-        const sql = await statementToRun();
-        const parts = await splitStatements(sql);
-        const issue = !sql || parts.length !== 1 ? "Select a single SQL statement to schedule."
+      onSelect: () => {
+        const sql = target.length === 1 ? target[0].text : "";
+        const issue = !sql ? "Select a single SQL statement to schedule."
           : findParams(sql).length ? "Replace query parameters with fixed values before scheduling." : "";
         setSchedule({ sql, name: nameRef.current(), connection: connId, issue });
       },
     },
     ...(sharedTools ?? []),
   ];
-  const verdictView = verdict ? verdictChip(verdict) : null;
+  // Document diagnostics cannot certify a fragment or each query in a script.
+  const fullTarget = statementCount === 1 && target.length === 1 &&
+    target[0].from === statements[0].from && target[0].to === statements[0].to;
+  const verdictView = verdict && (fullTarget || !verdict.passed) ? verdictChip(verdict) : null;
 
   // The page's title is the open tab's name (2026-11-10, the SQL Editor mockup); the start page has none.
   const titleName = active?.name;
   useEffect(() => { onTitle?.(titleName); }, [onTitle, titleName]);
-  // The run, said in the shell's status strip: what happened and how long it took, how much came back, whether it was
-  // read live or served from the result cache — and its receipt, one click from the signed record. The read time is
-  // when the result reached this page; a cached result's measured time is not kept, so it says so.
-  const [readAt, setReadAt] = useState<string | undefined>(undefined);
-  useEffect(() => { setReadAt(results.length ? new Date().toISOString() : undefined); }, [results.length, runKey]);
+  // Results own the outcome, timing and receipt. Keep only ongoing work and selection in the shell.
   const shownResult = results[resultIdx] ?? null;
   const runStatus = !shown || tabs.length === 0 ? null : running ? (
     <ChromeStatus><span>Running{elapsed ? ` · ${elapsed}` : ""}</span></ChromeStatus>
-  ) : shownResult ? (
-    <ChromeStatus>
-      <span>
-        {shownResult.error ? "Failed" : "Succeeded"} · {formatSeconds(shownResult.duration_ms)} ·{" "}
-        {countNoun(shownResult.row_count, "row")}{shownResult.truncated ? " · cut" : ""}
-        {results.length > 1 ? ` · statement ${formatCount(resultIdx + 1)} of ${formatCount(results.length)}` : ""}
-      </span>
-      {!shownResult.error && (
-        <span>
-          <Freshness state={shownResult.cached ? "cached" : "live"} at={shownResult.cached ? undefined : readAt}
-            receipt={shownResult.receipt_id ?? undefined}
-            onReceipt={id => window.open(`/receipt/${encodeURIComponent(id)}`, "_blank", "noreferrer")} />
-        </span>
-      )}
-    </ChromeStatus>
+  ) : stopped?.cancelled ? (
+    <ChromeStatus><span>Cancelled</span></ChromeStatus>
+  ) : shownResult && batch && batch.statements.length > 1 && source ? (
+    <ChromeStatus><span>Statement {formatCount(resultIdx + 1)} of {formatCount(batch.statements.length)}</span></ChromeStatus>
   ) : error ? (
     <ChromeStatus><span>Failed</span></ChromeStatus>
   ) : null;
@@ -849,7 +642,7 @@ export function SqlMode({
           style={{
             // no rule under it: space sets it apart from the statement (2026-11-20, "borders are the exception")
             display: "flex", alignItems: "center", gap: 6,
-            padding: "8px 12px 6px", flexShrink: 0,
+            padding: "8px 12px 6px", flexShrink: 0, flexWrap: "wrap",
           }}
         >
           {/* Run and Cancel side by side, as the mockup draws them (the user, 2026-11-10: "both always" — this
@@ -860,11 +653,10 @@ export function SqlMode({
             // (2026-11-10), which opens the run settings; both persist on the tab.
             <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
               <Button variant="default" size="xs" className="aug-fs-ui" data-testid="sql-run"
-                title={runAllPref && statementCount > 1
-                  ? `Run all ${statementCount} statements in order (⌘↵) — ⌘⇧↵ runs just the statement under the cursor`
-                  : "Runs the selection, or the statement under the cursor (⌘↵)"}
-                onClick={() => runPreferred()} disabled={!connId || running}>
-                <Icon name="run" size={12} /> {running ? "Running…" : "Run"} <kbd className="aug-kbd">⌘↵</kbd>
+                title={preferred.length > 1 ? `Run ${preferred.length} statements in order, stopping at the first error` :
+                  "Run the selection or current statement (⌘↵)"}
+                onClick={() => run(preferred)} disabled={!connId || running || !preferred.length}>
+                <Icon name="run" size={12} /> {running ? "Running…" : scope} <kbd className="aug-kbd">⌘↵</kbd>
               </Button>
               {/* Run is the one solid action; what sits beside it is quiet — a soft fill, no outline (the user, 2026-11-20) */}
               <Button variant="soft" size="xs" className="aug-fs-ui"
@@ -873,7 +665,7 @@ export function SqlMode({
                 onClick={() => setShowRunMenu(v => !v)} disabled={!connId || running}
                 data-testid="sql-run-menu">
                 <span style={{ color: "var(--t3)" }}>Limit</span> {formatCount(limit)}
-                {runAllPref ? <span style={{ color: "var(--t3)" }}>· all statements</span> : null}
+                {runAllPref && !selection && statementCount < 2 ? <span style={{ color: "var(--t3)" }}>· all statements</span> : null}
                 <Icon name="chevd" size={12} />
               </Button>
               {running && (
@@ -904,7 +696,7 @@ export function SqlMode({
                     <div style={{ borderTop: "1px solid var(--b1)", margin: "5px 0" }} />
                     <Button variant="plain" size="xs" className="aug-fs-ui"
                       style={{ width: "100%", justifyContent: "flex-start", gap: 6 }}
-                      title="When on, Run and ⌘↵ run every statement in the tab, in order, stopping at the first error"
+                      aria-pressed={runAllPref} title="Run all by default when no SQL is selected"
                       onClick={() => patchActive({ runAll: !runAllPref })}>
                       <span style={{ width: 14, flexShrink: 0 }}>
                         {runAllPref && <Icon name="check" size={12} />}
@@ -912,17 +704,18 @@ export function SqlMode({
                       Run all statements
                     </Button>
                     <div className="aug-fs-xs" style={{ padding: "3px 7px", color: "var(--t3)" }}>
-                      ⌘⇧↵ always runs just the statement under the cursor
+                      Selected SQL always takes priority.<br />⌘⇧↵ runs the selection or current statement.
                     </div>
                   </div>
                 </>
               )}
             </div>
           )}
-          {runAllSummary && !error && (
-            <Chip testId="sql-run-all-summary" title={runAllSummary.detail}>
-              {formatCount(runAllSummary.count)} statements ran
-            </Chip>
+          {statementCount > 1 && !selection && !multiple && !runAllPref && (
+            <Button variant="soft" size="xs" disabled={running || !connId}
+              title="Run this tab in order, stopping at the first error" onClick={() => run(statements)}>
+              Run all {formatCount(statementCount)}
+            </Button>
           )}
           {/* Format, on the row as the mockup draws it (it stays in Tools ▾ too, with its preferences). */}
           <Button variant="soft" size="xs" className="aug-fs-ui" data-testid="sql-format"
@@ -932,7 +725,7 @@ export function SqlMode({
           </Button>
           <div style={{ flex: 1, minWidth: 0 }} />
           {/* The guard battery's own verdict, as a chip: green only when every guard ran and passed. */}
-          {verdictView && (
+          {verdictView && (!edStatus.problems || verdictView.tone !== "up") && (
             <Chip tone={verdictView.tone} title={verdictView.title} testId="sql-verdict">{verdictView.text}</Chip>
           )}
           {/* The two side panes, as the mockup's toggles: the catalog at the left, the recent runs at the right. */}
@@ -1021,7 +814,7 @@ export function SqlMode({
           // Before the first run the RESULTS are what is folded away — the editor takes
           // the column — and a ⤢ from an earlier run never hides an editor with no
           // results to show instead.
-          collapsed={maximizeResults && outputOpen}
+          collapsed={maximizeResults && outputOpen && !error}
           soloFirst={!outputOpen}
           style={{ flex: 1, minHeight: 0 }}
           left={
@@ -1031,10 +824,10 @@ export function SqlMode({
               <SqlEditorPane
                 value={sqlText}
                 onChange={setSql}
-                onRun={() => runRef.current()}
-                onRunStatement={() => void runStatementRef.current()}
+                onRun={() => run(preferred)}
+                onRunStatement={() => run(target)}
                 onFormat={(text) => formatSql(text, engineRef.current)}
-                onCursor={(pos, sel) => { cursor.current = pos; selection.current = sel; }}
+                onCursor={(pos, sel, many) => { setCursor(pos); setSelection(sel); setMultiple(many); }}
                 onReady={api => {
                   editorApi.current = api;
                   relint.current = api.relint;
@@ -1042,7 +835,7 @@ export function SqlMode({
                 }}
                 schema={schema}
                 defaultSchema={defaultSchema}
-                dialect={cmDialect(engine)}
+                dialect={dialect}
                 quote={quoteForEngine}
                 joins={joins}
                 diagnostics={diagnostics}
@@ -1067,15 +860,18 @@ export function SqlMode({
                   {connectionName ?? "No connection"}{defaultSchema ? ` · ${defaultSchema}` : ""}
                 </span>
                 {engineWord(engine) !== connectionName && <span>{engineWord(engine)}</span>}
-                {statementCount > 1 && (
-                  <span title={runAllPref ? "⌘⇧↵ runs only the current statement" : "Select SQL to run just the selection"}>
-                    {runAllPref ? `⌘↵ all ${formatCount(statementCount)} statements` : `⌘↵ current · ${formatCount(statementCount)} statements`}
-                  </span>
+                {(statementCount > 1 || selection) && (
+                  <span>{multiple ? "Use one selection" : selection ? `${countNoun(target.length, "statement")} selected`
+                    : countNoun(statementCount, "statement")}</span>
                 )}
-                <span style={{ marginLeft: "auto", color: edStatus.problems ? "var(--amb4)" : undefined }}>
-                  {error && failedSql.trim() === sqlText.trim() ? "Last run failed" : edStatus.problems ? countNoun(edStatus.problems, "problem") : verdict ? "No syntax flags" : "Checks pending"}
-                </span>
+                <Button variant="ghost" size="xs" style={{marginLeft:"auto"}} onMouseDown={e=>e.preventDefault()} onClick={()=>editorApi.current?.complete()}>Complete SQL</Button>
+                {explainWith && <Button size="xs" variant="ghost" disabled={running || !connId || target.length !== 1} title="Select one statement to explain" onClick={explain}>Explain plan</Button>}
+                <Button variant="ghost" size="xs" aria-label="Open SQL diagnostics" style={{color: edStatus.problems ? "var(--amb4)" : undefined}}
+                  onClick={()=>editorApi.current?.problems()}>
+                  {error && failedSql.trim() === sqlText.trim() ? "Last run failed" : edStatus.problems ? countNoun(edStatus.problems, "problem") : "Diagnostics"}
+                </Button>
               </div>
+              {shownResult&&!shownResult.error&&/^\s*explain\b/i.test(shownResult.sql)&&<PlanNotes rows={shownResult.rows}/>}
               <ParamBar
                 connId={connId}
                 names={paramNames}
@@ -1087,36 +883,44 @@ export function SqlMode({
             </div>
           }
           right={
-            <ResultsPanel
-              queryTitle={saved?.find(q => q.sql.trim().replace(/;$/, "") === results[resultIdx]?.sql.trim().replace(/;$/, ""))?.name || chosenName}
-              results={results}
-              resultIdx={resultIdx}
-              onResultIdx={setResultIdx}
-              error={error}
-              running={running}
-              connId={connId}
-              onSchedule={onSchedule}
-              maximized={maximizeResults}
-              onToggleMaximize={() => setMaximizeResults(v => !v)}
-              params={ranParams}
-              pageSize={limit}
-              runKey={runKey}
-              readAt={readAt}
-              verdict={verdictView ? { text: verdictView.text, title: verdictView.title } : null}
-              onAppendRows={appendRows}
-              onAppendResult={appendResult}
-              failedSql={failedSql}
-              onApplyFix={(fixed) => {
-                // Into the document, never into a run. Applying is the user accepting a
-                // proposal to EDIT; whether it executes is still their next decision.
-                // `setSql` is enough on its own — SqlEditorPane reconciles an externally
-                // changed `value` back into the CM6 document, the same path a tab switch
-                // and a restored draft take.
-                setSql(fixed);
-                setError("");
-                setFailedSql("");
-              }}
-            />
+            <>
+              {batch && showStatements && (
+                <StatementResults run={batch} edited={edited} show={setResultIdx} select={() => {
+                  if (!source || edited) return;
+                  setMaximizeResults(false);
+                  editorApi.current?.selectRange(source.from, source.to);
+                }} />
+              )}
+              <ResultsPanel
+                key={`${activeId}:${resultIdx}:${batch && batch.statements.length > 1 ? batch.key : ""}`}
+                hidePager={showStatements}
+                queryTitle={saved?.find(q => q.sql.trim().replace(/;$/, "") === results[resultIdx]?.sql.trim().replace(/;$/, ""))?.name || chosenName}
+                results={results}
+                resultIdx={resultIdx}
+                onResultIdx={setResultIdx}
+                error={error}
+                running={running}
+                connId={connId}
+                onSchedule={onSchedule}
+                maximized={maximizeResults}
+                onToggleMaximize={() => setMaximizeResults(v => !v)}
+                pageSize={batch?.limit ?? limit}
+                runKey={batch?.key}
+                readAt={batch?.readAt[resultIdx]}
+                verdict={!edited && wholeStatement && verdictView ? { text: verdictView.text, title: verdictView.title } : null}
+                onAppendRows={appendRows}
+                onAppendResult={running ? undefined : appendResult}
+                failedSql={failedSql}
+                onApplyFix={!edited && source && sqlText.slice(source.from, source.to) === failedSql ? fixed => {
+                  const replacement = fixed.replace(/\r\n?/g, "\n").trim().replace(/;\s*$/, "");
+                  if (!replacement) return;
+                  editorApi.current?.selectRange(source.from, source.to);
+                  editorApi.current?.insert(replacement);
+                  editorApi.current?.selectRange(source.from, source.from + replacement.length);
+                  setMaximizeResults(false);
+                } : undefined}
+              />
+            </>
           }
         />
         {/* The results pane, folded to one quiet line until a statement runs — nothing of history, ever. */}
@@ -1159,4 +963,21 @@ export function SqlMode({
       }
     />
   );
+}
+
+/** Describe only physical operators printed by the warehouse. Never infer measured runtime. */
+function PlanNotes({rows}:{rows:TypedQueryResult["rows"]}) {
+  const lines=rows.flat().flatMap(v=>String(v??"").split("\n"));
+  const operators=[
+    [/\b(?:seq(?:uential)?[ _]scan|scan (?:table )?\w+)\b/i,"Scan","Check how many rows survive the filters."],
+    [/\b(?:hash|merge|nested|cross)[ _](?:loop|join|product)\b/i,"Join","Check for repeated keys before aggregating."],
+    [/\b(?:sort|order_by|temp b-tree)\b/i,"Sort","Check whether the requested order needs all rows."],
+    [/\b(?:index scan|index seek|using (?:covering )?index)\b/i,"Index","Check which predicates use the index."],
+  ] as const;
+  const found=operators.filter(([test])=>lines.some(l=>test.test(l)));
+  return <details className="aug-fs-xs" style={{padding:"6px 12px",maxHeight:160,overflow:"auto"}}>
+    <summary style={{cursor:"pointer"}}>Plan guide · {found.map(x=>x[1]).join(" · ")||"Inspect raw plan"}</summary>
+    {found.map(([test,label,note])=><div key={label}><strong>{label}</strong> · {note}
+      <pre style={{whiteSpace:"pre-wrap"}}>{lines.filter(l=>test.test(l)).slice(0,4).join("\n")}</pre></div>)}
+  </details>;
 }

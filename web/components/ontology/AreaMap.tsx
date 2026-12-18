@@ -60,7 +60,7 @@ function Overview({ atlas, standing, workspaceId }: { atlas: Atlas; standing?: s
         <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <span data-testid="atlas-answers" style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
             <span className="aug-fs-display" style={{ color: "var(--t1)", fontWeight: 700 }}>{formatCount(f.answers)}</span>
-            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`answers in the last ${f.window_days} days that ran SQL`}</span>
+            <span className="aug-fs-sm" style={{ color: "var(--t2)" }}>{`SQL answers · last ${f.window_days} days`}</span>
           </span>
           {changeWords(f.answers, f.previous, f.window_days) && (
             <span className="aug-fs-xs" style={MUTED}>{changeWords(f.answers, f.previous, f.window_days)}</span>
@@ -68,16 +68,16 @@ function Overview({ atlas, standing, workspaceId }: { atlas: Atlas; standing?: s
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
           <Figure testId="atlas-governed" value={share(f.governed, f.answers)} label="Governed reach"
-            sub={`${f.governed} drew on an approved metric, a published Definition or a trusted query (Definitions counted since ${f.given_since})`} />
+            sub={`${f.governed} used trusted knowledge. Definitions counted since ${f.given_since}`} />
           <Figure testId="atlas-coverage" value={share(f.in_an_area, f.answers)} label="Area coverage"
-            sub={`${f.in_an_area} read a table placed in an Area`} />
+            sub={`${f.in_an_area} used mapped tables`} />
         </div>
       </div>
       <section style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-        <span className="aug-fs-xs" style={MUTED}>Who answers for it</span>
+        <span className="aug-fs-xs" style={MUTED}>Ownership</span>
         <span className="aug-fs-sm" data-testid="atlas-contacts"
           style={{ color: atlas.contacts.named ? "var(--t1)" : "var(--amb4)" }}>
-          {`${atlas.contacts.named} of ${atlas.contacts.of} Areas name a Business or Technical contact`}
+          {`${atlas.contacts.named} of ${atlas.contacts.of} areas have a named contact`}
         </span>
       </section>
       <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -136,7 +136,8 @@ function Review({ atlas, onPick }: { atlas: Atlas; onPick: (id: string) => void 
   );
 }
 
-export function AreaMap({ connectionId }: {
+export function AreaMap({ connectionId, ask }: {
+  ask?: (question:string,connection:string)=>void;
   /** The connection the page stands on (the bar above): its stores are counted first on the Overview. */
   connectionId?: string | null;
 } = {}) {
@@ -146,6 +147,9 @@ export function AreaMap({ connectionId }: {
   const [picked, setPicked] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [size, setSize] = useState({ w: 900, h: 640 });
+  const frame = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number | null>(null);
+  const [pane, setPane] = useState<"map" | "details" | "open">("map");
   const canvas = useRef<HTMLDivElement>(null);
   // an Area opened (A4b): its page, the kind whose list is open, what was learned in it, the things open on the right
   const [page, setPage] = useState<DiscoverAreaPage | null>(null);
@@ -198,12 +202,20 @@ export function AreaMap({ connectionId }: {
     return () => window.removeEventListener(AREA_CHANGED_EVENT, again);
   }, [load, readPage, picked]);
   useEffect(() => {
+    const root = frame.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [atlas, failed]);
+
+  useEffect(() => {
     const el = canvas.current;
     if (!el || typeof ResizeObserver === "undefined") return undefined;
     const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [atlas]);
+  }, [atlas, failed]);
 
   const placed = useMemo(() => {
     const labels = new Map<string, string>();
@@ -231,8 +243,11 @@ export function AreaMap({ connectionId }: {
   const other = atlas.everything_else;
   const fan = chosen && page ? fanOf(page, chosen.learned) : [];
   const conns = chosen ? atlas.connections.filter((c) => chosen.connections.includes(c.id)) : [];
+  const compact = width !== null && width < (open.length ? 1040 : RAIL_MIN + 480);
+  const visible = pane === "open" && !open.length ? "details" : pane;
   const chooseKind = (k: FanKey | null) => {
     setKind(k);
+    if (k) setPane("details");
     if (k === "learned" && chosen && learned === null) {
       readLearnedIn(chosen.id, conns).then(setLearned).catch(() => setLearned("failed"));
     }
@@ -241,6 +256,7 @@ export function AreaMap({ connectionId }: {
   // artefacts … open up in the right panel in the form of tabs"); outside it the Areas keep a panel of their own.
   const openOne = (o: Opened) => {
     if (inShell) { inspector.inspect(subjectOf(o, openedCtx)); return; }
+    setPane("open");
     setOpen((xs) => withOpened(xs, o)); setActive(o.key);
   };
   const closeOne = (key: string) => {
@@ -257,17 +273,42 @@ export function AreaMap({ connectionId }: {
   // the Areas it sits inside, the outermost first — its place in the breadcrumb
   const ancestors: AreaLike[] = [];
   for (let up = parentOf; up && !ancestors.some((a) => a.id === up?.id); up = up.parent ? known.get(up.parent) ?? null : null) ancestors.unshift(up);
+  const stackedFan = size.w < (parentOf ? 620 : 510);
   const siblings = parentOf ? [...known.values()].filter((a) => a.parent === parentOf.id) : [];
   /** A circle clicked: that Area opened, and its tab on the right with what it is (the user: "panels on the right side
    *  with the artefact/circle clicked upon"). */
+  const focused = open.find(o=>o.key===active);
+  const scope = focused?.what==="learned" ? focused.connId : focused?.what==="entity" ? focused.connection.id :
+    focused?.what==="item" ? focused.item.connection_id : chosen?.connections.length===1 ? chosen.connections[0] :
+    connectionId && chosen?.connections.includes(connectionId) ? connectionId : null;
+  const branch = (parent:string, path:string[]): React.ReactNode => [...known.values()]
+    .filter(a=>(a.parent && known.has(a.parent) ? a.parent : "")===parent && !path.includes(a.id))
+    .sort((a,b)=>a.name.localeCompare(b.name)).map(a=>
+      <div key={a.id} style={{paddingLeft:path.length?12:0}}>
+        <Button size="sm" variant="ghost" onClick={()=>openArea(a)}>{a.name}</Button>
+        {branch(a.id,[...path,a.id])}
+      </div>);
   const openArea = (a: AreaLike) => { pick(a.id); openOne(areaOpened(known.get(a.id) ?? a)); };
 
   return (
-    <div data-testid="area-map" style={{ flex: 1, minHeight: 0, display: "flex", minWidth: 0, overflow: "auto" }}>
+    <div ref={frame} data-testid="area-map" style={{ flex: 1, minHeight: 0, display: "flex", minWidth: 0,
+      flexDirection: compact ? "column" : "row", overflow: "hidden" }}>
+      {compact && (
+        <div style={{ ...ROW, padding: 8, flexWrap: "wrap" }}>
+          <Segmented<"map" | "details" | "open"> label="Ontology panels" value={visible} onChange={setPane}
+            options={[{ value: "map", label: "Map" }, { value: "details", label: "Details" },
+              ...(open.length ? [{ value: "open" as const, label: "Inspector" }] : [])]} />
+          {chosen && <Button size="sm" variant="ghost" onClick={() => { pick(null); setPane("map"); }}>All areas</Button>}
+        </div>
+      )}
       {/* the left panel, as wide as the reader drags it (the user, 2026-11-26: "Keep the left panel also adjustable") */}
-      <div style={{ position: "relative", flex: "0 0 auto", width: railWidth, maxWidth: `max(${RAIL_MIN}px, 100% - 580px)`, maxHeight: "100%", display: "flex" }}>
+      <div style={{ position: "relative", flex: compact ? 1 : "0 0 auto", minHeight: 0,
+        width: compact ? "100%" : railWidth, maxWidth: compact ? "100%" : `max(${RAIL_MIN}px, 100% - 580px)`,
+        maxHeight: "100%", display: !compact || visible === "details" ? "flex" : "none" }}>
       <aside aria-label="The Areas at a glance" style={{ flex: 1, minWidth: 0, maxHeight: "100%", background: "var(--bg-2)",
         padding: "14px 16px 20px", display: "flex", flexDirection: "column", gap: 16, overflowY: "auto", boxSizing: "border-box" }}>
+        {ask && scope && (focused||chosen) && <Button variant="outline" size="sm"
+          onClick={()=>ask("Explain "+(focused?.title||chosen?.name)+" and show the evidence.",scope)}>Ask Coworker</Button>}
         {chosen ? (
           <AreaRail area={chosen} ancestors={ancestors} page={page} pageFailed={pageFailed} onRetry={() => readPage(chosen.id, true)}
             connections={atlas.connections} fan={fan} kind={kind} onKind={chooseKind} learned={learned} onOpen={openOne}
@@ -275,6 +316,7 @@ export function AreaMap({ connectionId }: {
         ) : (
           <RailHead crumbs={[{ label: "Ontology" }]} workspaceId={workspaceId} onOpen={openOne}
             areaNames={Object.fromEntries([...atlas.areas, ...atlas.quiet].map((x) => [x.id, x.name]))}>
+            <details><summary style={{cursor:"pointer"}}>Browse area hierarchy</summary>{branch("",[])}</details>
             <div role="tablist" aria-label="The side panel" style={{ ...ROW, gap: 18 }}>
               {(["overview", "review"] as const).map((t) => (
                 <Button key={t} role="tab" aria-selected={tab === t} variant="ghost" size="xs" onClick={() => setTab(t)}
@@ -287,9 +329,10 @@ export function AreaMap({ connectionId }: {
           </RailHead>
         )}
       </aside>
-      <ResizeGrip edge="right" width={railWidth} min={RAIL_MIN} max={RAIL_MAX} onWidth={keepRailWidth} label="Resize the left panel" />
+      {!compact && <ResizeGrip edge="right" width={railWidth} min={RAIL_MIN} max={RAIL_MAX} onWidth={keepRailWidth} label="Resize the left panel" />}
       </div>
-      <section ref={canvas} aria-label="The Areas of the business" style={{ flex: "1 0 480px", minWidth: 0, minHeight: 0, maxHeight: "100%", position: "relative",
+      <section ref={canvas} aria-label="The Areas of the business" style={{
+        display: !compact || visible === "map" ? "block" : "none", flex: compact ? 1 : "1 0 480px", minWidth: 0, minHeight: 0, maxHeight: "100%", position: "relative",
         overflow: "hidden", backgroundColor: "var(--bg-0)", backgroundImage: "radial-gradient(var(--bg-hover) 1px, transparent 1px)",
         backgroundSize: "18px 18px" }}>
         {chosen && (
@@ -298,14 +341,40 @@ export function AreaMap({ connectionId }: {
               options={[{ value: "holds", label: "What it holds" }, { value: "relationships", label: "Relationships" }]} />
           </div>
         )}
-        {chosen && view === "holds" && (
+        {chosen && view === "holds" && stackedFan && (
+          <div data-testid="atlas-area-fan" style={{ position: "absolute", inset: "54px 0 0", overflowY: "auto" }}>
+            <div style={{ margin: "auto", maxWidth: 320, padding: 16, display: "grid", gap: 10 }}>
+              {parentOf && <Button variant="ghost" onClick={() => openArea(parentOf)}>{parentOf.name}</Button>}
+              <div style={{ position: "relative", height: 152, width: 152, margin: "auto" }}>
+                <AreaCircle area={chosen} disc={{ x: 76, y: 76, r: 72 }} chosen testId="atlas-fan-centre"
+                  onClick={() => openArea(chosen)} />
+              </div>
+              {fan.map((item) => (
+                <Button key={item.key} variant="secondary" data-testid={`atlas-fan-${item.key}`}
+                  aria-pressed={kind === item.key} onClick={() => chooseKind(item.key)}>
+                  <Icon name={item.icon} size={16} />{item.words}
+                </Button>
+              ))}
+              {page?.children?.map((a) => (
+                <Button key={a.id} variant="outline" onClick={() => openArea(a)}>{a.name}</Button>
+              ))}
+              {siblings.length > 1 && <details>
+                <summary>Related areas</summary>
+                {siblings.filter(a => a.id !== chosen.id).map((a) => (
+                  <Button key={a.id} variant="ghost" onClick={() => openArea(a)}>{a.name}</Button>
+                ))}
+              </details>}
+            </div>
+          </div>
+        )}
+        {chosen && view === "holds" && !stackedFan && (
           <AreaFan area={chosen} parent={parentOf} siblings={siblings} fan={fan} subAreas={page?.children ?? []} size={size} zoom={zoom}
             kind={kind} onKind={chooseKind} onPickArea={openArea} />
         )}
         {chosen && view === "relationships" && (
           <div data-testid="atlas-area-relationships" style={{ position: "absolute", inset: 0, paddingTop: 52, overflowY: "auto",
             boxSizing: "border-box" }}>
-            <AreaRelationships area={chosen.id} connections={conns} onOpenEntity={(row, c) => openOne(entityOpened(row, c))} />
+            <AreaRelationships key={chosen.id} area={chosen.id} connections={conns} onOpenEntity={(row, c) => openOne(entityOpened(row, c))} />
           </div>
         )}
         {!chosen && other.total > 0 && (
@@ -341,13 +410,13 @@ export function AreaMap({ connectionId }: {
             </Popover.Content>
           </Popover.Root>
         )}
-        <div role="group" aria-label="Zoom" style={{ position: "absolute", right: 12, bottom: 12, display: "flex", flexDirection: "column", gap: 4 }}>
+        {(!chosen || (view === "holds" && !stackedFan)) && <div role="group" aria-label="Zoom" style={{ position: "absolute", right: 12, bottom: 12, display: "flex", flexDirection: "column", gap: 4 }}>
           <Button size="icon-sm" variant="secondary" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(3, z * 1.25))}><Icon name="plus" size={14} /></Button>
           <Button size="icon-sm" variant="secondary" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.4, z / 1.25))}><Icon name="minus" size={14} /></Button>
           <Button size="icon-sm" variant="secondary" aria-label="Fit the map" onClick={() => setZoom(1)}><Icon name="expand" size={14} /></Button>
-        </div>
+        </div>}
       </section>
-      {open.length > 0 && (
+      {open.length > 0 && (!compact || visible === "open") && (
         <OpenPanel open={open} active={active} onActive={setActive} onClose={closeOne} ctx={openedCtx} />
       )}
     </div>

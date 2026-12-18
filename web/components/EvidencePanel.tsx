@@ -208,7 +208,7 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
         </p>
       ) : (
         <p className="aug-fs-ui" style={{ margin: 0, color: "var(--t2)", flex: "1 1 360px", minWidth: 0 }}>
-          What the deep analyses on {scope} claimed, and the query behind each — newest first.
+          {claims?.length ? `Claims and supporting queries for ${scope}` : null}
         </p>
       )}
       {inShell ? <><ChromeFacts>{count}</ChromeFacts><ChromeActions>{refresh}</ChromeActions></> : <>{count}{refresh}</>}
@@ -225,7 +225,7 @@ export function EvidencePanel({ connectionId, canvasId, onInvestigate: reexamine
     return (
       <Page testId="evidence-page">
         {lead}
-        <Empty>No claims yet — each deep analysis on {scope} records the claims it made and the query behind each.</Empty>
+        <Empty>Run a deep analysis on {scope} to see claims and supporting queries.</Empty>
       </Page>
     );
   }

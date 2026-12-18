@@ -16,6 +16,7 @@ const LED = /^\s*(?:HTTP\s*)?(\d{3})\b[\s:—-]*/i;
 
 /** What a status means when the reply itself says nothing a person can read. */
 const BY_STATUS = {
+  400: "The model could not continue this conversation. Start a new chat or check an approved metric.",
   401: "The model call was refused: the coworker's key for Pramanyx's model door is missing or old. Restart the coworker after the API.",
   403: "The organisation has not allowed the coworker to ask its models through Pramanyx. An admin can allow it in Settings.",
   429: "The organisation's model is out of its allowance or over its rate limit, and nothing answered. Ask again in a few minutes.",
@@ -31,6 +32,7 @@ const BY_STATUS = {
  * scratch install, 2026-12-09: the door switched off in Settings read as "API key is invalid").
  */
 const BY_CODE = {
+  TRANSPORT: "The reply was interrupted. Try again or check an approved metric from a new chat.",
   AUTH: "Pramanyx refused the coworker's model call. Either an admin has not allowed the coworker to ask the organisation's models (the app's Settings ▸ Organization ▸ What Pramanyx may do), or the coworker was started before the API and holds no key for it: restart the coworker.",
   QUOTA: BY_STATUS[429],
   ACCOUNT_QUOTA: BY_STATUS[429],
@@ -58,6 +60,7 @@ export function plainFailure(text) {
   const led = LED.exec(raw);
   const status = led ? Number(led[1]) : 0;
   const rest = led ? raw.slice(led[0].length).trim() : raw;
+  if (status === 400 && /thought_signature/.test(rest)) return { said: BY_STATUS[400], status };
   const open = rest.indexOf("{");
   if (open < 0) return null;                                      // no JSON in it: already words
   let body = null;

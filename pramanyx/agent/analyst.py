@@ -2228,6 +2228,7 @@ class AnalystResult:
     context_timings: dict = field(default_factory=dict)
     #: The run this one was handed instead of running (`agent/one_run.py`): a repeat of it in other words.
     handed_to: Optional[dict] = None
+    setup_error: str = ""
 
 
 def _base_state(question: str, connection_id: str, investigation_id: str,
@@ -2649,6 +2650,7 @@ def _run_analyst(
                     tolerate(exc, "recording an intake-stopped run as failed is best-effort",
                              counter="analyst.intake_failed_persist")
             return AnalystResult(answer="", report=None, steps=[], stop_reason="intake_failed",
+                                 setup_error=turn.state.get("_intake_setup_error") or "",
                                  investigation_id=inv_id, context_timings=context_timings)
 
         # An agent's repeat of a run already under way, asked in other words: the intake has resolved it to the same

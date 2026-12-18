@@ -46,6 +46,36 @@ class UpdateWorkspaceRequest(BaseModel):
     settings_override: Optional[Dict[str, Any]] = None
 
 
+@router.get("/workspace-membership-options")
+def membership_options() -> list[dict[str, str]]:
+    """Names and ids only. An owner needs these even inside an empty workspace."""
+    from pramanyx.db.registry import list_connections
+    from pramanyx.org.context import current_org_id
+
+    return [{"id": c["id"], "name": c.get("name") or c["id"]}
+            for c in list_connections(org_id=current_org_id()) if c.get("id")]
+
+
+def _validate_compute(settings):
+    import re
+
+    compute = (settings or {}).get("compute", {})
+    if not isinstance(compute, dict):
+        raise HTTPException(422, "Invalid workspace compute settings.")
+    for key, minimum in (("max_concurrency", 1), ("threads", 0)):
+        value = compute.get(key, minimum)
+        if type(value) is not int or not minimum <= value <= 256:
+            raise HTTPException(422, f"Set {key} between {minimum} and 256.")
+    memory = compute.get("memory_limit", "")
+    if not isinstance(memory, str) or (memory and not re.fullmatch(r"\d+(?:\.\d+)?\s*[KMGT]I?B", memory, re.I)):
+        raise HTTPException(422, "Choose a memory limit such as 2GB.")
+
+
+def _validate_members(ids: list[str] | None) -> None:
+    if ids and set(ids).difference(c["id"] for c in membership_options()):
+        raise HTTPException(422, "A connection is unavailable. Reopen the workspace and try again.")
+
+
 @router.get("/workspaces")
 def get_workspaces():
     from pramanyx.workspace.store import ensure_default_workspace, list_workspaces
@@ -56,6 +86,8 @@ def get_workspaces():
 @router.post("/workspaces", status_code=201)
 def create_workspace_endpoint(req: CreateWorkspaceRequest):
     from pramanyx.workspace.store import create_workspace
+    _validate_members(req.connection_ids)
+    _validate_compute(req.settings_override)
     ws = create_workspace(
         name=req.name,
         connection_ids=req.connection_ids,
@@ -77,6 +109,8 @@ def get_workspace_endpoint(workspace_id: str):
 @router.put("/workspaces/{workspace_id}")
 def update_workspace_endpoint(workspace_id: str, req: UpdateWorkspaceRequest):
     from pramanyx.workspace.store import update_workspace
+    _validate_members(req.connection_ids)
+    _validate_compute(req.settings_override)
     ws = update_workspace(
         workspace_id,
         name=req.name,
@@ -86,6 +120,9 @@ def update_workspace_endpoint(workspace_id: str, req: UpdateWorkspaceRequest):
     )
     if not ws:
         raise HTTPException(status_code=404, detail="Workspace not found")
+    if req.settings_override is not None:
+        from pramanyx.db.lanes import reset_lanes
+        reset_lanes()
     return _with_access(ws)
 
 

@@ -129,6 +129,10 @@ async def _lifespan(app: "FastAPI"):
     # This machine only, unless an operator opened it AND sign-in is on (audit 2026-12-08, R1). Refused here, at
     # the cause, so it holds however the server was started — a launcher says the same sentence before it starts.
     from pramanyx.security import exposure
+    from pramanyx.security.authz import check_deployment_org
+    check_deployment_org()
+    from pramanyx.cloud.boundary import bind
+    bind()
     closed = exposure.refusal(exposure.bind_host())
     if closed:
         logger.error("refusing to start: %s", closed)
@@ -314,7 +318,14 @@ def _require_auth(request: Request, key: str | None = Security(_api_key_header))
     would stay DEFAULT (verified). With ``PRAMANYX_REQUIRE_IDENTITY`` unset (default)
     this is behaviourally identical to the old key-only check.
     """
-    exempt = any(request.url.path.startswith(p) for p in _AUTH_EXEMPT)
+    from pramanyx.cloud.boundary import hosted
+    if hosted() and request.url.path.rstrip("/") in {
+        "/coworker/address", "/coworker/mine", "/coworker", "/auth/delegation",
+    }:
+        raise HTTPException(404, "Local Coworker is disabled on hosted installations.")
+    exempt = (any(request.url.path.startswith(p) for p in _AUTH_EXEMPT)
+              or request.url.path in {"/auth/oidc/login", "/auth/oidc/callback", "/auth/oidc/logout"}
+              or request.url.path.startswith("/scim/v2/"))
     # 1. Shared-secret front door (unchanged): coarse lock when exposed beyond localhost. Compared in constant
     #    time (DE-2a): `!=` returns at the first differing byte, which is a timing oracle on a secret an outside
     #    agent presents on every call.
@@ -1343,7 +1354,14 @@ app.include_router(schedules_router.router)
 from pramanyx.routers import invites as invites_router  # noqa: E402 — invite a colleague (audit R9)
 app.include_router(invites_router.router)
 app.include_router(access_requests_router.router)  # Ask for access — a refused canvas or sheet, its maker answers (C5)
+from pramanyx.routers import cloud, cloud_workers, notebooks  # noqa: E402
+
+app.include_router(cloud.router)
+app.include_router(cloud_workers.router)
+app.include_router(notebooks.router)
 app.include_router(admin.router)  # VA-10 — the cross-user view (metadata only, §6.4)
+from pramanyx.identity.scim import router as scim_router  # noqa: E402
+app.include_router(scim_router)
 app.include_router(authcfg.router)  # VA-10 — how to authenticate (public; see _AUTH_EXEMPT)
 app.include_router(query.router)
 app.include_router(monitors.router)

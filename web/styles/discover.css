@@ -33,5 +33,12 @@ a.aug-discover-area:hover { background: var(--bg-hover); }
 .aug-discover-row .meta { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 0 1 auto; max-width: 45%; min-width: 0; }
 .aug-discover-row .meta .how { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .aug-discover-row .ask { flex: none; margin-right: 6px; }
+.aug-discover-row.has-citation { padding-block: 4px; border-bottom: 1px solid var(--divide); }
+.aug-discover-row.has-citation .main { gap: 3px; }
+@media (max-width: 720px) {
+  .aug-discover-row.has-citation { flex-wrap: wrap; justify-content: flex-end; }
+  .aug-discover-row.has-citation > a { flex-basis: 100%; align-items: flex-start; }
+  .aug-discover-row.has-citation .meta { max-width: 34%; flex-wrap: wrap; }
+}
 
 .aug-discover-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

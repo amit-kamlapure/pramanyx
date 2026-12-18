@@ -21,7 +21,9 @@ import logging
 import os
 import time
 from contextvars import ContextVar
+from fractions import Fraction
 from typing import Any, AsyncIterator, Optional
+from urllib.parse import quote
 
 import httpx
 
@@ -414,6 +416,7 @@ class PramanyxClient:
         history: Optional[list] = None,
         with_receipt: bool = True,
         schema: Optional[str] = None,
+        allow_clarify: bool = False,
     ) -> dict:
         """Drive ``/ask`` — the one door, where the router reads the question — to completion and fold the stream into
         one governed answer + its Trust Receipt. Until 2026-11-27 this drove ``/chat``: the bare question-to-SQL core,
@@ -432,7 +435,7 @@ class PramanyxClient:
             **({"schema": schema} if schema and not canvas else {}),
             "depth": "quick" if in_flight else "auto",
             "surface": "coworker",
-            "allow_clarify": False,
+            "allow_clarify": allow_clarify,
         }
         acc: dict[str, Any] = {
             "question": question, "connection": connection,
@@ -454,6 +457,14 @@ class PramanyxClient:
         folder = EnvelopeFolder(question=question, connection_id=connection)
         async for ev in self._stream_sse("POST", "/ask", body, timeout=self.deep_timeout):
             t = ev.get("type")
+            if t == "clarify":
+                # A pause is terminal for this request. Never fold it into an empty answer
+                # or let a retry silently choose a reading on the person's behalf.
+                return {
+                    "status": "needs_clarification", "question": question, "connection": connection,
+                    "clarification": {k: ev.get(k) for k in ("question", "options", "terms", "source", "reason")},
+                    "message": "Ask the person this question and wait. Resume with their choice and the original scope.",
+                }
             _envelope_frame(acc, folder, ev)
             if t in ("answer_report", "ada_report"):
                 # the router sent it to the analyst (an open question, a why): the report's headline and summary answer it
@@ -701,15 +712,48 @@ class PramanyxClient:
             rec["message"] = self._still_running(investigation_id, float(ran) if ran else None, progress)
         return rec
 
+    async def _metric_workspace(self, connection: Optional[str]) -> dict:
+        """Pin a Coworker receipt to its connection's workspace, just like the web composer.
+
+        A shell folder identifies a connection, not a sub-tenant. Never guess between
+        several workspaces or let a model choose one. Other MCP callers retain their scope.
+        """
+        if CURRENT_CALLER.get() is not None or not os.environ.get("PRAMANYX_DELEGATION_FILE"):
+            return {}
+        if not connection:
+            raise PramanyxError("Select the conversation's connection before reading its metrics.")
+        spaces = await self._get("/workspaces")
+        matches = {w["id"] for w in spaces if w.get("id") and connection in
+                   (w.get("accessible_connection_ids", w.get("connection_ids")) or [])}
+        if len(matches) != 1:
+            raise PramanyxError("No unique workspace for this connection. Open the metric in its workspace.")
+        return {"workspace_id": matches.pop()}
+
     async def get_metric(self, *, connection: Optional[str] = None, name: Optional[str] = None,
                          by: Optional[list] = None, grain: Optional[str] = None, window: Optional[dict] = None,
-                         start: Optional[str] = None, end: Optional[str] = None, schema: Optional[str] = None) -> dict:
+                         start: Optional[str] = None, end: Optional[str] = None, schema: Optional[str] = None,
+                         filters: Optional[list[dict]] = None, dimensions_only: bool = False) -> dict:
         # The connection's metrics — its own, its organisation's and the install's — as `/metrics?connection_id=` scopes
         # them. Until 2026-11-26 the whole registry was read and the first of the name taken, whatever connection was
         # given: two connections define `units_sold` their own way (the metric-views plan's M0, §6.2).
+        grouped = bool(by or grain or window)
+        if (grouped or start or end or dimensions_only) and not (connection and name):
+            raise PramanyxError("Select a connection and metric before requesting dimensions or a scoped value.")
+        if dimensions_only and (grouped or start or end or filters):
+            raise PramanyxError("Read dimensions separately, then request the value with all conditions.")
+        if filters:
+            if not connection or not name or len(filters) > 12:
+                raise PramanyxError("Choose a connection and metric and supply up to 12 filters.")
+            for f in filters:
+                if (not isinstance(f, dict) or set(f) != {"path", "op", "value"}
+                        or not isinstance(f["path"], str) or not f["path"].strip()
+                        or f["op"] not in ("=", "!=", "<", "<=", ">", ">=")
+                        or not isinstance(f["value"], (str, int, float))):
+                    raise PramanyxError("Use a dimension path, comparison operator and scalar value for each filter.")
         if schema and not connection:
             raise PramanyxError("get_metric: supply a connection with the dataset")
-        scope = {"schema": schema} if schema else {}
+        workspace = await self._metric_workspace(connection)
+        scope = {**workspace, **({"schema": schema} if schema else {})}
         listed = (await self._get("/metrics", params={"connection_id": connection, **scope} if connection else None)) or []
         if not name:
             return {"metrics": listed}
@@ -725,32 +769,68 @@ class PramanyxClient:
                                 "each its own way — name the connection")
         definition = found[0]
 
+        async def dimensions():
+            info = await self._get(f"/metrics/{quote(name, safe='')}/dimensions",
+                                   params={"connection_id": connection, **scope})
+            if not isinstance(info, dict) or info.get("metric") != name:
+                raise PramanyxError("Could not verify the dimensions for this metric.")
+            paths = [d["path"] for d in info.get("dimensions", []) if d.get("path")]
+            return {"dimension_paths": paths[:100], "more_dimensions": len(paths) > 100,
+                    "dimension_note": info.get("why") or "Groupable paths on this dataset. Other paths may be filter-only."}
+
         def checked_plan(response):
             plan = response.get("semantic_plan")
             fingerprint = definition.get("definition_digest")
-            if fingerprint and (not plan or plan.get("definition_digest") != fingerprint):
+            if fingerprint and (not isinstance(plan, dict) or plan.get("definition_digest") != fingerprint):
                 raise PramanyxError("The approved definition changed or could not be verified. Refresh the metric.")
+            if workspace and (not fingerprint or not response.get("receipt_id")):
+                raise PramanyxError("No approved definition or saved receipt could be verified for this workspace.")
+            if plan or fingerprint or grouped or start or end or filters:
+                if (not plan or not plan.get("id") or plan.get("connection_id") != connection
+                        or plan.get("metric") != name or not response.get("sql") or plan.get("sql") != response["sql"]
+                        or (schema and schema != "*" and plan.get("schema") != schema)):
+                    raise PramanyxError("Could not verify the metric, dataset and executed statement. No result returned.")
+                cut = plan.get("cut") or {}
+                requested = {"filters": filters, "by": by, "grain": grain, "window": window, "start": start, "end": end}
+                for key, expected in requested.items():
+                    if (cut.get(key) or None) != (expected or None):
+                        raise PramanyxError(f"The requested {key} could not be verified. No result returned.")
             return plan
 
         result: dict[str, Any] = {"name": name, "definition": definition}
         if connection and definition.get("status") != "approved":
             raise PramanyxError(f"get_metric: '{name}' is not approved for execution")
-        grouped = bool(by or grain or window or start or end)
-        if connection and (grouped or definition.get("structured")):
+        if dimensions_only:
+            return {**result, **await dimensions(), "status": "dimensions_only"}
+        if connection and (grouped or start or end or filters or definition.get("structured")):
             # the metric-views plan's M5 — grouped, by a period, across periods: the figure the platform computes (its
             # metric engine), never a formula the coworker re-derives; one the engine does not compile says why
             try:
-                read = await self._post("/metrics/query", json_body={
+                read = await self._post("/metrics/query", params=workspace or None, json_body={
                     "metric": name, "connection_id": connection, "by": list(by or []), "grain": grain,
-                    "window": window, "start": start, "end": end, **({"schema_name": schema} if schema else {})})
-                result["semantic_plan"] = checked_plan(read)
+                    "window": window, "start": start, "end": end, **({"schema_name": schema} if schema else {}),
+                    **({"filters": filters} if filters else {})})
+                plan = checked_plan(read)
+                rows = read.get("rows")
+                if (not isinstance(rows, list) or any(not isinstance(row, list) for row in rows)
+                        or (not grouped and (len(rows) > 1 or (rows and len(rows[0]) != 1)))):
+                    raise PramanyxError("Unexpected result shape. No single value could be verified.")
+                result["semantic_plan"] = plan
                 result["receipt_id"] = read.get("receipt_id")
                 result.update({"columns": read.get("columns"), "rows": read.get("rows"), "sql": read.get("sql"),
                                "unit": read.get("unit"), "format": read.get("format"), "said": read.get("caveats")})
                 if not grouped:
-                    result["value"] = read["rows"][0][-1] if read.get("rows") else None
+                    result["value"] = rows[0][0] if rows else None
+                elif plan and len(rows) >= (plan.get("cut") or {}).get("limit", 1000):
+                    result["coverage_note"] = "The group limit was reached. Do not infer a total from these rows."
             except PramanyxError as e:
                 result["grouped_error"] = str(e)
+                result["message"] = "No verified value. Keep all conditions. Ask which field to use if a mapping is unclear."
+                if "METRIC_NOT_COMPILED" in str(e) and (by or filters):
+                    try:
+                        result.update(await dimensions())
+                    except PramanyxError:
+                        result["dimension_note"] = "Available fields could not be checked."
             return result
         if connection:
             try:
@@ -761,6 +841,50 @@ class PramanyxClient:
             except PramanyxError as e:
                 result["value_error"] = str(e)
         return result
+
+    async def compare_metric_answers(self, connection: str, left: str, right: str) -> dict:
+        """Read the same protected evidence as Explain the Difference, without exposing raw SQL."""
+        if not connection or not left or not right or left == right:
+            raise PramanyxError("Choose two different saved answers from the current connection.")
+        workspace = await self._metric_workspace(connection)
+        result = await self._get("/answer-comparisons/difference", params={"left": left, "right": right, **workspace})
+        a, b = result["left"], result["right"]
+        rows = result["rows"]
+        if (a["id"] != left or b["id"] != right
+                or any(side["connection"] != connection or not side["plan_verified"]
+                       or side["count"] != 1 or side["value"] is None for side in (a, b))
+                or not a["metric"] or any(a[k] != b[k] for k in ("metric", "schema", "unit"))
+                or len(rows) != 1 or rows[0]["state"] != "matched"
+                or rows[0]["group"] != [] or rows[0]["delta"] is None):
+            raise PramanyxError("Choose two verified single values of the same metric on this dataset.")
+
+        def summary(side):
+            return {key: side[key] for key in ("id", "metric", "value", "unit", "cut", "version")}
+
+        # Compare exactly, including fractional contributions from snapshot replay.
+        try:
+            delta = Fraction(str(rows[0]["delta"]))
+            if Fraction(str(b["value"])) - Fraction(str(a["value"])) != delta:
+                raise PramanyxError("The difference does not match the two saved values.")
+        except (ValueError, ZeroDivisionError) as exc:
+            raise PramanyxError("The saved values could not be compared numerically.") from exc
+        replay = result.get("attribution") or {}
+        effects = replay.get("effects")
+        note = result.get("note")
+        if effects:
+            try:
+                parts = sum(Fraction(str(effects[key])) for key in ("definition", "filters", "data"))
+                reconciled = parts == delta == Fraction(str(replay["total"]))
+            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                reconciled = False
+            if not reconciled:
+                effects = None
+                note = "The replay could not be reconciled with the saved difference."
+        return {"connection": connection, "left": summary(a), "right": summary(b),
+                "attribution_status": "verified" if effects else "unknown: do not explain or assign a cause",
+                "delta": rows[0]["delta"], "effects": effects,
+                "replay_order": replay.get("order") if effects else None,
+                "note": note, "changed": [c["field"] for c in result["changes"]]}
 
     async def list_findings(self, connection: str, *, schema: Optional[str] = None, limit: int = _FINDING_CAP) -> dict:
         # Only what a person confirmed (the user, 2026-11-17: findings reach an answer "confirmed only", everywhere).
@@ -960,6 +1084,12 @@ class PramanyxClient:
     async def what_if(self, body: dict) -> dict:
         """A what-if a person moves (`POST /record/what-if`): checked against the answers its figures came from."""
         return await self._post("/record/what-if", json_body=body)
+
+    async def connected_sources(self) -> dict:
+        return await self._get("/coworker/sources")
+
+    async def search_connected_source(self, source_id: str, words: str) -> dict:
+        return await self._post("/coworker/source-search", json_body={"source_id": source_id, "words": words})
 
     async def search_my_drive(self, words: str, *, limit: int = 10) -> dict:
         """Files in the person's own Google Drive whose names hold the words (punch list 91): names and links only."""

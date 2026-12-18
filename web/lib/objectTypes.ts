@@ -1620,7 +1620,7 @@ export async function getRelease(connectionId: string, schemaName?: string): Pro
   return res.json();
 }
 
-export async function prepareRelease(connectionId: string, schema: string | undefined, reviewId: string): Promise<{ impacts?: Record<string, LinkImpact>; impact_review?: string }> {
+export async function prepareRelease(connectionId: string, schema: string | undefined, reviewId: string): Promise<{ impacts?: Record<string, LinkImpact>; impact_review?: string; answers_checked?: number }> {
   const query = scope(connectionId, schema, { review_id: reviewId });
   const res = await fetch(`${getApiBase()}/ontology/release/check?${query}`, { method: "POST" });
   if (!res.ok) throw new Error(await detailOf(res));

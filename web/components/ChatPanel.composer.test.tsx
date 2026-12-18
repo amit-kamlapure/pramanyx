@@ -27,6 +27,7 @@ vi.mock("@/lib/usePramanyxChat", () => ({
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   ...api,
+  getCanvases: vi.fn(async () => []),
   getConnections: vi.fn(async () => []),
   getSystemFlags: vi.fn(async () => ({})),
   listUserAgents: vi.fn(async () => []),
@@ -65,7 +66,7 @@ describe("the Ask composer", () => {
   it("opens saying how it answers, with no Quick or Agent to switch to (2026-11-20)", async () => {
     await panel();
     const how = screen.getByTestId("chat-empty-how");
-    expect(how).toHaveTextContent("Answers a figure straight away and goes in depth when a question needs it. Type /agent to always investigate in depth.");
+    expect(how).toHaveTextContent("Simple questions get a direct answer. Independent checks can run in parallel.");
     expect(how).not.toHaveTextContent("Quick");
   });
 
@@ -73,14 +74,14 @@ describe("the Ask composer", () => {
     act(() => setAskSubject(dashboardSubject("sheets", "sheets:ops", "Ops", null)));
     await panel();
     expect(screen.getByTestId("chat-empty-how")).toHaveTextContent(
-      "Ask a question or describe a change: nothing changes until you allow it. Type /agent to always investigate in depth.");
+      "Changes require your approval.");
     act(() => setAskSubject(null));
   });
 
   it("on a Data Canvas is the one conversation: the panel's composer, no picker, /agent to go deep (2026-11-20)", async () => {
     render(<QueryClientProvider client={new QueryClient()}><ChatPanel connectionId="sheets" canvasId="cv1" harness oneConversation /></QueryClientProvider>);
     await act(async () => {});
-    expect(screen.getByTestId("chat-empty-how")).toHaveTextContent("Answers a figure straight away and goes in depth when a question needs it. Type /agent to always investigate in depth.");
+    expect(screen.getByTestId("chat-empty-how")).toHaveTextContent("Simple questions get a direct answer. Independent checks can run in parallel.");
     expect(screen.queryByRole("radiogroup", { name: "How to answer" })).toBeNull();
     const box = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "how many orders?" } });
@@ -88,12 +89,12 @@ describe("the Ask composer", () => {
     expect(sent.at(-1)?.body).toMatchObject({ depth: "auto" });   // the router reads it (2026-11-27)
   });
 
-  it("under a canvas's own landing, still says how it answers (2026-11-20: the landing's Quick/Agent chips are gone)", async () => {
+  it("under a canvas's own landing, keeps the composer without repeating general guidance", async () => {
     render(<QueryClientProvider client={new QueryClient()}><ChatPanel connectionId="sheets" canvasId="cv1" harness oneConversation
       capabilities={<div data-testid="the-landing">Returns</div>} /></QueryClientProvider>);
     await act(async () => {});
     expect(screen.getByTestId("the-landing")).toBeInTheDocument();
-    expect(screen.getByTestId("chat-empty-how")).toHaveTextContent(/^Answers a figure straight away and goes in depth when a question needs it\. Type \/agent to .+ in depth\.$/);
+    expect(screen.queryByTestId("chat-empty-how")).toBeNull();
     expect(screen.queryByText("Ask your data anything")).toBeNull();
   });
 
@@ -126,7 +127,7 @@ describe("the Ask composer", () => {
     render(<QueryClientProvider client={new QueryClient()}><ChatPanel connectionId="sheets" /></QueryClientProvider>);
     await act(async () => {});
     expect(screen.queryByRole("radiogroup", { name: "How to answer" })).toBeNull();
-    expect(screen.getByTestId("chat-empty-how")).toHaveTextContent("Answers a figure straight away and goes in depth when a question needs it.");
+    expect(screen.getByTestId("chat-empty-how")).toHaveTextContent("Simple questions get a direct answer. Independent checks can run in parallel.");
     expect(screen.queryByText(/switch to Quick/)).toBeNull();
     expect(screen.queryByTitle(/Answer as a saved agent/)).toBeNull();
   });
@@ -160,6 +161,32 @@ describe("the Ask composer", () => {
     type(box, "how many orders?");
     fireEvent.keyDown(box, { key: "Enter" });
     expect(sent.at(-1)?.body).toMatchObject({ depth: "auto" });   // back to the router's reading
+  });
+
+  it.each([
+    ["Show total freight", "auto", undefined],
+    ["What drove freight costs?", "deep", "agent"],
+    ["How many items were returned and how many were completed?", "auto", "candidate"],
+    ["Compare order freight above 100 and at or below 100", "auto", "candidate"],
+    ["Compare sales and freight last month", "auto", "candidate"],
+    ["Investigate freight by country and returns by category", "auto", "candidate"],
+    ["Rank the top 3 shipping countries by freight", "auto", "candidate"],
+    ["Executive brief on freight and returns", "auto", "candidate"],
+    ["Order freight from Retail and returned item count from Operations", "auto", "candidate"],
+    ["Publish the top 3 regions and alert sales", "auto", undefined],
+    ["Compare sales and freight without a team", "auto", undefined],
+    ["Email sales and freight independently", "auto", undefined],
+    ["/quick Compare sales and freight", "quick", undefined],
+    ["/agent Compare sales and freight", "deep", "agent"],
+    ["/teams Check these readings", "auto", "teams"],
+  ])("routes a submitted question once · %s", async (text, depth, workMode) => {
+    const { box } = await panel();
+    type(box, text);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.depth).toBe(depth);
+    expect(sent[0].body.work_mode).toBe(workMode);
+    expect(sent[0].text).toBe(text.replace(/^\/\w+ /, ""));
   });
 
   it("opens a new conversation with /new", async () => {

@@ -339,6 +339,35 @@ def get_table_history(conn_id: str, table: str):
     return history(conn_id, table)
 
 
+def reader_schemas(conn_id: str, schemas: list[dict]) -> list[dict]:
+    """Withhold whole-table estimates after each shared read, including the last-good fallback."""
+    if not schemas:
+        return schemas
+
+    try:
+        from pramanyx.db.connection import rbac_filtered_tables
+        from pramanyx.ontology.security_sql import tables_held
+        from pramanyx.sql.rls import bare_name
+
+        held_for = tables_held(conn_id)
+        scoped = rbac_filtered_tables()
+        if not held_for and not scoped:
+            return schemas
+
+        def visible(schema: str, table: dict) -> dict:
+            name = bare_name(table["name"])
+            held = held_for(f"{schema}.{table['name']}") if held_for else None
+            if (held and held.rows) or (name,) in scoped or (bare_name(schema), name) in scoped:
+                return dict(table, row_count=None)
+            return table
+
+        return [dict(s, tables=[visible(s["name"], t) for t in s["tables"]]) for s in schemas]
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "catalog: withholding row counts after policy lookup failed", counter="catalog.count_policy")
+        return [dict(s, tables=[dict(t, row_count=None) for t in s["tables"]]) for s in schemas]
+
+
 @router.get("/catalog/tree")
 async def get_catalog_tree(workspace_id: str | None = None):
     """Return the full 4-level catalog hierarchy: Section → Catalog → Schema → Table.
@@ -347,8 +376,6 @@ async def get_catalog_tree(workspace_id: str | None = None):
     Each catalog says how it was read (``read``): ``now``; ``failed`` (it could not be looked at); ``earlier`` (still
     reading after `TREE_WAIT_SECONDS`, so what it held when last read, at ``read_at``); or ``reading`` (still reading,
     and never read before — no schemas, and not because it has none)."""
-    loop = asyncio.get_running_loop()
-
     def _build_tree() -> dict:
         from pramanyx.db.registry import list_connections
         from pramanyx.metastore import accessible_catalog_ids
@@ -405,11 +432,12 @@ async def get_catalog_tree(workspace_id: str | None = None):
                 "name": conn_info["name"],
                 "conn_type": conn_info.get("conn_type", ""),
                 "builtin": conn_info.get("builtin", False),
-                "schemas": schemas,
+                "schemas": reader_schemas(cid, schemas),
                 "read": state,
                 "read_at": _stamp(read_at) if read_at else "",
             })
 
         return {"sections": [{"id": "connections", "label": "Catalogs", "entries": entries}]}
 
-    return await loop.run_in_executor(None, _build_tree)
+    # Carry the caller's identity into the worker that scopes the returned counts.
+    return await asyncio.to_thread(_build_tree)

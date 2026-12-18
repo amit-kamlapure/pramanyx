@@ -58,6 +58,7 @@ REACH_BASELINE: dict[str, set[str]] = {
     # 2026-11-04, Arc NV-2 — an N:N declared THROUGH a junction prints both hops: `join_sql` reaches the block for the
     # first time (it never had before — the block spelled the edge from the four column fields), and `via` names it.
     "relationships.*.join_sql": {'relationships'},
+    "relationships.*.traversal": {'relationships'},
     "relationships.*.via": {'relationships'},
     "relationships.*.cardinality": {'relationships'},
     "relationships.*.from_table": {'explorer_catalogue', 'relationships'},

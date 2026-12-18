@@ -28,13 +28,24 @@ export function previousReceipt(runs: AutomationRun[], run: AutomationRun, step:
 
 const outward = new Set(["notify", "brief", "agent_alert", "slack_post", "email"]);
 export function DeliveryStatus({ run }: { run: AutomationRun }) {
-  if (!run.effects.some(e => e.kind === "metric_value")) return null;
+  if (run.outcome==="gated") return null;
   const sends = run.effects.filter(e => outward.has(e.kind));
+  const reads = run.effects.filter(e => e.kind === "metric_value" || e.kind === "investigate");
+  if (!reads.length && !sends.length) return null;
   return <div className="aug-fs-xs" style={{ color: "var(--t2)", marginTop: 6 }}>
-    {formatTimestamp(run.started_at)} · {sends.length
-      ? sends.map(s => [s.kind, s.status === "executed" ? "send step completed" : s.status.replaceAll("_", " "),
-          s.attempts > 1 && s.attempts + " attempts"].filter(Boolean).join(" · ")).join(" / ")
-      : "No delivery step recorded"}
+    {formatTimestamp(run.started_at)} · {sends.length ? "Delivery evidence" : "No delivery step recorded"}
+    {reads.filter(r=>r.kind==="metric_value").map((r,i)=><span key={i}>
+      {" · "}{r.attempts} {r.attempts===1?"attempt":"attempts"}
+    </span>)}
+    {sends.map((s,i)=>{
+      const post=s.kind==="slack_post" && s.status==="executed" && typeof s.data?.ts==="string" && s.data.ts;
+      return <div key={i}>{s.kind} · {post ? (s.data?.reused_post ? "Existing post reused" : "Post accepted") :
+        s.status==="executed" ? "Step completed · delivery unconfirmed" : s.status.replaceAll("_"," ")}
+        {s.attempts>1 && " · "+s.attempts+" attempts"}
+        {post&&<div>Slack reference · {String(s.data?.channel||"")} / {post}</div>}
+        {s.status!=="executed"&&s.message&&<div>{s.message}</div>}
+      </div>
+    })}
   </div>;
 }
 

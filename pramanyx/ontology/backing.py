@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from pramanyx.ontology.cardinality import quote_ident, quote_table
-from pramanyx.ontology.models import Backing, OntologyEntity, OntologyGraph
+from pramanyx.ontology.models import Backing, OntologyEntity, OntologyGraph, propose_display_property
 
 logger = logging.getLogger(__name__)
 
@@ -62,9 +62,11 @@ def measure_backing(db: Any, backing: Backing, entity_id: str = "") -> BackingMe
         m.unique = (m.rows == m.non_null == m.distinct) if m.rows else None
         m.note = f"{' + '.join(backing.key_columns)} · {m.distinct} distinct over {m.rows} rows"
         return m
-    m.unique = m.non_null > 0 and m.distinct == m.non_null
+    # A join may ignore NULLs, but a row identity must cover every row.
+    m.unique = (m.rows == m.non_null == m.distinct) if m.rows else None
     m.note = (f"{backing.primary_key}: {m.distinct} distinct over {m.non_null} non-null rows"
-              + ("" if m.unique else " — NOT unique per row"))
+              f" ({m.rows - m.non_null} missing)"
+              + (" — NOT unique per row" if m.unique is False else ""))
     return m
 
 
@@ -187,6 +189,43 @@ class BackingReport:
                 "overrides_measured": list(self.overrides_measured)}
 
 
+def _measure_entity_grain(db: Any, entity: OntologyEntity, backing: Backing) -> BackingMeasurement:
+    """Check whether an inferred tuple is wider than the actual row grain.
+
+    Catalog estimates can miss a unique ID. A distinct pair containing that ID
+    is then trivially unique. Only reconsider an unbound profile proposal, never
+    a catalog PK, a declared identity or a query backing.
+    """
+    if (entity.origin != "table" or backing.kind != "table" or not backing.table
+            or backing.primary_key or entity.identity_key or len(backing.key_columns) < 2):
+        return measure_backing(db, backing, entity.id)
+
+    # Limit exact counts to this entity's own ID spellings. Trying every FK
+    # would promote accidental uniqueness on small snapshots.
+    root = entity.api_name.replace("_", "").casefold()
+    names = {"id", "uuid", root + "id", root + "key"}
+    candidates = [col for col in entity.properties if col.replace("_", "").casefold() in names]
+    if len(candidates) > len(names):
+        return BackingMeasurement(entity.id, backing.kind, note="ambiguous identifier spellings")
+    checks = [(col, measure_backing(db, Backing(table=quote_table(backing.table), primary_key=col), entity.id))
+              for col in candidates]
+    verified = [(col, check) for col, check in checks if check.unique is True]
+    if len(verified) != 1 or any(check.unique is None for _, check in checks):
+        return BackingMeasurement(
+            entity.id, backing.kind, rows=next((m.rows for _, m in checks if m.rows is not None), None),
+            note=" + ".join(backing.key_columns) + " · candidate grain, no unambiguous single identifier",
+        )
+    key, result = verified[0]
+    result.note += " · checked against proposed grain " + " + ".join(backing.key_columns)
+    backing.primary_key = entity.identity_key = key
+    backing.key_columns = []
+    for prop in entity.properties.values():
+        prop.is_primary_key = prop.name == key
+    if entity.display_property is None or not entity.display_property.name:
+        entity.display_property = propose_display_property(entity)
+    return result
+
+
 def apply_backing_measurements(graph: OntologyGraph, db: Any) -> BackingReport:
     """Measure every entity's backing key; stamp `backing.verified`; correct a table
     backing's `grain_verified` when the data contradicts it (the data wins, the flag's
@@ -195,7 +234,7 @@ def apply_backing_measurements(graph: OntologyGraph, db: Any) -> BackingReport:
     for entity in graph.entities.values():
         if entity.backing is None:
             continue
-        m = measure_backing(db, entity.backing, entity.id)
+        m = _measure_entity_grain(db, entity, entity.backing)
         report.measurements.append(m)
         entity.backing.rows = m.rows
         if m.unique is None:

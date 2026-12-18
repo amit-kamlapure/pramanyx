@@ -29,12 +29,12 @@ function Badge({ tone, children }: { tone: "good" | "warn" | "mute"; children: R
   );
 }
 
-function Claim({ d, chosen }: { d: DefinitionSource; chosen: boolean }) {
+function Claim({ d, chosen, single = false }: { d: DefinitionSource; chosen: boolean; single?: boolean }) {
   return (
     <div className={`rounded-[var(--r3)] p-2 space-y-1 ${
       chosen ? "bg-[var(--gray-a5)]" : "bg-[var(--gray-a3)]"}`}>
       <div className="flex items-center gap-2 flex-wrap">
-        {chosen && <Badge tone="mute">in use</Badge>}
+        {chosen && !single && <Badge tone="mute">in use</Badge>}
         {/* Measured, then verified, are the tiers, so they read differently from every other chip. */}
         {d.measured && <Badge tone="good">{`an answer used it${d.measured_note ? ` · ${d.measured_note}` : ""}`}</Badge>}
         {d.verified ? <Badge tone="good">verified</Badge>
@@ -42,19 +42,19 @@ function Claim({ d, chosen }: { d: DefinitionSource; chosen: boolean }) {
         {d.certified && <Badge tone="mute">certified source</Badge>}
         {d.use_count > 0 && <Badge tone="mute">{d.use_count} uses</Badge>}
       </div>
-      <code className="block aug-fs-xs font-code text-emerald-300 bg-zinc-950
-                       rounded px-2 py-1.5">
+      <code className="block aug-fs-sm font-code whitespace-pre-wrap break-words rounded px-2 py-1.5"
+            style={{ background: "var(--bg-1)", color: "var(--t1)", overflowWrap: "anywhere" }}>
         {d.formula_sql}
       </code>
-      <p className="aug-fs-xs text-zinc-500">
-        {d.source_asset || "an unnamed source"}
-        {" · "}
-        {/* Never invented upstream, so never dressed up here. */}
-        {d.author ? d.author : <span className="italic">unattributed</span>}
-        {d.recorded_at ? ` · ${d.recorded_at.slice(0, 10)}` : ""}
+      <p className="aug-fs-xs" style={{ color: "var(--t2)" }}>
+        {[d.source_asset, d.author, d.recorded_at?.slice(0, 10)].filter(Boolean).join(" · ")}
       </p>
       {d.verification_note && (
-        <p className="aug-fs-xs text-zinc-600">{d.verification_note}</p>
+        <p className="aug-fs-xs" style={{ color: "var(--t2)" }}>
+          {d.verification_note === "the registry carries no bind receipt"
+            ? "The registry has no record of a separate database check for this formula."
+            : d.verification_note}
+        </p>
       )}
     </div>
   );
@@ -81,13 +81,14 @@ export function MetricProvenancePanel({ metricId, connectionId, schemaName }: {
   const others = data.definitions.filter(d => d !== data.chosen
     && d.formula_sql !== data.chosen?.formula_sql);
 
+  const single = data.definitions.length === 1;
   return (
     <div className="space-y-2 pt-1">
       {/* The sentence the law wrote. Rendered verbatim: it names the asset and the
           author, and says whether the choice rests on a check or only on standing. */}
-      <p className="aug-fs-xs text-zinc-400 leading-snug">{data.why}</p>
+      {!single && <p className="aug-fs-xs text-zinc-400 leading-snug">{data.why}</p>}
 
-      {data.chosen && <Claim d={data.chosen} chosen />}
+      {data.chosen && <Claim d={data.chosen} chosen single={single} />}
 
       {others.length > 0 && (
         <div className="space-y-1">

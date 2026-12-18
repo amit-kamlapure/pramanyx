@@ -1,0 +1,31 @@
+name: pramanyx-trino-lab
+x-node: &node
+  image: trinodb/trino:476
+  networks: [lab]
+  mem_limit: 1536m
+  cpus: 2
+  restart: "no"
+
+services:
+  coordinator:
+    <<: *node
+    ports:
+      - "127.0.0.1:18081:8080"
+    volumes:
+      - ./catalog:/etc/trino/catalog:ro
+      - ./coordinator.properties:/etc/trino/config.properties:ro
+      - ./seed.sql:/fixture.sql:ro
+      - lake:/px-lake
+  worker:
+    <<: *node
+    scale: 2
+    volumes:
+      - ./catalog:/etc/trino/catalog:ro
+      - ./worker.properties:/etc/trino/config.properties:ro
+      - lake:/px-lake
+
+networks:
+  lab:
+    driver: bridge
+volumes:
+  lake:

@@ -293,7 +293,7 @@ export function DeclaredActionsPanel({ connectionId }: { connectionId: string })
         <Label right={inShell ? undefined : doors}>
           Declared actions{actions.data && <span style={{ ...NUM, color: "var(--t2)" }}>{formatCount(actions.data.length)}</span>}
         </Label>
-        <div className="aug-fs-sm" style={SUB}>What Pramanyx may do on this connection, and which runs a person approves first.</div>
+        <div className="aug-fs-sm" style={SUB}>Actions and approval rules for this connection.</div>
         <Ledger read={actions} nameOf={nameOf} />
         {proposing && <ProposeForm connectionId={connectionId} nameOf={nameOf} onClose={() => setProposing(false)} onStaged={pending.reload} />}
         {designing && (
@@ -632,14 +632,14 @@ function EditLayer({ connectionId, read, nameOf }: { connectionId: string; read:
       </>}>
         Edit layer{list && <span style={{ ...NUM, color: "var(--t2)" }}>{formatCount(list.length)}</span>}
       </Label>
-      <div className="aug-fs-sm" style={SUB}>Values set over the data by an action or a person — merged when read, never written to the source.</div>
+      <div className="aug-fs-sm" style={SUB}>Overrides apply when read. Source values stay unchanged.</div>
       {annotating && <AnnotateForm connectionId={connectionId} onClose={() => setAnnotating(false)} onSaved={read.reload} />}
       {failed && <div className="aug-fs-sm" role="alert" style={ERR}>Not withdrawn — {failed}</div>}
       {list === null
         ? (read.error ? <ReadFailed what="the edit layer" error={read.error} onRetry={read.reload} /> : <Loading what="the edit layer" />)
         : <>
           {read.error && <RefreshFailed error={read.error} onRetry={read.reload} />}
-          {list.length === 0 ? <Empty>Nothing is set over the data yet.</Empty> : groups.map((g, i) => (
+          {list.length === 0 ? <Empty>No overrides.</Empty> : groups.map((g, i) => (
             <div key={g.key} data-testid="edit-group" style={{ padding: "6px 0", ...(i ? RULE : {}) }}>
               <div className="aug-fs-chrome" style={{ ...ROW, gap: 6 }} title={g.where}>
                 <span style={{ color: "var(--t1)", fontWeight: 600 }}>{g.entity}</span>

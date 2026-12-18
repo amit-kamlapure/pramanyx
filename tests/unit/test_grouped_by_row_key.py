@@ -25,6 +25,7 @@ def test_the_receipt_is_caught_and_the_repair_says_what_to_group_by():
     # the question asks per row
     ("What is the total per order by status?", _RECEIPT),
     ("Total GMV for each order by status", _RECEIPT),
+    ("Total GMV for every order by status", _RECEIPT),
     # the key is named
     ("What is total GMV by order id and status?", _RECEIPT),
     # no key in the grouping

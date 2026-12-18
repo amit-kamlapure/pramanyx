@@ -442,6 +442,7 @@ class AgentState(TypedDict):
     investigation_phases: list[InvestigationPhaseResult]
     answer_report: Optional[AnswerReport]
     _ada_intake: Optional[dict]      # intake spec passed between deep-analysis phase nodes
+    _intake_setup_error: Optional[str]  # public reason code only
     _intake_failed: Optional[str]    # why intake produced no spec; set ⇒ the run ends at intake
     _time_short: Optional[bool]      # the run's time budget ran short and it went to its write-up (`analyst._time_short`)
     declared_rules: Optional[list]   # Arc OC-3 — rules the intake declared for every statement (a keyed metric taken)

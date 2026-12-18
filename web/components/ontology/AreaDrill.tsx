@@ -73,7 +73,7 @@ export const areaOpened = (area: AreaLike): Opened => ({ key: `area:${area.id}`,
 export const entityOpened = (row: TypeMapRow, connection: { id: string; name: string }): Opened => ({
   key: `entity:${connection.id}:${row.object_type}`, title: row.display_name, what: "entity", row, connection,
 });
-export const itemOpened = (item: DiscoverItem): Opened => ({ key: `item:${item.kind}:${item.id}`, title: item.name, what: "item", item });
+export const itemOpened = (item: DiscoverItem): Opened => ({ key: `item:${item.connection_id}:${item.kind}:${item.id}`, title: item.name, what: "item", item });
 export const learnedOpened = (l: LearnedHere): Opened => ({
   key: `learned:${l.connId}:${l.item.ref || l.item.text}`, title: l.item.text, what: "learned", ...l,
 });

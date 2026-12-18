@@ -1,4 +1,6 @@
 "use client";
+
+import { useMe } from "@/lib/useMe";
 import { SkeletonRows } from "@/components/ui/motion";
 
 import { useCallback, useEffect, useState } from "react";
@@ -189,6 +191,7 @@ export function AgenticOpsWorkspace({
   // to hold the roster. A counter rather than a boolean: clicking Create while already on
   // the Roster must re-open the flow, and a bool that is already true fires no change.
   const [createSignal, setCreateSignal] = useState(0);
+  const canWrite = !!useMe()?.permissions.includes("resource.write");
   // ONE window for the whole surface, held here so every layer reads the same one and a
   // brush drawn on the Overview still applies when the reader switches to the Roster. Two
   // independent windows on one page is how two tiles disagree with no visible reason.
@@ -210,13 +213,13 @@ export function AgenticOpsWorkspace({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("create") !== "agent") return;
+    if (!canWrite || params.get("create") !== "agent") return;
     params.delete("create");
     const qs = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
     onLayerChange("agents");
     setCreateSignal(n => n + 1);
-  }, [onLayerChange]);
+  }, [canWrite, onLayerChange]);
 
   // A new object every time, so the same trace opened twice still opens its fold and scrolls to it.
   const openAnalysisTrace = useCallback((invId: string) => {
@@ -227,7 +230,7 @@ export function AgenticOpsWorkspace({
   const inShell = useInShell();
   // `default`, not a hand-rolled blue: `--primary` IS `--blue3`, so the design system's own CTA variant is the blue this
   // asks for — and it brings the hover and focus states an inline `background` would silently drop.
-  const createAgent = (
+  const createAgent = canWrite && (
     <Button variant="default" size="xs"
       title="Create a custom agent — a scope and a stance"
       onClick={() => { onLayerChange("agents"); setCreateSignal(n => n + 1); }}

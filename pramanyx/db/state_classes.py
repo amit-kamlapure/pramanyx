@@ -80,6 +80,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("metastore.db", RECORD, "pramanyx/metastore/store.py", "catalogs and their grants"),
     Entry("volumes.db", RECORD, "pramanyx/files/store.py", "volumes and the catalogue of the files in them"),
     Entry("govern_caps.db", RECORD, "pramanyx/govern/cap_store.py", "usage caps an organisation set"),
+    Entry("admission.db", RECORD, "pramanyx/db/admission.py",
+          "cloud policy, daily usage counters and short-lived read tickets"),
+    Entry("cloud_workers.db", RECORD, "pramanyx/cloud_workers/queue.py",
+          "queued metric jobs, their results, attempt budgets and worker maintenance"),
+    Entry("incremental_pipelines.db", RECORD, "pramanyx/pipeline/runner.py",
+          "incremental pipeline schedules, progress, attempts and materialised values"),
     Entry("govern_tags.db", RECORD, "pramanyx/govern/tag_store.py", "governed tags and where they are applied"),
     Entry("monitors.db", RECORD, "pramanyx/monitors/store.py",
           "monitors and the alerts they raised (the alerts are evidence, kept beside their monitor)"),
@@ -176,6 +182,8 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("documents", ARTIFACT, "pramanyx/knowledge/blobs.py", "documents people uploaded, as uploaded"),
     Entry("documents.json", ARTIFACT, "pramanyx/knowledge/indexer.py", "the registry of uploaded documents"),
     # ── ephemeral ─────────────────────────────────────────────────────────────────────────────────────────────────
+    Entry("ledger.db", EPHEMERAL, "pramanyx/automations/recovery_probe.py",
+          "the disposable delivery ledger in a recovery probe's temporary directory"),
     Entry("checkpoints.db", EPHEMERAL, "pramanyx/db/backups.py",
           "resume points of the older graph engine's runs; written by nothing since it retired (2026-11-27), never "
           "copied by a backup"),
@@ -225,6 +233,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("*.lost_and_found*.sql", LEFT_BEHIND, "a recovery by hand on 2026-08-17", "rows recovered from a corrupt store"),
     # ── not state ─────────────────────────────────────────────────────────────────────────────────────────────────
     Entry("backups", NOT_STATE, "pramanyx/db/backups.py", "the backups themselves"),
+    Entry("recovery", NOT_STATE, "pramanyx/cloud/archive.py", "encrypted archives of existing backups"),
     Entry("_backup_*", NOT_STATE, "pramanyx/db/backups.py", "a backup taken by hand before backups existed"),
     Entry("_wipe_backup_*", NOT_STATE, "pramanyx/db/backups.py", "a backup taken by hand before backups existed"),
     Entry("_rerun_backup_*", NOT_STATE, "pramanyx/db/backups.py", "a backup taken by hand before backups existed"),

@@ -35,7 +35,8 @@ export function turnToTraceState(turn: ChatTurn, running: boolean): Investigatio
     // (a deep route's mode is the one the route frame set on the turn — the backend's word, `chatTurn`'s `route`)
     queryMode: (turn.queryMode ?? (turn.route ? (turn.route.depth === "deep" ? turn.mode : "direct") : null)) as
       InvestigationState["queryMode"],
-    routeReasoning: shapeReading(turn.route?.shape || turn.deepReport?.question_shape),
+    teamProgress: turn.route?.engine === "team" ? (running ? turn.statusText || "Planning independent checks…" : turn.rows.length ? "Team readings verified" : "Team stopped without verified readings") : undefined,
+    routeReasoning: turn.route?.engine === "team" ? turn.route.why : shapeReading(turn.route?.shape || turn.deepReport?.question_shape),
     routeConfidence: null,
     subQuestions: [],
     subqAnswers: [],
@@ -166,6 +167,11 @@ function stepsAsWorked(state: InvestigationState): Step[] {
   const isRunning = status === "running";
   const isDone = status === "done" || status === "paused";
   const steps: Step[] = [];
+
+  if (state.teamProgress) return [{
+    id: "team", label: state.teamProgress, sublabel: routeReasoning || undefined,
+    status: isRunning ? "running" : state.error ? "error" : "done",
+  }];
 
   // Route
   const routeDone = queryMode !== null;

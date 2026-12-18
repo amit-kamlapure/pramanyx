@@ -97,7 +97,7 @@ export function EvalRunPanel({ }: Props) {
         ? (
           <section aria-label="Runs" style={CARD}>
             <Label>Runs</Label>
-            <Empty>No runs yet — run a suite from Suites, and its result lands here as a band.</Empty>
+            <Empty>Run a suite to see its results.</Empty>
           </section>
         )
         : <Overview runs={runs} groups={groups} nameOf={nameOf} suites={suites} openRows={openRows} onOpen={open}

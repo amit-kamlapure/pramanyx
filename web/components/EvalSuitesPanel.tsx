@@ -28,6 +28,7 @@ import {
   runEvalSuite,
 } from "@/lib/api";
 import type { EvalsLayer } from "@/components/EvalsWorkspace";
+import { AgentBenchmark } from "@/components/evals/AgentBenchmark";
 import { workspaceOf } from "@/lib/otherWorkspaces";
 import { getActiveWorkspace } from "@/lib/workspace";
 import { Button } from "@/components/ui/button";
@@ -65,7 +66,7 @@ const CASES_SHOWN = 25;
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
+export function EvalSuitesPanel({ connId, workspaceId, onLayerChange }: Props) {
   const [view, setView] = useState<View>("list");
   const [suites, setSuites] = useState<EvalSuite[]>([]);
   const [runs, setRuns] = useState<EvalRun[] | null>([]);
@@ -214,6 +215,10 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
     }
   }
 
+  const space = workspaces.find(w => w.id === workspaceId);
+  const available = (space?.accessible_connection_ids ?? space?.connection_ids) ?? [];
+  const benchmarkConnections = connections.filter(c => available.includes(c.id));
+
   // ── Render ────────────────────────────────────────────────────────────────────
 
   return (
@@ -222,6 +227,9 @@ export function EvalSuitesPanel({ connId, onLayerChange }: Props) {
       {error && !creating && <div role="alert" className="aug-fs-sm" style={{ color: "var(--red4)" }}>{error}</div>}
       {readFailed && <ReadFailed what="the eval suites" error={readFailed} onRetry={load} />}
       {!loaded && loading && <Loading what="eval suites" />}
+
+      {view === "list" && loaded && workspaceId && <AgentBenchmark key={JSON.stringify([workspaceId, connId])}
+        workspaceId={workspaceId} connId={connId} connections={benchmarkConnections} />}
 
       {view === "list" && loaded && !readFailed && (suites.length === 0
         ? <NoSuites onNew={openCreate} />
@@ -382,7 +390,7 @@ function NoSuites({ onNew }: { onNew: () => void }) {
       <Label right={<Button size="xs" variant="outline" onClick={onNew}><Icon name="plus" size={12} />New suite</Button>}>
         Suites
       </Label>
-      <Empty>No eval suites yet — a suite replays the same cases and reports its score as a band, never a single run.</Empty>
+      <Empty>Create a suite to replay a set of questions.</Empty>
     </section>
   );
 }

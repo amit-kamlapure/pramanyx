@@ -19,7 +19,7 @@
  * `onRun` through a ref — a stale closure here would run the query the user typed a
  * minute ago.
  */
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
 import {
   EditorView, keymap, lineNumbers, highlightActiveLine,
@@ -32,7 +32,7 @@ import {
 } from "@codemirror/commands";
 import {
   autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap,
-  completeFromList, startCompletion, type CompletionSource,
+  completeFromList, startCompletion, closeCompletion, currentCompletions, type CompletionSource,
 } from "@codemirror/autocomplete";
 import {
   search, searchKeymap, highlightSelectionMatches, selectNextOccurrence,
@@ -43,9 +43,9 @@ import { sqlIntentions, type JoinHint } from "@/components/query/editor/intentio
 import {
   bracketMatching, indentOnInput, foldGutter, foldKeymap,
 } from "@codemirror/language";
-import { diagnosticCount, lintGutter } from "@codemirror/lint";
+import { diagnosticCount, lintGutter, openLintPanel } from "@codemirror/lint";
 import { refreshLint } from "@/components/query/editor/diagnostics";
-import { sql, type SQLDialect } from "@codemirror/lang-sql";
+import { schemaCompletionSource, sql, type SQLDialect } from "@codemirror/lang-sql";
 import { pramanyxEditorTheme, pramanyxSyntaxHighlighting } from "@/components/query/editor/theme";
 import { askExtension, type AskHandler } from "@/components/query/editor/ask";
 
@@ -61,7 +61,7 @@ export interface SqlEditorPaneProps {
   /** Fires on ⌘⇧F. Returns the replacement text for the range it was given, or null
    *  to leave the document alone. */
   onFormat?: (sql: string) => string | null;
-  onCursor?: (pos: number, selection: { from: number; to: number } | null) => void;
+  onCursor?: (pos: number, selection: { from: number; to: number } | null, multiple: boolean) => void;
   /** The editor's foot line (2026-11-10, the SQL Editor mockup): where the cursor is, and how many problems the linter
    *  holds. Said only when one of them changes. */
   onStatus?: (status: { line: number; col: number; problems: number }) => void;
@@ -87,6 +87,10 @@ export interface SqlEditorPaneProps {
     relint: () => void;
     /** The cursor to the end of the document — where a tab opened holding a statement wants it. */
     cursorToEnd: () => void;
+    selectRange: (from: number, to: number) => void;
+    dismissSuggestions?: () => void;
+    complete: () => void;
+    problems: () => void;
   }) => void;
   placeholder?: string;
   readOnly?: boolean;
@@ -110,11 +114,13 @@ const templateSource: CompletionSource = completeFromList(TEMPLATE_OPTIONS);
  *  reads its sources through `languageDataAt` at the cursor, and inside a language the
  *  language's own data is what answers there. `LanguageSupport` takes exactly this
  *  kind of extension as its second argument, which is the documented seam. */
-function sqlWithTemplates(
-  dialect: SQLDialect, schema?: Record<string, string[]>, defaultSchema?: string,
-): Extension {
-  const support = sql({ dialect, schema, defaultSchema, upperCaseKeywords: false });
-  return [support, support.language.data.of({ autocomplete: templateSource })];
+function sqlWithTemplates(dialect: SQLDialect, catalog: CompletionSource): Extension {
+  const support = sql({ dialect });
+  return [
+    support.language.data.of({ autocomplete: catalog }),
+    support,
+    support.language.data.of({ autocomplete: templateSource }),
+  ];
 }
 
 export function SqlEditorPane({
@@ -140,6 +146,14 @@ export function SqlEditorPane({
   // extension when the catalog refreshes would mean rebuilding the view, and a
   // rebuilt view has no undo history and no cursor.
   const schemaRef = useRef<Record<string, string[]>>(schema ?? {});
+  // CodeMirror uses source identity to apply a clicked option. Replacing the
+  // source on a catalog refresh can leave a visible option that does nothing.
+  const catalogRef = useRef<CompletionSource | null>(null);
+  const awaitingCatalog = useRef(false);
+  const catalog = useCallback<CompletionSource>(context => {
+    awaitingCatalog.current = context.explicit;
+    return catalogRef.current?.(context) ?? null;
+  }, []);
   const quoteRef = useRef<(n: string) => string>(n => n);
   const joinsRef = useRef<JoinHint[]>([]);
   onChangeRef.current = onChange;
@@ -284,12 +298,16 @@ export function SqlEditorPane({
       EditorView.clickAddsSelectionRange.of(e => e.altKey),
       search({ top: true }),
       autocompletion({ activateOnTyping: true, defaultKeymap: true }),
-      // Wrapped in the compartment so the connection's dialect/schema can be swapped
+      // Wrapped in the compartment so the connection's dialect can be swapped
       // later without touching the document (see the reconfigure effect below).
       // Live templates ride alongside the language's own completions rather than
       // replacing them: `override` would drop schema completion, which is the one
       // thing here nobody would trade a template set for.
-      languageCompartment.of(sqlWithTemplates(dialect, schema, defaultSchema)),
+      languageCompartment.of(sqlWithTemplates(dialect, catalog)),
+      EditorView.domEventObservers({
+        blur: () => { awaitingCatalog.current = false; },
+        keydown: event => { if (event.key === "Escape") awaitingCatalog.current = false; },
+      }),
       sqlIntentions(() => schemaRef.current, () => quoteRef.current, () => joinsRef.current),
       cmPlaceholder(placeholder),
       // Before the run keys: both sit at Prec.highest, and the earlier one answers first — so ↵ / ⌘↵ on an /ask line
@@ -312,9 +330,10 @@ export function SqlEditorPane({
       EditorView.updateListener.of((u) => {
         if (u.docChanged) onChangeRef.current?.(u.state.doc.toString());
         if (u.selectionSet || u.docChanged) {
+          awaitingCatalog.current = false;
           const sel = u.state.selection.main;
           onCursorRef.current?.(
-            sel.head, sel.empty ? null : { from: sel.from, to: sel.to },
+            sel.head, sel.empty ? null : { from: sel.from, to: sel.to }, u.state.selection.ranges.length > 1,
           );
         }
         if (onStatusRef.current) {
@@ -347,6 +366,13 @@ export function SqlEditorPane({
         v.focus();
       },
       focus: () => v.focus(),
+      selectRange: (from, to) => {
+        v.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+        v.focus();
+      },
+      dismissSuggestions: () => { awaitingCatalog.current = false; closeCompletion(v); },
+      complete: () => { if (!v.hasFocus) v.focus(); startCompletion(v); },
+      problems: () => { v.focus(); openLintPanel(v); },
       cursorToEnd: () => v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true }),
       // SE-4 H — re-run the linter when something OUTSIDE the document changed the
       // verdict's inputs (parameter values). The editor owns the view, so it owns the
@@ -374,21 +400,26 @@ export function SqlEditorPane({
     });
   }, [value]);
 
-  // The dialect and the schema change when the connection does. CM6 wants these
-  // reconfigured rather than re-mounted, so the language extension is swapped through
-  // the view's own effect channel and the document survives the switch.
   useEffect(() => {
-    schemaRef.current = schema ?? {};
     quoteRef.current = quote ?? (n => n);
     joinsRef.current = joins ?? [];
+  }, [quote, joins]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: languageCompartment.reconfigure(sqlWithTemplates(dialect, catalog)) });
+  }, [dialect, catalog, languageCompartment]);
+
+  useEffect(() => {
+    schemaRef.current = schema ?? {};
+    catalogRef.current = schemaCompletionSource({ dialect, schema, defaultSchema });
+    // A fresh editor can get an explicit request before its tables arrive.
+    // Refresh a missing list, but leave a visible catalog choice clickable.
     const v = view.current;
-    if (!v) return;
-    v.dispatch({
-      effects: languageCompartment.reconfigure(
-        sqlWithTemplates(dialect, schema, defaultSchema),
-      ),
-    });
-  }, [dialect, schema, defaultSchema, quote, joins]);
+    if (v?.hasFocus && awaitingCatalog.current &&
+        !currentCompletions(v.state).some(option => option.type === "type" || option.type === "property")) {
+      startCompletion(v);
+    }
+  }, [dialect, schema, defaultSchema]);
 
   return (
     <div

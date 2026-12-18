@@ -51,10 +51,10 @@ _POLICY: dict[str, tuple[bool, str, str]] = {
     # transport (from pramanyx.llm.provider.classify_provider_error)
     "rate_limited":     (True,  SWITCH_MODEL, "The model is throttling right now. Retry in a moment, or switch to another model."),
     "quota_exhausted":  (False, SWITCH_MODEL, "This model's allowance or credit balance is spent. Switch to another model — a daily quota resets on the provider's own schedule; a spent balance needs topping up."),
-    "bad_key":          (False, FIX_CONFIG,   "The API key is missing, wrong, or lacks access. Fix it in Settings → Inference."),
-    "model_not_found":  (False, FIX_CONFIG,   "The configured model id is not one this provider serves. Pick another in Settings → Inference."),
+    "bad_key":          (False, FIX_CONFIG,   "The API key is missing, wrong, or lacks access. Fix it in Settings → Models."),
+    "model_not_found":  (False, FIX_CONFIG,   "The configured model id is not one this provider serves. Pick another in Settings → Models."),
     "wrong_endpoint":   (False, FIX_CONFIG,   "The base URL does not look like this provider's API root."),
-    "tools_unsupported": (False, FIX_CONFIG,  "This model advertises tool calling but does not do it, so it cannot produce structured answers. Pick a model that honours tool calling in Settings → Inference."),
+    "tools_unsupported": (False, FIX_CONFIG,  "This model advertises tool calling but does not do it, so it cannot produce structured answers. Pick a model that honours tool calling in Settings → Models."),
     "unreachable":      (True,  RETRY,        "Nothing answered at that address. Check the server is running, then retry."),
     "timeout":          (True,  RETRY,        "The model did not answer in time. Retry, or switch to a faster model."),
     "config":           (False, FIX_CONFIG,   "The model client could not be built — usually a missing key."),

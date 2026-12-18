@@ -1,0 +1,272 @@
+.workspace {
+  min-width: 0;
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.toolbar,
+.status,
+.privacy,
+.caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.toolbar {
+  justify-content: space-between;
+}
+
+.privacy,
+.status,
+.note {
+  margin: 8px 0 0;
+  color: var(--t2);
+}
+
+.privacy svg,
+.labels svg {
+  flex: none;
+  color: var(--t3);
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.filters > * {
+  min-width: 0;
+  width: 100%;
+}
+
+.status {
+  min-height: 24px;
+}
+
+.status > span + span,
+.status > button + span {
+  margin-left: auto;
+  color: var(--t3);
+}
+
+.note {
+  margin-top: 0;
+}
+
+.scroll {
+  max-height: min(60dvh, 640px);
+  overflow-y: auto;
+  scroll-padding-bottom: 8px;
+  scrollbar-gutter: stable;
+  padding: 0 3px;
+  margin: 0 -3px;
+}
+
+.section + .section {
+  margin-top: 12px;
+}
+
+.scroll .caption {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-3);
+}
+
+.caption {
+  background: var(--bg-0);
+  padding: 10px 0 6px;
+  color: var(--t2);
+  border-bottom: 1px solid var(--b1);
+}
+
+.caption strong {
+  color: var(--t1);
+}
+
+.caption svg {
+  display: inline;
+  vertical-align: text-bottom;
+}
+
+.range {
+  margin-left: auto;
+  color: var(--t3);
+}
+
+.row {
+  border-bottom: 1px solid var(--chart-grid);
+  padding: 2px 0;
+}
+
+.workspace .reading {
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 8px 6px;
+  gap: 6px;
+  white-space: normal;
+  font-weight: 400;
+  text-align: left;
+  line-height: 1.4;
+  color: var(--t2);
+  scroll-margin-top: 64px;
+}
+
+.labels {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.labels strong {
+  color: var(--t1);
+  font-weight: 600;
+  text-align: right;
+  margin-left: auto;
+  max-width: 55%;
+  flex-shrink: 0;
+}
+
+.track {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 6px;
+  background: var(--chart-grid);
+  border-radius: var(--r1);
+}
+
+.scroll .track {
+  height: 10px;
+}
+
+.bar,
+.zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--r1);
+}
+
+.zero {
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--t3);
+}
+
+.detail {
+  padding: 10px 12px;
+  border-left: 2px solid var(--chart-1);
+}
+
+.detail dl {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+}
+
+.detail dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 25%) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.detail dt {
+  color: var(--t2);
+}
+
+.detail dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.pairs {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin-top: 6px;
+}
+
+.pairs th,
+.pairs td {
+  border-bottom: 1px solid var(--b0);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.pairs th {
+  padding: 6px;
+  font-weight: 500;
+  white-space: pre-wrap;
+}
+
+.pairs thead th {
+  vertical-align: bottom;
+  background: var(--bg-3);
+  border-bottom-color: var(--b2);
+  font-weight: 600;
+}
+
+.scroll .pairs thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.pairs thead th:not(:first-child) {
+  text-align: right;
+  padding-right: 8px;
+}
+
+.pairs thead span,
+.pairs tbody th {
+  color: var(--t2);
+  font-weight: 400;
+}
+
+.pairs tbody tr:hover {
+  background: var(--gray-a2);
+}
+
+.pairs .cell {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  box-sizing: border-box;
+  margin: 0;
+  width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding: 6px;
+  white-space: normal;
+  text-align: right;
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+  scroll-margin-top: 5rem;
+}
+
+.pairs svg {
+  display: inline;
+  vertical-align: middle;
+  color: var(--t3);
+}
+
+.pairs .track {
+  height: 4px;
+}
+
+.pairs .detail {
+  background: var(--bg-3);
+}

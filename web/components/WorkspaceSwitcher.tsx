@@ -1,5 +1,7 @@
 "use client";
 
+import { useMe } from "@/lib/useMe";
+
 /**
  * WorkspaceSwitcher — the top-level scope selector, extracted from page.tsx.
  *
@@ -17,7 +19,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Icon, type IconName } from "@/components/ui/icon";
-import type { Connection, Workspace } from "@/lib/api";
+import { getWorkspaceMembershipOptions, type Connection, type Workspace } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { askConfirm } from "@/components/ui/confirm";
@@ -45,7 +47,7 @@ function Glyph({ name, size = 14, color = "currentColor" }: {
 export function WorkspaceSwitcher({
   workspaces,
   selectedWorkspace,
-  allConnections,
+  loadOptions = getWorkspaceMembershipOptions,
   onWorkspaceChange,
   onCreateWorkspace,
   onUpdateWorkspace,
@@ -53,28 +55,42 @@ export function WorkspaceSwitcher({
 }: {
   workspaces: Workspace[];
   selectedWorkspace: string;
-  /** Every connection in the org — the membership editor offers all of them,
-   *  not just the active workspace's slice (which is exactly what an empty
-   *  workspace doesn't have). */
-  allConnections: Connection[];
+  loadOptions?: typeof getWorkspaceMembershipOptions;
   onWorkspaceChange: (id: string) => void;
   /** Creates and RETURNS the workspace, so the switcher can open its
    *  membership editor immediately. */
   onCreateWorkspace: (name: string) => Promise<Workspace>;
-  onUpdateWorkspace: (id: string, connectionIds: string[]) => Promise<void>;
+  onUpdateWorkspace: (id: string, connectionIds: string[], settings?: Record<string, unknown>) => Promise<void>;
   onDeleteWorkspace: (id: string) => Promise<void>;
 }) {
+  const canWrite = !!useMe()?.permissions.includes("admin.manage_org");
+  const [options, setOptions] = useState<{ id: string; rows: Pick<Connection, "id" | "name">[] } | null>(null);
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   /** Workspace id whose membership is being edited; null = the list view. */
   const [managing, setManaging] = useState<string | null>(null);
   const [draft, setDraft] = useState<string[]>([]);
+  const [slots, setSlots] = useState("");
+  const [slotsChanged, editSlots] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  // The ordinary connection list is scoped to the active workspace, which can be empty.
+  const allConnections = options?.id === managing ? options.rows : null;
+  useEffect(() => {
+    setOptions(null);
+    if (!canWrite || !managing || !open) return;
+    let active = true;
+    void loadOptions().then(rows => {
+      if (active) setOptions({ id: managing, rows });
+    }).catch(() => {
+      if (active) setError("Could not load connections. Reopen the workspace to retry.");
+    });
+    return () => { active = false; };
+  }, [open, managing, canWrite, loadOptions]);
   const active = workspaces.find(w => w.id === selectedWorkspace);
-  const managed = managing ? workspaces.find(w => w.id === managing) : undefined;
+  const managed = canWrite && managing ? workspaces.find(w => w.id === managing) : undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -89,6 +105,9 @@ export function WorkspaceSwitcher({
 
   const startManaging = (w: Workspace) => {
     setManaging(w.id);
+    const compute = w.settings_override?.compute as { max_concurrency?: number } | undefined;
+    setSlots(String(compute?.max_concurrency ?? ""));
+    editSlots(false);
     setDraft([...w.connection_ids]);
     setError(null);
   };
@@ -104,19 +123,27 @@ export function WorkspaceSwitcher({
       setCreating(false);
       // Straight into membership — an empty workspace with no editor was the
       // dead-end this component exists to close.
-      setManaging(ws.id);
-      setDraft([...ws.connection_ids]);
+      startManaging(ws);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Create failed.");
     } finally { setBusy(false); }
   };
 
   const saveMembership = async () => {
-    if (!managing) return;
+    if (!managing || !allConnections) return;
     setBusy(true);
     setError(null);
     try {
-      await onUpdateWorkspace(managing, draft);
+      if (slotsChanged && managed) {
+        const compute = { ...(managed.settings_override?.compute as Record<string, unknown>) };
+        if (slots === "") delete compute.max_concurrency;
+        else {
+          if (!/^\d+$/.test(slots) || Number(slots) < 1 || Number(slots) > 256)
+            throw new Error("Choose between 1 and 256 reads.");
+          compute.max_concurrency = Number(slots);
+        }
+        await onUpdateWorkspace(managing, draft, { ...managed.settings_override, compute });
+      } else await onUpdateWorkspace(managing, draft);
       setManaging(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed.");
@@ -181,7 +208,7 @@ export function WorkspaceSwitcher({
                 <Button variant="ghost" size="xs" disabled={busy}
                   onClick={() => { setManaging(null); setError(null); }}>Back</Button>
               </div>
-              {allConnections.length === 0 ? (
+              {!allConnections ? (error ? null : <div role="status" className="aug-fs-sm">Loading connections…</div>) : allConnections.length === 0 ? (
                 <div className="aug-fs-sm" style={{ color: "var(--t3)", padding: "6px 8px 8px",
                   lineHeight: 1.4 }}>
                   No connections in the org yet — add one first, then pick it here.
@@ -200,12 +227,14 @@ export function WorkspaceSwitcher({
                   ))}
                 </div>
               )}
-              <div className="aug-fs-xs" style={{ color: "var(--t3)", padding: "4px 8px 7px",
-                lineHeight: 1.4 }}>
-                Checked connections belong to this workspace — every panel scopes to them.
-              </div>
+              <label className="aug-fs-sm" style={{display:"flex", gap:8, alignItems:"center", padding:"8px"}}>
+                <span style={{ flex:1 }}>Concurrent SQL and metric reads</span>
+                <Input aria-label="Concurrent SQL and metric reads" inputMode="numeric" placeholder="Default"
+                  style={{width:82}} disabled={busy} value={slots} maxLength={3}
+                  onChange={e => { setSlots(e.target.value); editSlots(true); }} />
+              </label>
               <div style={{ display: "flex", gap: 6, padding: "0 8px 6px" }}>
-                <Button onClick={saveMembership} variant="secondary" size="sm" disabled={busy}
+                <Button onClick={saveMembership} variant="secondary" size="sm" disabled={busy || !allConnections}
                   className="aug-fs-sm" style={{ flex: 1 }}>
                   {busy ? "Saving…" : "Save"}
                 </Button>
@@ -283,7 +312,7 @@ export function WorkspaceSwitcher({
                         {on && <Glyph name="check" size={13} color="var(--blue4)" />}
                       </span>
                     </Button>
-                    <Button
+                    {canWrite && <Button
                       onClick={() => startManaging(w)}
                       variant="ghost"
                       size="icon-sm"
@@ -295,14 +324,14 @@ export function WorkspaceSwitcher({
                       style={{ color: "var(--t3)", flexShrink: 0, marginRight: 2 }}
                     >
                       <Glyph name="edit" size={13} />
-                    </Button>
+                    </Button>}
                   </div>
                 );
               })}
 
-              <div style={{ height: 1, background: "var(--b1)", margin: "7px 8px" }} />
+              {canWrite && <div style={{ height: 1, background: "var(--b1)", margin: "7px 8px" }} />}
 
-              {creating ? (
+              {!canWrite ? null : creating ? (
                 <div style={{ display: "flex", gap: 6, padding: "2px 8px 6px" }}>
                   <Input aria-label="New workspace name"
                     autoFocus

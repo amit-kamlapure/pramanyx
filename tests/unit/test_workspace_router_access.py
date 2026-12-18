@@ -22,6 +22,7 @@ from pramanyx.routers.workspace import (
 
 def _hermetic(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(wstore, "_DB_PATH", tmp_path / "workspaces.db")
+    monkeypatch.setattr("pramanyx.db.registry.list_connections", lambda org_id=None: [{"id": "c1"}, {"id": "c3"}])
     import pramanyx.metastore.store as cat_store
     monkeypatch.setattr(cat_store, "_DB_PATH", tmp_path / "metastore.db")
 

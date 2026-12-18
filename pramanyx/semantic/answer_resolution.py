@@ -873,7 +873,7 @@ def resolve(question: str, *, schema: str = "", db=None, connection_id: str = ""
         # Session Conversion Rate over the last 30 days?" was refused `“Session Conversion Rate” is not present in this
         # data` on a connection that governs exactly that metric)
         metric_names = _metric_names(question, connection_id, eff_schema)
-        own_names = _connection_names(connection_id) | _declared_words(question, connection_id, eff_schema)
+        own_names = _connection_names(connection_id, question) | _declared_words(question, connection_id, eff_schema)
         for token in candidates:
             if _norm_name(token) in schema_names or _names_a_metric(token, metric_names) or _norm_name(token) in own_names:
                 continue
@@ -1026,7 +1026,7 @@ def _declared_words(question: str, connection_id: str, schema_name: Optional[str
     return out
 
 
-def _connection_names(connection_id: str) -> set:
+def _connection_names(connection_id: str, question: str = "") -> set:
     """The connection's own name and its dataset's — what a question says it is asking OF, never a value in it."""
     if not connection_id:
         return set()
@@ -1038,7 +1038,9 @@ def _connection_names(connection_id: str) -> set:
         tolerate(exc, "answer resolution: the connection's name could not be read", counter="resolution.connection_name",
                  conn_id=connection_id)
         return set()
-    names = {row.get("name"), row.get("schema_name"), (row.get("meta") or {}).get("schema_name")}
+    from pramanyx.agent.source_scope import active_shorthand
+    names = {row.get("name"), row.get("schema_name"), (row.get("meta") or {}).get("schema_name"),
+             active_shorthand(question, row)}
     return {_norm_name(str(n)) for n in names if n}
 
 

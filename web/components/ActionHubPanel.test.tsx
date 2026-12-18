@@ -9,6 +9,8 @@ import { Theme } from "@radix-ui/themes";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/useMe", () => ({ useMe: () => ({ permissions: ["resource.write", "admin.manage_org"] }) }));
+
 import { ActionHubPanel } from "@/components/ActionHubPanel";
 
 const REFUSED = "HTTPConnectionPool(host='127.0.0.1', port=9): Max retries exceeded with url: /hook "

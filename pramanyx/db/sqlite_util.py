@@ -95,3 +95,8 @@ def tune(conn: sqlite3.Connection) -> sqlite3.Connection:
     if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
         conn.execute(f"PRAGMA user_version={_BASELINE_USER_VERSION}")
     return conn
+
+
+def connect_memory() -> sqlite3.Connection:
+    """Private scratch database, even on Postgres deployments. No file or WAL to pin."""
+    return tune(sqlite3.connect(":memory:"))

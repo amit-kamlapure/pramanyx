@@ -174,6 +174,8 @@ class _PathLink(BaseModel):
 
 
 class _PathSimulation(BaseModel):
+    additional_schema: str = Field("", max_length=128)
+    compare_version: str = Field("", max_length=64)
     operation: Literal["options", "preview", "save", "replay"] = "preview"
     source: str = Field(min_length=1, max_length=256)
     links: list[_PathLink] = Field(default_factory=list, max_length=4)
@@ -1405,7 +1407,27 @@ def get_metric_provenance(
 
     graph = _get_ontology_graph(connection_id, schema_name)
     metric = (graph.metrics.get(metric_id) if graph is not None else None)
-    if metric is None:
+    # Receipts also name curated metrics that haven't been indexed in the graph.
+    # Prefer exact IDs. Never borrow a definition from a different dataset when
+    # the same ID has several scoped definitions.
+    registry = None
+    try:
+        from pramanyx.semantic.metrics import list_metrics
+        entries = list_metrics(connection_id=connection_id, schema_name=schema_name)
+        matches = [m for m in entries if m.name == metric_id]
+        if not matches and metric is not None and metric.display_name:
+            matches = [m for m in entries if m.label == metric.display_name]
+        if len(matches) == 1:
+            registry = matches[0]
+    except Exception as exc:
+        from pramanyx.kernel.errors import tolerate
+        tolerate(exc, "registry harvest is per-source best-effort",
+                 counter="ontology.provenance.registry")
+        if metric is None:
+            raise HTTPException(status_code=503, detail="Metric registry unavailable") from exc
+    if metric is None and registry is None:
+        if len(matches) > 1:
+            raise HTTPException(status_code=409, detail="Choose a dataset for this metric")
         raise HTTPException(status_code=404, detail="No such metric")
 
     overrides = []
@@ -1418,17 +1440,6 @@ def get_metric_provenance(
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "override harvest is per-source best-effort",
                  counter="ontology.provenance.overrides")
-
-    registry = None
-    try:
-        from pramanyx.semantic.metrics import list_metrics
-        registry = next((m for m in list_metrics(connection_id=connection_id)
-                         if getattr(m, "name", "") == metric_id
-                         or getattr(m, "label", "") == metric.display_name), None)
-    except Exception as exc:
-        from pramanyx.kernel.errors import tolerate
-        tolerate(exc, "registry harvest is per-source best-effort",
-                 counter="ontology.provenance.registry")
 
     executed: list[str] = []
     try:
@@ -1444,7 +1455,7 @@ def get_metric_provenance(
 
     # The graph's OWN formula is a claim too, and often the only one — but it is only
     # `verified` if the graph says it was bound, never because it is the incumbent.
-    if metric.formula_sql.strip() and not any(
+    if metric is not None and metric.formula_sql.strip() and not any(
             d.formula_sql.strip() == metric.formula_sql.strip() for d in definitions):
         from pramanyx.ontology.models import DefinitionSource
         definitions.append(DefinitionSource(
@@ -1471,14 +1482,14 @@ def get_metric_provenance(
     chosen = choose(definitions)
     return {
         "metric_id": metric_id,
-        "display_name": metric.display_name,
+        "display_name": metric.display_name if metric is not None else registry.label,
         "definitions": [d.model_dump() for d in definitions],
         "chosen": chosen.winner.model_dump() if chosen.winner else None,
         "dissenter": chosen.dissenter.model_dump() if chosen.dissenter else None,
         "contested": chosen.contested,
         "why": chosen.why,
         # Recorded divergences the graph already knew about, for the same panel.
-        "known_divergent_calculations": list(metric.known_divergent_calculations),
+        "known_divergent_calculations": list(metric.known_divergent_calculations) if metric is not None else [],
     }
 
 
@@ -2544,6 +2555,17 @@ def simulate_ontology_path(body: _PathSimulation, connection_id: str = BUILTIN_I
     with viewing("draft"):
         graph = load_latest_ontology(connection_id, schema)
     try:
+        if body.additional_schema:
+            from pramanyx.ontology.path_impact import extend_targets
+            target = body.additional_schema
+            if target == schema or target not in cached_ontology_schemas(connection_id) or (
+                    _served_scope(connection_id, target) != target):
+                raise Unmeasured("Choose another built schema on this connection.")
+            with viewing("draft"):
+                extra = load_latest_ontology(connection_id, target)
+            if not graph or body.source not in graph.entities or not extra or extra.schema_name != target:
+                raise Unmeasured("Refresh the source and target schemas.")
+            graph = extend_targets(graph, extra, connection_id)
         return simulate(connection_id, schema, graph, body.model_dump())
     except Unmeasured as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

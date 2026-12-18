@@ -51,7 +51,6 @@ import { NAVIGATE_EVENT, type NavigateRequest } from "@/lib/navigate";
 import { NAV_DESTINATIONS, NAV_SECTION_IDS, SETTINGS_HELP, destinationOf } from "@/lib/navDestinations";
 import { keepTabTitle, pageName, tabTitle } from "@/lib/tabTitle";
 import { usePageSubject } from "@/lib/askSubject";
-import { engineName } from "@/lib/engineName";
 import { ChromeActions, ChromeFacts, ChromeToolbar, PageChromeProvider, PageHeader, StatusStrip, useChromeBackTo } from "@/components/shell/PageChrome";
 import { openAppsList } from "@/lib/dashboards/start";
 import { InspectorHost, InspectorProvider } from "@/components/shell/Inspector";
@@ -130,7 +129,7 @@ if (typeof window !== "undefined") installSharedReads();
 import {
   getConnections,
   seedDemoConnection,
-  getWorkspaces,
+  getWorkspaces, SignInRequired,
   createWorkspace as apiCreateWorkspace,
   updateWorkspace as apiUpdateWorkspace,
   deleteWorkspace as apiDeleteWorkspace,
@@ -262,7 +261,6 @@ function Topbar({
   selectedConn,
   workspaces,
   selectedWorkspace,
-  allConnections,
   onWorkspaceChange,
   onCreateWorkspace,
   onUpdateWorkspace,
@@ -274,12 +272,9 @@ function Topbar({
   selectedConn: string;
   workspaces: Workspace[];
   selectedWorkspace: string;
-  /** The whole org's connections — the switcher's membership editor needs the
-   *  full set, while `connections` above is the workspace-scoped slice. */
-  allConnections: Connection[];
   onWorkspaceChange: (id: string) => void;
   onCreateWorkspace: (name: string) => Promise<Workspace>;
-  onUpdateWorkspace: (id: string, connectionIds: string[]) => Promise<void>;
+  onUpdateWorkspace: (id: string, connectionIds: string[], settings?: Record<string, unknown>) => Promise<void>;
   onDeleteWorkspace: (id: string) => Promise<void>;
   /** The active theme and the setter Settings uses — a click here persists exactly as a click there. */
   theme: Theme;
@@ -304,7 +299,6 @@ function Topbar({
       <WorkspaceSwitcher
         workspaces={workspaces}
         selectedWorkspace={selectedWorkspace}
-        allConnections={allConnections}
         onWorkspaceChange={onWorkspaceChange}
         onCreateWorkspace={onCreateWorkspace}
         onUpdateWorkspace={onUpdateWorkspace}
@@ -377,6 +371,9 @@ function Sidebar({
   // Collapsed (the toggle at the head, or ⌘\), the rail is a column of icons: every row keeps its
   // aria-label, and a hover names it — after 600ms for the first label, then its neighbours at once.
   const collapsed = useNavCollapsedState();
+  const [focused,setFocused]=useState(false);
+  useEffect(()=>{try{setFocused(localStorage.getItem("pramanyx.focusNav")==="yes")}catch{/* optional */}},[]);
+  const essential = new Set<string>(["home","intelligence","inbox","builder","ontology","agentic-ops","canvases","conversations","discover","recents",tab]);
   const navRow = (key: string, row: {
     /** Empty for a section row: it sits under its destination's icon, indented to the labels. */
     icon: string; label: string; name: string; tip: string;
@@ -464,18 +461,23 @@ function Sidebar({
   // (the user, 2026-11-10: "I dont like the folded sections.. lets have an open one but under labelled sections"). The
   // first destination, Home, is the rail's head and carries no label. Collapsed, the rail is every section's icon, the
   // destinations ruled off from one another; a hover names each.
-  const renderDestination = (d: (typeof NAV_DESTINATIONS)[number]) => (
-    <div key={d.id} className="aug-nav-section" role="group" aria-label={d.label} data-destination={d.id}>
+  const renderDestination = (d: (typeof NAV_DESTINATIONS)[number]) => {
+    const sections=d.sections.filter(s=>collapsed||!focused||essential.has(s.id));
+    if(!sections.length)return null;
+    return <div key={d.id} className="aug-nav-section" role="group" aria-label={d.label} data-destination={d.id}>
       {d.id !== "home" && <div className="aug-nav-group" aria-hidden>{d.label}</div>}
-      {d.sections.map(s => renderItem({ id: s.id, icon: s.icon, label: s.label, blurb: s.blurb, help: s.help }))}
-    </div>
-  );
+      {sections.map(s => renderItem({ id: s.id, icon: s.icon, label: s.label, blurb: s.blurb, help: s.help }))}
+    </div>;
+  };
 
   // Seven labelled groups, then Settings pinned to the bottom. The active section is the only coloured thing in the
   // rail: a 2px accent bar on --bg-sel.
   return (
     <nav className="aug-sidebar">
       <div className="aug-nav-dests" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        {!collapsed&&<Button size="xs" variant="ghost" style={{margin:"6px 10px"}} aria-pressed={focused}
+          onClick={()=>{setFocused(!focused);try{localStorage.setItem("pramanyx.focusNav",focused?"no":"yes")}catch{/* session only */}}}>
+          {focused?"Show all tools":"Focus navigation"}</Button>}
         {NAV_DESTINATIONS.map(renderDestination)}
       </div>
       <div className="aug-nav-foot">
@@ -485,7 +487,7 @@ function Sidebar({
               a visitor must be able to see at a glance that the operational figures are
               synthetic — and "Local" was simply wrong there: the backend is a recording. */}
           <div className="aug-fs-xs aug-mono aug-nav-meta" style={{ color: "var(--t3)", padding: "0 14px 0 0", whiteSpace: "nowrap" }}>
-            {DEMO_PACK ? "v2 · Demo" : "v2 · Local"}
+            {DEMO_PACK ? "Demo" : null}
           </div>
         </div>
         {DEMO_PACK && (
@@ -1092,7 +1094,7 @@ const VALID_LAYERS = new Set<IntelLayer>([
  *  reload). One vocabulary per workspace; a `?layer=` value is honoured only on the
  *  workspace it belongs to, so a stale or foreign value is ignored, not routed to. */
 const OPS_LAYERS = new Set<OpsLayer>(["monitors", "actions", "spend", "security"]);
-const EVALS_LAYERS = new Set<EvalsLayer>(["context", "pairs", "suites", "runs", "experiments"]);
+const EVALS_LAYERS = new Set<EvalsLayer>(["context", "pairs", "suites", "runs", "experiments", "enterprise"]);
 
 const RECORD_LAYERS = new Set<RecordLayer>(["inquiries", "decisions", "missions", "claims", "corrections"]);
 
@@ -1565,6 +1567,7 @@ export default function Home() {
   const contextReady = connsLoaded && wsLoaded;
   // The rail's counts are read once the workspace is known, not first without it and again with it.
   const navCounts = useNavCounts(selectedWorkspace || undefined, wsLoaded);
+  const [membershipVersion, setMembershipVersion] = useState(0);
   const restoredConnection = useRef(false);
   useEffect(() => {
     if (!wsLoaded || !selectedWorkspace) return;
@@ -1589,7 +1592,7 @@ export default function Home() {
       })
       .finally(() => { if (current) setConnsLoaded(true); });
     return () => { current = false; };
-  }, [wsLoaded, selectedWorkspace]);
+  }, [wsLoaded, selectedWorkspace, membershipVersion]);
 
   useEffect(() => {
     if (selectedConn && typeof window !== "undefined") {
@@ -1610,7 +1613,9 @@ export default function Home() {
         const wanted = deepLinkConn.current;
         setSelectedWorkspace(wanted ? (workspaceHolding(ws, wanted, kept) ?? kept) : kept);
       })
-      .catch(err => console.error("[Pramanyx] failed to load workspaces:", err))
+      .catch(err => {
+        if (!(err instanceof SignInRequired)) toast.error(err instanceof Error ? err.message : "Could not load workspaces.");
+      })
       .finally(() => setWsLoaded(true));
   }, []);
 
@@ -2074,7 +2079,7 @@ export default function Home() {
   })();
   const chosenConn = wsConnections.find(c => c.id === selectedConn);
   const statusConn = chosenConn
-    ? { name: chosenConn.name, engine: railTab === "ontology" ? undefined : engineName(chosenConn) }
+    ? { name: chosenConn.name }
     : null;
 
   return (
@@ -2091,17 +2096,17 @@ export default function Home() {
         selectedConn={selectedConn}
         workspaces={workspaces}
         selectedWorkspace={selectedWorkspace}
-        allConnections={connections}
         onWorkspaceChange={handleWorkspaceChange}
         onCreateWorkspace={async (name) => {
           const ws = await apiCreateWorkspace(name, []);
           await reloadWorkspaces();
-          setSelectedWorkspace(ws.id);
+          handleWorkspaceChange(ws.id);
           return ws;
         }}
-        onUpdateWorkspace={async (id, connectionIds) => {
-          await apiUpdateWorkspace(id, { connection_ids: connectionIds });
+        onUpdateWorkspace={async (id, connectionIds, settings) => {
+          await apiUpdateWorkspace(id, { connection_ids: connectionIds, settings_override: settings });
           await reloadWorkspaces();
+          if (id === selectedWorkspace) setMembershipVersion(v => v + 1);
         }}
         onDeleteWorkspace={async (id) => {
           await apiDeleteWorkspace(id);
@@ -2477,7 +2482,7 @@ export default function Home() {
             {/* ── INBOX: NEEDS YOU ── */}
             {tab === "inbox" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
-                <NeedsYouPage onOpenRun={invId => { setSelectedHistoryInvId(invId); setTab("chat"); }} workspaceId={selectedWorkspace}
+                <NeedsYouPage key={selectedWorkspace} onOpenRun={invId => { setSelectedHistoryInvId(invId); setTab("chat"); }} workspaceId={selectedWorkspace}
                   initialLane={typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("lane") ?? undefined : undefined} />
               </div>
             )}
@@ -2493,7 +2498,12 @@ export default function Home() {
             {tab === "conversations" && (
               <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg-0)" }}>
                 {selectedConn ? (
-                  <ThreadsRail page connectionId={selectedConn} activeSessionId={null}
+                  <ThreadsRail key={selectedConn} page connectionId={selectedConn} activeSessionId={null}
+                    connections={wsConnections} onConnectionChange={id => {
+                      setSelectedChatSessionId(null);
+                      setSelectedHistoryInvId(null);
+                      setSelectedConn(id);
+                    }}
                     onSelect={(sid) => {
                       setSelectedHistoryInvId(null);
                       setSelectedChatSessionId(sid);

@@ -41,6 +41,11 @@ _DB_PATH = resolve_db_path("PRAMANYX_AUTOMATIONS_DB", Path("data") / "automation
 _LOCK = threading.Lock()
 
 
+def metric_lock_directory() -> Path:
+    """Workers sharing this store coordinate scheduled metric runs here."""
+    return Path(_DB_PATH).parent / ".metric-locks"
+
+
 # ── Schema ────────────────────────────────────────────────────────────────────
 
 _DDL = """

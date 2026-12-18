@@ -92,7 +92,10 @@ _ROWS: tuple[Ability, ...] = (
     Ability("get_table_health", "Checked the health of the table", "read", BOTH, which=("table", "table_name")),
     Ability("list_trusted_queries", "Read the trusted queries", "read", BOTH),
     Ability("get_investigation", "Read the deep analysis", "read", COWORKER_ONLY, about_to="Waiting on the deep analysis"),
-    Ability("get_metric", "Read the definition of the metric", "read", COWORKER_ONLY, which=("name", "metric", "metric_name")),
+    Ability("compare_metric_answers", "Compared two saved answers", "read", COWORKER_ONLY,
+            about_to="Comparing saved answers"),
+    Ability("get_metric", "Checked the approved metric", "read", COWORKER_ONLY,
+            which=("name", "metric", "metric_name"), about_to="Checking the metric"),
     Ability("get_definitions", "Read what the words mean", "read", COWORKER_ONLY, which=("term",)),
     Ability("read_learned", "Read what is already learned", "read", COWORKER_ONLY, which=("about",)),
     Ability("list_monitors", "Checked the monitors and alerts", "read", PANEL_ONLY),
@@ -134,6 +137,9 @@ _ROWS: tuple[Ability, ...] = (
     Ability("read_restatements", "Read what was restated", "read", COWORKER_ONLY),
     # ── what stays the person's ────────────────────────────────────────────────────────────────────────────────────
     Ability("search_the_web", "Searched the web", "read", COWORKER_ONLY, which=("query",)),
+    Ability("connected_sources", "Checked connected sources", "read", COWORKER_ONLY),
+    Ability("search_connected_source", "Searched a connected source", "run", COWORKER_ONLY,
+            which=("words",), about_to="Search a connected source"),
     Ability("search_my_drive", "Searched your Drive", "read", COWORKER_ONLY, which=("words",)),
     Ability("deck_of_answers", "Made a deck of answers", "read", COWORKER_ONLY, which=("title",)),
     # 2026-12-09 (audit R10): a what-if drawn as a control the person moves, over figures answers gave

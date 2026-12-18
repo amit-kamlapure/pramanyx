@@ -869,7 +869,7 @@ def _active_key(backend: str) -> str:
     org_enc = (_org_overlay().get("keys") or {}).get(backend)
     enc = org_enc or (_cfg().get("keys") or {}).get(backend)
     if enc:
-        return (decrypt_secret(enc) or "") if readable(enc) else enc
+        return (decrypt_secret(enc, inference_file=not org_enc) or "") if readable(enc, inference_file=not org_enc) else enc
     return os.getenv(_KEY_ENV.get(backend, ""), "") or ""
 
 
@@ -2964,6 +2964,15 @@ class LLMProvider:
                 "(no tool_call, no text). Message shape: %s", backend, model, shape)
         return turn
 
+    def complete_pinned(self, system: str, user: str, response_model: Type[T]) -> T:
+        """A workflow bound to this model cannot switch credentials on a failed call."""
+        if not self._model:
+            raise NoModelConfigured(self.backend, self.role)
+        self._warn_if_over_window(system, user)
+        return self._complete_on(self._client, self.backend, self._model,
+                                 system, user, response_model, 0.1,
+                                 base_url=self._base_url, role=self.role, max_retries=1)
+
     def complete(
         self,
         system: str,
@@ -4047,7 +4056,7 @@ def set_config(patch: dict) -> dict:
             if str(k).strip() == "":
                 keys.pop(b, None)  # cleared
             else:
-                keys[b] = encrypt_secret(str(k).strip())
+                keys[b] = encrypt_secret(str(k).strip(), inference_file=True)
         cfg["keys"] = keys
 
     write_config(cfg)
@@ -4144,7 +4153,7 @@ def add_provider(name: str, base_url: str, api_key: str = "", models: Any = None
     cfg["providers"] = {**dict(cfg.get("providers") or {}), pid: {"name": shown, "base_url": url}}
     key = str(api_key or "").strip()
     if key:
-        cfg["keys"] = {**dict(cfg.get("keys") or {}), pid: encrypt_secret(key)}
+        cfg["keys"] = {**dict(cfg.get("keys") or {}), pid: encrypt_secret(key, inference_file=True)}
     listed = _listed_models(models)
     if listed:
         cfg["custom_models"] = {**dict(cfg.get("custom_models") or {}), pid: listed}
@@ -4172,7 +4181,7 @@ def update_provider(pid: str, *, base_url: Any = None, api_key: Any = None, mode
     if api_key is not None and not is_masked(api_key):
         keys = dict(cfg.get("keys") or {})
         if str(api_key).strip():
-            keys[pid] = encrypt_secret(str(api_key).strip())
+            keys[pid] = encrypt_secret(str(api_key).strip(), inference_file=True)
         else:
             keys.pop(pid, None)
         cfg["keys"] = keys
