@@ -1,60 +1,14 @@
-"""The checkpoint store is the one #379 skipped — and it kept crashing the API.
+"""Every direct SQLite connection must account for the lifetime of its WAL.
 
-#379 removed the SIGBUS precondition for every store on the `connect_store` seam: one
-idle connection per store means SQLite never sees a last close, so `-wal`/`-shm` are
-never unlinked under a live mapping. `tests/unit/test_store_wal_keepalive.py` asserts
-that invariant and has passed ever since.
-
-The API went on dying anyway. Measured 2026-08-23 from `~/Library/Logs/DiagnosticReports`:
-five crashes across two days — 08-22 23:57, 08-23 00:58, 09:25, 18:21, 18:31 — all
-identical, all `EXC_BAD_ACCESS / SIGBUS · "FS pagein error: 22"`, all faulting in
-`walFindFrame`, with the fault address inside a 32 KB mapped-file region (a `-shm`).
-
-`pramanyx/agent/graph.py` says why, in its own comment: the checkpointer is "deliberately
-NOT on the connect_store seam" because LangGraph's `SqliteSaver` speaks to the connection
-directly and wrapping it is unproven. That reasoning is sound and is not what these tests
-change. What it missed is that opting out of the SEAM also opted out of the KEEPALIVE —
-and `_checkpointer()` is not memoized, so every call opened a fresh WAL connection to a
-151 MB store and dropped it on GC. Every call was a last close.
-
-The existing suite could not catch this because it tests the MECHANISM against a store
-that uses it. These test COVERAGE: that the store which opted out still holds its WAL,
-and that a future store cannot opt out silently.
-
-A real SIGBUS would take the runner down with it, so — like the sibling file — these
-assert the invariant (`-shm` is never unlinked) rather than reproducing the fault.
+The original checkpoint store bypassed connect_store and could unlink the shared
+memory file while another connection was using it. Scan the remaining stores
+even when no checkpoint libraries are installed.
 """
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
-import pytest
-
-pytest.importorskip("langgraph.checkpoint.sqlite", reason="langgraph not installed")
-
-
-def _shm_inode(db: Path):
-    try:
-        return os.stat(str(db) + "-shm").st_ino
-    except FileNotFoundError:
-        return None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# ── the coverage ratchet ────────────────────────────────────────────────────────
 
 #: Every bare `sqlite3.connect(` in `pramanyx/` must be accounted for. A store that opens
 #: its own connection is fine; a store that opens its own connection AND holds no
