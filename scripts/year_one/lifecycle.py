@@ -12,7 +12,7 @@ from urllib.parse import urljoin
 from playwright.sync_api import expect
 
 from .administration import _required, _review, _role, _tab
-from .identity import assign, onboard, slug
+from .identity import ARRIVAL, assign, onboard, slug
 
 
 EVIDENCE = {
@@ -33,7 +33,7 @@ EVIDENCE = {
     "sheet-refused": "Saved sheet link refused without CSV export",
     "request-owner": "Maker received the access request",
     "company": "Saved organization defaults",
-    "hire-home": "Viewer arrival",
+    ARRIVAL: "Viewer arrival",
     "invites": "Used invitations",
     "old-preference": "Saved preference",
     "directory": "Draft and published assignments",
@@ -57,7 +57,7 @@ CHECKS = {
         "sheet-refused", "intern-withheld", "request-owner",
     ),
     49: ("intern-editor", "revoked", "intern-search", "invites"),
-    1: ("company", "hire-home", "invites"),
+    1: ("company", ARRIVAL, "invites"),
     6: ("directory", "direct", "junior-search"),
     17: ("old-preference", "fallback", "direct"),
     27: (

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { DiscoverItem, DiscoverKind } from "@/lib/discover";
-import { catalog, useExperience, type Profile } from "@/lib/profiles";
+import { catalog, legacyAgentOpsId, useExperience, type Profile } from "@/lib/profiles";
 
 type Access = { scope?: string; canWrite?: boolean; canConnect?: boolean; canAnalyze?: boolean; profile: Profile; ready: boolean; allows: (id: string) => boolean };
 export const searchTools = catalog;
@@ -23,7 +23,7 @@ export const aliases: Record<string, string[]> = {
   "declared-actions": ["kinetic"],
   ontology: ["brain", "org", "objects", "relationships", "graph", "brain map", "promoted findings", "org intel"],
   record: ["inquiries", "decisions", "missions", "claims", "corrections", "evidence"],
-  "agentic-ops": ["agent ops", "agentic operations", "custom agents", "agent builder", "create agent", "new agent", "agents", "agent", "fleet", "automation", "automations", "action centre", "developer", "control room", "help ao"],
+  "agentic-ops": ["agent ops", "agentic operations", "custom agents", "agent builder", "create agent", "new agent", "agents", "agent", "fleet", "automation", "automations", "action centre", "developer", legacyAgentOpsId.replace("-", " "), "help ao"],
   security: ["security", "audit log", "activity"],
   settings: ["integrations", "playbook"],
 };

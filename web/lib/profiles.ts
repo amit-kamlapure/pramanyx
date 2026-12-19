@@ -19,13 +19,14 @@ export type AdminData = {
   usage: Record<string,Record<string,number>>; members: string[];
 };
 
+export const legacyAgentOpsId = "control-room";
 const aliases = new Map(Object.entries({
   recents: "conversations", chat: "conversations", coworker: "conversations", "canvas-workspace": "canvases",
   health: "intelligence", briefing: "intelligence", evidence: "record", monitors: "schedules", actions: "schedules",
   query: "builder", connections: "catalog", metrics: "semantic", graph: "ontology", intel: "intel-hub",
   hub: "intel-hub", integrations: "settings", playbook: "settings", activity: "security",
   inquiries: "record", decisions: "record", missions: "record", claims: "record", corrections: "record",
-  fleet: "agentic-ops", agents: "agentic-ops", "control-room": "agentic-ops", "action-centre": "agentic-ops",
+  fleet: "agentic-ops", agents: "agentic-ops", [legacyAgentOpsId]: "agentic-ops", "action-centre": "agentic-ops",
   developer: "agentic-ops",
 }));
 export const primarySection = (id: string) => aliases.get(id) ?? id;

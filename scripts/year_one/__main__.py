@@ -92,7 +92,7 @@ def build_info():
             ],
             cwd=root,
         ).split(b"\x00")
-        digest = hashlib.sha256()
+        sources = hashlib.sha256()
         for item in sorted(filter(None, files)):
             path = root / os.fsdecode(item)
             if (
@@ -100,9 +100,9 @@ def build_info():
                 and not path.is_symlink()
                 and path.suffix in {".py", ".ts", ".tsx", ".css", ".json"}
             ):
-                digest.update(item)
-                digest.update(hashlib.sha256(path.read_bytes()).digest())
-        info["new_sources"] = digest.hexdigest()
+                sources.update(item)
+                sources.update(hashlib.sha256(path.read_bytes()).digest())
+        info["new_sources"] = sources.hexdigest()
     except (OSError, subprocess.CalledProcessError):
         info["new_sources"] = "unknown"
     suite = hashlib.sha256()

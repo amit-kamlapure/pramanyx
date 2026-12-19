@@ -58,7 +58,7 @@ def _agent(page):
     _ops(page, "Agents")
     link = page.get_by_role("link", name=re.compile("^" + _AGENT))
     if not _available(link):
-        raise _Missing("W23 specialist missing from the agent roster.")
+        raise _Missing("W23 agent missing from the agent roster.")
     link.click()
     details = _role(page, "complementary", "Agent details")
     expect(details).to_contain_text("answers on theLook · schema thelook")
@@ -92,7 +92,7 @@ def _spend(page):
     _see(page, r"\b0\s+Model calls.*?\$0\.00\s+Cost")
 
 
-def _specialist(page):
+def _single_metric(page):
     _agent(page)
     _spend(page)
     _trace(page, _REPORT)
@@ -102,7 +102,7 @@ def _specialist(page):
     )
     panel = _assignment(page)
     _pick(page, "Assignment goal", "Report one total")
-    _click(panel, "Start investigation")
+    _click(panel, "Run metric check")
     expect(panel).to_contain_text("Assignment complete", timeout=90000)
     trace = _role(panel, "list", "Read trace")
     expect(trace.get_by_role("listitem")).to_have_count(1)
@@ -110,7 +110,7 @@ def _specialist(page):
     expect(trace).to_contain_text("1 reserved · 60")
     expect(trace).to_contain_text(re.compile(r"Approved metric read · [0-9a-f]+ · Queued → Running → Succeeded"))
     expect(panel).to_contain_text("1 / 20 reads reserved")
-    return "pass", "Local deterministic assignment used the specialist scope. One personal worker read returned 60 with no model cost or other actions."
+    return "pass", "Local deterministic assignment used the agent scope. One personal worker read returned 60 with no model cost or other actions."
 
 
 def _assignment(page):
@@ -118,8 +118,8 @@ def _assignment(page):
     page.goto(urljoin(page.url, "/"), wait_until="domcontentloaded")
     _agent(page)
     _click(_role(page, "tablist", "Agent views"), "Metric check", "tab")
-    panel = _role(page, "region", "Metric investigation")
-    expect(_role(panel, "combobox", "Investigation metric")).to_have_text("Returned items · thelook · v1")
+    panel = _role(page, "region", "Metric review")
+    expect(_role(panel, "combobox", "Metric to check")).to_have_text("Returned items · thelook · v1")
     expect(panel).to_contain_text("No model calls, writes, retries or fallback")
     return panel
 
@@ -138,28 +138,28 @@ def _team(page):
         r"At least one source has no approved measures in scope\. No figures were combined\.",
     )
     _open_workers(page)
-    page.get_by_text("Specialist team", exact=True).click()
-    panel = _role(page, "region", "Metric investigation")
-    expect(_role(panel, "combobox", "Investigation metric")).to_have_text("Returned items · thelook · v1")
+    page.get_by_text("Metric review team", exact=True).click()
+    panel = _role(page, "region", "Metric review")
+    expect(_role(panel, "combobox", "Metric to check")).to_have_text("Returned items · thelook · v1")
     _pick(page, "Assignment goal", "Compare total and movement")
     _pick(page, "User delegation", "No reads")
-    _click(panel, "Start investigation")
+    _click(panel, "Run metric check")
     expect(panel).to_contain_text("Read refused · metric outside your delegation")
     expect(panel).to_contain_text("0 / 20 reads reserved")
     trace = _role(panel, "list", "Read trace")
     expect(trace.get_by_role("listitem")).to_have_count(0)
     _pick(page, "User delegation", "Read Returned items only")
-    _click(panel, "Start investigation")
+    _click(panel, "Run metric check")
     panel.scroll_into_view_if_needed()
     expect(panel).to_contain_text("Reviewer blocked synthesis · different measures", timeout=150000)
     expect(trace.get_by_role("listitem")).to_have_count(2)
-    expect(trace).to_contain_text("Snapshot specialist · total · 60")
-    expect(trace).to_contain_text("Verification specialist · movement · unchanged")
+    expect(trace).to_contain_text("Snapshot reader · total · 60")
+    expect(trace).to_contain_text("Verifier · movement · unchanged")
     expect(trace).to_contain_text("2 reserved · 60 · 60")
     expect(panel).to_contain_text("3 / 20 reads reserved")
     expect(panel).not_to_contain_text("Reviewer confirmed")
     panel.scroll_into_view_if_needed()
-    return "pass", "Two local specialist roles used personal worker reads. Browser reviewer blocked unlike measures. No-read delegation refused before dispatch. Signed RBAC untested."
+    return "pass", "Two local agent roles used personal worker reads. Browser reviewer blocked unlike measures. No-read delegation refused before dispatch. Signed RBAC untested."
 
 
 def _interrupted(page):
@@ -317,7 +317,7 @@ def _quality(page):
     ):
         return (
             "partial",
-            "Checked specialist freshness. Cannot guarantee a single local, unbilled check.",
+            "Checked agent freshness. Cannot guarantee a single local, unbilled check.",
         )
     _click(page, "Run evaluation")
     _see(page, r"0/1 passing.*1 blocked by model setup", timeout=30000)
@@ -368,7 +368,7 @@ def _budget(page):
     _role(panel, "spinbutton", "Monthly read cap").fill("4")
     _click(panel, "Apply private cap")
     expect(panel).to_contain_text("0 / 4 reads reserved")
-    _click(panel, "Start investigation")
+    _click(panel, "Run metric check")
     message = "Monthly cap reached. Wait for the next UTC month or explicitly raise the private cap."
     expect(panel).to_contain_text(message, timeout=150000)
     expect(panel).to_contain_text("4 / 4 reads reserved")
@@ -379,7 +379,7 @@ def _budget(page):
     _agent(page)
     _click(_role(page, "tablist", "Agent views"), "Metric check", "tab")
     expect(panel).to_contain_text("4 / 4 reads reserved")
-    _click(panel, "Start investigation")
+    _click(panel, "Run metric check")
     expect(panel).to_contain_text(message)
     expect(panel.get_by_role("listitem")).to_have_count(0)
     expect(panel).to_contain_text("4 / 4 reads reserved")
@@ -508,7 +508,7 @@ def _worker(page):
 
 
 _CHECKS = {
-    23: _specialist,
+    23: _single_metric,
     29: _team,
     30: _interrupted,
     32: _automation,

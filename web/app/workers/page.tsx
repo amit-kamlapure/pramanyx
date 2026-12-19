@@ -258,7 +258,7 @@ function Queue({ connection, busy, setBusy, onExpired }: {
         </>}
       </section>
       {board.local_workers != null && !board.shared && board.unit_micros === 0 &&
-        <details><summary>Specialist team</summary>
+        <details><summary>Metric review team</summary>
           <MetricInvestigation connection={connection} />
         </details>}
       <LoadValidation board={board} validation={validation} busy={busy} select={id => {

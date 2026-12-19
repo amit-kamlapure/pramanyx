@@ -1130,7 +1130,7 @@ async def _continuous_exploration_loop() -> None:
             logger.warning("Continuous exploration tick error: %s", exc)
 
 
-def _schedulers_disabled() -> bool:
+def schedulers_disabled() -> bool:
     """Whether in-process clocks are switched off for this process.
 
     Read PER CALL rather than captured at import, so a test process that sets it in
@@ -1138,6 +1138,10 @@ def _schedulers_disabled() -> bool:
     """
     return (os.environ.get("PRAMANYX_DISABLE_SCHEDULERS") or "").strip().lower() not in (
         "", "0", "false", "no")
+
+
+# Compatibility for callers of the original lifecycle helper.
+_schedulers_disabled = schedulers_disabled
 
 
 def _stop_schedulers() -> None:

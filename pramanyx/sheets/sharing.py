@@ -91,13 +91,25 @@ def level_of(sheet: Sheet, person: str) -> Access:
     return Access(best, why)
 
 
+def _request_access(sheet: Sheet) -> str:
+    owner = sheet.owner
+    name = person_name(owner)
+    if owner == sheet.created_by:
+        return f"{name} made it; ask them to share it with you."
+    return f"Ask {name}, its owner, to share it with you."
+
+
 def refusal(sheet: Sheet, got: Access, need: str) -> str:
     """Why ``need`` is not held, naming who decides."""
-    maker = person_name(sheet.owner)
     if not got.level:
-        return f'"{sheet.name}" was not shared with you. Ask {maker}, its owner, to share it with you.'
+        return f'"{sheet.name}" was not shared with you. {_request_access(sheet)}'
+    owner = sheet.owner
+    maker = person_name(owner)
     if need == OWN:
-        return f'Only {maker}, the owner of "{sheet.name}", can change who it is shared with or remove it.'
+        relation = "who made" if owner == sheet.created_by else "the owner of"
+        return f'Only {maker}, {relation} "{sheet.name}", can change who it is shared with or remove it.'
+    if owner != sheet.created_by:
+        return f'You can read "{sheet.name}" but not change it. Ask {maker} for edit access.'
     return f'You can read "{sheet.name}" but not change it: {maker} shared it with you to read.'
 
 
@@ -142,7 +154,7 @@ def refusal_for_statement(sql: str, person: str = "", org_id: str = "") -> str:
     sheet = hit[0]
     more = f" (and {len(hit) - 1} more not shared with you)" if len(hit) > 1 else ""
     return (f'The sheet "{sheet.name}"{more} was not shared with you, so this was not run. '
-            f"Ask {person_name(sheet.owner)}, its owner, to share it with you.")
+            f"{_request_access(sheet)}")
 
 
 def without_samples(schema: str, org_id: str = "") -> str:

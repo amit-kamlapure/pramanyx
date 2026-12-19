@@ -74,7 +74,7 @@ def _what(kind: str) -> str:
     return "Data Canvas" if kind == "canvas" else "sheet"
 
 
-def _pending() -> list:
+def pending_requests() -> list:
     from pramanyx.actions.inbox import list_proposals
     return [p for p in list_proposals(status="pending", kind=KIND, limit=1000) if not p.expired]
 
@@ -102,7 +102,7 @@ def ask(kind: str, thing_id: str, *, asker: str, reason: str = "", admin: bool =
         raise Refused("an ask for access is a person's own, and nobody is signed in")
     if _level(kind, thing_id, asker, admin=admin):
         raise Refused(f'you can already open "{t["name"]}"')
-    for p in _pending():
+    for p in pending_requests():
         prm = p.params or {}
         if prm.get("thing") == kind and prm.get("id") == thing_id and _id(prm.get("asker", "")) == _id(asker):
             return {**view(p), "already": True}
@@ -127,7 +127,7 @@ def may_answer(p, person: str, *, admin: bool) -> bool:
 
 def addressed_to(person: str, *, admin: bool) -> list:
     """The asks that wait on ``person``, newest first."""
-    return [p for p in _pending() if may_answer(p, person, admin=admin)]
+    return [p for p in pending_requests() if may_answer(p, person, admin=admin)]
 
 
 def asked_by(person: str, *, days: int = ANSWERED_DAYS) -> list:
@@ -222,7 +222,7 @@ def rows_for(person: str, *, admin: bool) -> list[dict]:
 
 def is_pending_from(person: str, kind: str, thing_id: str) -> Optional[dict]:
     """The ask ``person`` already made for this thing, if one waits — so a list can say "Asked" instead of offering it."""
-    for p in _pending():
+    for p in pending_requests():
         prm = p.params or {}
         if prm.get("thing") == kind and prm.get("id") == thing_id and _id(prm.get("asker", "")) == _id(person):
             return view(p)

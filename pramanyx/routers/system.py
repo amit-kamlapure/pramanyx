@@ -276,8 +276,8 @@ def get_dev_stats():
     """Return in-process stats counters."""
     from pramanyx.stats import stats
     from importlib.metadata import PackageNotFoundError, version
-    from pramanyx.api import _schedulers_disabled
-    from pramanyx.routers.query import _QueryRunRequest
+    from pramanyx.api import schedulers_disabled
+    from pramanyx.routers.query import DEFAULT_QUERY_LIMIT
 
     try:
         release = version("pramanyx")
@@ -287,8 +287,8 @@ def get_dev_stats():
         **stats.snapshot(),
         "installation": {
             "package": release,
-            "query_default": _QueryRunRequest.model_fields["limit"].default,
-            "clocks_disabled": _schedulers_disabled(),
+            "query_default": DEFAULT_QUERY_LIMIT,
+            "clocks_disabled": schedulers_disabled(),
         },
     }
 

@@ -138,7 +138,7 @@ def _organization(page):
             ("Date format", "YYYY-MM-DD"),
         ]:
             expect(_role(page, key, "combobox")).to_have_text(value)
-    return "Harbour Retail retained USD, Mumbai, Kolkata time, ISO dates and April start. No invitations or new-hire session."
+    return "Harbour Retail retained USD, Mumbai, Kolkata time, ISO dates and April start. No invitations or onboarding session."
 
 
 def _layouts(page):

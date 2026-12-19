@@ -58,18 +58,18 @@ function Register({ connection }: { connection: string }) {
     <Input type="search" aria-label="Find app records" placeholder="Find an active or archived app" value={query}
       onChange={e => { setQuery(e.target.value); setSelected(""); }} />
     {!matches.length && <p>No matching records</p>}
-    {matches.map(app => <article key={app.cockpit_id} aria-label={app.title} className="grid gap-3 rounded border p-4">
+    {matches.map(({ cockpit_id: id, ...app }) => <article key={id} aria-label={app.title} className="grid gap-3 rounded border p-4">
       <div className="flex flex-wrap gap-3 items-center">
         <h2 className="font-semibold flex-1">{app.title}</h2>
         <span>{app.retired ? "Archived" : "Active"} · v{app.version}</span>
-        {app.retired ? <Button variant="secondary" aria-expanded={selected === app.cockpit_id}
-          onClick={() => setSelected(selected === app.cockpit_id ? "" : app.cockpit_id)}>View history</Button> :
+        {app.retired ? <Button variant="secondary" aria-expanded={selected === id}
+          onClick={() => setSelected(selected === id ? "" : id)}>View history</Button> :
           <>
-            <a className="underline" href={link(app.cockpit_id)}>Open app</a>
-            {!!app.published_to?.length && <a className="underline" href={link("shared:" + data.person + "/" + app.cockpit_id)}>Published link</a>}
+            <a className="underline" href={link(id)}>Open app</a>
+            {!!app.published_to?.length && <a className="underline" href={link("shared:" + data.person + "/" + id)}>Published link</a>}
           </>}
       </div>
-      {app.retired && selected === app.cockpit_id && <RecordHistory connection={connection} id={app.cockpit_id} />}
+      {app.retired && selected === id && <RecordHistory connection={connection} id={id} />}
     </article>)}
   </>;
 }

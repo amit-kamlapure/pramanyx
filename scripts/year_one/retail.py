@@ -152,11 +152,11 @@ def recovery(p):
     if receipts != [staged, staged] or min(stores, tables, rows) < 1:
         raise AssertionError("Missing staged data")
     text(root, "Recovery audit").click()
-    digests = root.get_by_text(re.compile(r"Manifest SHA-256 · [a-f0-9]{64}")).filter(
+    fingerprints = root.get_by_text(re.compile(r"Manifest SHA-256 · [a-f0-9]{64}")).filter(
         visible=True
     )
-    expect(digests.nth(1)).to_be_visible()
-    if digests.first.inner_text() != digests.nth(1).inner_text():
+    expect(fingerprints.nth(1)).to_be_visible()
+    if fingerprints.first.inner_text() != fingerprints.nth(1).inner_text():
         raise AssertionError("Verify and restore targeted different manifests")
     status.scroll_into_view_if_needed()
     return (

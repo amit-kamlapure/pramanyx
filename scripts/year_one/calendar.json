@@ -10,7 +10,7 @@
     "role": "Owner",
     "event": "First morning in an empty installation",
     "task": "Set company scope, locale, fiscal calendar and currency. Invite the first users.",
-    "acceptance": "An untrained hire finds the correct starting point safely.",
+    "acceptance": "An untrained new employee finds the correct starting point safely.",
     "priority": "P0"
   },
   "W02": {
@@ -43,7 +43,7 @@
   },
   "W06": {
     "role": "Profile admin",
-    "event": "Hire a second sales team",
+    "event": "Onboard a second sales team",
     "task": "Use starter, blank, duplicate and described profiles. Publish one, keep another as draft.",
     "acceptance": "Only intended users change. Required tools remain.",
     "priority": "P0"
@@ -281,7 +281,7 @@
   },
   "W40": {
     "role": "Intern",
-    "event": "Second hiring wave",
+    "event": "Second onboarding wave",
     "task": "Repeat the week-five task against a crowded catalog.",
     "acceptance": "Compare time and first-try success to original cohort.",
     "priority": "P1"

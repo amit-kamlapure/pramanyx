@@ -25,8 +25,11 @@ ROLES = {
 }
 
 
-def slug(persona):
-    return persona.lower().replace(" ", "-")
+ARRIVAL = "hire-home"
+
+
+def slug(role):
+    return role.lower().replace(" ", "-")
 
 
 def restricted(page, capture):
@@ -170,20 +173,20 @@ def onboard(owner, login, capture):
         expect(row).to_contain_text("open")
         link = _role(card, "Invite link", "textbox").input_value()
         assert link.startswith("http://127.0.0.1:3211/?invite=")
-        hire = login(name)
-        hire.goto(link, wait_until="domcontentloaded")
-        expect(hire.get_by_text("You joined as " + role, exact=True)).to_be_visible(timeout=15000)
-        expect(hire).not_to_have_url(re.compile("invite="))
-        hire.reload()
-        expect(_role(hire, "Needs you", "region")).to_be_visible(timeout=15000)
-        expect(hire.get_by_role("link", name=re.compile("^Inbox"))).to_be_visible()
+        newcomer = login(name)
+        newcomer.goto(link, wait_until="domcontentloaded")
+        expect(newcomer.get_by_text("You joined as " + role, exact=True)).to_be_visible(timeout=15000)
+        expect(newcomer).not_to_have_url(re.compile("invite="))
+        newcomer.reload()
+        expect(_role(newcomer, "Needs you", "region")).to_be_visible(timeout=15000)
+        expect(newcomer.get_by_role("link", name=re.compile("^Inbox"))).to_be_visible()
         if name == "Intern":
-            expect(_role(hire, "SQL Editor", "link")).to_have_count(0)
-            capture(hire, "hire-home.png")
-        _role(hire, "Settings", "link").click()
-        _tab(hire, "Access")
-        expect(hire.get_by_test_id("fig-you")).to_contain_text(role)
-        expect(_role(hire, "Assign a role")).to_have_count(0)
+            expect(_role(newcomer, "SQL Editor", "link")).to_have_count(0)
+            capture(newcomer, ARRIVAL + ".png")
+        _role(newcomer, "Settings", "link").click()
+        _tab(newcomer, "Access")
+        expect(newcomer.get_by_test_id("fig-you")).to_contain_text(role)
+        expect(_role(newcomer, "Assign a role")).to_have_count(0)
         owner.reload()
         expect(row).to_contain_text(re.compile("used by (user:)?" + re.escape(email)), timeout=15000)
         expect(_role(row, "Withdraw")).to_have_count(0)

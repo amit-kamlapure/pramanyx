@@ -69,7 +69,7 @@ def work(person):
     from pramanyx.automations.store import list_automations
     from pramanyx.automations.versions import automation_key
     from pramanyx.kernel.ledger import Ledger
-    from pramanyx.record.access_requests import _pending, may_answer, view
+    from pramanyx.record.access_requests import may_answer, pending_requests, view
     from pramanyx.sheets.model import list_sheets
 
     principal = "user:" + person
@@ -82,7 +82,7 @@ def work(person):
         if v and v.get("org_id") == current_org_id() and automation_owner(a) == principal:
             items.append(dict(kind="Automation", id=a.id, name=a.name,
                               state="Enabled" if a.enabled else "Disabled"))
-    for p in _pending():
+    for p in pending_requests():
         if may_answer(p, principal, admin=False):
             info = view(p)
             items.append(dict(kind="Access approval", id=p.id,

@@ -1064,7 +1064,7 @@ function resolveDeepLinkTab(t: NavTab): ResolvedTab {
 // Org and the Brain map were pages until 2026-11-25; both are parts of the Atlas's Overview now (the Atlas plan §7,
 // decision 1), so their links — as a tab or as an Intelligence layer — open the Ontology, which opens on the Atlas.
 const LINK_ALIASES: Record<string, string> = { cockpit: "dashboards", "org-intel": "ontology", brain: "ontology", org: "ontology" };
-/** A layer's address in a retired word that still opens (audit R11): the Actions layer was `?layer=kinetic`. */
+/** Keep old Actions deep links working. */
 const LAYER_ALIASES: Record<string, string> = { kinetic: "actions" };
 
 function tabFromUrl(): NavTab | null {
@@ -1802,7 +1802,7 @@ export default function Home() {
    *  question about an AGENT turned up in the history of an unrelated CANVAS.
    *  Talking to an agent is not canvas work; this door says so by clearing it. */
   const goToAgentChat = (agentId: string, connectionId?: string) => {
-    // Never substitute the active source for a specialist's unavailable binding.
+    // Never substitute the active source for an agent’s unavailable binding.
     if (connectionId && !wsConnections.some(c => c.id === connectionId)) {
       toast.error("This agent’s connection is unavailable in this workspace.");
       return;

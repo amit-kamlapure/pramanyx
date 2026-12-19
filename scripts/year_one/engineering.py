@@ -57,7 +57,7 @@ def _pick(page, label, choice):
 
 @contextmanager
 def _tab(page):
-    # A browser.new_page() persona cannot create sibling pages programmatically.
+    # A browser.new_page() session cannot create sibling pages programmatically.
     # Open a real rail link in a second tab, retaining the operator and workspace.
     link = page.get_by_role("navigation").get_by_role(
         "link", name=re.compile(r"^Catalog\b")

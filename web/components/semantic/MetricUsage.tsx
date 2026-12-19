@@ -27,8 +27,8 @@ async function inspect(conn: string, name: string) {
   const apps = [];
   for (const d of list.cockpits) {
     if (d.retired || d.kind === "custom_app") continue;
-    const { cockpit } = await getDashboard(conn, d.cockpit_id);
-    if (ledgers(cockpit.spec as Spec, name).length) apps.push({ ...d, version: cockpit.version });
+    const { cockpit: dashboard } = await getDashboard(conn, d.cockpit_id);
+    if (ledgers(dashboard.spec as Spec, name).length) apps.push({ ...d, version: dashboard.version });
   }
   // A name alone cannot disambiguate definitions on multiple datasets.
   const approved = metrics.filter(m => m.connection === conn && m.status === "approved");
@@ -74,9 +74,9 @@ export function MetricUsage({ metric }: { metric: Metric }) {
   }
 
   async function repair(id: string, version: number) {
-    const { cockpit } = await getDashboard(conn, id);
-    if (cockpit.version !== version || cockpit.published_version) throw new Error("Dashboard changed or published. Review it first.");
-    const spec = cockpit.spec as Spec;
+    const { cockpit: dashboard } = await getDashboard(conn, id);
+    if (dashboard.version !== version || dashboard.published_version) throw new Error("Dashboard changed or published. Review it first.");
+    const spec = dashboard.spec as Spec;
     for (const { props } of ledgers(spec, reference)) {
       for (const key of ["metrics", "pinned"] as const) {
         if (props[key]) props[key] = [...new Set(props[key].map(n => n === reference ? target : n))];

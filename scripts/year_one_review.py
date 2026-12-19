@@ -34,7 +34,7 @@ SUPPORT = {
 }
 
 
-def digest(path):
+def file_hash(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -89,7 +89,7 @@ def main():
         if (
             not path.is_file()
             or path.is_symlink()
-            or (checksum and digest(path) != checksum)
+            or (checksum and file_hash(path) != checksum)
         ):
             raise ValueError("Missing or changed evidence " + str(path))
         files.append((path, folder + "/" + filename))
@@ -171,15 +171,15 @@ def main():
     ]:
         include("identity", item + ".png")
     roles = []
-    for persona, grant in ROLES.items():
-        name = slug(persona)
+    for role, grant in ROLES.items():
+        name = slug(role)
         include("identity", "identity-" + name + ".png")
         link = ""
         if name != "owner":
             include("identity", "permissions-" + name + ".png")
             link = f'<a href="identity/permissions-{name}.png">Profile</a>'
         roles.append(
-            f'<tr><th><a href="identity/identity-{name}.png">{persona}</a></th><td>{grant}</td><td>{link}</td></tr>'
+            f'<tr><th><a href="identity/identity-{name}.png">{role}</a></th><td>{grant}</td><td>{link}</td></tr>'
         )
     out.mkdir(parents=True, exist_ok=False)
     for path, target in files:
@@ -316,7 +316,7 @@ summary{{cursor:pointer;font-weight:600}}details{{overflow:auto}}nav+details{{ma
     }</nav><details><summary>Weekly controls</summary><table><tr><th>Week</th><th>Rows</th><th>Copies</th><th>Late</th><th>Refunds</th><th>Net</th></tr>{
         "".join(lines)
     }</table></details></section>
-<section><h2>15 signed personas</h2><p>Disposable local identities across two directories. The calendar used one local operator in separate browser contexts.</p>
+<section><h2>15 signed users</h2><p>Disposable local identities across two directories. The calendar used one local operator in separate browser contexts.</p>
 <nav><a href="identity/intern-search.png">Intern search</a><a href="identity/intern-signout.png">Sign-out</a><a href="identity/second-org.png">Second directory</a></nav>
 <details><summary>Role evidence</summary><table>{
         "".join(roles)
@@ -343,7 +343,7 @@ summary{{cursor:pointer;font-weight:600}}details{{overflow:auto}}nav+details{{ma
 <a href="calendar/W52.png">Coworker</a><a href="calendar/D365.png">Decision history</a></nav></section><section><h2>Scope</h2><p>Local retail simulation with frozen samples, synthetic ledger entries, a loopback identity provider and browser-only channel and budget controls. Production traffic, paid model billing, external deliveries and cloud recovery require separate acceptance.</p></section></html>"""
     (out / "index.html").write_text(page, encoding="utf8")
     manifest = "".join(
-        f"{digest(path)}  {path.relative_to(out)}\n"
+        f"{file_hash(path)}  {path.relative_to(out)}\n"
         for path in sorted(out.rglob("*"))
         if path.is_file()
     )

@@ -38,7 +38,7 @@ function review(findings: Finding[]) {
   return "Reviewer confirmed " + a.measure + " · " + a.result;
 }
 
-// A bounded, deterministic assignment. A specialist has no arbitrary SQL,
+// A bounded, deterministic assignment. A agent has no arbitrary SQL,
 // model, grant or delivery tools. Reads run under the initiating operator
 // through the same approved-plan and execution-time checks as Workers.
 export function MetricInvestigation({ connection, agent }: { connection: string; agent?: UserAgent }) {
@@ -127,12 +127,12 @@ export function MetricInvestigation({ connection, agent }: { connection: string;
     }
     try {
       if (team) {
-        await read("Snapshot specialist", 1);
-        await read("Verification specialist", goal === "movement" ? 2 : 1, goal === "movement");
+        await read("Snapshot reader", 1);
+        await read("Verifier", goal === "movement" ? 2 : 1, goal === "movement");
         setStatus(review(results));
       } else if (goal === "watch") {
         for (let i = 1; i <= 4; i++) await read("Observation " + i, 2, true);
-        setStatus("Investigation complete");
+        setStatus("Metric check complete");
       } else {
         await read(agent.name, 1);
         setStatus("Assignment complete");
@@ -143,11 +143,11 @@ export function MetricInvestigation({ connection, agent }: { connection: string;
     } finally { setBusy(false); }
   }
 
-  return <section className="grid gap-3 max-w-3xl" aria-label="Metric investigation">
+  return <section className="grid gap-3 max-w-3xl" aria-label="Metric review">
     <h2 className="text-lg font-semibold">{team ? "Independent review" : "Bounded assignment"}</h2>
     <p>{team ? "Browser review with two deterministic roles." : "Deterministic check under your agent’s metric scope."} Personal worker runs · One approved metric · No model calls, writes, retries or fallback. Warehouse charges may apply.</p>
     <fieldset disabled={busy} className="grid gap-3">
-      <SelectField aria-label="Investigation metric" value={choice} onChange={e => { choose(e.target.value); setPermission("none"); }}>
+      <SelectField aria-label="Metric to check" value={choice} onChange={e => { choose(e.target.value); setPermission("none"); }}>
         {plans.map(p => <option key={p.id} value={p.id}>{p.label} · {p.dataset} · v{p.version}</option>)}
       </SelectField>
       {team && <SelectField aria-label="User delegation" value={permission} onChange={e => setPermission(e.target.value)}>
@@ -170,7 +170,7 @@ export function MetricInvestigation({ connection, agent }: { connection: string;
             setBudget(saved);
           }).catch(e => setError(e.message))}>Apply private cap</Button>
         <Button disabled={!plan || !budget || +limit !== budget.limit || agent?.enabled === false}
-          onClick={() => void run()}>Start investigation</Button>
+          onClick={() => void run()}>Run metric check</Button>
       </div>
     </fieldset>
     {budget && <p>Private to this browser · {month()} UTC · {budget.used} / {budget.limit} reads reserved · Includes uncertain submissions</p>}

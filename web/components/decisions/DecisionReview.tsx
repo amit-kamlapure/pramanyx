@@ -13,9 +13,9 @@ async function reference(d: DecisionDetail) {
     d.recorded_at, d.decided_by, d.decided_at, d.relied_on, d.dissent, d.expectation_claim,
     d.extra.approvals, d.extra.amendments, d.outcome_record, d.reopened_by, d.superseded_by];
   const bytes = new TextEncoder().encode(JSON.stringify(values));
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hashBytes = await crypto.subtle.digest("SHA-256", bytes);
   return { format: "decision-reference-v1", id: d.id, version: d.version,
-    fingerprint: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("") };
+    fingerprint: Array.from(new Uint8Array(hashBytes), b => b.toString(16).padStart(2, "0")).join("") };
 }
 
 export function DecisionReview({ decision: d, source, band }: {
