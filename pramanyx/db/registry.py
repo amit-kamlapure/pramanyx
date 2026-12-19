@@ -487,6 +487,24 @@ def get_dsn(conn_id: str) -> tuple[str, str]:
     return row["conn_type"], dsn
 
 
+def rotate_postgres_password(conn_id: str, prior: str, replacement: str, contact: str) -> bool:
+    """Publish a tested credential and operational contact together, fencing stale tests."""
+    with _db() as conn:
+        row = conn.execute(
+            "SELECT dsn_enc, meta FROM connections WHERE id=? AND org_id=? AND conn_type='postgres'",
+            [conn_id, current_org_id()],
+        ).fetchone()
+        if not row or _decrypt(row["dsn_enc"]) != prior:
+            return False
+        meta = json.loads(row["meta"] or "{}")
+        meta["source_owner"] = contact
+        changed = conn.execute(
+            "UPDATE connections SET dsn_enc=?, meta=? WHERE id=? AND org_id=? AND dsn_enc=? AND meta=?",
+            [_encrypt(replacement), json.dumps(meta), conn_id, current_org_id(), row["dsn_enc"], row["meta"]],
+        )
+        return changed.rowcount == 1
+
+
 def delete_connection(conn_id: str) -> bool:
     """Delete a connection, or *hide* a builtin (which is restorable). Returns True
     when the row was genuinely removed — the caller's signal that the connection's

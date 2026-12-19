@@ -1,11 +1,12 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { SchemaImpact } from "./SchemaImpact";
 import { Progress } from "@radix-ui/themes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getApiBase } from "@/lib/config";
-import { formatCount, formatTimestamp } from "@/lib/format";
+import { formatCount, formatTimestampWithOffset as pipelineTime } from "@/lib/format";
 
 const modes = { append: "Append only", snapshot: "Snapshot CDC", log: "Change log CDC", sqlserver: "SQL Server native CDC" };
 type Mode = keyof typeof modes;
@@ -76,7 +77,8 @@ function Pick({ label, value, choices, change, disabled }: {
   </div>;
 }
 
-function Setup({ sources, save, busy, engine }: {
+function Setup({ sources, save, busy, engine, conn }: {
+  conn: string;
   sources: Source[]; save: (body: object) => void; busy: boolean; engine?: string;
 }) {
   const native = engine === "mssql";
@@ -84,7 +86,8 @@ function Setup({ sources, save, busy, engine }: {
   const [table, setTable] = useState("");
   const [key, setKey] = useState("");
   const [measure, setMeasure] = useState("");
-  const [mode, setMode] = useState<Mode>(native ? "sqlserver" : "append");
+  const files = engine === "local_upload";
+  const [mode, setMode] = useState<Mode>(native ? "sqlserver" : files ? "snapshot" : "append");
   const [format, setFormat] = useState(() => suggestedFormat(sources[0]?.catalog));
   const [entity, setEntity] = useState("");
   const [operation, setOperation] = useState("");
@@ -104,8 +107,8 @@ function Setup({ sources, save, busy, engine }: {
     <h2 className="text-lg font-semibold">New pipeline</h2>
     <div className="grid gap-2">
       <span>Ingestion mode</span>
-      <SelectField aria-label="Ingestion mode" disabled={busy} value={mode} onChange={e => setMode(e.target.value as Mode)}>
-        {Object.entries(modes).filter(([id]) => native === (id === "sqlserver")).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+      <SelectField aria-label="Ingestion mode" disabled={busy || files} value={mode} onChange={e => setMode(e.target.value as Mode)}>
+        {Object.entries(modes).filter(([id]) => files ? id === "snapshot" : native === (id === "sqlserver")).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
       </SelectField>
       <p style={muted}>{native
         ? "Read retained changes from " + source.capture + " in commit order. Keys unchanged since the retention window began are absent. Checkpoints advance only across complete transactions."
@@ -133,6 +136,7 @@ function Setup({ sources, save, busy, engine }: {
       {log && op && <Pick label="Operation" disabled={busy} value={op} choices={source.operations} change={setOperation} />}
       {amount && <Pick label="Value to sum" disabled={busy} value={amount} choices={values} change={setMeasure} />}
     </div>
+    {files && <SchemaImpact key={source.table} conn={conn} table={source.table} />}
     {!eligible && <p role="alert">Choose a log with two integer keys, a separate numeric value and a text or boolean operation.</p>}
     <div><Button disabled={busy || !name.trim() || !eligible || (engine === "trino" && !format)} onClick={() => save({
       name: name.trim(), table: source.table, key: cursor, measure: amount, mode,
@@ -158,7 +162,11 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
   const [retries, setRetries] = useState("2");
   const [pollError, setPollError] = useState("");
   const [limit, setLimit] = useState("");
+  const [draft, setDraft] = useState<{
+    id: string; size: string; limit: string; minutes: string; seconds: string; stream: boolean; retries: string;
+  }>();
   const [error, setError] = useState("");
+  const [delivery, setDelivery] = useState("");
   const [running, setRunning] = useState(false);
   const [preview, setPreview] = useState<{ revision: number; rows: string[][] }>();
   const [values, setValues] = useState<{ revision: number; rows: string[][] }>();
@@ -166,6 +174,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
   const mounted = useRef(false);
 
   function show(p: Detail) {
+    setDelivery("");
     setCurrent(p);
     setOlder(undefined);
     setPollError("");
@@ -181,6 +190,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
   }
 
   function deny(message: string) {
+    setDraft(undefined);
     setCurrent(undefined);
     setSources(undefined);
     setList([]);
@@ -200,8 +210,17 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
     finally { if (mounted.current) setBusy(false); }
   }
 
-  async function open(id: string) {
-    if (id) show(await request<Detail>(url + "/" + id));
+  async function open(id: string, refresh = false) {
+    if (!refresh) setDraft(undefined);
+    if (id) {
+      const next = await request<Detail>(url + "/" + id);
+      // Keep local inputs separate from the new checkpoint. Never replay a stale run.
+      if (refresh && current?.id === id && !current.automation.enabled &&
+          (current.revision !== next.revision || current.automation.generation !== next.automation.generation)) {
+        setDraft({ id, size, limit, minutes, seconds, stream, retries });
+      }
+      show(next);
+    }
     else {
       const options = await request<Source[]>(url + "/sources");
       setCurrent(undefined);
@@ -317,6 +336,11 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
     ) }));
   }
   const retrying = active && auto?.error && auto.tries && auto.due;
+  // A successful idle poll advances the clock without writing a batch receipt.
+  // Compare with the latest receipt even while the user browses older attempts.
+  const latest = current?.history[0];
+  const idleCheck = current?.status === "Caught up" && !auto?.error && auto?.checked && latest
+    && Date.parse(auto.checked) > Date.parse(latest.updated);
 
   return <>
     <div className="flex items-end gap-3 flex-wrap">
@@ -331,13 +355,13 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
       <Button variant="ghost" disabled={busy} onClick={() => void work(async () => {
         const all = await request<Pipeline[]>(url);
         setList(all);
-        await open(current?.id ?? all[0]?.id ?? "");
+        await open(current?.id ?? all[0]?.id ?? "", true);
       })}>Refresh</Button>
       {busy && <span role="status">{running ? "Processing batch…" : "Loading…"}</span>}
     </div>
     {error && <p role="alert">{error}</p>}
     {active && pollError && <p role="alert">{pollError}</p>}
-    {sources && <Setup sources={sources} engine={engine} busy={busy} save={body => void work(async () => {
+    {sources && <Setup conn={conn} sources={sources} engine={engine} busy={busy} save={body => void work(async () => {
       const created = await request<Pipeline & { automation: Automation }>(url, body);
       setList([created, ...list]);
       show({ ...created, history: [] });
@@ -376,16 +400,32 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
           <strong>{active ? (stream ? "Streaming" : "Automation on") : auto.generation ? "Automation paused" : "Manual"}</strong>
           {!auto.available && <span>Scheduler offline. Automatic processing needs a running server clock.</span>}
           {active && auto.available && <span style={muted}>{retrying
-            ? `Retry ${auto.tries} of ${auto.retries} at ${formatTimestamp(retrying * 1000)} · ${auto.error}`
+            ? `Retry ${auto.tries} of ${auto.retries} at ${pipelineTime(retrying * 1000)} · ${auto.error}`
             : auto.tries
             ? (auto.tries > 1 ? "Retrying from checkpoint" : "Reading batch")
             : current.status === "Caught up" && auto.due
-              ? "Next check at " + formatTimestamp(auto.due * 1000)
+              ? <time dateTime={new Date(auto.due * 1000).toISOString()}>Next check at {pipelineTime(auto.due * 1000)}</time>
               : "Next batch queued"}</span>}
-          {auto.checked && <span style={muted}>Last check · {formatTimestamp(auto.checked)}</span>}
+          {auto.checked && <span style={muted}>
+            <time dateTime={auto.checked}>Last check · {pipelineTime(auto.checked)}</time>
+            {idleCheck && (changes ? " · No changes" : " · No new rows")}
+          </span>}
           {active && <Button variant="secondary" disabled={busy} onClick={() => automate("pause")}>Pause automation</Button>}
         </div>
         {auto.error && auto.error !== current.error && <p role="alert">{auto.error}</p>}
+        {draft?.id === current.id && <div className="flex flex-wrap items-center gap-2">
+          <span style={muted}>Pipeline changed. Your previous inputs are available in this tab.</span>
+          <Button variant="secondary" disabled={busy || active} onClick={() => {
+            setSize(draft.size);
+            setLimit(draft.limit);
+            setMinutes(draft.minutes);
+            setSeconds(draft.seconds);
+            setStream(draft.stream);
+            setRetries(draft.retries);
+            setDraft(undefined);
+          }}>Restore my inputs</Button>
+          <Button variant="ghost" disabled={busy} onClick={() => setDraft(undefined)}>Dismiss</Button>
+        </div>}
         <div className="flex flex-wrap items-end gap-3">
           <label className="grid gap-2">{native ? "Change images per batch" : "Rows per batch"}
             <Input disabled={busy || active} type="number" min="1" max="500" value={size} onChange={e => setSize(e.target.value)} />
@@ -429,6 +469,16 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
             <Button variant="secondary" disabled={busy || !valid} onClick={() => void work(() => run(10))}>Run up to 10 batches</Button>
           </>}
         </div>}
+        {!active && auto.checked && <details>
+          <summary className="cursor-pointer">Delivery recovery</summary>
+          <p style={muted}>Check notification retries against an offline local destination. No configured channel receives a message.</p>
+          <Button variant="secondary" disabled={busy} onClick={() => void work(async () => {
+            setDelivery("");
+            const report = await request<{ refused: number[]; revision: number }>(url + "/" + current.id + "/delivery-check", {});
+            setDelivery("Attempt " + report.revision + " · " + report.refused.map(n => n === 1 ? "Send failed" : "Retry " + (n - 1) + " failed").join(" · ") + " · No delivery");
+          })}>Rehearse missed delivery</Button>
+          {delivery && <p role="status">{delivery}</p>}
+        </details>}
         {!intervalValid && <p role="alert">{stream ? "Choose 2–59 whole seconds." : "Choose a whole number of minutes from 1 to 1,440."}</p>}
         {!retriesValid && <p role="alert">Choose 0–5 automatic retries.</p>}
         {!valid && <p role="alert">Choose 1–500 rows and a non-negative limit or leave the limit blank.</p>}
@@ -470,6 +520,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
       <section className="grid gap-2">
         <div className="flex items-center gap-2">
           <h2 className="font-semibold flex-1">Attempt history</h2>
+          {idleCheck && <span style={muted}>Idle checks update the clock without adding an attempt.</span>}
           {older && <Button variant="ghost" disabled={busy} onClick={() => {
             setOlder(undefined);
             setPreview(undefined);
@@ -483,7 +534,7 @@ export function IncrementalPipeline({ conn, busy, setBusy, engine }: {
             {["Attempt", "Time", "Saved", snapshot ? "First / last key" : "Key range", "Value limit", "Result"].map(v => <TableHead key={v}>{v}</TableHead>)}
           </TableRow></TableHeader>
             <TableBody>{history.map(a => <TableRow key={a.revision}>
-              <TableCell>{a.revision} · {a.automatic ? "Auto" : "Manual"}{a.attempt > 1 && ` · Retry ${a.attempt - 1}`}</TableCell><TableCell>{formatTimestamp(a.updated)}</TableCell>
+              <TableCell>{a.revision} · {a.automatic ? "Auto" : "Manual"}{a.attempt > 1 && ` · Retry ${a.attempt - 1}`}</TableCell><TableCell>{pipelineTime(a.updated)}</TableCell>
               <TableCell>{a.count} / {a.size}</TableCell><TableCell>{a.first === null ? "—" : a.first + " – " + a.cursor}</TableCell>
               <TableCell>{a.ceiling ?? "None"}</TableCell>
               <TableCell>{a.error ? a.error + (a.retry_in ? ` Retry scheduled in ${a.retry_in}s.` : "") : (a.count === 0 ? (snapshot ? "No changes" : "No new rows") :

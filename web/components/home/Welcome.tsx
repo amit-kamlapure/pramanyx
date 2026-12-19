@@ -7,7 +7,7 @@
  * newcomer's three doors under one line of what the product is, and a person who knows their way closes it: Dismiss is
  * kept in this browser (a convenience, never a record), and the first run of an empty install still opens on it whole.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { useExperience } from "@/lib/profiles";
 import { Button } from "@/components/ui/button";
@@ -16,28 +16,34 @@ import { Icon, type IconName } from "@/components/ui/icon";
 /** This browser's "I know my way" for the welcome on a populated install. */
 export const WELCOME_DISMISSED_KEY = "pramanyx_welcome_dismissed";
 
-export function Welcome({ firstRun, onAddConnection, onTryDemo, demoLoading, onAsk }: {
+type WelcomeProps = {
   /** An install that has asked nothing: the welcome is the page, and cannot be dismissed. */
   firstRun: boolean;
   onAddConnection: () => void;
   onTryDemo: () => void;
   demoLoading: boolean;
   onAsk: () => void;
-}) {
-  const { ready, profile, scope, allows } = useExperience();
+};
+
+export function Welcome(props: WelcomeProps) {
+  const { ready, profile, scope } = useExperience();
+  if (!ready) return null;
   const onboarding = profile.onboarding.trim();
-  const key = scope ? `${WELCOME_DISMISSED_KEY}.${JSON.stringify([scope, profile.id, onboarding])}` : WELCOME_DISMISSED_KEY;
-  const [visibleKey, setVisibleKey] = useState("");
-  useEffect(() => {
-    if (!ready) return;
-    try { setVisibleKey(localStorage.getItem(key) === "1" ? "" : key); }
-    catch { setVisibleKey(key); }
-  }, [key, ready]);
+  const storageKey = scope ? `${WELCOME_DISMISSED_KEY}.${JSON.stringify([scope, profile.id, onboarding])}` : WELCOME_DISMISSED_KEY;
+  return <WelcomeContent key={storageKey} {...props} onboarding={onboarding} storageKey={storageKey} />;
+}
+
+function WelcomeContent({ firstRun, onAddConnection, onTryDemo, demoLoading, onAsk, onboarding, storageKey }:
+  WelcomeProps & { onboarding: string; storageKey: string }) {
+  const { allows } = useExperience();
+  const [dismissed, setDismissed] = useState(() => {
+    try { return localStorage.getItem(storageKey) === "1"; } catch { return false; }
+  });
   const compact = !firstRun || !!onboarding;
-  if (!ready || (compact && visibleKey !== key)) return null;
+  if (compact && dismissed) return null;
   const dismiss = () => {
-    setVisibleKey("");
-    try { localStorage.setItem(key, "1"); } catch { /* closed for this visit */ }
+    setDismissed(true);
+    try { localStorage.setItem(storageKey, "1"); } catch { /* closed for this visit */ }
   };
   const steps = [
     { n: 1, icon: "db", title: "Connect your data", desc: "Connect a database or upload a file.", cta: "Add a connection", accent: "var(--cyn3)", action: onAddConnection },
@@ -49,14 +55,15 @@ export function Welcome({ firstRun, onAddConnection, onTryDemo, demoLoading, onA
     return (
       <section aria-label="Welcome to Pramanyx" data-testid="home-welcome"
         style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-        <span className="aug-fs-sm" style={{ color: "var(--t2)", whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{onboarding || "New here?"}</span>
+        <span className="aug-fs-chrome" style={{ color: "var(--t2)", lineHeight: 1.5, whiteSpace: "pre-line",
+          overflowWrap: "anywhere", minWidth: 0, flex: onboarding ? "1 1 260px" : undefined }}>{onboarding || "New here?"}</span>
         {steps.map(step => (
           <Button key={step.n} size="xs" variant="outline" onClick={step.action} disabled={!!step.busy} title={step.desc}>
-            {step.cta}
+            <Icon name={step.firstRunOnly ? "spark" : step.icon as IconName} size={14} />{step.cta}
           </Button>
         ))}
-        <Button size="xs" variant="ghost" data-testid="home-welcome-dismiss" onClick={dismiss}
-          title="Dismiss on this browser">Dismiss</Button>
+        <Button size="icon-xs" variant="ghost" data-testid="home-welcome-dismiss" onClick={dismiss}
+          aria-label="Dismiss" title="Dismiss on this browser"><Icon name="close" size={15} /></Button>
       </section>
     );
   }

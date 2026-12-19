@@ -842,6 +842,7 @@ export async function getConnectorTypes(): Promise<ConnectorTypeInfo[]> {
 }
 
 export interface ImportOptions {
+  requiredColumns?: string[];
   tableName?: string;
   schema?: string;
   columnTypes?: Record<string, string>;
@@ -856,6 +857,7 @@ export async function uploadFileToConnection(
   form.append("file", file);
   if (opts.tableName) form.append("table_name", opts.tableName);
   if (opts.schema) form.append("schema", opts.schema);
+  if (opts.requiredColumns?.length) form.append("required_columns", JSON.stringify(opts.requiredColumns));
   if (opts.columnTypes && Object.keys(opts.columnTypes).length > 0)
     form.append("column_types", JSON.stringify(opts.columnTypes));
   const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(connId)}/files`, {
@@ -4654,6 +4656,7 @@ export async function getExplorationEpisodes(
 // ── Dev stats ─────────────────────────────────────────────────────────────────
 
 export interface DevStats {
+  installation?: { package: string; query_default: number; clocks_disabled: boolean };
   uptime_seconds: number;
   counters: Record<string, number>;
   timings: Record<string, { total_ms: number; count: number; avg_ms: number }>;
@@ -11518,7 +11521,7 @@ export async function createUserAgent(body: {
 
 /** A Domain Expertise Pack offered as an agent template (Wave H4). `suggested_goldens`
  *  are SUGGESTIONS, not a seeded suite: a pack cannot supply a golden's reference SQL
- *  (it does not know your schema), so each says what it still needs and the hired agent
+ *  (it does not know your schema), so each says what it still needs and the new agent
  *  starts with a stance rather than a pass chip it did not earn. */
 export interface AgentTemplate {
   pack_id: string;
@@ -11618,7 +11621,7 @@ export async function createUserAgentFromTemplate(body: {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error((await res.text()) || `hire from template failed (${res.status})`);
+  if (!res.ok) throw new Error((await res.text()) || `creating agent from template failed (${res.status})`);
   return res.json();
 }
 

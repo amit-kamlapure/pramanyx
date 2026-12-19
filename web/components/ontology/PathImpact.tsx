@@ -245,7 +245,18 @@ export function PathImpact({ graph, connection, schema, schemas=[], initialTable
           {result && <>
             <div className="flex flex-wrap gap-3 mt-4 justify-between items-center">
               <div><span style={subdued}>{metric?.label || result.aggregate}</span>
-                <div className="aug-fs-h1 font-semibold">{value(stages[0])} → {value(last)} {metric?.unit}</div>
+                {last.extra !== "0" ? (
+                  <dl aria-label="Repeated rows" className="flex flex-wrap gap-x-6 gap-y-2 mt-1">
+                    <div>
+                      <dt style={subdued}>Once per matched source</dt>
+                      <dd className="aug-fs-h2 font-semibold">{num(last.once)} {metric?.unit}</dd>
+                    </div>
+                    <div>
+                      <dt style={{color:"var(--amb4)"}}>All matches · includes repeats</dt>
+                      <dd className="aug-fs-h2 font-semibold">{num(last.value)} {metric?.unit}</dd>
+                    </div>
+                  </dl>
+                ) : <div className="aug-fs-h2 font-semibold">{value(stages[0])} → {value(last)} {metric?.unit}</div>}
               </div>
               <Button variant="outline" size="xs" aria-pressed={once} onClick={()=>setOnce(!once)}>
                 {once?"Show all matches":"Count each source once"}

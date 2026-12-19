@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
+from pramanyx.rbac.offboarding import automation_owner
 from pramanyx.automations.dataflow import (
     BRANCH_SKIP, FAN_EMPTY_SKIP, GUARD_SKIP, ITEM_ALIAS, MAX_FAN_OUT, STARVED_SKIP,
     FanRefused,
@@ -1070,7 +1071,7 @@ def _gate_departure(effect: Effect, automation: Automation, *, kind: str,
             kind=kind, org_id=current_org_id(), conn_id=automation.conn_id,
             text=text, automation_id=automation.id, automation_name=automation.name,
             probation=bool(getattr(automation, "probation", False)),
-            declared_by=getattr(automation, "declared_by", "") or "",
+            declared_by=automation_owner(automation),
             actor=acting_agent_ref(effect, automation), target=target,
             investigation_id=investigation_id, source_kind="automation",
             source_id=automation.id, source_name=automation.name, about=about,

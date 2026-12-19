@@ -125,7 +125,8 @@ export function useOnPage(subject: AskSubject | null): void {
   const shown = useContext(LayerVisibleContext);
   const latest = useRef(subject);
   latest.current = subject;
-  const key = shown ? subjectKey(subject) : "";
+  // The same metric id can be selected on two different connections.
+  const key = shown && subject ? JSON.stringify([subject.connectionId, subjectKey(subject)]) : "";
   useEffect(() => {
     const held = latest.current;
     if (!held || !key) return;

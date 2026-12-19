@@ -55,7 +55,7 @@ def thing(kind: str, thing_id: str) -> dict:
         s = model.get(thing_id)
         if s is None:
             raise NoSuchThing("there is no such sheet")
-        return {"kind": kind, "id": s.id, "name": s.name, "maker": _user(s.created_by), "connection_id": ""}
+        return {"kind": kind, "id": s.id, "name": s.name, "maker": _user(s.owner), "connection_id": ""}
     raise Refused(f"access is asked for a Data Canvas or a sheet, not {kind!r}")
 
 
@@ -74,16 +74,21 @@ def _what(kind: str) -> str:
     return "Data Canvas" if kind == "canvas" else "sheet"
 
 
-def _pending() -> list:
+def pending_requests() -> list:
     from pramanyx.actions.inbox import list_proposals
     return [p for p in list_proposals(status="pending", kind=KIND, limit=1000) if not p.expired]
+
+
+def _recipients(p):
+    from pramanyx.rbac.offboarding import responsible
+    return [responsible(t, "Access approval", p.id, org=p.org_id) for t in (p.detail or {}).get("to") or []]
 
 
 def view(p) -> dict:
     """An ask as the Inbox and the asker read it."""
     d, prm = dict(p.detail or {}), dict(p.params or {})
     return {"id": p.id, "thing": prm.get("thing"), "thing_id": prm.get("id"), "name": d.get("name", ""),
-            "asker": _id(prm.get("asker", "")), "reason": p.reasoning, "to": [_id(t) for t in d.get("to") or []],
+            "asker": _id(prm.get("asker", "")), "reason": p.reasoning, "to": [_id(t) for t in _recipients(p)],
             "to_admins": bool(d.get("to_admins")), "status": p.status, "why": p.status_message,
             "asked_at": p.created_at, "answered_at": p.resolved_at, "answered_by": _id(p.resolved_by)}
 
@@ -97,7 +102,7 @@ def ask(kind: str, thing_id: str, *, asker: str, reason: str = "", admin: bool =
         raise Refused("an ask for access is a person's own, and nobody is signed in")
     if _level(kind, thing_id, asker, admin=admin):
         raise Refused(f'you can already open "{t["name"]}"')
-    for p in _pending():
+    for p in pending_requests():
         prm = p.params or {}
         if prm.get("thing") == kind and prm.get("id") == thing_id and _id(prm.get("asker", "")) == _id(asker):
             return {**view(p), "already": True}
@@ -117,12 +122,12 @@ def may_answer(p, person: str, *, admin: bool) -> bool:
     d = p.detail or {}
     if d.get("to_admins"):
         return admin
-    return _id(person) in {_id(t) for t in d.get("to") or []}
+    return _id(person) in {_id(t) for t in _recipients(p)}
 
 
 def addressed_to(person: str, *, admin: bool) -> list:
     """The asks that wait on ``person``, newest first."""
-    return [p for p in _pending() if may_answer(p, person, admin=admin)]
+    return [p for p in pending_requests() if may_answer(p, person, admin=admin)]
 
 
 def asked_by(person: str, *, days: int = ANSWERED_DAYS) -> list:
@@ -182,9 +187,12 @@ def share_accepted(p, *, actor: str) -> tuple[bool, str]:
             s = model.get(thing_id)
             if s is None:
                 return False, "that sheet is gone"
-            shares = [x.model_dump() for x in s.shared_with if not (x.kind == "person" and x.id == asker)]
+            # A successor may already have had an explicit share before taking ownership.
+            owner = s.owner
+            shares = [x.model_dump() for x in s.shared_with
+                      if not (x.kind == "person" and x.id in {asker, _id(owner)})]
             sheet_sharing.set_sharing(s, "chosen", [*shares, {"kind": "person", "id": asker, "level": "view"}],
-                                      by=s.created_by or _user(actor))
+                                      by=owner or _user(actor))
             return True, f'"{s.name}" shared with {asker} to read'
     except Exception as exc:  # noqa: BLE001 — the thing's own door refused; said on the ask, nothing shared
         return False, str(exc)[:300]
@@ -214,7 +222,7 @@ def rows_for(person: str, *, admin: bool) -> list[dict]:
 
 def is_pending_from(person: str, kind: str, thing_id: str) -> Optional[dict]:
     """The ask ``person`` already made for this thing, if one waits — so a list can say "Asked" instead of offering it."""
-    for p in _pending():
+    for p in pending_requests():
         prm = p.params or {}
         if prm.get("thing") == kind and prm.get("id") == thing_id and _id(prm.get("asker", "")) == _id(person):
             return view(p)

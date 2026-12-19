@@ -171,7 +171,7 @@ export function GlobalCommands({ onNavigate, onGoToChat, onAddSource }: {
   useEffect(() => { navRef.current = onNavigate; chatRef.current = onGoToChat; addRef.current = onAddSource; });
 
   const commands = useMemo<Command[]>(() => [
-    { id: "cmd-ask",         label: "Ask a question",     sublabel: "Start a new Agent run",       icon: "spark",    accent: "var(--blue3)", keywords: "new chat investigate ask question analyze", run: () => chatRef.current() },
+    { id: "cmd-ask",         label: "Ask a question",     sublabel: "Start a conversation",       icon: "spark",    accent: "var(--blue3)", keywords: "new chat investigate ask question analyze", run: () => chatRef.current() },
     { id: "cmd-new-canvas",  label: "New Data Canvas",    sublabel: "Create or browse Data Canvases",  icon: "canvas",   accent: "var(--blue3)", keywords: "create canvas new workspace",             run: () => navRef.current("canvases") },
     { id: "cmd-new-monitor", label: "New monitor",        sublabel: "Watch a metric for threshold, drift or staleness", icon: "activity", accent: "var(--grn3)", keywords: "create alert watch threshold notify", run: () => navRef.current("monitors") },
     { id: "cmd-new-query",   label: "Build a query",      sublabel: "Open the SQL Editor to build a query visually",   icon: "builder",  accent: "var(--t2)",    keywords: "sql query builder new compose",           run: () => navRef.current("builder") },
@@ -190,7 +190,7 @@ const commandTools = new Map<string, string[]>([
   ["cmd-new-monitor", ["schedules", "monitors"]], ["cmd-new-query", ["builder"]],
   ["cmd-add-source", ["catalog"]], ["query-run", ["builder"]],
   ["query-pin", ["builder", "intelligence", "dashboards"]],
-  ["brief-regen", ["intelligence"]], ["brief-explore", ["intelligence"]],
+  ["brief-regen", ["intelligence"]], ["brief-explore", ["intelligence", "chat"]],
   ["dashboard-tidy", ["intelligence", "dashboards"]],
 ]);
 
@@ -223,7 +223,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn, onNavigate, onGoToChat, onOpenRun,
   onOpenObject = (href) => window.location.assign(href), profile, access,
 }: CommandPaletteProps & { profile: Profile; access: ReturnType<typeof searchVisibility> }) {
-  const { can, chat, blocked } = access;
+  const { can, chat, blocked, write, connect } = access;
   const [query, setQuery] = useState(initialQuery);
   const restricted = blocked(query);
   const objectsAllowed = can("ontology") && !!selectedConn && !restricted;
@@ -237,7 +237,9 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
   const ask = useCallback((q: string, focus: AskFocus | null = null) => {
     const question = q.trim();
     if (!chat || !question || !selectedConn || blocked(question)) return;
-    if (focus && !can(focus.kind === "metric" ? "semantic" : "agentic-ops")) return;
+    if (focus && (!focus.id || blocked(focus.id) || (focus.kind === "metric" ? !can("semantic")
+      : focus.kind === "automation" ? !access.kind("schedule")
+      : focus.kind !== "departure" || !can("agentic-ops")))) return;
     onClose();
     if (focus) {
       askInPanel({ kind: "focus", connectionId: selectedConn, noun: [focus.kind, `${focus.kind}s`], focus,
@@ -246,7 +248,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       openAskPanelOn(selectedConn);
       queueAsk(selectedConn, question, "");
     }
-  }, [selectedConn, onClose, blocked, can, chat]);
+  }, [selectedConn, onClose, blocked, can, chat, access]);
   // Consume on open and on a second summon while already open. Never park a
   // denied request until a later profile can submit it.
   useEffect(() => {
@@ -263,7 +265,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
   const [runError, setRunError] = useState("");
   const mounted = useRef(false);
   const activate = useCallback((item: PaletteItem) => {
-    if (busyId || !mounted.current) return;
+    if (restricted || busyId || !mounted.current) return;
     setRunError("");
     let out: void | Promise<void>;
     try {
@@ -284,9 +286,9 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
     } else if (!item.keepOpen) {
       onClose();
     }
-  }, [busyId, onClose]);
+  }, [restricted, busyId, onClose]);
   const [recentAnswers, setRecentAnswers] = useState<Array<{ id: string; question: string; started_at: string; status: string;
-    kind?: string; connection_id?: string; canvas_id?: string | null; handed_to?: string }>>([]);
+    kind?: string; connection_id?: string; canvas_id?: string | null; agent_id?: string; handed_to?: string }>>([]);
   // Audit R9: a query saved in the SQL Editor is found here by its name — it was not, even by its exact name.
   const [saved, setSaved] = useState<Array<{ id: string; name: string; connection_id: string; updated_at: string }>>([]);
   // Audit 2026-12-08, B11: a metric is found here by its name and the words people call it — "Revenue" found none.
@@ -307,7 +309,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       .catch(() => {});
 
     if (metricsAllowed && selectedConn) getMetrics(selectedConn).then(m => {
-      if (!signal.aborted && Array.isArray(m)) setMetrics(m);
+      if (!signal.aborted && Array.isArray(m)) setMetrics(m.filter(row => row.connection === selectedConn || row.connection === "*"));
     }).catch(() => {});
 
     if (chat) fetch(`${getApiBase()}/investigations${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ""}`, { signal })
@@ -372,7 +374,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
     const navItems: PaletteItem[] = tools.map(t => ({
       id: "nav-" + t.id, label: title(t.id, t.label), type: "action", icon: t.icon,
       sublabel: profile.sections.find(s => s.items.includes(t.id))?.label,
-      keywords: [t.label, t.id, ...(aliases[t.id] ?? [])].join(" "),
+      keywords: [t.label, t.id, ...(aliases[t.id] ?? [])].filter(word => !blocked(word)).join(" "),
       onSelect: () => onNavigate(t.id),
     }));
     for (const [owner, route, label] of shortcuts) {
@@ -381,7 +383,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       navItems.push({ id: "nav-" + route, label, type: "action", icon: parent.icon,
         sublabel: title(owner, parent.label), onSelect: () => onNavigate(route) });
     }
-    if (can("agentic-ops")) navItems.push({
+    if (write && can("agentic-ops")) navItems.push({
       id: "create-agent", label: "Create agent", type: "action", icon: "spark",
       sublabel: title("agentic-ops", "Agent Ops"),
       onSelect: () => {
@@ -392,7 +394,13 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       },
     });
 
-    const cmdItems: PaletteItem[] = commands.filter(c => commandTools.get(c.id)?.every(can) && !blocked(c.label))
+    const cmdItems: PaletteItem[] = commands.filter(c => {
+      if (!commandTools.get(c.id)?.every(can) || blocked(c.label)) return false;
+      if (c.id === "cmd-ask") return chat;
+      if (c.id === "cmd-add-source") return connect;
+      if (c.id === "query-run" || c.id === "brief-explore") return chat;
+      return write;
+    })
       .sort((a, b) => rank(commandTools.get(a.id)![0]) - rank(commandTools.get(b.id)![0]))
       .map(c => ({
         id: c.id, label: c.label, type: "command",
@@ -402,7 +410,8 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       }));
 
     const invItems: PaletteItem[] = recentAnswers.filter(inv =>
-      chat && (!inv.canvas_id || can("canvases")) && !blocked(inv.question)).map(inv => ({
+      chat && (!inv.canvas_id || can("canvases")) && (!inv.agent_id || can("agentic-ops")) &&
+      (!inv.handed_to || (can("canvases") && can("agentic-ops"))) && !blocked(inv.question)).map(inv => ({
       id: `inv-${inv.id}`,
       label: inv.question,
       sublabel: `${timeAgo(inv.started_at)} ago · ${inv.status}`,
@@ -440,7 +449,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
       label: m.label || m.name,
       // its name only when it says more than its label does ("Revenue" is `revenue`; "AUDIT R3 net revenue" is not)
       sublabel: m.label && m.label.toLowerCase().replace(/[^a-z0-9]+/g, "_") !== m.name ? `Metric · ${m.name}` : "Metric",
-      keywords: [m.name.replace(/_/g, " "), ...(m.synonyms ?? [])].join(" "),
+      keywords: [m.name.replace(/_/g, " "), ...(m.synonyms ?? [])].filter(word => !blocked(word)).join(" "),
       type: "metric" as ItemType,
       icon: "metric",
       accent: "var(--amb3)",
@@ -449,7 +458,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
 
     return [...cmdItems, ...navItems, ...invItems, ...metricItems, ...savedItems, ...tableItems];
   }, [commands, recentAnswers, paletteSchema, saved, metrics, selectedConn, onNavigate, onGoToChat,
-    onOpenRun, profile, can, chat, blocked, savedAllowed, tablesAllowed, metricsAllowed]);
+    onOpenRun, profile, can, chat, blocked, write, connect, savedAllowed, tablesAllowed, metricsAllowed]);
 
   // ── Fuse fuzzy search ─────────────────────────────────────────────────────
 
@@ -462,8 +471,8 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
     if (!query.trim()) {
       // Put the profile’s first tools above commands and recent work.
       const defaults = [
-        ...allItems.filter(i => i.type === "command"),
         ...allItems.filter(i => i.type === "action").slice(0, 5),
+        ...allItems.filter(i => i.type === "command"),
         ...allItems.filter(i => i.type === "recent").slice(0, 4),
         ...allItems.filter(i => i.type === "table").slice(0, 4),
       ];
@@ -583,7 +592,7 @@ function PaletteSession({ initialQuery = "", workspaceId, onClose, selectedConn,
         {/* Results */}
         <div ref={listRef} style={{ maxHeight: 380, overflowY: "auto" }}>
           {/* /ask/prior gives no canvas id, so a canvas answer cannot be ruled out. */}
-          {chat && can("canvases") && !restricted && <AskRecall key={query} connectionId={selectedConn} question={query}
+          {chat && can("canvases") && can("agentic-ops") && !restricted && <AskRecall key={query} connectionId={selectedConn} question={query}
             onOpen={(id, kind) => onOpenRun(id, kind === "chat", selectedConn)}
             onRunAgain={() => ask(query)} />}
           {runError && !restricted && (

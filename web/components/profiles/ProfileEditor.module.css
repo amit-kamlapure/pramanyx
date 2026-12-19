@@ -6,7 +6,7 @@
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(178px, 28%);
+  grid-template-columns: minmax(0, 1fr) clamp(216px, 30%, 320px);
   align-items: start;
   gap: 20px;
 }
@@ -47,21 +47,38 @@
   border-radius: var(--r1);
   font-weight: 600;
 }
+.basics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(255px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
 .preview {
   position: sticky;
-  top: 8px;
-  border-left: 1px solid var(--divide);
-  padding: 4px 7px 8px 12px;
-  max-height: 70vh;
-  overflow: auto;
+  top: 12px;
+  border: 1px solid var(--b2);
+  border-radius: var(--r3);
+  padding: 14px;
   overflow-wrap: anywhere;
 }
-.preview .row { padding: 4px 6px; min-height: 26px; }
-.preview .heading { color: var(--t3); margin: 8px 6px 2px; }
+.previewBody {
+  max-height: clamp(200px, calc(100dvh - 530px), 640px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.preview .row { padding: 5px 7px; min-height: 30px; gap: 8px; }
+.preview .row svg { flex: none; }
+.preview .row .cut { white-space: normal; }
+.preview .heading { color: var(--t2); margin: 10px 6px 4px; }
 .results { max-height: 240px; overflow-y: auto; }
-@container (max-width: 610px) {
-  .layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .preview { position: static; border: 0; border-top: 1px solid var(--divide); padding: 10px 0 0; max-height: 280px; }
+@container (max-width: 740px) {
+  .layout { gap: 14px; }
+  .preview { padding: 10px; }
+  .previewBody { max-height: clamp(180px, 36vh, 480px); }
+}
+@container (max-width: 600px) {
+  .layout, .basics { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .preview { position: static; }
 }
 @container (max-width: 390px) {
   .optional { display: none; }

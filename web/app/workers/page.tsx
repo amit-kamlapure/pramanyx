@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { MetricInvestigation } from "@/components/agentops/MetricInvestigation";
 import { AuthControl } from "@/components/AuthControl";
 import { type Connection, getConnections, SignInRequired } from "@/lib/api";
 import { installAuthFetch } from "@/lib/auth";
@@ -80,10 +81,10 @@ function Details({ job, board, cancel, retry, busy }: {
     </p>}
     {expired && <p role="alert">The old worker cannot publish. An available worker will check the retry budget.</p>}
     {job.status === "Retrying" && job.due && <p>Next attempt eligible at {when(job.due)}</p>}
-    {job.status === "Failed" && plan && !job.withheld && remaining > 0 &&
+    {(job.status === "Failed" || job.status === "Cancelled") && plan && !job.withheld && remaining > 0 &&
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={busy || board.used + remaining > board.hourly} onClick={retry}>Retry job</Button>
-        <span style={muted}>Start a new job for {remaining} unsaved {remaining === 1 ? "sample" : "samples"} with the same limits.
+        <span style={muted}>Retry only {remaining} unsaved {remaining === 1 ? "sample" : "samples"} with the same limits. Prior reservations still count.
           {board.used + remaining > board.hourly && " Waiting for hourly budget."}</span>
       </div>}
     {job.withheld ? <p role="alert">Values withheld because the approved plan or your access changed.</p> :
@@ -181,7 +182,10 @@ function Queue({ connection, busy, setBusy, onExpired }: {
       : { plan: target, samples: count, seconds: Number(seconds), retries: Number(retries) };
     // Retain the same key across an ambiguous network failure, even on reload.
     const key = "worker-request:" + (failed?.id ?? "") + JSON.stringify(spec);
-    const request_id = sessionStorage.getItem(key) || crypto.randomUUID().replaceAll("-", "");
+    // Reopening the same parent, even in a second tab, must recover the
+    // original retry receipt. The server scopes these keys to the owner.
+    const request_id = failed ? failed.id.slice(0, 32)
+      : sessionStorage.getItem(key) || crypto.randomUUID().replaceAll("-", "");
     sessionStorage.setItem(key, request_id);
     const receipt = await request<{ id: string }>(url + "/jobs", { ...spec, request_id });
     select(receipt.id);
@@ -253,6 +257,10 @@ function Queue({ connection, busy, setBusy, onExpired }: {
           </p>}
         </>}
       </section>
+      {board.local_workers != null && !board.shared && board.unit_micros === 0 &&
+        <details><summary>Metric review team</summary>
+          <MetricInvestigation connection={connection} />
+        </details>}
       <LoadValidation board={board} validation={validation} busy={busy} select={id => {
         select(id);
         window.requestAnimationFrame(() => document.getElementById("worker-job-details")?.focus());

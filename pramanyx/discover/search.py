@@ -19,7 +19,7 @@ import re
 from collections import Counter
 from typing import Callable, Optional
 
-from pramanyx.discover.items import Item, Scope, who_of
+from pramanyx.discover.items import KIND_TOOLS, Item, Scope, who_of
 from pramanyx.discover.knowledge import excerpt, passages
 from pramanyx.discover.service import all_items, gather_live as gather, order_key
 
@@ -201,6 +201,48 @@ def _same_table(i: Item) -> Optional[tuple]:
     return ("table", i.name.lower(), rows) if i.kind == "table" and isinstance(rows, int) and rows > 0 else None
 
 
+def _destination_homes(scope: Scope, items: list[Item]) -> dict[str, list[str]]:
+    """A cross-workspace link must be visible where the shell will actually open it."""
+    from pramanyx.metastore import accessible_catalog_ids
+    from pramanyx.routers.profiles import allowed_tools
+    from pramanyx.workspace.store import list_workspaces
+
+    if scope.request is None:
+        # Preserve the workspace ownership check for non-HTTP readers.
+        homes = {w.id: w.name for w in list_workspaces()} if any(i.workspace_id for i in items) else {}
+        return {_key(i): [homes[i.workspace_id]] if i.workspace_id else (scope.homes or {}).get(i.connection_id, [])
+                for i in items if not i.workspace_id or i.workspace_id in homes}
+    spaces = list_workspaces()
+    # Match workspaceHolding: current first, otherwise the first holding workspace.
+    spaces.sort(key=lambda w: w.id != scope.profile_workspace)
+    by_conn: dict[str, list[str]] = {}
+    tools = {}
+    names = {}
+    for ws in spaces:
+        names[ws.id] = ws.name
+        for conn in accessible_catalog_ids(ws.id) or ():
+            if conn in scope.connections:
+                by_conn.setdefault(conn, []).append(ws.id)
+    result = {}
+    for item in items:
+        owners = by_conn.get(item.connection_id, [])
+        if item.workspace_id:
+            # Owned agents and automations must not inherit a shared connection's other homes.
+            if item.workspace_id not in names or (item.connection_id and item.workspace_id not in owners):
+                continue
+            owners = [item.workspace_id]
+        elif not item.connection_id or item.kind == "sheet":
+            result[_key(item)] = []
+            continue
+        for wid in owners:
+            if wid not in tools:
+                tools[wid] = allowed_tools(scope.request, wid)
+        if not owners or not KIND_TOOLS[item.kind] <= tools[owners[0]]:
+            continue
+        result[_key(item)] = [names[wid] for wid in owners if KIND_TOOLS[item.kind] <= tools[wid]]
+    return result
+
+
 def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: bool = False, mine: bool = False,
            limit: int = 50, connection_id: Optional[str] = None,
            eligible: Optional[Callable[[Item], bool]] = None, by_meaning: bool = True) -> dict:
@@ -211,15 +253,11 @@ def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: b
     found = {k: group for k, group in gather(scope).items() if k in visible}
     me = who_of(scope.person).lower()
     candidates = all_items(found)
-    homes = {}
-    if scope.homes is not None and any(i.workspace_id for i in candidates):
-        # Workspace-owned agents and schedules belong only to their owner, even on a shared catalog.
-        from pramanyx.workspace.store import list_workspaces
-        homes = {w.id: w.name for w in list_workspaces()}
+    destinations = _destination_homes(scope, candidates) if scope.homes is not None else None
     items = [i for i in candidates
              if i.kind in visible and (not connection_id or i.connection_id == connection_id)
              and (eligible is None or eligible(i))
-             and (scope.homes is None or not i.workspace_id or i.workspace_id in homes)
+             and (destinations is None or _key(i) in destinations)
              and (not kind or i.kind == kind) and (not area or i.area == area)
              and (not certified or (i.certification or {}).get("status") == "certified")
              and (not mine or (me and who_of(i.owner).lower() == me))]
@@ -282,8 +320,7 @@ def search(scope: Scope, q: str, *, kind: str = "", area: str = "", certified: b
                 "citation": {"kind": i.kind, "id": i.id, "title": i.name, "href": i.href,
                              "connection_id": i.connection_id, "updated_at": i.updated_at, **evidence.get(key, {})},
                 "similarity": similarity.get(key, 0.0),
-                **({"workspaces": [homes[i.workspace_id]] if i.workspace_id else scope.homes.get(i.connection_id, [])}
-                   if scope.homes is not None else {})}
+                **({"workspaces": destinations[key]} if destinations is not None else {})}
         if same:
             said_once[same] = view
         out.append(view)

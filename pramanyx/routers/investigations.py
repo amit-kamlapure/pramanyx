@@ -6857,7 +6857,13 @@ def _exact_governed_answer(req, conn_id):
     from pramanyx.semantic.execution_plan import definition_digest, read_scalar
     from pramanyx.semantic.metrics import home_schema, list_metrics
 
-    if (req.depth == "deep" or req.mode or req.escalate or req.focus or req.brief_period
+    # Semantic Layer supplies just the selected metric's id. It can corroborate an
+    # exact question, never select between matches or override any other context.
+    focus = req.focus
+    if focus is not None and (focus.kind != "metric" or
+                              set(focus.model_dump(exclude_defaults=True)) != {"kind", "id"}):
+        return None
+    if (req.depth == "deep" or req.mode or req.escalate or req.brief_period
             or req.insight_id or req.seed_sql or req.seed_context or req.keep_going
             or req.clarify_reading or req.clarify_subject or (req.purpose or "") not in ("", "ask_again")):
         return None
@@ -6879,6 +6885,8 @@ def _exact_governed_answer(req, conn_id):
     if len(matches) != 1:
         return None
     metric = matches[0]
+    if focus is not None and focus.id != metric.name:
+        return None
     if req.canvas_id:
         from pramanyx.canvas.store import get_canvas
         from pramanyx.routers.canvas_reads import canvas_metric_choices

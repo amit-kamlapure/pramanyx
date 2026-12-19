@@ -1761,6 +1761,8 @@ def classify_provider_error(exc: BaseException, *, _depth: int = 0) -> str:
     """
     # A type check outranks every prose marker below: this one was raised by us, from
     # evidence, rather than inferred from a provider's wording.
+    if isinstance(exc, NoModelConfigured):
+        return "config"
     if isinstance(exc, ToolsDeclarationError):
         return "tools_unsupported"
     # A structured failure wraps the provider's own error, and its prose is OUR hint for it ("The API key is missing,

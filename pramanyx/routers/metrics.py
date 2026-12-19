@@ -1098,6 +1098,11 @@ def update_metric(name: str, req: MetricRequest, schema: Optional[str] = None):
     # saved with none), which is another row's key: the store then held two rows, and every read returned the old one,
     # so the edit looked saved and was not (found 2026-11-26, M1, by an edit sent without a dataset).
     target_ds = _dataset(req.schema_name) or (existing.schema_name if existing is not None else None)
+    # The editor echoes the resolved dataset (including "*") even for an
+    # implicitly scoped definition. Keep its original storage key on an edit.
+    # Otherwise a routine target or owner change appends a second definition.
+    if existing is not None and same_dataset(target_ds or was, was):
+        target_ds = existing.schema_name
     moved = existing is not None and (new_name != name or not same_dataset(target_ds or was, was))
     if moved and definition_at(new_name, req.connection, target_ds or ALL_DATASETS) is not None:
         where = "every dataset of" if (target_ds or ALL_DATASETS) == ALL_DATASETS else f"dataset '{target_ds}' of"

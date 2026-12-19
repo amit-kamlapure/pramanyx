@@ -176,6 +176,12 @@ class Sheet(BaseModel):
     key: str = ""
     next_column: int = 1
     created_by: str = ""
+
+    @property
+    def owner(self) -> str:
+        from pramanyx.rbac.offboarding import responsible
+        return responsible(self.created_by, "Workbook", self.id)
+
     created_at: str = ""
     #: SH-8 — who reads and changes the sheet beside its maker. Kept in the definition only once a sheet is shared with
     #: chosen people (`save`), so the definition of a sheet never shared is what it was before sharing existed.

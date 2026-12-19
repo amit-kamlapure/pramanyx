@@ -8,6 +8,7 @@ import { type Connection, getConnections } from "@/lib/api";
 import { installAuthFetch } from "@/lib/auth";
 import { getApiBase } from "@/lib/config";
 import { installWorkspaceHeader, setActiveWorkspace } from "@/lib/workspace";
+import { SourceHandoff } from "./SourceHandoff";
 import { IncrementalPipeline } from "./IncrementalPipeline";
 import { LakehouseSql } from "./LakehouseSql";
 
@@ -20,7 +21,8 @@ export default function PipelinesPage() {
   const [message, setMessage] = useState("Loading connections…");
   const [busy, setBusy] = useState(false);
   const [ingest, setIngest] = useState(false);
-  const engine = connections.find(c => c.id === chosen)?.conn_type;
+  const source = connections.find(c => c.id === chosen);
+  const engine = source?.conn_type;
   useEffect(() => {
     let live = true;
     installWorkspaceHeader();
@@ -29,13 +31,15 @@ export default function PipelinesPage() {
     setActiveWorkspace(ws);
     getConnections().then((all) => {
       if (!live) return;
-      const supported = all.filter(c => ["duckdb", "postgres", "mssql", "trino"].includes(c.conn_type));
-      const asked = new URLSearchParams(window.location.search).get("conn");
+      const supported = all.filter(c => ["duckdb", "postgres", "mssql", "trino", "local_upload"].includes(c.conn_type));
+      const asked = params.get("conn");
       setIngest(params.get("view") === "ingest");
       setConnections(supported);
-      choose(supported.find(c => c.id === asked)?.id ??
-        supported.find(c => params.get("view") === "sql" && c.conn_type === "trino")?.id ?? supported[0]?.id ?? "");
-      setMessage(supported.length ? "" : "Connect DuckDB, PostgreSQL, SQL Server or Trino in this workspace to get started.");
+      // An explicit source must never open a different connection's saved jobs.
+      choose(asked !== null
+        ? supported.find(c => c.id === asked)?.id ?? ""
+        : supported.find(c => params.get("view") === "sql" && c.conn_type === "trino")?.id ?? supported.find(c => c.conn_type !== "local_upload")?.id ?? supported[0]?.id ?? "");
+      setMessage(supported.length ? "" : "Upload a file in Catalog or connect a supported database.");
     }).catch(() => { if (live) setMessage("Connections unavailable. Reload to retry."); });
     return () => { live = false; setActiveWorkspace(null); };
   }, []);
@@ -52,10 +56,11 @@ export default function PipelinesPage() {
     <div className="grid gap-6 mx-auto" style={{ maxWidth: 1024, padding: "36px 5%" }}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">{engine === "trino" && !ingest ? "Lakehouse SQL" : "Incremental pipelines"}</h1>
-        <Button variant="ghost" onClick={() => router.push("/automations?conn=" + encodeURIComponent(chosen))}>Schedules and automations</Button>
+        <Button variant="ghost" disabled={!chosen} onClick={() => router.push("/automations?conn=" + encodeURIComponent(chosen))}>Schedules and automations</Button>
       </div>
       <p style={{ color: "var(--t2)" }}>{engine === "trino" && !ingest
         ? "Query one Iceberg or Delta Lake table in read-only mode."
+        : engine === "local_upload" ? "Compare file replacements by key. Upload the complete table each time."
         : "Stream new rows or track inserts, updates and deletes with change data capture (CDC). Each batch saves its output and checkpoint together. The source stays read-only."}</p>
       {message || <>
         <div className="grid gap-2">
@@ -67,16 +72,19 @@ export default function PipelinesPage() {
             link.searchParams.set("conn", id);
             window.history.replaceState(null, "", link);
           }}>
+            {!chosen && <option value="" disabled>Choose a connection</option>}
             {connections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </SelectField>
+          {!chosen && <p role="status">The requested connection is unavailable or unsupported for pipelines in this workspace. Choose a source to continue.</p>}
         </div>
+        {source?.conn_type === "postgres" && chosen !== "mydb" && <SourceHandoff key={chosen} source={source} busy={busy} />}
         {engine === "trino" && <div className="flex gap-2 flex-wrap">
           <Button variant={ingest ? "secondary" : "default"} disabled={busy} aria-pressed={!ingest} onClick={() => switchView(false)}>Lakehouse SQL</Button>
           <Button variant={ingest ? "default" : "secondary"} disabled={busy} aria-pressed={ingest} onClick={() => switchView(true)}>Managed ingestion</Button>
         </div>}
-        {engine === "trino" && !ingest
+        {chosen && (engine === "trino" && !ingest
           ? <LakehouseSql key={chosen} conn={chosen} busy={busy} setBusy={setBusy} />
-          : <IncrementalPipeline key={chosen} conn={chosen} engine={engine} busy={busy} setBusy={setBusy} />}
+          : <IncrementalPipeline key={chosen} conn={chosen} engine={engine} busy={busy} setBusy={setBusy} />)}
       </>}
     </div>
   </main>;

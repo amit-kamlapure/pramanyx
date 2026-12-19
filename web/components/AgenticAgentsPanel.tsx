@@ -25,6 +25,7 @@ import { ErrorState, Loading, ReadFailed } from "@/components/ui/states";
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { MetricInvestigation } from "@/components/agentops/MetricInvestigation";
 import { CreateAgentFlow } from "@/components/agentops/CreateAgentFlow";
 import { AgentMap } from "@/components/agentops/AgentMap";
 import { RunTimeline, type TimelineRun } from "@/components/agentops/RunTimeline";
@@ -79,11 +80,12 @@ function fmtBudget(n: number | null): string {
   return n == null ? "role default" : compactNumber(n);
 }
 
-export function AgenticAgentsPanel({ workspaceId, workspaceName, onOpenTrace, focusAgent,
+export function AgenticAgentsPanel({ workspaceId, workspaceName, onOpenTrace, onOpenRuns, focusAgent,
   range, createSignal, onOpenConnection, onOpenAutomations, onOpenIntegrations,
   onChatWithAgent }: {
   workspaceId?: string;
   workspaceName?: string;
+  onOpenRuns?: () => void;
   /** CR1 drill-in: open a run's trace in the Overview's "Every trace" fold. */
   onOpenTrace?: (investigationId: string) => void;
   /** DS-5 drill-in: where a node on the agent's Map leads. Each is optional, and an
@@ -92,7 +94,7 @@ export function AgenticAgentsPanel({ workspaceId, workspaceName, onOpenTrace, fo
   onOpenAutomations?: (automationId: string) => void;
   onOpenIntegrations?: () => void;
   /** PX-5 — the agent surface's Chat door: open the chat already talking to it. */
-  onChatWithAgent?: (agentId: string) => void;
+  onChatWithAgent?: (agentId: string, connectionId?: string) => void;
   /** An agent opened from the Overview table — selected on arrival. */
   focusAgent?: { id: string; kind: "charter" | "persona" } | null;
   /** The surface's shared window — the agent page's own figures scope to it. */
@@ -179,7 +181,7 @@ export function AgenticAgentsPanel({ workspaceId, workspaceName, onOpenTrace, fo
       ) : persona ? (
         <AgentDetail key={persona.id} agent={persona} onBack={back} onChanged={reload} range={range}
           onDeleted={r => { setSelected(null); setNotice(describeAgentDeleteReceipt(r)); reload(); }}
-          onError={setError} onOpenTrace={onOpenTrace}
+          onError={setError} onOpenTrace={onOpenTrace} onOpenRuns={onOpenRuns}
           onOpenConnection={onOpenConnection}
           onOpenAutomations={onOpenAutomations}
           onOpenIntegrations={onOpenIntegrations}
@@ -435,11 +437,12 @@ function RosterRow({ name, kind, enabled, role, sub, reserved, figures, onClick 
 
 // ── custom-agent detail ───────────────────────────────────────────────────────────────
 
-function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace,
+function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace, onOpenRuns,
   onOpenConnection, onOpenAutomations, onOpenIntegrations, onChatWithAgent, range }: {
   agent: UserAgent; onBack: () => void; onChanged: () => void;
   onDeleted: (receipt: AgentDeleteReceipt) => void;
   onError: (e: string | null) => void;
+  onOpenRuns?: () => void;
   /** AO-3 — the surface's shared window; the Overview and Runs tabs read it and say so. */
   range?: TimeRange;
   onOpenTrace?: (investigationId: string) => void;
@@ -448,11 +451,11 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
   onOpenConnection?: (connectionId: string) => void;
   onOpenAutomations?: (automationId: string) => void;
   onOpenIntegrations?: () => void;
-  onChatWithAgent?: (agentId: string) => void;
+  onChatWithAgent?: (agentId: string, connectionId?: string) => void;
 }) {
   // AO-4 — Doors, Alerts and Spend join the page: the whole agent on its own page, not
   // three other layers to visit for it. Map stays (DS-5, user-approved); Doors is its list.
-  type Tab = "overview" | "runs" | "doors" | "map" | "alerts" | "quality" | "spend" | "setup";
+  type Tab = "overview" | "runs" | "doors" | "map" | "alerts" | "quality" | "spend" | "setup" | "investigation";
   const [tab, setTab] = useState<Tab>("overview");
   const [busy, setBusy] = useState(false);
   // PX-5 — grounding is NAMED, in the reader's words: the connection's NAME (an id like
@@ -492,6 +495,8 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
     { id: "quality", label: "Quality" }, { id: "spend", label: "Spend" }, { id: "setup", label: "Setup" },
   ];
 
+  if (agent.connection_id && agent.enabled) TABS.push({ id: "investigation", label: "Metric check" });
+
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}>
       <PageHeader onBack={onBack} title={agent.name}
@@ -511,7 +516,7 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
               benchmark the agent but not TALK to it. Chat leads. */}
           {onChatWithAgent && (
             <Button variant="default" size="xs" data-testid="agent-chat"
-              onClick={() => onChatWithAgent(agent.id)}>Chat</Button>
+              disabled={!agent.enabled} onClick={() => onChatWithAgent(agent.id, agent.connection_id || undefined)}>Chat</Button>
           )}
           <Button variant="ghost" size="xs" disabled={busy} onClick={togglePause}>
             {agent.enabled ? "Pause" : "Resume"}
@@ -521,17 +526,32 @@ function AgentDetail({ agent, onBack, onChanged, onDeleted, onError, onOpenTrace
         style={{ padding: "0 20px", flexShrink: 0 }} />
       <div style={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
         <div style={{ flex: 1, minWidth: 0, overflowY: "auto", padding: 20 }}>
+          {(tab === "overview" || tab === "runs" || tab === "spend") && (
+            <div className="aug-fs-sm" style={{ display: "flex", alignItems: "center", flexWrap: "wrap",
+              gap: 10, marginBottom: 14, color: "var(--t2)" }}>
+              <span style={{ flex: "1 1 300px" }}>
+                Agent history counts saved analyses and chat sessions linked to this agent.
+                {tab === "spend" ? " Spend counts recorded model calls." : ""}
+                {" "}Failed or interrupted attempts may still appear in {onOpenRuns ? "workspace runs or Traces" : "Traces"}.
+              </span>
+              {onOpenRuns && <Button size="xs" variant="outline" onClick={onOpenRuns}>
+                View workspace runs
+              </Button>}
+            </div>
+          )}
           {tab === "overview" ? (
             <CustomAgentOverview agent={agent} onOpenTrace={onOpenTrace} range={range} />
           ) : tab === "runs" ? (
             <AgentRuns agent={agent} onOpenTrace={onOpenTrace} range={range} />
           ) : tab === "doors" ? (
-            <AgentDoors agent={agent} onChat={onChatWithAgent}
+            <AgentDoors agent={agent} onChat={onChatWithAgent && (id => onChatWithAgent(id, agent.connection_id || undefined))}
               onOpenAutomation={onOpenAutomations} onOpenIntegrations={onOpenIntegrations} />
           ) : tab === "alerts" ? (
             <AgentAlertRulesPanel agentId={agent.id} agentName={agent.name} />
           ) : tab === "spend" ? (
             <AgentSpend agent={agent} range={range} />
+          ) : tab === "investigation" ? (
+            <MetricInvestigation key={agent.config_rev} connection={agent.connection_id} agent={agent} />
           ) : tab === "quality" ? (
             <AgentBenchmark agent={agent} onChanged={onChanged} onError={onError} />
           ) : tab === "map" ? (
@@ -618,8 +638,6 @@ function AgentRail({ agent, grounding, connName, onSetup }: {
   );
 }
 
-/** The Runs tab — every run this agent made, as a ledger. Each question is a door to
- *  its trace; nothing opens inside the ledger. */
 /** The window the agent page's figures are read over, named for a caption (AO-3). */
 function windowLabel(range?: TimeRange): string {
   return range ? rangeLabel(range) : "the last 24 hours";
@@ -650,16 +668,9 @@ export function AgentRuns({ agent, onOpenTrace, range }: {
 }) {
   const { obs, loading, error, retry } = useAgentObservability(agent.id, range);
   if (loading) return <Loading what="this agent's runs" />;
-  if (error) return <ReadFailed what="this agent's runs" error={error} onRetry={retry} />;
-  const runs = obs?.runs ?? [];
-  if (runs.length === 0) {
-    return (
-      <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
-        No runs in {windowLabel(range)}.
-      </div>
-    );
-  }
-  return (
+  if (error || !obs) return <ReadFailed what="this agent's runs" error={error} onRetry={retry} />;
+  const runs = obs.runs;
+  const ledger = (
     <Table>
       <TableHeader>
         <TableRow>
@@ -686,10 +697,20 @@ export function AgentRuns({ agent, onOpenTrace, range }: {
       </TableBody>
     </Table>
   );
+  return <>
+    {obs.runs_scanned >= 200 && <p className="aug-fs-sm" style={{ color: "var(--amb5)" }}>
+      Only the latest {formatCount(obs.runs_scanned)} saved runs were checked. Older runs may be missing.
+    </p>}
+    {runs.length === 0 ? (
+      <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+        No entries in this agent’s saved history · {windowLabel(range)}
+      </div>
+    ) : (
+      ledger
+    )}
+  </>;
 }
 
-/** H3's honest run view, unchanged in spirit: everything the agent did, spend
- *  or the flag that would measure it — never a confident zero. */
 /** AO-4 — a built-in agent's Map: one block, three rows — where it answers, what it runs,
  *  who watches it. Reads the alert rules once; a failed read is said, never "no alerts". */
 function BuiltInMap({ charter }: { charter: AgentRosterEntry }) {
@@ -760,9 +781,9 @@ export function AgentSpend({ agent, range }: { agent: UserAgent; range?: TimeRan
           sub="each contributes nothing to the cost" />
         <Tile label="Calls without usage" value={formatCount(s.calls_without_usage)}
           sub="the backend reported no token count" />
-        <Tile label="Failure rate" value={s.failure_rate == null ? "—" : pct(s.failure_rate)}
-          sub={inWindow} />
-        <Tile label="Runs" value={String(obs.run_count)} sub={inWindow} />
+        <Tile label="Model call failure rate" value={!s.calls || s.failure_rate == null ? "—" : pct(s.failure_rate)}
+          sub={s.calls ? inWindow : "No recorded calls"} />
+        <Tile label="Saved runs" value={formatCount(obs.run_count)} sub={inWindow} />
       </div>
       <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>
         Priced from each provider&apos;s published catalogue, or a rate the operator declared
@@ -807,8 +828,8 @@ export function CustomAgentOverview({ agent, onOpenTrace, range }: {
   return (
     <>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 16 }}>
-        <Tile label="Runs" value={String(obs.run_count)}
-          sub={runs.length ? `${deep} deep · ${quick} quick · ${inWindow}` : `none ${inWindow}`} />
+        <Tile label="Saved runs" value={formatCount(obs.run_count)}
+          sub={runs.length ? `${deep} deep · ${quick} quick · ${inWindow}` : inWindow} />
         {spend?.measured ? (
           <>
             <Tile label="Model calls" value={compactNumber(spend.calls)} sub={inWindow} />
@@ -823,7 +844,7 @@ export function CustomAgentOverview({ agent, onOpenTrace, range }: {
       </div>
       <div className="aug-label" style={{ color: "var(--t2)", marginBottom: 6 }}>Run history</div>
       <div style={{ marginBottom: 16 }}>
-        <RunTimeline emptyNote={`No runs ${inWindow}.`}
+        <RunTimeline emptyNote={`No entries in this agent’s saved history · ${windowLabel(range)}`}
           onOpen={onOpenTrace}
           runs={runs.slice(0, 20).map(r => ({
             id: r.id, state: r.status, at: r.started_at,
@@ -831,11 +852,9 @@ export function CustomAgentOverview({ agent, onOpenTrace, range }: {
             label: r.headline || r.question,
           }))} />
       </div>
-      <div className="aug-label" style={{ color: "var(--t2)", marginBottom: 6 }}>Recent runs</div>
-      {runs.length === 0 ? (
-        <div className="aug-fs-sm" style={{ color: "var(--t2)" }}>No runs {inWindow}.</div>
-      ) : (
+      {runs.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+          <div className="aug-label" style={{ color: "var(--t2)", marginBottom: 6 }}>Recent runs</div>
           {runs.map(r => (
             <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10,
               padding: "8px 10px", background: "var(--bg-1)",
@@ -931,6 +950,11 @@ function AgentBenchmark({ agent, onChanged, onError }: {
     finally { setEvaluating(false); }
   };
 
+  // A missing model prevents comparison. Preserve the recorded suite score
+  // and the original diagnostic without implying the agent chose a wrong tool.
+  const missingModel = (result: AgentEvalResult["per_question"][number]) =>
+    !result.passed && /^NoModelConfigured:/.test(result.error ?? "");
+  const blocked = evalResult?.per_question.filter(missingModel) ?? [];
   const questionOf = (id: string) => all.find(g => g.id === id)?.question ?? id;
 
   return (
@@ -1042,10 +1066,13 @@ function AgentBenchmark({ agent, onChanged, onError }: {
                 {" "}(was {evalResult.diff.before.passed}/{evalResult.diff.before.total})
               </span>
             )}
+            {blocked.length > 0 && <div role="status" style={{ marginTop: 6 }}>
+              {formatCount(blocked.length)} blocked by model setup. Choose a model in Settings → Models, then run the evaluation again.
+            </div>}
             {evalResult.per_question.map(p => (
               <details key={p.golden_id} style={{ color: "var(--t2)", marginTop: 6 }}>
-                <summary style={{ cursor: "pointer", color: p.passed ? "var(--grn5)" : "var(--red4)" }}>
-                  {p.passed ? "Passed" : "Failed"} · {p.question}
+                <summary style={{ cursor: "pointer", color: p.passed ? "var(--grn5)" : missingModel(p) ? "var(--amb5)" : "var(--red4)" }}>
+                  {p.passed ? "Passed" : missingModel(p) ? "Model unavailable" : "Failed"} · {p.question}
                 </summary>
                 {p.error && <div>{p.error}</div>}
                 {p.generated_sql && (
@@ -1063,7 +1090,8 @@ function AgentBenchmark({ agent, onChanged, onError }: {
             ))}
             {(evalResult.diff?.newly_failing?.length ?? 0) > 0 && (
               <div className="aug-fs-sm" style={{ color: "var(--red4)" }}>
-                newly failing: {evalResult.diff!.newly_failing.map(questionOf).join(" · ")}
+                Newly unsuccessful · {evalResult.diff!.newly_failing.map(id =>
+                  blocked.some(p => p.golden_id === id) ? `${questionOf(id)} (model unavailable)` : questionOf(id)).join(" · ")}
               </div>
             )}
             {(evalResult.diff?.newly_passing?.length ?? 0) > 0 && (

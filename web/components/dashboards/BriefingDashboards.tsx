@@ -863,35 +863,80 @@ function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, 
   const rangeKey = JSON.stringify(range ?? null);
   // the board study — what this reader chose by clicking a mark, kept in their browser for this dashboard
   const fx = useDashboardFocus(`${connectionId}:shared:${owner}:${dashboardId}`);
+  const preview = !!onDraft;
+  const [revision, setRevision] = useState(0);
+  const recheck = useCallback(() => {
+    setData(null);
+    setCards([]);
+    setRevision(n => n + 1);
+  }, []);
+  // The owner can still read old versions after withdrawal. Check the current
+  // publication separately before allowing any of its cards to run.
+  const publishedVersion = useCallback(async () => {
+    if (preview) {
+      const { cockpit: dashboard } = await getDashboard(connectionId, dashboardId);
+      return dashboard.retired ? null : appWords(dashboard).readersSee;
+    }
+    const shared = await listSharedDashboards(connectionId);
+    return shared.find(item => item.owner === owner && item.cockpit_id === dashboardId)?.version ?? null;
+  }, [connectionId, dashboardId, owner, preview]);
+  useEffect(() => {
+    const resume = () => { if (!document.hidden) recheck(); };
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) resume(); };
+    window.addEventListener("focus", resume);
+    window.addEventListener("pageshow", restore);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pageshow", restore);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [recheck]);
+  // A reader can stay foregrounded while a publisher works in another session.
+  // Only check the publication here. Don't rerun queries on a timer.
+  useEffect(() => {
+    if (!data) return;
+    let cancelled = false;
+    const timer = window.setInterval(async () => {
+      if (document.hidden) return;
+      const version = await publishedVersion().catch(() => null);
+      if (!cancelled && version !== data.cockpit.version) recheck();
+    }, 20000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [data, publishedVersion, recheck]);
   useEffect(() => {
     let cancelled = false;
     setProblem("");
     (async () => {
       try {
+        const version = await publishedVersion();
+        if (cancelled) return;
+        if (version == null) throw new Error("This app is no longer published to you.");
         const read = await getSharedDashboard(connectionId, owner, dashboardId, range);
-        const placed = new Set(read.cockpit.spec ? cardsPlaced(read.cockpit.spec) : []);
+        if (cancelled) return;
+        const dashboard = read.cockpit;
+        if (dashboard.version !== version) throw new Error("The published version changed. Reopen the app to read it.");
+        const placed = new Set(dashboard.spec ? cardsPlaced(dashboard.spec) : []);
         const runs = await Promise.all(read.cards.filter(c => placed.has(c.id)).map(async (card): Promise<CardState> => {
           // Arc AP-8 — a query reading the dashboard's values is run by its own cell, with them
           if (valuesRead(card.sql).length) return { card };
-          try { return { card, run: await runCard(card.id, range, { compare: true, focus: focusOfCard(read.cockpit.spec, fx.focus, card.id) }) }; }
+          try { return { card, run: await runCard(card.id, range, { compare: true, focus: focusOfCard(dashboard.spec, fx.focus, card.id) }) }; }
           catch { return { card, failed: true }; }
         }));
         if (cancelled) return;
         setData(read); setCards(runs);
       } catch (e) {
-        if (!cancelled) setProblem((e as Error).message || "The dashboard could not be read.");
+        if (!cancelled) {
+          setData(null);
+          setCards([]);
+          setProblem((e as Error).message || "The dashboard could not be read.");
+        }
       }
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the range and the focus are read through their keys
-  }, [connectionId, owner, dashboardId, rangeKey, fx.key]);
-  const doors = useMemo<DashboardDoors>(() => ({
-    onRefresh: async (id: string) => {
-      try { const run = await runCard(id, range, { compare: true, focus: focusOfCard(data?.cockpit.spec, fx.focus, id) }); setCards(cs => cs.map(c => (c.card.id === id ? { ...c, run, failed: false } : c))); }
-      catch { setCards(cs => cs.map(c => (c.card.id === id ? { ...c, failed: true } : c))); }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the range and the focus are read through their keys
-  }), [rangeKey, fx.key]);
+  }, [connectionId, owner, dashboardId, rangeKey, fx.key, revision, publishedVersion]);
+  const doors = useMemo<DashboardDoors>(() => ({ onRefresh: recheck }), [recheck]);
   const host = useMemo(() => hostStateOf(data?.range.status ?? "standing", cards), [data?.range.status, cards]);
   const images = useMemo<Record<string, ImageStamp>>(() => Object.fromEntries(
     Object.entries(data?.images ?? {}).map(([id, s]) => [id, { ...s, url: dashboardImageUrl(connectionId, id) }])), [data?.images, connectionId]);
@@ -911,7 +956,8 @@ function SharedDashboardView({ connectionId, schema, owner, dashboardId, range, 
   const subject = data && sharedSpec
     ? dashboardSubject(connectionId, `shared:${owner}:${dashboardId}`, titleOfSpec(sharedSpec) || dashboardId, data.range) : null;
   useOnPage(subject);
-  if (problem) return <ErrorState kind="Not read" what="This shared dashboard could not be read." means={problem} />;
+  if (problem) return <ErrorState kind="Not read" what="This shared dashboard could not be read." means={problem}
+    doors={[{ label: "Check again", onClick: recheck }, ...(onDraft ? [{ label: "Back to your draft", onClick: onDraft }] : [])]} />;
   if (!data || !sharedSpec) return <div className="aug-fs-sm" data-testid="dashboard-loading" style={{ color: "var(--t3)" }}>Reading the shared dashboard…</div>;
   return (
     <div data-testid="dashboard-shared" data-owner={owner} data-dashboard={dashboardId}>
@@ -1090,8 +1136,8 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const NO_STEPS = { past: [] as Step[], future: [] as Step[] };
   const [stacks, setStacks] = useState(NO_STEPS);
   const readAfterKeep = useRef(false);
-  const burst = useRef<{ spec: DashboardSpec | null; cockpit: string; note: string; timer: ReturnType<typeof setTimeout> | null;
-    chain: Promise<void>; since: boolean }>({ spec: null, cockpit: "", note: "", timer: null, chain: Promise.resolve(), since: false });
+  const burst = useRef<{ spec: DashboardSpec | null; dashboardId: string; note: string; timer: ReturnType<typeof setTimeout> | null;
+    chain: Promise<void>; since: boolean }>({ spec: null, dashboardId: "", note: "", timer: null, chain: Promise.resolve(), since: false });
 
   const rangeKey = JSON.stringify(range ?? null);
   /** When the open dashboard's cards were last read — the title row's "last read". */
@@ -1148,20 +1194,21 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
     (async () => {
       try {
         const read = await getDashboard(connectionId, chosen, range);
-        const placed = new Set(read.cockpit.spec ? cardsPlaced(read.cockpit.spec) : []);
+        const dashboard = read.cockpit;
+        const placed = new Set(dashboard.spec ? cardsPlaced(dashboard.spec) : []);
         const runs = await Promise.all(read.cards.filter(c => placed.has(c.id)).map(async (card): Promise<CardState> => {
           // Arc AP-8 — a query reading the dashboard's values is run by its own cell, with them
           if (valuesRead(card.sql).length) return { card };
-          try { return { card, run: await runCard(card.id, range, { compare: true, focus: focusOfCard(read.cockpit.spec, fx.focus, card.id) }) }; }
+          try { return { card, run: await runCard(card.id, range, { compare: true, focus: focusOfCard(dashboard.spec, fx.focus, card.id) }) }; }
           catch { return { card, failed: true }; }
         }));
         if (cancelled) return;
         // A card pinned from here lands on the dashboard in view (§6 item 36(k)).
-        if (adopt.current && read.cockpit.spec && !read.cockpit.retired) {
+        if (adopt.current && dashboard.spec && !dashboard.retired) {
           adopt.current = false;
           const fresh = read.cards.filter(c => !known.current.has(c.id) && !placed.has(c.id));
           if (fresh.length) {
-            let spec = read.cockpit.spec as DashboardSpec;
+            let spec = dashboard.spec as DashboardSpec;
             for (const c of fresh) spec = placeCard(spec, c.id, target.current ?? undefined);
             target.current = null;
             const note = adoptNote.current || "a card pinned from the Briefing";
@@ -1235,7 +1282,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const edit = useCallback((change: (s: DashboardSpec) => DashboardSpec, note: string, said: string) => {
     if (!data?.cockpit.spec) return;
     const b = burst.current;
-    const base = (b.spec && b.cockpit === data.cockpit_id ? b.spec : data.cockpit.spec) as DashboardSpec;
+    const base = (b.spec && b.dashboardId === data.cockpit_id ? b.spec : data.cockpit.spec) as DashboardSpec;
     if (b.timer) { clearTimeout(b.timer); b.timer = null; }
     if (b.spec) { b.spec = null; setDraft(null); setPending(false); }
     b.chain = b.chain.then(() => write(() => keepDashboard(connectionId, data.cockpit_id, boxed(base, change(base)), note), () => said).then(() => undefined));
@@ -1247,12 +1294,12 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const sendBurst = useCallback(() => {
     const b = burst.current;
     if (b.timer) { clearTimeout(b.timer); b.timer = null; }
-    const sent = b.spec, cockpit = b.cockpit, note = b.note;
-    if (!sent || !cockpit) return;
+    const sent = b.spec, dashboardId = b.dashboardId, note = b.note;
+    if (!sent || !dashboardId) return;
     b.chain = b.chain.then(async () => {
       try {
-        const k = await keepDashboard(connectionId, cockpit, sent, note);
-        setData(d => (d && d.cockpit_id === cockpit ? { ...d, cockpit: { ...d.cockpit, spec: sent, version: k.version ?? d.cockpit.version } } : d));
+        const k = await keepDashboard(connectionId, dashboardId, sent, note);
+        setData(d => (d && d.cockpit_id === dashboardId ? { ...d, cockpit: { ...d.cockpit, spec: sent, version: k.version ?? d.cockpit.version } } : d));
         burst.current.since = true;
         setSavedAt(Date.now());
         // a duplicate placed a card made for it: read the cards again, now the dashboard places it
@@ -1270,10 +1317,10 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
   const keepSoon = useCallback((change: (s: DashboardSpec) => DashboardSpec, note: string) => {
     if (!data?.cockpit.spec) return;
     const b = burst.current;
-    const same = b.spec && b.cockpit === data.cockpit_id;
+    const same = b.spec && b.dashboardId === data.cockpit_id;
     const prev = (same ? b.spec : data.cockpit.spec) as DashboardSpec;
     const next = boxed(prev, change(prev));
-    b.spec = next; b.cockpit = data.cockpit_id; b.note = note;
+    b.spec = next; b.dashboardId = data.cockpit_id; b.note = note;
     setDraft(next); setPending(true);
     if (b.timer) clearTimeout(b.timer);
     b.timer = setTimeout(sendBurst, KEEP_AFTER_MS);
@@ -1982,7 +2029,7 @@ export function BriefingDashboards({ connectionId, schema, onOpenSource, onEvide
         <MetricsDashboard connectionId={connectionId} schema={schema}
           value={chosenRange} onChange={setChosenRange} />
       ) : chosen.startsWith("shared:") ? (
-        <SharedDashboardView connectionId={connectionId} schema={schema}
+        <SharedDashboardView key={JSON.stringify([connectionId, chosen])} connectionId={connectionId} schema={schema}
           owner={chosen.slice("shared:".length, chosen.lastIndexOf("/"))} dashboardId={chosen.slice(chosen.lastIndexOf("/") + 1)}
           range={null} chosenRange={chosenRange} onRange={setChosenRange}
           onStarted={id => { choose(id); reload(); }}

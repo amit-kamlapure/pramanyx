@@ -89,6 +89,8 @@ interface Props {
   initialAgentId?: string;
   /** Beside another page: the address stays that page's, and the connection's general suggestions are left out. */
   beside?: boolean;
+  /** An existing Ask tab remains pinned while the page changes connections. */
+  differentPageSource?: boolean;
   /** Which screen's `?chat=` is this panel's: `main` for the Ask screen, `canvas:<id>` for a canvas (`addressIsMine`). */
   address?: string;
   /** The coworker's layout for the conversation (`chat/harnessLook.ts`): the Ask panel's. */
@@ -117,6 +119,43 @@ export type ChatMode = "ask" | "investigate";
  *  `ChatMode` would silently delete those three behaviours.
  */
 type RouteMode = ChatMode | "auto";
+
+/** A rejected team request may have reached a model or failed earlier.
+ * Explain the safe next step only for a confirmed refusal with no results. */
+function SeparateSources({ turn, names }: { turn: ChatTurn; names: Record<string, string> }) {
+  if (turn.status !== "done" || turn.rows.length || turn.columns.length || turn.sql ||
+      !turn.guardReceipts.some(r => r.guard === "approved_measures" && r.action === "not_answered")) return null;
+  const words = (value: string) => " " + value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
+  const q = words(turn.question);
+  const mentioned = new Set(Object.values(names).map(words).filter(name => name.trim() && q.includes(name)));
+  if (mentioned.size < 2) return null;
+  return <p className="aug-fs-sm" style={{ color: "var(--t2)" }}>
+    No figures were combined. Ask separately for each source and use Compare to review the receipts.
+    Verify units, currencies and reporting calendars before combining figures.
+  </p>;
+}
+
+/** A focused question needs the approved metric's contact. Draft authors
+ * and approvers do not own it by implication. */
+function MetricOwner({ connectionId, metric }: { connectionId: string; metric: string }) {
+  const access = useSearchVisibility();
+  const visible = access.kind("metric") && !access.blocked(metric);
+  const { data, isError } = useQuery({
+    queryKey: ["ask-mention-metrics", access.key, connectionId],
+    queryFn: () => getMetrics(connectionId),
+    enabled: visible && !!connectionId,
+  });
+  if (!visible || !connectionId) return null;
+  const approved = data?.filter(m => m.name === metric && m.status === "approved") ?? [];
+  const owners = new Set(approved.map(m => m.owner?.trim() || ""));
+  const owner = approved[0]?.owner?.trim();
+  const text = isError ? "Metric owner unavailable" : !data ? "Checking metric owner…"
+    : !approved.length ? "No approved definition found"
+    : owners.size > 1 ? "Definitions disagree on the owner. Check the approved version in the answer receipt."
+    : !owner ? "No owner recorded for this metric"
+    : access.blocked(owner) ? "Metric owner unavailable" : "Metric owner · " + owner;
+  return <p className="aug-fs-sm" style={{ color: "var(--t2)" }}>{text}</p>;
+}
 
 /** The connection's tables and metrics a person can mention with @: read from the shared caches, and only once a mention
  *  has been started, so a conversation nobody mentions anything in reads neither. */
@@ -829,7 +868,7 @@ export function ChatPanel(props: Props) {
   return <Conversation key={JSON.stringify([scope, props.canvasId, allows("agentic-ops"), allows("semantic")])} {...props} />;
 }
 
-function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
+function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, initialMessages, initialQuestion, initialMode, coworkerSubmit, initialInsightId, capabilities, initialAgentId, beside = false, differentPageSource, address, harness = true, oneConversation = true, onSession, onNew, takesQueued = false }: Props) {
   // Read during the first render, into a ref, because both this component and page.tsx's
   // URL-sync effect rewrite the query string — whichever ran first would erase the id
   // before the restore below could read it. A ref initializer is safe here specifically
@@ -1468,9 +1507,17 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
     textareaRef.current?.focus();
   }, [input, sendQuestion, mode, attachedFile, takeFile, sheetHere, setInput]);
 
+  const [confirmSource, setConfirmSource] = useState(false);
+  useEffect(() => setConfirmSource(false), [input, differentPageSource, sessionId, takesQueued]);
+
   /** The composer's send. Beside a sheet, a file goes to a proposal for a new sheet and a change asked for to a proposal on
    *  the sheet; a question is asked, and remembered as asked about the sheet. */
-  const sendFromComposer = useCallback(() => {
+  const sendFromComposer = useCallback((confirmed = false) => {
+    if (differentPageSource && !confirmed) {
+      setConfirmSource(true);
+      return;
+    }
+    setConfirmSource(false);
     if (sheetsHome && attachedFile) {
       const f = attachedFile; setAttachedFile(null); setInput(""); sheetAssist.proposeFile(f, input.trim(), turns.length); return;
     }
@@ -1481,7 +1528,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
       if (words) setSheetAsked(s => new Set(s).add(turns.length));
     }
     void handleSend();
-  }, [sheetHere, sheetsHome, input, attachedFile, sheetAssist, turns.length, handleSend, setInput, setAttachedFile]);
+  }, [differentPageSource, sheetHere, sheetsHome, input, attachedFile, sheetAssist, turns.length, handleSend, setInput, setAttachedFile]);
   const askOnSheet = (words: string) => { setSheetAsked(s => new Set(s).add(turns.length)); void handleSend(words); };
   const proposeOnSheet = (words: string) => sheetAssist.proposeChange(words, turns.length);
   const sheetEntriesAfter = (n: number) => sheetAssist.entries.filter(en => en.after === n).map(en => (
@@ -1489,6 +1536,19 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
   ));
 
   const isEmpty = messages.length === 0 && sheetAssist.entries.length === 0;
+  // Source warnings, owner details and wrapped questions change the floating
+  // composer's height. Keep the final answer's controls above it.
+  const composer = useRef<HTMLDivElement>(null);
+  const spacer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = composer.current, gap = spacer.current;
+    if (!box || !gap) return;
+    const resize = new ResizeObserver(() => {
+      gap.style.height = (box.offsetHeight + 24) + "px";
+    });
+    resize.observe(box);
+    return () => resize.disconnect();
+  }, [isEmpty]);
 
   // The coworker's layout, for the parts of an answer that look different in it; what an answer stood on opens over the
   // conversation, inside the panel
@@ -1559,6 +1619,9 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
     </div>
   ) : null;
 
+  const owner = subject?.kind === "focus" && subject.focus.kind === "metric"
+    ? <MetricOwner connectionId={connectionId} metric={subject.focus.id} /> : null;
+
   const inputBoxProps: InputBoxProps = {
     priorReview: !!priorReview,
     quickNext: quickOnce.current,
@@ -1570,7 +1633,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
     streaming: busy,
     mode,
     setMode,
-    onSend: sendFromComposer,
+    onSend: () => sendFromComposer(),
     onStop: stop,
     onClear: clear,
     assist,
@@ -1715,6 +1778,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
 
             {sheetDoors && <SheetGrounding doors={sheetDoors} />}
             {reader}
+            {owner}
             <InputBox {...inputBoxProps} multiline />
 
             {quickReads}
@@ -1791,6 +1855,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
                 {turns.map(({ turn, userMsg, assistantMsg }, i) => (
                   <div
                     key={turn.id}
+                    data-testid="conversation-turn"
                     className="aug-anim-up"
                     ref={el => {
                       if (el) turnTopRefs.current.set(turn.id, el);
@@ -1837,6 +1902,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
                         onRetry={(q) => handleSend(q)}
                       />
                     </ErrorBoundary>
+                    <SeparateSources turn={turn} names={connNames} />
                     <SheetTurnFoot turn={turn} doors={sheetDoors} asked={sheetAsked.has(i)} onPropose={proposeOnSheet} />
                     {answerableRun(turn) && <AnswerNow key={answerableRun(turn)} runId={answerableRun(turn) as string} />}
                     {turn.keepGoing && turn.status !== "loading" && i === turns.length - 1 && (
@@ -1871,7 +1937,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
                   </div>
                 ))}
                 {/* Spacer so last message clears the floating input — and, beside a sheet, the line of what it reads */}
-                <div className="max-md:hidden" style={{ height: sheetDoors ? 196 : 172 }} />
+                <div ref={spacer} className="max-md:hidden" style={{ height: sheetDoors ? 196 : 172 }} />
               </div>
             </div>
 
@@ -1883,7 +1949,7 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
             }} />
 
             {/* Reserve the composer's actual height on phones so it never covers the reply. */}
-            <div className="relative shrink-0 py-2 md:absolute md:bottom-5 md:py-0" style={{
+            <div ref={composer} className="relative shrink-0 py-2 md:absolute md:bottom-5 md:py-0" style={{
               left: 0, right: 0,
               zIndex: 2, pointerEvents: "none",
             }}>
@@ -1917,6 +1983,15 @@ function Conversation({ connectionId, canvasId, quickReads, restoreSessionId, in
               <div className="w-full max-w-[var(--measure-chat)] px-[var(--chat-gutter)] mx-auto space-y-2" style={{ pointerEvents: "all" }}>
                 {sheetDoors && <SheetGrounding doors={sheetDoors} />}
                 {reader}
+                {owner}
+                {confirmSource && differentPageSource && (
+                  <div role="alert" className="aug-fs-sm p-2">
+                    Which source should answer? Your question is still a draft. To use the page source, start a new conversation above.
+                    <Button size="xs" variant="outline" onClick={() => sendFromComposer(true)}>
+                      Send to this conversation’s source
+                    </Button>
+                  </div>
+                )}
                 <InputBox {...inputBoxProps} />
                 {quickReads}
             {!canvasId && <p className="aug-fs-sm text-center" style={{ color: "var(--t3)" }}>Always review the accuracy of responses.</p>}

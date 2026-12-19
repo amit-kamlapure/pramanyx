@@ -1,4 +1,5 @@
 "use client";
+import { LocalChannel } from "./automations/LocalChannel";
 import { ReliabilityCheck } from "./automations/ReliabilityCheck";
 import { ScheduledAnswer, previousReceipt, DeliveryStatus } from "./automations/ScheduledAnswer";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -52,7 +53,7 @@ import { askConfirm } from "@/components/ui/confirm";
 
 // ── Vocabulary (mirrors the backend Literals) ────────────────────────────────────
 
-type View = "list" | "runs" | "inbox" | "canvas";
+type View = "list" | "runs" | "inbox" | "canvas" | "local";
 
 const OUTCOME_COLOR: Record<string, string> = {
   fired:     "var(--grn3)",
@@ -371,7 +372,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
     <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--bg-0)", color: "var(--t1)" }}>
       {/* Header: the views as a tab strip, the list's toolbar at its end — not beside a conversation. */}
       {!beside && <TabStrip label="Automation views" value={view} onChange={setView} style={{ padding: "12px 20px 0", flexShrink: 0 }}
-        tabs={[{ id: "list", label: "Automations" }, { id: "runs", label: "Runs" }, { id: "inbox", label: "Inbox", badge: pendingCount }]}
+        tabs={[{ id: "list", label: "Automations" }, { id: "runs", label: "Runs" }, { id: "inbox", label: "Inbox", badge: pendingCount }, { id: "local", label: "Test channel" }]}
         trailing={<>
         {view === "list" && (
           <>
@@ -473,7 +474,7 @@ export function AutomationsPanel({ connId, focusId, sentence = "", beside = fals
             </div>
           </div>
         )}
-        {showSpinner && <Loading what="automations" />}
+        {view === "local" ? <LocalChannel key={connId} /> : showSpinner && <Loading what="automations" />}
 
         {/* A SENTENCE IS THE WAY IN (the user, 2026-11-16: "this should be the de-facto way of scheduling literally
             anything"). Say what should happen and when; the designer drafts the whole chain from what this

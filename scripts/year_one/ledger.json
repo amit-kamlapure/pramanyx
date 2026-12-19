@@ -1,0 +1,22 @@
+{
+  "northwind.sqlite": "279b34136771aee75d802094b3329515a2b01da65d2a20a4a9e3b58c29b4fd20",
+  "retail.duckdb": "5d53d04e85d2812cf7ff323dfcf6638ab7dbe8882ba918b2d8b40cc9016bb0e2",
+  "orders": 830,
+  "freight": "64942.69",
+  "sales": "1265793.0395",
+  "statuses": [
+    [
+      "Complete",
+      480
+    ],
+    [
+      "Cancelled",
+      60
+    ],
+    [
+      "Returned",
+      60
+    ]
+  ],
+  "rows": 600
+}

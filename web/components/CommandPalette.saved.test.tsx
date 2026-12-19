@@ -3,7 +3,8 @@
  * A query saved in the SQL Editor is found in ⌘K by its name, and opens in the SQL Editor (audit R9, 2026-12-09: the new
  * user saved "AUDIT UI 12-08 monthly revenue" and could not find it again by its exact name).
  */
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import { render } from "@/lib/testingProfile";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 

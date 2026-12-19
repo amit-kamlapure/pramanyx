@@ -908,6 +908,16 @@ textarea.aug-input, .aug-textarea { min-height: 56px; padding: 7px 9px; line-hei
   border-left: 1px solid var(--b1);
   background: var(--bg-1);
 }
+.aug-record-page { display: flex; flex: 1; min-width: 0; min-height: 0; background: var(--bg-0); }
+.aug-record-body { flex: 1; min-width: 0; overflow-y: auto; }
+/* Keep the decision and evidence ahead of its metadata on a narrow screen. */
+@media (max-width: 860px) {
+  .aug-record-page { display: block; overflow-y: auto; overflow-wrap: anywhere; }
+  .aug-record-page > .aug-rail { width: auto; border-left: 0; border-top: 1px solid var(--b1); }
+  .aug-record-page > .aug-record-body { overflow: visible; }
+  .aug-record-body > .aug-page { padding: 12px 16px 24px; }
+  .aug-titlebar:has(.aug-title-back) .aug-page-title { white-space: normal; overflow-wrap: anywhere; }
+}
 .aug-rail-head { display: flex; align-items: center; gap: 8px; height: 36px; margin-bottom: 2px; }
 .aug-rail-row {
   display: grid;

@@ -77,6 +77,11 @@ class Canvas(BaseModel):
     updated_at: str = ""
 
     @property
+    def owner(self) -> str:
+        """Canvas ownership stays with its creator. Only workbooks support handover."""
+        return self.created_by
+
+    @property
     def primary_connection_id(self) -> Optional[str]:
         """The connection_id of the first (and currently only) scope."""
         return self.scopes[0].connection_id if self.scopes else None

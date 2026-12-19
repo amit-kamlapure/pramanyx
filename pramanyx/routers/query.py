@@ -124,10 +124,13 @@ async def _run_watched(db, work, *, request: Request, limit_ms: float):
         raise QueryAborted(reason, (loop.time() - started) * 1000.0, limit_ms)
 
 
+DEFAULT_QUERY_LIMIT = 500
+
+
 class _QueryRunRequest(BaseModel):
     conn_id: str
     sql: str
-    limit: int = 500
+    limit: int = DEFAULT_QUERY_LIMIT
     use_cache: bool = False
     use_bulk: bool = False
     # SE-0: "typed" returns JSON-native rows (real null, not the string "NULL"),
@@ -667,7 +670,7 @@ class _QueryMoreRequest(_QueryCountRequest):
     #: Rows already shown — the page starts after them.
     offset: int = 0
     #: Rows to add. The route asks the engine for one more: that row arriving is the proof there is more.
-    limit: int = 500
+    limit: int = DEFAULT_QUERY_LIMIT
 
 
 #: The refusal codes, stable for the web and for tests. The engine's or the gate's own words ride beside them.
@@ -899,7 +902,7 @@ class _RelatedRowsRequest(BaseModel):
     other_table: str
     other_column: str
     schema_name: Optional[str] = None
-    limit: int = 500
+    limit: int = DEFAULT_QUERY_LIMIT
     source: Literal["query_builder", "query_workbench"] = "query_workbench"
 
 
@@ -1005,7 +1008,7 @@ class _SemanticOpRequest(BaseModel):
     k: int = 10                              # top_k: how many rows to keep
     instruction: Optional[str] = None        # required for aggregate
     out_column: str = "answer"               # aggregate: name of the synthesized column
-    limit: int = 500
+    limit: int = DEFAULT_QUERY_LIMIT
     max_rows: int = 200
     override_cap: bool = False
 

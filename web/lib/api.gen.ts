@@ -5457,6 +5457,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connections/{conn_id}/rotate-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Password
+         * @description Keep host, account, database and schema fixed. Never return driver diagnostics.
+         */
+        post: operations["rotate_password_connections__conn_id__rotate_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/connections/{conn_id}/schema": {
         parameters: {
             query?: never;
@@ -18946,6 +18966,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pipelines/{conn_id}/{identifier}/delivery-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delivery Check
+         * @description Exercise notification retries without contacting a configured destination.
+         */
+        post: operations["delivery_check_pipelines__conn_id___identifier__delivery_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pipelines/{conn_id}/{identifier}/output/{revision}": {
         parameters: {
             query?: never;
@@ -19686,6 +19726,24 @@ export interface paths {
          *     applies it, puts each person in their team's group, and journals it under the person who ran it.
          */
         post: operations["import_directory_rbac_directory_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rbac/handover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Handover */
+        get: operations["handover_rbac_handover_get"];
+        put?: never;
+        /** Handover And Disable */
+        post: operations["handover_and_disable_rbac_handover_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24321,6 +24379,8 @@ export interface components {
             column_types?: string | null;
             /** File */
             file: string;
+            /** Required Columns */
+            required_columns?: string | null;
             /** Schema */
             schema?: string | null;
             /** Table Name */
@@ -28233,6 +28293,16 @@ export interface components {
              */
             source_url: string;
         };
+        /** PasswordRotation */
+        PasswordRotation: {
+            /** Contact */
+            contact: string;
+            /**
+             * Password
+             * Format: password
+             */
+            password: string;
+        };
         /** PauseRequest */
         PauseRequest: {
             /**
@@ -30647,6 +30717,17 @@ export interface components {
             method?: ("full" | "lora") | null;
             /** Teach By */
             teach_by?: ("example" | "preference" | "reward") | null;
+        };
+        /** Transfer */
+        Transfer: {
+            /** Items */
+            items: {
+                [key: string]: string;
+            }[];
+            /** Person */
+            person: string;
+            /** Successor */
+            successor: string;
         };
         /** TransitionRequest */
         TransitionRequest: {
@@ -42947,6 +43028,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_password_connections__conn_id__rotate_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordRotation"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -65891,6 +66007,52 @@ export interface operations {
             };
         };
     };
+    delivery_check_pipelines__conn_id___identifier__delivery_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conn_id: string;
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description The caller lacks permission or the current policy cannot be verified. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The connection, pipeline or output is unavailable in this scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_pipeline_output: {
         parameters: {
             query?: never;
@@ -67215,6 +67377,70 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DirectoryImport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    handover_rbac_handover_get: {
+        parameters: {
+            query?: {
+                person?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    handover_and_disable_rbac_handover_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Transfer"];
             };
         };
         responses: {

@@ -3,7 +3,8 @@
  * Choosing a recent run in ⌘K OPENS it (the 2026-12-08 audit). It used to ask the run's question again — and choosing
  * one that was still running started a second deep run nobody asked for.
  */
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import { render } from "@/lib/testingProfile";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 

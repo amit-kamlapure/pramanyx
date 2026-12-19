@@ -19,6 +19,7 @@ import { inPlace, ItemRow, Said } from "@/components/discover/parts";
 import { Icon } from "@/components/ui/icon";
 import { readDiscoverItems, type DiscoverItem, type DiscoverKind } from "@/lib/discover";
 import { relTime } from "@/lib/format";
+import styles from "./Home.module.css";
 
 /** What a person makes and comes back to — the kinds the list reads, in the words its head says them. */
 const KINDS: DiscoverKind[] = ["dashboard", "canvas", "saved_query", "sheet"];
@@ -46,6 +47,7 @@ function RunRow({ r, onOpen }: { r: RecentRun; onOpen: () => void }) {
 }
 
 interface RecentProps {
+  isPinned?: (item: DiscoverItem) => boolean;
   /** Home's newest runs, newest first. */
   runs: RecentRun[];
   workspaceId?: string;
@@ -59,7 +61,7 @@ export function RecentWork(props: RecentProps) {
   const runs = chat ? props.runs.filter(r => (!r.canvas_id || can("canvases")) && !blocked(r.question)) : [];
   // Remount on permission changes so an earlier read can never supply a hidden row or error.
   return (
-    <div style={{ flex: "1 1 360px", minWidth: 0 }}>
+    <div className={styles.recent}>
       <DiscoverHost.Provider value={chat ? null : { open: openInApp }}>
         <RecentList key={JSON.stringify([access.key, props.workspaceId])} {...props} runs={runs} access={access} />
       </DiscoverHost.Provider>
@@ -67,7 +69,7 @@ export function RecentWork(props: RecentProps) {
   );
 }
 
-function RecentList({ runs, workspaceId, onOpenRun, access }: RecentProps & { access: ReturnType<typeof useSearchVisibility> }) {
+function RecentList({ runs, workspaceId, onOpenRun, access, isPinned }: RecentProps & { access: ReturnType<typeof useSearchVisibility> }) {
   const [kinds] = useState(() => KINDS.filter(access.kind));
   const [items, setItems] = useState<DiscoverItem[] | null>(null);
   const [unread, setUnread] = useState<string[]>([]);
@@ -97,16 +99,17 @@ function RecentList({ runs, workspaceId, onOpenRun, access }: RecentProps & { ac
     return false;
   });
   type Row = { at: string; item?: DiscoverItem; run?: RecentRun };
-  const rows: Row[] = [...(items ?? []).filter(access.item).map(item => ({ at: item.updated_at, item })),
+  const rows: Row[] = [...(items ?? []).filter(item => access.item(item) && !isPinned?.(item)).map(item => ({ at: item.updated_at, item })),
     ...conversations.map(run => ({ at: run.started_at ?? "", run }))]
     .sort((a, b) => (b.at || "").localeCompare(a.at || ""))
     .slice(0, SHOWN);
+  if (!rows.length && items?.length && !unread.length && items.every(item => isPinned?.(item))) return null;
   return (
-    <Card label="Recent work" testId="home-recent">
+    <Card label="Recent work" testId="home-recent" style={{ paddingBottom: 0 }}>
       {unread.length > 0 && <Said lines={[`Not read: ${unread.map(k => k.replace("_", " ")).join(", ")}.`]} />}
       {items === null && conversations.length === 0 ? <Empty>Reading what you worked on…</Empty>
         : rows.length === 0 ? <Empty>No recent work yet.</Empty>
-        : rows.map(({ item, run }) => (run
+        : <div className={styles.rows}>{rows.map(({ item, run }) => (run
           ? <div key={`run:${run.id}`}>
               <RunRow r={run} onOpen={() => onOpenRun(run.id, run.kind)} />
               {repeats.has(run.id) && <details className="aug-fs-sm" style={{ paddingLeft: 24 }}>
@@ -115,7 +118,7 @@ function RecentList({ runs, workspaceId, onOpenRun, access }: RecentProps & { ac
                   <RunRow key={earlier.id} r={earlier} onOpen={() => onOpenRun(earlier.id, earlier.kind)} />)}
               </details>}
             </div>
-          : <ItemRow key={`${item!.kind}:${item!.id}`} item={item!} many />))}
+          : <ItemRow key={`${item!.kind}:${item!.id}`} item={item!} many />))}</div>}
     </Card>
   );
 }

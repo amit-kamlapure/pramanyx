@@ -740,6 +740,16 @@ export function formatTimestamp(
   return d.toLocaleString();
 }
 
+// Distinguish the two occurrences of a local hour when daylight saving ends.
+export function formatTimestampWithOffset(value: string | number) {
+  const date = new Date(value);
+  const label = formatTimestamp(value);
+  if (!Number.isFinite(date.getTime())) return label;
+  const offset = new Intl.DateTimeFormat(undefined, { timeZoneName: "shortOffset" })
+    .formatToParts(date).find(part => part.type === "timeZoneName")?.value;
+  return offset ? `${label} ${offset}` : label;
+}
+
 /**
  * A moment as `YYYY-MM-DD HH:mm` in the reader's own time — the ledger-column form
  * (tabular, sortable by eye) where `formatTimestamp` is the receipt form. "—" for empty;

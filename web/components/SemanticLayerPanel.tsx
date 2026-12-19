@@ -766,8 +766,9 @@ function Scope({
   );
 }
 
-export function SemanticLayerPanel({ connectionId, connName, connections = [] }: {
+export function SemanticLayerPanel({ connectionId, connName, connections = [], onConnectionChange }: {
   connectionId: string; connName?: string; connections?: ConnOption[];
+  onConnectionChange?: (id: string) => void;
 }) {
   // The tab deep-links as ?semtab= (lowercased). Written on change via replaceState — the shell's
   // URL sync starts from location.search and only touches its own params, so semtab survives its rewrites.
@@ -823,7 +824,7 @@ export function SemanticLayerPanel({ connectionId, connName, connections = [] }:
   // it; its own picker still moves within the workspace. Until 2026-10-15 it filled only an EMPTY choice, so a panel
   // visited on one workspace kept that connection after a switch: the dashboard on LuxExperience, the Metrics tab still
   // on Workspace's sixteen rows, and the scope's picker blank because its connection was no longer in the list.
-  useEffect(() => { if (connectionId) setActiveConn(connectionId); }, [connectionId]);
+  useEffect(() => { setActiveConn(connectionId); }, [connectionId]);
 
   const [catalog, setCatalog] = useState<CatalogEntry>();
   useEffect(() => {
@@ -871,7 +872,7 @@ export function SemanticLayerPanel({ connectionId, connName, connections = [] }:
       activeConn={activeConn}
       schemas={schemas} tables={tables}
       scopeSchema={scopeSchema} scopeTable={scopeTable}
-      onConn={setActiveConn}
+      onConn={id => { setActiveConn(id); onConnectionChange?.(id); }}
       onSchema={setScopeSchema} onTable={setScopeTable}
       loading={schemaLoading}
       withTable={activeTab === "Annotations"}

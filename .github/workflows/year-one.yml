@@ -1,0 +1,39 @@
+name: Year one · Signed profiles
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  signed:
+    if: github.event_name == 'workflow_dispatch' || vars.YEAR_ONE_WEEKLY == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "20"
+      - run: uv sync --locked --python 3.11
+      - run: .venv/bin/playwright install --with-deps chromium
+      - run: npm ci --prefix web
+      - name: Check disposable users in Chromium
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:18174
+        run: |
+          set -eu
+          npm --prefix web run dev -- --hostname 127.0.0.1 --port 3211 > "$RUNNER_TEMP/year-web.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$web_pid" || true' EXIT
+          for i in $(seq 1 90); do
+            grep -q 'Ready in' "$RUNNER_TEMP/year-web.log" && break
+            kill -0 "$web_pid" || { cat "$RUNNER_TEMP/year-web.log"; exit 1; }
+            sleep 1
+          done
+          .venv/bin/python scripts/verify_identity_ui.py --year-one --screenshots "$RUNNER_TEMP/year-roles"
+          .venv/bin/python scripts/verify_identity_ui.py --profile-lifecycle --screenshots "$RUNNER_TEMP/year-lifecycle"

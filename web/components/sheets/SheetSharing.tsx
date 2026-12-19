@@ -11,6 +11,7 @@ import { MUTED } from "@/components/clarity/kit";
 import { useCloseOutside } from "@/components/sheets/useCloseOutside";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { toast } from "@/components/ui/toast";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import {
@@ -50,7 +51,14 @@ export function SharePop({ name, sheetId, views, me, onDone, onChanged }: {
           const url = new URL(window.location.href);
           url.searchParams.set("tab", "spreadsheets");
           url.searchParams.set("sheet", sheetId);
-          void navigator.clipboard?.writeText(url.toString());
+          const link = url.toString();
+          if (!navigator.clipboard) {
+            toast.info("Sheet link", { description: link });
+            return;
+          }
+          void navigator.clipboard.writeText(link)
+            .then(() => toast.success("Sheet link copied", { description: link }))
+            .catch(() => toast.error("Copy failed", { description: link }));
         }}>Copy link</Button>
         <Button variant="ghost" size="xs" onClick={onDone}>Done</Button>
       </div>
@@ -94,7 +102,7 @@ export function ShareChooser({ id, me, onChanged, read = readSharing, save: keep
     const share = typedShare(typed, got.groups, level);
     if (!share) return;
     if (share.kind === "person" && share.id === got.maker) {
-      setSaid({ text: `${maker === "you" ? "You" : maker} made it, and can always read and edit it.`, tone: "bad" });
+      setSaid({ text: `${maker === "you" ? "You" : maker} can always read and edit it as the owner.`, tone: "bad" });
       return;
     }
     setShares([...shares.filter(s => !(s.kind === share.kind && s.id === share.id)), share]);
@@ -126,7 +134,7 @@ export function ShareChooser({ id, me, onChanged, read = readSharing, save: keep
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span className="aug-fs-xs" style={MUTED}>
-            {maker === "you" ? "You" : maker} made it, and can always read and edit it. No one else can open it unless listed here.
+            {maker === "you" ? "You" : maker} can always read and edit it as the owner. No one else can open it unless listed here.
           </span>
           {shares.length === 0 && <span className="aug-fs-xs" style={MUTED}>No one is chosen yet.</span>}
           {shares.map(s => (
@@ -166,7 +174,7 @@ export function ShareChooser({ id, me, onChanged, read = readSharing, save: keep
       )}
       {!may && (
         <span className="aug-fs-xs" style={MUTED}>
-          You {got.access === "edit" ? "can edit it" : "can read it"}. Only {maker}, who made it, can change who it is shared with.
+          You {got.access === "edit" ? "can edit it" : "can read it"}. Only {maker}, the owner, can change who it is shared with.
         </span>
       )}
       {said && (

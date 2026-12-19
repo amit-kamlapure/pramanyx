@@ -70,8 +70,9 @@ def _audience(user_id: str) -> set[tuple[str, str]]:
 def level_of(sheet: Sheet, person: str) -> Access:
     """What ``person`` (``user:<id>``) may do to ``sheet``: its maker owns it; a sheet that is the workspace's is
     everyone's to edit; one shared with chosen people is theirs to read or edit, the most any of their shares gives."""
-    if sheet.created_by and person == sheet.created_by:
-        return Access(OWN, "made it")
+    owner = sheet.owner
+    if owner and person == owner:
+        return Access(OWN, "made it" if owner == sheet.created_by else "owns it")
     if sheet.sharing != "chosen":
         return Access(EDIT, "everyone in the workspace can edit it")
     user_id = person.removeprefix("user:")
@@ -90,13 +91,25 @@ def level_of(sheet: Sheet, person: str) -> Access:
     return Access(best, why)
 
 
+def _request_access(sheet: Sheet) -> str:
+    owner = sheet.owner
+    name = person_name(owner)
+    if owner == sheet.created_by:
+        return f"{name} made it; ask them to share it with you."
+    return f"Ask {name}, its owner, to share it with you."
+
+
 def refusal(sheet: Sheet, got: Access, need: str) -> str:
     """Why ``need`` is not held, naming who decides."""
-    maker = person_name(sheet.created_by)
     if not got.level:
-        return f'"{sheet.name}" was not shared with you. {maker} made it; ask them to share it with you.'
+        return f'"{sheet.name}" was not shared with you. {_request_access(sheet)}'
+    owner = sheet.owner
+    maker = person_name(owner)
     if need == OWN:
-        return f'Only {maker}, who made "{sheet.name}", can change who it is shared with or remove it.'
+        relation = "who made" if owner == sheet.created_by else "the owner of"
+        return f'Only {maker}, {relation} "{sheet.name}", can change who it is shared with or remove it.'
+    if owner != sheet.created_by:
+        return f'You can read "{sheet.name}" but not change it. Ask {maker} for edit access.'
     return f'You can read "{sheet.name}" but not change it: {maker} shared it with you to read.'
 
 
@@ -141,7 +154,7 @@ def refusal_for_statement(sql: str, person: str = "", org_id: str = "") -> str:
     sheet = hit[0]
     more = f" (and {len(hit) - 1} more not shared with you)" if len(hit) > 1 else ""
     return (f'The sheet "{sheet.name}"{more} was not shared with you, so this was not run. '
-            f"{person_name(sheet.created_by)} made it; ask them to share it with you.")
+            f"{_request_access(sheet)}")
 
 
 def without_samples(schema: str, org_id: str = "") -> str:
@@ -193,10 +206,10 @@ def described(sheet: Sheet, person: str) -> dict:
     may do; their own access; whether they may change it; and who and what they may choose from."""
     names = _group_names()
     got = level_of(sheet, person)
-    maker = sheet.created_by.removeprefix("user:")
+    maker = sheet.owner.removeprefix("user:")
     shares = [{"kind": s.kind, "id": s.id, "level": s.level,
                "name": s.id if s.kind == "person" else names.get((s.kind, s.id), s.id)}
-              for s in sheet.shared_with]
+              for s in sheet.shared_with if not (s.kind == "person" and s.id == maker)]
     groups = [{"kind": k, "id": i, "name": n} for (k, i), n in sorted(names.items(), key=lambda x: (x[0][0], x[1]))]
     return {"sharing": sheet.sharing, "shared_with": shares, "maker": maker, "access": got.level, "why": got.why,
             "may_change": got.level == OWN, "people": [p for p in _people() if p != maker], "groups": groups}
@@ -207,7 +220,7 @@ def set_sharing(sheet: Sheet, sharing: str, shared_with: list[dict], *, by: str)
     definition, saying who it is shared with now. Only its maker may (`require` ``own``)."""
     require(sheet, by, OWN)
     names = _group_names()
-    sheet.sharing, sheet.shared_with = chosen_shares(sharing, shared_with, sheet.created_by, names, what="a sheet")
+    sheet.sharing, sheet.shared_with = chosen_shares(sharing, shared_with, sheet.owner, names, what="a sheet")
     return model.save(sheet, what=words(sheet, names), by=by)
 
 

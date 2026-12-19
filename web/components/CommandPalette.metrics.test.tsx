@@ -4,7 +4,8 @@
  * "Search everything". The connection's metrics are read as the Semantic Layer keeps them (`GET /metrics`), and one
  * chosen opens its own page, as Discover opens it. The API is mocked: jsdom would reach the live server otherwise.
  */
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import { render } from "@/lib/testingProfile";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -18,7 +19,7 @@ vi.mock("@/lib/addressOnce", async (original) => ({ ...(await original<typeof im
 const { CommandPalette } = await import("@/components/CommandPalette");
 
 const METRICS = [
-  { name: "revenue", label: "Revenue", sql: "SELECT 1", unit: "$", synonyms: ["sales", "turnover"] },
+  { name: "revenue", connection: "c1", label: "Revenue", sql: "SELECT 1", unit: "$", synonyms: ["sales", "turnover"] },
   { name: "return_rate", label: "Return rate", sql: "SELECT 1", unit: "ratio" },
 ];
 
@@ -55,4 +56,25 @@ it("finds it by a word people call it", async () => {
   await user.type(screen.getByPlaceholderText(/search/i), "turnover");
   await waitFor(() => expect(screen.getByText("Metrics")).toBeTruthy());
   expect(screen.getByText("Revenue")).toBeTruthy();
+});
+
+it("keeps hidden tools out of search, including aliases and Enter", async () => {
+  const { templates } = await import("@/lib/profiles");
+  const business = templates.find(template => template.id === "business")!;
+  const user = userEvent.setup();
+  const navigate = vi.fn(), ask = vi.fn();
+  const calls = serve();
+  render(<CommandPalette open onClose={vi.fn()} selectedConn="c1" onNavigate={navigate} onGoToChat={ask} onOpenRun={vi.fn()} />,
+    { ...business, hidden: ["agentic-ops"] });
+  const input = screen.getByPlaceholderText(/search/i);
+  for (const query of ["Open control room", "Agent Ops", "SQL Editor", "query builder", "metrics catalog"]) {
+    await user.clear(input);
+    await user.type(input, query);
+    expect(await screen.findByText("No results in this profile.")).toBeVisible();
+    await user.keyboard("{Enter}");
+  }
+  expect(calls.some(u => u.includes("/metrics?"))).toBe(false);
+  expect(navigate).not.toHaveBeenCalled();
+  expect(ask).not.toHaveBeenCalled();
+  expect(opened).not.toHaveBeenCalled();
 });

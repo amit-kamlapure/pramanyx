@@ -126,6 +126,7 @@ export function SqlMode({
   onTableActionsReady,
   shown = true,
   onTitle,
+  onTabChange,
   catalogOpen,
   onToggleCatalog,
 }: {
@@ -179,6 +180,7 @@ export function SqlMode({
   /** Whether this mode is the one on screen — only then does it speak in the shell's status strip. */
   shown?: boolean;
   /** The open tab's name, for the page's title (undefined on the start page). */
+  onTabChange?: (id: string) => void;
   onTitle?: (name: string | undefined) => void;
   /** The workbench's catalog rail — shown, and its toggle in the run row (the mockup's panel toggle). */
   catalogOpen?: boolean;
@@ -188,6 +190,7 @@ export function SqlMode({
   const [activeId, setActiveId] = useState("");
   const activeIdRef = useRef("");
   activeIdRef.current = activeId;
+  useEffect(() => { onTabChange?.(activeId); }, [activeId, onTabChange]);
   const { run: batch, execute, cancel, closeRun, appendRows, appendResult, setResultIdx } = useSqlRun(connId, activeId);
   const results = batch?.results ?? EMPTY_RESULTS;
   const resultIdx = batch?.index ?? 0;

@@ -283,9 +283,16 @@ function WaitingCard({ lane, empty, onOpen, onAllRead }: {
   );
 }
 
+/** Older monitor messages already start with the name the Inbox adds to the title. */
+function waitingTitle(row: WaitingRow) {
+  if (row.source !== "monitor_alert") return row.title;
+  return row.title.replace(/^(.+?: )\1/, "$1");
+}
+
 /** A waiting thing as Discover draws a row: its glyph, what it is on one line, its kind, connection and how long it has
  *  waited on the next; unread in bold with an accessible label. */
 export function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: WaitingRow) => void }) {
+  const title = waitingTitle(r);
   // The run status and monitor title already tell the reader what failed.
   const kind = r.line && (r.source === "run_unfinished" || r.source === "monitor_unproven") ? "" : rowKind(r);
   const line = [r.line, kind, r.connection_name,
@@ -293,10 +300,10 @@ export function WaitingRowView({ r, onOpen }: { r: WaitingRow; onOpen: (r: Waiti
     .filter(Boolean).join(" · ");
   return (
     <div className="aug-discover-row" data-testid="needs-row" data-read={r.read || undefined}>
-      <a href="#" title={r.title} aria-description={r.read ? undefined : "Unread"} onClick={(e) => inPlace(e, () => onOpen(r))}>
+      <a href="#" title={title} aria-description={r.read ? undefined : "Unread"} onClick={(e) => inPlace(e, () => onOpen(r))}>
         <span className="k"><Icon name={SOURCE_ICON[r.source] ?? (r.lane === "look_after" ? "compass" : "dot")} size={15} /></span>
         <span className="main">
-          <span className="n aug-fs-chrome" style={r.read ? undefined : { fontWeight: 650 }}>{r.title}</span>
+          <span className="n aug-fs-chrome" style={r.read ? undefined : { fontWeight: 650 }}>{title}</span>
           <span className="d aug-fs-sm">{line}</span>
         </span>
         <span className="meta aug-fs-xs">
@@ -547,8 +554,9 @@ export function forYouSubject(r: ForYouRow, ctx: { done: (key: string, words: st
 }
 
 export function waitingSubject(r: WaitingRow, ctx: { onOpenRun?: (runId: string) => void; done: (key: string, words: string) => void }): InspectorSubject {
-  return { key: `${r.source}:${r.id}`, kind: rowKind(r), title: r.title, icon: SOURCE_ICON[r.source] ?? "dot",
-    bare: true, tabs: { overview: <WaitingPage r={r} onOpenRun={ctx.onOpenRun} done={ctx.done} /> } };
+  const title = waitingTitle(r);
+  return { key: `${r.source}:${r.id}`, kind: rowKind(r), title, icon: SOURCE_ICON[r.source] ?? "dot",
+    bare: true, tabs: { overview: <WaitingPage r={{ ...r, title }} onOpenRun={ctx.onOpenRun} done={ctx.done} /> } };
 }
 
 /** A Definition, or a new one with its word filled in, as a tab of its own — the page it has everywhere. */

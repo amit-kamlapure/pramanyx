@@ -59,6 +59,8 @@ POLICY: dict[tuple[str, str], Optional[P]] = {
     ("POST", "/profiles/manage"): P.ADMIN_MANAGE_PROFILES,
     ("POST", "/profiles/preferences"): P.RESOURCE_READ,
     ("GET", "/profiles/me"): P.RESOURCE_READ,
+    ("GET", "/rbac/handover"): P.RESOURCE_READ,
+    ("POST", "/rbac/handover"): P.ADMIN_MANAGE_ROLES,
     ("GET", "/rbac/assignments"): P.ADMIN_MANAGE_ROLES,
     ("POST", "/rbac/assignments"): P.ADMIN_MANAGE_ROLES,
     ("DELETE", "/rbac/assignments"): P.ADMIN_MANAGE_ROLES,

@@ -65,8 +65,8 @@ export function ItemRow({ item, areaName, many, how = false, actions, onOpen, to
   const ask = host ? (host.ask ? () => host.ask!(item) : null) : subject ? () => askAbout(subject) : null;
   const also = item.also_on?.length ? `also on ${item.also_on.join(", ")}` : "";
   const homes = item.workspaces?.length ? `in ${item.workspaces.join(", ")}` : "";
-  const line = [secondLine(item, many || !!item.workspaces), also, homes].filter(Boolean).join(" · ");
   const cite = item.citation;
+  const line = [secondLine(item, !cite && (many || !!item.workspaces)), also, !cite && homes].filter(Boolean).join(" · ");
   const source = cite ? [KIND_WORDS[cite.kind][0], item.connection_name, homes,
     cite.chunk_index != null ? `Passage ${formatCount(cite.chunk_index + 1)}` : "",
     cite.updated_at && formatTimestamp(cite.updated_at)].filter(Boolean).join(" · ") : "";

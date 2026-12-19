@@ -9,7 +9,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AddToArea, AreaEditor, RowMenu } from "@/components/discover/AreaCuration";
 import { declarationsOf, type BusinessArea } from "@/lib/areas";
 import type { DiscoverAreaPage, DiscoverItem } from "@/lib/discover";
-import { fireEvent, render, screen, waitFor } from "@/lib/testing";
+import { fireEvent, screen, waitFor } from "@/lib/testing";
+import { render } from "@/lib/testingProfile";
 import { measureNothing, writeIn } from "@/components/ui/richTextTesting";
 
 const item = (over: Partial<DiscoverItem>): DiscoverItem => ({
@@ -84,7 +85,7 @@ describe("editing an Area", () => {
 
 describe("adding to an Area", () => {
   it("finds anything Discover lists but what is already here or a Definition, and places what is picked", async () => {
-    const elsewhere = item({ id: "cv9", name: "Refund queue", area: "orders" });
+    const elsewhere = item({ id: "cv9", href: "/?tab=canvas-workspace&canvas=cv9", name: "Refund queue", area: "orders" });
     const put = serve([elsewhere, DESK, item({ kind: "definition", id: "def", name: "Refund", area: "orders" })]);
     const onAdded = vi.fn();
     render(<AddToArea page={page()} onAdded={onAdded} onClose={() => {}} />);

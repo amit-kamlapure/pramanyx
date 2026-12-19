@@ -244,6 +244,10 @@ export function SystemPanel() {
       <div className="flex items-center justify-between mb-4">
         <div>
           <h2 className="text-sm font-medium text-zinc-200">System Stats</h2>
+          {stats.installation && <p aria-label="Installation" className="aug-fs-sm">
+            Pramanyx {stats.installation.package} · SQL default {stats.installation.query_default} rows
+            {stats.installation.clocks_disabled && " · Scheduled services disabled"}
+          </p>}
           <p className="aug-fs-xs text-zinc-500 mt-0.5">
             Uptime: {uptime(stats.uptime_seconds)}
             {lastRefresh && (

@@ -21,6 +21,9 @@ import {
   closeAskTab, followPageConnection, hideAskPanel, inTheCoworker, newAskTab, noteAskSession, openAskConversation, PANEL_MAX_W, PANEL_MIN_W, selectAskTab,
   setAskPanelWidth, toggleAskPanel, useAskPanel, useAskPanelWidth, type AskTab, type PageCanvas,
 } from "@/lib/askPanel";
+import { usePageSubject } from "@/lib/askSubject";
+import { useExperience } from "@/lib/profiles";
+import { getConnections } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { requestTab } from "@/lib/navigate";
 import { useNarrowScreen } from "@/lib/useNarrowScreen";
@@ -29,8 +32,19 @@ const ChatPanel = dynamic(() => import("@/components/ChatPanel").then(m => ({ de
   ssr: false, loading: () => <Loading what="the conversation" style={{ padding: 16 }} />,
 });
 
+// Semantic Layer browses connections independently of the shell. Start blank
+// conversations on the selected metric's connection. A started tab keeps its
+// original source and offers Ask here through the existing scope warning.
+function useAskConnection(shell: string) {
+  const page = usePageSubject();
+  const { ready, allows } = useExperience();
+  return ready && allows("semantic") && page?.kind === "focus" && page.focus.kind === "metric"
+    ? page.connectionId : shell;
+}
+
 /** The icon in the top bar: the one way to show or hide the panel, on every page. */
-export function AskPanelToggle({ connectionId }: { connectionId: string }) {
+export function AskPanelToggle({ connectionId: shell }: { connectionId: string }) {
+  const connectionId = useAskConnection(shell);
   const { open } = useAskPanel();
   return (
     <Tooltip content={open ? "Hide Ask" : "Ask, on this page"} side="bottom" sideOffset={6} delayDuration={400}>
@@ -115,14 +129,34 @@ function History({ connectionId }: { connectionId: string }) {
   );
 }
 
+// Only resolve names when a visible conversation differs from the page.
+// An unavailable source must never be labelled as the page's current one.
+function SourceWarning({ from, to }: { from: string; to: string }) {
+  const [names, setNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    getConnections().then(rows => {
+      if (live) setNames(Object.fromEntries(rows.map(c => [c.id, c.name])));
+    }).catch(() => { /* keep the generic warning */ });
+    return () => { live = false; };
+  }, []);
+  if (from === to || !names[from] || !names[to] || names[from] === names[to]) {
+    return <>This conversation uses a different data scope.</>;
+  }
+  return <>Still asking about <strong>{names[from]}</strong>. The page shows {names[to]}.</>;
+}
+
 /** The panel, drawn once by the shell beside the content. `hidden` while the Ask page shows the conversations at full size:
  *  it stays mounted, so an answer still being written is not cut off. A conversation is drawn the first time it is shown. */
-export function AskPanelHost({ connectionId, canvas = null, hidden = false }: {
+export function AskPanelHost({ connectionId: shell, canvas = null, hidden = false }: {
   connectionId: string;
   /** The Data Canvas the page shows, if any: a conversation begun over it reads only its tables. */
   canvas?: PageCanvas | null;
   hidden?: boolean;
 }) {
+  const { scope } = useExperience();
+  const pageConnection = useAskConnection(shell);
+  const connectionId = canvas ? shell : pageConnection;
   const { open, tabs, active } = useAskPanel();
   const narrow = useNarrowScreen();
   const width = useAskPanelWidth();
@@ -208,7 +242,8 @@ export function AskPanelHost({ connectionId, canvas = null, hidden = false }: {
         <div role="status" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8,
           padding: "8px 12px", fontSize: 13, background: "var(--bg-sel)", color: "var(--t2)" }}>
           <span style={{ flex: "1 1 140px", overflowWrap: "anywhere" }}>
-            {front.canvasName ? `Still asking about ${front.canvasName}` : "This conversation uses a different data scope."}
+            {front.canvasName ? `Still asking about ${front.canvasName}` : shown &&
+              <SourceWarning key={scope} from={front.connectionId} to={connectionId} />}
           </span>
           <Button size="xs" variant="secondary" onClick={() => newAskTab(connectionId)}>
             {canvasId ? "Ask this canvas" : "Ask here"}
@@ -220,6 +255,7 @@ export function AskPanelHost({ connectionId, canvas = null, hidden = false }: {
           style={{ flex: 1, minHeight: 0, display: t.key === front.key ? "flex" : "none", flexDirection: "column" }}>
           {(drawn.includes(t.key) || (shown && t.key === front.key)) && (
             <ChatPanel connectionId={t.connectionId} canvasId={t.canvasId} beside harness restoreSessionId={t.session}
+              differentPageSource={!!t.session && t.connectionId !== connectionId}
               takesQueued={shown && t.key === front.key}
               onSession={(session, title) => noteAskSession(t.key, session, title)} onNew={() => newAskTab(t.connectionId)} />
           )}

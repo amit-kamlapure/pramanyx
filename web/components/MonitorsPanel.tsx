@@ -74,6 +74,12 @@ import { askConfirm } from "@/components/ui/confirm";
 type AlertOn = MonitorDef["alert_on"];
 type View = "list" | "alerts";
 
+/** These rows already name the monitor. Keep distinct metric names in the message. */
+function alertDetail(alert: MonitorAlert) {
+  const prefix = alert.monitor_name + ": ";
+  return alertText(alert.message.startsWith(prefix) ? alert.message.slice(prefix.length) : alert.message);
+}
+
 const ALERT_TYPES: { value: AlertOn; label: string; desc: string }[] = [
   { value: "threshold_cross", label: "Threshold", desc: "Alert when value crosses a boundary" },
   { value: "anomaly",         label: "Anomaly",   desc: "Statistical deviation from rolling mean" },
@@ -541,7 +547,7 @@ function Overview({ monitors, alerts, openAlerts, proofs, metrics, triggers, che
           ...[...openByMonitor.entries()].map(([id, open]) => (
             <NeedsRow key={`open-${id}`} testId="needs-open"
               title={`${open[0].monitor_name}${monitors.some(m => m.id === id) ? "" : " · since removed"} · ${plural(open.length, "open alert")}`}
-              detail={`${alertText(open[0].message)}${open.some(a => a.caveat) ? " · value may be mis-computed" : ""}`}
+              detail={`${alertDetail(open[0])}${open.some(a => a.caveat) ? " · value may be mis-computed" : ""}`}
               actions={<>
                 <Button size="xs" variant="secondary" onClick={() => onAck(open.map(a => a.id))}>
                   {open.length === 1 ? "Acknowledge" : "Acknowledge all"}
@@ -732,7 +738,7 @@ function monitorSubject({ monitor: m, proof, proofRead, metricLabel, channel, al
                   {a.acknowledged ? "acknowledged" : a.closed_by ? "closed by a recovery" : "open"}
                 </span>
               </div>
-              <div className="aug-fs-sm" style={{ color: "var(--t2)", marginTop: 2 }}>{alertText(a.message)}</div>
+              <div className="aug-fs-sm" style={{ color: "var(--t2)", marginTop: 2 }}>{alertDetail(a)}</div>
               <div className="aug-fs-sm" style={{ ...MUTED, marginTop: 2 }}>
                 {/* the severity beside what it affects (the study, §14.3) */}
                 affects {a.metric_name ? `the metric ${a.metric_name}` : metricLabel ? `the metric ${metricLabel}` : "what its own query reads"}
@@ -950,7 +956,7 @@ function AlertRow({ g, first, removed, each, onAck, onUnack }: {
             {removed && <Chip title="This monitor no longer exists — these alerts are history">since removed</Chip>}
           </div>
           <div className="aug-fs-sm" title={a.message} style={{ ...MUTED, ...ONE_LINE }}>
-            {alertText(a.message)}{a.previous_value != null && !recovery ? ` · was ${short(a.previous_value)}` : ""} · {when}
+            {alertDetail(a)}{a.previous_value != null && !recovery ? ` · was ${short(a.previous_value)}` : ""} · {when}
           </div>
         </div>
         <span className="aug-fs-chrome" style={{ color: "var(--t2)", fontVariantNumeric: "tabular-nums", minWidth: 24, textAlign: "right" }}>

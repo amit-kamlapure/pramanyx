@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import ssl
 import sys
 import tempfile
 import threading
@@ -47,17 +48,70 @@ def approve_fixture_metric(owner):
     owner.wait_for_timeout(1500)
 
 
-def main():
+def secure_provider(server, root):
+    """Trust one ephemeral loopback certificate in the disposable API process only."""
+    from datetime import datetime, timedelta, timezone
+    from ipaddress import ip_address
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .serial_number(x509.random_serial_number()).public_key(key.public_key())
+            .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(hours=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=0), True)
+            .sign(key, hashes.SHA256()))
+    chain, private = root / "issuer.pem", root / "tls.key"
+    chain.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    private.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(chain, private)
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return str(chain)
+
+
+def main(argv=None, *, embargo_browser=None, embargo_capture=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("fixture", type=Path)
+    parser.add_argument("fixture", type=Path, nargs="?")
     parser.add_argument("--chromium", default=None)
     parser.add_argument("--screenshots", type=Path)
-    args = parser.parse_args()
+    parser.add_argument("--year-one", action="store_true", help="Run signed Harbour Retail role checks on the local demo")
+    parser.add_argument("--profile-lifecycle", action="store_true", help="Exercise live assignments and concurrent edits in a fresh disposable signed organization")
+    parser.add_argument("--embargo", action="store_true", help="W37 signed app revocation with a disposable local API")
+    parser.add_argument("--expiry", action="store_true", help="Revisit signed access after a real session timeout")
+    parser.add_argument("--headed", action="store_true")
+    args = parser.parse_args(argv)
+    if embargo_browser is not None and not args.embargo:
+        parser.error("Only the isolated embargo drill can borrow the calendar browser")
+    if args.embargo and (args.profile_lifecycle or args.fixture or (not args.screenshots and embargo_browser is None)):
+        parser.error("--embargo requires --screenshots and its own empty installation")
+    if args.expiry and (args.embargo or args.profile_lifecycle or args.fixture):
+        parser.error("Expiry needs a fresh installation")
+    if args.profile_lifecycle or args.embargo or args.expiry:
+        args.year_one = True
+    if not args.fixture and not args.year_one:
+        parser.error("The legacy retail drill requires the retail fixture.")
+    if not __debug__:
+        parser.error("Use Python without -O so evidence checks remain active")
+    if args.year_one:
+        os.umask(0o077)
+        if args.screenshots:
+            args.screenshots.mkdir(parents=True, exist_ok=False)
+    origin = "http://127.0.0.1:3211" if args.year_one else "http://localhost:3001"
+    port = "18177" if args.embargo else "18175" if args.expiry else "18174"
+    backend = f"http://127.0.0.1:{port}" if args.year_one else "http://localhost:18174"
 
     def capture(p, filename):
+        if embargo_capture is not None:
+            embargo_capture(p, Path(filename).stem)
         if args.screenshots:
             args.screenshots.mkdir(exist_ok=True, parents=True)
-            p.screenshot(path=args.screenshots / filename)
+            p.screenshot(path=args.screenshots / filename, mask=[p.locator("input[type=password]")])
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
@@ -69,7 +123,7 @@ def main():
 
         def do_GET(self):
             data = json.dumps(
-                {"keys": [jwk]} if self.path == "/keys" else {"jwks_uri": issuer + "/keys"}
+                {"keys": [jwk]} if self.path == "/keys" else {"issuer": issuer, "jwks_uri": issuer + "/keys"}
             ).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -77,8 +131,7 @@ def main():
             self.wfile.write(data)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
-    issuer = "http://127.0.0.1:" + str(server.server_port)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    issuer = "https://127.0.0.1:" + str(server.server_port)
 
     def ticket(name):
         now = int(time.time())
@@ -89,7 +142,7 @@ def main():
                 "email": name + "@example.invalid",
                 "iat": now,
                 "iss": issuer,
-                "exp": now + 180,
+                "exp": now + (900 if args.year_one else 180),
                 "aud": "ui-demo",
             },
             key,
@@ -100,18 +153,25 @@ def main():
     def check(browser, name):
         p = browser.new_page(viewport={"width": 1370, "height": 850}, color_scheme="dark")
         p.set_default_timeout(9500)
-        p.goto("http://localhost:3001/?tab=settings&layer=system&conn=fixture")
-        p.get_by_role("tab", name="System").click()
-        p.get_by_label("Backend URL").fill("http://localhost:18174")
-        p.get_by_role("button", name="Save", exact=True).first.click()
-        p.wait_for_timeout(850)
-        p.reload()
-        expect(p.get_by_label("Backend URL")).to_have_value("http://localhost:18174")
+        p.goto(origin + "/?tab=settings&layer=system&conn=fixture")
+        system = p.get_by_role("tab", name="System", exact=True)
+        login = p.get_by_role("button", name="Sign in", exact=True)
+        expect(system.or_(login).first).to_be_visible(timeout=25000)
+        if system.is_visible():
+            system.click()
+            p.get_by_label("Backend URL").fill(backend)
+            p.get_by_role("button", name="Save", exact=True).first.click()
+            p.wait_for_timeout(850)
+            p.reload()
+        # With mandatory identity, workspace settings are hidden until sign-in.
+        # The sign-in dialog itself must name the disposable destination.
         try:
             p.get_by_role("button", name="Sign in", exact=True).first.click(timeout=16000)
         except Exception:
             capture(p, "signin-failed.png")
             raise
+        expect(p.get_by_role("dialog")).to_contain_text(backend)
+        expect(p.get_by_role("dialog")).to_contain_text(issuer)
         p.get_by_label("ID token").fill(ticket(name))
         p.get_by_role("button", name="Continue", exact=True).click()
         expect(p.get_by_title(name + "@example.invalid", exact=True)).to_be_visible(timeout=15000)
@@ -283,17 +343,21 @@ def main():
             ignore=shutil.ignore_patterns("__pycache__", "*.db*", "*.sqlite*", "*.duckdb*", ".env*"),
         )
         (root / "data").mkdir()
-        shutil.copyfile(args.fixture, root / "data" / "pramanyx.duckdb")
+        if args.fixture:
+            shutil.copyfile(args.fixture, root / "data" / "pramanyx.duckdb")
+        trust = secure_provider(server, root)
         env = dict(
+            SSL_CERT_FILE=trust, REQUESTS_CA_BUNDLE=trust,
             PATH=os.environ["PATH"],
             HOME=d,
             PRAMANYX_SKIP_DOTENV="1",
+            PRAMANYX_SESSION_TTL_S="12" if args.expiry else "43200",
             PRAMANYX_REQUIRE_IDENTITY="1",
             PRAMANYX_OIDC_ISSUER=issuer,
             PRAMANYX_OIDC_ORG_CLAIM="tenant",
             PRAMANYX_OIDC_AUDIENCE="ui-demo",
             PRAMANYX_DISABLE_SCHEDULERS="1",
-            PRAMANYX_CORS_ORIGINS="http://localhost:3001",
+            PRAMANYX_CORS_ORIGINS=origin,
             PRAMANYX_STATE_DIR=str(root / "data"),
         )
         with open(root / "startup.log", "w") as f:
@@ -304,9 +368,10 @@ def main():
                     "uvicorn",
                     "pramanyx.api:app",
                     "--port",
-                    "18174",
+                    port,
                     "--host",
                     "127.0.0.1",
+                    "--timeout-graceful-shutdown", "3",
                 ],
                 env=env,
                 cwd=root,
@@ -314,13 +379,52 @@ def main():
                 stderr=f,
             )
             try:
+                if embargo_browser is not None:
+                    # The calendar already owns Playwright. Use only new signed contexts
+                    # and leave its training sessions and browser untouched.
+                    from scripts.year_one.analytics import signed_embargo
+                    before = set(embargo_browser.contexts)
+                    try:
+                        for _ in range(100):
+                            if "Application startup complete" in (root / "startup.log").read_text():
+                                break
+                            time.sleep(0.3)
+                        assert proc.poll() is None and "Application startup complete" in (root / "startup.log").read_text()
+                        signed_embargo(embargo_browser, check, capture)
+                    finally:
+                        for context in embargo_browser.contexts:
+                            if context not in before:
+                                context.close()
+                        server.shutdown()
+                        server.server_close()
+                    return
                 with sync_playwright() as pw:
-                    b = pw.chromium.launch(executable_path=args.chromium)
+                    b = pw.chromium.launch(executable_path=args.chromium, headless=not args.headed)
                     for _ in range(100):
                         if "Application startup complete" in (root / "startup.log").read_text():
                             break
                         time.sleep(0.3)
                     assert proc.poll() is None
+                    if args.year_one:
+                        if args.expiry:
+                            from year_one.retail import expired as exercise
+                        elif args.embargo:
+                            from year_one.analytics import signed_embargo as exercise, embargo_receipt
+                        elif args.profile_lifecycle:
+                            from year_one.lifecycle import exercise, receipt
+                        else:
+                            from year_one.identity import exercise
+                        try:
+                            exercise(b, check, capture)
+                            if args.embargo:
+                                embargo_receipt(args.screenshots)
+                            if args.profile_lifecycle and args.screenshots:
+                                receipt(args.screenshots)
+                        finally:
+                            b.close()
+                            server.shutdown()
+                            server.server_close()
+                        return
                     owner, reader, editor = setup_roles(b)
                     approve_fixture_metric(owner)
                     capture(owner, "identity-metric.png")

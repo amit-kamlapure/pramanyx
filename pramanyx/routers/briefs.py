@@ -24,7 +24,19 @@ def _brief_owner_guard(request: Request) -> None:
     routes (no ``sub_id``) and in localhost mode."""
     from pramanyx.security.authz import check_owner, get_principal
     if (sid := request.path_params.get("sub_id")):
-        check_owner("brief", sid, get_principal(request))
+        principal = get_principal(request)
+        check_owner("brief", sid, principal)
+        if principal and request.url.path.endswith("/test"):
+            # A preview or manual delivery must not open another user's app
+            # through that user's still-valid subscription.
+            from pramanyx.briefing.store import get_subscription
+            from pramanyx.dashboards import sharing
+            sub = get_subscription(sid)
+            if sub and sub.content == "dashboard":
+                try:
+                    sharing.read_shared(sub.conn_id, sub.dashboard_owner, sub.dashboard, reader=principal.user_id)
+                except sharing.Refused as exc:
+                    raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 #: DATA-06 — every connection a door of this router names belongs to the caller's org (identity on).
@@ -86,13 +98,14 @@ def _dashboard_reader(body: "_SubscriptionBody", request: Request) -> tuple[str,
     """Whose dashboard a subscription sends and who reads it: a person subscribes only to a published version they may read."""
     from pramanyx.dashboards import sharing
     from pramanyx.dashboards.home import person_of
-    from pramanyx.dashboards.subscribe import FORMATS
+    from pramanyx.dashboards.subscribe import FORMATS, check_recipient
     if body.file_format not in FORMATS:
         raise HTTPException(status_code=422, detail="a dashboard is sent as a PDF or a PNG")
     person = person_of(request)
     owner = body.dashboard_owner or person
     try:
         sharing.read_shared(body.conn_id, owner, body.dashboard, reader=person)
+        check_recipient(body.conn_id, owner, body.dashboard, body.email_to)
     except sharing.Refused as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     return owner, person
@@ -254,6 +267,13 @@ def update_briefing_subscription(sub_id: str, body: _SubscriptionBody):
             setattr(existing, k, getattr(body, k))
     if {"bot_id", "channel", "trigger_id", "supersedes", "email_to"} & body.model_fields_set:
         _validate_destination(_SubscriptionBody(**existing.model_dump(include=set(_SubscriptionBody.model_fields))))
+    if existing.content == "dashboard" and existing.enabled:
+        from pramanyx.dashboards import sharing
+        from pramanyx.dashboards.subscribe import check_recipient
+        try:
+            check_recipient(existing.conn_id, existing.dashboard_owner, existing.dashboard, existing.email_to)
+        except sharing.Refused as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     saved = save_subscription(existing)
     return saved.to_dict()
 

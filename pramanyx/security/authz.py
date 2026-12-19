@@ -122,6 +122,10 @@ def resolve_principal(request: Request) -> Optional[Principal]:
         # bearer or let an ambient browser cookie authorize provisioning.
         return None
     principal = _resolve_credential(request)
+    if principal and principal.user_id and require_identity_enabled():
+        from pramanyx.rbac.offboarding import disabled
+        if disabled(principal.org_id, principal.user_id):
+            return None
     org = os.environ.get("PRAMANYX_DEPLOYMENT_ORG")
     if org is not None and (not principal or not org or principal.org_id != org):
         return None
