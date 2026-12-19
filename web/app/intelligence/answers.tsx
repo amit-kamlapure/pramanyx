@@ -8,12 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AnswerComparison } from "@/components/AnswerComparison";
 import { formatTimestamp, formatPreciseNumber } from "@/lib/format";
-import type { MetricDimensions } from "@/lib/api";
+import { setMetricOwner, type MetricDimensions } from "@/lib/api";
 import { SelectField } from "@/components/ui/select";
 import { appliedScope, read, useRead, type Receipt, type Page, type Ask } from "./data";
 import s from "./workspace.module.css";
 
 export type Metric = {
+  connection?: string;
   name: string;
   label: string;
   status: string;
@@ -578,8 +579,52 @@ export function Answers({
   );
 }
 
+// The owner-only operation addresses the first local definition for this
+// name and dataset. A receipt for another same-name definition cannot edit it.
+function ownerTarget(rows: Metric[], conn: string, metric: Metric) {
+  return rows.find(m => m.connection === conn && m.name === metric.name &&
+    m.home_schema.toLowerCase() === metric.home_schema.toLowerCase());
+}
+
+function AssignOwner({ conn, metric, saved }: { conn: string; metric: Metric; saved: (owner: string) => void }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function assign() {
+    if (busy || !name.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      const target = ownerTarget(await read<Metric[]>(registry(conn)), conn, metric);
+      if (!target || target.owner?.trim() || target.status !== "approved" ||
+          target.definition_digest !== metric.definition_digest) {
+        setError("The metric or its owner changed. Reopen the current definition.");
+        return;
+      }
+      const result = await setMetricOwner(metric.name, conn, name.trim(), metric.home_schema);
+      if (!result.owner?.trim()) throw new Error("No owner was recorded.");
+      saved(result.owner);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <details>
+    <summary>Assign metric owner</summary>
+    <p>{metric.label} · {metric.home_schema} · v{metric.version}</p>
+    <div className={s.tools}>
+      <Input aria-label="Metric owner" placeholder="Person or team" maxLength={120}
+        value={name} disabled={busy} onChange={e => setName(e.target.value)} />
+      <Button type="button" disabled={busy || !name.trim()} onClick={assign}>Save owner</Button>
+    </div>
+    {error && <p role="alert">{error}</p>}
+  </details>;
+}
+
 function Evidence({ answer: a, ask, suggest, assurance, context }: { context?: AnswerContext; assurance: (id:string)=>void; answer: Receipt; ask?: Ask; suggest: (q: string, term: string) => void }) {
-  const { data, error } = useRead<Metric[]>(a.metric ? registry(a.connection) : "");
+  const [assigned, setAssigned] = useState("");
+  const { data, error } = useRead<Metric[]>(a.metric ? registry(a.connection) + (assigned ? "&refresh=1" : "") : "");
   const current = data?.find(
     (m) => m.name === a.metric && m.status === "approved" && m.definition_digest === a.definition_digest,
   );
@@ -645,6 +690,11 @@ function Evidence({ answer: a, ask, suggest, assurance, context }: { context?: A
           </strong>
           {a.metric && <small>v{a.version}</small>}
         </div>
+        {current && bound && <small>Metric owner · {current.owner?.trim() || "Unassigned"}</small>}
+        {assigned && <p role="status">Assigned to {assigned}. Run the question again for a current receipt.</p>}
+        {!assigned && me && mayWrite && bound && current && !current.owner?.trim() && current.home_schema &&
+          ownerTarget(data ?? [], a.connection, current) === current &&
+          <AssignOwner conn={a.connection} metric={current} saved={setAssigned} />}
         {a.measure && <code>{a.measure}</code>}
         {appliedScope(a).map((line, i) => (
           <p key={i}>{line}</p>

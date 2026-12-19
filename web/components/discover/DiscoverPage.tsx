@@ -116,7 +116,7 @@ function homeFor(h: DiscoverHome, access: Visibility): DiscoverHome {
   return { ...h, certified, certified_count: full ? h.certified_count : certified.length,
     recent: h.recent?.filter(access.item), most_used: h.most_used?.filter(access.item),
     most_read: h.most_read?.filter(access.item), kinds: kindsFor(h.kinds, access),
-    suggested: access.kind("table") ? h.suggested : [], areas: h.areas.map(a => areaFor(a, access)),
+    suggested: access.kind("table") && access.kind("definition") && access.write ? h.suggested : [], areas: h.areas.map(a => areaFor(a, access)),
     said: full ? h.said : [], use_said: full ? h.use_said : [] };
 }
 
@@ -312,7 +312,8 @@ function Browse({ home, areaNames, many, onOpenArea, onViewAll, onCertified, rel
   const [showSuggested, setShowSuggested] = useState(false);
   const holding = home.areas.filter(a => a.id !== OTHER).length;
   const nothing = home.kinds.filter(k => !k.count && !k.withheld).map(k => k.title);
-  const noDefinitions = home.kinds.some(k => k.kind === "definition" && !k.count && !k.withheld);
+  const { write } = useSearchVisibility();
+  const noDefinitions = write && home.kinds.some(k => k.kind === "definition" && !k.count && !k.withheld);
   return (
     <>
       <Said lines={home.said} />
@@ -381,7 +382,7 @@ function Browse({ home, areaNames, many, onOpenArea, onViewAll, onCertified, rel
           {withUniqueKeys(home.kinds.filter(k => k.count || k.withheld), k => k.kind).map(([key, k]) => (
             <KindTile key={key} view={k} areaNames={areaNames} many={many}
               more={k.count > k.items.length ? () => onViewAll(k.kind) : undefined}
-              add={k.kind === "definition" ? writeDefinition : undefined} />
+              add={write && k.kind === "definition" ? writeDefinition : undefined} />
           ))}
         </div>
         {nothing.length > 0 && (
@@ -441,6 +442,11 @@ function Results({ filters, workspaceId, areaNames, many, onClear, onKind }: {
   if (!page) return <Loading what={searching ? "what matches" : "what Discover holds"} />;
   const items = page.items.filter(access.item);
   const full = KINDS.every(access.kind) && items.length === page.items.length;
+  // Counts from an unfiltered response can reveal suppressed matches.
+  const counts = full ? page.counts : items.reduce<Partial<Record<DiscoverKind, number>>>((out, i) => {
+    out[i.kind] = (out[i.kind] ?? 0) + 1;
+    return out;
+  }, {});
   const total = full || (filters.kind && items.length === page.items.length) ? page.total : items.length;
   const withheld = (Object.entries(page.withheld) as [DiscoverKind | "graph", number][]).filter(([k, n]) => n && (k === "graph" ? access.can("ontology") : access.kind(k)))
     .map(([k, n]) => (k === "graph" ? withheldWords(k, n) : `${KIND_TITLES[k]}: ${withheldWords(k, n)}`));
@@ -456,9 +462,9 @@ function Results({ filters, workspaceId, areaNames, many, onClear, onKind }: {
         <Button size="xs" variant="link" onClick={() => setTick(t => t + 1)}>Refresh results</Button>
         {filters.kind
           ? <Button size="xs" variant="secondary" onClick={() => onKind("")}>Show all kinds</Button>
-          : KINDS.filter(k => access.kind(k) && page.counts?.[k]).map(k => (
+          : KINDS.filter(k => access.kind(k) && counts?.[k]).map(k => (
             <Button key={k} size="xs" variant="outline" onClick={() => onKind(k)}>
-              {KIND_TITLES[k]} · {formatCount(page.counts?.[k] ?? 0)}
+              {KIND_TITLES[k]} · {formatCount(counts?.[k] ?? 0)}
             </Button>
           ))}
       </div>}

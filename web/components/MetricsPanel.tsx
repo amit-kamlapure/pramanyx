@@ -17,6 +17,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Card, Chip, Empty, Facts, Figure, Figures, Label, MUTED, NUM, NotSet, ONE_LINE, Page, ROW, RULE, ToActOn } from "@/components/clarity/kit";
 import { FoldLine, GroupHead, Sql, ToolsMenu, rowButtonStyle } from "@/components/semantic/parts";
 import { AdoptProposals } from "@/components/semantic/AdoptProposals";
+import { MetricUsage } from "@/components/semantic/MetricUsage";
 import { CoverageCard } from "@/components/semantic/CoverageCard";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
@@ -697,7 +698,7 @@ export function composedPreview(f: FormState): string {
 }
 
 /** The views of one opened definition: read first, the form behind Edit. */
-type DetailTab = "overview" | "approval" | "dates" | "measures" | "grouped" | "words" | "versions" | "edit";
+type DetailTab = "overview" | "approval" | "dates" | "measures" | "grouped" | "words" | "usage" | "versions" | "edit";
 
 // ── Component ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -719,6 +720,8 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
   /** The dataset of the definition being edited — with `selected`, its identity. */
   const [selectedSchema, setSelectedSchema] = useState<string>(ALL);
   const [adding, setAdding] = useState(false);
+  const [lookup, setLookup] = useState("");
+  const [copyFrom, setCopyFrom] = useState("");
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -872,14 +875,26 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
   };
 
   useEffect(() => {
+    setLookup("");
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connId, schema]);
 
   const startAdd = () => {
+    setCopyFrom("");
     setAdding(true); setSelected(null); setExpanded(null);
     setForm({ ...EMPTY_FORM, schema_name: schema && schema !== ALL ? schema : "" }); setError(""); setWritten(null); setWriteError("");
     setValidationResult(null); setFreshnessResult(null);
+  };
+
+  // Copy only the calculation. All scope restrictions must be reviewed before saving a new plan.
+  const clonePlan = (m: Metric) => {
+    const original = metricToForm(m);
+    startAdd();
+    setCopyFrom(m.label || m.name);
+    setForm({ ...EMPTY_FORM, schema_name: original.schema_name, source: original.source,
+      measure: original.measure, unit: original.unit, target_period: original.target_period,
+      target_direction: original.target_direction });
   };
 
   const startEdit = (m: Metric) => {
@@ -1316,7 +1331,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
       { id: "approval", label: "Approval", badge: status === "proposed" ? 1 : 0 },
       { id: "dates", label: "Dates", badge: p.standing === "no_date" || p.standing === "date_unread" ? 1 : 0 },
       ...(keyed ? [{ id: "measures" as DetailTab, label: "Measures" }, { id: "grouped" as DetailTab, label: "Grouped" },
-        { id: "words" as DetailTab, label: "Words & format" }] : []),
+        { id: "words" as DetailTab, label: "Words & format" }, { id: "usage" as DetailTab, label: "Usage" }] : []),
       { id: "versions", label: "Versions" },
     ];
     // Editing is a pop-up over the page, never a form opened in the row (the user, 2026-11-11, of this row's Edit tab:
@@ -1331,6 +1346,8 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
             title={p.standing === "no_sql" ? "It has no SQL yet — write it here" : "Change its name, SQL, unit, targets and checks"}>
             <Icon name="edit" size={12} /> Edit{p.standing === "no_sql" ? " · write its SQL" : ""}
           </Button><ToolsMenu testId="metric-tools" items={[
+            { label: "Clone plan", onSelect: () => clonePlan(sm),
+              hidden: !sm.source || !sm.measure || !!sm.window || !keyed || !!(me?.signed_in && !me.permissions.includes("resource.write")) },
             { label: validating ? "Validating…" : "Validate now", onSelect: handleValidate, hidden: !connId,
               title: "Runs its quality tests against the warehouse" },
             { label: checkingFreshness ? "Checking…" : "Check freshness", onSelect: handleFreshness, hidden: !connId,
@@ -1378,9 +1395,9 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
                 ["Grouping", sm.groupable
                   ? <span key="gr" data-testid="metric-grouping">by any dimension — written as parts: <span style={{ fontFamily: "var(--font-mono)" }}>{sm.measure}</span> over <span style={{ fontFamily: "var(--font-mono)" }}>{sm.source}</span></span>
                   : <span key="gr" data-testid="metric-grouping" style={MUTED}>{`${(sm.groupable_why || "cannot be grouped: it is one whole query").replace(/^./, (c) => c.toUpperCase())} — Edit › Parts to group it`}</span>],
-                ...(status === "approved" ? [["Measured", sm.measured
-                  ? <span key="ms" data-testid="metric-measured" title={sm.measured.question}>an answer used its formula · {dayWords(sm.measured.at)} — it stands on a person&apos;s word and a measured result</span>
-                  : <NotSet key="ms" word="Not yet" what="No answer has been shown using its formula in the last 45 days — Evals › Context layer" />] as [string, ReactNode]] : []),
+                ...(status === "approved" ? [["Answer evidence", sm.measured
+                  ? <span key="ms" data-testid="metric-measured" title={sm.measured.question}>Formula confirmed · {dayWords(sm.measured.at)}</span>
+                  : <NotSet key="ms" word="None recorded in 45 days" what="View formula checks in Evals › Context layer." />] as [string, ReactNode]] : []),
                 // read, and no month of its data has a figure: said here, where its definition is read (2026-12-08)
                 ...(p.standing === "no_figure" ? [["Figure", <span key="nf" data-testid="metric-no-figure" style={{ color: "var(--amb4)" }}>
                   {`None — ${sm.figure_check?.why || "no period of its data has one"}.`}</span>] as [string, ReactNode]] : []),
@@ -1427,6 +1444,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
           {detailTab === "measures" && <EntitySection key={`${sm.name}:${sm.entity ?? ""}`} metric={sm} onChanged={load} />}
           {detailTab === "grouped" && <MetricGrouped key={`${sm.name}:${homeOf(sm)}`} metric={sm} />}
           {detailTab === "words" && <MetricWords key={`${sm.name}:${homeOf(sm)}`} metric={sm} onChanged={() => { load(); }} />}
+          {detailTab === "usage" && <MetricUsage key={JSON.stringify([sm.connection, home, sm.name])} metric={sm} />}
           {detailTab === "versions" && <MetricVersions key={`${sm.name}:${homeOf(sm)}`} metric={sm} onChanged={() => { load(); }} />}
         </div>
         {/* Closing it keeps what was typed (the Dates read the statement as it stands here); Cancel puts back what is stored. */}
@@ -1452,6 +1470,10 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
 
   const every = schema === ALL;
   const placed = place(rows, metrics);
+  const term = lookup.trim().toLowerCase();
+  const matches = term ? placed.filter(({ row, stored }) => [row.name, row.label, ...(stored?.synonyms ?? [])]
+    .some(word => word?.toLowerCase() === term)) : [];
+  const approved = matches.filter(p => p.stored?.status === "approved");
   const f = figuresOf(placed);
   const waiting = needsOf(placed);
   const groups = grouped(placed);
@@ -1469,7 +1491,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
       {rows.length > 0 && (
         <>
           <Figures testId="metrics-figures">
-            <Figure label="Approved and measured" value={formatCount(f.measured)} testId="fig-measured"
+            <Figure label="Approved and measurable" value={formatCount(f.measured)} testId="fig-measured"
               title="Approved, with SQL and a date column — it has a figure for any period"
               sub={f.approved
                 ? `of ${formatCount(f.approved)} approved${f.unchecked ? ` · ${formatCount(f.unchecked)} not checked` : ""}`
@@ -1510,6 +1532,7 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
           details — at the moment everything is adjusted on the same plane"). Editing one is a dialog too (2026-11-11). */}
       <FormDialog open={adding} onOpenChange={o => { if (!o) cancelForm(); }} title="New metric" testId="metric-new"
         width={820}>
+        {copyFrom && <p className="aug-fs-sm" style={MUTED}>New draft from {copyFrom}. Review the measure for embedded conditions. Re-enter all filters, dates and targets. Ownership, approvals, grants and subscriptions stay with the original.</p>}
         {editorForm}
       </FormDialog>
 
@@ -1522,6 +1545,21 @@ export function MetricsPanel({ connId, schema, datasets = [], canScope = false, 
         {connId && !every && <ExportMetricView connId={connId} />}
         {(!me?.signed_in || me.permissions.includes("resource.write")) && <Button size="xs" variant="default" onClick={startAdd} disabled={adding}><Icon name="plus" size={12} />Add metric</Button>}
       </>}>
+        <div style={{ ...ROW, marginBottom: 12 }}>
+          <Input aria-label="Look up a metric" placeholder="Exact name, label or synonym" value={lookup}
+            onChange={e => setLookup(e.target.value)} style={{ maxWidth: 300 }} />
+          {term && <section aria-label="Metric matches" style={STACK}>
+            <span role="status" className="aug-fs-sm" style={MUTED}>
+              {registryError ? "Definitions unavailable" : !matches.length ? "No exact match" :
+                approved.length > 1 ? "Multiple approved definitions. Check the dataset." :
+                approved.length ? "Approved match" : "No approved match"}
+            </span>
+            {!registryError && [...approved, ...matches.filter(p => !approved.includes(p))].map(p =>
+              <Button key={p.key} size="xs" variant="outline" onClick={() => open(p, "overview", { scroll: true })}>
+                {p.row.label} · {p.stored?.status ?? "suggested"} · {datasetWords(p.row.schema)}
+              </Button>)}
+          </section>}
+        </div>
         {rows.length === 0 ? (
           <Empty>
             No metrics yet. Add a metric to define a figure for this data.
@@ -2087,18 +2125,23 @@ export function MetricGrouped({ metric }: { metric: Metric }) {
   // the window for this read: "declared" — the metric's own; "" — none; else one asked here
   const [win, setWin] = useState("declared");
   const [winN, setWinN] = useState("1");
-  const [result, setResult] = useState<MetricQueryResult | null>(null);
+  // Rows and SQL belong to the exact controls used for the read. A prior
+  // request can finish after the reader has picked a different breakdown.
+  const selection = JSON.stringify([key, metric.sql, metric.window, by, grain, win, winN]);
+  const [answer, setAnswer] = useState<{ selection: string; result?: MetricQueryResult; error?: string }>();
+  const result = answer?.selection === selection ? answer.result : undefined;
+  const error = answer?.selection === selection ? answer.error : undefined;
   const [showSql, setShowSql] = useState(false);
   const [running, setRunning] = useState(false);
-  const [error, setError] = useState("");
   const run = async () => {
-    setRunning(true); setError("");
+    setRunning(true); setAnswer(undefined);
     try {
       const window = !grain || win === "declared" ? undefined : win === "" ? {}
         : { kind: win as MetricWindow["kind"], ...(win === "trailing" || win === "offset" ? { n: Number(winN) || 1 } : {}) };
-      setResult(await queryMetric({ metric: metric.name, connection_id: conn, schema_name: schema ?? null,
-        by: by ? [by] : [], grain: grain || null, ...(window !== undefined ? { window } : {}), limit: 200 }));
-    } catch (e: unknown) { setResult(null); setError(e instanceof Error ? e.message : String(e)); }
+      const data = await queryMetric({ metric: metric.name, connection_id: conn, schema_name: schema ?? null,
+        by: by ? [by] : [], grain: grain || null, ...(window !== undefined ? { window } : {}), limit: 200 });
+      setAnswer({ selection, result: data });
+    } catch (e: unknown) { setAnswer({ selection, error: e instanceof Error ? e.message : String(e) }); }
     finally { setRunning(false); }
   };
   if (read.failed) return <ReadFailed what="what it may be grouped by" error={read.failed} onRetry={() => setTick((t) => t + 1)} />;

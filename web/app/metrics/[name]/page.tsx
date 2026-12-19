@@ -7,6 +7,7 @@
  * `MetricProvenancePanel`, the panel the Semantic Layer shows: same app, same tokens, same auth and org scoping.
  */
 import { use, useEffect } from "react";
+import Link from "next/link";
 
 import { MetricProvenancePanel } from "@/components/ontology/MetricProvenance";
 import { installAuthFetch } from "@/lib/auth";
@@ -44,7 +45,9 @@ export default function MetricRoute({ params, searchParams }: {
   return (
     <main style={{ padding: "16px 20px", display: "flex", flexDirection: "column", gap: 12 }}>
       <div>
-        <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>Semantic Layer · metric</div>
+        <div className="aug-fs-xs" style={{ color: "var(--t3)" }}>
+          <Link href={{ pathname: "/", query: { tab: "metrics", conn: connection } }}>Semantic Layer</Link> / Metric
+        </div>
         <h1 className="aug-fs-h1" style={{ margin: 0, color: "var(--t1)" }}>{cleanLabel(metric)}</h1>
         <code className="aug-fs-sm" style={{ color: "var(--t3)" }}>{metric}</code>
       </div>

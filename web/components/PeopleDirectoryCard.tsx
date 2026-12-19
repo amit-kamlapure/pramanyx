@@ -12,7 +12,8 @@ import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icon";
 import { Textarea } from "@/components/ui/textarea";
-import { getDirectory, importDirectory, type DirectoryImportPlan, type DirectoryPerson } from "@/lib/api";
+import { getApiBase } from "@/lib/config";
+import { getDirectory, getRoleAssignments, importDirectory, type DirectoryImportPlan, type DirectoryPerson } from "@/lib/api";
 
 import { plural } from "./settings/parts";
 
@@ -27,6 +28,48 @@ function said(plan: DirectoryImportPlan): string {
     plan.unchanged && `${plan.unchanged} unchanged`,
   ].filter(Boolean);
   return parts.join(" · ") || "Nothing to change";
+}
+
+function DepartureReview() {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<{ person: DirectoryPerson; roles: string[] }[] | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const review = async () => {
+    setRows(null);
+    setFailed(false);
+    setOpen(true);
+    try {
+      const [response, grants] = await Promise.all([
+        fetch(`${getApiBase()}/rbac/directory?include_inactive=true`),
+        getRoleAssignments(),
+      ]);
+      if (!response.ok || !grants) throw new Error();
+      const directory: DirectoryPerson[] = await response.json();
+      setRows(directory.filter(p => p.active === false).map(person => ({
+        person,
+        roles: grants.filter(g => g.user_id.toLowerCase() === person.email.toLowerCase())
+          .map(g => g.role === "analyst" ? "Editor" : g.role),
+      })));
+    } catch { setFailed(true); }
+  };
+
+  return <>
+    <Button size="xs" variant="outline" onClick={review} aria-haspopup="dialog">Review departures</Button>
+    <FormDialog open={open} onOpenChange={setOpen} title="Review departures" width={660}
+      description="Directory deactivation leaves sign-in and ownership unchanged. Check the identity provider, role and group grants, profile assignments, workbooks, automations and pending approvals.">
+      {failed ? <div role="alert">Could not check the directory and roles. Close and try again.</div>
+        : !rows ? <Empty>Reading…</Empty>
+        : !rows.length ? <Empty>No inactive directory entries.</Empty>
+        : rows.map(({ person, roles }) => (
+          <div key={person.email} style={{ ...ROW, ...RULE, padding: "8px 0", overflowWrap: "anywhere" }}>
+            <span style={{ flex: 1 }}>{person.name} · {person.email}</span>
+            <Chip tone={roles.length ? "amber" : "plain"}>{roles.length ? `Review roles · ${roles.join(", ")}` : "No explicit role"}</Chip>
+          </div>
+        ))}
+      <Button size="sm" variant="outline" onClick={() => setOpen(false)}>Done</Button>
+    </FormDialog>
+  </>;
 }
 
 export function PeopleDirectoryCard({ canManage, onImported }: { canManage: boolean; onImported?: () => void }) {
@@ -73,7 +116,7 @@ export function PeopleDirectoryCard({ canManage, onImported }: { canManage: bool
   return (
     <>
       <Card label="People" testId="access-people" right={canManage
-        ? <Button size="xs" variant="outline" onClick={() => setOpen(true)} aria-haspopup="dialog"><Icon name="upload" size={12} />Import a CSV</Button>
+        ? <div style={ROW}><DepartureReview /><Button size="xs" variant="outline" onClick={() => setOpen(true)} aria-haspopup="dialog"><Icon name="upload" size={12} />Import a CSV</Button></div>
         : undefined}>
         {!canManage ? (
           <Empty>The directory is visible to role administrators.</Empty>

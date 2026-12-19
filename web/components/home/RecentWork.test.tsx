@@ -3,14 +3,27 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { RecentWork } from "@/components/home/RecentWork";
-import { render, screen } from "@/lib/testing";
+import { fireEvent, screen } from "@/lib/testing";
+import { render } from "@/lib/testingProfile";
 
 const item = (kind: string, name: string, updated_at: string) => ({
-  kind, id: `${kind}:${name}`, name, line: "", connection_id: "c1", connection_name: "theLook", area: "", area_how: "", owner: "",
-  updated_at, state: "", certification: null, href: `/?tab=${kind}`, detail: {},
+  kind, id: kind === "dashboard" ? "c1:me:returns" : "q1", name, line: "", connection_id: "c1", connection_name: "theLook", area: "", area_how: "", owner: "",
+  updated_at, state: "", certification: null, href: kind === "dashboard" ? "/?tab=intelligence&layer=dashboards&conn=c1&dashboard=returns" : "/?tab=builder&conn=c1&query=q1", detail: {},
 });
 
 describe("Recent work", () => {
+  it("omits a confirmed Home pin but keeps other visible work", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const kind = new URL(String(url), "http://x").searchParams.get("kind");
+      const items = kind === "saved_query" ? [item("saved_query", "Weekly sales", "2026-12-09")]
+        : kind === "dashboard" ? [item("dashboard", "Pinned returns", "2026-12-08")] : [];
+      return new Response(JSON.stringify({ items, total: items.length }));
+    }));
+    render(<RecentWork workspaceId="w1" runs={[]} onOpenRun={vi.fn()} isPinned={row => row.id === "c1:me:returns"} />);
+    expect(await screen.findByText("Weekly sales")).toBeVisible();
+    expect(screen.queryByText("Pinned returns")).toBeNull();
+  });
+
   it("folds only complete repeats on the same connection and canvas and keeps each run link", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [], total: 0 }))));
     const same = { question: "Net sales", status: "complete", kind: "chat", connection_id: "c1" };
@@ -20,7 +33,13 @@ describe("Recent work", () => {
     ]} />);
     const earlier = await screen.findByText("Earlier runs (1)");
     expect(earlier.closest("details")?.querySelector("a")).toHaveAttribute("href", "/?tab=chat&chat=prior");
-    expect(screen.getAllByRole("link")).toHaveLength(3);
+    const group = earlier.closest("details")!;
+    expect(group.open).toBe(false);
+    // jsdom includes the links inside closed details in role queries.
+    expect(screen.getAllByRole("link").filter(link => !link.closest("details"))).toHaveLength(3);
+    fireEvent.click(earlier);
+    expect(group.open).toBe(true);
+    expect(screen.getAllByRole("link")).toHaveLength(4);
   });
 
   it("puts what was made and asked lately in one list, newest first, and says a kind it could not read", async () => {

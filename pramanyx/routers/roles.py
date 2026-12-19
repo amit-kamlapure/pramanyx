@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from pramanyx.org.context import current_org_id
+from pramanyx.rbac import offboarding
 from pramanyx.rbac import (
     BUILTIN_ROLES,
     is_builtin_role,
@@ -83,6 +84,8 @@ def create_assignment(req: AssignRoleRequest):
         raise HTTPException(status_code=400, detail=f"unknown role '{req.role}'")
     if not (req.user_id or "").strip():
         raise HTTPException(status_code=400, detail="user_id is required")
+    if offboarding.disabled(current_org_id(), req.user_id.strip()):
+        raise HTTPException(409, "This account has been disabled in this organization.")
     a = assign_role(current_org_id(), req.user_id.strip(), role)
     return {"org_id": a.org_id, "user_id": a.user_id, "role": a.role,
             "created_at": a.created_at, "updated_at": a.updated_at}
@@ -174,3 +177,30 @@ def import_directory(body: DirectoryImport, request: Request):
     if not plan.add and not plan.change and not plan.unchanged and plan.refused:
         raise HTTPException(status_code=422, detail=f"No one could be read from the CSV: {plan.refused[0]['reason']}")
     return {"applied": not body.dry_run, **plan.as_dict()}
+
+
+@router.get("/rbac/handover")
+def handover(request: Request, person: str = ""):
+    from pramanyx.rbac.resolver import has_permission
+    from pramanyx.rbac.permissions import Permission
+
+    actor = get_principal(request)
+    if not actor or not actor.user_id:
+        raise HTTPException(403, "Sign in to review ownership.")
+    admin = has_permission(actor, Permission.ADMIN_MANAGE_ROLES)
+    if person and person != actor.user_id and not admin:
+        raise HTTPException(403, "Only role administrators can review another person's work.")
+    return {"items": offboarding.work(person or actor.user_id),
+            "history": offboarding.history() if admin else []}
+
+
+@router.post("/rbac/handover")
+def handover_and_disable(body: offboarding.Transfer, request: Request):
+    from pramanyx.rbac.resolver import has_permission
+    from pramanyx.rbac.permissions import Permission
+
+    actor = get_principal(request)
+    if not actor or not actor.user_id or not has_permission(actor, Permission.ADMIN_MANAGE_ROLES):
+        raise HTTPException(403, "A signed role administrator is required.")
+    offboarding.transfer(body, actor.user_id)
+    return {"disabled": body.person}

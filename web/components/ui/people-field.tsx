@@ -33,7 +33,8 @@ export function PeopleField({ id, label, value, onChange, placeholder = "Type a 
   const listId = useId();
   const box = useRef<HTMLInputElement>(null);
   const chosen = new Set(value.map((r) => r.toLowerCase()));
-  const offered = q.trim() ? found.filter((p) => !chosen.has(p.ref.toLowerCase())) : [];
+  const pending = !!q.trim() && answered !== q.trim();
+  const offered = q.trim() && !pending ? found.filter((p) => !chosen.has(p.ref.toLowerCase())) : [];
 
   useEffect(() => {
     if (!q.trim()) return undefined;
@@ -57,6 +58,11 @@ export function PeopleField({ id, label, value, onChange, placeholder = "Type a 
     else if (e.key === "Enter" || e.key === ",") {
       if (!q.trim()) return;
       e.preventDefault();
+      // A fast Enter after replacing the search must never select the previous person.
+      if (pending) {
+        if (chosen.has(personRef(q).toLowerCase())) setQ("");
+        return;
+      }
       add(offered[at]?.ref ?? personRef(q));
     } else if (e.key === "Backspace" && !q && value.length) remove(value[value.length - 1]);
     else if (e.key === "Escape") { setQ(""); setFound([]); }
@@ -79,7 +85,8 @@ export function PeopleField({ id, label, value, onChange, placeholder = "Type a 
       <Input bespoke id={id} ref={box} aria-label={label} placeholder={placeholder} value={q} role="combobox"
         aria-expanded={offered.length > 0} aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={offered.length ? `${listId}-${at}` : undefined}
-        onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} />
+        aria-busy={pending}
+        onChange={(e) => { setAnswered(""); setQ(e.target.value); }} onKeyDown={onKey} />
       {offered.length > 0 && (
         <div id={listId} role="listbox" aria-label={`People for ${label}`}
           style={{ display: "flex", flexDirection: "column", gap: 1, padding: 2, borderRadius: "var(--r2)", background: "var(--bg-2)" }}>

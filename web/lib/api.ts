@@ -842,6 +842,7 @@ export async function getConnectorTypes(): Promise<ConnectorTypeInfo[]> {
 }
 
 export interface ImportOptions {
+  requiredColumns?: string[];
   tableName?: string;
   schema?: string;
   columnTypes?: Record<string, string>;
@@ -856,6 +857,7 @@ export async function uploadFileToConnection(
   form.append("file", file);
   if (opts.tableName) form.append("table_name", opts.tableName);
   if (opts.schema) form.append("schema", opts.schema);
+  if (opts.requiredColumns?.length) form.append("required_columns", JSON.stringify(opts.requiredColumns));
   if (opts.columnTypes && Object.keys(opts.columnTypes).length > 0)
     form.append("column_types", JSON.stringify(opts.columnTypes));
   const res = await fetch(`${getApiBase()}/connections/${encodeURIComponent(connId)}/files`, {
@@ -4654,6 +4656,7 @@ export async function getExplorationEpisodes(
 // ── Dev stats ─────────────────────────────────────────────────────────────────
 
 export interface DevStats {
+  installation?: { package: string; query_default: number; clocks_disabled: boolean };
   uptime_seconds: number;
   counters: Record<string, number>;
   timings: Record<string, { total_ms: number; count: number; avg_ms: number }>;

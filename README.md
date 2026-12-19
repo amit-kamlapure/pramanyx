@@ -86,6 +86,7 @@ See [model configuration](docs/LOCAL_SETUP.md#models) and [evaluation controls](
 | Local installation | [Setup, updates and recovery](docs/LOCAL_SETUP.md) · [Environment variables](.env.example) |
 | Private AWS pilot | [Architecture](docs/AWS_HOSTING.md) · [Installation](docs/AWS_INSTALL.md) · [OIDC and SCIM](docs/CLOUD_AUTH.md) |
 | Agents | [Team routing](docs/COWORKER_TEAMS.md) · [Enterprise simulation](docs/ENTERPRISE_SIMULATION.md) · [Session workflow proposal](docs/AGENT_SESSION_WORKFLOWS.md) |
+| Business simulation | [Year-one UI harness](docs/YEAR_ONE.md) · 54 local checkpoints, 15 signed personas, 52 weekly closes and an offline evidence report |
 | Operations | [Workers](docs/CLOUD_WORKERS.md) · [Interactive capacity](docs/INTERACTIVE_WORKERS.md) · [Recovery and acceptance evidence](docs/PRAMANYX_CLOUD.md) · [Trino lab](deploy/trino-lab/README.md) |
 
 **Alpha.** Keep the API on loopback for local use. Before exposing it, read [Security](SECURITY.md).

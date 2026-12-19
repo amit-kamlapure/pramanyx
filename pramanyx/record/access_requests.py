@@ -55,7 +55,7 @@ def thing(kind: str, thing_id: str) -> dict:
         s = model.get(thing_id)
         if s is None:
             raise NoSuchThing("there is no such sheet")
-        return {"kind": kind, "id": s.id, "name": s.name, "maker": _user(s.created_by), "connection_id": ""}
+        return {"kind": kind, "id": s.id, "name": s.name, "maker": _user(s.owner), "connection_id": ""}
     raise Refused(f"access is asked for a Data Canvas or a sheet, not {kind!r}")
 
 
@@ -79,11 +79,16 @@ def _pending() -> list:
     return [p for p in list_proposals(status="pending", kind=KIND, limit=1000) if not p.expired]
 
 
+def _recipients(p):
+    from pramanyx.rbac.offboarding import responsible
+    return [responsible(t, "Access approval", p.id, org=p.org_id) for t in (p.detail or {}).get("to") or []]
+
+
 def view(p) -> dict:
     """An ask as the Inbox and the asker read it."""
     d, prm = dict(p.detail or {}), dict(p.params or {})
     return {"id": p.id, "thing": prm.get("thing"), "thing_id": prm.get("id"), "name": d.get("name", ""),
-            "asker": _id(prm.get("asker", "")), "reason": p.reasoning, "to": [_id(t) for t in d.get("to") or []],
+            "asker": _id(prm.get("asker", "")), "reason": p.reasoning, "to": [_id(t) for t in _recipients(p)],
             "to_admins": bool(d.get("to_admins")), "status": p.status, "why": p.status_message,
             "asked_at": p.created_at, "answered_at": p.resolved_at, "answered_by": _id(p.resolved_by)}
 
@@ -117,7 +122,7 @@ def may_answer(p, person: str, *, admin: bool) -> bool:
     d = p.detail or {}
     if d.get("to_admins"):
         return admin
-    return _id(person) in {_id(t) for t in d.get("to") or []}
+    return _id(person) in {_id(t) for t in _recipients(p)}
 
 
 def addressed_to(person: str, *, admin: bool) -> list:
@@ -182,9 +187,12 @@ def share_accepted(p, *, actor: str) -> tuple[bool, str]:
             s = model.get(thing_id)
             if s is None:
                 return False, "that sheet is gone"
-            shares = [x.model_dump() for x in s.shared_with if not (x.kind == "person" and x.id == asker)]
+            # A successor may already have had an explicit share before taking ownership.
+            owner = s.owner
+            shares = [x.model_dump() for x in s.shared_with
+                      if not (x.kind == "person" and x.id in {asker, _id(owner)})]
             sheet_sharing.set_sharing(s, "chosen", [*shares, {"kind": "person", "id": asker, "level": "view"}],
-                                      by=s.created_by or _user(actor))
+                                      by=owner or _user(actor))
             return True, f'"{s.name}" shared with {asker} to read'
     except Exception as exc:  # noqa: BLE001 — the thing's own door refused; said on the ask, nothing shared
         return False, str(exc)[:300]

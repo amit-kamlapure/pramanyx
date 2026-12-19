@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator
+from pramanyx.rbac.deps import gate_permission
+from pramanyx.rbac.permissions import Permission
 
 from pramanyx.db.connection import open_connection, open_connection_for, open_connection_for_with_schema
 from pramanyx.db.registry import (
@@ -214,6 +216,49 @@ async def create_connection(req: AddConnectionRequest,
         "test_result": msg,
         "exploring": explorer_started,
     }
+
+
+class PasswordRotation(BaseModel):
+    password: SecretStr
+    contact: str = Field(min_length=1, max_length=120)
+
+
+@router.post("/connections/{conn_id}/rotate-password",
+             dependencies=[gate_permission(Permission.ADMIN_MANAGE_ORG)])
+def rotate_password(conn_id: str, body: PasswordRotation, request: Request):
+    """Keep host, account, database and schema fixed. Never return driver diagnostics."""
+    from urllib.parse import quote, unquote, urlsplit
+    from contextlib import closing
+    from pramanyx.db.pool import evict_conn
+    from pramanyx.db.registry import POSTGRES_BUILTIN_ID, rotate_postgres_password
+
+    source = next((c for c in get_connections(request) if c["id"] == conn_id), None)
+    if not source or source["conn_type"] != "postgres" or conn_id == POSTGRES_BUILTIN_ID:
+        raise HTTPException(404, "Choose a saved PostgreSQL connection.")
+    contact = body.contact.strip()
+    password = body.password.get_secret_value()
+    if not contact or not password or len(password) > 1024 or chr(0) in password:
+        raise HTTPException(400, "Enter a password and source owner.")
+    _, prior = get_dsn(conn_id)
+    uri = urlsplit(prior)
+    if uri.scheme not in ("postgres", "postgresql") or not uri.username or not uri.hostname or uri.password is None:
+        raise HTTPException(400, "Rotation requires a PostgreSQL URL with a password.")
+    if unquote(uri.password) == password:
+        raise HTTPException(400, "Enter a different password.")
+    host = uri.netloc.rsplit("@", 1)[1]
+    replacement = uri._replace(netloc=f"{uri.username}:{quote(password, safe='')}@{host}").geturl()
+    try:
+        with closing(open_connection("postgres", replacement, schema_name=source["schema_name"])) as db:
+            ok, _ = db.test()
+    except Exception:
+        ok = False
+    if not ok:
+        raise HTTPException(400, "Connection check failed. Password and owner unchanged.")
+    if not rotate_postgres_password(conn_id, prior, replacement, contact):
+        raise HTTPException(409, "Connection changed. Reload before retrying.")
+    evict_conn(conn_id)
+    _invalidate_schema_cache(conn_id)
+    return {"source_owner": contact}
 
 
 @router.post("/connections/{conn_id}/test")
@@ -1185,11 +1230,25 @@ async def upload_file_to_connection(
     table_name: Optional[str] = Form(None),
     schema_name: Optional[str] = Form(None, alias="schema"),
     column_types: Optional[str] = Form(None),
+    required_columns: Optional[str] = Form(None),
 ):
     """Ingest a file as a table. Optional table_name, schema, and column_types
     (a JSON object mapping column → cast type) configure the import."""
     import shutil
+    from pramanyx.connectors.file.local_upload import RequiredValuesError
+
     db = _open_file_connector(conn_id, "ingest_file")
+    required = ()
+    if required_columns is not None:
+        try:
+            names = json.loads(required_columns)
+            if not isinstance(names, list) or len(names) > 1024 or not all(
+                isinstance(name, str) and name for name in names
+            ):
+                raise ValueError
+            required = tuple(dict.fromkeys(names))
+        except (ValueError, TypeError):
+            raise HTTPException(400, "Expected up to 1024 required column names.")
     types: dict = {}
     if column_types:
         try:
@@ -1208,6 +1267,7 @@ async def upload_file_to_connection(
                 table_name=(table_name or None),
                 schema=(schema_name or "main"),
                 column_types=types,
+                **({"required_columns": required} if required else {}),
             ),
         )
         # New table on this connection → the conn-keyed schema cache is stale NOW,
@@ -1222,7 +1282,11 @@ async def upload_file_to_connection(
             "message": "File ingested",
             "exploring": rearmed,
         }
+    except RequiredValuesError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except TypeError:
+        if required:
+            raise HTTPException(400, "This import could not validate required values.")
         # Connector without the extended signature — fall back to plain ingest.
         tname = await asyncio.get_running_loop().run_in_executor(
             None, lambda: db.ingest_file(tmp_path, table_name=(table_name or None))

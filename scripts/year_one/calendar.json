@@ -1,0 +1,380 @@
+{
+  "D00": {
+    "role": "Owner",
+    "event": "No previous configuration",
+    "task": "Use fresh isolated install. Confirm version, limits, default rights, evidence folders and disconnected delivery.",
+    "acceptance": "No inherited data or silent setup privileges. Keep the existing demo untouched.",
+    "priority": "P0"
+  },
+  "W01": {
+    "role": "Owner",
+    "event": "First morning in an empty installation",
+    "task": "Set company scope, locale, fiscal calendar and currency. Invite the first users.",
+    "acceptance": "An untrained hire finds the correct starting point safely.",
+    "priority": "P0"
+  },
+  "W02": {
+    "role": "Engineer",
+    "event": "Connect both divisions",
+    "task": "Import frozen samples and review failed rows, types, keys and relationships.",
+    "acceptance": "Accepted plus rejected rows reconcile. No join across divisions.",
+    "priority": "P0"
+  },
+  "W03": {
+    "role": "Steward",
+    "event": "Agree on basic vocabulary",
+    "task": "Resolve orders versus items. Add freight, revenue and returns terms and synonyms.",
+    "acceptance": "An intern can distinguish returns count from return rate.",
+    "priority": "P0"
+  },
+  "W04": {
+    "role": "Junior",
+    "event": "First board pack",
+    "task": "Build one workbook per division and explain both receipts to Finance.",
+    "acceptance": "First close matches the independent ledger and the scope is legible.",
+    "priority": "P0"
+  },
+  "W05": {
+    "role": "Intern",
+    "event": "First unsupervised task",
+    "task": "Find last week’s returns without instructions and identify the owner.",
+    "acceptance": "Correct count, period, source and owner. Record any help or accidental edits.",
+    "priority": "P1"
+  },
+  "W06": {
+    "role": "Profile admin",
+    "event": "Hire a second sales team",
+    "task": "Use starter, blank, duplicate and described profiles. Publish one, keep another as draft.",
+    "acceptance": "Only intended users change. Required tools remain.",
+    "priority": "P0"
+  },
+  "W07": {
+    "role": "Analyst",
+    "event": "Replace a manual report",
+    "task": "Write, save, share and reopen a governed SQL query and a spreadsheet.",
+    "acceptance": "A colleague reproduces totals without the author’s context.",
+    "priority": "P1"
+  },
+  "W08": {
+    "role": "Manager",
+    "event": "Weekly targets",
+    "task": "Set a scorecard, briefing, alert and follow-up from a missed target.",
+    "acceptance": "No double alert. The target uses the right denominator.",
+    "priority": "P1"
+  },
+  "W09": {
+    "role": "Engineer",
+    "event": "First incremental refresh",
+    "task": "Upload a late batch, a duplicate batch and a partial file.",
+    "acceptance": "Checkpoint advances once. Rejected records are visible.",
+    "priority": "P0"
+  },
+  "W10": {
+    "role": "Steward",
+    "event": "Unsafe join proposal",
+    "task": "Join order lines to orders twice. Simulate before approval.",
+    "acceptance": "No multiplication of order freight. Protected questions block unsafe release.",
+    "priority": "P0"
+  },
+  "W11": {
+    "role": "Finance",
+    "event": "Definition conflict",
+    "task": "Sales counts orders placed. Finance counts fulfilled orders.",
+    "acceptance": "Both versions are explicit and reconciliation identifies the gap.",
+    "priority": "P0"
+  },
+  "W12": {
+    "role": "Leader",
+    "event": "Misleading chart",
+    "task": "Challenge a truncated range, an ID used as a measure and a partial month.",
+    "acceptance": "A reviewer can identify the misleading claim and correct it.",
+    "priority": "P1"
+  },
+  "W13": {
+    "role": "Auditor",
+    "event": "Q1 close",
+    "task": "Reproduce the board pack on a new session, then revisit the original.",
+    "acceptance": "Booked values survive new sources and names.",
+    "priority": "P0"
+  },
+  "W14": {
+    "role": "Manager",
+    "event": "New region",
+    "task": "Create a workspace and review regional versus global options.",
+    "acceptance": "Current context and access are explicit after switching.",
+    "priority": "P0"
+  },
+  "W15": {
+    "role": "Junior",
+    "event": "Regional review",
+    "task": "Use Every workspace to open both pinned workbooks. Reload and go Back.",
+    "acceptance": "Right connection, workbook, thread and profile survive.",
+    "priority": "P0"
+  },
+  "W16": {
+    "role": "Intern",
+    "event": "Unexpected access request",
+    "task": "Try an old SQL link, aliases, shortcuts, embed and export after a grant change.",
+    "acceptance": "No restricted content or actions. A legitimate request has an owner.",
+    "priority": "P0"
+  },
+  "W17": {
+    "role": "Admin",
+    "event": "Review overlapping teams",
+    "task": "Test group, direct and fallback choices with member and nonmember.",
+    "acceptance": "Stale preferences cannot outrank current assignments.",
+    "priority": "P0"
+  },
+  "W18": {
+    "role": "Engineer",
+    "event": "Source owner leaves",
+    "task": "Rotate a disposable connection and interrupt refresh.",
+    "acceptance": "Controlled failure, clear ownership and no leaked secrets.",
+    "priority": "P0"
+  },
+  "W19": {
+    "role": "Steward",
+    "event": "New schema",
+    "task": "Rename a field and introduce a second plausible join path.",
+    "acceptance": "Affected questions are listed. Unsafe relations stay unapproved.",
+    "priority": "P0"
+  },
+  "W20": {
+    "role": "Analyst",
+    "event": "Returned item dispute",
+    "task": "Run the eight control combinations and a missing-snapshot case.",
+    "acceptance": "All eight reconcile or unsupported replay is explicit.",
+    "priority": "P0"
+  },
+  "W21": {
+    "role": "Finance",
+    "event": "Reopen last close",
+    "task": "Restate returns using the revised rule. Preserve prior publication.",
+    "acceptance": "Receipts explain booked versus current figures.",
+    "priority": "P0"
+  },
+  "W22": {
+    "role": "Manager",
+    "event": "Information overload",
+    "task": "Create overlapping alerts, dashboards and saved searches.",
+    "acceptance": "Users can locate the authoritative version and silence duplicates.",
+    "priority": "P1"
+  },
+  "W23": {
+    "role": "Agent owner",
+    "event": "Delegate routine checks",
+    "task": "Give a specialist one approved metric and a bounded goal.",
+    "acceptance": "Right tool, scope, cost and trace. No extra actions.",
+    "priority": "P0"
+  },
+  "W24": {
+    "role": "Junior",
+    "event": "Ambiguous follow-up",
+    "task": "Ask about freight then switch dataset and ask “what about last month?”",
+    "acceptance": "Context follows the intended source or asks for clarification.",
+    "priority": "P1"
+  },
+  "W25": {
+    "role": "Steward",
+    "event": "Wrong learned term",
+    "task": "Correct a bad synonym. Compare private and shared memory.",
+    "acceptance": "Approved correction wins. No other workspace inherits it.",
+    "priority": "P2"
+  },
+  "W26": {
+    "role": "Leader",
+    "event": "Half-year close",
+    "task": "Delegate the board pack to a substitute and challenge one claim.",
+    "acceptance": "New presenter explains the source, uncertainty and action.",
+    "priority": "P1"
+  },
+  "W27": {
+    "role": "Admin",
+    "event": "Promote a junior",
+    "task": "Run the Friday transfer with simultaneous editor tabs.",
+    "acceptance": "No stale save or revived access. Intended privileges remain.",
+    "priority": "P0"
+  },
+  "W28": {
+    "role": "Manager",
+    "event": "Departing dashboard owner",
+    "task": "Transfer a workbook, automation and approvals. Disable the old identity.",
+    "acceptance": "Work remains owned and former privileges end.",
+    "priority": "P0"
+  },
+  "W29": {
+    "role": "Agent owner",
+    "event": "Cross-team planning",
+    "task": "Route a goal to two to four specialists with a reviewer.",
+    "acceptance": "A disagreement blocks synthesis. Agent cannot exceed the user’s rights.",
+    "priority": "P1"
+  },
+  "W30": {
+    "role": "Operator",
+    "event": "Interrupted specialist",
+    "task": "Stop a job, close its tab, reconnect and retry only unfinished work.",
+    "acceptance": "State, chargeable attempts and outputs reconcile.",
+    "priority": "P0"
+  },
+  "W31": {
+    "role": "Analyst",
+    "event": "Cross-source request",
+    "task": "Compare divisions side by side. Request invalid combined arithmetic.",
+    "acceptance": "No invented conversion, cross-source joins or false total.",
+    "priority": "P0"
+  },
+  "W32": {
+    "role": "Operator",
+    "event": "Automation loop",
+    "task": "Replay a duplicate event and an out-of-order reply in a test channel.",
+    "acceptance": "One session and effect. No self-trigger loop.",
+    "priority": "P0"
+  },
+  "W33": {
+    "role": "Approver",
+    "event": "Changed approval",
+    "task": "Change recipient, permission or amount while awaiting approval.",
+    "acceptance": "Stale approval cannot be reused. Audit preserves both decisions.",
+    "priority": "P0"
+  },
+  "W34": {
+    "role": "Agent owner",
+    "event": "Quality regression",
+    "task": "Run pilot and representative production questions. Change a model.",
+    "acceptance": "Tool-selection failures and live model failures are separate.",
+    "priority": "P0"
+  },
+  "W35": {
+    "role": "Operator",
+    "event": "Monthly budget exhausted",
+    "task": "Reach the private test cap during a long investigation.",
+    "acceptance": "No silent overspend or unapproved fallback. Recovery is clear.",
+    "priority": "P0"
+  },
+  "W36": {
+    "role": "Engineer",
+    "event": "Competing changes",
+    "task": "Edit the same notebook and pipeline concurrently.",
+    "acceptance": "Conflict retains both drafts. Bad rerun does not duplicate rows.",
+    "priority": "P0"
+  },
+  "W37": {
+    "role": "Finance",
+    "event": "Embargoed figures",
+    "task": "Publish a restricted app, revoke one user, revisit cached views.",
+    "acceptance": "No new read or delivery outside the approved audience.",
+    "priority": "P0"
+  },
+  "W38": {
+    "role": "Steward",
+    "event": "Catalog cleanup",
+    "task": "Rename and retire a metric referenced by pinned apps and schedules.",
+    "acceptance": "Dependencies are visible and repairable. Old receipts survive.",
+    "priority": "P2"
+  },
+  "W39": {
+    "role": "Auditor",
+    "event": "Q3 evidence request",
+    "task": "Trace a decision through evidence, corrections, approvals and costs.",
+    "acceptance": "Independent reviewer can reconstruct the outcome.",
+    "priority": "P2"
+  },
+  "W40": {
+    "role": "Intern",
+    "event": "Second hiring wave",
+    "task": "Repeat the week-five task against a crowded catalog.",
+    "acceptance": "Compare time and first-try success to original cohort.",
+    "priority": "P1"
+  },
+  "W41": {
+    "role": "Manager",
+    "event": "Alert fatigue",
+    "task": "Flood the test inbox with low-value signals and one high-impact issue.",
+    "acceptance": "Critical case is found, assigned and resolved once.",
+    "priority": "P1"
+  },
+  "W42": {
+    "role": "Operator",
+    "event": "Promotion rehearsal",
+    "task": "Run baseline, rising load and backoff with mixed UI work.",
+    "acceptance": "Record first sustained limit and unrelated users’ experience.",
+    "priority": "P1"
+  },
+  "W43": {
+    "role": "Engineer",
+    "event": "Lost worker",
+    "task": "Drain a worker during long reads and resume the backlog.",
+    "acceptance": "No silent loss. Queued and completed totals reconcile.",
+    "priority": "P0"
+  },
+  "W44": {
+    "role": "Leader",
+    "event": "Trading peak",
+    "task": "Combine delayed data, provider latency and a briefing deadline.",
+    "acceptance": "No stale number presented as current. Decision can safely wait.",
+    "priority": "P1"
+  },
+  "W45": {
+    "role": "Finance",
+    "event": "Refund surge",
+    "task": "Test nulls, zero denominator, duplicate keys, reversal and rounding.",
+    "acceptance": "Counts and money tie to the reference at declared precision.",
+    "priority": "P0"
+  },
+  "W46": {
+    "role": "Operator",
+    "event": "Time boundary",
+    "task": "Run a real scheduled tick. Rehearse time-zone changes and missed delivery.",
+    "acceptance": "Account for every due run including retries and skips.",
+    "priority": "P0"
+  },
+  "W47": {
+    "role": "Admin",
+    "event": "Emergency rollback",
+    "task": "Restore a prior profile, model and policy in separate drills.",
+    "acceptance": "Each rollback changes only its own scope. Permissions rechecked.",
+    "priority": "P0"
+  },
+  "W48": {
+    "role": "Engineer",
+    "event": "Recovery rehearsal",
+    "task": "Restore an archive to a clean isolated target and compare receipts.",
+    "acceptance": "Recovery point and duration measured. No outbound duplicates.",
+    "priority": "P0"
+  },
+  "W49": {
+    "role": "Steward",
+    "event": "Year-end cleanup",
+    "task": "Archive abandoned apps, revoke temp access and remove stale recommendations.",
+    "acceptance": "Search, pins and links have safe outcomes. History survives.",
+    "priority": "P2"
+  },
+  "W50": {
+    "role": "Junior",
+    "event": "New-year planning",
+    "task": "Clone last year’s plan with updated targets and dates.",
+    "acceptance": "No copied grants, obsolete filters or old subscriptions.",
+    "priority": "P2"
+  },
+  "W51": {
+    "role": "Leader",
+    "event": "Board challenge",
+    "task": "Open the first board pack on a phone and request a causal explanation.",
+    "acceptance": "Identify price, volume or a definition change only where supported.",
+    "priority": "P2"
+  },
+  "W52": {
+    "role": "Auditor",
+    "event": "Final close and replay",
+    "task": "Replay all protected questions and regressions across versions.",
+    "acceptance": "Unresolved risks, blockers and actual coverage are disclosed.",
+    "priority": "P0"
+  },
+  "D365": {
+    "role": "Auditor",
+    "event": "Annual reconstruction",
+    "task": "Use the first board question, expired access, year-end archive and a new presenter.",
+    "acceptance": "Reconcile original, corrected and current values or document exact limits.",
+    "priority": "P0"
+  }
+}

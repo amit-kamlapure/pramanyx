@@ -642,6 +642,10 @@ def _seed_table_names(seed_path: str, removed_schemas: set, removed_tables: set)
     return named
 
 
+class RequiredValuesError(ValueError):
+    """Safe import feedback containing column names and row positions, never values."""
+
+
 class LocalUploadConnection(Connector):
     connector_category = "file"
     dialect = "duckdb"
@@ -1093,6 +1097,7 @@ class LocalUploadConnection(Connector):
         table_name: str | None = None,
         schema: str = DEFAULT_SCHEMA,
         column_types: dict | None = None,
+        required_columns: tuple[str, ...] = (),
     ) -> str:
         """Copy a file into the given schema dir and register it as a DuckDB
         table, applying any per-column type overrides. Returns the table name."""
@@ -1109,7 +1114,7 @@ class LocalUploadConnection(Connector):
 
         table_name = _safe_ident(table_name or file_path.stem)
         with _UPLOAD_LOCKS[hash(self._upload_dir) % len(_UPLOAD_LOCKS)]:
-            self._publish_upload(file_path, sdir, schema, table_name, column_types)
+            self._publish_upload(file_path, sdir, schema, table_name, column_types, required_columns)
             key = f"{schema}.{table_name}"
             if schema in self._removed_seed_schemas or key in self._removed_seed_tables:
                 self._removed_seed_schemas.discard(schema)
@@ -1118,7 +1123,7 @@ class LocalUploadConnection(Connector):
             self._persist_uploads()
         return table_name
 
-    def _publish_upload(self, source, sdir, schema, table_name, column_types):
+    def _publish_upload(self, source, sdir, schema, table_name, column_types, required_columns=()):
         """Validate off the reload path. Undo published files if either rename or COMMIT fails.
 
         This handles ordinary failures in a local writer. The filesystem and DuckDB
@@ -1132,6 +1137,8 @@ class LocalUploadConnection(Connector):
             self._duckdb.execute("BEGIN TRANSACTION")
             try:
                 self._stage_table(candidate, schema, table_name, column_types)
+                if required_columns:
+                    self._check_required(schema, table_name, required_columns)
                 backup = stage / "previous"
                 backup.mkdir()
                 for incoming in (candidate, stage / (source.name + _SIDECAR_SUFFIX)):
@@ -1155,6 +1162,35 @@ class LocalUploadConnection(Connector):
                 finally:
                     self._duckdb.rollback()
                 raise
+
+    def _check_required(self, schema, table_name, required):
+        # Run after type conversion, inside the same transaction and before
+        # replacing either file. A failed TRY_CAST is also a missing value.
+        contract = self._describe_contract(schema, table_name)
+        if not set(required).issubset(contract):
+            raise RequiredValuesError("Import cancelled. A required column is missing.")
+        checks = []
+        for name in required:
+            ident = '"' + name.replace('"', '""') + '"'
+            check = f"{ident} IS NULL"
+            if contract[name] == "VARCHAR":
+                check += f" OR trim({ident}) = ''"
+            checks.append(f"({check})")
+        # Number staged data rows (excluding the header), count each bad row
+        # once and bound the diagnostic even when the entire batch is invalid.
+        rows = self._duckdb.execute(
+            f'SELECT pos, count(*) OVER () FROM (SELECT row_number() OVER () AS pos, '
+            f'{" OR ".join(checks)} AS invalid FROM "{schema}"."{table_name}") '
+            'WHERE invalid ORDER BY pos LIMIT 5'
+        ).fetchall()
+        if rows:
+            sample = ", ".join(str(row[0]) for row in rows)
+            total = rows[0][1]
+            label = "row" if total == 1 else "rows"
+            raise RequiredValuesError(
+                f"Import cancelled. {total} {label} missing required values. "
+                f"Data {label} {sample}{'…' if total > len(rows) else ''}. No changes saved."
+            )
 
     def _stage_table(self, file_path, schema, table_name, column_types):
         ext = file_path.suffix.lower()

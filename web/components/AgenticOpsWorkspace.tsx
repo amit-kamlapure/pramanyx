@@ -1,5 +1,6 @@
 "use client";
 
+import { useExperience } from "@/lib/profiles";
 import { useMe } from "@/lib/useMe";
 import { SkeletonRows } from "@/components/ui/motion";
 
@@ -124,7 +125,7 @@ type Props = {
   onOpenIntegrations?: () => void;
   onOpenConnection?: (connectionId: string) => void;
   /** PX-5 — open the chat already talking to this agent (the agent surface's Chat door). */
-  onChatWithAgent?: (agentId: string) => void;
+  onChatWithAgent?: (agentId: string, connectionId?: string) => void;
   /** Doors out of this workspace for its newer layers, when the shell has them: every run; the
    *  declared actions (Intelligence ▸ Actions); the approval trail (Security & Audit ▸ Approvals);
    *  Settings, where packs are managed. */
@@ -192,6 +193,8 @@ export function AgenticOpsWorkspace({
   // to hold the roster. A counter rather than a boolean: clicking Create while already on
   // the Roster must re-open the flow, and a bool that is already true fires no change.
   const [createSignal, setCreateSignal] = useState(0);
+  const { ready, allows } = useExperience();
+  const openWorkspaceRuns = ready && allows("recents") ? onOpenRuns : undefined;
   const canWrite = !!useMe()?.permissions.includes("resource.write");
   // ONE window for the whole surface, held here so every layer reads the same one and a
   // brush drawn on the Overview still applies when the reader switches to the Roster. Two
@@ -250,8 +253,8 @@ export function AgenticOpsWorkspace({
       // AO-4 — the "?" opens Spotlight on the arc's own help topic: what the layers are,
       // what each number means, what to do here. Deterministic platform help, not a model call.
       help={() => askSpotlight("help ao")}
-      headerControls={layer !== "traces" && onSelectConnection && connections && connections.length > 0 ? (
-        // What the picker scopes is said on hover, not as a sentence beside it on every layer (CLARITY).
+      headerControls={(layer === "automations" || layer === "action-centre") && onSelectConnection && connections && connections.length > 0 ? (
+        // Only these two layers use the picker. An agent has its own scope, which can differ.
         <label className="aug-fs-xs" style={{ display: "inline-flex", alignItems: "center", gap: 6,
           color: "var(--t2)" }}
           title="Scopes Automations and the Action centre; the Hub and Departures stay hub-wide">
@@ -273,7 +276,7 @@ export function AgenticOpsWorkspace({
       renderLayer={id => {
         if (id === "traces") return (
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-            {onOpenRuns && <Button size="xs" variant="ghost" style={{ alignSelf: "flex-start" }} onClick={onOpenRuns}>
+            {openWorkspaceRuns && <Button size="xs" variant="ghost" style={{ alignSelf: "flex-start" }} onClick={openWorkspaceRuns}>
               Back to workspace runs
             </Button>}
             {traceFocus?.runId && (
@@ -286,7 +289,7 @@ export function AgenticOpsWorkspace({
         );
         if (id === "agents") return (
           <AgenticAgentsPanel workspaceId={workspaceId} workspaceName={workspaceName}
-            focusAgent={agentFocus} onOpenTrace={openAnalysisTrace} range={range}
+            focusAgent={agentFocus} onOpenTrace={openAnalysisTrace} onOpenRuns={openWorkspaceRuns} range={range}
             createSignal={createSignal}
             // DS-5 — a node on an agent's Map opens the surface that owns it. The chains
             // live one layer over, so that one is a layer switch; the rest belong to the

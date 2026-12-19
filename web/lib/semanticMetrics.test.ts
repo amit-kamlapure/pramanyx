@@ -219,7 +219,7 @@ describe("short words", () => {
 
   it("each state wears its meaning: amber needs a person, violet is a suggestion, green is measured", () => {
     const [measured, noDate] = place([row({ name: "a" }), row({ name: "b" })], [metric({ name: "a", ...dated }), metric({ name: "b" })]);
-    expect(standingChip(measured)).toMatchObject({ tone: "up", text: "Measured" });
+    expect(standingChip(measured)).toMatchObject({ tone: "up", text: "Measurable" });
     expect(standingChip(noDate)).toMatchObject({ tone: "amber", text: "no date column" });
     const [s] = place([row({ source: "industry", state: "proposed", pack_id: "retail", status: "" })], []);
     expect(standingChip(s)).toMatchObject({ tone: "violet", text: "suggested · retail package" });

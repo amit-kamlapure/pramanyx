@@ -23,6 +23,7 @@ import { SelectField } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { formatCount, pct } from "@/lib/format";
 
+import { Handover } from "./access/Handover";
 import { PeopleDirectoryCard } from "./PeopleDirectoryCard";
 import { AdminRecovery } from "./AdminRecovery";
 import { Details, Pair, Stack, goTo, plural } from "./settings/parts";
@@ -307,6 +308,9 @@ export function RolesPanel() {
           value={au && au.total_calls > 0 ? pct(au.coverage) : "—"} tone={noOneAttributed ? "amber" : undefined}
           sub={!au ? "not measured" : au.total_calls > 0 ? `of ${formatCount(au.total_calls)} recorded calls` : "no calls recorded yet"} />
       </Figures>
+      {me?.signed_in && me.user_id && <div style={ROW}>
+        <Handover user={me.user_id} assignments={assignments} canWrite={me.permissions.includes("resource.write")} refresh={() => void load()} />
+      </div>}
 
       {/* The one "Needs you" list counts these (`waiting_pages/install.py`, the same rule) and opens this page;
           here they are with Add members (audit R9). */}

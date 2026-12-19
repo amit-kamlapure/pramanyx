@@ -98,6 +98,7 @@ export default function Coworker() {
         <strong>Coworker</strong>
         <SelectField
           aria-label="Connection"
+          disabled={!choices.length}
           style={{ maxWidth: "45vw" }}
           value={conn}
           onChange={(e) => {
@@ -107,7 +108,7 @@ export default function Coworker() {
               );
           }}
         >
-          {!conn && <option value="">Select connection</option>}
+          {!conn && <option value="">{choices.length ? "Select connection" : notice === "Opening Coworker…" ? "Loading…" : "No connection"}</option>}
           {choices.map((c) => (
             <option value={c.id} key={c.id}>
               {c.name}

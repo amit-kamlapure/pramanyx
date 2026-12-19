@@ -47,6 +47,8 @@ import { SelectField } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Segmented } from "@/components/ui/segmented";
 import { Callout } from "@/components/ui/callout";
+import { DecisionReview } from "./DecisionReview";
+import { MarginScenario } from "./MarginScenario";
 import { FormDialog } from "@/components/ui/dialog";
 import { NorthStarLine } from "@/components/decisions/NorthStarLine";
 
@@ -650,7 +652,7 @@ function DecisionBody({ d, connections, reload, onMoved, onOpenClaim }: {
         {d.email?.address
           ? <span title="A mail here is kept as evidence; a named approver's 'approve', with the sender verified, is their approval">
               {d.email.address}</span>
-          : <span style={{ color: "var(--t3)" }}>{d.email?.note || "no address"}</span>}
+          : <details><summary>Not connected</summary>{d.email?.note || "No address available."}</details>}
       </Fact>
       {d.google && <GoogleFileFact decisionId={d.id} files={d.google.files} missing={d.google.missing}
         onRead={next => onMoved(next)} />}
@@ -658,11 +660,11 @@ function DecisionBody({ d, connections, reload, onMoved, onOpenClaim }: {
   );
   return (
     <Page rail={rail}>
-      {current && (
-        <div style={{ marginBottom: 12 }}>
-          <Button size="xs" variant="secondary" onClick={() => setRevising(true)} aria-haspopup="dialog">Revise this decision</Button>
-        </div>
-      )}
+      <div className="flex flex-wrap gap-2 mb-3">
+        <DecisionReview key={d.id} decision={d} band={d.expectation ? band(d.expectation) : ""}
+          source={connections.find(c => c.id === d.connection_id)?.name || "Decision log"} />
+        {current && <Button size="xs" variant="secondary" onClick={() => setRevising(true)} aria-haspopup="dialog">Revise this decision</Button>}
+      </div>
       {/* Revising is the same form, in a dialog over the decision it changes, opened only by its button. */}
       <FormDialog open={revising} onOpenChange={o => { if (!o) setRevising(false); }} title="Revise this decision"
         testId="decision-revise" width={820}>
@@ -739,10 +741,12 @@ function DecisionBody({ d, connections, reload, onMoved, onOpenClaim }: {
                     {chosen && <StatusChip hue="info">chosen</StatusChip>}
                     {d.extra?.recommended === o.id && <StatusChip hue="muted">recommended</StatusChip>}
                   </div>
-                  <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>
-                    {[o.cost && `cost: ${o.cost}`, o.reversibility && `reversibility: ${o.reversibility}`, o.actor && `acts: ${whoLabel(o.actor)}`]
-                      .filter(Boolean).join(" · ") || "no cost, reversibility or actor recorded"}
-                  </div>
+                  {(o.cost || o.reversibility || o.actor) && (
+                    <div className="aug-fs-sm" style={{ color: "var(--t3)" }}>
+                      {[o.cost && `cost: ${o.cost}`, o.reversibility && `reversibility: ${o.reversibility}`, o.actor && `acts: ${whoLabel(o.actor)}`]
+                        .filter(Boolean).join(" · ")}
+                    </div>
+                  )}
                   {addedLater("option", o.id) && (
                     <div className="aug-fs-sm" style={{ color: "var(--amb4)" }}>
                       added on {day(addedLater("option", o.id)!.at)} by {whoLabel(addedLater("option", o.id)!.by)}, after the decision
@@ -755,7 +759,7 @@ function DecisionBody({ d, connections, reload, onMoved, onOpenClaim }: {
         )}
       </Section>
 
-      <Section label="The scenario"
+      <Section label="The scenario" action={<MarginScenario key={d.id} question={d.question} />}
         meta={scenarios.data ? countNoun(scenarios.data.predictions.filter(p => p.booked_as !== d.expectation_claim).length, "prediction") : undefined}>
         <Gate load={scenarios} what="the scenario">
           {s => <ScenarioBlock decision={d} scenarios={s.scenarios} predictions={s.predictions} actor={actor}
@@ -765,7 +769,7 @@ function DecisionBody({ d, connections, reload, onMoved, onOpenClaim }: {
 
       <Section label="What it relied on" meta={countNoun(d.relied_on_claims.length, "claim")}>
         {d.relied_on_claims.length === 0 ? (
-          <Absent>No claim was cited when this decision was booked.</Absent>
+          <Absent>No supporting claim was cited.</Absent>
         ) : d.relied_on_claims.map(c => (
           <ClaimLine key={c.id} claim={c} onOpen={onOpenClaim}
             note={c.superseded_by ? "as recorded when it was decided — restated since" : undefined}
@@ -862,7 +866,7 @@ export function GoogleFileFact({ decisionId, files, missing, onRead }:
       <div data-testid="google-file" style={{ display: "grid", gap: 6 }}>
         {files.length > 0 && <span style={{ color: "var(--t3)" }}>{`${countNoun(files.length, "file")} read here`}</span>}
         {missing ? (
-          <span data-testid="google-file-missing" style={{ color: "var(--t3)" }}>{missing}</span>
+          <details data-testid="google-file-missing"><summary>Not connected</summary>{missing}</details>
         ) : (
           <>
             <Input aria-label="A Google file's link" value={link} onChange={e => setLink(e.target.value)}
@@ -974,7 +978,7 @@ function ScenarioBlock({ decision, scenarios, predictions, calibration, actor, o
   return (
     <div>
       {made.length === 0 && (
-        <Absent>No scenario has been projected for this decision. A projection states its method — arithmetic on stated inputs, a named person&apos;s assumption, the metric&apos;s own history, or what past decisions like this one did — and is scored when its days settle.</Absent>
+        <Absent>No scenario has been projected for this decision.</Absent>
       )}
       {assumptions.length > 0 && (
         <div style={{ marginBottom: 6 }}>

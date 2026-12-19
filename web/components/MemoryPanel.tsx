@@ -555,7 +555,7 @@ export function MemoryPanel({ connId }: {
               {showSeed ? "Close" : "Seed a trusted query"}
             </Button>
           }>
-          {showSeed && <SeedTrustedForm onDone={() => { setShowSeed(false); afterTrustedWrite(); }} />}
+          {showSeed && <SeedTrustedForm key={connId} connId={connId} onDone={() => { setShowSeed(false); afterTrustedWrite(); }} />}
           {actNote && <p className="aug-fs-xs" role="status" style={{ color: "var(--grn4)", margin: "0 0 6px" }}>{actNote}</p>}
           {trusted === null && !trustedErr ? <Loading what="the trusted queries" />
             : trustedErr ? <ReadFailed what="the trusted queries" error={trustedErr} onRetry={loadTrusted} />
@@ -656,14 +656,27 @@ const fieldStyle: React.CSSProperties = {
   color: "var(--t1)", padding: "6px 8px", marginBottom: 6,
 };
 
-function SeedTrustedForm({ onDone }: { onDone: () => void }) {
+function SeedTrustedForm({ connId, onDone }: { connId?: string; onDone: () => void }) {
   const [conns, setConns] = useState<Connection[]>([]);
   const [f, setF] = useState({ connection_id: "", question: "", sql: "", note: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  useEffect(() => { getConnections().then(cs => {
-    setConns(cs); setF(v => ({ ...v, connection_id: v.connection_id || cs[0]?.id || "" }));
-  }).catch(() => {}); }, []);
+  useEffect(() => {
+    let current = true;
+    getConnections().then(cs => {
+      if (!current) return;
+      setConns(cs);
+      const selected = connId ? cs.find(c => c.id === connId) : cs[0];
+      if (!selected) {
+        setErr("Choose an available connection before verifying the query.");
+        return;
+      }
+      setF(v => ({ ...v, connection_id: selected.id }));
+    }).catch(() => {
+      if (current) setErr("Connections could not be loaded. Close and reopen this form to retry.");
+    });
+    return () => { current = false; };
+  }, [connId]);
   const seed = async () => {
     setBusy(true); setErr("");
     try {
@@ -674,8 +687,9 @@ function SeedTrustedForm({ onDone }: { onDone: () => void }) {
   };
   return (
     <div className="aug-fs-sm" style={{ background: "var(--bg-1)", borderRadius: "var(--r3)", padding: 10, marginBottom: 10 }}>
-      <SelectField style={fieldStyle} value={f.connection_id}
-        onChange={e => setF(v => ({ ...v, connection_id: e.target.value }))} data-testid="tq-seed-conn">
+      <SelectField aria-label="Trusted query connection" style={fieldStyle} value={f.connection_id}
+        onChange={e => { setErr(""); setF(v => ({ ...v, connection_id: e.target.value })); }} data-testid="tq-seed-conn">
+        {!f.connection_id && <option value="" disabled>Choose a connection</option>}
         {conns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </SelectField>
       <Input style={fieldStyle} placeholder="The question this SQL answers, in the words people ask it"

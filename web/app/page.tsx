@@ -157,7 +157,7 @@ import { ExperienceContext, primarySection, useExperience, useResolvedExperience
 const ProfilesPanel = dynamic(() => import("@/components/profiles/ProfilesPanel"), {ssr:false});
 import { Segmented } from "@/components/ui/segmented";
 import { HomeDesk } from "@/components/home/HomeDesk";
-import { ProfileWidgets } from "@/components/home/ProfileWidgets";
+import { Pinned, ProfileBriefing, useHomePins } from "@/components/home/ProfileWidgets";
 import { searchVisibility } from "@/lib/searchVisibility";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
@@ -542,6 +542,7 @@ function HomeScreen({
   const { profile, allows, scope } = experience;
   const access = searchVisibility(experience);
   const active = ready && access.can("home");
+  const pins = useHomePins(active);
   const chat = active && access.chat;
   const canvases = active && allows("canvases");
   const briefing = active && profile.widgets.includes("briefing") && allows("intelligence");
@@ -574,18 +575,21 @@ function HomeScreen({
 
   return (
     <div className="aug-screen">
-      <div key={scope} style={{ flex: 1, overflowY: "auto", padding: "16px 22px 28px", display: "flex", flexDirection: "column", gap: 14,
+      <div key={scope} style={{ flex: 1, overflowY: "auto", padding: "18px clamp(14px, 3%, 28px) 28px", display: "flex", flexDirection: "column", gap: 12,
         width: "100%" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "4px 12px" }}>
+          <h1 className="aug-fs-h1" style={{ margin: 0, fontWeight: 600, lineHeight: 1.4, overflowWrap: "anywhere" }}>
+            {profile.name}
+          </h1>
+          {profile.perspective.trim() && profile.perspective.trim() !== profile.name.trim() &&
+            <span className="aug-fs-chrome" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>{profile.perspective}</span>}
+        </div>
         {(profile.onboarding || !readRuns || result?.runs) && (
           <Welcome firstRun={homeFirstRun(result?.runs ?? null)} onAddConnection={onAddConnection} onTryDemo={onTryDemo}
             demoLoading={demoLoading} onAsk={() => onSearch()} />
         )}
-        {profile.perspective && <div className="aug-fs-sm" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>
-          {profile.perspective}
-        </div>}
-
         {/* Needs you is independent of run history, including on an empty install or a failed read. */}
-        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div style={{ display: "flex", gap: "20px 28px", flexWrap: "wrap", alignItems: "flex-start", paddingTop: 4 }}>
           {[...new Set([...profile.widgets, "needs"])].map(widget => {
             if (widget === "needs") return (
               <div key={widget} style={{ flex: "1.2 1 420px", minWidth: 0 }}>
@@ -594,10 +598,19 @@ function HomeScreen({
               </div>
             );
             if (widget === "recent") return (
-              <RecentWork key={widget} runs={runs} workspaceId={workspaceId || undefined} onOpenRun={openAnswer} />
+              <RecentWork key={widget} isPinned={pins.isPinned} runs={runs} workspaceId={workspaceId || undefined} onOpenRun={openAnswer} />
             );
-            if (widget === "pins" || (widget === "briefing" && briefing)) return (
-              <ProfileWidgets key={widget} widget={widget} connectionId={selectedConn} onDraft={onSearch} />
+            if (widget === "pins") return (
+              <Pinned key={widget} {...pins} />
+            );
+            if (widget === "briefing" && briefing) return (
+              <div key={widget} style={{ flex: "1 1 100%", minWidth: 0, display: "grid", gap: 16 }}>
+                <ProfileBriefing connectionId={selectedConn} onDraft={onSearch} />
+                {(runs.length > 0 || (!chat && selectedConn && allows("record"))) && (
+                  <HomeDesk key={selectedConn} connectionId={selectedConn} analyses={runs}
+                    onOpenAnalysis={openAnswer} onDraft={onSearch} />
+                )}
+              </div>
             );
             return null;
           })}
@@ -606,10 +619,6 @@ function HomeScreen({
         {readRuns && !result?.runs && (result?.error
           ? <ReadFailed what="your recent work" error={result.error} onRetry={() => { setHistory(undefined); setRecentTry(n => n + 1); }} />
           : <Loading what="your recent work" />)}
-        {briefing && (runs.length > 0 || (!chat && selectedConn && allows("record"))) && (
-          <HomeDesk key={selectedConn} connectionId={selectedConn} analyses={runs}
-            onOpenAnalysis={openAnswer} onDraft={onSearch} />
-        )}
       </div>
     </div>
   );
@@ -819,7 +828,7 @@ function AddConnectionForm({
                 <div key={f.key}>
                   <div className="aug-label" style={{ marginBottom: 5 }}>
                     {f.label}
-                    {f.optional && <span style={{ color: "var(--t3)", fontWeight: 400, marginLeft: 4 }}>(optional)</span>}
+                    {f.optional && !/\(optional\)$/i.test(f.label.trim()) && <span style={{ color: "var(--t3)", fontWeight: 400, marginLeft: 4 }}>(optional)</span>}
                   </div>
                   <Input aria-label={f.label}
                     value={fields[f.key] ?? ""}
@@ -1112,6 +1121,7 @@ export default function Home() {
   const [rawSelectedConn, setSelectedConn] = useState("");
 
   const [builderImport, setBuilderImport] = useState<{ connId: string; sql: string; nonce: number; mode?: "visual" | "sql"; name?: string } | undefined>(undefined);
+  const [requestedCanvas, setRequestedCanvas] = useState<string | null>(null);
   const [activeCanvas, setActiveCanvas] = useState<Canvas | null>(null);
   const [initialCanvasInvId, setInitialCanvasInvId] = useState<string | null>(null);
   const [initialCanvasChatId, setInitialCanvasChatId] = useState<string | null>(null);
@@ -1189,7 +1199,7 @@ export default function Home() {
   // effect below runs in the SAME commit as this one — still closed over the default
   // tab — and would otherwise rewrite `?tab=canvases` to `?tab=intelligence` before the
   // link ever reached state, silently destroying the deep link it was meant to honour.
-  const pendingDeepLink = useRef<{ tab: NavTab | null; layer: string | null; canvas: string | null } | null>(null);
+  const pendingDeepLink = useRef<{ tab: NavTab | null; layer: string | null } | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const t = tabFromUrl();
@@ -1230,28 +1240,16 @@ export default function Home() {
     // a conversation continued from it, which `?chat=` names
     const linkedRun = params.get("run");
     if (linkedRun && resolved?.tab === "chat" && !params.get("chat")) setSelectedHistoryInvId(linkedRun);
-    if (t || rawLayer || canvasId) {
-      pendingDeepLink.current = {
-        tab: resolved?.tab ?? t,
-        layer: layerApplied,
-        canvas: canvasId,
-      };
+    if (t || rawLayer) pendingDeepLink.current = { tab: resolved?.tab ?? t, layer: layerApplied };
+    if (resolved?.tab === "canvas-workspace" && canvasId) {
+      setRequestedCanvas(canvasId);
+      setInitialCanvasChatId(params.get("chat"));
     }
-
-    // The canvas is the one deep link that cannot resolve in this tick. `?tab=` and
-    // `?layer=` are their own values; `?canvas=` is only an id, and the workspace renders
-    // on the Canvas OBJECT — `tab === "canvas-workspace" && activeCanvas` — so until the
-    // roster arrives the tab is restored and the screen it names is blank. That is what
-    // made every canvas-workspace link decorative: the URL round-tripped and the pane did
-    // not. The wait is held below rather than raced.
-    // `?canvas=` is resolved by the effect below, once the workspace is known: read here — before the shell has
-    // chosen one, so before the transport stamps it — the roster answered with every workspace's canvases and the
-    // link could open a canvas from another workspace.
   }, []);
 
   // S1 (2026-11-25) — the workspaces as they are now, for the navigate handler below, which is registered once: a
   // connection asked for by a link opens in the workspace that holds it, not on the current one's first connection.
-  const canvasRequest = useRef(0);
+
   const navWorkspaces = useRef<{ list: Workspace[]; current: string; switchTo: (id: string) => void }>(
     { list: [], current: "", switchTo: () => {} });
 
@@ -1285,20 +1283,13 @@ export default function Home() {
       if (detail.params?.layer) applyLayerFor(r.tab, detail.params.layer);
       setOpenId(detail.params?.id ?? null);
       // a canvas named by the event opens as `?canvas=` does on a cold load: found in the workspace's roster, or said not here
-      const request = ++canvasRequest.current;
-      if (detail.params?.canvas) {
-        const wanted = detail.params.canvas;
+      const wanted = r.tab === "canvas-workspace" ? detail.params?.canvas : null;
+      setRequestedCanvas(wanted || null);
+      if (wanted) {
         setActiveCanvas(null);
         setInitialCanvasInvId(null);
-        setInitialCanvasChatId(detail.params.chat || null);
-        if (!detail.params.chat) dropChatFromAddress();
-        getCanvases(getActiveWorkspace() || undefined).then(all => {
-          if (request !== canvasRequest.current) return;
-          const found = all.find(c => c.id === wanted) ?? null;
-          if (found) setActiveCanvas(found);
-          else toast.info("The linked canvas isn't in this workspace", {
-            description: "It may have been deleted, or it belongs to another workspace." });
-        }).catch(() => toast.info("The linked canvas could not be read"));
+        setInitialCanvasChatId(detail.params?.chat || null);
+        if (!detail.params?.chat) dropChatFromAddress();
       }
       // a conversation named by the event opens on the Ask page: the Ask panel's "Open at full size"
       if (detail.params?.chat) {
@@ -1329,9 +1320,6 @@ export default function Home() {
     // would replace the URL that is still being read from.
     const pending = pendingDeepLink.current;
     if (pending) {
-      // `pending.canvas` is still set while the roster is in flight. Writing now would
-      // delete the `?canvas=` that the fetch is on its way to resolve — the same
-      // self-erasing race the tab had before, one async hop longer.
       const pendingLayerCurrent =
         pending.tab === "intelligence" ? intelLayer
         : pending.tab === "operations" ? opsLayer
@@ -1341,8 +1329,7 @@ export default function Home() {
         : pending.tab === "settings" ? settingsSection
         : null;
       if ((pending.tab && tab !== pending.tab)
-          || (pending.layer && pendingLayerCurrent !== pending.layer)
-          || pending.canvas) return;
+          || (pending.layer && pendingLayerCurrent !== pending.layer)) return;
       pendingDeepLink.current = null;
     }
     const params = new URLSearchParams(window.location.search);
@@ -1367,7 +1354,7 @@ export default function Home() {
       : null;
     // Only the workspace is addressed by a canvas; elsewhere the id is noise that would
     // survive into screens it means nothing on.
-    const wantCanvas = tab === "canvas-workspace" ? (activeCanvas?.id ?? null) : null;
+    const wantCanvas = tab === "canvas-workspace" ? (requestedCanvas ?? activeCanvas?.id ?? null) : null;
     // A Reader is addressed by the id its Ledger row opened, and an Area by its own on Discover; elsewhere the id means nothing.
     const wantId = tab === "record" || tab === "discover" ? openId : null;
     if (urlTab === writeTab && (urlConn ?? "") === rawSelectedConn
@@ -1388,7 +1375,7 @@ export default function Home() {
     } else {
       window.history.pushState(null, "", next);
     }
-  }, [tab, rawSelectedConn, intelLayer, opsLayer, evalsLayer, agentsLayer, recordLayer, settingsSection, dataLayer, activeCanvas, openId]);
+  }, [tab, rawSelectedConn, intelLayer, opsLayer, evalsLayer, agentsLayer, recordLayer, settingsSection, dataLayer, activeCanvas, requestedCanvas, openId]);
   // The tab names what is open, and nothing else (`lib/tabTitle.ts`): the one thing the page shows, the open canvas, or
   // the page — its layer where the rail names the layer (Health, Monitors…), else the page itself.
   const onPage = usePageSubject();
@@ -1418,7 +1405,20 @@ export default function Home() {
         if (r.settingsSection) setSettingsSection(r.settingsSection);
         const l = layerFromUrl();
         if (l) applyLayerFor(r.tab, l);
-        setOpenId(new URLSearchParams(window.location.search).get("id"));
+        const address = new URLSearchParams(window.location.search);
+        setOpenId(address.get("id"));
+        if (r.tab === "canvas-workspace") {
+          const conn = address.get("conn");
+          const ws = navWorkspaces.current;
+          const home = conn && workspaceHolding(ws.list, conn, ws.current);
+          if (home && home !== ws.current) ws.switchTo(home);
+          if (conn) setSelectedConn(conn);
+          setActiveCanvas(null);
+          setInitialCanvasInvId(null);
+          setInitialCanvasChatId(address.get("chat"));
+          setRequestedCanvas(address.get("canvas"));
+          setTab(r.tab);
+        }
       }
     };
     window.addEventListener("popstate", onPop);
@@ -1482,12 +1482,19 @@ export default function Home() {
   // re-fires — the workspace stays selected with no active connection until the
   // user picks one by hand.
   useEffect(() => {
-    if (!activeWs || connections.length === 0) return;   // still loading — keep fail-closed
-    if (wsConnections.length === 0) return;              // genuinely empty workspace
+    if (!activeWs) return;
+    // The URL follows rawSelectedConn. A stale connection there would reopen its
+    // previous workspace on reload even though the current picker shows no data.
+    const members = activeWs.accessible_connection_ids ?? activeWs.connection_ids;
+    if (members.length === 0) {
+      if (rawSelectedConn) setSelectedConn("");
+      return;
+    }
+    if (wsConnections.length === 0) return; // waiting for this workspace's list
     if (wsConnections.some(c => c.id === rawSelectedConn)) return;
     setSelectedConn(wsConnections[0].id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeWs?.id, wsConnections.length, connections, rawSelectedConn]);
+  }, [activeWs, wsConnections.length, connections, rawSelectedConn]);
 
   // Theme effect — apply data-theme to <html>. localStorage paints first (no flash of
   // the wrong theme while a request is in flight); then the per-user settings store is
@@ -1627,32 +1634,41 @@ export default function Home() {
     setActiveWorkspace(selectedWorkspace);
   }, [selectedWorkspace]);
 
-  // The `?canvas=` deep link, resolved INSIDE the workspace the screen is in. The roster is read for that workspace by
-  // name, never unscoped: a canvas from another workspace — or one since deleted — is said not to be here, and the link
-  // settles so the URL sync it holds can go on. With no workspace at all (none, or the list failed) it settles too.
+  // Resolve pins, Discover, bookmarks and history only after both the transport
+  // header and the destination profile have switched. Cancel stale reads on exit.
+  const canOpenCanvas = experience.allows("canvases");
   useEffect(() => {
-    const canvasId = pendingDeepLink.current?.canvas;
-    if (!canvasId) return;
-    const settle = () => { if (pendingDeepLink.current) pendingDeepLink.current.canvas = null; };
-    if (!selectedWorkspace) {
-      if (wsLoaded) settle();
+    if (tab !== "canvas-workspace") {
+      if (requestedCanvas) setRequestedCanvas(null);
+      return;
+    }
+    if (!experience.ready) return;
+    if (!canOpenCanvas) {
+      setRequestedCanvas(null);
+      setActiveCanvas(null);
+      return;
+    }
+    if (!requestedCanvas || !selectedWorkspace) {
+      if (!activeCanvas) setTab("canvases");
       return;
     }
     let dropped = false;
-    getCanvases(selectedWorkspace)
-      .then(all => {
-        if (dropped) return;
-        const found = all.find(c => c.id === canvasId) ?? null;
-        // Only the canvas. The connection is NOT set from it: `?conn=` is restored by the connections effect, which
-        // lets a URL connection outrank the remembered one ("a shared URL must open on the data it was looking at").
-        if (found) setActiveCanvas(found);
-        else toast.info("The linked canvas isn't in this workspace", {
-          description: "It may have been deleted, or it belongs to another workspace." });
-        settle();
-      })
-      .catch(settle);
+    const unavailable = (reason: string) => {
+      if (dropped) return;
+      setRequestedCanvas(null);
+      setInitialCanvasChatId(null);
+      setTab("canvases");
+      toast.info(reason);
+    };
+    getCanvases(selectedWorkspace).then(all => {
+      if (dropped) return;
+      const found = all.find(c => c.id === requestedCanvas);
+      if (!found) return unavailable("The linked canvas isn't in this workspace");
+      setActiveCanvas(found);
+      setRequestedCanvas(null);
+    }).catch(() => unavailable("The linked canvas could not be read"));
     return () => { dropped = true; };
-  }, [selectedWorkspace, wsLoaded]);
+  }, [tab, requestedCanvas, selectedWorkspace, experience.ready, canOpenCanvas, activeCanvas]);
 
   // Populate the org-settings cache that the display formatters read (currency symbol,
   // date format) with the active workspace's effective settings; refresh on switch.
@@ -1785,11 +1801,16 @@ export default function Home() {
    *  investigation whose `canvas_id` matches — `kind == "chat"` included. So a
    *  question about an AGENT turned up in the history of an unrelated CANVAS.
    *  Talking to an agent is not canvas work; this door says so by clearing it. */
-  const goToAgentChat = (agentId: string) => {
+  const goToAgentChat = (agentId: string, connectionId?: string) => {
+    // Never substitute the active source for a specialist's unavailable binding.
+    if (connectionId && !wsConnections.some(c => c.id === connectionId)) {
+      toast.error("This agent’s connection is unavailable in this workspace.");
+      return;
+    }
     setActiveCanvas(null);
     setInitialCanvasInvId(null);
     setInitialCanvasChatId(null);
-    goToChat(undefined, undefined, undefined, agentId);
+    goToChat(undefined, undefined, undefined, agentId, connectionId);
   };
 
   /** Open an existing investigation (or chat session) by ID — goes straight to the report.
@@ -1959,7 +1980,7 @@ export default function Home() {
   };
 
   const handleCanvasSelect = (canvas: Canvas) => {
-    canvasRequest.current++;
+    setRequestedCanvas(null);
     dropChatFromAddress();
     setActiveCanvas(canvas);
     setInitialCanvasInvId(null);
@@ -2031,7 +2052,10 @@ export default function Home() {
   const handleWorkspaceChange = (id: string) => {
     if (id === selectedWorkspace) return;
     setSelectedWorkspace(id);
+    setRequestedCanvas(null);
     setActiveCanvas(null);
+    setInitialCanvasInvId(null);
+    setInitialCanvasChatId(null);
     setSelectedChatSessionId(null);
     setSelectedHistoryInvId(null);
   };
@@ -2106,7 +2130,14 @@ export default function Home() {
     : null;
 
   if (!experience.ready) return <main className="aug-screen" style={{padding:24}}>
-    {experience.error ? <div role="alert">{experience.error} <Button onClick={experience.refresh}>Retry</Button></div> : "Opening workspace…"}
+    {experience.error ? <div className="mx-auto flex max-w-md flex-col gap-4">
+      <div role="alert">{/identity required|sign.in required|unauthenticated/i.test(experience.error)
+        ? "Sign in to open this workspace." : experience.error}</div>
+      <div className="flex flex-wrap items-center gap-3">
+        <AuthControl />
+        <Button variant="outline" onClick={experience.refresh}>Retry</Button>
+      </div>
+    </div> : "Opening workspace…"}
   </main>;
   return (
     <ExperienceContext.Provider value={experience}>
@@ -2252,6 +2283,7 @@ export default function Home() {
             )}
 
             {/* ── CANVAS WORKSPACE ── */}
+            {tab === "canvas-workspace" && !activeCanvas && <Loading what="your workbook" />}
             {tab === "canvas-workspace" && activeCanvas && (
               <ErrorBoundary label="The Canvas workspace hit an error.">
                 <CanvasWorkspace
@@ -2599,6 +2631,7 @@ export default function Home() {
                   );
                   if (id === "semantic") return (
                     <SemanticLayerPanel
+                      onConnectionChange={setSelectedConn}
                       connectionId={selectedConn ?? ""}
                       connName={wsConnections.find(c => c.id === selectedConn)?.name}
                       connections={wsConnections.map(c => ({ id: c.id, name: c.name }))}

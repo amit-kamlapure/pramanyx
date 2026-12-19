@@ -51,7 +51,9 @@ def _eligible(records, user, memberships, workspace, principal, perms):
         if best[0] >= -2:
             # A lower-priority default is not an alternative assignment.
             return [best[3]]
-        return [pid for rank, _, _, pid in sorted(candidates) if rank <= -3]
+        # A remembered group choice must not override a direct assignment.
+        # Keep alternatives only within the winning assignment tier and priority.
+        return [row[3] for row in sorted(candidates) if row[:3] == best[:3]]
     initial = "analyst" if not principal else ("admin" if Permission.ADMIN_MANAGE_ORG in perms
               else "analyst" if Permission.RESOURCE_WRITE in perms else "business")
     permitted = list(TEMPLATES) if Permission.ADMIN_MANAGE_ORG in perms else (
@@ -82,6 +84,8 @@ def _resolve(request, workspace, db, choose=""):
         raise HTTPException(403, "This profile is not assigned to you.")
     key = choose or (pref.get("") if pref.get("") in ids else ids[0])
     allowed = TOOLS if Permission.ADMIN_MANAGE_ORG in perms else TOOLS - ADMIN
+    if Permission.RESOURCE_READ not in perms:
+        allowed = {"home", "inbox"}
     base = records[key]["published"].for_reader(allowed)
     profile = base
     if key in pref:
@@ -90,12 +94,21 @@ def _resolve(request, workspace, db, choose=""):
             profile = base.customized(personal)
     return dict(base=base, profile=profile, choices=[{"id": k, "name": records[k]["published"].name} for k in ids],
                 canManage=Permission.ADMIN_MANAGE_PROFILES in perms,
+                canAnalyze=Permission.ANALYSIS_RUN in perms,
+                canWrite=Permission.RESOURCE_WRITE in perms,
+                canConnect=Permission.CONNECTION_CREATE in perms,
                 actor=user, org=org, workspace=workspace, selected=bool(pref.get("")), signedIn=bool(principal))
 
 
 def allowed_tools(request: Request, workspace: str = "") -> set[str]:
     with closing(database()) as db:
-        return _resolve(request, _workspace(workspace), db)["profile"].visible() | {"settings"}
+        state = _resolve(request, _workspace(workspace), db)
+        tools = state["profile"].visible() | {"settings"}
+        # Discover's private conversational lookup is a chat surface. The
+        # read-only history page remains available through the effective layout.
+        if not state["canAnalyze"]:
+            tools.discard("conversations")
+        return tools
 
 
 @router.get("/me")

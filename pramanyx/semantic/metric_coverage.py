@@ -67,11 +67,9 @@ def _bare(name: str) -> str:
 def dataset_entry(connection_id: str, schema_name: Optional[str] = None) -> dict:
     """The profiler's tables and columns for the dataset in view — what every Arc MC read starts from.
 
-    A connection that declares one dataset (LuxExperience's `luxexperience`, theLook's `thelook`) reads the profiler's
-    merged entry, as before. A connection holding several (the workspace: airlines, zomato_data, olist …) reads only
-    the named dataset's own tables: the profiler keys an entry's tables by their bare names, so the merged entry of a
-    multi-dataset connection is every dataset's at once, and before this every dataset was placed on Olist's tables
-    (found live 2026-10-26). A dataset the profiler never read is ``{}``, and the caller says so."""
+    A declared default is still a scope. Profiling may also have visited other schemas
+    in the same physical database. Only an unscoped request can use all their tables.
+    """
     from pramanyx.tools.profile_cache import merged_profile_entry, profile_entry_for
 
     want = (schema_name or "").strip()
@@ -82,7 +80,8 @@ def dataset_entry(connection_id: str, schema_name: Optional[str] = None) -> dict
     except Exception as exc:  # noqa: BLE001 — an unknown connection reads its merged entry
         from pramanyx.kernel.errors import tolerate
         tolerate(exc, "the connection's declared dataset could not be read", counter="metric_coverage.declared")
-    if not want or want == "*" or want.lower() == declared.lower():
+    want = want or declared.strip()
+    if not want or want == "*":
         return merged_profile_entry(connection_id) or {}
     names = dataset_tables(connection_id, want)
     if not names:
@@ -92,6 +91,9 @@ def dataset_entry(connection_id: str, schema_name: Optional[str] = None) -> dict
 
     def ours(key: str, prof: dict, column: bool) -> bool:
         owner = str(prof.get("table") or (str(key).split(".", 1)[0] if column else key))
+        parts = owner.split(".")
+        if len(parts) > 1 and _bare(parts[-2]) != _bare(want):
+            return False
         return _bare(owner) in keep
 
     return {"tables": {k: v for k, v in (entry.get("tables") or {}).items() if isinstance(v, dict) and ours(k, v, False)},

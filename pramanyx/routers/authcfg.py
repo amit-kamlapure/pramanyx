@@ -74,6 +74,9 @@ def open_session(request: Request, response: Response):
         raise HTTPException(status_code=401, detail=f"the token was refused: {exc}") from exc
     if principal is None:
         raise HTTPException(status_code=401, detail="present the identity provider's ID token as a bearer")
+    from pramanyx.rbac.offboarding import disabled
+    if disabled(principal.org_id, principal.user_id):
+        raise HTTPException(403, "This account has been disabled in this organization.")
     secret, exp = sessions.mint(principal)
     response.set_cookie(sessions.COOKIE, secret, max_age=sessions.TTL_S, httponly=True, samesite="lax",
                         secure=_secure_here(request), path="/")

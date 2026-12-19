@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { getConnections } from "@/lib/api";
 import { getApiBase } from "@/lib/config";
 import { cleanLabel, formatTimestamp, formatPreciseNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import styles from "./AnswerComparison.module.css";
 
 type Answer = {
-  id: string; question: string; surface: string; time: string; connection: string;
+  id: string; source_version?: string | null; question: string; surface: string; time: string; connection: string;
   cut?: {filters?: unknown[]};
   schema?: string; agent?: string; metric?: string; unit?: string; value?: string | null; sql?: string; headline?: string;
 };
@@ -112,6 +113,7 @@ function Contributions({ result, unit }: { result: Attribution; unit?: string })
 
 function Difference({ diff }: { diff: Diff }) {
   const [limit, setLimit] = useState(20);
+  const separate = diff.left.connection !== diff.right.connection;
   const details = diff.changes.filter(c => c.field !== "SQL");
   const primary = details.filter(c => !/fingerprint|Answer path|Model|Agent|Ontology/.test(c.field));
   const secondary = details.filter(c => !primary.includes(c));
@@ -120,7 +122,8 @@ function Difference({ diff }: { diff: Diff }) {
     <tbody>{changes.map(c => <tr key={c.field}><th>{c.field}</th><td>{display(c.left)}</td><td>{display(c.right)}</td></tr>)}</tbody>
   </table>;
   return <>
-    {diff.rows.length > 0 && <table>
+    {separate && <p role="status">Different sources. No currency conversion or calendar alignment has been verified. Figures are shown separately without a total or difference. {!diff.rows.length && diff.note}</p>}
+    {!separate && diff.rows.length > 0 && <table>
       <thead><tr><th>{diff.rows[0].group.length ? "Group" : diff.left.metric !== diff.right.metric ? "Row count" : cleanLabel(diff.left.metric || "Result")}</th><th>A</th><th>B</th><th>B − A {diff.left.unit}</th></tr></thead>
       <tbody>{diff.rows.slice(0, limit).map(row => <tr key={JSON.stringify(row.group)}>
         <th>{row.group.length ? row.group.map(v => v ?? "NULL").join(" / ") : "Total"}</th>
@@ -129,10 +132,12 @@ function Difference({ diff }: { diff: Diff }) {
         <td><strong>{row.delta == null ? row.state === "matched" ? "—" : row.state : signed(row.delta)}</strong></td>
       </tr>)}</tbody>
     </table>}
-    {diff.rows.length > limit && <Button variant="ghost" onClick={() => setLimit(limit + 20)}>More groups ({diff.rows.length - limit})</Button>}
-    {diff.attribution ? <Contributions result={diff.attribution} unit={diff.left.unit} />
-      : diff.explanation && <p><strong>{diff.explanation}</strong></p>}
-    <p role="status">{diff.same_plan && <strong>Same governed plan. </strong>}{diff.note}</p>
+    {!separate && diff.rows.length > limit && <Button variant="ghost" onClick={() => setLimit(limit + 20)}>More groups ({diff.rows.length - limit})</Button>}
+    {!separate && !diff.attribution && (!diff.left.source_version || !diff.right.source_version) &&
+      <p role="status">Source snapshot missing for {![diff.left, diff.right].some(a => a.source_version) ? "both answers" : !diff.left.source_version ? "A" : "B"}. Factor replay unavailable.</p>}
+    {!separate && (diff.attribution ? <Contributions result={diff.attribution} unit={diff.left.unit} />
+      : diff.explanation && <p><strong>{diff.explanation}</strong></p>)}
+    {!separate && <p role="status">{diff.same_plan && <strong>Same governed plan. </strong>}{diff.note}</p>}
     {diff.impact && (diff.impact.items.length > 0 || diff.impact.not_read.length > 0) && <details>
       <summary>Related schedules and alerts ({diff.impact.items.length}){diff.impact.not_read.length > 0 && " · Incomplete"}</summary>
       <p>Explicit metric and monitor references only. Free-text questions and custom SQL are excluded.</p>
@@ -168,6 +173,14 @@ function ComparisonDialog({ initialId, previousId, close }: { initialId?: string
   const [diff, setDiff] = useState<Diff>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [sources, setSources] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    getConnections().then(list => {
+      if (live) setSources(Object.fromEntries(list.map(c => [c.id, c.name])));
+    }).catch(() => { /* keep the recorded connection IDs */ });
+    return () => { live = false; };
+  }, []);
   const comparison = pair.length === 2;
   const path = comparison ? "/difference?" + new URLSearchParams({ left: pair[0].id, right: pair[1].id })
     : "?" + new URLSearchParams({ q: query, offset: String(offset) });
@@ -218,11 +231,12 @@ function ComparisonDialog({ initialId, previousId, close }: { initialId?: string
       <Button variant="ghost" onClick={() => { setReplaceFirst(comparison && i === 0); select(pair.filter(x => x.id !== a.id)); }}>
         Change {i || replaceFirst ? "B" : "A"}
       </Button>
+      <strong>{sources[a.connection] || a.connection}</strong>
       <Summary answer={a} />
     </section>)}</div>
     {comparison ? <Button variant="ghost" onClick={() => select([pair[1], pair[0]])}>Swap A and B</Button> : <>
       <label>Choose answer {pair.length && !replaceFirst ? "B" : "A"}
-        <Input type="search" maxLength={250} placeholder="Search questions, metrics, datasets, surfaces or IDs"
+        <Input type="search" maxLength={250} disabled={!!initialId && !pair.length && query === initialId && !page && !error} placeholder="Search questions, metrics, datasets, surfaces or IDs"
           value={query} onChange={e => { setQuery(e.target.value); setOffset(0); }} />
       </label>
       {page && <div className={styles.options}>
@@ -249,4 +263,26 @@ export function AnswerComparison({ initialId, previousId, label }: { initialId?:
       title="Explain the difference">{label ?? (previousId ? "Compare previous" : initialId ? "Explain the difference" : "Compare")}</Button>
     {open && <ComparisonDialog initialId={initialId} previousId={previousId} close={() => setOpen(false)} />}
   </>;
+}
+
+// Read the original result through the same scoped evidence lookup as Compare.
+// A headline, a recalculation and an answer from another surface are not substitutes.
+export function BookedResult({ id }: { id: string }) {
+  const [answer, setAnswer] = useState<Answer>();
+  useEffect(() => {
+    const controller = new AbortController();
+    const path = "/answer-comparisons?" + new URLSearchParams({ q: id });
+    fetch(getApiBase() + path, { signal: controller.signal, cache: "no-store" })
+      .then(async response => {
+        if (!response.ok) return;
+        const page: Page = await response.json();
+        if (!controller.signal.aborted) setAnswer(page.items.find(item => item.id === id));
+      }).catch(() => { /* Keep the receipt available if no recorded value is visible. */ });
+    return () => controller.abort();
+  }, [id]);
+  if (answer?.id !== id || answer.value == null) return null;
+  return <section className="aug-fs-sm" aria-label="Booked result">
+    <div style={{ color: "var(--t2)" }}>Recorded {formatTimestamp(answer.time)} · {answer.surface}</div>
+    <strong className="aug-fs-lg">{amount(answer.value)}{answer.unit ? " " + answer.unit : ""}</strong>
+  </section>;
 }

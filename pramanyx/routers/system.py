@@ -275,7 +275,22 @@ def set_system_flag(name: str, body: _FlagPatch):
 def get_dev_stats():
     """Return in-process stats counters."""
     from pramanyx.stats import stats
-    return stats.snapshot()
+    from importlib.metadata import PackageNotFoundError, version
+    from pramanyx.api import _schedulers_disabled
+    from pramanyx.routers.query import _QueryRunRequest
+
+    try:
+        release = version("pramanyx")
+    except PackageNotFoundError:
+        release = "unpackaged"
+    return {
+        **stats.snapshot(),
+        "installation": {
+            "package": release,
+            "query_default": _QueryRunRequest.model_fields["limit"].default,
+            "clocks_disabled": _schedulers_disabled(),
+        },
+    }
 
 
 @router.post("/dev/stats/reset")

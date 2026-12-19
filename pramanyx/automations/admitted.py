@@ -91,7 +91,8 @@ class Owner:
 def owner_of(automation: Automation) -> Owner:
     """Who saved the automation (`declared_by`, first writer wins at the store); else this install's operator, which
     is who every request acts for on an install without sign-in — said, never assumed silently."""
-    declared = (automation.declared_by or "").strip()
+    from pramanyx.rbac.offboarding import automation_owner
+    declared = (automation_owner(automation) or "").strip()
     if declared:
         if declared.startswith("agent:"):
             return Owner(actor=declared, principal=declared, recorded=True)

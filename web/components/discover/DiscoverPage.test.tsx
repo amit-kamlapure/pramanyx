@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openInApp } from "@/lib/addressOnce";
 import { areaPageHref, type DiscoverAreaPage, type DiscoverHome, type DiscoverItem, type DiscoverItems } from "@/lib/discover";
-import { fireEvent, render, screen, waitFor, within } from "@/lib/testing";
+import { fireEvent, screen, waitFor, within } from "@/lib/testing";
+import { render } from "@/lib/testingProfile";
 
 const readDiscover = vi.fn();
 const readDiscoverItems = vi.fn();
@@ -49,9 +50,9 @@ const item = (over: Partial<DiscoverItem>): DiscoverItem => ({
 const ORDERS = item({ kind: "table", id: "8233e4fd.thelook.orders", name: "orders", detail: { rows: 124729, schema: "thelook" },
   href: "/?tab=catalog&conn=8233e4fd&schema=thelook&table=orders", area_how: "its name says order" });
 const REVENUE = item({ id: "8233e4fd/revenue", name: "Revenue", state: "approved", href: "/metrics/revenue?conn=8233e4fd" });
-const GMR = item({ id: "8233e4fd/gmr", name: "Gross Margin Rate", state: "deprecated", area: "margin_pricing" });
-const SCOUT = item({ kind: "agent", id: "ua_6d", name: "Anomaly Scout", area: "other", state: "on" });
-const REPEAT_FOUND = item({ id: "8233e4fd/repeat_purchase_rate", name: "Repeat Purchase Rate", area: "customers",
+const GMR = item({ id: "8233e4fd/gmr", href: "/metrics/gmr?conn=8233e4fd", name: "Gross Margin Rate", state: "deprecated", area: "margin_pricing" });
+const SCOUT = item({ kind: "agent", id: "ua_6d", href: "/?tab=agentic-ops&layer=agents&kind=custom&agent=ua_6d", name: "Anomaly Scout", area: "other", state: "on" });
+const REPEAT_FOUND = item({ id: "8233e4fd/repeat_purchase_rate", href: "/metrics/repeat_purchase_rate?conn=8233e4fd", name: "Repeat Purchase Rate", area: "customers",
   matched: ["by meaning"], similarity: 0.599 });
 
 const area = (id: string, name: string, counts: Record<string, number>, over = {}) => ({
@@ -137,7 +138,7 @@ describe("Discover", () => {
     renderPage();
     const metrics = await screen.findByTestId("discover-kind-metric");
     const rows = within(metrics).getAllByTestId("discover-row");
-    expect(rows.map(r => r.querySelector("a")?.getAttribute("href"))).toEqual(["/metrics/revenue?conn=8233e4fd", "/"]);
+    expect(rows.map(r => r.querySelector("a")?.getAttribute("href"))).toEqual(["/metrics/revenue?conn=8233e4fd", "/metrics/gmr?conn=8233e4fd"]);
     expect(rows[1].textContent).toContain("Deprecated");
     expect(rows[1].textContent).toContain("Margin & pricing");
     expect(within(metrics).getByRole("button", { name: /^View all/ })).toBeTruthy();
@@ -172,7 +173,8 @@ describe("Discover", () => {
 
   it("searches every workspace when asked, each result saying where it lives (S1, 2026-11-25)", async () => {
     readDiscoverSearch.mockResolvedValue({
-      items: [{ ...ORDERS, connection_id: "dcc63d83", connection_name: "PostgreSQL", workspaces: ["Luxeperience GmbH"] }],
+      items: [{ ...ORDERS, id: "dcc63d83.thelook.orders", href: "/?tab=catalog&conn=dcc63d83&schema=thelook&table=orders",
+        connection_id: "dcc63d83", connection_name: "PostgreSQL", workspaces: ["Luxeperience GmbH"] }],
       total: 1, by_meaning: false, withheld: {}, said: [] });
     renderPage();
     await screen.findByTestId("discover-areas");
@@ -268,7 +270,7 @@ describe("the workspace", () => {
     rerender(<DiscoverPage {...props} workspaceId="default" ready />);
     await screen.findByTestId("discover-areas");
     expect(readDiscover).toHaveBeenCalledTimes(1);
-    expect(readDiscover).toHaveBeenCalledWith("", "default", false);
+    expect(readDiscover).toHaveBeenCalledWith("", "default", true);
   });
 });
 
@@ -288,7 +290,7 @@ describe("an Area's page", () => {
     expect(screen.getByTestId("discover-area").textContent).toContain("No contacts yet");
     expect(within(holds).getByTestId("discover-row").textContent).toContain("its name says order");
     expect(holds.textContent).toContain("Nothing here yet: Definitions, Agents.");
-    expect(readDiscoverArea).toHaveBeenCalledWith("orders_sales", "", "", false);
+    expect(readDiscoverArea).toHaveBeenCalledWith("orders_sales", "", "", true);
   });
 
   it("shows everyone its description and what it features; only its curators get Edit and Add to this Area (D4)", async () => {
@@ -324,7 +326,7 @@ describe("an Area's page", () => {
     expect(await screen.findByTestId("discover-area-editor")).toBeInTheDocument();
     // another Area, then back: each opens to read — the ask was for that visit
     rerender(<DiscoverPage openId="returns" {...props} />);
-    await waitFor(() => expect(readDiscoverArea).toHaveBeenLastCalledWith("returns", "", "", false));
+    await waitFor(() => expect(readDiscoverArea).toHaveBeenLastCalledWith("returns", "", "", true));
     expect(screen.queryByTestId("discover-area-editor")).toBeNull();
     rerender(<DiscoverPage openId="orders_sales" {...props} />);
     await screen.findByTestId("discover-area-holds");

@@ -188,7 +188,7 @@ def pipeline_scope(conn_id, principal):
     org = principal.org_id if principal else current_org_id()
     user = principal.user_id if principal else local_operator()
     available = scoped_to_workspace(list_connections(org_id=org), key="id")
-    if not any(c["id"] == conn_id and c["conn_type"] in ("duckdb", "postgres", "mssql", "trino") for c in available):
+    if not any(c["id"] == conn_id and c["conn_type"] in ("duckdb", "postgres", "mssql", "trino", "local_upload") for c in available):
         raise HTTPException(404, "Choose an available pipeline connection.")
     if not check(catalog_securable(conn_id), caller_clearances()).allowed:
         raise HTTPException(403, "This catalog is unavailable.")
@@ -411,6 +411,10 @@ def pipelines(conn_id: str, owner: str = Depends(_owner)):
 @router.post("", operation_id="create_pipeline", response_model=PipelineCreated,
              dependencies=_WRITE, responses=_CONFLICT)
 def create(conn_id: str, body: PipelineDefinition, owner: str = Depends(_owner)):
+    # A workspace upload replaces the whole table. Even an unchanged key
+    # range may contain corrections, so an append cursor is unsafe here.
+    if get_conn_type(conn_id) == "local_upload" and body.mode != "snapshot":
+        raise HTTPException(422, "Workspace files require Snapshot CDC.")
     name = body.name.strip()
     types = _contract(_sources(conn_id), body.model_dump())
     if not name or not types or not _visible(conn_id, body.model_dump()):
@@ -600,6 +604,34 @@ def start(conn_id: str, identifier: str, body: PipelineStart, owner: str = Depen
             if changed.rowcount != 1:
                 raise HTTPException(409, _STALE)
     return inspect(conn_id, identifier, owner=owner)
+
+
+@router.post("/{identifier}/delivery-check", dependencies=_WRITE)
+def delivery_check(conn_id: str, identifier: str, owner: str = Depends(_owner)):
+    """Exercise notification retries without contacting a configured destination."""
+    import socket
+    import requests
+    from pramanyx.notifications.executor import post_attempts
+
+    with _store() as db:
+        state = load_pipeline(db, owner, conn_id, identifier)
+        clock = runner.status(db, owner, identifier)
+    if clock["enabled"] or not clock.get("checked"):
+        raise HTTPException(409, "Pause a previously scheduled pipeline before checking delivery.")
+    # Reserve an unused loopback port without listening. Every connection
+    # must really fail. Never inherit a system proxy or a user's credentials.
+    refused = []
+    with socket.socket() as offline, requests.Session() as session:
+        offline.bind(("127.0.0.1", 0))
+        session.trust_env = False
+        status, error, uncertain, _ = post_attempts(
+            f"http://127.0.0.1:{offline.getsockname()[1]}/", {},
+            {"revision": state["revision"], "checked": clock["checked"]},
+            timeout=1, session=session, connect_failures=refused,
+        )
+    if status or uncertain or not refused:
+        raise HTTPException(503, f"Could not verify the offline loopback destination. {error[:120]}")
+    return {"refused": refused, "revision": state["revision"]}
 
 
 @router.post("/{identifier}/pause", operation_id="pause_pipeline", response_model=PipelineDetail,

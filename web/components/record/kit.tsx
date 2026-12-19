@@ -101,8 +101,8 @@ export function ActorField({ actor, id = "record-actor" }: { actor: Actor; id?: 
 /** A destination's page: a scrolling body at reading width, with an optional rail of its own details. */
 export function Page({ children, rail, wide = false }: { children: React.ReactNode; rail?: React.ReactNode; wide?: boolean }) {
   return (
-    <div style={{ flex: 1, display: "flex", minHeight: 0, background: "var(--bg-0)" }}>
-      <div style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
+    <div className="aug-record-page">
+      <div className="aug-record-body">
         <div className={wide ? "aug-page aug-page-wide" : "aug-page"}>{children}</div>
       </div>
       {rail && <aside className="aug-rail">{rail}</aside>}

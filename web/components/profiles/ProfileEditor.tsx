@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Field, FIELDS } from "@/components/settings/parts";
+import { Field } from "@/components/settings/parts";
 import { Icon, type IconName } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { TabStrip } from "@/components/ui/tab-strip";
-import { useExperience, type Profile } from "@/lib/profiles";
+import { primarySection, useExperience, type Profile } from "@/lib/profiles";
 import { aliases, searchVisibility } from "@/lib/searchVisibility";
 import { labelFor, Navigation, protectedItem, tools } from "./Navigation";
 import { destinations, Pins } from "./Pins";
@@ -29,19 +29,19 @@ const modes = [
   { value: "personal", label: "Personal" },
 ] as const;
 const hints = {
-  locked: "Only administrators can change this layout.",
-  flexible: "People can reorder tools, hide optional ones and edit pins.",
-  personal: "People can also regroup and rename their assigned tools.",
+  locked: "Only admins can change shortcuts.",
+  flexible: "Members can reorder, hide and pin.",
+  personal: "Members can also rename and group tools.",
 };
 
 function Preview({ value: p, kinds, visible, homeFirst }: {
   value: Profile; kinds: Kind[]; visible: Set<string>; homeFirst: boolean;
 }) {
   const [query, setQuery] = useState("");
-  const check = searchVisibility({ profile: p, ready: true, allows: id => id === "settings" || visible.has(id) });
+  const check = searchVisibility({ profile: p, ready: true, allows: id => id === "settings" || visible.has(primarySection(id)) });
   const term = query.trim().toLowerCase();
-  const hits = term && !check.blocked(term) ? [...visible, "settings"].filter(id =>
-    [id, tools.get(id)?.label, p.labels[id], ...(aliases[id] ?? [])].some(text => text?.toLowerCase().includes(term))) : [];
+  const hits = new Set(term && !check.blocked(term) ? [...visible, "settings"].filter(id =>
+    [id, tools.get(id)?.label, p.labels[id], ...(aliases[id] ?? [])].some(text => text?.toLowerCase().includes(term))) : []);
   const home = <div className={s.field}>
     <strong className="aug-label">{labelFor(p, "home")}</strong>
     {p.onboarding && <div>{p.onboarding}</div>}
@@ -64,7 +64,7 @@ function Preview({ value: p, kinds, visible, homeFirst }: {
   </div>;
   const menu = <div>
     {p.sections.map((section, i) => {
-      const ids = section.items.filter(id => visible.has(id));
+      const ids = section.items.filter(id => visible.has(id) && (!term || hits.has(id)));
       return ids.length > 0 && <div key={i}>
         <div className={`aug-label ${s.heading}`}>{section.label}</div>
         {ids.map(id => <div key={id} className={`${s.row} ${id === p.landing ? s.active : ""}`}>
@@ -74,16 +74,16 @@ function Preview({ value: p, kinds, visible, homeFirst }: {
         </div>)}
       </div>;
     })}
+    {(!term || hits.has("settings")) && <div className={s.row}><Icon name="settings" size={14} />Settings</div>}
   </div>;
   return <aside className={`${s.preview} ${s.stack}`} aria-label="Live preview">
     <strong className={s.line}><Icon name="eye" size={15} />Live preview</strong>
     <Input aria-label="Preview navigation search" placeholder="Find a shortcut" value={query}
-      onChange={event => setQuery(event.target.value)} />
-    {term && <div role="status" className={s.field}>{hits.length
-      ? hits.map(id => <div key={id}>{id === "settings" ? "Settings" : labelFor(p, id)}</div>)
-      : <span className={s.muted}>No visible shortcuts</span>}</div>}
-    {homeFirst ? home : menu}
-    <div className={s.section}>{homeFirst ? menu : home}</div>
+      leading={<Icon name="search" size={14} />} onChange={event => setQuery(event.target.value)} />
+    <div className={`${s.previewBody} ${s.stack}`}>
+      {term ? <div role="status">{hits.size ? menu : <span className={s.muted}>No visible shortcuts</span>}</div>
+        : <>{homeFirst ? home : menu}<div className={s.section}>{homeFirst ? menu : home}</div></>}
+    </div>
   </aside>;
 }
 
@@ -111,7 +111,7 @@ export default function ProfileEditor({ value, onChange, groups, workspace, usag
   }
 
   return <div className={`${s.editor} ${s.stack} aug-fs-sm`}>
-    {!personal && <div style={FIELDS}>
+    {!personal && <div className={s.basics}>
       <Field label="Profile name">
         <Input maxLength={160} aria-label="Profile name" value={value.name} placeholder="Profile name"
           onChange={e => update({ name: e.target.value })} />
@@ -137,7 +137,7 @@ export default function ProfileEditor({ value, onChange, groups, workspace, usag
           update(enable ? { pins, widgets: [...value.widgets, "pins"] } : { pins });
         }} />)}
       {panel === "assignment" && !personal && <Assignment value={value} update={update} groups={groups} workspace={workspace} />}
-      <Preview value={value} kinds={kinds} visible={visible} homeFirst={panel === "home" || panel === "pins"} />
+      <Preview key={panel} value={value} kinds={kinds} visible={visible} homeFirst={panel === "home" || panel === "pins"} />
     </div>
   </div>;
 }

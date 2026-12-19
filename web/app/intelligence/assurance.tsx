@@ -39,7 +39,9 @@ export function Protect({ answer, open }: { answer: Receipt; open: (id:string)=>
   const [message, notify] = useState("");
   const [busy, wait] = useState(false);
   const [added, set] = useState(false);
-  const { data } = useRead<Board>(url(answer.connection));
+  const { data, error } = useRead<Board>(url(answer.connection));
+  if (error) return <span role="alert">Could not check protection. {error}</span>;
+  if (!data) return <span role="status">Checking protection…</span>;
   const protectedItem = data?.items.find(i=>i.id===answer.id || (i.metric===answer.metric && i.schema===answer.schema &&
     JSON.stringify(i.cut || {})===JSON.stringify(answer.cut || {})));
   if (added || protectedItem)
@@ -426,7 +428,7 @@ export function Assurance({ conn, inspect, initial, focused }: { focused?: boole
             <section>
               <strong>{item.question}</strong> · {appliedScope(item).join(" · ") || "All rows"}
               <small>
-                {item.schema} · {item.surface} · Snapshot {item.versionId.slice(0, 12)} ·{" "}
+                {item.schema} · {item.surface} · Receipt {item.id} · Snapshot {item.versionId.slice(0, 12)} ·{" "}
                 <Button variant="ghost" size="xs" onClick={() => inspect(item.id)}>
                   Original receipt
                 </Button>

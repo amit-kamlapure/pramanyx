@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** A person's own searches on Discover (S2, 2026-11-25): kept under a name, one click to search again, forgotten at will. */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { render } from "@/lib/testingProfile";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getMyPreferences = vi.fn();

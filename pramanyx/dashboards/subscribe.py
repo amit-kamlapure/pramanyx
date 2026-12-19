@@ -106,6 +106,21 @@ def picture_of(pdf: bytes) -> bytes:
     return out.getvalue()
 
 
+def check_recipient(connection_id: str, owner: str, dashboard: str, address: str) -> None:
+    """Recheck the actual signed-app destination independently of the subscriber."""
+    from pramanyx.dashboards import sharing
+    from pramanyx.security.authz import require_identity_enabled
+
+    if not require_identity_enabled():
+        return
+    if not address.strip():
+        raise sharing.Refused("A restricted app needs an individual recipient whose access can be checked.")
+    try:
+        sharing.read_shared(connection_id, owner, dashboard, reader=address.strip())
+    except sharing.Refused as exc:
+        raise sharing.Refused("This app is not shared with that recipient.") from exc
+
+
 def build_departure(sub: Any, *, read: Callable[[str, str, Optional[str]], dict] = _read_card) -> dict:
     """The published dashboard for ``sub``'s period, judged line by line. ``{"summary", "markdown", "held_lines", "measurement",
     "file": (bytes, filename, media type)}``. Raises ``ValueError`` with the reason when there is nothing it may send."""
@@ -119,6 +134,7 @@ def build_departure(sub: Any, *, read: Callable[[str, str, Optional[str]], dict]
     reader = str(sub.reader or "").removeprefix("user:") or sub.dashboard_owner
     try:
         got = sharing.read_shared(sub.conn_id, sub.dashboard_owner, sub.dashboard, reader=reader)
+        check_recipient(sub.conn_id, sub.dashboard_owner, sub.dashboard, sub.email_to)
         kept = next(v for k, v in got.items() if k != "home")            # the version its readers read
     except sharing.Refused as exc:
         raise ValueError(str(exc)) from exc

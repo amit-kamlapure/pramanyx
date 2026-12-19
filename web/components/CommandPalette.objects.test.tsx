@@ -6,7 +6,8 @@
  * says what it read: "searched 2 of 5 entities". A hit opens the object's page. The API is mocked: jsdom would reach
  * the live server otherwise.
  */
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import { render } from "@/lib/testingProfile";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 

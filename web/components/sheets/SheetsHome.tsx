@@ -244,7 +244,7 @@ export function SheetsHome({ onOpen }: { onOpen: (id: string) => void }) {
           </section>
 
           <section>
-            <Label right={data.uploads.length ? `${formatCount(data.uploads.length)} files` : undefined}>
+            <Label right={data.uploads.length ? `${formatCount(data.uploads.length)} ${data.uploads.length === 1 ? "file" : "files"}` : undefined}>
               Files already uploaded here
             </Label>
             {data.uploads.length === 0 ? (

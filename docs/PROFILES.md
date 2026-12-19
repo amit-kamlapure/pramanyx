@@ -21,7 +21,7 @@ Export, import and duplicate omit assignments. Files can still contain internal 
 
 ## Resolution and visibility
 
-Direct and group assignments are selectable together. Direct assignments rank first, then priority within the tier, workspace specificity and a stable ID. A saved selection must still be eligible. With no explicit assignments, one workspace default wins, followed by the organization default and role-based starters. Set distinct priorities if defaults overlap. Retiring a default can restore the starters. Configure a narrow organization default before retiring a more specific one.
+Direct assignments take precedence over group assignments. Only profiles tied for the highest priority and workspace specificity within the winning tier are selectable. A stable ID breaks any remaining tie for initial selection. A saved selection must still be eligible. With no explicit assignments, one workspace default wins, followed by the organization default and role-based starters. Set distinct priorities if defaults overlap. Retiring a default can restore the starters. Configure a narrow organization default before retiring a more specific one.
 
 The server resolves the organization and actor from the session. Profiles are scoped by organization and personal settings by workspace, actor and profile. To map identity groups, set `PRAMANYX_OIDC_PROFILE_GROUPS_CLAIM` to a verified claim containing a list of local group IDs. This mapping selects profiles only. Missing or malformed configured claims fail sign-in. Test the claim in a separate tenant first.
 

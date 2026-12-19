@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { askConfirm } from "@/components/ui/confirm";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { runWorkbenchQuery, type TypedQueryResult } from "@/lib/api";
-import { formatCount, formatPreciseNumber } from "@/lib/format";
+import { countNoun, formatCount, formatPreciseNumber } from "@/lib/format";
 import { type Book, cell, type Cell, message, request } from "./model";
 import { runPython } from "./python";
 import s from "./notebooks.module.css";
@@ -19,7 +19,7 @@ const labels = { sql: "SQL", python: "Python", note: "Note" };
 function Result({ result }: { result: TypedQueryResult }) {
   return <>
     <div className={s.line}>
-      <strong>{formatCount(result.row_count)} rows</strong>
+      <strong>{countNoun(result.row_count, "row")}</strong>
       <span>{formatCount(Math.round(result.duration_ms))} ms</span>
       {result.receipt_id && <span>Receipt · {result.receipt_id}</span>}
     </div>

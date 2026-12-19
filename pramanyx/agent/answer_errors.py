@@ -57,7 +57,7 @@ _POLICY: dict[str, tuple[bool, str, str]] = {
     "tools_unsupported": (False, FIX_CONFIG,  "This model advertises tool calling but does not do it, so it cannot produce structured answers. Pick a model that honours tool calling in Settings → Models."),
     "unreachable":      (True,  RETRY,        "Nothing answered at that address. Check the server is running, then retry."),
     "timeout":          (True,  RETRY,        "The model did not answer in time. Retry, or switch to a faster model."),
-    "config":           (False, FIX_CONFIG,   "The model client could not be built — usually a missing key."),
+    "config":           (False, FIX_CONFIG,   "Check the model assignment and provider credentials in Settings → Models."),
     # structured output (from pramanyx.llm.reliability)
     "truncated":        (True,  SWITCH_MODEL, "The answer hit the output limit before it finished. A model with more headroom will do better."),
     "refusal":          (False, NONE,         "The model declined to answer this question."),

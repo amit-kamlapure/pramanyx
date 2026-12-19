@@ -163,6 +163,7 @@ function WorkbenchInner({
     { visual: null, sql: null },
   );
   const [savable, setSavable] = useState<Record<QueryMode, boolean>>({ visual: false, sql: false });
+  const [sqlTab, setSqlTab] = useState("");
   const [activeSaved, setActiveSaved] = useState<SavedQuery | null>(null);
   const [showVersions, setShowVersions] = useState(false);
   /** The open tab's name in SQL mode — the page's title. */
@@ -275,11 +276,11 @@ function WorkbenchInner({
     void listSavedQueries(connId)
       .then(list => {
         const q = list.find(x => x.id === id);
-        if (q) openSaved(q);
+        if (q) openFromStart(q);
         else toast.error("That shared query could not be opened — it may have been deleted.");
       })
       .catch(() => toast.error("That shared query could not be opened."));
-  }, [connId, savedBindings, openSaved]);
+  }, [connId, savedBindings, openFromStart]);
 
   /** A link that reopens the saved query. Only a SAVED query has a stable address: a
    *  statement can be any length, and a URL is not where a 4 KB query should live. */
@@ -296,7 +297,7 @@ function WorkbenchInner({
     const link = url.toString();
     const write = navigator.clipboard?.writeText(link);
     if (write) {
-      write.then(() => toast.success("Share link copied"))
+      write.then(() => toast.success("Share link copied", { description: link }))
            .catch(() => toast.error(`Copy failed — the link is ${link}`));
     } else {
       toast.error(`Copy unavailable — the link is ${link}`);
@@ -540,6 +541,7 @@ function WorkbenchInner({
     <SavedQueryBar
       connId={connId}
       mode={mode}
+      sqlTab={sqlTab}
       binding={savedBindings[mode]}
       savable={savable[mode]}
       onLoaded={openSaved}
@@ -669,6 +671,7 @@ function WorkbenchInner({
                 toolbar={sharedControls}
                 shown={mode === "sql"}
                 onTitle={setSqlTitle}
+                onTabChange={setSqlTab}
                 catalogOpen={showCatalog}
                 sharedTools={[...shared, { label: "Visual builder", apart: true, onSelect: () => chooseMode("visual") }]}
                 connectionName={(connections ?? []).find(c => c.id === connId)?.name}

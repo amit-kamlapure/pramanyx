@@ -94,7 +94,8 @@ def _post(url: str, headers: dict, payload: dict,
 
 
 def post_attempts(url: str, headers: dict, payload: dict,
-                   timeout: int = _TIMEOUT_S) -> tuple[int, str, bool, str]:
+                   timeout: int = _TIMEOUT_S, *, session=None,
+                   connect_failures: list[int] | None = None) -> tuple[int, str, bool, str]:
     """POST with a retry policy that matches what each failure MEANS.
 
     Returns ``(status_code, error, uncertain, body)``; ``uncertain`` is True when the
@@ -125,10 +126,12 @@ def post_attempts(url: str, headers: dict, payload: dict,
     last_status, last_err = 0, ""
     for attempt in range(_MAX_ATTEMPTS):
         try:
-            resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
+            resp = (session or requests).post(url, json=payload, headers=headers, timeout=timeout)
         except requests.exceptions.ConnectTimeout as exc:
             # A CONNECT timeout is not a read timeout: the connection was never
             # established, so nothing was delivered and a retry cannot duplicate.
+            if connect_failures is not None:
+                connect_failures.append(attempt + 1)
             last_status, last_err, wait = 0, f"connect timeout: {exc}", 1.5 ** attempt
         except requests.exceptions.Timeout as exc:
             return 0, f"read timeout after {timeout}s: {exc}", True, ""
@@ -140,6 +143,8 @@ def post_attempts(url: str, headers: dict, payload: dict,
                 cause = cause.reason
             if not isinstance(cause, NewConnectionError):
                 return 0, "connection lost before delivery was confirmed", True, ""
+            if connect_failures is not None:
+                connect_failures.append(attempt + 1)
             last_status, last_err, wait = 0, str(exc), 1.5 ** attempt
         except requests.exceptions.RequestException:
             return 0, "could not confirm the delivery response", True, ""

@@ -156,9 +156,11 @@ def test_a_dataset_of_a_connection_that_holds_several_reads_only_its_own_tables(
     assert list(scoped["tables"]) == ["flights"] and list(scoped["columns"]) == ["flights.dep_delay"]
     assert [t.name for t in C.tables_of("workspace", "airlines")] == ["flights"]
     assert C.dataset_entry("workspace", "never_profiled") == {}
-    # a connection that declares its one dataset reads as before
-    monkeypatch.setattr(registry, "get_meta", lambda cid: {"schema_name": "luxexperience"})
-    assert C.dataset_entry("lux", "luxexperience") is entry
+    # A declared default does not imply that all profiled tables belong to it.
+    monkeypatch.setattr(registry, "get_meta", lambda cid: {"schema_name": "airlines"})
+    entry["tables"]["other.flights"] = {"table": "other.flights", "row_count": 10}
+    for schema in ("airlines", None):
+        assert C.dataset_entry("workspace", schema) == scoped
 
 
 def test_the_generic_area_is_placed_and_said_but_never_written_for(lux):

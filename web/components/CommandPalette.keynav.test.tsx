@@ -15,7 +15,8 @@
  * This test pins the invariant, not the incident: whatever the query, Enter runs the
  * item whose row carries `data-active`.
  */
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
+import { render } from "@/lib/testingProfile";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 

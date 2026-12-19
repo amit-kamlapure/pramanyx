@@ -4,7 +4,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WELCOME_DISMISSED_KEY, Welcome } from "@/components/home/Welcome";
-import { fireEvent, render, screen } from "@/lib/testing";
+import { fireEvent, screen } from "@/lib/testing";
+import { render } from "@/lib/testingProfile";
 
 const doors = { onAddConnection: vi.fn(), onTryDemo: vi.fn(), demoLoading: false, onAsk: vi.fn() };
 afterEach(() => localStorage.clear());

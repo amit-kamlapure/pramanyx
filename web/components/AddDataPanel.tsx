@@ -40,6 +40,7 @@ import {
 } from "@/lib/api";
 import { BrandLogo, BrandTile, brandColor } from "@/components/BrandLogos";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ColumnTypeIcon } from "@/components/icons/columnType";
 import { Icon } from "@/components/ui/icon";
 import { SelectField } from "@/components/ui/select";
@@ -207,6 +208,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
   const [committing, setCommitting] = useState(false);
   const [tableName, setTableName] = useState("");
   const [schema, setSchema]     = useState("main");
+  const [requiredColumns, setRequiredColumns] = useState<string[]>([]);
   const [chosen, setChosen]     = useState<Record<string, string>>({});  // col -> type
   const [newSchema, setNewSchema] = useState("");
   const [addingSchema, setAddingSchema] = useState(false);
@@ -241,6 +243,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
     setAnalyzing(true); setError("");
     try {
       const analysis = await analyzeConnectionFile((await ensureTarget()).id, head);
+      setRequiredColumns([]);
       setStaged({ file: head, analysis });
       setTableName(analysis.suggested_table_name);
       setSchema("main");
@@ -275,7 +278,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
       await uploadFileToConnection((await ensureTarget()).id, staged.file, {
         tableName: tableName.trim() || staged.analysis.suggested_table_name,
         schema,
-        columnTypes,
+        columnTypes, requiredColumns,
       });
       reload(); onAdded();
       analyzeNext(queue);  // advance to next file or finish
@@ -284,7 +287,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
     } finally {
       setCommitting(false);
     }
-  }, [staged, chosen, tableName, schema, queue, reload, onAdded, analyzeNext, ensureTarget]);
+  }, [staged, chosen, requiredColumns, tableName, schema, queue, reload, onAdded, analyzeNext, ensureTarget]);
 
   const cancelReview = () => { setStaged(null); setQueue([]); setError(""); };
 
@@ -374,7 +377,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
 
         {conflict && (
           <div style={{ fontSize: 12, color: "var(--amb4)", padding: "9px 12px", borderRadius: 6, background: "color-mix(in srgb, var(--amb4) 10%, var(--bg-1))" }}>
-            A table <strong style={{ fontFamily: "var(--font-mono)" }}>{schema}.{conflict.table_name}</strong> already exists — importing will <strong>replace</strong> it. Rename above to keep both.
+            This replaces <strong>{schema}.{conflict.table_name}</strong>. Rename to keep both.
           </div>
         )}
 
@@ -391,13 +394,13 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
               const opts = Array.from(new Set([detected, ...CAST_TYPES]));
               const changed = chosen[c.name] && chosen[c.name] !== detected;
               return (
-                <div key={c.name} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", background: i % 2 ? "var(--bg-1)" : "var(--bg-0)", borderTop: i ? "1px solid var(--b0)" : "none" }}>
+                <div key={c.name} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, padding: "9px 12px", background: i % 2 ? "var(--bg-1)" : "var(--bg-0)", borderTop: i ? "1px solid var(--b0)" : "none" }}>
                   {/* The mark reads the CHOSEN type, not the detected one, so it moves
                       the moment you override the select beside it — which is the only
                       confirmation this screen gives that a cast took. */}
                   <ColumnTypeIcon type={chosen[c.name] ?? detected} size={13} />
-                  <span className="aug-fs-chrome" style={{ flex: "1 1 0", minWidth: 0, fontWeight: 500, color: "var(--t1)", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
-                  <span className="aug-fs-xs" style={{ color: "var(--t3)", fontFamily: "var(--font-mono)", flexShrink: 0 }}>{c.detected_type}</span>
+                  <span className="aug-fs-chrome" title={c.name} style={{ flex: "1 1 120px", minWidth: 0, fontWeight: 500, color: "var(--t1)", fontFamily: "var(--font-mono)", overflowWrap: "anywhere" }}>{c.name}</span>
+                  {(changed || c.detected_type !== detected) && <span className="aug-fs-xs" style={{ color: "var(--t3)" }}>Detected {c.detected_type}</span>}
                   {/* DE-5's hygiene: the reader would have made this column a number and changed its
                       values, so it is text — and the row SAYS so, rather than showing VARCHAR where
                       a number was expected and leaving the reader to wonder. */}
@@ -409,8 +412,17 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
                       kept as text · {c.kept_as_text}
                     </span>
                   )}
-                  <SelectField value={chosen[c.name] ?? detected} onChange={e => setChosen(p => ({ ...p, [c.name]: e.target.value }))}
-                    style={{ cursor: "pointer", flexShrink: 0, width: 120 }}>
+                  <label className="aug-fs-xs flex items-center gap-2">
+                    <Checkbox aria-label={`Require ${c.name}`} checked={requiredColumns.includes(c.name)}
+                      disabled={committing} onChange={event => {
+                        const checked = event.target.checked;
+                        setError("");
+                        setRequiredColumns(current => checked ? [...current, c.name] : current.filter(name => name !== c.name));
+                      }} />
+                    Required
+                  </label>
+                  <SelectField disabled={committing} aria-label={`Type of ${c.name}`} value={chosen[c.name] ?? detected} onChange={e => { setError(""); setChosen(p => ({ ...p, [c.name]: e.target.value })); }}
+                    style={{ cursor: "pointer", flexShrink: 0, width: 230, maxWidth: "100%" }}>
                     {opts.map(o => <option key={o} value={o}>{o}</option>)}
                   </SelectField>
                   {suggest && (
@@ -430,7 +442,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
             })}
           </div>
           <p style={{ fontSize: 11, color: "var(--t3)", marginTop: 6 }}>
-            Overridden types use <span style={{ fontFamily: "var(--font-mono)" }}>TRY_CAST</span> — values that don&apos;t fit become NULL rather than failing the import.
+            Required columns reject blanks and failed conversions for this file.
           </p>
         </div>
 
@@ -461,7 +473,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
           </div>
         )}
 
-        {error && <p style={{ fontSize: 12, color: "var(--red4)" }}>{error}</p>}
+        {error && <p role="alert" className="aug-fs-chrome" style={{ color: "var(--red4)" }}>{error}</p>}
 
         <div style={{ display: "flex", gap: 10 }}>
           <Button variant="default" size="sm" type="button" onClick={commit} disabled={committing}>
@@ -472,7 +484,7 @@ function WorkspaceUploader({ onAdded, workspaceId }: {
               className="h-auto p-0 font-normal"
               style={{ fontSize: 13, padding: "9px 16px", borderRadius: 6, cursor: "pointer", background: "var(--gray-a3)", color: "var(--t3)" }}>Skip</Button>
           )}
-          <Button variant="plain" type="button" onClick={cancelReview}
+          <Button variant="plain" type="button" disabled={committing} onClick={cancelReview}
             className="h-auto p-0 font-normal"
             style={{ fontSize: 13, padding: "9px 16px", borderRadius: 6, cursor: "pointer", background: "var(--gray-a3)", color: "var(--t3)" }}>Cancel</Button>
         </div>
@@ -777,6 +789,7 @@ export function AddDataPanel({ onClose, onAdded, workspaceId }: {
         else if (f.key === "schema_name") schema = v || undefined;
         else if (v) m[f.key] = v;
       }
+      if (picked.type === "postgres" && values.source_owner?.trim()) m.source_owner = values.source_owner.trim();
       setPhase("Testing the connection…");
       const created = await addConnection(
         name.trim() || meta(picked.type).label, picked.type, dsn, schema, m, workspaceId);
@@ -893,6 +906,10 @@ export function AddDataPanel({ onClose, onAdded, workspaceId }: {
               <Input style={S} value={name} onChange={e => setName(e.target.value)} placeholder={meta(picked.type).label} required />
             </div>
 
+            {picked.type === "postgres" && <label style={L}>Source owner
+              <Input style={S} maxLength={120} value={values.source_owner ?? ""}
+                onChange={e => setValues(v => ({ ...v, source_owner: e.target.value }))} />
+            </label>}
             {picked.fields.length === 0 && (
               <p style={{ fontSize: 12, color: "var(--t3)", lineHeight: 1.5, padding: "10px 12px", background: "var(--bg-2)", borderRadius: 6 }}>
                 No configuration needed — create the connection, then manage it from the catalog.

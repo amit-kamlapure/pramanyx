@@ -22,7 +22,7 @@
  * next to SQL it cannot explain.
  */
 import { pressable } from "@/lib/pressable";
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import {
   listSavedQueries, createSavedQuery, updateSavedQuery, deleteSavedQuery,
   type SavedQuery,
@@ -61,6 +61,7 @@ export function SavedQueryBar({
   onLoaded,
   onActiveChange,
   onList,
+  sqlTab,
   openRequest,
 }: {
   connId: string;
@@ -84,6 +85,7 @@ export function SavedQueryBar({
    *  screen can say so rather than show "none saved". */
   onList?: (list: SavedQuery[] | null) => void;
   /** Open this saved query exactly as picking it from the menu does (a new nonce each time). */
+  sqlTab?: string;
   openRequest?: { q: SavedQuery; nonce: number };
 }) {
   const [list, setList] = useState<SavedQuery[]>([]);
@@ -109,6 +111,16 @@ export function SavedQueryBar({
     setActiveName(q?.name ?? "");
     onActiveChange?.(q);
   }, [onActiveChange]);
+
+  // Opening a saved SQL query creates a tab. Only that tab may update it.
+  // Moving to a different tab must never carry Save or Share across with it.
+  const loadingSql = useRef(false);
+  useEffect(() => {
+    if (!loadingSql.current && active && !isVisualQuery(active)) setActive(null);
+    loadingSql.current = false;
+    // Only a tab change invalidates the selection, not saving in the current tab.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sqlTab]);
 
   // A saved query belongs to a connection, so the pointer to "the one you have open"
   // means nothing in the next warehouse.
@@ -190,6 +202,7 @@ export function SavedQueryBar({
 
   const load = (q: SavedQuery) => {
     setOpen(false);
+    loadingSql.current = !isVisualQuery(q);
     setActive(q);
     // The workbench switches mode FIRST; the binding it then hands us is the right
     // one. Calling `binding.load` here would hand a visual query to whichever mode
