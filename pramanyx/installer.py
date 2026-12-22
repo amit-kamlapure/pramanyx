@@ -1145,8 +1145,15 @@ def ensure_web_build(root: Path, node: Node, steps: Steps, env: dict) -> bool:
             "fingerprint": build_fingerprint(root, env)}:
         steps.up_to_date("Web app up to date")
         return False
+    # A cold TypeScript check needs more than the 2 GiB V8 heap on small
+    # runners. Pass the ceiling to Next's worker processes as well as Node.
+    # Keep operator limits intact and never change the server environment.
+    build_env = node.env(env)
+    options = build_env.get("NODE_OPTIONS", "")
+    if "--max-old-space-size" not in options.replace("_", "-"):
+        build_env["NODE_OPTIONS"] = (options + " --max-old-space-size=4096").strip()
     steps.run("Building the web app", "Web app built", [node.exe, next_bin(root), "build"],
-              cwd=web, log=log_dir(root) / "web-build.log", env=node.env(env), tool="next build")
+              cwd=web, log=log_dir(root) / "web-build.log", env=build_env, tool="next build")
     # Measured AFTER the build, so a file the build itself touches cannot force a rebuild on
     # every start.
     _write_json(stamp, {"fingerprint": build_fingerprint(root, env)})

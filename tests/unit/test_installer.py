@@ -130,6 +130,7 @@ def test_verbose_shows_the_output_and_still_logs_it(tmp_path, capsys):
 
 
 def test_the_spinner_is_gone_before_the_result_line(tmp_path, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")
     terminal = _Terminal()
     monkeypatch.setattr(sys, "stdout", terminal)
     monkeypatch.setenv("NO_COLOR", "1")
@@ -379,6 +380,24 @@ def test_in_a_checkout_the_fingerprint_skips_what_gitignore_skips(tmp_path):
     assert installer.build_fingerprint(tmp_path, {}) == first
     (web / "new-component.tsx").write_text("uncommitted, but real")
     assert installer.build_fingerprint(tmp_path, {}) != first, "an untracked source still counts"
+
+
+@pytest.mark.parametrize("options, expected", [
+    ("", "--max-old-space-size=4096"),
+    ("--trace-warnings", "--trace-warnings --max-old-space-size=4096"),
+    ("--max-old-space-size=3072", "--max-old-space-size=3072"),
+    ("--max_old_space_size=6144", "--max_old_space_size=6144"),
+    ("--max-old-space-size-percentage=60", "--max-old-space-size-percentage=60"),
+])
+def test_cold_build_heap_is_scoped_to_the_build(tmp_path, monkeypatch, options, expected):
+    _web(tmp_path)
+    settings = {"NODE_OPTIONS": options}
+    captured = {}
+    monkeypatch.setattr(installer.Steps, "run", lambda *args, **kw: captured.update(kw["env"]))
+    node = installer.Node(tmp_path / "node", (24, 0, 0))
+    installer.ensure_web_build(tmp_path, node, installer.Steps(), settings)
+    assert captured["NODE_OPTIONS"] == expected
+    assert settings == {"NODE_OPTIONS": options}
 
 
 def test_the_web_app_builds_only_when_its_inputs_change(tmp_path, monkeypatch):
