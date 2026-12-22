@@ -1592,11 +1592,17 @@ def mission_history(request: Request, response: Response, m=Depends(_history_mis
             continue
         source = json.loads(plain)
         try:
-            owner = fabric._session(request, response)
+            owner = fabric.review_session(request, response)
             if owner != source["owner"]:
                 continue
             review = fabric.review(source["object"], request, through=None, owner=owner)
-        except HTTPException:
+        except HTTPException as exc:
+            # Previously accessible evidence can become unreadable after
+            # key rotation or a missing revision. Keep other reviews available.
+            if exc.status_code not in (401, 403, 404, 409, 410):
+                raise
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "Review status unavailable for the current reader", counter="record.review_unavailable")
             continue
         event["status"] = (f"{review['name']} · revision {source['revision']} · {source['status']} "
                            f"→ now {review['status']} (revision {review['revision']})")
@@ -1613,7 +1619,7 @@ def run_mission_review(object_id: str, request: Request, response: Response, m=D
     from pramanyx.record import inquiry as I
     from pramanyx.routers import fabric
     from pramanyx.secretvault import encrypt_secret
-    owner = fabric._session(request, response)
+    owner = fabric.review_session(request, response)
     review = fabric.review(object_id, request, through=None, owner=owner)
     if not review["rule"]:
         raise HTTPException(422, "Set a review rule in Catalog first.")
@@ -1625,7 +1631,7 @@ def run_mission_review(object_id: str, request: Request, response: Response, m=D
                                           status=review["status"])))
     rid = "review-" + Ledger.default().artifact_write("mission_review", f"mission_review:{uuid4().hex}",
         {"sealed": sealed}, conn_id=conn or None, lineage=[("mission", m.id, "")])
-    subject = "review-" + fabric._digest([owner, object_id, m.key])[:24]
+    subject = "review-" + fabric.source_digest([owner, object_id, m.key])[:24]
     q = I.open_inquiry(question="Does the business review rule hold?", connection_id=conn,
                        subject=subject, opened_by=f"mission:{m.id}", mission=m.key, run_id=rid)
     q.extra["pending_runs"] = [r for r in q.extra.get("pending_runs", []) if r != rid]

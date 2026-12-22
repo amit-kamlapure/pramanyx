@@ -75,7 +75,7 @@ class ConnectorManifest(BaseModel):
                 raise ValueError("A release cannot redefine an approved field.")
 
 
-def _unique(pairs):
+def unique_json_object(pairs):
     obj = {}
     for key, value in pairs:
         if key in obj:
@@ -89,7 +89,7 @@ def parse_manifest(document: str) -> ConnectorManifest:
     if len(document) > 8192:
         raise ValueError("Manifest exceeds 8192 characters.")
     try:
-        raw = json.loads(document, object_pairs_hook=_unique)
+        raw = json.loads(document, object_pairs_hook=unique_json_object)
     except (json.JSONDecodeError, RecursionError):
         raise ValueError("Enter one JSON manifest.") from None
     return ConnectorManifest.model_validate(raw)

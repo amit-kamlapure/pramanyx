@@ -193,7 +193,7 @@ def load_raw(connection_id: str, schema_name: Optional[str] = None) -> Optional[
                 if get_conn_type(connection_id) == "sqlite":
                     raw = _read(_key(connection_id))
             except KeyError:
-                pass  # removed connection
+                return None  # Connection removed during discovery.
         return _without_removed(_tidy_model(_anchor_metric_trends(raw)), connection_id)
     conn_level = _read(_key(connection_id))
     if conn_level is not None:

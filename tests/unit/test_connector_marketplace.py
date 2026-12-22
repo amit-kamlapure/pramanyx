@@ -18,11 +18,11 @@ from pramanyx.routers import marketplace as market
 def session(monkeypatch):
     monkeypatch.setenv("PRAMANYX_SECRET_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(reviews, "pipeline_scope", lambda *a, **kw: "private")
-    monkeypatch.setattr(reviews, "_visible", lambda *a: True)
-    monkeypatch.setattr(reviews, "_source", lambda conn: nullcontext(None))
+    monkeypatch.setattr(reviews, "source_visible", lambda *a: True)
+    monkeypatch.setattr(reviews, "open_source", lambda conn: nullcontext(None))
     monkeypatch.setattr(
         reviews,
-        "_columns",
+        "visible_columns",
         lambda *a: {"CustomerID": "text", "Country": "text", "City": "text"},
     )
     monkeypatch.setattr(market, "get_conn_type", lambda conn: "sqlite")
@@ -32,7 +32,7 @@ def session(monkeypatch):
         assert "ALFKI" not in sql
         return [("ALFKI", "Berlin" if '"City"' in sql else "Germany")]
 
-    monkeypatch.setattr(reviews, "_read", read)
+    monkeypatch.setattr(reviews, "read_source", read)
     return Request({"type": "http", "headers": []}), uuid4().hex
 
 
@@ -140,11 +140,11 @@ def test_failure_preserves_grant_and_policy_blocks_replay(session, monkeypatch):
     for attempt in (grant(0, 1), grant(2, 1), grant(1, 1, external_id="other")):
         with pytest.raises(HTTPException):
             market.install(key, attempt, request, owner)
-    monkeypatch.setattr(reviews, "_columns", lambda *a: {})
+    monkeypatch.setattr(reviews, "visible_columns", lambda *a: {})
     with pytest.raises(HTTPException, match="Installation unchanged"):
         market.install(key, grant(1, 1), request, owner)
     assert len(fabric.history(owner, key)) == 1
-    monkeypatch.setattr(reviews, "_visible", lambda *a: False)
+    monkeypatch.setattr(reviews, "source_visible", lambda *a: False)
     view = market.catalog(request, owner)
     assert not view["installed"] and view["withheld"] == [{"id": key, "revision": 1}]
     with pytest.raises(HTTPException, match="withheld"):

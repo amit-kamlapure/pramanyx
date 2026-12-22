@@ -123,7 +123,7 @@ def _step(**instruction):
         raise HTTPException(409, "Isolated step failed. The checkpoint is unchanged.") from exc
 
 
-def _source(job, auth):
+def validated_job_source(job, auth):
     if not job or job["owner"] != workload.owner(auth):
         raise HTTPException(404, "Saved input unavailable here.")
     if (job["auth"] != auth or job["status"] != "Succeeded" or not job["samples"]
@@ -242,7 +242,7 @@ def studio(auth, identifier, person, tools, body=None, local=False):
         raise HTTPException(403, "Apps access required.")
     with queue._transaction() as (db, now):
         job = queue._find(db, identifier)
-        source = _source(job, auth)
+        source = validated_job_source(job, auth)
     binding = workload.require_plan(auth, job["spec"]["plan"]).explain()
     authors = _authors(auth, binding)
     model = _model(local)
@@ -260,7 +260,7 @@ def studio(auth, identifier, person, tools, body=None, local=False):
         # Reopen after isolated work. A concurrent edit, expiry or source change wins.
         with queue._transaction() as (db, current):
             saved = queue._find(db, identifier)
-            if (_source(saved, auth) != source or len(saved.get("studio", {}).get("events", [])) != revision):
+            if (validated_job_source(saved, auth) != source or len(saved.get("studio", {}).get("events", [])) != revision):
                 raise HTTPException(409, "Revision changed. Refresh before retrying.")
             if body.action == "restore" and current >= saved["studio"]["permit"]["expires"]:
                 raise HTTPException(403, "Access expired during restore. Authorize again.")
@@ -294,7 +294,7 @@ def canvas_receipt(auth, tools, args):
         raise HTTPException(422, "A saved receipt cannot be filtered or regrouped.")
     with queue._transaction() as (db, _):
         job = queue._find(db, args["worker_receipt"])
-        source = _source(job, auth)
+        source = validated_job_source(job, auth)
     state = job.get("studio") or {}
     binding = workload.require_plan(auth, job["spec"]["plan"]).explain()
     if (not state.get("releases") or state.get("source") != source or binding["metric"] != args.get("metric")):

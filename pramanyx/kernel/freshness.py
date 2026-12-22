@@ -256,6 +256,10 @@ FINGERPRINTS: dict[str, FingerprintSpec] = {
             "A receipt whose fingerprint differs describes a package that has since changed, and CI fails it.",
         ),
         FingerprintSpec(
+            "evaluation_cohort", "pramanyx.evals.cohort", "fingerprint", "staleness",
+            "Identifies the exact evaluation input so a changed cohort invalidates the previous report.",
+        ),
+        FingerprintSpec(
             "backup_source", "pramanyx.db.backups", "source_fingerprint", "staleness",
             "Arc SV-2 — whether a state file's copy in the last backup is out of date: size, mtime and inode of "
             "the file, and of a store's non-empty -wal (a WAL store's file does not move while its writes sit in "

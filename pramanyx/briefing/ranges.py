@@ -906,7 +906,12 @@ def governed_metrics(conn_id: str, schema: Optional[str] = None) -> list:
     readings = {}
     for metric in list_metrics(connection_id=conn_id, schema_name=schema or None):
         if metric.status == "approved" and metric.connection == conn_id:
-            key = (home_schema(metric).casefold(), metric.name, metric.sql, metric.unit)
+            # Projected readings may omit SQL. Without a complete
+            # definition there is no evidence that two readings are equivalent.
+            sql = getattr(metric, "sql", None)
+            unit = getattr(metric, "unit", None)
+            key = ((home_schema(metric).casefold(), metric.name, sql, unit)
+                   if sql else len(readings))
             readings[key] = metric
     governed = ordered(list(readings.values()), order, statement)
     # Arc MC, MC-6 — by area in the map's order (the income statement's areas first), the statement's order within one

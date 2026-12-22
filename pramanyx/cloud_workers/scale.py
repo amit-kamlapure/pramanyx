@@ -42,7 +42,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from pramanyx.cloud_workers import queue, workload
-from pramanyx.cloud_workers.studio import _source
+from pramanyx.cloud_workers.studio import validated_job_source
 
 # Initial dormant IDs -> activation stride within each partition.
 TIERS = {256: 8, 2048: 8, 16384: 8, 1_000_000: 500}
@@ -167,7 +167,7 @@ def _measure(size, stride, values):
 
 def _receipt(db, auth, identifier):
     job = queue._find(db, identifier)
-    source = _source(job, auth)
+    source = validated_job_source(job, auth)
     grant = job.get("grant")
     if not grant or any(grant.get(k) != v for k, v in queue._binding(auth, job["spec"]).items()):
         raise HTTPException(409, "A matching read grant is required.")

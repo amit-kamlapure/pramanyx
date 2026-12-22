@@ -53,7 +53,7 @@ router = APIRouter(
 _WRITE = [gate_permission(Permission.RESOURCE_WRITE)]
 _CONFLICT = {409: {"description": "Refresh to resolve a conflicting name, revision or automation change."}}
 FABRIC_ENGINES = ("duckdb", "postgres", "local_upload", "sqlite")
-_NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+SOURCE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _INTEGER = re.compile(r"U?(?:(?:TINY|SMALL|BIG|HUGE)?INT(?:EGER)?|INT[248])")
 _NUMERIC = re.compile(r"DECIMAL|NUMERIC|FLOAT[48]?|REAL|DOUBLE")
 _STALE = "Another request changed this pipeline. Refresh to see the saved checkpoint."
@@ -159,7 +159,7 @@ class PipelineStepResult(PipelineCreated):
     receipt: PipelineAttempt
 
 
-def _digest(parts):
+def source_digest(parts):
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
@@ -197,14 +197,14 @@ def pipeline_scope(conn_id, principal, *, fabric=False):
         raise HTTPException(403, "This catalog is unavailable.")
     if get_conn_type(conn_id) in ("mssql", "trino"):
         # These connectors bind the remote endpoint and namespace in metadata.
-        return _digest([org, user, current_workspace_id(), tenancy, conn_id,
+        return source_digest([org, user, current_workspace_id(), tenancy, conn_id,
                         get_dsn(conn_id), sorted(get_meta(conn_id).items())])
-    return _digest([org, user, current_workspace_id(), tenancy, conn_id,
+    return source_digest([org, user, current_workspace_id(), tenancy, conn_id,
                     get_dsn(conn_id), get_meta(conn_id).get("schema_name")])
 
 
 @contextmanager
-def _source(conn_id):
+def open_source(conn_id):
     # Interrupt in the driver, then join before returning the handle to its pool.
     # Timing out a task alone would release ownership with the query still live.
     try:
@@ -232,11 +232,11 @@ def _source(conn_id):
 
 
 def _sources(conn_id):
-    with _source(conn_id) as db:
-        return _catalog(db, conn_id)
+    with open_source(conn_id) as db:
+        return source_catalog(db, conn_id)
 
 
-def _catalog(db, conn_id, *, all_tables=False):
+def source_catalog(db, conn_id, *, all_tables=False):
     # Discover physical column types without profiling rows or using display overrides.
     # Only this fixed catalog query is internal. The pipeline reads below are governed.
     pinned = get_meta(conn_id).get("schema_name")
@@ -263,20 +263,20 @@ def _catalog(db, conn_id, *, all_tables=False):
     if len(result.rows) > 20000 or result.row_count != len(result.rows):
         raise HTTPException(422, "This catalog exceeds the 20,000 column discovery limit.")
     if engine == "mssql":
-        return [s for s in native_cdc.sources(result.rows, pinned or "dbo") if _visible(conn_id, s)]
+        return [s for s in native_cdc.sources(result.rows, pinned or "dbo") if source_visible(conn_id, s)]
     tables = {}
     for schema, name, column, kind in result.rows:
         if pinned and schema != pinned:
             continue
-        if _NAME.fullmatch(schema) and _NAME.fullmatch(name):
+        if SOURCE_IDENTIFIER.fullmatch(schema) and SOURCE_IDENTIFIER.fullmatch(name):
             tables.setdefault(f"{schema}.{name}", []).append((column, kind))
     choices = []
     for table, columns in tables.items():
-        if not _visible(conn_id, {"table": table}):
+        if not source_visible(conn_id, {"table": table}):
             continue
         keys, measures, operations = [], [], []
         for col, kind in columns:
-            if not _NAME.fullmatch(col):
+            if not SOURCE_IDENTIFIER.fullmatch(col):
                 continue
             base = kind.upper().split("(")[0].replace("DOUBLE PRECISION", "DOUBLE")
             if _INTEGER.fullmatch(base):
@@ -306,8 +306,8 @@ def lake_tables(conn_id: str, request: Request, owner: str = Depends(_owner)):
     if get_conn_type(conn_id) != "trino":
         raise HTTPException(422, "Choose a registered Trino connection.")
     catalog, _ = lakehouse.binding(conn_id)
-    with _source(conn_id) as db:
-        tables = _catalog(db, conn_id, all_tables=True)
+    with open_source(conn_id) as db:
+        tables = source_catalog(db, conn_id, all_tables=True)
     if pipeline_scope(conn_id, get_principal(request)) != owner:
         raise HTTPException(403, "Source access changed.")
     return [dict(table=t["table"], columns=list(t["types"]), catalog=catalog) for t in tables]
@@ -321,8 +321,8 @@ def lake_query(conn_id: str, request: Request, body: lakehouse.LakeQuery, owner:
     catalog, _ = lakehouse.binding(conn_id)
     started = time.monotonic()
     try:
-        with _source(conn_id) as db:
-            tables = _catalog(db, conn_id, all_tables=True)
+        with open_source(conn_id) as db:
+            tables = source_catalog(db, conn_id, all_tables=True)
             item = next((t for t in tables if t["table"] == body.table), None)
             if not item:
                 raise HTTPException(404, "This table is unavailable.")
@@ -337,7 +337,7 @@ def lake_query(conn_id: str, request: Request, body: lakehouse.LakeQuery, owner:
         raise
     except Exception:
         raise HTTPException(503, "Trino read unavailable. Check the driver, connection and timeout.") from None
-    if pipeline_scope(conn_id, get_principal(request)) != owner or not _visible(conn_id, item):
+    if pipeline_scope(conn_id, get_principal(request)) != owner or not source_visible(conn_id, item):
         raise HTTPException(403, "Source access changed. No rows shown.")
     return dict(catalog=catalog, table=body.table, format=body.format, sql=sql,
                 columns=result.columns, rows=result.rows[:body.limit], limited=len(result.rows) > body.limit,
@@ -348,7 +348,7 @@ def _fields(state):
     return ("key", "measure", "entity", "operation") if state.get("mode") == "log" else ("key", "measure")
 
 
-def _visible(conn_id, state):
+def source_visible(conn_id, state):
     schema, _, table = state["table"].rpartition(".")
     clearances = caller_clearances()
     if not all(check(ref, clearances).allowed for ref in (
@@ -366,7 +366,7 @@ def _visible(conn_id, state):
         return True
     from pramanyx.db.connection import result_replay_allowed
     columns = [state[k] for k in _fields(state)]
-    if not all(v and _NAME.fullmatch(v) for v in [*state["table"].split("."), *columns]):
+    if not all(v and SOURCE_IDENTIFIER.fullmatch(v) for v in [*state["table"].split("."), *columns]):
         return False
     try:
         # Check every projection before exposing previously saved rows or totals.
@@ -408,7 +408,7 @@ def pipelines(conn_id: str, owner: str = Depends(_owner)):
     with _store() as db:
         states = [json.loads(r[0]) for r in db.execute(
             "SELECT state FROM incremental_state WHERE owner=?", (owner,)).fetchall()]
-    return sorted([s for s in states if _visible(conn_id, s)], key=lambda s: s["updated"], reverse=True)
+    return sorted([s for s in states if source_visible(conn_id, s)], key=lambda s: s["updated"], reverse=True)
 
 
 @router.post("", operation_id="create_pipeline", response_model=PipelineCreated,
@@ -420,12 +420,12 @@ def create(conn_id: str, body: PipelineDefinition, owner: str = Depends(_owner))
         raise HTTPException(422, "Workspace files require Snapshot CDC.")
     name = body.name.strip()
     types = _contract(_sources(conn_id), body.model_dump())
-    if not name or not types or not _visible(conn_id, body.model_dump()):
+    if not name or not types or not source_visible(conn_id, body.model_dump()):
         raise HTTPException(422, "Choose a name and distinct, accessible columns for this pipeline mode.")
     if body.format:
-        with _source(conn_id) as db:
+        with open_source(conn_id) as db:
             lakehouse.verify(db, conn_id, body.table, body.format)
-    identifier = _digest(name.casefold())
+    identifier = source_digest(name.casefold())
     state = dict(body.model_dump(), types=types, id=identifier, name=name, revision=0, cursor=None,
                  upper=None, target=None, processed=0, total="0", batches=0, error="",
                  size=100, ceiling=None, updated=now_iso_z(), status="Ready")
@@ -441,7 +441,7 @@ def create(conn_id: str, body: PipelineDefinition, owner: str = Depends(_owner))
 def load_pipeline(db, owner, conn_id, identifier):
     row = db.execute("SELECT state FROM incremental_state WHERE owner=? AND id=?", (owner, identifier)).fetchone()
     state = json.loads(row[0]) if row else None
-    if not state or not _visible(conn_id, state):
+    if not state or not source_visible(conn_id, state):
         raise HTTPException(404, "This pipeline or its source is unavailable.")
     return state
 
@@ -492,7 +492,7 @@ class TemporaryRead(HTTPException):
         super().__init__(503, "Source connection lost or timed out. The checkpoint is unchanged.")
 
 
-def _read(db, conn_id, sql, limit, *, params=None):
+def read_source(db, conn_id, sql, limit, *, params=None):
     label = "incremental_pipeline"
     if gate_user_sql(conn_id, label, sql) is not None:
         raise Held("The SQL safety check refused this read. Review source permissions.")
@@ -509,7 +509,7 @@ def _read(db, conn_id, sql, limit, *, params=None):
 
 def _page(db, conn_id, state, batch, owner):
     if state.get("mode") == "sqlserver":
-        return native_cdc.page(db, conn_id, state, batch, _read)
+        return native_cdc.page(db, conn_id, state, batch, read_source)
     if state.get("format"):
         try:
             lakehouse.verify(db, conn_id, state["table"], state["format"])
@@ -520,7 +520,7 @@ def _page(db, conn_id, state, batch, owner):
     if state.get("mode") == "snapshot":
         limit = cdc.SNAPSHOT_LIMIT + 1
         sql = f"SELECT {key}, {value}, COUNT(*) OVER () FROM {table} LIMIT {limit}"
-        rows = _read(db, conn_id, sql, limit)
+        rows = read_source(db, conn_id, sql, limit)
         with _store() as store:
             return cdc.snapshot(store, owner, state, batch, rows)
     cursor = int(state["cursor"]) if state["cursor"] is not None else None
@@ -529,7 +529,7 @@ def _page(db, conn_id, state, batch, owner):
         # Validate the committed prefix count too. Never absorb a backfill as a new tail.
         sql = (f"SELECT COUNT(*), COUNT({key}), MAX({key}), "
                f"COUNT(CASE WHEN {after} THEN 1 END), COUNT(DISTINCT {key}) FROM {table}")
-        count, present, high, pending, unique = _read(db, conn_id, sql, 1)[0]
+        count, present, high, pending, unique = read_source(db, conn_id, sql, 1)[0]
         if int(count) != int(unique) and int(count) == int(present):
             raise Held("The key contains duplicates. Choose a unique integer key.")
         if int(count) != int(present):
@@ -547,7 +547,7 @@ def _page(db, conn_id, state, batch, owner):
     projection = ", ".join(f'"{state[field]}"' for field in _fields(state))
     sql = (f"SELECT {projection} FROM {table} WHERE {after} AND {key} <= {upper} "
            f"ORDER BY {key} ASC LIMIT {limit}")
-    rows = _read(db, conn_id, sql, limit)
+    rows = read_source(db, conn_id, sql, limit)
     remaining = state["target"] - state["processed"]
     if len(rows) != min(remaining, limit):
         raise Held("The source changed inside this pass. Check for deletions or late rows before retrying.")
@@ -679,8 +679,8 @@ def execute_batch(conn_id, owner, state, body, principal, *, generation=None, in
     rows, error, retry_in = [], "", None
     before = state.copy()
     try:
-        with _source(conn_id) as source:
-            catalog = _catalog(source, conn_id)
+        with open_source(conn_id) as source:
+            catalog = source_catalog(source, conn_id)
             if not _matches(catalog, state):
                 raise Held("The source table, key or value type changed. Review the schema before restarting.")
             state["types"] = _contract(catalog, state)
@@ -700,7 +700,7 @@ def execute_batch(conn_id, owner, state, body, principal, *, generation=None, in
             logger.exception("Incremental read failed for %s", identifier)
             error = "Could not read the source. Check the connection and retry from the saved checkpoint."
 
-    if pipeline_scope(conn_id, principal) != owner or not _visible(conn_id, state):
+    if pipeline_scope(conn_id, principal) != owner or not source_visible(conn_id, state):
         raise HTTPException(403, "Source access changed. No rows were committed.")
     if generation is not None and runner.authority(conn_id) != authority:
         raise HTTPException(403, "The operator's permissions changed during the read.")

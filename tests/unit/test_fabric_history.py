@@ -102,7 +102,7 @@ def test_review_status_rechecked_and_withheld(monkeypatch):
     mission = M.write_mission(M.Mission(name=uuid4().hex, objective=M.Objective(
         metric="renewals", spec={"metric_label": "renewals"})), by="user:a")
     data = dict(name="Acme", status="Review required", revision=5, timeline=[], rule={"due": "yes"})
-    monkeypatch.setattr(fabric, "_session", lambda *a: "private")
+    monkeypatch.setattr(fabric, "review_session", lambda *a: "private")
     monkeypatch.setattr(fabric, "review", lambda *a, **kw: data)
     monkeypatch.setattr(record, "get_principal", lambda r: None)
     monkeypatch.setattr(record, "_gate", lambda: lambda c: True)
@@ -111,7 +111,7 @@ def test_review_status_rechecked_and_withheld(monkeypatch):
     trace = record.mission_history(None, None, mission)
     assert "Review required → now Conditions not met" in json.dumps(trace, ensure_ascii=False)
     assert "Acme" not in json.dumps(Ledger.default().artifact_by_id(result["id"]))
-    monkeypatch.setattr(fabric, "_session", lambda *a: "other")
+    monkeypatch.setattr(fabric, "review_session", lambda *a: "other")
     assert "Acme" not in json.dumps(record.mission_history(None, None, mission))
 
 

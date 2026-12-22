@@ -20,7 +20,7 @@ def context(monkeypatch):
     monkeypatch.setattr(api, "require_identity_enabled", lambda: False)
     monkeypatch.setattr(api, "caller", lambda: "a")
     request = Request({"type": "http", "headers": []})
-    owner = api._session(request, Response())
+    owner = api.review_session(request, Response())
     obj = api.change(
         "new", api.Change(op="create", revision=0, name="Internal"), request, owner
     )
@@ -30,12 +30,12 @@ def context(monkeypatch):
 def test_personal_review_and_cache_policy(context, monkeypatch):
     request, owner, key = context
     response = Response()
-    assert api._session(request, response) == owner
+    assert api.review_session(request, response) == owner
     assert "no-store" in response.headers["Cache-Control"]
     with using_org("different"):
-        assert not log.history(api._session(request, Response()), key)
+        assert not log.history(api.review_session(request, Response()), key)
     monkeypatch.setattr(api, "caller", lambda: "b")
-    assert not log.history(api._session(request, Response()), key)
+    assert not log.history(api.review_session(request, Response()), key)
     agent = Request(
         {
             "type": "http",
@@ -43,11 +43,11 @@ def test_personal_review_and_cache_policy(context, monkeypatch):
         }
     )
     with pytest.raises(HTTPException) as e:
-        api._session(agent, Response())
+        api.review_session(agent, Response())
     assert e.value.status_code == 403
     monkeypatch.setattr(api, "allowed_tools", lambda request, workspace: set())
     with pytest.raises(HTTPException):
-        api._session(request, Response())
+        api.review_session(request, Response())
 
 
 def test_access_is_checked_before_even_the_first_revision(context, monkeypatch):
@@ -74,19 +74,19 @@ def test_access_is_checked_before_even_the_first_revision(context, monkeypatch):
         ).fetchone()[0]
         assert "Confidential" not in ciphertext
     monkeypatch.setattr(api, "pipeline_scope", lambda *args, **kwargs: "private")
-    monkeypatch.setattr(api, "_visible", lambda *args: True)
+    monkeypatch.setattr(api, "source_visible", lambda *args: True)
     view = api._view(key, history)
     assert "scope" not in view["facts"][0]["source"]
     assert history[-1]["source"]["scope"] == "private"
     assert api.review(key, request, None, owner)["facts"][0]["value"] == "Confidential"
-    monkeypatch.setattr(api, "_visible", lambda *args: False)
+    monkeypatch.setattr(api, "source_visible", lambda *args: False)
     for through in [None, 1, 2]:
         with pytest.raises(HTTPException) as denied:
             api.review(key, request, through, owner)
         assert denied.value.status_code == 403
     index = api.reviews(request, owner)
     assert index["withheld"] and key not in {r["id"] for r in index["items"]}
-    monkeypatch.setattr(api, "_visible", lambda *args: True)
+    monkeypatch.setattr(api, "source_visible", lambda *args: True)
     monkeypatch.setattr(api, "pipeline_scope", lambda *args, **kwargs: "replacement")
     with pytest.raises(HTTPException):
         api.review(key, request, None, owner)

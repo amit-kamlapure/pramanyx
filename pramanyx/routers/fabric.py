@@ -17,12 +17,12 @@ from pramanyx.pipeline import fabric
 from pramanyx.pipeline.cdc import Held
 from pramanyx.pipeline.incremental import (
     FABRIC_ENGINES,
-    _catalog,
-    _digest,
-    _NAME,
-    _read,
-    _source,
-    _visible,
+    source_catalog,
+    source_digest,
+    SOURCE_IDENTIFIER,
+    read_source,
+    open_source,
+    source_visible,
     pipeline_scope,
 )
 from pramanyx.rbac.agent_gate import is_agent_request
@@ -39,7 +39,7 @@ from pramanyx.security.service_principals import headers_present
 from pramanyx.workspace.context import current_workspace_id
 
 
-def _session(request: Request, response: Response):
+def review_session(request: Request, response: Response):
     response.headers["Cache-Control"] = "private, no-store"
     if (
         is_agent_request(request)
@@ -48,7 +48,7 @@ def _session(request: Request, response: Response):
         or require_identity_enabled() != (get_principal(request) is not None)
     ):
         raise HTTPException(403, "Business Fabric requires a personal Catalog session.")
-    return _digest(
+    return source_digest(
         [current_org_id(), current_workspace_id(), caller(), result_cache_tenancy()]
     )
 
@@ -114,7 +114,7 @@ def _check(request, source):
         return
     if pipeline_scope(conn, get_principal(request), fabric=True) != source[
         "scope"
-    ] or not _visible(conn, source):
+    ] or not source_visible(conn, source):
         raise HTTPException(
             403, "Evidence withheld. Review the source grants and policies."
         )
@@ -129,29 +129,29 @@ def _events(request, owner, object_id):
     checked = set()
     for event in events:
         source = event.get("source")
-        if source and _digest(source) not in checked:
+        if source and source_digest(source) not in checked:
             _check(request, source)
-            checked.add(_digest(source))
+            checked.add(source_digest(source))
     return events
 
 
-def _columns(db, conn, table):
+def visible_columns(db, conn, table):
     parts = table.split(".")
     require(
-        len(parts) == 2 and all(_NAME.fullmatch(p) for p in parts),
+        len(parts) == 2 and all(SOURCE_IDENTIFIER.fullmatch(p) for p in parts),
         "Choose a supported table.",
     )
-    if not _visible(conn, {"table": table}):
+    if not source_visible(conn, {"table": table}):
         raise HTTPException(403, "Table withheld.")
     if get_conn_type(conn) == "sqlite":
         require(parts[0] == "main", "Choose the main schema.")
         return {
-            row[1]: row[2] for row in db.table_info(parts[1]) if _NAME.fullmatch(row[1])
+            row[1]: row[2] for row in db.table_info(parts[1]) if SOURCE_IDENTIFIER.fullmatch(row[1])
         }
     return next(
         (
             s["types"]
-            for s in _catalog(db, conn, all_tables=True)
+            for s in source_catalog(db, conn, all_tables=True)
             if s["table"] == table
         ),
         {},
@@ -160,15 +160,15 @@ def _columns(db, conn, table):
 
 @router.get("/columns/{conn_id}")
 def columns(
-    request: Request, conn_id: str, table: str, owner: str = Depends(_session)
+    request: Request, conn_id: str, table: str, owner: str = Depends(review_session)
 ) -> list[str]:
     pipeline_scope(conn_id, get_principal(request), fabric=True)
-    with _source(conn_id) as db:
+    with open_source(conn_id) as db:
         return [
             c
-            for c in _columns(db, conn_id, table)
-            if _NAME.fullmatch(c)
-            and _visible(conn_id, dict(table=table, key=c, measure=c))
+            for c in visible_columns(db, conn_id, table)
+            if SOURCE_IDENTIFIER.fullmatch(c)
+            and source_visible(conn_id, dict(table=table, key=c, measure=c))
         ]
 
 
@@ -178,10 +178,10 @@ def _snapshot(request, events, body):
         conn and body.external_id and body.field, "Select a record and business field."
     )
     scope = pipeline_scope(conn, get_principal(request), fabric=True)
-    origin = _digest([scope, table, key])
+    origin = source_digest([scope, table, key])
     source = dict(
         origin=origin,
-        record=_digest([origin, body.external_id])[:24],
+        record=source_digest([origin, body.external_id])[:24],
         conn_id=conn,
         table=table,
         key=key,
@@ -190,8 +190,8 @@ def _snapshot(request, events, body):
         scope=scope,
     )
     _check(request, source)
-    with _source(conn) as db:
-        cols = _columns(db, conn, table)
+    with open_source(conn) as db:
+        cols = visible_columns(db, conn, table)
         types = [cols.get(key), cols.get(column)]
         issue = ""
         value = ""
@@ -202,7 +202,7 @@ def _snapshot(request, events, body):
             # Bind the requested key in the source and detect non-unique keys.
             sql = f'SELECT CAST("{key}" AS TEXT), "{column}" FROM {name} WHERE CAST("{key}" AS TEXT) = :record_id LIMIT 2'
             try:
-                rows = _read(db, conn, sql, 2, params={"record_id": body.external_id})
+                rows = read_source(db, conn, sql, 2, params={"record_id": body.external_id})
             except Held as exc:
                 raise HTTPException(409, str(exc)) from None
             matches = [
@@ -257,9 +257,9 @@ def _change(request, events, body):
             ),
             "Supply a source, record, event ID, field, value and schema version.",
         )
-        origin = _digest(["reported", body.name])
+        origin = source_digest(["reported", body.name])
         source = dict(
-            record=_digest([origin, body.external_id])[:24],
+            record=source_digest([origin, body.external_id])[:24],
             origin=origin,
             conn_id="",
             table=body.name,
@@ -403,7 +403,7 @@ def _view(object_id, events, through=None):
 
 
 @router.get("")
-def reviews(request: Request, owner: str = Depends(_session)) -> dict:
+def reviews(request: Request, owner: str = Depends(review_session)) -> dict:
     with fabric.journal() as db:
         ids = db.execute(
             "SELECT object_id FROM fabric_events WHERE owner=? AND revision=1", (owner,)
@@ -460,13 +460,13 @@ def review(
     object_id: str,
     request: Request,
     through: int | None = None,
-    owner: str = Depends(_session),
+    owner: str = Depends(review_session),
 ) -> dict:
     require(through is None or through >= 1, "Choose a positive revision.")
     return _view(object_id, _events(request, owner, object_id), through)
 
 
-async def _admit_read(request: Request, body: Change, owner: str = Depends(_session)):
+async def _admit_read(request: Request, body: Change, owner: str = Depends(review_session)):
     if body.op in ("observe", "refresh"):
         from contextlib import asynccontextmanager
 
@@ -481,7 +481,7 @@ async def _admit_read(request: Request, body: Change, owner: str = Depends(_sess
     dependencies=[gate_permission(Permission.RESOURCE_WRITE), Depends(_admit_read)],
 )
 def change(
-    object_id: str, body: Change, request: Request, owner: str = Depends(_session)
+    object_id: str, body: Change, request: Request, owner: str = Depends(review_session)
 ) -> dict:
     if body.op == "create":
         require(
@@ -510,7 +510,7 @@ def relationships(
     request: Request,
     effective: datetime,
     known: datetime | None = None,
-    owner: str = Depends(_session),
+    owner: str = Depends(review_session),
 ) -> dict:
     events = _events(request, owner, object_id)
     now = datetime.now(timezone.utc)
@@ -536,7 +536,7 @@ def waiting_reviews(request, workspace):
     if workspace and workspace != current_workspace_id():
         return []
     try:
-        owner = _session(request, Response())
+        owner = review_session(request, Response())
         if "inbox" not in allowed_tools(request, current_workspace_id()):
             return []
         for perm in (
@@ -555,7 +555,13 @@ def waiting_reviews(request, workspace):
     for (key,) in ids:
         try:
             events = _events(request, owner, key)
-        except HTTPException:
+        except HTTPException as exc:
+            # Previously accessible evidence can become unreadable after
+            # key rotation or a missing revision. Keep other reviews available.
+            if exc.status_code not in (401, 403, 404, 409, 410):
+                raise
+            from pramanyx.kernel.errors import tolerate
+            tolerate(exc, "Review unavailable in this session", counter="fabric.review_unavailable")
             continue
         state = fabric.project(events)
         if (
@@ -588,12 +594,12 @@ def waiting_reviews(request, workspace):
 
 @router.get("/reviews/{object_id}/replay")
 def replay(object_id: str, through: int, left: int, right: int, request: Request,
-           owner: str = Depends(_session)) -> dict:
+           owner: str = Depends(review_session)) -> dict:
     return fabric.replay(_events(request, owner, object_id), through, left, right)
 
 
 @router.get("/reviews/{object_id}/twin")
-def twin(object_id: str, through: int, request: Request, owner: str = Depends(_session)) -> dict:
+def twin(object_id: str, through: int, request: Request, owner: str = Depends(review_session)) -> dict:
     anchor = _events(request, owner, object_id)
     require(1 <= through <= len(anchor), "Choose an existing revision.")
     received = anchor[through - 1]["received"]

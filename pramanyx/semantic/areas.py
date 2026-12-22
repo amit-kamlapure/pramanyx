@@ -162,9 +162,10 @@ EDITABLE = ("name", "question", "description", "business_owners", "technical_own
 @contextmanager
 def declaration_write() -> Iterator[None]:
     """Serialise area read/modify/write operations across workers sharing the settings file."""
-    from pramanyx.orgsettings.store import _PATH
-    _PATH.parent.mkdir(parents=True, exist_ok=True)
-    with _PATH.with_suffix(".areas.lock").open("a+b") as lock:
+    from pramanyx.orgsettings.store import settings_path
+    path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".areas.lock").open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
             lock.seek(0)
@@ -183,12 +184,13 @@ class AreaExists(ValueError):
 def create_area(area: AreaDeclaration, *, by: str, known: set[str]) -> str:
     """Append a single organisation declaration, including its page and contacts, in one save."""
     from pramanyx.orgsettings.models import OrgSettings
-    from pramanyx.orgsettings.store import _PATH, save_org_settings
+    from pramanyx.orgsettings.store import save_org_settings, settings_path
+    path = settings_path()
     if not by.strip():
         raise ValueError("a new area says who declared it")
     # A normal read tolerates a malformed file by returning defaults. Never save over it here.
     try:
-        settings = OrgSettings.model_validate_json(_PATH.read_bytes()) if _PATH.exists() else OrgSettings()
+        settings = OrgSettings.model_validate_json(path.read_bytes()) if path.exists() else OrgSettings()
     except ValueError as exc:
         raise ValueError("Could not read organisation settings. No area was created.") from exc
     if area.id in known or area.id == "other" or any(d.id == area.id for d in settings.areas):

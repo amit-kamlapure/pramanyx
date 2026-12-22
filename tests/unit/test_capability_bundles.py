@@ -23,7 +23,7 @@ def session(monkeypatch):
     monkeypatch.setattr(
         reviews, "pipeline_scope", lambda *a, **kw: market.current_workspace_id()
     )
-    monkeypatch.setattr(reviews, "_visible", lambda *a: True)
+    monkeypatch.setattr(reviews, "source_visible", lambda *a: True)
     monkeypatch.setattr(market, "get_conn_type", lambda conn: "sqlite")
     monkeypatch.setattr(reviews, "get_conn_type", lambda conn: "sqlite")
     with sqlite3.connect(":memory:") as db:
@@ -37,10 +37,10 @@ def session(monkeypatch):
                 assert table == "suppliers"
                 return db.execute("PRAGMA table_info(suppliers)").fetchall()
 
-        monkeypatch.setattr(reviews, "_source", lambda conn: nullcontext(Handle()))
+        monkeypatch.setattr(reviews, "open_source", lambda conn: nullcontext(Handle()))
         monkeypatch.setattr(
             reviews,
-            "_read",
+            "read_source",
             lambda h, conn, sql, limit, params: db.execute(sql, params).fetchall(),
         )
         with workspace_scope("author"):
@@ -150,7 +150,7 @@ def test_requires_admin(session, monkeypatch):
     api = FastAPI()
     api.include_router(market.router)
     api.dependency_overrides[market.connection_owner_guard] = lambda: None
-    api.dependency_overrides[reviews._session] = lambda: owner
+    api.dependency_overrides[reviews.review_session] = lambda: owner
     api.dependency_overrides[market.reserve] = lambda: None
     monkeypatch.setattr(authz, "get_principal", lambda req: object())
     monkeypatch.setattr(resolver, "maybe_bootstrap_owner", lambda p: None)
@@ -168,12 +168,12 @@ def test_visibility_duplicates_and_unstable_read(session, monkeypatch):
     request, owner, db = session
     trial = generated(request, owner)
     with monkeypatch.context() as scope:
-        scope.setattr(reviews, "_visible", lambda c, s: s.get("key") != "home_region")
+        scope.setattr(reviews, "source_visible", lambda c, s: s.get("key") != "home_region")
         with pytest.raises(HTTPException, match="visible match"):
             generated(request, owner)
     with monkeypatch.context() as scope:
         values = iter(["West", "East"])
-        scope.setattr(reviews, "_read", lambda *a, **kw: [("7", next(values))])
+        scope.setattr(reviews, "read_source", lambda *a, **kw: [("7", next(values))])
         with pytest.raises(HTTPException, match="changed between reads"):
             market.trial(trial, request, owner)
     db.execute("INSERT INTO suppliers VALUES(7, 'West', 'other')")
@@ -210,7 +210,7 @@ def test_portable_workflow(session, monkeypatch):
         assert changed["runs"] == [4] and changed["decision"] == "Conditions not met"
         with pytest.raises(HTTPException, match="changed"):
             market.run_package(key, run, request, owner)
-        monkeypatch.setattr(reviews, "_visible", lambda *a: False)
+        monkeypatch.setattr(reviews, "source_visible", lambda *a: False)
         assert not market.catalog(request, owner)["installed"]
         with pytest.raises(HTTPException, match="withheld"):
             market.run_package(

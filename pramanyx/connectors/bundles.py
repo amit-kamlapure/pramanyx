@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from pramanyx.connectors.extensions import ConnectorManifest, _unique
+from pramanyx.connectors.extensions import ConnectorManifest, unique_json_object
 from pramanyx.pipeline import fabric
 from pramanyx.secretvault import encrypt_secret
 from pramanyx.util.time import now_iso_z
@@ -88,7 +88,7 @@ class Bundle(Definition):
 
 def parse(document):
     try:
-        return Bundle.model_validate(json.loads(document, object_pairs_hook=_unique))
+        return Bundle.model_validate(json.loads(document, object_pairs_hook=unique_json_object))
     except RecursionError:
         raise ValueError("Invalid package.") from None
 

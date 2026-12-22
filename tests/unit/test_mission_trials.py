@@ -35,7 +35,7 @@ def book(monkeypatch):
     rows = [(f"{g}{i}", f"2026-03-{2 + (g == 'B'):02d}", "2026-03-01", g)
             for g in ("A", "B") for i in range(12)]
     monkeypatch.setattr(T.incremental, "pipeline_scope", lambda *a, **kw: "retail-scope")
-    monkeypatch.setattr(T.incremental, "_visible", lambda *_: True)
+    monkeypatch.setattr(T.incremental, "source_visible", lambda *_: True)
     monkeypatch.setattr(T, "_read", lambda *_: rows)
 
     def open_book(workspace="shop", user="local:ana"):
@@ -97,7 +97,7 @@ def test_source_scope_and_stale_inputs(book, monkeypatch):
     rows.pop()
     with pytest.raises(HTTPException, match="Source rows changed"):
         open_book().save(advance(body))
-    monkeypatch.setattr(T.incremental, "_visible", lambda _, state: state["measure"] != "team")
+    monkeypatch.setattr(T.incremental, "source_visible", lambda _, state: state["measure"] != "team")
     with pytest.raises(HTTPException, match="withheld"):
         open_book()
 

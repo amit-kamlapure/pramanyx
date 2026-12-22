@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from pramanyx.pipeline import runner
-from pramanyx.pipeline.incremental import _digest
+from pramanyx.pipeline.incremental import source_digest
 from pramanyx.secretvault import decrypt_secret, encrypt_secret, is_encrypted
 from pramanyx.util.time import now_iso_z
 
@@ -71,12 +71,12 @@ def observation(
 ):
     # A listener observes a snapshot. Repeated observations of A are stable,
     # while A → B → A is three distinct revisions. Manual feeds supply an ID.
-    token = _digest([source["record"], field])[:24]
+    token = source_digest([source["record"], field])[:24]
     previous = [
         e for e in events if e.get("token") == token and e["kind"] == "Observed"
     ]
     last = previous[-1] if previous else None
-    signature = _digest([source, field, value, version, effective])
+    signature = source_digest([source, field, value, version, effective])
     if event_id:
         matches = [
             e

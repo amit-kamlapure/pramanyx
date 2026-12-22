@@ -57,18 +57,18 @@ class Advance(Change):
 
 def _check(conn, table, columns):
     if (len(table.split(".")) != 2 or len(set(columns)) != len(columns)
-            or not all(incremental._NAME.fullmatch(s) for s in [*table.split("."), *columns])):
+            or not all(incremental.SOURCE_IDENTIFIER.fullmatch(s) for s in [*table.split("."), *columns])):
         raise HTTPException(422, "Choose a qualified table and distinct source fields.")
-    if not all(incremental._visible(conn, dict(table=table, key=columns[0], measure=c)) for c in columns[1:]):
+    if not all(incremental.source_visible(conn, dict(table=table, key=columns[0], measure=c)) for c in columns[1:]):
         raise HTTPException(403, "Evidence withheld. Check table and field access.")
 
 
 def _read(conn, table, columns):
-    from pramanyx.routers.fabric import _columns
+    from pramanyx.routers.fabric import visible_columns
 
     _check(conn, table, columns)
-    with incremental._source(conn) as db:
-        available = _columns(db, conn, table)
+    with incremental.open_source(conn) as db:
+        available = visible_columns(db, conn, table)
         if not set(columns).issubset(available):
             raise HTTPException(409, "A field is missing. Review the source mapping.")
         projection = ", ".join(f'"{c}"' for c in columns)
@@ -76,7 +76,7 @@ def _read(conn, table, columns):
         limit = cdc.SNAPSHOT_LIMIT + 1
         sql = f"SELECT {projection}, COUNT(*) OVER () FROM {name} LIMIT {limit}"
         try:
-            raw = incremental._read(db, conn, sql, limit)
+            raw = incremental.read_source(db, conn, sql, limit)
         except cdc.Held as exc:
             raise HTTPException(409, str(exc)) from None
     if not raw or len(raw) >= limit or any(int(r[-1]) != len(raw) for r in raw):

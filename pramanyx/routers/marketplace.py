@@ -92,7 +92,7 @@ def _summary(key, events):
 
 
 @router.get("")
-def catalog(request: Request, owner: str = Depends(reviews._session)) -> dict:
+def catalog(request: Request, owner: str = Depends(reviews.review_session)) -> dict:
     with fabric.journal() as db:
         ids = db.execute(
             "SELECT object_id FROM fabric_events WHERE owner=? AND revision=1 AND object_id LIKE 'ext-%'",
@@ -122,14 +122,14 @@ def catalog(request: Request, owner: str = Depends(reviews._session)) -> dict:
 
 
 @router.post("/inspect")
-def inspect_manifest(body: Document, owner: str = Depends(reviews._session)) -> dict:
+def inspect_manifest(body: Document, owner: str = Depends(reviews.review_session)) -> dict:
     manifest = body.parse()
     return dict(manifest=manifest, fingerprint=manifest.fingerprint)
 
 
 @router.post("/installations/{key}", dependencies=[_WRITE, Depends(reserve)])
 def install(
-    key: str, body: Grant, request: Request, owner: str = Depends(reviews._session)
+    key: str, body: Grant, request: Request, owner: str = Depends(reviews.review_session)
 ) -> dict:
     manifest = body.parse()
     if manifest.package.startswith("generated-"):
@@ -199,7 +199,7 @@ def install(
 
 
 @router.post("/installations/{key}/revoke", dependencies=[_WRITE])
-def revoke(key: str, body: Revocation, owner: str = Depends(reviews._session)) -> dict:
+def revoke(key: str, body: Revocation, owner: str = Depends(reviews.review_session)) -> dict:
     # A lost field grant must not prevent its owner from closing the review.
     events = fabric.history(owner, key)
     _current(events, body.revision)
@@ -219,7 +219,7 @@ class Goal(bundles.Definition):
 
 @router.post("/generate", dependencies=[_WRITE, Depends(reserve)])
 def generate(
-    body: Goal, request: Request, owner: str = Depends(reviews._session)
+    body: Goal, request: Request, owner: str = Depends(reviews.review_session)
 ) -> dict:
     return _proposal(body, request)
 
@@ -227,13 +227,13 @@ def generate(
 def _proposal(body, request):
     conn = body.conn_id
     scope = reviews.pipeline_scope(conn, reviews.get_principal(request), fabric=True)
-    with reviews._source(conn) as db:
-        columns = reviews._columns(db, conn, body.table)
+    with reviews.open_source(conn) as db:
+        columns = reviews.visible_columns(db, conn, body.table)
     visible = [
         name
         for name in columns
-        if reviews._NAME.fullmatch(name)
-        and reviews._visible(conn, dict(table=body.table, key=name, measure=name))
+        if reviews.SOURCE_IDENTIFIER.fullmatch(name)
+        and reviews.source_visible(conn, dict(table=body.table, key=name, measure=name))
     ]
     try:
         m = extensions.propose(
@@ -278,7 +278,7 @@ class PackageDocument(bundles.Definition):
 
 @router.post("/packages/inspect")
 def inspect_package(
-    body: PackageDocument, owner: str = Depends(reviews._session)
+    body: PackageDocument, owner: str = Depends(reviews.review_session)
 ) -> dict:
     package = body.package()
     return dict(
@@ -297,7 +297,7 @@ class Recipe(bundles.Definition):
     "/packages/{key}/export", dependencies=[gate_permission(Permission.RESOURCE_EXPORT)]
 )
 def export_package(
-    key: str, body: Recipe, request: Request, owner: str = Depends(reviews._session)
+    key: str, body: Recipe, request: Request, owner: str = Depends(reviews.review_session)
 ) -> dict:
     events = reviews._events(request, owner, key)
     _current(events, body.revision)
@@ -366,7 +366,7 @@ class Trial(PackageDocument):
         return package, manifest, event
 
     def binding(self, owner):
-        return reviews._digest(
+        return reviews.source_digest(
             [
                 "marketplace-trial/v1",
                 owner,
@@ -387,7 +387,7 @@ class Approval(Trial):
 
 @router.post("/test", dependencies=[_WRITE, Depends(reserve)])
 def trial(
-    body: Trial, request: Request, owner: str = Depends(reviews._session)
+    body: Trial, request: Request, owner: str = Depends(reviews.review_session)
 ) -> dict:
     _, manifest, first = body.read(request)
     _, _, second = body.read(request)
@@ -405,7 +405,7 @@ def trial(
 
 @router.post("/approve", dependencies=[_WRITE, Depends(_admin), Depends(reserve)])
 def approve(
-    body: Approval, request: Request, owner: str = Depends(reviews._session)
+    body: Approval, request: Request, owner: str = Depends(reviews.review_session)
 ) -> dict:
     if not body.confirm:
         raise HTTPException(422, "Confirm the new grant.")
@@ -442,7 +442,7 @@ def run_package(
     key: str,
     body: WorkflowRun,
     request: Request,
-    owner: str = Depends(reviews._session),
+    owner: str = Depends(reviews.review_session),
 ) -> dict:
     events = reviews._events(request, owner, key)
     _current(events, body.revision)

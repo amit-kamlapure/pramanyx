@@ -13,11 +13,11 @@ from pramanyx.knowledge.pages import Page, PageCreate, PageSnapshot, PageUpdate,
 from pramanyx.rbac.agent_gate import is_agent_request
 from pramanyx.rbac.permissions import Permission
 from pramanyx.rbac.resolver import permissions_for
-from pramanyx.routers.discover import _private_response, _profile_scope
+from pramanyx.routers.discover import private_response, profile_scope
 from pramanyx.security.authz import connection_owner_guard, get_principal, require_identity_enabled
 
 router = APIRouter(prefix="/pages", tags=["pages"],
-                   dependencies=[Depends(connection_owner_guard), Depends(_private_response)])
+                   dependencies=[Depends(connection_owner_guard), Depends(private_response)])
 
 
 class PageList(BaseModel):
@@ -39,7 +39,7 @@ def _access(request: Request, connection_id: str, workspace_id: str | None = Non
         principal and (not principal.user_id.strip() or principal.user_id == "anonymous")
     ):
         raise HTTPException(401, "Sign in to open Pages.")
-    scope = _profile_scope(request, workspace_id, connection_id, "documents")
+    scope = profile_scope(request, workspace_id, connection_id, "documents")
     permissions = permissions_for(principal)
     if Permission.RESOURCE_READ not in permissions:
         raise HTTPException(403, "Pages unavailable.")
